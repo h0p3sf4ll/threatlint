@@ -184,10 +184,10 @@ const RESPONSE =
   /\.(?:send|sendFile|redirect|download|render|format)\(|express\.static\(|text\/html/g;
 const NOT_HTTP = /(?:socket|ws|client|webContents|stdin|onePager|one-pager\.cjs'\))$/;
 
-function sourceFiles() {
+function sourceFiles(root = WEB) {
   const files = ['web-server.cjs', 'server.js'];
   const walk = relative => {
-    for (const entry of fs.readdirSync(path.join(WEB, relative), { withFileTypes: true })) {
+    for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
       const child = `${relative}/${entry.name}`;
       if (entry.isDirectory()) walk(child);
       else if (/\.c?js$/.test(entry.name)) files.push(child);
@@ -197,10 +197,11 @@ function sourceFiles() {
   return files;
 }
 
-function responseCalls() {
+/** The trimmed source line of each response call in the given files under root, per file. */
+function responseCalls(root = WEB, files = sourceFiles(root)) {
   const found = {};
-  for (const file of sourceFiles()) {
-    const text = fs.readFileSync(path.join(WEB, file), 'utf8');
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
     for (const match of text.matchAll(RESPONSE)) {
       if (NOT_HTTP.test(text.slice(Math.max(0, match.index - 40), match.index).trimEnd())) continue;
       const start = text.lastIndexOf('\n', match.index) + 1;
@@ -212,13 +213,42 @@ function responseCalls() {
   return found;
 }
 
+/** What the inventory scenario compares for each file: its response call lines, sorted, once each. */
+function compared(found) {
+  return Object.fromEntries(
+    Object.entries(found).map(([file, lines]) => [file, [...new Set(lines)].sort()]),
+  );
+}
+
+/** Scans one throwaway file in a temporary folder of this test, as the inventory scans web/. */
+function scanThrowaway(t, source) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-response-scan-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'page.cjs'), source);
+  return responseCalls(root, ['page.cjs']);
+}
+
+describe('Feature: the response-call scan sees each way a body can go out', () => {
+  it('Scenario: Given a throwaway file that sends a page with res.type html and end when it is scanned then no call is reported', t => {
+    // Defect, pinned as it is today: the scan does not see res.type('html') or end( at all.
+    const found = scanThrowaway(t, "app.get('/x', (req, res) => res.type('html').end(page));\n");
+    assert.deepEqual(found, {});
+  });
+
+  it('Scenario: Given a throwaway file with one response call on two lines when it is compared then the call counts once', t => {
+    // Defect, pinned as it is today: a second identical call is compared as one, so it passes unseen.
+    const line = 'res.sendFile(path.join(PUBLIC, file), SEND_FILE);';
+    const found = scanThrowaway(t, `${line}\n${line}\n`);
+    assert.deepEqual(compared(found), { 'page.cjs': [line] });
+  });
+});
+
 describe('Feature: every response nginx would compress as text/html is a static file or a fixed page', () => {
   it('Scenario: Given the gateway, the Workbench and web/lib when every response call is listed then it is exactly the classified inventory', () => {
     const expected = Object.fromEntries(
       Object.entries(RESPONSE_CALLS).map(([file, lines]) => [file, Object.keys(lines)]),
     );
-    const found = responseCalls();
-    for (const file of Object.keys(found)) found[file] = [...new Set(found[file])];
+    const found = compared(responseCalls());
     assert.deepEqual(
       Object.fromEntries(Object.keys(expected).map(file => [file, (found[file] || []).sort()])),
       Object.fromEntries(
