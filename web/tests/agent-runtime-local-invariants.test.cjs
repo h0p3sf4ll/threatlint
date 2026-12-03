@@ -331,6 +331,50 @@ describe('Feature: the two CLI children use different environment policies', () 
   );
 });
 
+describe('Feature: the CLI child environments match variable names as the platform does', () => {
+  // A Windows process started from Explorer or cmd spells these names so; Git Bash upper-cases
+  // them, which is why this was not seen in a terminal. The platform is passed explicitly, so
+  // every system runs these rows.
+  const explorer = {
+    Path: 'C:\\Windows\\System32',
+    SystemRoot: 'C:\\Windows',
+    windir: 'C:\\Windows',
+    ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+    HOME: 'C:\\Users\\reviewer',
+  };
+  const WINDOWS_NAMES = ['Path', 'SystemRoot', 'windir', 'ComSpec'];
+
+  // Defect, pinned as it is today: names are matched by their exact spelling.
+  it('Scenario: Given a parent environment with the Explorer spellings when Codex builds its child environment for win32 then PATH, SYSTEMROOT, WINDIR and COMSPEC are all left out', () => {
+    const env = codex.childEnv(explorer, 'win32');
+    assert.deepEqual(
+      WINDOWS_NAMES.filter(name => name in env),
+      [],
+    );
+    assert.equal(env.HOME, 'C:\\Users\\reviewer');
+  });
+
+  it('Scenario: Given a lower-case path beside PATH when Codex builds its child environment for linux then only the exact name PATH is kept', () => {
+    const env = codex.childEnv({ path: '/opt/other', PATH: '/usr/bin' }, 'linux');
+    assert.equal('path' in env, false);
+    assert.equal(env.PATH, '/usr/bin');
+  });
+
+  // Defect, pinned as it is today: the provider keys are removed by their exact spelling.
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key reaches the child', () => {
+    const env = claudeCode.childEnv({ ...explorer, Anthropic_Api_Key: 'sk-ant-fixture' }, 'win32');
+    assert.equal(env.Anthropic_Api_Key, 'sk-ant-fixture');
+  });
+
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for linux then it is a different variable and is kept', () => {
+    const env = claudeCode.childEnv(
+      { anthropic_api_key: 'not-the-key', ANTHROPIC_API_KEY: 'sk-ant-fixture' },
+      'linux',
+    );
+    assert.deepEqual(env, { anthropic_api_key: 'not-the-key' });
+  });
+});
+
 /** spawn() stand-in for Claude Code that writes the given stdout chunks, then closes. */
 function claudeSpawn(chunks, code = 0) {
   return () => {
