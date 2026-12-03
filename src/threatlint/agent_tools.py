@@ -492,6 +492,12 @@ _GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
     ("gpg.openpgp.program", _NO_PROGRAM),
     ("gpg.x509.program", _NO_PROGRAM),
     ("gpg.ssh.program", _NO_PROGRAM),
+    # The output git's defaults give: the repository can no longer ask for signatures on a plain
+    # git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with
+    # its merge driver (log.diffMerges=remerge with -m).
+    ("log.showSignature", "false"),
+    ("format.pretty", "medium"),
+    ("log.diffMerges", "separate"),
 )
 _GIT_TABLE_VARIABLES: dict[str, str] = {}
 

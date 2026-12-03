@@ -592,6 +592,12 @@ const GIT_CONFIG_TABLE = Object.freeze([
   ['gpg.openpgp.program', NO_PROGRAM],
   ['gpg.x509.program', NO_PROGRAM],
   ['gpg.ssh.program', NO_PROGRAM],
+  // The output git's defaults give: the repository can no longer ask for signatures on a plain
+  // git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with its
+  // merge driver (log.diffMerges=remerge with -m).
+  ['log.showSignature', 'false'],
+  ['format.pretty', 'medium'],
+  ['log.diffMerges', 'separate'],
 ]);
 const GIT_TABLE_VARIABLES = Object.freeze({});
 

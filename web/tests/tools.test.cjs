@@ -518,11 +518,70 @@ function signatureCase(key, kind) {
   };
 }
 
+/** A commit object written by hand (no hook, editor or signing program can run). */
+function commitObject(scratch, root, tree, parents, message) {
+  const who = 'Scratch Author <author@scratch.invalid> 1767225600 +0000';
+  const lines = [`tree ${tree}`, ...parents.map(parent => `parent ${parent}`)];
+  const body = [...lines, `author ${who}`, `committer ${who}`, '', message, ''].join('\n');
+  return scratch.loose(path.join(root, '.git'), 'commit', Buffer.from(body));
+}
+
+/** A merge whose sides both change m.txt, as HEAD; the merge driver drv is assigned to m.txt. */
+function mergeRepo(scratch) {
+  const root = scratch.repo('merge');
+  scratch.write(path.join(root, '.gitattributes'), 'm.txt merge=drv\n');
+  scratch.write(path.join(root, 'm.txt'), 'one\ntwo\nthree\n');
+  scratch.git(root, 'add', '-A');
+  scratch.git(root, 'commit', '-q', '-m', 'm base');
+  const base = scratch.git(root, 'rev-parse', 'HEAD');
+  const commits = {};
+  for (const side of ['main', 'side', 'merged']) {
+    scratch.write(path.join(root, 'm.txt'), `one\ntwo ${side}\nthree\n`);
+    scratch.git(root, 'add', 'm.txt');
+    const tree = scratch.git(root, 'write-tree');
+    const parents = side === 'merged' ? [commits.main, commits.side] : [base];
+    commits[side] = commitObject(scratch, root, tree, parents, side);
+  }
+  scratch.write(path.join(root, '.git', 'refs', 'heads', 'main'), `${commits.merged}\n`);
+  return root;
+}
+
 const CASES = [
   signatureCase('gpg.program', 'openpgp'),
   signatureCase('gpg.openpgp.program', 'openpgp'),
   signatureCase('gpg.x509.program', 'x509'),
   signatureCase('gpg.ssh.program', 'ssh'),
+  {
+    id: 'log.showSignature=true and gpg.program in the repository, with a plain git log',
+    skip:
+      'the process guard gives every git log.showSignature=false after the entries of the ' +
+      'call; the command line suite proves this row',
+  },
+  {
+    id: 'format.pretty=format:%G? and gpg.program in the repository, with a plain git log',
+    rows: ['format.pretty', ...OPENPGP_ROWS],
+    build: scratch => {
+      const root = signedRepo(scratch, 'signed', 'openpgp');
+      scratch.append(
+        path.join(root, '.git', 'config'),
+        `[format]\n\tpretty = format:%G?\n[gpg]\n\tprogram = ${scratch.marker('gpg')}\n`,
+      );
+      return { root, command: 'git log -1', acted: startsMarker('gpg') };
+    },
+  },
+  {
+    id: 'log.diffMerges=remerge and a merge driver in the repository, with git show -m',
+    rows: ['log.diffMerges'],
+    since: [2, 36],
+    build: scratch => {
+      const root = mergeRepo(scratch);
+      scratch.append(
+        path.join(root, '.git', 'config'),
+        `[log]\n\tdiffMerges = remerge\n[merge "drv"]\n\tdriver = ${scratch.marker('merge')} %O %A %B\n`,
+      );
+      return { root, command: 'git show -m', acted: startsMarker('merge') };
+    },
+  },
 ];
 
 describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {
@@ -530,6 +589,7 @@ describe('Feature: the git the tools start runs no program and reads no outside 
 
   for (const testCase of CASES) {
     it(`Scenario: Given ${testCase.id} when the Bash tool starts git then git acts without the rows of the case, and each row alone stops it`, async t => {
+      if (testCase.skip) return t.skip(testCase.skip);
       if (testCase.windowsOnly && !WINDOWS) return t.skip(testCase.windowsOnly);
       const since = testCase.since ?? [2, 31];
       if (below(version, since)) return t.skip(`the case needs git ${since.join('.')} or later`);

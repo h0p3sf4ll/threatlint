@@ -1067,6 +1067,59 @@ def _signature_case(kind: str, section: str, command: str):
     return build
 
 
+def _commit(scratch: _Scratch, root: Path, tree: str, parents: list[str], message: str) -> str:
+    """A commit object written by hand (no hook, editor or signing program can run)."""
+    who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
+    lines = [f"tree {tree}", *(f"parent {parent}" for parent in parents)]
+    body = "\n".join([*lines, f"author {who}", f"committer {who}", "", message, ""])
+    return scratch.loose(root / ".git", "commit", body.encode())
+
+
+def _show_signature_from_configuration(scratch: _Scratch):
+    root = _signed_repo(scratch, "signed", "openpgp")
+    scratch.append(
+        root / ".git" / "config",
+        f"[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {scratch.marker('gpg')}\n",
+    )
+    return root, "git log -1", _Evidence(marker="gpg")
+
+
+def _pretty_format_from_configuration(scratch: _Scratch):
+    root = _signed_repo(scratch, "signed", "openpgp")
+    scratch.append(
+        root / ".git" / "config",
+        f"[format]\n\tpretty = format:%G?\n[gpg]\n\tprogram = {scratch.marker('gpg')}\n",
+    )
+    return root, "git log -1", _Evidence(marker="gpg")
+
+
+def _remerge_from_configuration(command: str):
+    def build(scratch: _Scratch):
+        """A merge whose sides both change m.txt; log.diffMerges=remerge redoes the merge, which
+        runs the merge driver .gitattributes names."""
+        root = scratch.repo("merge")
+        scratch.write(root / ".gitattributes", "m.txt merge=drv\n")
+        scratch.write(root / "m.txt", "one\ntwo\nthree\n")
+        scratch.git(root, "add", "-A")
+        scratch.git(root, "commit", "-q", "-m", "m base")
+        base = scratch.git(root, "rev-parse", "HEAD")
+        commits = {}
+        for side in ("main", "side", "merged"):
+            scratch.write(root / "m.txt", f"one\ntwo {side}\nthree\n")
+            scratch.git(root, "add", "m.txt")
+            tree = scratch.git(root, "write-tree")
+            parents = [commits["main"], commits["side"]] if side == "merged" else [base]
+            commits[side] = _commit(scratch, root, tree, parents, side)
+        scratch.write(root / ".git" / "refs" / "heads" / "main", commits["merged"] + "\n")
+        scratch.append(
+            root / ".git" / "config",
+            f'[log]\n\tdiffMerges = remerge\n[merge "drv"]\n\tdriver = {scratch.marker("merge")} %O %A %B\n',
+        )
+        return root, command, _Evidence(marker="merge")
+
+    return build
+
+
 _CASES = [
     _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
     _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
@@ -1087,6 +1140,28 @@ _CASES = [
             ("format", "git log --format=%G?"),
             ("show-signature", "git log --show-signature -1"),
         ]
+    ),
+    _Case(
+        "log.showSignature-in-configuration",
+        _show_signature_from_configuration,
+        rows=("log.showSignature", *_OPENPGP_ROWS),
+    ),
+    _Case(
+        "format.pretty-in-configuration",
+        _pretty_format_from_configuration,
+        rows=("format.pretty", *_OPENPGP_ROWS),
+    ),
+    _Case(
+        "log.diffMerges-in-configuration-show-m",
+        _remerge_from_configuration("git show -m"),
+        rows=("log.diffMerges",),
+        since=(2, 36),
+    ),
+    _Case(
+        "log.diffMerges-in-configuration-log-m-p",
+        _remerge_from_configuration("git log -m -p -1"),
+        rows=("log.diffMerges",),
+        since=(2, 36),
     ),
 ]
 

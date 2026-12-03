@@ -5,7 +5,10 @@
     ["gpg.program", "/dev/null/|"],
     ["gpg.openpgp.program", "/dev/null/|"],
     ["gpg.x509.program", "/dev/null/|"],
-    ["gpg.ssh.program", "/dev/null/|"]
+    ["gpg.ssh.program", "/dev/null/|"],
+    ["log.showSignature", "false"],
+    ["format.pretty", "medium"],
+    ["log.diffMerges", "separate"]
   ],
   "environment": {}
 }
