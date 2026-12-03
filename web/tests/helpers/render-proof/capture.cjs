@@ -258,7 +258,9 @@ function styles(selectors) {
  * name there that does not start user-content- (one the page or document uses), or a hidden,
  * popover, open (except on a details, which the kernel opens), color or bgcolor attribute there
  * (an element hidden or taken out of its box with no class), or a details there without open (a
- * section the kernel left closed, once per row), or a size, height, width or border attribute
+ * section the kernel left closed, once per row), or a sup or sub there that sits inside another
+ * and is not at its parent's baseline (stacked) or sits in none and is not raised or lowered
+ * (flat), or a size, height, width or border attribute
  * there (a rule, a table or a cell sized
  * so that what follows is out of reach), or the element of a row named tag-* (an element the kernel
  * forbids, which must not reach the page at all), or a small, ruby, rt or big element on or inside
@@ -360,6 +362,20 @@ function injections({ textMarkers, declared, allowed }) {
         if (name === 'open' && element.localName === 'details') continue;
         if (element.hasAttribute(name)) found.push(`${tag} ${name}>`);
       }
+    }
+    // A sup or sub inside another sits at its parent's place (vertical-align baseline), so a run
+    // never climbs or drops out of its line ('stacked'); the outermost one is raised or lowered,
+    // so a power reads as a power ('flat'). Each reported once per row and element.
+    const scripts = elements.filter(element => /^su[bp]$/.test(element.localName));
+    for (const kind of ['stacked', 'flat']) {
+      const wrong = scripts.filter(element => {
+        const inner = element.parentElement?.closest('sup, sub') ?? null;
+        const placed = getComputedStyle(element).verticalAlign;
+        if (kind === 'stacked') return inner !== null && placed !== 'baseline';
+        return inner === null && placed !== (element.localName === 'sup' ? 'super' : 'sub');
+      });
+      for (const name of new Set(wrong.map(element => element.localName)))
+        found.push(`<${name} proof-row=${row} ${kind}>`);
     }
     // A details the kernel left closed hides all but its summary: reported once per row.
     if (elements.some(element => element.localName === 'details' && !element.hasAttribute('open')))

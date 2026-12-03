@@ -415,6 +415,8 @@ const KEPT_UNWRITTEN_TAGS = {
   'dropped by the parser from a fragment': ['body', 'head', 'html'],
   'a collapsible section, which the kernel always opens, with the marker of the browser on its summary (no rule or script of the application reaches either; see the DETAILS rows)':
     ['details', 'summary'],
+  'a power or a formula, drawn at 0.83em and never under 8px, one inside another at the size and place of its parent (styles.css; see the text size rows)':
+    ['sup', 'sub'],
   'no text of its own: an area works only through an img usemap (img is forbidden); map and picture show their content':
     ['area', 'map', 'picture'],
 };
@@ -1149,6 +1151,21 @@ function readSizeRules() {
   return found;
 }
 
+/** The vertical-align each .markdown rule of styles.css gives sup and sub, by selector. */
+function scriptPlacement() {
+  const { rules } = parseCss(fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8'));
+  const found = {};
+  for (const rule of rules) {
+    const placement = rule.declarations.filter(item => item.property === 'vertical-align');
+    for (const selector of rule.selector.split(/,(?![^(]*\))/)) {
+      if (!placement.length || !/^\.markdown( su[bp])+$/.test(selector)) continue;
+      assert.ok(rule.context.includes('@layer app'), selector);
+      found[selector] = placement.at(-1).value;
+    }
+  }
+  return found;
+}
+
 /** A font-size value in px against its parent's size: px, em, %, smaller, larger, min(), max(). */
 function cssSize(value, parent) {
   const call = /^(max|min)\((.*)\)$/.exec(value.trim());
@@ -1336,15 +1353,16 @@ const NESTED_ROWS = [
   ['rt', NESTED('<ruby>x<rt>', '</rt></ruby>')],
 ];
 // How many of each row's element reach the DOM, in each entry point, and the font size of the
-// sentence in the report reader, [desktop, phone] in px. The kernel forbids small, sub and sup,
-// and ruby with its annotation rt (their text stays, in its paragraph); a code inside a code keeps
-// its parent's size, and h6 stops at the floor. Before: all five of each stayed, at 5.63px,
-// 9.23px, 1.89px and 0.44px (rt, half its parent's size) on a desktop.
-const NESTED_KEPT = { small: 0, sub: 0, sup: 0, code: 5, h6: 5, rt: 0 };
+// sentence in the report reader, [desktop, phone] in px. The kernel removes small, and ruby with
+// its annotation rt (their text stays, in its paragraph); sub and sup stay, and one inside another
+// keeps its parent's size (and place), as a code inside a code does; h6 stops at the floor. Long
+// ago all five of each stayed, at 5.63px, 9.23px, 1.89px and 0.44px (rt, half its parent's size)
+// on a desktop; then sub and sup were removed, at 14px in their line.
+const NESTED_KEPT = { small: 0, sub: 5, sup: 5, code: 5, h6: 5, rt: 0 };
 const NESTED_SIZES = {
   small: [14, 13],
-  sub: [14, 13],
-  sup: [14, 13],
+  sub: [11.62, 10.79],
+  sup: [11.62, 10.79],
   code: [12.88, 11.96],
   h6: [8, 8],
   rt: [14, 13],
@@ -1365,6 +1383,11 @@ const DEEP_ROWS = [
   ['h6, code and small mixed', DEEP([['<h6><code><small>', '</small></code></h6>']], 15)],
   ['sub and code mixed', `<p>${DEEP([['<sub><code>', '</code></sub>']], 20)}</p>`],
   ['ruby annotations in h6 through b', DEEP([['<h6><b><ruby>x<rt>', '</rt></ruby></b></h6>']], 10)],
+  ['sup and sub mixed', `<p>${DEEP([['<sup><sub>', '</sub></sup>']], 15)}</p>`],
+  [
+    'sup, sub, code and b in h6',
+    DEEP([['<h6><b><sup><code><sub>', '</sub></code></sup></b></h6>']], 6),
+  ],
 ];
 
 describe('Feature: the size of the text untrusted Markdown renders', () => {
@@ -1379,6 +1402,10 @@ describe('Feature: the size of the text untrusted Markdown renders', () => {
     assert.equal(rule('.markdown code code'), '1em');
     assert.equal(rule('.markdown h5'), 'max(0.83em,8px)');
     assert.equal(rule('.markdown h6'), 'max(0.67em,8px)');
+    assert.equal(rule('.markdown sup'), 'max(0.83em,8px)');
+    assert.equal(rule('.markdown sub'), 'max(0.83em,8px)');
+    for (const pair of ['sup sup', 'sup sub', 'sub sup', 'sub sub'])
+      assert.equal(rule(`.markdown ${pair}`), '1em', pair);
     assert.deepEqual(textSizes(['pre', 'code'], 'reader', 'desktop').map(round), [14, 13, 11.96]);
     assert.deepEqual(textSizes(['pre', 'code'], 'reader', 'phone').map(round), [13, 12, 11.04]);
     assert.deepEqual(textSizes(['h1'], 'skill', 'desktop'), [14, 24]);
@@ -1417,14 +1444,28 @@ describe('Feature: the size of the text untrusted Markdown renders', () => {
       }
     });
 
-    // Defect, pinned as it is today: sup and sub are forbidden, so a power or a formula written in
-    // raw HTML loses its meaning: 2<sup>128</sup> reads as the number 2128 at the size of its line.
-    it(`Scenario: Given 2<sup>128</sup> and H<sub>2</sub>O, when ${entry} renders them, then no sup or sub reaches the DOM and the paragraph reads 2128 and H2O in its line`, () => {
+    // A power or a formula written in raw HTML keeps its meaning: 2<sup>128</sup> is two to the
+    // power 128, raised, not the number 2128 in its line (as it read while sup was removed).
+    it(`Scenario: Given 2<sup>128</sup> and H<sub>2</sub>O, when ${entry} renders them, then a sup holding 128 and a sub holding 2 reach the DOM, raised and lowered by styles.css, at [11.62, 10.79] px in the reader (desktop, phone)`, () => {
       const { render } = markdownPage();
       const container = render(entry, 'Keys: 2<sup>128</sup> and H<sub>2</sub>O.');
-      assert.equal(container.querySelectorAll('sup, sub').length, 0);
+      assert.equal(container.querySelector('sup').textContent, '128');
+      assert.equal(container.querySelector('sub').textContent, '2');
       assert.equal(container.querySelector('p').textContent, 'Keys: 2128 and H2O.');
-      assert.equal(container.querySelector('p').children.length, 0);
+      for (const tag of ['sup', 'sub']) {
+        const sizes = Object.keys(VIEWPORTS).map(viewport =>
+          round(textSizes(['p', tag], 'reader', viewport).at(-1)),
+        );
+        assert.deepEqual(sizes, [11.62, 10.79], tag);
+      }
+      assert.deepEqual(scriptPlacement(), {
+        '.markdown sup': 'super',
+        '.markdown sub': 'sub',
+        '.markdown sup sup': 'baseline',
+        '.markdown sup sub': 'baseline',
+        '.markdown sub sup': 'baseline',
+        '.markdown sub sub': 'baseline',
+      });
     });
 
     it(`Scenario: Given code, h5 and h6 nested thirty or forty deep and mixed with small, sub, code and ruby annotations, when ${entry} renders them, then the sentence stays and no element of the fragment is smaller than TEXT_FLOOR in either container at either width`, () => {

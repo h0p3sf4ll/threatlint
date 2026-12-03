@@ -108,11 +108,10 @@
   // dialog and the other form controls dress as the application's own controls; the hidden,
   // popover and open attributes and their popover targets hide text or take an element out of its
   // fragment's box; color and bgcolor paint text in the page's own background colour; rp, canvas,
-  // meter, progress and template hold text the browser never shows; marquee and font; small, sub
-  // and sup, and ruby with its
-  // annotation rt (half its parent's size), which the browser draws smaller than their parent, so
-  // a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and h6 the same
-  // way); big, which the browser draws larger than its parent, so a nested run blows a sentence up
+  // meter, progress and template hold text the browser never shows; marquee and font; small, and
+  // ruby with its annotation rt (half its parent's size), which the browser draws smaller than
+  // their parent, so a nested run shrinks a sentence out of sight (the stylesheet floors code, h5,
+  // h6, sup and sub instead); big, which the browser draws larger than its parent, so a nested run blows a sentence up
   // to the browser's largest size (60 deep drew text 10,000px high); nobr, whose line never wraps,
   // so a finding card cuts it off; role (an alert, a dialog or a button to assistive technology),
   // inert (hidden from assistive technology and from find in page) and tabindex (a place in the
@@ -138,6 +137,9 @@
     ...['tfoot', 'time', 'tt', 'u', 'var', 'wbr'],
     // A collapsible section, which the pass at the end of writeMarkdown always opens.
     ...['details', 'summary'],
+    // A power or a formula. styles.css draws them at 0.83em, never under 8px, and one inside
+    // another at its parent's size and place, so a nested run neither shrinks nor climbs.
+    ...['sup', 'sub'],
   ]);
   const MARKDOWN_ATTRIBUTES = Object.freeze([
     ...['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title'],

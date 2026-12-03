@@ -880,6 +880,17 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'a nested sup or sub climbs: the stacked script row is seen',
+    mutations.stackScripts,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<sup proof-row=size-script stacked>'),
+      ),
+  );
+  await mutated(
     'the kernel allows nobr and inert: the completeness sweep sees both',
     mutations.allowOneNameMore,
     ['local #skills detail'],

@@ -374,12 +374,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
   `textarea`, `select`, `datalist`, `option`, `optgroup`, `rp`, `canvas`,
   `meter`, `progress`, `template`, `marquee`,
-  `font`, `small`, `sub`, `sup`, `nobr`, `ruby`, `rt` and `big` elements. A
+  `font`, `small`, `nobr`, `ruby`, `rt` and `big` elements. A
   removed element's text stays, in its line, except a template's, an
   audio's and a video's, which DOMPurify drops with them and the browser
-  never showed. So raw `<sub>`, `<sup>` and `<small>` in a model answer or
-  report read at the size of the text around them (H2O written with `sub`
-  reads H2O), and a ruby annotation reads inline after its base text. Raw
+  never showed. So raw `<small>` in a model answer or report reads at the
+  size of the text around it, and a ruby annotation reads inline after its
+  base text. Raw `<sup>` and `<sub>` are kept: `2<sup>128</sup>` reads as
+  two to the power 128, raised, and `H<sub>2</sub>O` as a formula, at
+  `max(0.83em, 8px)`; one inside another is drawn at its parent's size and
+  place (`vertical-align: baseline`), so a nested run neither shrinks nor
+  climbs (copied text still reads 2128). Raw
   `<big>` reads at the size of its line too: the browser draws it larger
   than its parent, so a nested run blew a sentence up to the browser's
   largest size (60 nested `big` elements drew text 10,000px high, in an
@@ -397,7 +401,7 @@ returns the parser's normalized href or `''`, and builds nothing.
   `KEPT_ATTRIBUTES`. No `data-*` attribute is kept (`ALLOW_DATA_ATTR:
   false`), since page scripts select by `[data-view]`, `[data-go-view]` and
   `[data-tip]`. Nesting cannot shrink text out of sight: a `code` inside a `code`
-  keeps its parent's size, and `.markdown code`, `h5` and `h6` keep their
+  keeps its parent's size, and `.markdown code`, `h5`, `h6`, `sup` and `sub` keep their
   ratio with an 8px floor, under every size honest Markdown has (the test
   works the sizes out from `styles.css` with the CSS reader). No element
   keeps a `name` (on `details` it makes an exclusive group, where opening
@@ -700,7 +704,8 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   and the proof finds the rows by that id), a `details` there without
   `open`, any element of a `tag-*` row (a
   forbidden element), a `small`, `ruby`, `rt` or `big` element on or inside
-  a row, text in a `size-*` row whose element computes a font size under
+  a row, a `sup` or `sub` inside another that is not at its parent's
+  baseline or an outermost one that is not raised or lowered, text in a `size-*` row whose element computes a font size under
   8px, an element of a row more than 32 levels below its `.markdown`
   article (the kernel's nesting limit; the `depth-*` rows nest 60 `div` and
   40 `blockquote` elements, and 31 `fieldset` and 31 `details` elements

@@ -317,6 +317,19 @@ function keepSizingAttributes(files) {
 }
 
 /**
+ * The stylesheet's rule for a sup or sub inside another loses its vertical-align: baseline, so a
+ * nested run climbs as the browser draws it: the fixtures' size-script row stacks.
+ */
+function stackScripts(files) {
+  return replacedPattern(
+    files,
+    'styles.css',
+    /\.markdown sub sub\s*\{\s*font-size:\s*1em;\s*vertical-align:\s*baseline;?/,
+    '.markdown sub sub{font-size:1em;',
+  );
+}
+
+/**
  * The kernel's allow-lists with one element and one attribute more, nobr and inert, that no other
  * row judges: only the completeness sweep (the sweep-* rows, judged against the lists the tests
  * write out) can see them.
@@ -398,6 +411,7 @@ module.exports = {
   keepBigElements,
   keepSizingAttributes,
   allowOneNameMore,
+  stackScripts,
   removeScript,
   throwAtLoad,
   consoleErrorAtLoad,

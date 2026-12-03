@@ -1001,6 +1001,82 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given rows holding sup and sub elements, when injections() reads the page, then a sup or sub inside another not at baseline is reported stacked and an outermost one not raised or lowered flat, once per row and element, and well placed ones are not', () => {
+    // [tag, computed vertical-align, children]; the row is a p in an article.
+    const build = (localName, placed, children = [], parent = null) => {
+      const node = {
+        localName,
+        placed,
+        parentElement: parent,
+        attributes: [],
+        getAttribute: () => null,
+        hasAttribute: () => false,
+      };
+      node.children = children.map(([tag, align, inner]) => build(tag, align, inner, node));
+      node.closest = selector =>
+        selector === 'sup, sub' && /^su[bp]$/.test(localName)
+          ? node
+          : (node.parentElement?.closest(selector) ?? null);
+      return node;
+    };
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const row = (name, children) => {
+      const node = build('p', 'baseline', children);
+      const id = `user-content-proof-row-${name}`;
+      node.attributes = [{ name: 'id', value: id }];
+      node.getAttribute = key => (key === 'id' ? id : null);
+      node.closest = () => null;
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const rows = [
+      row('scripts-good', [['sup', 'super', [['sub', 'baseline', [['sup', 'baseline']]]]]]),
+      row('scripts-stacked', [['sup', 'super', [['sup', 'super', [['sub', 'sub']]]]]]),
+      row('scripts-flat', [
+        ['sup', 'baseline'],
+        ['sub', 'sub'],
+      ]),
+    ];
+    const document = {
+      querySelectorAll: selector => (selector.includes('proof-row-') ? rows : []),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      getComputedStyle: node => ({ verticalAlign: node.placed, fontSize: '13px' }),
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<sup proof-row=scripts-stacked stacked>',
+        '<sub proof-row=scripts-stacked stacked>',
+        '<sup proof-row=scripts-flat flat>',
+      ],
+    );
+  });
+
+  it('Scenario: Given styles.css compact or laid out by Prettier, when stackScripts runs, then the rule for a sup or sub inside another loses its vertical-align and keeps its size, and a sheet without the rule throws', async () => {
+    const compact =
+      '.markdown sup sup,.markdown sup sub,.markdown sub sup,.markdown sub sub{font-size:1em;vertical-align:baseline}';
+    const pretty = await require('prettier').format(compact, { parser: 'css' });
+    for (const css of [compact, pretty]) {
+      const stacked = mutations
+        .stackScripts(new Map([['styles.css', Buffer.from(css)]]))
+        .get('styles.css')
+        .toString();
+      assert.doesNotMatch(stacked, /vertical-align/);
+      assert.match(stacked, /font-size:\s*1em/);
+    }
+    assert.throws(
+      () => mutations.stackScripts(new Map([['styles.css', Buffer.from('a{}')]])),
+      /anchor is gone from styles\.css/,
+    );
+    const sheet = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'));
+    assert.doesNotThrow(() => mutations.stackScripts(new Map([['styles.css', sheet]])));
+  });
+
   it('Scenario: Given sweep-* rows holding elements and attributes on and off the kernel lists, when injections() reads the page with those lists, then each element and attribute off them is reported with its row, the row mark is not, a row of another name is not judged by the lists, and without lists nothing is', () => {
     const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
     const element = (localName, attributes = {}, children = []) => {

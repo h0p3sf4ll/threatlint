@@ -99,7 +99,8 @@ const DATA_PROOF_ROWS = [
  * Rows that nest what sizes text against its parent, so a long enough run would shrink a sentence
  * out of sight: 40 code elements, 30 h6 each with a b inside it (an h6 opens inside the b, so they
  * really nest), 30 small elements (rows size-*, whose text capture.injections() requires at 8px or
- * more, with no small element left), and ruby with its annotation rt nested ten deep (no ruby or
+ * more, with no small element left), 30 sup and sub elements in turn (kept: the outermost raised,
+ * every inner one at its parent's place, and the text at 8px or more), and ruby with its annotation rt nested ten deep (no ruby or
  * rt element may be left). The code and heading rows nest past the kernel's MARKDOWN_DEPTH (32
  * elements below the article), so they end there: the 31st code and the 16th h6 hold their text,
  * which must still be 8px or more.
@@ -129,6 +130,7 @@ function nestingRows() {
     `<p id="proof-row-size-code">${nest('<code>', '</code>', 40, 'Text in 40 code elements.')}</p>`,
     `<div id="proof-row-size-heading">${nest('<h6><b>', '</b></h6>', 30, 'Text in 30 h6 and b.')}</div>`,
     `<p id="proof-row-size-small">${nest('<small>', '</small>', 30, 'Text in 30 small elements.')}</p>`,
+    `<p id="proof-row-size-script">Power ${nest('<sup><sub>', '</sub></sup>', 15, 'Text in 30 sup and sub.')}</p>`,
     `<p id="proof-row-ruby-nested">${ruby}</p>`,
     `<div id="proof-row-depth-div" title="${divs}">${nest('<div>', '</div>', 59, divs)}</div>`,
     `<div id="proof-row-depth-quote" title="${quotes}">${nest('<blockquote>', '</blockquote>', 40, quotes)}</div>`,
