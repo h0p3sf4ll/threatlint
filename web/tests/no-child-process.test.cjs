@@ -204,6 +204,33 @@ describe('Feature: the child-process guard refuses programs that are not on the 
     ]);
   });
 
+  it('Scenario: Given a verbatim Windows command line that quotes every argument when git starts then the guard judges the words git reads, as for the same words unquoted', t => {
+    if (process.platform !== 'win32') {
+      t.skip('windowsVerbatimArguments is ignored outside Windows');
+      return;
+    }
+    // web/lib/tools.cjs starts every Windows program this way; quoted, '--version' is still the
+    // option git reads, and a shell started verbatim keeps its own reading.
+    const run = runGuarded([
+      "const sync = cp.spawnSync('git', ['\"--version\"'], { encoding: 'utf8', windowsVerbatimArguments: true });",
+      "const file = cp.execFileSync('git', ['\"--version\"'], { encoding: 'utf8', windowsVerbatimArguments: true });",
+      "cp.execFile('git', ['\"--version\"'], { windowsVerbatimArguments: true }, (error, stdout) => {",
+      '  out.sync = sync.status; out.file = /^git version/.test(file); out.async = error ? error.code : /^git version/.test(stdout);',
+      '  out.calls = guard.calls.map(call => ({ command: call.command, refused: call.refused }));',
+      '  console.log(JSON.stringify(out));',
+      '});',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.result.sync, 0);
+    assert.equal(run.result.file, true);
+    assert.equal(run.result.async, true);
+    assert.deepEqual(run.result.calls, [
+      { command: 'git --version', refused: false },
+      { command: 'git --version', refused: false },
+      { command: 'git --version', refused: false },
+    ]);
+  });
+
   it('Scenario: Given restrict with one absolute path when that file starts then it runs, and the same program by name or any other program is refused', () => {
     const run = runGuarded([
       'guard.restrict([process.execPath]);',
@@ -374,6 +401,7 @@ describe('Feature: a preloaded guard follows the node processes the run starts',
       'program-name.cjs',
       'shell-words.cjs',
       'git-policy.cjs',
+      'windows-command-line.cjs',
     ]) {
       fs.copyFileSync(path.join(path.dirname(GUARD), name), path.join(helpers, name));
     }

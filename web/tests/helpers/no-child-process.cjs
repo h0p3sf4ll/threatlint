@@ -114,7 +114,8 @@ const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
 const { programName, isAbsoluteEntry } = require('./program-name.cjs');
-const { analyse, programsOf, shellExpands } = require('./shell-words.cjs');
+const { SHELLS, analyse, programsOf, shellExpands } = require('./shell-words.cjs');
+const { readWindowsCommandLine } = require('./windows-command-line.cjs');
 const {
   gitProblem,
   gitWriteProblem,
@@ -448,6 +449,19 @@ function commandText(file, args) {
   return [file, ...args].map(String).join(' ');
 }
 
+/**
+ * The words a program reads from the arguments a call gives it. With windowsVerbatimArguments Node
+ * writes them into the Windows command line as they are (web/lib/tools.cjs quotes each one itself),
+ * so a program other than a shell reads its words from that line by the C runtime's rules, and
+ * those words are what the guard judges. Elsewhere, and for a shell (Node's own shell: true
+ * included), the arguments are judged as given.
+ */
+function programWords(file, args, options, shell) {
+  if (process.platform !== 'win32' || !options?.windowsVerbatimArguments || shell) return args;
+  if (SHELLS.has(programName(file))) return args;
+  return readWindowsCommandLine(args.map(String).join(' '));
+}
+
 /** NODE_OPTIONS with this guard's --require added once. */
 function withGuardOption(value) {
   const current = typeof value === 'string' ? value : '';
@@ -778,7 +792,7 @@ function install() {
       const programs = check(
         'spawn',
         options.file,
-        args,
+        programWords(options.file, args, options, false),
         false,
         options.envPairs ?? process.env,
         options.cwd,
@@ -830,7 +844,7 @@ function install() {
     const programs = check(
       'spawnSync',
       file,
-      call.args,
+      programWords(file, call.args, call.options, shellOption(call.options)),
       shellOption(call.options),
       call.options.env ?? process.env,
       call.options.cwd,
@@ -845,7 +859,7 @@ function install() {
     const programs = check(
       'execFileSync',
       file,
-      call.args,
+      programWords(file, call.args, call.options, shellOption(call.options)),
       shellOption(call.options),
       call.options.env ?? process.env,
       call.options.cwd,

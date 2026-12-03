@@ -15,7 +15,11 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readWindowsArgument, startedArguments } = require('./helpers/windows-command-line.cjs');
+const {
+  readWindowsArgument,
+  readWindowsCommandLine,
+  startedArguments,
+} = require('./helpers/windows-command-line.cjs');
 
 const WINDOWS = process.platform === 'win32';
 
@@ -187,7 +191,32 @@ describe('Feature: a started program reads each argument as the checks read it',
           command,
         );
         assert.deepEqual(call.raw.map(readWindowsArgument), tools.parseReadCommand(command).args);
+        // libuv joins the words with spaces; the program reads the same words from that line.
+        assert.deepEqual(
+          readWindowsCommandLine(call.raw.join(' ')),
+          tools.parseReadCommand(command).args,
+        );
       }
+    },
+  );
+
+  it(
+    'Scenario: Given a Windows command line when it is read by the C runtime rules then quotes ' +
+      'group, \\" is a quote and backslashes are literal elsewhere, on every system',
+    () => {
+      assert.deepEqual(readWindowsCommandLine(String.raw`"a b" "" "\"x\"" "t\\" s\a "q""r"`), [
+        'a b',
+        '',
+        '"x"',
+        't\\',
+        String.raw`s\a`,
+        'q"r',
+      ]);
+      assert.deepEqual(readWindowsCommandLine('plain "two words"\ttab'), [
+        'plain',
+        'two words',
+        'tab',
+      ]);
     },
   );
 
