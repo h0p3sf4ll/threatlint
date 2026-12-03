@@ -468,8 +468,10 @@ class Scratch {
   }
 }
 
-// What shows that git acted: a marker it started.
+// What shows that git acted: a marker it started, text it printed, or text it left out.
 const startsMarker = name => scratch => scratch.markers().includes(name);
+const prints = text => (_scratch, output) => output.includes(text);
+const hides = text => (_scratch, output) => !output.includes(text);
 
 // The armour lines of a signature block git verifies with each signature program; the signature
 // itself is made up, so no signing program runs to make it.
@@ -546,6 +548,28 @@ function mergeRepo(scratch) {
   return root;
 }
 
+/** A repository whose configuration names a made-up file outside it, in the scratch folder. */
+function outsideFileCase(id, [section, name], outside, command, acted, row) {
+  return {
+    id,
+    rows: [row],
+    build: scratch => {
+      const root = scratch.repo('files');
+      // Work-tree changes for diff, and an untracked file for status.
+      scratch.write(path.join(root, 'a.txt'), 'alpha two\n');
+      scratch.write(path.join(root, 'b.txt'), 'beta two\n');
+      scratch.write(path.join(root, 'probe-untracked.txt'), 'untracked\n');
+      const target = path.join(scratch.folder, 'outside', `${name}-file`);
+      if (outside !== null) scratch.write(target, outside);
+      scratch.append(
+        path.join(root, '.git', 'config'),
+        `[${section}]\n\t${name} = ${Scratch.text(target)}\n`,
+      );
+      return { root, command, acted };
+    },
+  };
+}
+
 const CASES = [
   signatureCase('gpg.program', 'openpgp'),
   signatureCase('gpg.openpgp.program', 'openpgp'),
@@ -582,6 +606,46 @@ const CASES = [
       return { root, command: 'git show -m', acted: startsMarker('merge') };
     },
   },
+  outsideFileCase(
+    'diff.orderFile naming an outside file that puts b.txt first, with git diff --name-only',
+    ['diff', 'orderFile'],
+    'b.txt\na.txt\n',
+    'git diff --name-only',
+    prints('b.txt\na.txt'),
+    'diff.orderFile',
+  ),
+  outsideFileCase(
+    'diff.orderFile naming a missing outside file, whose path git prints when it fails',
+    ['diff', 'orderFile'],
+    null,
+    'git diff --name-only',
+    prints('orderFile-file'),
+    'diff.orderFile',
+  ),
+  outsideFileCase(
+    'mailmap.file naming an outside mailmap, with git log -1',
+    ['mailmap', 'file'],
+    'Leaked Outside Name <author@scratch.invalid>\n',
+    'git log -1',
+    prints('Leaked Outside Name'),
+    'mailmap.file',
+  ),
+  outsideFileCase(
+    'core.excludesFile naming an outside ignore file, with git status --porcelain',
+    ['core', 'excludesFile'],
+    'probe-untracked.txt\n',
+    'git status --porcelain',
+    hides('probe-untracked.txt'),
+    'core.excludesFile',
+  ),
+  outsideFileCase(
+    'core.attributesFile naming an outside attributes file, with git diff',
+    ['core', 'attributesFile'],
+    '*.txt -diff\n',
+    'git diff',
+    prints('Binary files'),
+    'core.attributesFile',
+  ),
 ];
 
 describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {

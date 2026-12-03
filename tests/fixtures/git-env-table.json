@@ -8,7 +8,11 @@
     ["gpg.ssh.program", "/dev/null/|"],
     ["log.showSignature", "false"],
     ["format.pretty", "medium"],
-    ["log.diffMerges", "separate"]
+    ["log.diffMerges", "separate"],
+    ["diff.orderFile", "/dev/null"],
+    ["mailmap.file", ""],
+    ["core.excludesFile", ""],
+    ["core.attributesFile", ""]
   ],
   "environment": {}
 }

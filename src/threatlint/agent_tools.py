@@ -498,6 +498,14 @@ _GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
     ("log.showSignature", "false"),
     ("format.pretty", "medium"),
     ("log.diffMerges", "separate"),
+    # No file outside the repository is read for these: an order file (the null device, since an
+    # empty value makes git fail; Git for Windows opens the exact text /dev/null as its null
+    # device), a mailmap, an ignore file and an attributes file (empty: none). The user's own
+    # ignore and attributes files under HOME are not read either.
+    ("diff.orderFile", "/dev/null"),
+    ("mailmap.file", ""),
+    ("core.excludesFile", ""),
+    ("core.attributesFile", ""),
 )
 _GIT_TABLE_VARIABLES: dict[str, str] = {}
 
