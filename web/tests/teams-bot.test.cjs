@@ -73,6 +73,10 @@ describe('Teams bot command routing', () => {
     assert.deepEqual(routes, EXPECTED_ROUTES);
   });
 
+  it('Scenario: Given bot.js, when COMMAND_TO_AGENT is read, then its commands keep the expected order', () => {
+    assert.deepEqual(Object.keys(routes), EXPECTED_COMMANDS);
+  });
+
   it('routes to every registered agent with its ordered skill bodies', () => {
     assert.deepEqual([...new Set(Object.values(routes))].sort(), Object.keys(SKILL_MAP).sort());
     // Evaluate only the prompt loader; do not import the bot, create a listener, or call a provider.
