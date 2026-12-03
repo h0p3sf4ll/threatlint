@@ -351,7 +351,7 @@ def test_given_the_known_drifts_when_listed_then_each_names_a_surface_and_is_mar
 
 
 @pytest.mark.parametrize("case", KERNEL.SURFACES["py.ci-fallback"].cases())
-def test_given_a_ci_mode_when_threatlint_cannot_be_imported_then_only_the_system_prompt_changes(
+def test_given_a_ci_mode_when_threatlint_cannot_be_imported_then_the_user_prompt_is_unchanged(
     case,
 ):
     with_package, without_package = KERNEL.ci_user_prompts(case)
@@ -427,17 +427,29 @@ def _ci_units() -> dict[tuple[str, str], str]:
 
 def test_given_every_ci_entry_point_when_listed_then_the_composition_table_names_exactly_the_jobs_that_run_appsec_api():
     units = _ci_units()
+    table = {(entry.path, entry.job): entry for entry in KERNEL.CI_ENTRYPOINTS}
 
-    assert sorted(units) == sorted(KERNEL.CI_ENTRYPOINTS)
+    assert len(table) == len(KERNEL.CI_ENTRYPOINTS)
+    assert sorted(units) == sorted(table)
     for key, body in units.items():
-        entry = KERNEL.CI_ENTRYPOINTS[key]
+        entry = table[key]
         installs = bool(re.search(r"pip install[^\n]*\s\.\s*$", body, re.MULTILINE))
-        assert entry == {"installs": installs, "findings": "--findings" in body}, key
+        assert (entry.installs, entry.findings) == (installs, "--findings" in body), key
         assert KERNEL.ci_composition(entry).split(";")[0] in KERNEL.SURFACES
 
 
+def test_given_a_ci_job_that_passes_findings_without_the_package_when_composed_then_all_three_outcomes_are_named():
+    job = KERNEL.CiJob("ci/threatlint-run.sh", "(file)", installs=False, findings=True)
+
+    assert KERNEL.ci_composition(job).split("; ") == [
+        "py.ci-fallback",
+        "py.ci-package when --findings is given in a threatlint checkout",
+        "fails with ImportError when --findings is given anywhere else",
+    ]
+
+
 def test_given_the_detect_xshell_jobs_when_composed_then_they_install_the_package_and_the_others_fall_back():
-    package = sorted(key for key, entry in KERNEL.CI_ENTRYPOINTS.items() if entry["installs"])
+    package = sorted((entry.path, entry.job) for entry in KERNEL.CI_ENTRYPOINTS if entry.installs)
 
     assert package == [
         (".github/workflows/appsec-detect-xshell.yml", "repository"),
@@ -567,11 +579,19 @@ def _installed_agent_files():
             yield client, files[pattern.format(agent=agent)]
 
 
-def _copied_skill_files():
+def _copied_files():
+    """The skills both installers copy and the commands the Claude installer copies."""
+    found = []
     for client in ("claude", "copilot"):
         for path, data in KERNEL.installed_bytes(client).items():
-            if path.endswith("/SKILL.md") and "/skills/threatlint-" in f"/{path}":
-                yield client, data
+            skill = path.endswith("/SKILL.md") and "/skills/threatlint-" in f"/{path}"
+            command = client == "claude" and re.fullmatch(r"\.claude/commands/[^/]+\.md", path)
+            if skill or command:
+                found.append((client, path, data))
+    kinds = {("commands" if "/commands/" in path else "skills") for _client, path, _data in found}
+    assert kinds == {"commands", "skills"}, kinds
+    for client, path, data in found:
+        yield f"{client}: {path}", data
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows behaviour")
@@ -581,21 +601,23 @@ def test_given_windows_when_the_installers_write_agent_files_then_they_are_crlf_
     copied commands and skills keep the repository's LF."""
     for client, data in _installed_agent_files():
         assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b""), client
-    for client, data in _copied_skill_files():
-        assert b"\r" not in data, client
+    for copied, data in _copied_files():
+        assert b"\r" not in data, copied
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS behaviour")
 def test_given_macos_when_the_installers_write_agent_files_then_every_file_is_lf():
-    """Defect, pinned as it is today (it differs from Windows): agent files and copied skills are LF."""
-    for client, data in [*_installed_agent_files(), *_copied_skill_files()]:
+    """Defect, pinned as it is today (it differs from Windows): agent files and the copied commands
+    and skills are LF."""
+    for client, data in [*_installed_agent_files(), *_copied_files()]:
         assert b"\r" not in data, client
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux behaviour")
 def test_given_linux_when_the_installers_write_agent_files_then_every_file_is_lf():
-    """Defect, pinned as it is today (it differs from Windows): agent files and copied skills are LF."""
-    for client, data in [*_installed_agent_files(), *_copied_skill_files()]:
+    """Defect, pinned as it is today (it differs from Windows): agent files and the copied commands
+    and skills are LF."""
+    for client, data in [*_installed_agent_files(), *_copied_files()]:
         assert b"\r" not in data, client
 
 

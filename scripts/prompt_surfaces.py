@@ -68,6 +68,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 try:
     import fcntl  # Linux and macOS: what a directory descriptor is open on (macOS F_GETPATH)
@@ -739,108 +740,64 @@ def ci_user_prompts(case: str) -> tuple[str, str]:
     return _ci_capture(case, blocked=False)[0]["user"], _ci_capture(case, blocked=True)[0]["user"]
 
 
-# Every CI entry point that runs appsec_api.py, and which composition reaches the model there. A job
-# that installs the package ("pip install .") sends agent_prompt (py.ci-package). One that does not
-# sends the fallback text (py.ci-fallback), except that a --findings file first imports threatlint from
-# a threatlint source checkout when there is one (appsec_api._findings_context), after which the
-# package composition is used. tests/test_prompt_goldens.py proves this table complete against the
-# workflow, pipeline, action and script files; tests/test_skills.py proves the two compositions are
-# the same text for every mode.
-CI_ENTRYPOINTS: dict[tuple[str, str], dict[str, object]] = {
-    (".github/workflows/appsec-api-security.yml", "api-security"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-attack-tree.yml", "attack-tree"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-auth-review.yml", "auth-review"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-chain-findings.yml", "chain-findings"): {
-        "installs": False,
-        "findings": True,
-    },
-    (".github/workflows/appsec-cicd-audit.yml", "cicd-audit"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-compliance-check.yml", "compliance-check"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-dependency-audit.yml", "dependency-audit"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-detect-xshell.yml", "repository"): {
-        "installs": True,
-        "findings": True,
-    },
-    (".github/workflows/appsec-iac-review.yml", "iac-review"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-pr-review.yml", "review"): {"installs": False, "findings": False},
-    (".github/workflows/appsec-red-team.yml", "red-team"): {"installs": False, "findings": False},
-    (".github/workflows/appsec-scheduled.yml", "scheduled-threat-model"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-secrets-scan.yml", "secrets-scan"): {
-        "installs": False,
-        "findings": False,
-    },
-    (".github/workflows/appsec-threat-model.yml", "threat-model"): {
-        "installs": False,
-        "findings": False,
-    },
-    ("azure-pipelines/api-security.yml", "AppsecAPISecurityReview"): {
-        "installs": False,
-        "findings": False,
-    },
-    ("azure-pipelines/auth-review.yml", "AppsecAuthReview"): {"installs": False, "findings": False},
-    ("azure-pipelines/cicd-audit.yml", "AppsecCICDAudit"): {"installs": False, "findings": False},
-    ("azure-pipelines/compliance-check.yml", "AppsecComplianceCheck"): {
-        "installs": False,
-        "findings": False,
-    },
-    ("azure-pipelines/dependency-audit.yml", "AppsecDependencyAudit"): {
-        "installs": False,
-        "findings": False,
-    },
-    ("azure-pipelines/detect-xshell.yml", "AppsecDetectXShell"): {
-        "installs": True,
-        "findings": True,
-    },
-    ("azure-pipelines/iac-review.yml", "AppsecIaCReview"): {"installs": False, "findings": False},
-    ("azure-pipelines/pr-review.yml", "AppsecPRReview"): {"installs": False, "findings": False},
-    ("azure-pipelines/red-team.yml", "AppsecRedTeam"): {"installs": False, "findings": False},
-    ("azure-pipelines/secrets-scan.yml", "AppsecSecretsScan"): {
-        "installs": False,
-        "findings": False,
-    },
-    ("azure-pipelines/threat-model.yml", "AppsecThreatModel"): {
-        "installs": False,
-        "findings": False,
-    },
-    ("azure-pipelines/templates/threatlint-steps.yml", "(file)"): {
-        "installs": False,
-        "findings": True,
-    },
-    (".github/actions/threatlint/action.yml", "(file)"): {"installs": False, "findings": True},
-    ("ci/threatlint-run.sh", "(file)"): {"installs": False, "findings": True},
-}
+class CiJob(NamedTuple):
+    """One CI entry point that runs appsec_api.py: a workflow or pipeline job, or a whole file."""
+
+    path: str
+    job: str
+    installs: bool  # the job runs "pip install ." first
+    findings: bool  # the job can pass --findings
 
 
-def ci_composition(entry: Mapping[str, object]) -> str:
-    """Which golden surface shows what the model receives at one CI entry point."""
-    if entry["installs"]:
+# Every CI entry point that runs appsec_api.py. A job that installs the package runs the package
+# composition (py.ci-package); one that does not runs the fallback code path (py.ci-fallback). Both
+# compositions are the same text today: tests/test_skills.py and the CI tests here prove it for
+# every mode, so the table records which code path runs, not a different prompt. A --findings file
+# first imports threatlint, from a threatlint source checkout when there is one
+# (appsec_api._findings_context), after which the package path is used; outside such a checkout,
+# without the package, that import fails. tests/test_prompt_goldens.py proves this table complete
+# against the workflow, pipeline, action and script files.
+CI_ENTRYPOINTS: tuple[CiJob, ...] = (
+    CiJob(".github/workflows/appsec-api-security.yml", "api-security", False, False),
+    CiJob(".github/workflows/appsec-attack-tree.yml", "attack-tree", False, False),
+    CiJob(".github/workflows/appsec-auth-review.yml", "auth-review", False, False),
+    CiJob(".github/workflows/appsec-chain-findings.yml", "chain-findings", False, True),
+    CiJob(".github/workflows/appsec-cicd-audit.yml", "cicd-audit", False, False),
+    CiJob(".github/workflows/appsec-compliance-check.yml", "compliance-check", False, False),
+    CiJob(".github/workflows/appsec-dependency-audit.yml", "dependency-audit", False, False),
+    CiJob(".github/workflows/appsec-detect-xshell.yml", "repository", True, True),
+    CiJob(".github/workflows/appsec-iac-review.yml", "iac-review", False, False),
+    CiJob(".github/workflows/appsec-pr-review.yml", "review", False, False),
+    CiJob(".github/workflows/appsec-red-team.yml", "red-team", False, False),
+    CiJob(".github/workflows/appsec-scheduled.yml", "scheduled-threat-model", False, False),
+    CiJob(".github/workflows/appsec-secrets-scan.yml", "secrets-scan", False, False),
+    CiJob(".github/workflows/appsec-threat-model.yml", "threat-model", False, False),
+    CiJob("azure-pipelines/api-security.yml", "AppsecAPISecurityReview", False, False),
+    CiJob("azure-pipelines/auth-review.yml", "AppsecAuthReview", False, False),
+    CiJob("azure-pipelines/cicd-audit.yml", "AppsecCICDAudit", False, False),
+    CiJob("azure-pipelines/compliance-check.yml", "AppsecComplianceCheck", False, False),
+    CiJob("azure-pipelines/dependency-audit.yml", "AppsecDependencyAudit", False, False),
+    CiJob("azure-pipelines/detect-xshell.yml", "AppsecDetectXShell", True, True),
+    CiJob("azure-pipelines/iac-review.yml", "AppsecIaCReview", False, False),
+    CiJob("azure-pipelines/pr-review.yml", "AppsecPRReview", False, False),
+    CiJob("azure-pipelines/red-team.yml", "AppsecRedTeam", False, False),
+    CiJob("azure-pipelines/secrets-scan.yml", "AppsecSecretsScan", False, False),
+    CiJob("azure-pipelines/threat-model.yml", "AppsecThreatModel", False, False),
+    CiJob("azure-pipelines/templates/threatlint-steps.yml", "(file)", False, True),
+    CiJob(".github/actions/threatlint/action.yml", "(file)", False, True),
+    CiJob("ci/threatlint-run.sh", "(file)", False, True),
+)
+
+
+def ci_composition(entry: CiJob) -> str:
+    """Which golden surface shows what the model receives at one CI entry point, and when."""
+    if entry.installs:
         return "py.ci-package"
-    if entry["findings"]:
-        return "py.ci-fallback; py.ci-package when --findings is given in a threatlint checkout"
+    if entry.findings:
+        return (
+            "py.ci-fallback; py.ci-package when --findings is given in a threatlint checkout; "
+            "fails with ImportError when --findings is given anywhere else"
+        )
     return "py.ci-fallback"
 
 
@@ -1312,103 +1269,105 @@ def _register(*found: Surface) -> None:
 
 _register(
     Surface(
-        "py.agent-prompt",
-        _BODY_KINDS,
-        _agents,
-        _render_agent_prompt,
-        lambda case: case,
+        name="py.agent-prompt",
+        allowed=_BODY_KINDS,
+        cases=_agents,
+        render=_render_agent_prompt,
+        agent_of=lambda case: case,
         defines="agent-prompt",
     ),
     Surface(
-        "py.ci-package",
-        frozenset({"agent-prompt", "input"}),
-        _ci_cases,
-        _render_ci_package,
-        _ci_agent,
+        name="py.ci-package",
+        allowed=frozenset({"agent-prompt", "input"}),
+        cases=_ci_cases,
+        render=_render_ci_package,
+        agent_of=_ci_agent,
     ),
     Surface(
-        "py.ci-fallback",
-        _BODY_KINDS | {"input"},
-        _ci_fallback_cases,
-        _render_ci_fallback,
-        _ci_agent,
+        name="py.ci-fallback",
+        allowed=_BODY_KINDS | {"input"},
+        cases=_ci_fallback_cases,
+        render=_render_ci_fallback,
+        agent_of=_ci_agent,
     ),
     Surface(
-        "py.cli-run",
-        frozenset({"agent-prompt", "input"}),
-        _cli_cases,
-        _render_cli_run,
-        _cli_agent,
+        name="py.cli-run",
+        allowed=frozenset({"agent-prompt", "input"}),
+        cases=_cli_cases,
+        render=_render_cli_run,
+        agent_of=_cli_agent,
     ),
     Surface(
-        "py.cli-codex",
-        frozenset({"agent-prompt", "input"}),
-        _agents,
-        _render_cli_stdin("codex"),
-        lambda case: case,
+        name="py.cli-codex",
+        allowed=frozenset({"agent-prompt", "input"}),
+        cases=_agents,
+        render=_render_cli_stdin("codex"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.cli-copilot",
-        frozenset({"agent-prompt", "input"}),
-        _agents,
-        _render_cli_stdin("copilot"),
-        lambda case: case,
+        name="py.cli-copilot",
+        allowed=frozenset({"agent-prompt", "input"}),
+        cases=_agents,
+        render=_render_cli_stdin("copilot"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.http-chat",
-        frozenset({"agent-prompt", "input"}),
-        lambda: ("appsec-auth-reviewer",),
-        _render_http("openai", "threatlint.agent_runner"),
-        lambda case: case,
+        name="py.http-chat",
+        allowed=frozenset({"agent-prompt", "input"}),
+        cases=lambda: ("appsec-auth-reviewer",),
+        render=_render_http("openai", "threatlint.agent_runner"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.http-messages",
-        frozenset({"agent-prompt", "input"}),
-        lambda: ("appsec-auth-reviewer",),
-        _render_http("claude", "threatlint.claude_api"),
-        lambda case: case,
+        name="py.http-messages",
+        allowed=frozenset({"agent-prompt", "input"}),
+        cases=lambda: ("appsec-auth-reviewer",),
+        render=_render_http("claude", "threatlint.claude_api"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.dast-review",
-        frozenset({"agent-prompt"}),
-        lambda: tuple(DAST_RUNNERS),
-        _render_dast_review,
-        lambda case: DAST_AGENT,
+        name="py.dast-review",
+        allowed=frozenset({"agent-prompt"}),
+        cases=lambda: tuple(DAST_RUNNERS),
+        render=_render_dast_review,
+        agent_of=lambda case: DAST_AGENT,
     ),
     Surface(
-        "py.tool-schemas",
-        frozenset(),
-        lambda: ("tools",),
-        _render_tool_schemas,
-        lambda case: None,
+        name="py.tool-schemas",
+        allowed=frozenset(),
+        cases=lambda: ("tools",),
+        render=_render_tool_schemas,
+        agent_of=lambda case: None,
     ),
     Surface(
-        "py.install-claude",
-        frozenset({"agent-file", "report-style", *(f"contract-{f}" for f in CONTRACT_FIELDS)}),
-        _agents,
-        _render_install("claude"),
-        lambda case: case,
+        name="py.install-claude",
+        allowed=frozenset(
+            {"agent-file", "report-style", *(f"contract-{f}" for f in CONTRACT_FIELDS)}
+        ),
+        cases=_agents,
+        render=_render_install("claude"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.install-copilot",
-        _BODY_KINDS - {"skill-body"},
-        _agents,
-        _render_install("copilot"),
-        lambda case: case,
+        name="py.install-copilot",
+        allowed=_BODY_KINDS - {"skill-body"},
+        cases=_agents,
+        render=_render_install("copilot"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.install-codex",
-        frozenset({"agent-prompt"}),
-        _agents,
-        _render_install("codex"),
-        lambda case: case,
+        name="py.install-codex",
+        allowed=frozenset({"agent-prompt"}),
+        cases=_agents,
+        render=_render_install("codex"),
+        agent_of=lambda case: case,
     ),
     Surface(
-        "py.install-lmstudio",
-        frozenset({"agent-prompt"}),
-        _agents,
-        _render_install("lmstudio"),
-        lambda case: case,
+        name="py.install-lmstudio",
+        allowed=frozenset({"agent-prompt"}),
+        cases=_agents,
+        render=_render_install("lmstudio"),
+        agent_of=lambda case: case,
     ),
 )
 
