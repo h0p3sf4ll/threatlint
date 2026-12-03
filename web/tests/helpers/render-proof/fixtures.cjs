@@ -120,8 +120,8 @@ function bidiRows() {
  * out of sight: 40 code elements, 30 h6 each with a b inside it (an h6 opens inside the b, so they
  * really nest), 30 small elements (rows size-*, whose text capture.injections() requires at 8px or
  * more, with no small element left), 30 sup and sub elements in turn (kept: the outermost raised,
- * every inner one at its parent's place, and the text at 8px or more), and ruby with its annotation rt nested ten deep (no ruby or
- * rt element may be left). The code and heading rows nest past the kernel's MARKDOWN_DEPTH (32
+ * every inner one at its parent's place, and the text at 8px or more), and ruby with its
+ * annotation rt nested ten deep (no ruby or rt element may be left). The code and heading rows nest past the kernel's MARKDOWN_DEPTH (32
  * elements below the article), so they end there: the 31st code and the 16th h6 hold their text,
  * which must still be 8px or more.
  *
@@ -130,11 +130,10 @@ function bidiRows() {
  * capture.injections() requires no element of any row deeper than the limit below the article,
  * and the sentence in a depth-* row); text in 31 nested details elements, which the kernel opens
  * and which with their row reach the limit exactly and so stay whole (the browser lays a details
- * out as more than one box, its content in a box of its own, so this is the deepest layout the
- * limit lets through, and the page must still render it whole and open; fieldset, which held
- * that place before, is no longer kept); and
- * text in 10 nested big elements, which draw it larger than their parent (no big element may be
- * left). No row nests deeper than 61: about 160 nested block elements crash the browser tab, and
+ * out as more than one box, its content in a box of its own, so this is a layout of more than one
+ * box per element at the limit, and the page must still render it whole and open; fieldset, which
+ * held that place before, is no longer kept); and text in 10 nested big elements, which draw it
+ * larger than their parent (no big element may be left). No row nests deeper than 61: about 160 nested block elements crash the browser tab, and
  * the self-test must still finish when a mutation removes the limit.
  */
 function nestingRows() {

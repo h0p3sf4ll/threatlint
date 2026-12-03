@@ -119,8 +119,9 @@
   //   from find in page, or a place in the focus order ahead of the page's controls.
   // - size, height, width and border: a rule or a table millions of pixels tall or wide pushes
   //   everything after it out of reach.
-  // - style; for, headers and every aria-*, which name an element by its id as written; every
-  //   data-*, since the page's scripts select by [data-view], [data-go-view] and [data-tip].
+  // - style: positions, hides or resizes text with no class at all.
+  // - for, headers and every aria-*: they name an element by its id as written.
+  // - every data-*: the page's scripts select by [data-view], [data-go-view] and [data-tip].
   // - name: on details it makes an exclusive group, so text could fold another section away.
   // - the landmarks header, footer, main, nav, aside, search and section: they carry the page's
   //   own structure to assistive technology, and meet the bare nav and main rules of styles.css.
@@ -245,8 +246,8 @@
     showOverrides(container);
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
     // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
-    // The element and its text stay. Only the depth walk runs between the write above and this
-    // pass, and it removes elements, never adds one or a class.
+    // The element and its text stay. Only the depth walk and showOverrides run between the write
+    // above and this pass; neither adds an element or a class.
     for (const element of container.querySelectorAll('[class]')) {
       if (!rendererClass(element)) element.removeAttribute('class');
     }

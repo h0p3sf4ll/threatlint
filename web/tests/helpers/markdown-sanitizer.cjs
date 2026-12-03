@@ -18,15 +18,13 @@
  *   profile's, or ALLOWED_ATTR), with data-* unless ALLOW_DATA_ATTR is false and aria-* unless
  *   ALLOW_ARIA_ATTR is false. The tag allowlist is the html profile's (USE_PROFILES) or
  *   ALLOWED_TAGS, never both. A tag outside the allowlist or in FORBID_TAGS is removed and its
- *   content kept, as
- *   DOMPurify's KEEP_CONTENT does, except the elements of its FORBID_CONTENTS default (audio,
- *   video, template, svg, math and the others it lists), whose content DOMPurify drops with them.
- *   URL values are not judged here:
- *   the kernel's link pass and the hostile-URL table cover them, and the rendering proof runs the
- *   real DOMPurify in Chromium.
+ *   content kept, as DOMPurify's KEEP_CONTENT does, except the elements of its FORBID_CONTENTS
+ *   default (audio, video, template, svg, math and the others it lists), whose content DOMPurify
+ *   drops with them. URL values are not judged here: the kernel's link pass and the hostile-URL
+ *   table cover them, and the rendering proof runs the real DOMPurify in Chromium.
  * - parseMarkup(html) and toFake(document, nodes): the small markup reader both use, for the
  *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements,
- *   the named references marked writes and every numeric one, which the browser decodes too).
+ *   the named references marked writes and the numeric ones codePointOf describes).
  */
 
 const fs = require('node:fs');
@@ -136,7 +134,7 @@ TABLE_PARTS.add('td').add('table');
 // Takes every byte after it as its text and cannot be closed, so it would swallow the rest of the
 // fixture: left out of the sweep (DOMPurify drops it with its content, FORBID_CONTENTS).
 const SWEEP_UNCLOSABLE = new Set(['plaintext']);
-// Attributes DOMPurify judges by pattern, not by list: aria-*, data-* and event handlers, and style.
+// Attributes DOMPurify judges by pattern, not by list (aria-*, data-*, event handlers), and style.
 const SWEEP_PATTERN_ATTRIBUTES = [
   ...['aria-label', 'aria-controls', 'aria-describedby', 'aria-hidden', 'aria-owns'],
   ...['data-tip', 'data-go-view', 'data-view', 'style'],
@@ -171,7 +169,11 @@ function sweepMarkup() {
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
-/** A numeric reference as the browser reads it: one past U+10FFFF, or a surrogate, is U+FFFD. */
+/**
+ * A numeric reference that ends in a semicolon (decode reads no other), with the browser's U+FFFD
+ * cases: zero, past U+10FFFF or a surrogate. Not modelled: the browser's windows-1252 reading of
+ * 128 to 159 (&#150; is an en dash there, U+0096 here), which no row uses.
+ */
 function codePointOf(reference) {
   const hex = /^#x/i.test(reference);
   const value = parseInt(reference.slice(hex ? 2 : 1), hex ? 16 : 10);

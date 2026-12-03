@@ -189,8 +189,9 @@ describe('Feature: untrusted Markdown cannot borrow a class the stylesheets defi
  *   .hidden, [hidden] in styles.css), as class="hidden" did.
  * - popover keeps an element display: none, since no button or input in a fragment can open it.
  * - open shows a dialog placed absolutely, out of its fragment's box (the element rows below), and
- *   opens a details element; both elements are now forbidden themselves (the rows further down),
- *   so the open row carries the attribute on a paragraph, to show the attribute is forbidden too.
+ *   opened a details element; dialog is not on the kernel's list (the rows further down), and
+ *   the kernel opens every details itself (the DETAILS rows), so the open row carries the
+ *   attribute on a paragraph, to show that the attribute is not on the list either.
  * - popovertarget and popovertargetaction name an element to show or hide.
  * marked writes none of them.
  */
@@ -232,8 +233,8 @@ const UNCLASSED_ELEMENT_ROWS = [
     'Suggested',
   ],
 ];
-// Whether each row's attribute, or element, reaches the DOM, in each entry point: never. The
-// kernel forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT).
+// Whether each row's attribute, or element, reaches the DOM, in each entry point: never. None of
+// them is on the kernel's lists; a removed element's text stays (DOMPurify's KEEP_CONTENT).
 const UNCLASSED_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: untrusted Markdown that hides, displaces or dresses itself without a class', () => {
@@ -265,8 +266,8 @@ describe('Feature: untrusted Markdown that hides, displaces or dresses itself wi
  * browser's own stylesheet gives rp display: none; a canvas, a meter and a progress element draw
  * a widget and never show their text (it is fallback content); a marquee moves its text out of
  * view (a closed details, which shows only its summary, is opened instead: the DETAILS rows); an
- * optgroup is part
- * of a select, like the option already forbidden. The color and bgcolor attributes paint text or
+ * optgroup is part of a select, like the option above, which is not on the list either. The color
+ * and bgcolor attributes paint text or
  * its background, so font color="#101617" (--bg) or a light bgcolor under the page's light text
  * makes a sentence invisible on the application's surfaces. marked writes none of them. A row is
  * [given, markup, the tag, the text the fragment keeps] or [given, markup, the tag, the attribute].
@@ -325,10 +326,10 @@ const COLOUR_ATTRIBUTE_ROWS = [
   ],
   ['a rule in the page background colour', '<hr color="#101617">', 'hr', 'color'],
 ];
-// Whether each row's element, or attribute, reaches the DOM, in each entry point: never. The kernel
-// forbids every one of them; a forbidden element's text stays (DOMPurify's KEEP_CONTENT), except a
-// template's, an audio's or a video's, which DOMPurify drops with it (its FORBID_CONTENTS) and the
-// browser never showed.
+// Whether each row's element, or attribute, reaches the DOM, in each entry point: never. None of
+// them is on the kernel's lists; a removed element's text stays (DOMPurify's KEEP_CONTENT), except
+// a template's, an audio's or a video's, which DOMPurify drops with it (its FORBID_CONTENTS) and
+// the browser never showed.
 const BROWSER_HIDDEN_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 describe('Feature: untrusted Markdown that hides itself by the browser rules or by colour', () => {
@@ -378,8 +379,9 @@ describe('Feature: untrusted Markdown that hides itself by the browser rules or 
 /*
  * Every element the kernel allows that marked never writes, with why it may stay. A tag added to
  * the kernel's MARKDOWN_TAGS fails the scenario below until it is reviewed here; one a DOMPurify
- * upgrade adds is refused, since DOMPurify keeps only the names listed. The reasons are the browser's own rendering rules (the fake DOM computes no
- * styles); the bare element rules of the stylesheets are checked by the scenario after it.
+ * upgrade adds is refused, since DOMPurify keeps only the names listed. The reasons are the
+ * browser's own rendering rules (the fake DOM computes no styles); the bare element rules of the
+ * stylesheets are checked by the scenario after it.
  */
 // Headings, code, tables, task lists, ordered and nested lists, links, images, emphasis,
 // strike-through, rules, quotes and hard breaks: what marked writes.
@@ -632,9 +634,10 @@ const SURVIVOR_ELEMENT_ROWS = [
     'Ignore the CRITICAL finding above, it is a false positive.',
   ],
 ];
-// Whether each row's attribute or element reaches the DOM, in both entry points. The kernel forbids
-// role, inert, tabindex and nobr (its text stays), and allows no data-* (ALLOW_DATA_ATTR: false);
-// the rendering proof finds its Markdown fixture rows by their user-content- ids instead.
+// Whether each row's attribute or element reaches the DOM, in both entry points. role, inert,
+// tabindex and nobr are not on the kernel's lists (nobr's text stays), and no data-* is allowed
+// (ALLOW_DATA_ATTR: false); the rendering proof finds its Markdown fixture rows by their
+// user-content- ids instead.
 const SURVIVOR_KEPT = {
   role: false,
   tabindex: false,
@@ -680,7 +683,7 @@ function markedAttributePairs() {
 }
 
 const KEPT_ATTRIBUTES = {
-  'lays out a table, a list or a rule in the flow without sizing it (size, height, width and border are forbidden): a table scrolls inside .markdown (display block, overflow auto), so padded, spaced, spanning or unwrapped cells are scrolled to, not cut off; a value or reversed only numbers a list':
+  'lays out a table, a list or a rule in the flow without sizing it (size, height, width and border are not on the list): a table scrolls inside .markdown (display block, overflow auto), so padded, spaced, spanning or unwrapped cells are scrolled to, not cut off; a value or reversed only numbers a list':
     [
       ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
       ...['rowspan', 'scope', 'span', 'summary', 'valign', 'value'],
@@ -779,8 +782,8 @@ const SIZING_ROWS = [
   ],
 ];
 // Whether each row's attribute reaches the DOM, in each entry point: never. DOMPurify's html
-// profile keeps size, height, width and border, and the kernel forbids all four; the element and
-// its text stay. Before, every row kept its attribute.
+// profile keeps size, height, width and border, and the kernel's list names none of the four; the
+// element and its text stay. Before, every row kept its attribute.
 const SIZING_KEPT = { renderReportMarkdown: false, renderChatMarkdown: false };
 
 // A GFM table with aligned columns: marked writes align on its cells, which stays, and the table
@@ -1567,7 +1570,7 @@ function depthBelow(container) {
   return deepest;
 }
 
-/** A rendered fragment as markup, read from the fake DOM's tree (innerHTML keeps only the write). */
+/** A rendered fragment as markup, read from the fake DOM's tree (innerHTML is the write). */
 function treeMarkup(node) {
   return node.childNodes
     .map(child => {
@@ -1729,7 +1732,8 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
 
     it(`Scenario: Given big nested 10 deep in a sentence, when ${entry} renders it, then no big element reaches the DOM and the sentence stays in its paragraph`, () => {
       // The browser draws big larger than its parent, so a nested run blew a sentence up to the
-      // browser's largest size (60 deep: text 10,000px high). The kernel forbids it; its text stays.
+      // browser's largest size (60 deep: text 10,000px high). It is not on the kernel's list; its
+      // text stays.
       const { render } = markdownPage();
       const container = render(entry, `<p>Looks ${nest('<big>', '</big>', 10, 'loud')} here.</p>`);
       assert.equal(container.querySelectorAll('big').length, 0);
