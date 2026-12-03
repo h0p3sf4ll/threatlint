@@ -2051,8 +2051,9 @@ function everyCorpus() {
  * in the report reader, #detail-content in the skill dialog and #chat-messages in chat. A rule or
  * a script lookup that names details, summary, sup or sub reaches Markdown's own unless it is a
  * .markdown rule (the Markdown's own), carries :where(:not(.markdown *)), or names a class or an
- * id that no element on the way to a container has: Markdown keeps no class and every id it keeps
- * starts user-content-, so the guard must sit on the application's own markup. The names on the
+ * id that no element on the way to a container has: Markdown keeps no class but language-<word>
+ * on code and every id it keeps starts user-content-, so the guard must sit on the application's
+ * own markup, at or above the disclosure element (guarded() says where). The names on the
  * way are read from index.html (each container and its ancestors), from the elements the scripts
  * build around a container (MARKDOWN_WRAPPERS) and from the classes a script puts on body. An
  * attribute alone guards nothing (a kernel-opened details has open, and body has
@@ -2118,13 +2119,34 @@ function namesOnTheWay() {
   return names;
 }
 
-/** Whether a selector naming a disclosure element cannot reach one of rendered Markdown. */
+// A class or an id rendered Markdown itself can carry: the kernel keeps the language-<word> class
+// marked writes on the code of a fenced block (raw <code class="language-x"> too), and every id
+// it keeps starts user-content-. Such a name guards nothing, wherever it stands.
+const MARKDOWN_OWN_NAME = /^(?:\.language-|#user-content-)/;
+
+/**
+ * Whether a selector naming a disclosure element cannot reach one of rendered Markdown. Only the
+ * first compound that names details, summary, sup or sub and the compounds before it (its
+ * ancestors) can carry a guarding class or id: a compound after it sits inside or beside that
+ * element, where Markdown writes what it likes. :where(:not(.markdown *)) guards from that
+ * compound or any after it (an element outside .markdown has no ancestor or sibling inside it),
+ * never from an ancestor: body is outside .markdown and holds every container.
+ */
 function guarded(selector, onTheWay) {
   if (/^\.markdown(?![\w-])/.test(selector)) return true;
-  if (selector.includes(':where(:not(.markdown *))')) return true;
-  const bare = selector.replace(/:(?:not|where|is|has)\([^()]*\)/g, '');
-  const names = bare.match(/[.#][A-Za-z_][\w-]*/g) || [];
-  return names.some(name => !onTheWay.has(name));
+  const compounds = selector.split(/\s*[\s>+~]\s*(?![^(]*\))/);
+  const at = compounds.findIndex(compound => DISCLOSURE_TAG.test(compound));
+  if (at === -1) return true;
+  if (compounds.slice(at).some(compound => compound.includes(':where(:not(.markdown *))')))
+    return true;
+  const names = compounds
+    .slice(0, at + 1)
+    .flatMap(
+      compound =>
+        compound.replace(/:(?:not|where|is|has)\([^()]*\)/g, '').match(/[.#][A-Za-z_][\w-]*/g) ||
+        [],
+    );
+  return names.some(name => !MARKDOWN_OWN_NAME.test(name) && !onTheWay.has(name));
 }
 
 /**
@@ -2199,6 +2221,36 @@ describe("Feature: no rule or script of the application reaches a details, summa
       entry => !guarded(entry.replace(/^[^:]+: /, ''), onTheWay),
     );
     // The CSS reader writes a combinator without the spaces around it.
+    const compact = selector => selector.replace(/\s*([>+~])\s*/g, '$1');
+    assert.deepEqual(
+      reaching,
+      added.map(selector => `styles.css: ${compact(selector)}`),
+    );
+  });
+
+  it('Scenario: Given a scratch copy of styles.css with rules that name a class or an id Markdown keeps below a disclosure element, or carry the guard on an ancestor of one, when the pin reads it, then each is reported as reaching rendered Markdown, and a .markdown or guarded rule beside them is not', () => {
+    const onTheWay = namesOnTheWay();
+    const added = [
+      'details code.language-diff',
+      'details pre > code.language-scan-prose',
+      'summary ~ #user-content-x',
+      'body:where(:not(.markdown *)) details > p',
+      'code.language-x details',
+    ];
+    const beside = [
+      '.markdown details > *',
+      'details:where(:not(.markdown *)) p',
+      '.operations-details details code.language-x',
+    ];
+    const scratch = `${fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8')}\n${[
+      ...added,
+      ...beside,
+    ]
+      .map(selector => `${selector} { display: none; }`)
+      .join('\n')}\n`;
+    const reaching = disclosureSelectors({ 'styles.css': scratch }).filter(
+      entry => !guarded(entry.replace(/^[^:]+: /, ''), onTheWay),
+    );
     const compact = selector => selector.replace(/\s*([>+~])\s*/g, '$1');
     assert.deepEqual(
       reaching,
