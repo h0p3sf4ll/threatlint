@@ -493,3 +493,32 @@ def test_given_the_tool_schemas_when_offered_to_models_then_the_names_and_parame
         "Grep": (["pattern"], ["flags", "path", "pattern"]),
         "Glob": (["pattern"], ["pattern"]),
     }
+
+
+@pytest.mark.parametrize(
+    ("command", "tail"),
+    [
+        ("cat src/app.py", ["cat", "src/app.py"]),
+        ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
+        ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
+        ("find src -name '*.py' -type f", ["find", "src", "-name", "*.py", "-type", "f"]),
+        ("grep -rn token src", ["grep", "-rn", "token", "src"]),
+        ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
+        ("git rev-list --all", ["rev-list", "--all"]),
+        ("git log -- '*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "*.py"]),
+        ("git ls-files 'src/*.py'", ["ls-files", "src/*.py"]),
+    ],
+)
+def test_given_an_honest_inspection_command_when_validated_then_it_runs_with_its_arguments(
+    repo, command, tail
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    assert argv[-len(tail) :] == tail
+
+
+def test_given_a_wildcard_operand_that_climbs_out_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run
+):
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), "cat 'x*/../../outside.txt'") == OUTSIDE_REFUSAL
+    assert calls == []

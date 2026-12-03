@@ -200,6 +200,64 @@ describe('Feature: the Bash inspection tool path boundary', () => {
   );
 });
 
+describe('Feature: honest inspection commands keep running through the Bash tool', () => {
+  // Each row starts its program once with the arguments as given (git behind its fixed prefix).
+  const HONEST = [
+    'sort -u src/a.js',
+    'sort -t, -k 2 src/a.js',
+    'sort -t , -k 2 src/a.js',
+    'sort -n src/a.js',
+    'sort -c src/a.js',
+    'sort --check src/a.js',
+    // In a short cluster the letter after -t is the separator and the letters after -S a size.
+    'sort -to -k 2 src/a.js',
+    'sort -uS1T src/a.js',
+    'sort --random-source=src/a.js src/a.js',
+    'cat src/a.js',
+    'wc -l src/a.js',
+    'file src/a.js',
+    'file -b src/a.js',
+    'uniq src/a.js',
+    'uniq -c src/a.js',
+    'find . -name "*.py"',
+    "find src -name '*.js' -type f",
+    "rg -g '*.js' visible",
+    "rg --glob 'src/**/*.js' visible src",
+    "rg '--glob=src/**/*.js' visible",
+    'grep -rn visible src',
+    'git log -p',
+    'git rev-list --all',
+    "git log -- '*.js'",
+    "git ls-files 'src/*.js'",
+    "git log -- ':(glob)src/**/*.js'",
+  ];
+
+  it(
+    'Scenario: Given an honest read-only command when Bash runs then its program starts once ' +
+      'with the arguments as given',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of HONEST) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(tools.isCommandSafe(command), true, command);
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+        const { program, args } = tools.parseReadCommand(command);
+        assert.equal(calls[0].file, program, command);
+        if (program !== 'git') {
+          assert.deepEqual(calls[0].args, args, command);
+          continue;
+        }
+        // git: the subcommand, then (log, show and diff) the driver switches, then the rest.
+        const [subcommand, ...rest] = args;
+        const at = calls[0].args.indexOf(subcommand);
+        assert.ok(at > 0, command);
+        assert.deepEqual(calls[0].args.slice(calls[0].args.length - rest.length), rest, command);
+      }
+    },
+  );
+});
+
 describe('Feature: tool child processes get a minimal environment', () => {
   const PARENT_HOME = path.join(os.tmpdir(), 'threatlint-pin-parent-home');
 
