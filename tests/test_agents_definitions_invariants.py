@@ -540,16 +540,16 @@ def test_given_the_copilot_secrets_scanner_when_read_then_it_still_shows_a_parti
     assert "masked value" not in text
 
 
-# Defect, pinned as it is today: the code reviewer's posture reports chained findings at the
-# combined severity, which bypasses the chain analyst's rule that a THEORETICAL link caps a chain
-# at its most severe component.
-def test_given_the_code_reviewer_posture_when_read_then_it_still_reports_combined_severity():
+# The code reviewer's posture follows the chain analyst's rule: a chain is rated at the combined
+# severity only when every link has evidence; a THEORETICAL link keeps the component maximum.
+def test_given_the_code_reviewer_posture_when_read_then_only_evidenced_links_uplift_a_chain():
     text = flat_role("appsec-code-reviewer")
     assert (
         "**Chain findings.** A low-severity finding that enables a higher-severity one must be "
-        "reported at the combined severity."
+        "reported as a chain; rate it at the combined severity only when every link is CONFIRMED "
+        "or PLAUSIBLE with cited evidence; a THEORETICAL link keeps the component maximum."
     ) in text
-    assert "THEORETICAL link caps" not in text
+    assert "must be reported at the combined severity." not in text
 
 
 def test_given_the_code_reviewer_posture_when_read_then_escalation_names_the_missing_assumption():
