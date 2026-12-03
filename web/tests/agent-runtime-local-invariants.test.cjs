@@ -357,10 +357,12 @@ describe('Feature: the CLI child environments match variable names as the platfo
     assert.equal(env.PATH, '/usr/bin');
   });
 
-  // Defect, pinned as it is today: the provider keys are removed by their exact spelling.
-  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key reaches the child', () => {
-    const env = claudeCode.childEnv({ ...explorer, Anthropic_Api_Key: 'sk-ant-fixture' }, 'win32');
-    assert.equal(env.Anthropic_Api_Key, 'sk-ant-fixture');
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key is removed and the rest is kept as spelled', () => {
+    const env = claudeCode.childEnv(
+      { ...explorer, Anthropic_Api_Key: 'sk-ant-fixture', aws_bearer_token_bedrock: 'b-fixture' },
+      'win32',
+    );
+    assert.deepEqual(env, explorer);
   });
 
   it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for linux then it is a different variable and is kept', () => {
