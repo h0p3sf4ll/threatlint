@@ -129,6 +129,40 @@ Verify the deployed release through the public hostname:
 
 Mocked-issuer tests and local process-mode tests do not establish these live results. Record any unavailable social provider, organization entitlement, real-member account or optional workflow tool as an explicit verification limit.
 
+## Compression
+
+The HTTPS server in `deploy/nginx/threatlint-web.conf` compresses the page's static text with gzip: stylesheets (`text/css`), scripts (`text/javascript`) and SVG images, when a response is at least 1024 bytes. That cuts the Workbench page from about 1.2 MB to about 0.3 MB. Neither the gateway nor the Workbench compresses anything itself.
+
+What is not compressed, and why:
+
+- **API answers** (`application/json` and the other API types). They carry tokens next to text the requester controls. Compressing the two together over TLS lets an observer guess a token from the response sizes (the BREACH attack).
+- **Event streams** (`text/event-stream`): a compressed stream stalls.
+- **Images, video, PDF and Office files**: they are compressed already.
+
+nginx always compresses `text/html` once gzip is on. That is safe because every HTML response is a static file (`index.html`, `login.html`) or a fixed page with no secret in it; `web/tests/deploy-compression-pins.test.cjs` keeps that true.
+
+`scripts/update-app-server.sh` does not touch nginx. To apply a changed site file, first update the release, then as root:
+
+```sh
+sudo diff -u /etc/nginx/sites-available/threatlint-web /opt/threatlint/current/deploy/nginx/threatlint-web.conf
+sudo cp /etc/nginx/sites-available/threatlint-web /root/threatlint-web.nginx.bak
+sudo install -o root -g root -m 0644 /opt/threatlint/current/deploy/nginx/threatlint-web.conf /etc/nginx/sites-available/threatlint-web
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+The diff should show only the compression lines. If it shows anything else, the server's copy has local changes: review them before installing. If `nginx -t` fails, put the backup back with `sudo install -o root -g root -m 0644 /root/threatlint-web.nginx.bak /etc/nginx/sites-available/threatlint-web` and do not reload.
+
+Check it from any machine. Send `Accept-Encoding: gzip` and look for `Content-Encoding: gzip` and `Vary: Accept-Encoding` in the answer:
+
+```sh
+curl -sS -o /dev/null -D - -H 'Accept-Encoding: gzip' https://app.threatlint.dev/login.css
+curl -sS -o /dev/null -D - -H 'Accept-Encoding: gzip' https://app.threatlint.dev/vendor/auth0-spa-js.js
+curl -sS -o /dev/null -D - -H 'Accept-Encoding: gzip' https://app.threatlint.dev/auth/config
+```
+
+The first two answers show `Content-Encoding: gzip`. The `/auth/config` answer is JSON and shows no `Content-Encoding` line (it is also under 1024 bytes, so this is only a sanity check; the tests pin that JSON is never in the list). Without the `Accept-Encoding` header, no answer is compressed.
+
 ## Updates and recovery
 
 Keep the application checkout, gateway state, company registry and Docker volumes distinct. To update, stop `threatlint-web`, select the reviewed release in `/opt/threatlint/current`, install production dependencies, rebuild the profile image and restart the service. Stopping the gateway closes its active workers while preserving volumes.
