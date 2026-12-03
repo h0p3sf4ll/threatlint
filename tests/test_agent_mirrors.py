@@ -7,7 +7,11 @@ those copies as they are today, byte for byte where a copy follows a rule, and n
 do not follow one as defects. Nothing here runs a scanner, a model or a network call.
 """
 
+import ast
+import importlib.util
 import json
+import shutil
+import sys
 import tomllib
 from pathlib import Path
 
@@ -219,3 +223,414 @@ def test_given_the_script_mirrors_when_listed_then_copies_and_own_scripts_are_cl
     assert (ROOT / ".claude" / "scripts" / "md_to_pdf.py").read_bytes() == (
         DATA / "scripts" / "md_to_pdf.py"
     ).read_bytes()
+
+
+# ── The generator: scripts/agent_mirrors.py ──────────────────────────────────────────────────
+
+SCRIPT = ROOT / "scripts" / "agent_mirrors.py"
+COPIED = (
+    "src/threatlint/data/agents",
+    "src/threatlint/data/commands",
+    "src/threatlint/data/skills",
+    "src/threatlint/data/scripts",
+    "src/threatlint/data/agent-skills.json",
+    ".claude/agents",
+    ".claude/commands",
+    ".claude/skills",
+    ".claude/scripts",
+    ".agents/skills",
+    ".codex/agents",
+    ".codex/skills",
+    ".github/agents",
+    ".github/skills",
+    ".github/scripts",
+)
+
+
+@pytest.fixture(scope="module")
+def mirrors():
+    spec = importlib.util.spec_from_file_location("threatlint_agent_mirrors", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    yield module
+    sys.modules.pop(spec.name, None)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A synthetic checkout holding only the canonical trees and their mirrors."""
+    root = tmp_path / "repo"
+    for relative in COPIED:
+        source = ROOT / relative
+        if source.is_dir():
+            shutil.copytree(
+                source, root / relative, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+            )
+        else:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, root / relative)
+    return root
+
+
+def snapshot(root):
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def demo_agent(root, description='"Use for a synthetic demo review."', body="Demo body.\n"):
+    agent = (
+        f"---\nname: appsec-demo\ndescription: {description}\ntools: Read\n"
+        f"skills: [threatlint-evidence-analysis]\n---\n\n{body}"
+    )
+    (root / "src/threatlint/data/agents/appsec-demo.md").write_bytes(agent.encode())
+    registry = root / "src/threatlint/data/agent-skills.json"
+    skills = json.loads(registry.read_text(encoding="utf-8"))
+    skills["appsec-demo"] = ["threatlint-evidence-analysis", "threatlint-actionable-reporting"]
+    registry.write_text(json.dumps(skills), encoding="utf-8")
+
+
+def test_given_the_repository_when_checked_then_every_mirror_matches_its_source(mirrors):
+    # The drift gate: run py -3 scripts/agent_mirrors.py after editing canonical text.
+    assert mirrors.check(ROOT) == []
+
+
+def test_given_the_repository_when_expected_files_are_listed_then_every_mirror_folder_is_covered(
+    mirrors,
+):
+    expected = mirrors.expected_files(ROOT)
+    folders = {}
+    for path in expected:
+        parts = path.split("/")
+        folder = "/".join(parts[:2])
+        folders[folder] = folders.get(folder, 0) + 1
+
+    assert folders == {
+        ".claude/agents": 24,
+        ".claude/commands": 46,
+        ".agents/skills": 28,
+        ".github/skills": 28,
+        ".codex/agents": 23,
+        ".codex/skills": 23,
+        ".github/agents": 10,
+        ".github/scripts": 15,
+        ".claude/scripts": 1,
+    }
+    assert not set(expected) & set(mirrors.HAND_MAINTAINED)
+    assert not any(path.startswith(("src/", ".claude/skills/")) for path in expected)
+
+
+def test_given_an_unchanged_copy_when_written_then_no_file_changes(mirrors, repo):
+    before = snapshot(repo)
+
+    assert mirrors.write(repo) == []
+    assert snapshot(repo) == before
+
+
+def test_given_one_changed_byte_in_a_command_copy_when_checked_then_only_that_file_differs(
+    mirrors, repo
+):
+    target = repo / ".claude/commands/threat-model.md"
+    target.write_bytes(target.read_bytes() + b" ")
+
+    assert mirrors.check(repo) == [".claude/commands/threat-model.md differs"]
+
+
+def test_given_a_stray_toml_when_checked_then_it_is_unexpected_and_writing_keeps_it(mirrors, repo):
+    stray = repo / ".codex/agents/old-agent.toml"
+    stray.write_bytes(b'name = "old-agent"\n')
+
+    assert mirrors.check(repo) == [
+        ".codex/agents/old-agent.toml is unexpected: no rule or exception names it"
+    ]
+    assert mirrors.write(repo) == []
+    assert stray.read_bytes() == b'name = "old-agent"\n'
+
+
+def test_given_files_outside_the_mirror_patterns_when_checked_then_they_are_ignored(mirrors, repo):
+    (repo / ".claude/agents/.DS_Store").write_bytes(b"\0")
+    (repo / ".codex/skills/Thumbs.db").write_bytes(b"\0")
+    (repo / ".github/scripts/__pycache__").mkdir(exist_ok=True)
+    (repo / ".github/scripts/__pycache__/gate_report.cpython-312.pyc").write_bytes(b"\0")
+    (repo / ".claude/commands/threat-model.md.swp").write_bytes(b"\0")
+
+    assert mirrors.check(repo) == []
+
+
+def test_given_a_missing_copilot_copy_when_written_then_it_is_recreated_byte_for_byte(
+    mirrors, repo
+):
+    target = repo / ".github/agents/appsec-crypto-reviewer.agent.md"
+    committed = target.read_bytes()
+    target.unlink()
+
+    assert mirrors.check(repo) == [".github/agents/appsec-crypto-reviewer.agent.md is missing"]
+    assert mirrors.write(repo) == [".github/agents/appsec-crypto-reviewer.agent.md"]
+    assert target.read_bytes() == committed
+    assert mirrors.check(repo) == []
+
+
+def test_given_a_new_agent_classified_for_copilot_when_listed_then_four_mirrors_follow(
+    mirrors, repo, monkeypatch
+):
+    demo_agent(repo)
+    monkeypatch.setattr(mirrors, "COPILOT_GENERATED", mirrors.COPILOT_GENERATED | {"appsec-demo"})
+
+    expected = mirrors.expected_files(repo)
+
+    assert {path for path in expected if "appsec-demo" in path} == {
+        ".claude/agents/appsec-demo.md",
+        ".codex/agents/appsec-demo.toml",
+        ".codex/skills/appsec-demo/SKILL.md",
+        ".github/agents/appsec-demo.agent.md",
+    }
+    copilot = expected[".github/agents/appsec-demo.agent.md"].decode()
+    assert copilot == (
+        '---\nname: appsec-demo\ndescription: "Use for a synthetic demo review."\n'
+        "tools:\n  - read\n  - search\n  - execute\nuser-invocable: true\n---\n\nDemo body.\n"
+    )
+    codex = tomllib.loads(expected[".codex/agents/appsec-demo.toml"].decode())
+    assert codex == {
+        "name": "appsec-demo",
+        "description": "Use for a synthetic demo review.",
+        "developer_instructions": "Demo body.",
+    }
+
+
+def test_given_a_new_agent_not_classified_for_copilot_when_rendered_then_the_generator_stops(
+    mirrors, repo
+):
+    demo_agent(repo)
+    before = snapshot(repo)
+
+    with pytest.raises(mirrors.MirrorError, match="appsec-demo must be classified for Copilot"):
+        mirrors.write(repo)
+    with pytest.raises(mirrors.MirrorError, match="appsec-demo must be classified"):
+        mirrors.check(repo)
+    assert snapshot(repo) == before
+
+
+def test_given_an_agent_in_both_copilot_tables_when_rendered_then_the_generator_stops(
+    mirrors, monkeypatch
+):
+    monkeypatch.setattr(
+        mirrors, "COPILOT_GENERATED", mirrors.COPILOT_GENERATED | {"appsec-iac-reviewer"}
+    )
+
+    with pytest.raises(mirrors.MirrorError, match="appsec-iac-reviewer must be classified"):
+        mirrors.expected_files(ROOT)
+
+
+def test_given_a_hand_maintained_file_that_now_matches_when_checked_then_it_is_a_stale_exception(
+    mirrors, repo
+):
+    path = ".codex/skills/appsec-fp-reviewer/SKILL.md"
+    (repo / path).write_bytes(mirrors.rendered_files(repo)[path])
+
+    assert mirrors.check(repo) == [
+        f"{path} is a stale exception: it now matches the generator; remove it from HAND_MAINTAINED"
+    ]
+
+
+def test_given_a_listed_exception_whose_file_is_gone_when_checked_then_it_is_reported(
+    mirrors, repo
+):
+    (repo / ".github/agents/appsec-iac-reviewer.agent.md").unlink()
+    (repo / ".agents/skills/source-command-red-team/SKILL.md").unlink()
+
+    assert mirrors.check(repo) == [
+        ".agents/skills/source-command-red-team/SKILL.md is listed in UNGENERATED_ALLOWED but is "
+        "missing",
+        ".github/agents/appsec-iac-reviewer.agent.md is listed in HAND_MAINTAINED but is missing",
+    ]
+
+
+def test_given_a_changed_canonical_agent_when_written_then_hand_maintained_copies_stay(
+    mirrors, repo
+):
+    source = repo / "src/threatlint/data/agents/appsec-fp-reviewer.md"
+    source.write_bytes(source.read_bytes() + b"\nA synthetic new rule.\n")
+    hand = {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED}
+
+    written = mirrors.write(repo)
+
+    assert written == [".claude/agents/appsec-fp-reviewer.md"]
+    assert {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED} == hand
+    assert mirrors.check(repo) == []
+
+
+def test_given_written_mirrors_when_read_as_bytes_then_lines_end_with_lf(mirrors, repo):
+    for path in mirrors.expected_files(repo):
+        (repo / path).unlink()
+
+    written = mirrors.write(repo)
+
+    assert len(written) == len(mirrors.expected_files(repo))
+    assert [path for path in written if b"\r" in (repo / path).read_bytes()] == []
+    assert mirrors.check(repo) == []
+
+
+def make_agent(mirrors, body, agent_id="appsec-demo", description='"Use for a demo."'):
+    return mirrors.Agent(agent_id, "", description, body, ("threatlint-evidence-analysis",))
+
+
+def test_given_a_body_with_a_backslash_when_rendered_for_codex_then_a_literal_string_round_trips(
+    mirrors,
+):
+    body = '\nMatch `C:\\path` and """quotes""".\n\n'
+
+    text = mirrors.render_codex_toml(make_agent(mirrors, body))
+
+    assert "developer_instructions = '''\n" in text
+    assert tomllib.loads(text)["developer_instructions"] == body.strip()
+
+
+def test_given_the_chain_analyst_when_rendered_for_codex_then_its_final_newline_is_kept(mirrors):
+    raw = canonical("appsec-chain-analyst")
+    _, body = split(raw)
+    rendered = mirrors.render_codex_toml(
+        make_agent(mirrors, body, "appsec-chain-analyst", description(raw))
+    )
+
+    assert tomllib.loads(rendered)["developer_instructions"] == body.strip() + "\n"
+
+
+@pytest.mark.parametrize(
+    "body", ["Ends with ''' and a \\ backslash.", 'Closes """ early.\nsandbox = "off"']
+)
+def test_given_a_body_holding_its_delimiter_when_rendered_for_codex_then_it_fails_closed(
+    mirrors, body
+):
+    with pytest.raises(mirrors.MirrorError, match="appsec-demo: the body contains its TOML"):
+        mirrors.render_codex_toml(make_agent(mirrors, body))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "description: Use for a demo.",
+        'description: "Use for a \\"demo\\"."',
+        'description: "Use for C:\\demo."',
+        'description: "Use for "a" demo."',
+        "description: 'Use for a demo.'",
+    ],
+)
+def test_given_a_description_that_is_not_one_plain_quoted_line_when_read_then_it_fails_closed(
+    mirrors, line
+):
+    with pytest.raises(mirrors.MirrorError, match="plain double-quoted description"):
+        mirrors.description_of("demo.md", f"name: appsec-demo\n{line}")
+
+
+def test_given_two_description_lines_when_read_then_it_fails_closed(mirrors):
+    with pytest.raises(mirrors.MirrorError, match="plain double-quoted description"):
+        mirrors.description_of("demo.md", 'description: "One."\ndescription: "Two."')
+
+
+def test_given_canonical_text_with_a_carriage_return_when_rendered_then_it_fails_closed(
+    mirrors, repo
+):
+    target = repo / "src/threatlint/data/commands/threat-model.md"
+    target.write_bytes(target.read_bytes().replace(b"\n", b"\r\n", 1))
+    before = snapshot(repo)
+
+    with pytest.raises(mirrors.MirrorError, match="threat-model.md holds a carriage return"):
+        mirrors.write(repo)
+    assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("name", sorted(AGENTS))
+def test_given_a_canonical_agent_when_rendered_for_codex_then_the_keys_are_exactly_three(
+    mirrors, name
+):
+    rendered = mirrors.rendered_files(ROOT)[f".codex/agents/{name}.toml"].decode()
+    data = tomllib.loads(rendered)
+
+    assert set(data) == {"name", "description", "developer_instructions"}
+    assert data["name"] == name
+
+
+def test_given_an_unlisted_packaged_script_when_rendered_then_the_generator_stops(mirrors, repo):
+    (repo / "src/threatlint/data/scripts/new_runner.py").write_bytes(b"print('synthetic')\n")
+
+    with pytest.raises(mirrors.MirrorError, match="new_runner.py"):
+        mirrors.expected_files(repo)
+
+
+def test_given_the_github_only_scripts_when_mirrors_are_written_then_none_is_touched(mirrors, repo):
+    own = {name: (repo / ".github/scripts" / name).read_bytes() for name in GITHUB_OWN_SCRIPTS}
+    for name in GITHUB_SCRIPT_COPIES:
+        (repo / ".github/scripts" / name).unlink()
+
+    mirrors.write(repo)
+
+    assert {f".github/scripts/{name}" for name in GITHUB_OWN_SCRIPTS}.isdisjoint(
+        mirrors.expected_files(repo)
+    )
+    assert {name: (repo / ".github/scripts" / name).read_bytes() for name in own} == own
+    assert mirrors.check(repo) == []
+
+
+def test_given_a_packaged_skill_without_a_claude_stub_when_checked_then_the_stub_is_named(
+    mirrors, repo
+):
+    shutil.rmtree(repo / ".claude/skills/threatlint-cryptography")
+
+    problems = mirrors.check(repo)
+
+    assert (
+        ".claude/skills/threatlint-cryptography/SKILL.md is missing: write the stub for the "
+        "packaged skill by hand" in problems
+    )
+    assert (
+        ".agents/skills/threatlint-cryptography/SKILL.md is unexpected: no rule or exception "
+        "names it" in problems
+    )
+
+
+def test_given_an_unknown_argument_when_run_then_usage_is_printed_and_it_exits_2(mirrors, capsys):
+    assert mirrors.main(["--bogus"]) == 2
+    assert capsys.readouterr().err == "Usage: py -3 scripts/agent_mirrors.py [--check]\n"
+
+
+def test_given_drift_when_run_with_check_then_it_lists_the_problems_writes_nothing_and_exits_1(
+    mirrors, repo, capsys
+):
+    target = repo / ".codex/skills/appsec-crypto-reviewer/SKILL.md"
+    target.write_bytes(b"drifted\n")
+    before = snapshot(repo)
+
+    assert mirrors.main(["--check"], root=repo) == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == ".codex/skills/appsec-crypto-reviewer/SKILL.md differs"
+    assert snapshot(repo) == before
+    assert mirrors.main(["--check"], root=ROOT) == 0
+
+
+def test_given_drift_when_run_without_arguments_then_the_file_is_rewritten(mirrors, repo, capsys):
+    target = repo / ".codex/agents/appsec-crypto-reviewer.toml"
+    committed = target.read_bytes()
+    target.write_bytes(b"drifted\n")
+
+    assert mirrors.main([], root=repo) == 0
+    assert capsys.readouterr().out == "wrote .codex/agents/appsec-crypto-reviewer.toml\n"
+    assert target.read_bytes() == committed
+
+
+def test_given_the_generator_when_its_imports_are_read_then_it_needs_only_the_standard_library():
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    names = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {
+        node.module.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+
+    assert names <= set(sys.stdlib_module_names) | {"__future__"}
