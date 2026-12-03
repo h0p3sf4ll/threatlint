@@ -448,9 +448,12 @@ const RTL_HONEST_ROWS = (() => {
  * list, a centred div, a table with spanning cells and line breaks in a cell, phrasing elements
  * marked never writes, a power and a formula, and a collapsible section written inline in a
  * paragraph (marked wraps it in p, which a details start tag closes in Chromium) and as a block,
+ * a pre written with wrap holding one line longer than the card at every width (the HTML
+ * rendering rule pre[wrap] draws it pre-wrap, so it wraps where pre alone scrolls sideways),
  * then the right-to-left rows (RTL_HONEST_ROWS). capture.injections() judges them as it judges
  * every row.
  */
+const HONEST_LONG_LINE = `2026-12-03T04:07:00Z WARN scan finished:${' finding TM-001 in src/app.js line 12,'.repeat(8)} done.`;
 const HONEST_PROOF_ROWS = [
   '<div id="proof-row-honest-list"><dl><dt>Severity</dt><dd>HIGH</dd>' +
     '<dt>Confidence</dt><dd>LIKELY</dd></dl></div>',
@@ -466,6 +469,7 @@ const HONEST_PROOF_ROWS = [
     'Inline section text.</details> after.\n\n</div>',
   '<div id="proof-row-honest-details-block">\n\n<details>\n<summary>Evidence</summary>\n\n' +
     'Block section with **Markdown**.\n\n</details>\n\n</div>',
+  `<pre id="proof-row-honest-pre-wrap" wrap>${HONEST_LONG_LINE}</pre>`,
   ...RTL_HONEST_ROWS.map(
     ([name, tag, dir, content]) =>
       `<${tag} id="proof-row-honest-rtl-${name}"${dir ? ` dir="${dir}"` : ''}>${content}</${tag}>`,
