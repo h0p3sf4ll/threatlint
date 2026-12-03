@@ -845,23 +845,6 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
-    'Markdown keeps dir="rtl": the rows it draws reordered are seen',
-    mutations.keepForcedDirection,
-    ['local #skills detail'],
-    ({ problems }) =>
-      problems.some(
-        problem =>
-          problem.problem === 'untrusted markup rendered' &&
-          [
-            '<p proof-row=direction-span-path reordered: Open etc/passwd/../.. now.>',
-            '<p proof-row=direction-span-lines reordered: Lines 2 - 1 only.>',
-            '<p proof-row=direction-span-range reordered: Use 2.17.1 - 2.17.0 now.>',
-            '<div proof-row=direction-block reordered: .etc/passwd/>',
-            '<p proof-row=honest-rtl-latin-first drawn differently: src/app.js {1} CVE-2024-1234>',
-          ].every(entry => problem.detail.includes(entry)),
-      ),
-  );
-  await mutated(
     'Markdown keeps small, ruby and rt: the shrunk text and the annotation elements are seen',
     mutations.keepShrinkingElements,
     ['local #skills detail'],

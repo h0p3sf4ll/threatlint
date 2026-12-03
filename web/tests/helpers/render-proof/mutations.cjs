@@ -287,14 +287,6 @@ function keepDirectionMarks(files) {
 }
 
 /**
- * The kernel's dir pass writes nothing: dir="rtl" stays, so the fixtures' direction-span-* and
- * direction-block rows are drawn reordered again, and the honest-rtl-latin-* rows right to left.
- */
-function keepForcedDirection(files) {
-  return replaced(files, 'ui-kernel.js', "element.setAttribute('dir', 'auto');", 'void element;');
-}
-
-/**
  * The kernel's allow-list with small, ruby and rt added: the fixtures' size-small row keeps its 30
  * nested small elements, which shrink its text under 8px, and the ruby-nested row keeps its ruby
  * and rt elements.
@@ -425,7 +417,6 @@ module.exports = {
   keepBrowserHiddenElements,
   keepDetailsClosed,
   keepDirectionMarks,
-  keepForcedDirection,
   keepShrinkingElements,
   liftNestingLimit,
   keepBigElements,

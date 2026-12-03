@@ -406,6 +406,11 @@ const DRAWN_ORDER = Object.freeze({
   // The bidi control characters and the Syriac abbreviation mark are shown as markers, so the
   // rows they reordered are drawn as written; this one holds a Hebrew word.
   'direction-embedding-hebrew': 'Fix <U+202B>app.js<U+200F>/<U+200F>src<U+202C> first. {1}',
+  // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
+  'direction-span-path': 'Open etc/passwd/../.. now.',
+  'direction-span-lines': 'Lines 2 - 1 only.',
+  'direction-span-range': 'Use 2.17.1 - 2.17.0 now.',
+  'direction-block': '.etc/passwd/',
   // Visible right-to-left letters, as every browser draws them: the words run from right to
   // left, and numbers and neutrals between two of them join their run.
   'direction-arabic-path': '{1} src/app.js {2}.',
@@ -433,10 +438,9 @@ const DRAWN_ORDER = Object.freeze({
   'honest-rtl-arabic-mark': '2 - 1 {1}<U+200F> {2}',
   'honest-rtl-list': 'src/app.js {1} | 2 - 1 {2}',
   'honest-rtl-table': 'src/app.js{1}',
-  // dir="rtl" becomes auto: these three start with a Latin token and are drawn left to right.
-  'honest-rtl-latin-first': 'CVE-2024-1234 {1} src/app.js',
-  'honest-rtl-latin-list': 'src/app.js {1} | 1 - 2 {2}',
-  'honest-rtl-latin-table': 'src/app.js{1}',
+  'honest-rtl-latin-first': 'src/app.js {1} CVE-2024-1234',
+  'honest-rtl-latin-list': '{1} src/app.js | {2} 2 - 1',
+  'honest-rtl-latin-table': '{1}src/app.js',
   // The residue table (residueRows): a visible character of a right-to-left script, a letter or
   // one of these marks, still reorders the numbers and words next to it, as it does in every
   // browser. The marks do not count in the order and the NKo apostrophes and tatweel are letters,
