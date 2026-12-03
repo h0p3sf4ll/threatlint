@@ -537,8 +537,12 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
     try:
         search = _repository_path(repo_root, path)
         safe_flags = "-rnEi" if "i" in flags else "-rnE"
+        # An MSYS2 grep reads a run of backslashes in a quoted word halved, so a path under a share
+        # root (\\server\share\repo) is given in its forward-slash form, which every Windows
+        # program reads as the same share; a path on a drive is given as resolve() writes it.
+        operand = search.as_posix() if _WINDOWS and str(search).startswith("\\\\") else str(search)
         result = _run_program(
-            ["grep", safe_flags, "-e", pattern, "--", str(search)],
+            ["grep", safe_flags, "-e", pattern, "--", operand],
             capture_output=True,
             text=True,
             cwd=repo_root,

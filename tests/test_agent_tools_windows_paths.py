@@ -638,6 +638,61 @@ def test_given_a_grep_pattern_an_msys2_program_would_rewrite_when_the_grep_tool_
     assert _native_reading(started) == argv
 
 
+def _msys2_reading(quoted: str) -> str:
+    """How an MSYS2 or Cygwin program (Git for Windows' grep) reads one double-quoted word of its
+    command line: inside the quotes a backslash before a backslash or a double quote stands for
+    that next character, so a run of backslashes that is not before a quote is read halved, and
+    every other character is read as written. Measured with a renamed copy of Git for Windows'
+    printf started with such a command line (12 words, a share path among them, all read back as
+    this function reads them); it works on the text alone."""
+    assert quoted.startswith('"') and quoted.endswith('"'), quoted
+    inner, word, index = quoted[1:-1], [], 0
+    while index < len(inner):
+        if inner[index] == "\\" and inner[index + 1 : index + 2] in ("\\", '"'):
+            index += 1
+        word.append(inner[index])
+        index += 1
+    return "".join(word)
+
+
+@pytest.mark.parametrize(
+    ("root", "operand"),
+    [
+        # A repository whose resolved root is a share (a UNC root, a WSL path, or a mapped network
+        # drive, which resolve() turns into its UNC form): grep gets the forward-slash form.
+        (r"\\server.invalid\share\repo", "//server.invalid/share/repo/src"),
+        (r"\\host.invalid\Ubuntu\home\me\repo", "//host.invalid/Ubuntu/home/me/repo/src"),
+        # A repository on an ordinary drive keeps the path as resolve() writes it.
+        (r"C:\tl-fake\repo", r"C:\tl-fake\repo\src"),
+    ],
+)
+def test_given_a_search_path_under_a_share_root_when_the_grep_tool_builds_its_windows_command_line_then_an_msys2_grep_reads_the_same_path(
+    monkeypatch, root, operand
+):
+    # Nothing is looked up: the containment check answers with the text of the made-up root, and
+    # the command line is recorded, not started.
+    from pathlib import PureWindowsPath
+
+    started = []
+    monkeypatch.setattr(agent_tools, "_WINDOWS", True)
+    monkeypatch.setattr(
+        agent_tools, "_repository_path", lambda repo_root, path: PureWindowsPath(root) / path
+    )
+    monkeypatch.setattr(
+        agent_tools.subprocess,
+        "run",
+        lambda line, **options: (
+            started.append(line) or SimpleNamespace(stdout="", stderr="", returncode=0)
+        ),
+    )
+    agent_tools._tool_grep(root, "TODO", "src")
+    assert started == [
+        agent_tools._windows_command_line(["grep", "-rnE", "-e", "TODO", "--", operand])
+    ]
+    read = _msys2_reading(agent_tools._quote_windows_argument(operand))
+    assert ntpath.normcase(ntpath.normpath(read)) == ntpath.normcase(root + r"\src")
+
+
 def test_given_arguments_when_quoted_for_a_windows_command_line_then_each_stands_in_double_quotes_on_every_system():
     assert agent_tools._windows_command_line(
         ["cat", "'..'/x", "", "a b", '"name"', r"a\"b", "trailing" + "\\", r"src\a.js"]
