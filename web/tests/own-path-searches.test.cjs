@@ -136,10 +136,17 @@ describe('Feature: python() and a PATH folder written in double quotes', () => {
   const bin = path.resolve('/made-up-threatlint-quoted-bin');
   const name = WINDOWS ? 'python.exe' : 'python3';
 
-  it('Scenario: Defect, pinned as it is today: Given PATH with only a quoted absolute folder that holds python, when python() looks for an interpreter, then it says that no interpreter was found', t => {
-    const outcome = pythonFor(t, QUOTE + bin + QUOTE, path.join(bin, name));
-    assert.equal(outcome.chosen, undefined);
-    assertNotFound(outcome.error);
+  it('Scenario: Given PATH with only a quoted absolute folder that holds python, when python() looks for an interpreter, then on Windows it returns that python by its full path without quotes (elsewhere a quote is part of the folder name, as the system search reads it, and nothing is found)', t => {
+    const file = path.join(bin, name);
+    const outcome = pythonFor(t, QUOTE + bin + QUOTE, file);
+    if (WINDOWS) {
+      assert.equal(outcome.error, undefined);
+      assert.equal(outcome.chosen, file);
+      assert.deepEqual(outcome.probes, [file]);
+    } else {
+      assert.equal(outcome.chosen, undefined);
+      assertNotFound(outcome.error);
+    }
   });
 
   for (const [label, entry] of [
