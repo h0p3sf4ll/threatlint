@@ -121,13 +121,16 @@ def _export_bundle() -> str | None:
 
 
 def child_pythonpath(value: str) -> str:
-    """The PYTHONPATH of a batch child, without the entries that name its working folder.
+    """The PYTHONPATH of a child process, without the entries that name a working folder.
 
-    Python makes every entry absolute against the working folder at start-up, so an empty entry
-    (a leading, doubled or trailing separator) or "." names the folder the child inherits, usually
-    the reviewed repository, which -P cannot leave out. A relative entry that names another folder,
-    such as src in a checkout, is made absolute here as this process read it at start-up, and an
-    absolute entry is kept as it is. An empty result is read by Python as unset.
+    Python makes every entry absolute against the child's working folder at start-up, so an empty
+    entry (a leading, doubled or trailing separator) or a relative one names a folder there: for a
+    batch child the folder it inherits, usually the reviewed repository, and for a tool started by
+    tool_env (a scanner engine, which runs in the scanned repository) that repository. -P cannot
+    leave it out. An empty entry and a relative entry that resolves to this process's own working
+    folder are left out; any other relative entry, such as src in a checkout, is made absolute
+    here as this process read it at start-up, and an absolute entry is kept as it is, in order.
+    An empty result is read by Python as unset.
     """
     here = os.path.normcase(os.getcwd())
     kept = []
@@ -143,8 +146,14 @@ def child_pythonpath(value: str) -> str:
 
 
 def tool_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for aws/git subprocesses with the OS roots, unless the user configured their own."""
+    """Environment for aws/git subprocesses with the OS roots, unless the user configured their own.
+
+    Many of these tools are Python console scripts (Semgrep, the AWS CLI v1), and some run in a
+    repository (the scanner engines), so PYTHONPATH keeps no entry that names a working folder.
+    """
     env = dict(os.environ if base is None else base)
+    if "PYTHONPATH" in env:
+        env["PYTHONPATH"] = child_pythonpath(env["PYTHONPATH"])
     bundle = ca_bundle()
     if bundle:
         env.setdefault("AWS_CA_BUNDLE", bundle)

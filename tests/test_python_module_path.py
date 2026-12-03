@@ -174,26 +174,55 @@ def _engine_child(root, environment, code):
     return engines._run([sys.executable, "-P", "-c", code], str(root), environment)
 
 
-def test_given_a_pythonpath_with_an_empty_entry_when_tool_env_is_built_then_the_entry_is_kept_defect_pinned_as_it_is_today(
+def test_given_a_pythonpath_with_an_empty_or_dot_entry_when_tool_env_is_built_then_only_the_absolute_folder_is_kept(
     tmp_path, monkeypatch
 ):
-    # Defect, pinned as it is today: tool_env() copies PYTHONPATH as it is.
-    environment, other = _tool_environment(tmp_path, monkeypatch, [""])
-    assert environment["PYTHONPATH"] == os.pathsep + str(other)
+    cli_folder = tmp_path / "cli-folder"
+    cli_folder.mkdir()
+    monkeypatch.chdir(cli_folder)
+    for entries in ([""], ["."], ["", "."]):
+        environment, other = _tool_environment(tmp_path, monkeypatch, entries)
+        assert environment["PYTHONPATH"] == str(other), entries
 
 
-def test_given_a_pythonpath_with_an_empty_or_dot_entry_when_an_engine_starts_in_the_scanned_repository_then_it_imports_from_there_defect_pinned_as_it_is_today(
+def test_given_no_pythonpath_when_tool_env_is_built_then_none_is_added(monkeypatch):
+    monkeypatch.setattr(tls, "ca_bundle", lambda: None)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    assert "PYTHONPATH" not in tls.tool_env()
+    assert "PYTHONPATH" not in tls.tool_env({"OTHER": "unchanged"})
+
+
+def test_given_a_pythonpath_with_an_empty_or_dot_entry_when_an_engine_starts_in_the_scanned_repository_then_it_does_not_import_from_there(
     tmp_path, monkeypatch
 ):
-    # Defect, pinned as it is today: the empty or "." entry names the engine's working folder.
     root = tmp_path / "scanned-repository"
     root.mkdir()
     name = _probe(root)
+    cli_folder = tmp_path / "cli-folder"
+    cli_folder.mkdir()
+    monkeypatch.chdir(cli_folder)
     for entries in ([""], ["."]):
         environment, _other = _tool_environment(tmp_path, monkeypatch, entries)
         result = _engine_child(root, environment, f"import {name}; print({name}.__file__)")
-        assert result.returncode == 0, entries
-        assert Path(result.stdout.strip()).resolve() == (root / f"{name}.py").resolve()
+        assert result.returncode != 0, (entries, result.stdout)
+
+
+# A relative entry names a folder below the command line's own working folder, as the command line
+# read it at start-up, not one below the scanned repository the engine runs in.
+def test_given_a_pythonpath_with_a_relative_subfolder_when_an_engine_starts_in_the_scanned_repository_then_the_folder_of_the_command_line_is_used(
+    tmp_path, monkeypatch
+):
+    cli_folder = tmp_path / "cli-folder"
+    (cli_folder / "pkgs").mkdir(parents=True)
+    root = tmp_path / "scanned-repository"
+    (root / "pkgs").mkdir(parents=True)
+    name = _probe(cli_folder / "pkgs")
+    (root / "pkgs" / f"{name}.py").write_text("", encoding="utf-8")
+    monkeypatch.chdir(cli_folder)
+    environment, _other = _tool_environment(tmp_path, monkeypatch, ["pkgs"])
+    result = _engine_child(root, environment, f"import {name}; print({name}.__file__)")
+    assert result.returncode == 0, result.stdout
+    assert Path(result.stdout.strip()).resolve() == (cli_folder / "pkgs" / f"{name}.py").resolve()
 
 
 def test_given_a_pythonpath_with_an_absolute_folder_when_an_engine_starts_then_a_module_there_is_imported(
