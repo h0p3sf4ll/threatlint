@@ -590,8 +590,31 @@ describe('Feature: Bash never follows links while it walks a folder', () => {
         'ls -lL src',
         'ls --dereference -R .',
         'ls --deref src',
+        // BSD ls (macOS): -T, -w and -I take no value, so an L after them still follows links.
+        'ls -lTL src',
+        'ls -RwL .',
+        'ls -IL src',
+        'ls -TL src',
       ];
       await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given a link inside the repository to an outside folder when Bash runs ls with an ' +
+      'L in a short cluster then it is refused before any process starts',
+    async t => {
+      if (process.platform === 'win32') {
+        t.skip('ls is a POSIX program and BSD ls is macOS only; the rows above run everywhere');
+        return;
+      }
+      const { repo } = fixture(t);
+      fs.symlinkSync(path.join(path.dirname(repo), 'outside'), path.join(repo, 'src', 'out'));
+      await assertRefusedUnstarted(
+        repo,
+        ['ls -lTL src', 'ls -RwL .', 'ls -IL src', 'ls -lL src/out'],
+        NOT_PERMITTED,
+      );
     },
   );
 

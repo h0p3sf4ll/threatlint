@@ -101,9 +101,9 @@ const PROGRAM_DENY = {
     rest.some(arg =>
       /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg),
     ),
-  // ls -L / --dereference reports what links point at (agent_tools.py _SYMLINK_FOLLOWING_FLAGS);
-  // -I, -T and -w take the rest of a cluster as their value.
-  ls: rest => rest.some(arg => clusterHas(arg, 'L', 'ITw') || arg.startsWith('--der')),
+  // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
+  // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
+  ls: rest => rest.some(arg => /^-[^-]*L/.test(arg) || arg.startsWith('--der')),
   // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
   // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
   // the rest of the cluster as their value, so "-to" sets the separator to o).
