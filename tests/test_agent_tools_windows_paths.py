@@ -70,6 +70,14 @@ def repo(tmp_path):
             ["grep", "https://example.com/aux/x", "src/app.py"],
         ),
         ("cat src/con/x", ["cat", "src/con/x"]),
+        # A file named by a value attached to an option.
+        ("grep --file=src/app.py x src/app.py", ["grep", "--file=src/app.py", "x", "src/app.py"]),
+        ("grep -fsrc/app.py src/app.py", ["grep", "-fsrc/app.py", "src/app.py"]),
+        # Listings that never look at what a link points at.
+        ("ls -l src", ["ls", "-l", "src"]),
+        ("ls -p src", ["ls", "-p", "src"]),
+        ("find . -type l", ["find", ".", "-type", "l"]),
+        ("find . -printf '%p %y'", ["find", ".", "-printf", "%p %y"]),
     ],
 )
 def test_given_an_honest_command_with_slashes_colons_dots_or_patterns_when_validated_then_it_runs_as_given(

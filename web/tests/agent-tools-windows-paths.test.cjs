@@ -92,6 +92,14 @@ describe('Feature: honest commands keep running through the Bash tool on every s
         "grep 'http://con.example.com/x' src/a.js",
         "grep 'https://example.com/aux/x' src/a.js",
         'cat src/con/x',
+        // A file named by a value attached to an option.
+        "sort '--random-source=src/a.js' src/a.js",
+        // Listings and searches that never look at what a link points at.
+        'ls -l src',
+        'ls -p src',
+        'find . -type l',
+        "find . -printf '%p %y'",
+        'rg x .',
       ]);
     },
   );
