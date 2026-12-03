@@ -56,13 +56,13 @@ function python() {
   const { spawnSync } = require('node:child_process');
   const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
   // Absolute folders only: an empty or relative PATH entry names the working folder.
-  const candidates = String(process.env.PATH || '')
+  const files = String(process.env.PATH || '')
     .split(path.delimiter)
     .filter(dir => path.isAbsolute(dir))
     .flatMap(dir =>
       names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name)),
-    )
-    .filter(file => fs.existsSync(file));
+    );
+  const candidates = files.filter(file => fs.existsSync(file));
   const score = file => {
     const probe = spawnSync(
       file,
@@ -80,15 +80,39 @@ function python() {
     );
     return Number(probe.stdout?.trim()) || 0;
   };
+  // Never a bare name: the spawn would search PATH for it, "." and empty entries included. A
+  // Windows app execution alias is a link that fs.existsSync cannot follow; it is started by path.
   chosenPython =
-    candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] || names[0];
+    candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+    files.find(linkEntry);
+  if (!chosenPython)
+    throw Object.assign(
+      new Error(
+        'Python was not found in an absolute PATH folder. Set THREATLINT_PYTHON to the interpreter.',
+      ),
+      { code: 'THREATLINT_PYTHON_NOT_FOUND' },
+    );
   return chosenPython;
+}
+
+/** A directory entry that exists although stat cannot follow it (a link). */
+function linkEntry(file) {
+  try {
+    return Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+  } catch {
+    return false;
+  }
 }
 
 function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
   if (signal?.aborted)
     return Promise.reject(Object.assign(new Error('Run cancelled'), { name: 'AbortError' }));
-  const python = module.exports.python();
+  let python;
+  try {
+    python = module.exports.python();
+  } catch (error) {
+    return Promise.reject(error);
+  }
   const pythonpath = childPythonPath(process.env.PYTHONPATH);
   return new Promise((resolve, reject) => {
     const child = spawnImpl(

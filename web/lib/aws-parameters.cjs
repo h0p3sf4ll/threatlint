@@ -275,11 +275,13 @@ function createAwsParameters({
         args.push(flag, value);
       }
     }
+    // Asked before the operation starts: python() throws when it finds no interpreter.
+    const interpreter = python || workflow().python();
     controller = new AbortController();
     state = { state: 'starting', message: 'Opening AWS sign-in in a private browser window…' };
     const root = pythonPath || workflow().pythonPath();
     const child = spawnImpl(
-      python || workflow().python(),
+      interpreter,
       workflow().pythonArgs(['-u', '-c', 'from threatlint.cli import main; main()', ...args]),
       {
         env: {

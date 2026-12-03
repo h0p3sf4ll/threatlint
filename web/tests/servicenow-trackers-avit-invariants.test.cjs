@@ -207,8 +207,9 @@ function discoverPython(dirs) {
   const modulePath = path.join(__dirname, '..', 'lib', 'avit-batch.cjs');
   const script =
     `const m = require(${JSON.stringify(modulePath)});` +
-    'const first = m.python(); process.env.PATH = "";' +
-    'process.stdout.write(JSON.stringify([first, m.python()]));';
+    'const call = () => { try { return m.python(); } catch (error) { return { error: error.code }; } };' +
+    'const first = call(); process.env.PATH = "";' +
+    'process.stdout.write(JSON.stringify([first, call()]));';
   const result = spawnSync(process.execPath, ['-e', script], {
     env,
     encoding: 'utf8',
@@ -237,11 +238,11 @@ describe('Feature: Python workflow processes receive secrets through env and std
 
   it(
     'Scenario: Given no override and no interpreter on PATH, when python() runs, ' +
-      'then it falls back to the platform default name',
+      'then it says that no interpreter was found instead of naming one the spawn would search PATH for',
     t => {
       const empty = pathFixture(t, {});
       const [chosen] = discoverPython([empty]);
-      assert.equal(chosen, WINDOWS ? 'python' : 'python3');
+      assert.deepEqual(chosen, { error: 'THREATLINT_PYTHON_NOT_FOUND' });
     },
   );
 

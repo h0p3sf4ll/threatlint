@@ -34,6 +34,16 @@ function fresh(specifier) {
   }
 }
 
+/** The error python() raises when no absolute PATH folder holds an interpreter. */
+function assertNotFound(error) {
+  assert.ok(error instanceof Error, 'no error was raised');
+  assert.equal(error.code, 'THREATLINT_PYTHON_NOT_FOUND');
+  assert.equal(
+    error.message,
+    'Python was not found in an absolute PATH folder. Set THREATLINT_PYTHON to the interpreter.',
+  );
+}
+
 /** fs answers that only `name`, spelled as a bare relative name, exists (and is executable). */
 function onlyBeside(t, name) {
   t.mock.method(fs, 'existsSync', file => file === name);
@@ -43,7 +53,7 @@ function onlyBeside(t, name) {
 }
 
 describe('Feature: the Workbench searches PATH for a program itself', () => {
-  it('Scenario: Defect, pinned as it is today: Given PATH with an empty and a "." entry and a python beside the process, when python() looks for an interpreter, then it probes nothing and falls back to the bare default name', t => {
+  it('Scenario: Given PATH with an empty and a "." entry and a python beside the process, when python() looks for an interpreter, then it probes nothing and says that no interpreter was found', t => {
     const name = WINDOWS ? 'python.exe' : 'python3';
     const launcher = fresh('../lib/python-cli.cjs');
     onlyBeside(t, name);
@@ -55,9 +65,11 @@ describe('Feature: the Workbench searches PATH for a program itself', () => {
     const saved = { PATH: process.env.PATH, THREATLINT_PYTHON: process.env.THREATLINT_PYTHON };
     process.env.PATH = RELATIVE_PATH;
     delete process.env.THREATLINT_PYTHON;
-    let chosen;
+    let outcome;
     try {
-      chosen = launcher.python();
+      outcome = { chosen: launcher.python() };
+    } catch (error) {
+      outcome = { error };
     } finally {
       process.env.PATH = saved.PATH;
       if (saved.THREATLINT_PYTHON === undefined) delete process.env.THREATLINT_PYTHON;
@@ -65,7 +77,8 @@ describe('Feature: the Workbench searches PATH for a program itself', () => {
       t.mock.restoreAll();
     }
     assert.deepEqual(probes, []);
-    assert.equal(chosen, WINDOWS ? 'python' : 'python3');
+    assert.equal(outcome.chosen, undefined, 'python() named an interpreter');
+    assertNotFound(outcome.error);
   });
 
   it('Scenario: Given PATH with an empty and a "." entry and a codex beside the process, when the Codex executable is looked for, then nothing is found', t => {
@@ -132,7 +145,7 @@ function aliasOnly(t) {
 }
 
 describe('Feature: python() names an interpreter the spawn starts without a PATH search', () => {
-  it('Scenario: Defect, pinned as it is today: Given PATH with only a "." entry and a python beside the process, when runCli starts the CLI, then it spawns the bare default name', async t => {
+  it('Scenario: Given PATH with only a "." entry and a python beside the process, when runCli starts the CLI, then it rejects with the not-found error and spawns nothing', async t => {
     const launcher = fresh('../lib/python-cli.cjs');
     onlyBeside(t, WINDOWS ? 'python.exe' : 'python3');
     t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: '0\n' }));
@@ -141,14 +154,20 @@ describe('Feature: python() names an interpreter the spawn starts without a PATH
       starts.push(file);
       return closingChild();
     };
-    await withSearchPath('.', () => launcher.runCli(['--version'], { spawnImpl }));
+    const outcome = await withSearchPath('.', () =>
+      launcher.runCli(['--version'], { spawnImpl }).then(
+        value => ({ value }),
+        error => ({ error }),
+      ),
+    );
     t.mock.restoreAll();
-    assert.deepEqual(starts, [WINDOWS ? 'python' : 'python3']);
+    assert.deepEqual(starts, []);
+    assertNotFound(outcome.error);
   });
 
-  it('Scenario: Pinned as it is today: Given an absolute PATH folder whose only python is an app execution alias, when python() looks for an interpreter, then it returns the bare default name, which the spawn resolves to that alias', async t => {
+  it('Scenario: Given an absolute PATH folder whose only python is an app execution alias, when python() looks for an interpreter, then it returns that alias by its full path without probing it', async t => {
     const launcher = fresh('../lib/python-cli.cjs');
-    const { bin } = aliasOnly(t);
+    const { bin, alias } = aliasOnly(t);
     const probes = [];
     t.mock.method(childProcess, 'spawnSync', file => {
       probes.push(file);
@@ -157,6 +176,69 @@ describe('Feature: python() names an interpreter the spawn starts without a PATH
     const chosen = await withSearchPath(bin, () => launcher.python());
     t.mock.restoreAll();
     assert.deepEqual(probes, []);
-    assert.equal(chosen, WINDOWS ? 'python' : 'python3');
+    assert.equal(chosen, alias);
+  });
+
+  it('Scenario: Given PATH with only a "." entry and a python beside the process, when the *-Shell fleet collector starts with no command, then it rejects with the not-found error and spawns nothing', async t => {
+    const { spawnCli } = require('../lib/two-shell-fleet.cjs');
+    onlyBeside(t, WINDOWS ? 'python.exe' : 'python3');
+    t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: '0\n' }));
+    const starts = [];
+    const spawnImpl = file => {
+      starts.push(file);
+      return closingChild();
+    };
+    const outcome = await withSearchPath('.', () =>
+      spawnCli(['detect-xshell', 'fleet'], { env: {}, onStderrLine: () => {}, spawnImpl }).then(
+        value => ({ value }),
+        error => ({ error }),
+      ),
+    );
+    t.mock.restoreAll();
+    assert.deepEqual(starts, []);
+    assertNotFound(outcome.error);
+  });
+
+  it('Scenario: Given PATH with only a "." entry and a python beside the process, when AWS sign-in starts twice, then each start fails with the not-found error and none is left in progress', async t => {
+    const os = require('node:os');
+    const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-own-path-aws-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const starts = [];
+    const manager = createAwsParameters({
+      directory,
+      env: { ...process.env },
+      cli: async () => ({ code: 0, stdout: '{}' }),
+      spawnImpl: file => {
+        starts.push(file);
+        return closingChild();
+      },
+      readParameters: async () => ({}),
+    });
+    t.after(() => manager.close());
+    manager.save({
+      profile: 'fixture',
+      region: 'us-east-2',
+      autoLoad: false,
+      parameters: {
+        ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
+        OPENAI_API_KEY: '/fixture/key',
+      },
+    });
+    onlyBeside(t, WINDOWS ? 'python.exe' : 'python3');
+    t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: '0\n' }));
+    const errors = await withSearchPath('.', () =>
+      [1, 2].map(() => {
+        try {
+          manager.login();
+          return null;
+        } catch (error) {
+          return error;
+        }
+      }),
+    );
+    t.mock.restoreAll();
+    assert.deepEqual(starts, []);
+    for (const error of errors) assertNotFound(error);
   });
 });
