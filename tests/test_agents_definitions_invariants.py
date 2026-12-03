@@ -1047,15 +1047,11 @@ def codex_instructions(agent):
     return data["developer_instructions"]
 
 
-# Defect, pinned as it is today: the Codex copy of the FP reviewer has drifted from the
-# canonical definition; the other 23 Codex copies carry the canonical role text unchanged.
-CODEX_DRIFT = {"appsec-fp-reviewer"}
-
-
+# Byte parity of each Codex copy with its canonical role, and the drifted fp-reviewer copy, are
+# checked once, by the drift gate in tests/test_agent_mirrors.py (scripts/agent_mirrors.py).
 @pytest.mark.parametrize("agent", AGENTS)
-def test_given_the_codex_copy_when_read_then_it_is_the_canonical_role_or_known_drift(agent):
+def test_given_the_codex_copy_when_read_then_it_carries_read_only_and_untrusted_clauses(agent):
     instructions = codex_instructions(agent)
-    assert (instructions.strip() == role(agent)) is (agent not in CODEX_DRIFT)
     assert READ_ONLY_CLAUSE[agent] in flat(instructions)
     assert UNTRUSTED_CLAUSE[agent] in flat(instructions)
 

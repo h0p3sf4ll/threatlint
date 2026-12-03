@@ -79,9 +79,8 @@ HAND_MAINTAINED: dict[str, str] = {
         )
     },
     ".codex/agents/appsec-fp-reviewer.toml": (
-        "defect, kept as it is today: the copy drifted from the canonical fp-reviewer (CODEX_DRIFT "
-        "in tests/test_agents_definitions_invariants.py); regenerating it changes text Codex "
-        "reads and waits for the owner's sign-off"
+        "defect, kept as it is today: the copy drifted from the canonical fp-reviewer; "
+        "regenerating it changes text Codex reads and waits for the owner's sign-off"
     ),
     ".codex/skills/appsec-fp-reviewer/SKILL.md": (
         "carries a hand-written ServiceNow preamble that is stale (it attaches a Word report); "
