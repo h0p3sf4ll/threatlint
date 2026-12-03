@@ -31,7 +31,7 @@ def skill_context(agent_id: str) -> str:
     """Fail closed when a declared skill is unavailable, rather than silently omit it."""
     parts = []
     for name in skill_map()[agent_id]:
-        if not re.fullmatch(r"threatlint-[a-z0-9-]+", name):
+        if not isinstance(name, str) or not re.fullmatch(r"threatlint-[a-z0-9-]+", name):
             raise ValueError(f"Invalid skill ID: {name}")
         body = markdown_body((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))
         parts.append(f"### Required skill: {name}\n\n{body}")

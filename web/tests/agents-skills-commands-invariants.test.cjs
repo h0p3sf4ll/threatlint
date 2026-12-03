@@ -171,6 +171,58 @@ describe('Feature: the Workbench agent registry fails closed on a bad contract o
     });
   }
 
+  /**
+   * A data folder whose three registry files name one agent by `key`, with `skills` as its list.
+   * The JSON is written as text, so a key such as __proto__ stays an ordinary own key. An agent
+   * file is planted where the key would lead, so a loader that used the key would read it.
+   */
+  function agentKeyDir(key, skills = ['threatlint-alpha']) {
+    const dir = dataDir();
+    const name = JSON.stringify(key);
+    const write = (file, text) => fs.writeFileSync(path.join(dir, file), text);
+    write('agent-skills.json', `{${name}: ${JSON.stringify(skills)}}`);
+    const contract = JSON.stringify(CONTRACT);
+    write(
+      'agent-contracts.json',
+      `{"schemaVersion": 1, "reportStyle": "Plain.", "agents": {${name}: ${contract}}}`,
+    );
+    write('agent-roles.json', `{"schemaVersion": 1, "agents": {${name}: ${JSON.stringify(ROLE)}}}`);
+    const planted = path.resolve(dir, 'agents', `${key}.md`);
+    if (typeof key === 'string' && planted.startsWith(dir)) {
+      fs.mkdirSync(path.dirname(planted), { recursive: true });
+      fs.writeFileSync(planted, `---\nname: ${AGENT}\n---\nPLANTED BODY\n`);
+    }
+    return { dir, planted };
+  }
+
+  // Registry keys become object keys and file names (agents/<key>.md), and each value a list of
+  // skill IDs: a key outside the agent-ID form, or a list that is not a list, is refused at load,
+  // before any agent file is read.
+  const badAgents = [
+    ['the key __proto__', '__proto__'],
+    ['the key constructor', 'constructor'],
+    ['a key with a slash and dots', '../escape'],
+    ['a key with dots', 'appsec-threat..modeler'],
+    ['a key with a valid prefix and a traversal', 'appsec-x/../../escape'],
+    ['an upper-case key', 'appsec-Threat-Modeler'],
+    ['a skill list that is a string', AGENT, 'threatlint-alpha'],
+    ['a skill list that is an object', AGENT, { 0: 'threatlint-alpha' }],
+  ];
+  for (const [name, key, skills] of badAgents) {
+    it(`Scenario: Given ${name} in the agent registry, when it is loaded, then loading throws before any agent file is read`, () => {
+      const { dir, planted } = agentKeyDir(key, skills);
+      const escaped = key.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+      const { error, reads } = loadAgentsRecordingReads(dir);
+
+      assert.match(String(error), new RegExp(`^Error: Invalid agent: ${escaped}$`));
+      assert.deepEqual(
+        reads.filter(file => file.startsWith(path.resolve(dir, 'agents')) || file === planted),
+        [],
+      );
+    });
+  }
+
   it(
     'Scenario: Given agent and skill files with CRLF line endings, when loaded, then no ' +
       'frontmatter reaches the prompt',
@@ -318,12 +370,8 @@ describe('Feature: the Teams prompt loader reads the shared registry', () => {
     ['Windows separators', '..\\..\\escape', traversal],
     ['uppercase letters', 'threatlint-ALPHA', traversal],
     ['a trailing newline', 'threatlint-alpha\n', traversal],
-    // Refused only because path.join throws on a non-string, before any file is opened.
-    [
-      'a non-string ID',
-      ['threatlint-alpha'],
-      /^TypeError\b.*"path" argument must be of type string/,
-    ],
+    // A list would pass the pattern as the text "threatlint-alpha": the loader checks the type.
+    ['a non-string ID', ['threatlint-alpha'], traversal],
   ];
   for (const [name, badId, message] of badIds) {
     it(

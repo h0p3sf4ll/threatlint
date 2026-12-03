@@ -6,6 +6,12 @@ const path = require('node:path');
 const DATA_DIR =
   process.env.THREATLINT_DATA_DIR || path.resolve(__dirname, '../../src/threatlint/data');
 const SKILL_MAP = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'agent-skills.json'), 'utf8'));
+// Each key becomes an object key and a file name (agents/<id>.md), and each value a list of skill
+// IDs. The contract and role keys must equal these keys, so this check covers them too.
+for (const [id, skillIds] of Object.entries(SKILL_MAP)) {
+  if (!/^appsec-[a-z0-9-]+$/.test(id) || !Array.isArray(skillIds))
+    throw new Error(`Invalid agent: ${id}`);
+}
 const registry = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'agent-contracts.json'), 'utf8'));
 const CONTRACTS = registry.agents;
 if (
@@ -108,7 +114,8 @@ const ROLES = loadRoles(
 function loadSkills() {
   const skills = {};
   for (const id of new Set(Object.values(SKILL_MAP).flat())) {
-    if (!/^threatlint-[a-z0-9-]+$/.test(id)) throw new Error(`Invalid skill: ${id}`);
+    if (typeof id !== 'string' || !/^threatlint-[a-z0-9-]+$/.test(id))
+      throw new Error(`Invalid skill: ${id}`);
     const { meta, body } = parseMarkdown(
       fs.readFileSync(path.join(DATA_DIR, 'skills', id, 'SKILL.md'), 'utf8'),
     );

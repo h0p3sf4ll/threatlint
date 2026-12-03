@@ -88,6 +88,8 @@ def test_given_a_valid_registry_when_a_prompt_is_composed_then_sections_follow_a
         "threatlint_alpha",
         "threatlint-",
         "threatlint-alpha ",
+        ["threatlint-alpha"],
+        7,
     ],
 )
 def test_given_an_invalid_skill_id_when_a_prompt_is_composed_then_it_is_refused_and_never_read(
