@@ -258,6 +258,42 @@ describe('Feature: honest inspection commands keep running through the Bash tool
   );
 });
 
+/** Each command is refused with the given reply, by the validator, and no program starts. */
+async function assertRefusedUnstarted(repo, commands, reply) {
+  for (const command of commands) {
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    assert.equal(await tools.executeTool('Bash', { command }, repo), reply, command);
+    assert.equal(calls.length, 0, command);
+  }
+}
+
+describe('Feature: Bash sort never starts a program the command names', () => {
+  // GNU getopt takes any unique abbreviation of a long option, with its value after '=' or as the
+  // next word. With a tiny buffer sort writes temporaries and pipes the sorted data into the program.
+  it(
+    'Scenario: Given any spelling of sort --compress-program when Bash runs then it is refused ' +
+      'before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'sort -S 1 --compress-program=sh src/a.js',
+        'sort -S 1 --compress-program sh src/a.js',
+        'sort -S 1 --compress-prog=sh src/a.js',
+        'sort -S1 --comp=sh src/a.js',
+        'sort --buffer-size=1 --compress-pro sh src/a.js',
+        'sort -S 1 --co=sh src/a.js',
+        'sort -S 1 --compr sh src/a.js',
+        'sort src/a.js -S 1 --compress=sh',
+      ];
+      for (const command of commands) {
+        const { tools } = loadToolsWithFakeExecFile();
+        assert.equal(tools.isCommandSafe(command), false, command);
+      }
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+});
+
 describe('Feature: tool child processes get a minimal environment', () => {
   const PARENT_HOME = path.join(os.tmpdir(), 'threatlint-pin-parent-home');
 

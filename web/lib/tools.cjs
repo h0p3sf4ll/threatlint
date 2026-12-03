@@ -66,6 +66,13 @@ const OUTPUT_OR_HOOK_FLAG =
 const GIT_UNSAFE_FLAG =
   /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv)|-[cC]$)/;
 
+// Whether arg spells the long option, whole or as an abbreviation GNU getopt accepts (down to the
+// first letter), with or without an attached '=value'.
+function abbreviates(arg, option) {
+  const name = arg.split('=', 1)[0];
+  return name.length > 2 && name.startsWith('--') && option.startsWith(name);
+}
+
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
@@ -74,11 +81,12 @@ const PROGRAM_DENY = {
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   find: rest => rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls)/.test(arg)),
+  // sort pipes the data it sorts into --compress-program; getopt takes any unique abbreviation.
   sort: rest =>
     rest.some(
       arg =>
         /^-[oT]/.test(arg) ||
-        arg.startsWith('--compress-program') ||
+        abbreviates(arg, '--compress-program') ||
         arg.startsWith('--temporary-directory'),
     ),
   uniq: rest => rest.filter(arg => !arg.startsWith('-')).length > 1,
