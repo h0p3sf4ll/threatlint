@@ -12,9 +12,10 @@
  *    controls. The inventory below lists every place the gateway or the Workbench can produce a response
  *    body that could be HTML, and why each one is safe; a new one fails here until it is classified.
  *    The scan reads web-server.cjs, server.js and every file under web/lib, and sees .send, .sendFile,
- *    .redirect, .download, .render, .format, .end, .write, .writeHead, .type and .contentType calls,
- *    a Content-Type set by name with .setHeader, .set or .header, express.static and the text
- *    text/html. It skips end and write on a socket, a WebSocket, an outgoing request (request, req,
+ *    .redirect, .download, .render, .format, .end, .write, .writeHead, .type, .contentType and
+ *    .attachment calls, a Content-Type set by name with .setHeader, .set, .header or .append,
+ *    express.static and the text text/html. It does not list .json or .jsonp bodies: they are
+ *    application/json unless a call before them set another type, and that call is listed. It skips end and write on a socket, a WebSocket, an outgoing request (request, req,
  *    upstream), a child's stdin or a text decoder. It counts how often each line stands in its file,
  *    so a second identical call fails too.
  *    What it still cannot see: a body piped or streamed into a response (the gateway's worker relay
@@ -200,6 +201,8 @@ const RESPONSE_CALLS = {
   },
   'lib/routes/workspace.cjs': {
     ".type('application/pdf')": 'own type: application/pdf, for the send below',
+    ".attachment(`${require('../one-pager.cjs').PREFIX}${finding.id}-threatlint-review.pdf`)":
+      'own type: application/pdf, for the send below',
     '.send(pdf);': 'own type: application/pdf',
     'return res.download(filePath, `${name || `threatlint-${agentId}-${ts}`}.${fmt}`, {':
       'download: md, pdf or docx by extension',
@@ -221,8 +224,8 @@ const RESPONSE_CALLS = {
 // Content-Type set by name, an HTML type or a static mount.
 const RESPONSE = new RegExp(
   [
-    String.raw`\.(?:send|sendFile|redirect|download|render|format|end|write|writeHead|type|contentType)\(`,
-    String.raw`\.(?:setHeader|set|header)\(\s*['"\x60]content-type['"\x60]`,
+    String.raw`\.(?:send|sendFile|redirect|download|render|format|end|write|writeHead|type|contentType|attachment)\(`,
+    String.raw`\.(?:setHeader|set|header|append)\(\s*['"\x60]content-type['"\x60]`,
     String.raw`express\.static\(`,
     String.raw`text\/html`,
   ].join('|'),
@@ -302,19 +305,20 @@ describe('Feature: the response-call scan sees each way a body can go out', () =
       "res.set('content-type', type);",
       "res.header('Content-Type', type);",
       'res.writeHead(200, headers);',
+      "res.append('Content-Type', type);",
+      "res.attachment('page.html');",
     ];
     assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), { 'page.cjs': lines });
   });
 
-  it('Scenario: Given a throwaway file that sets an HTML type with append or attachment and sends json when it is scanned then no call is reported', t => {
-    // Defect, pinned as it is today: Express's res.append('Content-Type', ...) and
-    // res.attachment('page.html') set the type, the json body that follows keeps it, and the scan
-    // sees none of the three.
+  it('Scenario: Given a throwaway file that sets an HTML type with append or attachment and sends json when it is scanned then every call is reported', t => {
+    // Express's res.append('Content-Type', ...) and res.attachment('page.html') set the type, and the
+    // json body that follows keeps it, so the type-setting call is what the scan reports.
     const lines = [
       "res.append('Content-Type', type).json(req.query.q + csrfToken);",
       "res.attachment('page.html').json(req.query.q + csrfToken);",
     ];
-    assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), {});
+    assert.deepEqual(scanThrowaway(t, `${lines.join('\n')}\n`), { 'page.cjs': lines });
   });
 
   it('Scenario: Given a throwaway file that appends the literal HTML type and sends json when it is scanned then the call is reported once', t => {
