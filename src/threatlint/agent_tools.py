@@ -255,7 +255,26 @@ def _check_windows_words(arguments: list[str]) -> None:
             raise ValueError(_OUTSIDE)
 
 
+def _windows_refused_path(repo_root: str, file_path: str) -> bool:
+    """_windows_refused for a path given to Read, Grep or Glob. A share path that names a place
+    inside the root on its text is the repository's own (a repository kept on a share), refused
+    only when the rest of it names a device."""
+    if not _windows_refused(file_path):
+        return False
+    root = ntpath.normpath(repo_root)
+    full = ntpath.normpath(ntpath.join(repo_root, file_path))
+    if full.lower() != root.lower() and not full.lower().startswith(
+        root.lower().rstrip("\\") + "\\"
+    ):
+        return True
+    return _windows_refused(full[len(root) :].lstrip("\\"))
+
+
 def _repository_path(repo_root: str, file_path: str) -> Path:
+    # On Windows a share, namespace or device path is refused on its text, before resolve() could
+    # open it.
+    if _WINDOWS and _windows_refused_path(repo_root, file_path):
+        raise ValueError(_OUTSIDE)
     root = Path(repo_root).resolve()
     candidate = (root / file_path).resolve()
     if not candidate.is_relative_to(root):

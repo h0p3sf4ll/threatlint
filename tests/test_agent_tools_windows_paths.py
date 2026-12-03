@@ -342,3 +342,41 @@ def test_given_a_stream_on_a_junction_out_when_validated_on_windows_then_the_obj
 ):
     with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
         agent_tools._validate_bash(str(repo), command)
+
+
+SHARES = [
+    r"\\host.invalid\share\x",
+    "//host.invalid/share/x",
+    r"\\?\UNC\host.invalid\share\x",
+    r"\\.\pipe\x",
+    "NUL",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these paths as shares and devices")
+@pytest.mark.parametrize("share", SHARES)
+def test_given_a_share_path_given_to_read_grep_or_glob_when_checked_on_windows_then_it_is_refused_before_any_file_system_call(
+    repo, recorded_file_system, share
+):
+    recorded_file_system.install()
+    replies = [
+        agent_tools._tool_read(str(repo), share),
+        agent_tools._tool_grep(str(repo), "x", share),
+        agent_tools._tool_glob(str(repo), share),
+    ]
+    recorded_file_system.undo()
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 3
+    assert recorded_file_system.started == []
+    assert recorded_file_system.calls == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a share path exists only on Windows")
+def test_given_a_repository_kept_on_a_share_when_a_path_inside_it_is_resolved_then_it_is_not_refused_for_naming_that_share(
+    recorded_file_system,
+):
+    # The made-up share is never looked up: the recorder answers realpath with the text itself.
+    root = r"\\server.invalid\share\repo"
+    recorded_file_system.install()
+    resolved = agent_tools._repository_path(root, root + r"\src\a.js")
+    recorded_file_system.undo()
+    assert str(resolved) == root + r"\src\a.js"
