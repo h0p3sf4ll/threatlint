@@ -9,6 +9,7 @@ blocklist; the deploy files are only read, never run.
 """
 
 import base64
+import json
 import os
 import re
 import shutil
@@ -562,6 +563,195 @@ def test_given_the_nginx_proxy_when_it_forwards_then_the_proxy_header_is_cleared
     assert 'proxy_set_header Proxy "";' in tls_server
     assert "server_tokens off;" in tls_server
     assert "ssl_protocols TLSv1.2 TLSv1.3;" in tls_server
+
+
+def _nginx_directives(text):
+    """Each directive of an nginx file as (name, arguments), comments dropped, blocks flattened."""
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    statements = re.split(r"[;{}]", "\n".join(lines))
+    return [(words[0], words[1:]) for words in (s.split() for s in statements) if words]
+
+
+def _tls_server(text):
+    return text[text.index("listen 443 ssl;") :]
+
+
+def _site_parts():
+    """threatlint-web.conf split into what precedes the TLS server (map, log format, port 80) and it."""
+    text = (NGINX / "threatlint-web.conf").read_text(encoding="utf-8")
+    tls = _tls_server(text)
+    return {"before-tls": text[: -len(tls)], "tls": tls}
+
+
+# Only the TLS server serves the application. The HTTP-only file answers 503 to everything but the ACME
+# challenge, the port-80 server only redirects, and the default server drops the connection.
+@pytest.mark.parametrize(
+    ("name", "part"),
+    [
+        ("threatlint-web.conf", "before-tls"),
+        ("threatlint-web.http.conf", None),
+        ("default-server.conf", None),
+    ],
+)
+def test_given_a_server_that_does_not_serve_the_app_when_read_then_no_directive_compresses(
+    name, part
+):
+    text = _site_parts()[part] if part else (NGINX / name).read_text(encoding="utf-8")
+    directives = _nginx_directives(text)
+
+    assert directives
+    assert not [d for d, _ in directives if d.startswith("gzip")]
+
+
+def _gzip_settings():
+    found = {}
+    for name, args in _nginx_directives(_site_parts()["tls"]):
+        if name.startswith("gzip"):
+            assert name not in found, f"{name} is set twice"
+            found[name] = args
+    return found
+
+
+@pytest.mark.parametrize(
+    ("directive", "value"),
+    [
+        ("gzip", ["on"]),
+        ("gzip_comp_level", ["5"]),
+        ("gzip_min_length", ["1024"]),
+        ("gzip_vary", ["on"]),
+        ("gzip_proxied", ["any"]),
+        ("gzip_types", ["text/css", "text/javascript", "image/svg+xml"]),
+    ],
+)
+def test_given_the_tls_server_when_read_then_each_gzip_directive_has_its_value(directive, value):
+    assert _gzip_settings()[directive] == value
+
+
+def test_given_the_tls_server_when_read_then_no_other_gzip_directive_is_set():
+    assert sorted(_gzip_settings()) == sorted(
+        ["gzip", "gzip_comp_level", "gzip_min_length", "gzip_vary", "gzip_proxied", "gzip_types"]
+    )
+
+
+# API answers carry tokens next to reflected input (BREACH), an event stream stalls when compressed,
+# text/html is compressed by nginx whatever the list says, and the rest is already compressed.
+@pytest.mark.parametrize(
+    "media_type",
+    [
+        "application/json",
+        "application/problem+json",
+        "application/json-patch+json",
+        "application/x-www-form-urlencoded",
+        "text/event-stream",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "text/html",
+        "*",
+        "image/png",
+        "image/jpeg",
+        "video/mp4",
+        "application/pdf",
+        "application/zip",
+        "application/gzip",
+        "font/woff2",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+)
+def test_given_the_gzip_types_when_read_then_an_excluded_type_is_absent(media_type):
+    assert media_type not in _gzip_settings()["gzip_types"]
+
+
+def test_given_the_tls_server_when_read_then_the_comment_says_why_json_is_left_out():
+    comments = " ".join(
+        line.strip().lstrip("# ")
+        for line in _site_parts()["tls"].splitlines()
+        if line.strip().startswith("#")
+    )
+
+    for words in ("application/json", "BREACH", "text/html", "deploy-compression-pins.test.cjs"):
+        assert words in comments, words
+
+
+STATIC_TYPES = ROOT / "web" / "tests" / "fixtures" / "deploy" / "static-content-types.json"
+# Static types the pages load that are compressed already; nginx must not spend time on them.
+ALREADY_COMPRESSED = {"image/png"}
+
+
+def test_given_the_pages_static_types_when_compared_then_every_text_type_is_in_gzip_types():
+    """The fixture is checked against the live Workbench and gateway answers by
+    web/tests/deploy-compression-pins.test.cjs, so a renamed or new static type fails here."""
+    pages = json.loads(STATIC_TYPES.read_text(encoding="utf-8"))
+    served = {
+        content_type.split(";")[0].strip()
+        for page in pages.values()
+        for content_type in page.values()
+    }
+    gzip_types = _gzip_settings()["gzip_types"]
+
+    assert "text/html" in served
+    text_types = served - {"text/html"} - ALREADY_COMPRESSED
+    assert sorted(text_types) == sorted(gzip_types)
+    assert not ALREADY_COMPRESSED & set(gzip_types)
+
+
+# The site file's directives in order with their arguments, compression aside: what precedes the TLS
+# server (the WebSocket upgrade map, the log format, and the HTTP server with the ACME root and the
+# redirect target), then the TLS server with the WebSocket upgrade and unbuffered proxying. "default"
+# and "''" are the two entries of the map block. Arguments are joined with single spaces.
+SITE_DIRECTIVES = [
+    "map $http_upgrade $threatlint_connection",
+    "default upgrade",
+    "'' close",
+    "log_format threatlint_web '$remote_addr [$time_local] \"$request_method $uri $server_protocol\" ' "
+    "'$status $body_bytes_sent \"$http_user_agent\"'",
+    "server",
+    "listen 80",
+    "listen [::]:80",
+    "server_name app.threatlint.dev",
+    "location ^~ /.well-known/acme-challenge/",
+    "root /var/www/letsencrypt",
+    "default_type text/plain",
+    "try_files $uri =404",
+    "location /",
+    "return 301 https://app.threatlint.dev$request_uri",
+    "server",
+]
+TLS_DIRECTIVES = [
+    "listen 443 ssl",
+    "listen [::]:443 ssl",
+    "server_name app.threatlint.dev",
+    "server_tokens off",
+    "ssl_certificate /etc/letsencrypt/live/app.threatlint.dev/fullchain.pem",
+    "ssl_certificate_key /etc/letsencrypt/live/app.threatlint.dev/privkey.pem",
+    "ssl_protocols TLSv1.2 TLSv1.3",
+    "access_log /var/log/nginx/threatlint-web.access.log threatlint_web",
+    "client_max_body_size 40m",
+    "location /",
+    "proxy_pass http://127.0.0.1:3000",
+    "proxy_http_version 1.1",
+    "proxy_set_header Host $host",
+    "proxy_set_header Upgrade $http_upgrade",
+    "proxy_set_header Connection $threatlint_connection",
+    'proxy_set_header Proxy ""',
+    "proxy_read_timeout 3600s",
+    "proxy_send_timeout 3600s",
+    "proxy_buffering off",
+]
+
+
+def test_given_the_site_file_when_compression_is_set_aside_then_every_directive_keeps_its_order():
+    text = (NGINX / "threatlint-web.conf").read_text(encoding="utf-8")
+    kept = [(d, args) for d, args in _nginx_directives(text) if not d.startswith("gzip")]
+    tls = [
+        " ".join([d, *args])
+        for d, args in _nginx_directives(_tls_server(text))
+        if not d.startswith("gzip")
+    ]
+
+    assert [" ".join([d, *args]) for d, args in kept] == SITE_DIRECTIVES + TLS_DIRECTIVES
+    assert tls == TLS_DIRECTIVES
 
 
 def test_given_an_unknown_host_when_nginx_answers_then_it_drops_the_connection():
