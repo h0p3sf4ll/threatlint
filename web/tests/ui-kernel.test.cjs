@@ -405,7 +405,6 @@ const URL_ATTRIBUTES = {
 // closed. Relative URLs and http(s) pass DOMPurify's URI check; only <a> goes through the link pass.
 const SURVIVING_URL_ATTRIBUTES = {
   'a href': 'on click; judged by the kernel link pass',
-  'area href': 'unreachable: an area works only through an img usemap, and img is forbidden',
   'blockquote cite': 'never requested',
   'del cite': 'never requested',
   'ins cite': 'never requested',

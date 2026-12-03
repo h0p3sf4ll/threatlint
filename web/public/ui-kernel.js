@@ -127,18 +127,20 @@
   // assistive technology (a banner, a navigation or a main region inside a report, as role would)
   // and meet the bare nav and main rules of styles.css (the sidebar's flex column, the page's
   // padding); and the form group fieldset with its legend, label and output, which outside a form
-  // has no rendering of its own but a fieldset's frame, and a fieldset lays out as two boxes. A
-  // removed element's text
+  // has no rendering of its own but a fieldset's frame, and a fieldset lays out as two boxes; and
+  // area and map, which work only through an img usemap (img is not kept), so they render
+  // nothing of their own and an area's href is a link no reader can reach. A removed element's
+  // text
   // stays, except a template's, an audio's and a video's, which DOMPurify drops with them and the
   // browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
     ...['ul'],
-    ...['abbr', 'acronym', 'address', 'area', 'article', 'b', 'bdi', 'bdo', 'blink', 'body'],
+    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'bdo', 'blink', 'body'],
     ...['caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd', 'decorator'],
     ...['dfn', 'dir', 'div', 'dl', 'dt', 'element', 'figcaption', 'figure', 'head', 'hgroup'],
-    ...['html', 'i', 'ins', 'kbd', 'map', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],
+    ...['html', 'i', 'ins', 'kbd', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],
     ...['samp', 'shadow', 'slot', 'spacer', 'span', 'strike', 'tfoot', 'time', 'tt', 'u'],
     ...['var', 'wbr'],
     // A collapsible section, which the pass at the end of writeMarkdown always opens.

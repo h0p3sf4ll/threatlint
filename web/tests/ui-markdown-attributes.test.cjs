@@ -416,8 +416,7 @@ const KEPT_UNWRITTEN_TAGS = {
     ['details', 'summary'],
   'a power or a formula, drawn at 0.83em and never under 8px, one inside another at the size and place of its parent (styles.css; see the text size rows)':
     ['sup', 'sub'],
-  'no text of its own: an area works only through an img usemap (img is forbidden); map and picture show their content':
-    ['area', 'map', 'picture'],
+  'no box of its own: picture shows its content': ['picture'],
 };
 
 // The methods of marked's Renderer: every piece of markup marked writes comes from one of them.
@@ -1714,6 +1713,8 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
  * - The form group: outside a form, fieldset draws only a frame and lays out as two boxes (half
  *   the nesting margin), legend lives only in a fieldset, and label and output render nothing of
  *   their own (label's for and output's for were already refused).
+ * - area and map work only through an img usemap, and img is not kept: they render nothing of
+ *   their own, and an area's href is a link no reader can reach.
  */
 const NARROWED_ROWS = [
   ['a header landmark', '<header>Report header</header>', 'header'],
@@ -1731,6 +1732,12 @@ const NARROWED_ROWS = [
   ['a legend', '<fieldset><legend>Approve</legend>Grouped text</fieldset>', 'legend'],
   ['a label', '<p><label>Token</label> text</p>', 'label'],
   ['an output', '<p><output>42</output> results</p>', 'output'],
+  [
+    'a map with an area',
+    '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>',
+    'map',
+  ],
+  ['an area', '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>', 'area'],
 ];
 
 describe('Feature: elements left off the allow-list for a named hazard or no rendering of their own', () => {
