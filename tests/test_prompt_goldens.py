@@ -536,3 +536,82 @@ def test_given_a_renderer_when_it_writes_outside_its_temporary_folder_then_the_s
                 pass  # code under test that swallows the refusal still fails the render
 
     assert not outside.exists()
+
+
+def _start_python(marker: Path) -> None:
+    import subprocess
+
+    subprocess.run([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"], check=False)
+
+
+def _spawn_python(marker: Path) -> None:
+    import os
+
+    os.spawnv(os.P_WAIT, sys.executable, [sys.executable, "-c", f"open({str(marker)!r}, 'w')"])
+
+
+@pytest.mark.parametrize("start", [_start_python, _spawn_python], ids=["subprocess", "spawn"])
+def test_given_a_renderer_when_it_starts_a_process_then_the_sandbox_refuses_it_before_it_starts_and_fails_the_render(
+    tmp_path, start
+):
+    marker = tmp_path / "started.txt"
+
+    with pytest.raises(RuntimeError, match="sandbox violated: process start"):
+        with KERNEL.sandbox():
+            try:
+                start(marker)
+            except PermissionError:
+                pass  # code under test that swallows the refusal still fails the render
+
+    assert not marker.exists()
+
+
+def _connect_loopback() -> None:
+    import socket
+
+    socket.create_connection(("127.0.0.1", 9), timeout=1).close()
+
+
+def _lookup_localhost() -> None:
+    import socket
+
+    socket.getaddrinfo("localhost", 80)
+
+
+def _open_url() -> None:
+    import urllib.request
+
+    urllib.request.urlopen("http://127.0.0.1:9/", timeout=1)
+
+
+@pytest.mark.parametrize(
+    "reach", [_connect_loopback, _lookup_localhost, _open_url], ids=["connect", "lookup", "urlopen"]
+)
+def test_given_a_renderer_when_it_reaches_the_network_then_the_sandbox_refuses_it_even_on_loopback_and_fails_the_render(
+    reach,
+):
+    with pytest.raises(RuntimeError, match="sandbox violated: network access"):
+        with KERNEL.sandbox():
+            try:
+                reach()
+            except OSError:
+                pass  # a refusal the code under test turns into a connection error still fails
+
+
+def test_given_every_surface_when_one_case_renders_then_it_runs_inside_the_sandbox(monkeypatch):
+    entered = []
+    real = KERNEL.sandbox
+
+    def counted():
+        entered.append(True)
+        return real()
+
+    monkeypatch.setattr(KERNEL, "sandbox", counted)
+    KERNEL.clear_install_cache()
+    try:
+        for name, found in KERNEL.SURFACES.items():
+            before = len(entered)
+            KERNEL.render(name, found.cases()[0])
+            assert len(entered) > before, name
+    finally:
+        KERNEL.clear_install_cache()

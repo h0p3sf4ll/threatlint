@@ -27,10 +27,11 @@ how agent_prompt is composed instead of shrinking to one marker. A case's marker
 own agent and that agent's skills.
 
 Renderers call production code with fakes, at the model-call boundary where one exists (the call to
-the provider client, the stdin a CLI receives). Nothing starts a process or opens a connection, and
-every file a renderer writes lands under its own temporary folder: an audit hook refuses any other
-write while a renderer runs, and an installer runs only with its destination and its home lookup
-pointed at that folder.
+the provider client, the stdin a CLI receives). Every renderer runs in a sandbox whose audit hook
+refuses and records any process start and any network access, and any write outside the renderer's
+own temporary folder, so a fake that a move or rename leaves unapplied fails the render instead of
+starting the real tool; an installer runs only with its destination and its home lookup pointed at
+that folder.
 
 Tests a move will disturb: the renderers reach production code by name, so moving or renaming one of
 these breaks this file although behaviour is unchanged (fix it in the same commit): appsec_api.main,
@@ -331,6 +332,33 @@ _PATH_EVENTS = {
     "shutil.copyfile": (1,),
     "shutil.rmtree": (0,),
 }
+# A renderer starts no process and opens no connection: these events are refused outright (the
+# audit event fires before the process starts or the socket connects, loopback included).
+_PROCESS_EVENTS = frozenset(
+    {
+        "subprocess.Popen",
+        "os.system",
+        "os.exec",
+        "os.spawn",
+        "os.posix_spawn",
+        "os.startfile",
+        "os.fork",
+        "os.forkpty",
+    }
+)
+_NETWORK_EVENTS = frozenset(
+    {
+        "socket.connect",
+        "socket.getaddrinfo",
+        "socket.gethostbyname",
+        "socket.gethostbyaddr",
+        "socket.sendto",
+        "socket.sendmsg",
+        "urllib.Request",
+        "http.client.connect",
+        "webbrowser.open",
+    }
+)
 _GUARD: dict = {"root": None, "homes": (), "violations": []}
 _HOOKED: list[bool] = []
 
@@ -359,10 +387,20 @@ def _check(path, writing: bool) -> None:
     raise PermissionError(f"renderer write outside its temporary folder: {real}")
 
 
+def _refuse(kind: str, event: str, args: tuple) -> None:
+    detail = repr(args)[:160]
+    _GUARD["violations"].append(f"{kind}: {event} {detail}")
+    raise PermissionError(f"renderer {kind} refused: {event} {detail}")
+
+
 def _audit(event: str, args: tuple) -> None:
     if _GUARD["root"] is None:
         return
-    if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+    if event in _PROCESS_EVENTS:
+        _refuse("process start", event, args)
+    elif event in _NETWORK_EVENTS:
+        _refuse("network access", event, args)
+    elif event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
         mode = args[1] if len(args) > 1 else None
         flags = args[2] if len(args) > 2 else 0
         writing = (isinstance(mode, str) and any(flag in mode for flag in "wax+")) or (
@@ -381,9 +419,12 @@ def _audit(event: str, args: tuple) -> None:
 def sandbox() -> Iterator[Path]:
     """A temporary folder that every write must land in, with the home configuration folders closed.
 
-    The audit hook refuses (and records) any other write while the block runs; tempfile's default
-    folder points into the sandbox, so code that makes its own temporary files writes there too. A
-    recorded violation fails the render even when the code under test swallowed the error."""
+    The audit hook refuses (and records) any other write while the block runs, and every process
+    start (subprocess, os.system, exec, spawn, posix_spawn, startfile, fork) and network access
+    (socket connect, name lookups, urllib and http.client opens), so a renamed fake cannot let the
+    real Semgrep or Codex CLI start or a prompt reach a provider. tempfile's default folder points
+    into the sandbox, so code that makes its own temporary files writes there too. A recorded
+    violation fails the render even when the code under test swallowed the error."""
     if not _HOOKED:
         sys.addaudithook(_audit)
         _HOOKED.append(True)
@@ -470,9 +511,10 @@ def _agents() -> tuple[str, ...]:
 
 
 def _render_agent_prompt(case: str) -> Rendered:
-    from threatlint.skills import agent_prompt  # noqa: PLC0415
+    with sandbox():
+        from threatlint.skills import agent_prompt  # noqa: PLC0415
 
-    return Rendered(parts(("prompt", agent_prompt(case))), {})
+        return Rendered(parts(("prompt", agent_prompt(case))), {})
 
 
 # ── CI snapshot runner (data/scripts/appsec_api.py, byte-identical to .github/scripts) ───────────
@@ -929,9 +971,10 @@ def _render_http(provider: str, module_name: str):
 
 
 def _render_tool_schemas(_case: str) -> Rendered:
-    from threatlint.agent_tools import _TOOLS  # noqa: PLC0415
+    with sandbox():
+        from threatlint.agent_tools import _TOOLS  # noqa: PLC0415
 
-    return Rendered(parts(("tools", json.dumps(_TOOLS, indent=2, ensure_ascii=False))), {})
+        return Rendered(parts(("tools", json.dumps(_TOOLS, indent=2, ensure_ascii=False))), {})
 
 
 # ── Installers (threatlint install), run only into the renderer's temporary folder ──────────────
