@@ -115,10 +115,10 @@
   },
   "appsec-api-security-reviewer": {
    "javascript": {
-    "sha256": "4196aca24916fc7fd922a1a9d73f05bd778391042b437c8a21970d13ca2e33f5"
+    "sha256": "953fb58f1fa92092adf42f4820ae6e305e22663fe7770064600ad82b51f15c28"
    },
    "python": {
-    "sha256": "4196aca24916fc7fd922a1a9d73f05bd778391042b437c8a21970d13ca2e33f5"
+    "sha256": "953fb58f1fa92092adf42f4820ae6e305e22663fe7770064600ad82b51f15c28"
    },
    "requirements": {
     "both": [
@@ -196,7 +196,7 @@
      "- Include \"No material findings in the inspected scope\" when true; do not manufacture issues.",
      "- Internal API endpoints accessible externally without network-level restriction",
      "- JWT validation gaps: missing `exp` check, `iss`/`aud` not validated, `alg: none` accepted, RS256/HS256 confusion",
-     "- Missing or insufficient SSRF protection: only blocking `localhost` but not `169.254.169.254` (AWS IMDS), `fd00::/8` (IPv6 localhost), encoded bypasses",
+     "- Missing or insufficient SSRF protection: only blocking `localhost` but not `169.254.169.254` (AWS IMDS), `::1` (IPv6 loopback), `fc00::/7` (IPv6 unique local addresses), encoded bypasses",
      "- Multiple API versions active simultaneously without deprecation policy",
      "- Nested GraphQL queries without depth or complexity limits",
      "- Never invent CVEs, versions, control IDs, tool output, test execution, or a successful exploit.",

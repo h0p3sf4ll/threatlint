@@ -1,6 +1,6 @@
 {
   "<<tl:agent-body:appsec-ai-security-reviewer>>": "1dd608f9b33d3cb96761c0112ae7ff55dc3238c67f60ab807a9c63327b810a7b",
-  "<<tl:agent-body:appsec-api-security-reviewer>>": "e207fb4ddff0c6612259822dc3d8523bdcac187e1290d60a33bf4e7ab95e8c45",
+  "<<tl:agent-body:appsec-api-security-reviewer>>": "b1687a9f1db2783c08ba463e4f494aa14d1e92f1d23e8e5996cf336017a35619",
   "<<tl:agent-body:appsec-attack-tree>>": "79d174d306272ffe42d9c8944b035c0287b2cf386d6a4231f96e4ab377f8cb9a",
   "<<tl:agent-body:appsec-auth-reviewer>>": "3af9c894a2a92986458bcf020e788ee36e0d1321f7504e2fec5be2f44508c07b",
   "<<tl:agent-body:appsec-business-logic-reviewer>>": "e7b4386fad662a88c8ddf13a1f00bd32b83f1cd5a6d22dbdc660244983497e0c",
@@ -24,7 +24,7 @@
   "<<tl:agent-body:appsec-verify-fix>>": "a194238dbb671bb9bb97a6d62c880878a87f3204843b10c3052c76d9a99b996a",
   "<<tl:agent-body:appsec-xshell-detector>>": "86404c75c647d5e3ee8a71ce61a91b0eb97f79baa70ca8dbc36505c3385adf15",
   "<<tl:agent-file:appsec-ai-security-reviewer>>": "19622bfe30880823f2c24f719ca1e897136b6d695bea45a930698c595b400430",
-  "<<tl:agent-file:appsec-api-security-reviewer>>": "462e4eac3a2cbdb830d1049afc9bce5bf4d2b6fa978fab26c073dea659c6d085",
+  "<<tl:agent-file:appsec-api-security-reviewer>>": "337b09c59b5d5dd0c8637294c34c25bbc86f12d78dcb0b7195a69c172a7819ca",
   "<<tl:agent-file:appsec-attack-tree>>": "23ec8f640d8873b49f2c4500b5343038864d31ddaa6c32bef739adcdae47038d",
   "<<tl:agent-file:appsec-auth-reviewer>>": "028b56725f8e8f19aecc96265e6bbeb3c4509773280b94b1937a18a817d1572c",
   "<<tl:agent-file:appsec-business-logic-reviewer>>": "0fc738aeefb21e6d30a652994cf3fc8626683cb2d722838f22848e8d1247bbcf",

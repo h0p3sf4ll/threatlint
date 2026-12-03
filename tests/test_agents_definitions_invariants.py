@@ -545,6 +545,35 @@ def test_given_the_copilot_secrets_scanner_when_read_then_it_quotes_only_a_maske
     assert "75%" not in text
 
 
+SSRF_LINE = (
+    "- Missing or insufficient SSRF protection: only blocking `localhost` but not "
+    "`169.254.169.254` (AWS IMDS), `::1` (IPv6 loopback), `fc00::/7` (IPv6 unique local "
+    "addresses), encoded bypasses"
+)
+
+
+# The API reviewer's SSRF check names the IPv6 loopback address and the unique local range
+# correctly (sign-off item CON-03) in the role and in each host copy that carries the line.
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(lambda: role("appsec-api-security-reviewer"), id="role"),
+        pytest.param(
+            lambda: (ROOT / ".claude" / "agents" / "appsec-api-security-reviewer.md").read_text(
+                encoding="utf-8"
+            ),
+            id="claude",
+        ),
+        pytest.param(lambda: codex_instructions("appsec-api-security-reviewer"), id="codex"),
+    ],
+)
+def test_given_the_api_reviewer_ssrf_check_when_read_then_it_names_ipv6_loopback_and_ula(text):
+    body = text()
+    assert SSRF_LINE in body.splitlines()
+    assert "(IPv6 localhost)" not in body
+    assert "fd00::/8" not in body
+
+
 # The code reviewer's posture follows the chain analyst's rule: a chain is rated at the combined
 # severity only when every link has evidence; a THEORETICAL link keeps the component maximum.
 def test_given_the_code_reviewer_posture_when_read_then_only_evidenced_links_uplift_a_chain():

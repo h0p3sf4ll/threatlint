@@ -82,7 +82,7 @@ Look for: `findById`, `getOne`, `find_by_id`, route params like `:id`, `:userId`
 ### API7:2023 — Server-Side Request Forgery (SSRF)
 
 - Endpoints accepting user-controlled URLs for fetch, download, preview, or webhook delivery
-- Missing or insufficient SSRF protection: only blocking `localhost` but not `169.254.169.254` (AWS IMDS), `fd00::/8` (IPv6 localhost), encoded bypasses
+- Missing or insufficient SSRF protection: only blocking `localhost` but not `169.254.169.254` (AWS IMDS), `::1` (IPv6 loopback), `fc00::/7` (IPv6 unique local addresses), encoded bypasses
 - Webhook URL validation absent or bypassable via redirects, DNS rebinding, or IP encoding
 
 ### API8:2023 — Security Misconfiguration
