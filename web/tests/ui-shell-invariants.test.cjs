@@ -942,6 +942,42 @@ describe("Feature: the Settings model form follows the server's model-provider r
     },
   );
 
+  // What the note under #model-effort says for each provider, byte for byte. 'Provider default
+  // sends nothing.' is what blank effort does today (tests/fixtures/model-call-budgets.json).
+  const EFFORT_NOTE_MIDDLE = {
+    claude: 'Extra high and Max are available on models that support them.',
+    'claude-code': 'Passed to Claude Code as --effort.',
+    bedrock: 'Extra high and Max are available on models that support them.',
+    daybreak: 'Sent only to models that support reasoning effort; others may reject it.',
+    'daybreak-bedrock': 'Sent only to models that support reasoning effort; others may reject it.',
+    openai: 'Sent only to models that support reasoning effort; others may reject it.',
+    gemini: 'Sent only to models that support reasoning effort; others may reject it.',
+    copilot: 'Sent only to models that support reasoning effort; others may reject it.',
+    codex: 'Passed to Codex as model_reasoning_effort.',
+    lmstudio: 'Sent only to models that support reasoning effort; others may reject it.',
+  };
+
+  it(
+    'Scenario: Given each registered model provider, when its radio is chosen in Settings, then ' +
+      '#model-effort-note names where the effort goes and that Provider default sends nothing',
+    async () => {
+      const f = await bootShell();
+      f.emit('threatlint:navigate', { view: 'settings' });
+      await f.flush();
+      assert.deepEqual(Object.keys(EFFORT_NOTE_MIDDLE).sort(), [...MODEL_PROVIDERS].sort());
+      for (const provider of MODEL_PROVIDERS) {
+        await chooseProvider(f, provider);
+        assert.equal(
+          f.node('model-effort-note').textContent,
+          'How much the model reasons before answering. Higher effort is more thorough but ' +
+            `slower and uses more tokens. ${EFFORT_NOTE_MIDDLE[provider]} Provider default sends ` +
+            'nothing.',
+          provider,
+        );
+      }
+    },
+  );
+
   for (const provider of MODEL_PROVIDERS) {
     const field = modelProvider(provider).sessionKeyField;
     it(

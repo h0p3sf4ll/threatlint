@@ -138,6 +138,23 @@ describe('Conversations', () => {
       /not part of this workspace/,
     );
   });
+  // The chat turn budget is recorded beside the adapters' budgets in
+  // tests/fixtures/model-call-budgets.json (web/tests/model-call-budgets.test.cjs).
+  it('Scenario: Given the chat runs so far, when their turn budgets are read, then each passes the recorded 24 turns', () => {
+    const budgets = JSON.parse(
+      fs.readFileSync(
+        path.join(__dirname, '..', '..', 'tests', 'fixtures', 'model-call-budgets.json'),
+        'utf8',
+      ),
+    );
+    const chats = calls.filter(args => args.purpose === 'chat');
+    assert.ok(chats.length >= 2);
+    assert.equal(budgets.workbench.callerTurns.chat, 24);
+    assert.deepEqual(
+      chats.map(args => args.maxIterations),
+      chats.map(() => budgets.workbench.callerTurns.chat),
+    );
+  });
   // Runs last: it adds conversations that the earlier count assertions do not expect.
   it('uses the general (Opus) model for Claude chat when no model is chosen, and an explicit model when one is', async () => {
     const config = await (await fetch(`http://${base}/api/config`)).json();

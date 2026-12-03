@@ -464,6 +464,24 @@ data: [DONE]
       assert.equal(requests.length, 4);
     },
   );
+
+  it(
+    'Scenario: Given a two-turn budget and Claude turns that always hit max_tokens when it runs ' +
+      'then each continuation spends a turn and the budget ends the run before the fourth cut-off',
+    async t => {
+      const requests = stubFetch(t, () =>
+        claudeStream([{ type: 'text', text: 'more' }], 'max_tokens'),
+      );
+      const turns = [];
+      const onEvent = event => event.type === 'iteration' && turns.push(event.n);
+      await assert.rejects(
+        runClaude({ ...claudeArgs, maxIterations: 2, onEvent, execute: async () => '' }),
+        { message: 'Inspection budget reached; analysis remains incomplete' },
+      );
+      assert.equal(requests.length, 2);
+      assert.deepEqual(turns, [1, 2]);
+    },
+  );
 });
 
 describe('Feature: Claude tool-loop message shape', () => {

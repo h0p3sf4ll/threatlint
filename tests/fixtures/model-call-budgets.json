@@ -1,0 +1,70 @@
+{
+  "about": "The output and turn budgets each runtime sends to a model provider today, by protocol, side by side (sign-off items BUD-01 and BUD-02 applied). Characterization only, nothing reads it at run time: web/tests/model-call-budgets.test.cjs checks the workbench block against the real adapters and tests/test_model_call_budgets.py checks the cli block. A change here changes what a model is sent and needs the owner's sign-off.",
+  "workbench": {
+    "chat-completions": {
+      "bodyKeys": ["model", "messages", "tools", "stream", "max_tokens"],
+      "outputField": "max_tokens",
+      "outputTokens": 16000,
+      "defaultTurns": 80,
+      "continuations": 0,
+      "effortKeys": ["reasoning_effort"]
+    },
+    "responses": {
+      "bodyKeys": ["model", "instructions", "input", "store", "stream", "max_output_tokens", "tools"],
+      "outputField": "max_output_tokens",
+      "outputTokens": 64000,
+      "defaultTurns": 80,
+      "continuations": 0,
+      "effortKeys": ["reasoning"]
+    },
+    "messages": {
+      "bodyKeys": ["model", "max_tokens", "system", "tools", "messages", "stream"],
+      "outputField": "max_tokens",
+      "outputTokens": 64000,
+      "defaultTurns": 80,
+      "continuations": 3,
+      "effortKeys": ["thinking", "output_config"]
+    },
+    "claude-code": {
+      "outputTokens": null,
+      "defaultTurns": null,
+      "effortFlag": "--effort"
+    },
+    "codex": {
+      "outputTokens": null,
+      "defaultTurns": null,
+      "effortFlag": "model_reasoning_effort"
+    },
+    "callerTurns": {
+      "chat": 24,
+      "assessment": 16,
+      "challenge": 4
+    }
+  },
+  "cli": {
+    "chat-completions": {
+      "bodyKeys": ["model", "messages", "tools", "stream", "max_tokens"],
+      "outputField": "max_tokens",
+      "outputTokens": 16000,
+      "defaultTurns": 80,
+      "continuations": 0,
+      "effortKeys": []
+    },
+    "responses": {
+      "bodyKeys": ["model", "instructions", "input", "tools", "max_output_tokens", "store"],
+      "outputField": "max_output_tokens",
+      "outputTokens": 16000,
+      "defaultTurns": 80,
+      "continuations": 0,
+      "effortKeys": []
+    },
+    "messages": {
+      "bodyKeys": ["model", "system", "messages", "tools", "max_tokens", "stream"],
+      "outputField": "max_tokens",
+      "outputTokens": 64000,
+      "defaultTurns": 80,
+      "continuations": 0,
+      "effortKeys": []
+    }
+  }
+}
