@@ -81,10 +81,6 @@ HAND_MAINTAINED: dict[str, str] = {
             "appsec-verify-fix",
         )
     },
-    ".codex/agents/appsec-fp-reviewer.toml": (
-        "defect, kept as it is today: the copy drifted from the canonical fp-reviewer; "
-        "regenerating it changes text Codex reads and waits for the owner's sign-off"
-    ),
     ".codex/skills/appsec-fp-reviewer/SKILL.md": (
         "carries a hand-written ServiceNow preamble that is stale (it attaches a Word report); "
         "it stays in the file a reviewer of model-read text opens, not in this script"

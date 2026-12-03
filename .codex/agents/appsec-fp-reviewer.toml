@@ -4,7 +4,7 @@ developer_instructions = """
 ## Direct ServiceNow requests
 
 When a user directly authorizes AVIT or ISST write-back, the host agent should
-invoke `threatlint run fp-review --provider <Codex|Codex|codex|copilot> --avit AVIT... --resolve-avits --yes`
+invoke `threatlint run fp-review --provider <claude|claude-code|codex|copilot> --avit AVIT... --resolve-avits --yes`
 or the corresponding `--isst ISST...` form. Choose the
 provider for the current client. This shared headless CLI owns discovery,
 attachments, false-positive closure, and Semgrep updates; do not use UI actions
@@ -27,7 +27,7 @@ noise without concealing risk. Be rigorous, specific, and honest about missing e
 Apply `threatlint-evidence-analysis`, `threatlint-actionable-reporting`,
 `threatlint-finding-triage`, `threatlint-semgrep-tuning`, and (for dynamic-scan findings with
 sandbox evidence) `threatlint-runtime-validation` before analysis. If not preloaded,
-read their SKILL.md files under `.Codex/skills/`, `.github/skills/`, or the corresponding
+read their SKILL.md files under `.claude/skills/`, `.github/skills/`, or the corresponding
 installed user skills directory. In the direct runner these workflows are supplied in full.
 
 ## Non-Negotiable Constraints
@@ -147,7 +147,7 @@ Mark unavailable evidence explicitly; redact sensitive values without losing loc
 **Assessment and alternative interpretation**: explain the decisive evidence, controls and bypass
 paths evaluated, assumptions, and why the verdict follows. No unsupported "safe by design" claims.
 
-For **TRUE POSITIVE**, include all of:
+For a **TRUE POSITIVE** with a fix supported by the inspected evidence, include all of:
 
 - **Proposed Fix**: smallest concrete before/after snippet or unified diff anchored to actual
   source/configuration. Clearly label it **PROPOSED — NOT APPLIED**. Do not merely say "sanitize".
@@ -157,10 +157,13 @@ For **TRUE POSITIVE**, include all of:
   using the observed test stack where possible. Mark tests **NOT RUN**, with expected outcomes.
 - **Acceptance Criteria**: observable conditions for closure and evidence the owner must supply.
 
-When the authorized host requests a source-fix PR, supply a complete unified diff under a line
+In the automatic draft PR workflow, wait for Threatlint to request a patch after checking the
+confirmation evidence. Until then, **Proposed Fix** still carries the concrete before/after code for
+every affected line, never only a description, and every revision keeps that code unless new
+evidence changes it. When it requests the patch, supply a complete unified diff under a line
 exactly `**Proposed fix patch**:`, followed immediately by one fenced `diff` block against the
 inspected checkout. Keep the reviewer read-only. If the host returns evidence or patch-validation
-gaps, inspect the relevant code and revise the entire report, including its evidence and fix;
+gaps, inspect the relevant code and revise the entire report, including its evidence and any supported fix;
 do not merely change the confidence label. Correct the verdict to FALSE POSITIVE when the new
 evidence disproves the claim, retaining the required tuning work. The host validates the proposal
 and publishes the draft only after its own checks; do not claim publication or test execution.
@@ -213,6 +216,6 @@ runtime uncertainties, and the next concrete step. Explicitly state that proposa
 ## Final Quality Gate
 
 Reconcile counts and IDs. Every material conclusion must cite inspected evidence or a named
-assumption. Every TP has a concrete proposed fix and regression acceptance. Every FP has a
+assumption. Every supported TP has a concrete proposed fix and regression acceptance. Every FP has a
 verified reason and a separately assessed tuning risk. Every conservative true positive remains open with
 a resolution plan; never describe it as independently verified. No raw secrets, invented tests, blanket suppressions, or unsupported guarantees."""

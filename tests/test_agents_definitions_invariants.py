@@ -1161,8 +1161,8 @@ def codex_instructions(agent):
     return data["developer_instructions"]
 
 
-# Byte parity of each Codex copy with its canonical role, and the drifted fp-reviewer copy, are
-# checked once, by the drift gate in tests/test_agent_mirrors.py (scripts/agent_mirrors.py).
+# Byte parity of each Codex copy with its canonical role is checked once, by the drift gate in
+# tests/test_agent_mirrors.py (scripts/agent_mirrors.py).
 @pytest.mark.parametrize("agent", AGENTS)
 def test_given_the_codex_copy_when_read_then_it_carries_read_only_and_untrusted_clauses(agent):
     instructions = codex_instructions(agent)

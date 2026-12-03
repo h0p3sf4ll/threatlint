@@ -307,7 +307,7 @@ def test_given_the_repository_when_expected_files_are_listed_then_every_mirror_f
         ".claude/commands": 46,
         ".agents/skills": 28,
         ".github/skills": 28,
-        ".codex/agents": 23,
+        ".codex/agents": 24,
         ".codex/skills": 23,
         ".github/agents": 10,
         ".github/scripts": 15,
@@ -451,7 +451,10 @@ def test_given_a_changed_canonical_agent_when_written_then_hand_maintained_copie
 
     written = mirrors.write(repo)
 
-    assert written == [".claude/agents/appsec-fp-reviewer.md"]
+    assert written == [
+        ".claude/agents/appsec-fp-reviewer.md",
+        ".codex/agents/appsec-fp-reviewer.toml",
+    ]
     assert {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED} == hand
     assert mirrors.check(repo) == []
 
@@ -661,9 +664,9 @@ def test_given_a_mirror_linked_to_a_canonical_file_when_written_then_the_canonic
 def test_given_a_mirror_linked_to_a_hand_maintained_file_when_written_then_that_file_stays(
     mirrors, repo, symlink
 ):
-    mirror = ".codex/agents/appsec-crypto-reviewer.toml"
+    mirror = ".github/agents/appsec-crypto-reviewer.agent.md"
     (repo / mirror).unlink()
-    symlink(repo / mirror, Path("appsec-fp-reviewer.toml"))
+    symlink(repo / mirror, Path("appsec-fp-reviewer.agent.md"))
     hand = {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED}
     before = snapshot(repo.parent)
 
@@ -677,7 +680,7 @@ def test_given_a_mirror_linked_to_a_hand_maintained_file_when_written_then_that_
 @pytest.mark.parametrize(
     "exception",
     [
-        ".codex/agents/appsec-fp-reviewer.toml",
+        ".github/agents/appsec-fp-reviewer.agent.md",
         ".agents/skills/source-command-red-team/SKILL.md",
     ],
 )
