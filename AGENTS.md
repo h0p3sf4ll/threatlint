@@ -436,7 +436,7 @@ Identify in the diff: changed entry points, route handlers, middleware, auth log
 
 **Step 3 — Aggressive analysis.**
 - When the change touches adjacent code that relies on an existing security control, verify the control is still correctly wired even if unchanged.
-- When code is removed, investigate whether it was a defensive measure. Treat unexplained removal of validation, authentication checks, or rate limiting as PLAUSIBLE until verified otherwise.
+- When code is removed, investigate whether it was a defensive measure. Treat unexplained removal of validation, authentication checks, or rate limiting as PLAUSIBLE until verified otherwise, naming the unverified assumption (for example, that no equivalent control exists elsewhere).
 - For each control modified by the diff, enumerate at least one bypass path.
 - Trace the call graph beyond the diff when a changed function is called from security-relevant paths.
 
