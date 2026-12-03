@@ -43,6 +43,9 @@ jobs:
       - name: Check MCP tool documentation
         if: ${{ !cancelled() }}
         run: npm --prefix web run docs:mcp:check
+      - name: Check agent mirrors
+        if: ${{ !cancelled() }}
+        run: python scripts/agent_mirrors.py --check
       - name: VS Code extension tests
         if: ${{ !cancelled() }}
         run: npm --prefix ide/vscode test

@@ -673,7 +673,15 @@ def test_given_the_test_matrix_when_suites_run_then_each_reports_even_after_an_e
         "Install the Workbench",
         "Workbench tests",
         "Check MCP tool documentation",
+        "Check agent mirrors",
         "VS Code extension tests",
     ]
     for step in named:
         assert value(step, "if", 8) == "${{ !cancelled() }}"
+
+
+def test_given_the_test_matrix_when_the_mirror_step_runs_then_it_only_checks_and_writes_nothing():
+    job = jobs(read("tests.yml"))["test"]
+    mirror = next(step for step in steps(job) if value(step, "name", 8) == "Check agent mirrors")
+
+    assert value(mirror, "run", 8) == "python scripts/agent_mirrors.py --check"
