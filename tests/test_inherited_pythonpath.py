@@ -257,9 +257,11 @@ ROOT = SRC.parent
 # in the package __init__, which every module of the package imports first, so a start site needs
 # nothing of its own; what could undo it is code that sets the variable later or gives a child a value
 # of its own. A source that uses the key and is not listed fails here until it is reviewed.
-# It sees the key as a string and as a keyword (dict(os.environ, PYTHONPATH=x), env.update(PYTHONPATH=x)).
+# It sees the key as a string, as bytes (os.environb[b"PYTHONPATH"], which macOS and Linux have) and
+# as a keyword (dict(os.environ, PYTHONPATH=x), env.update(PYTHONPATH=x)).
 # In the listed package sources the key may stand only in three forms ("PYTHONPATH" in env, a read
-# env["PYTHONPATH"], and env["PYTHONPATH"] = child_pythonpath(...)); any other use fails.
+# env["PYTHONPATH"], and env["PYTHONPATH"] = child_pythonpath(...)); any other use fails, and so
+# does the bytes key in any form (child_pythonpath takes and gives a str).
 # What this static read cannot see: an environment read from a file or a caller's argument that
 # carries a PYTHONPATH key, a computed key ("PYTHON" + "PATH"), keywords spread from a mapping
 # (**options), os.putenv, a child_pythonpath of another module or a local function of that name
@@ -284,12 +286,21 @@ def _python_sources():
             yield from sorted(base.rglob("*.py"))
 
 
+def _is_key(node, *, text=True):
+    """Whether node is the PYTHONPATH key as bytes, or (when text) as a string."""
+    if not isinstance(node, ast.Constant):
+        return False
+    if isinstance(node.value, bytes):
+        return node.value == b"PYTHONPATH"
+    return text and node.value == "PYTHONPATH"
+
+
 def _uses_key(tree):
-    # The key as a string ("PYTHONPATH" in env, env["PYTHONPATH"], {"PYTHONPATH": ...}) or as a
-    # keyword (dict(os.environ, PYTHONPATH=x), os.environ.update(PYTHONPATH=x)).
+    # The key as a string ("PYTHONPATH" in env, env["PYTHONPATH"], {"PYTHONPATH": ...}), as bytes
+    # (os.environb[b"PYTHONPATH"]) or as a keyword (dict(os.environ, PYTHONPATH=x),
+    # os.environ.update(PYTHONPATH=x)).
     return any(
-        (isinstance(node, ast.Constant) and node.value == "PYTHONPATH")
-        or (isinstance(node, ast.keyword) and node.arg == "PYTHONPATH")
+        _is_key(node) or (isinstance(node, ast.keyword) and node.arg == "PYTHONPATH")
         for node in ast.walk(tree)
     )
 
@@ -325,18 +336,14 @@ def _allowed_key_use(constant, parents):
 def _wrong_pythonpath_uses(source):
     """Lines that use the key in any form but the three allowed ones: a PYTHONPATH= keyword, a
     dict literal, setdefault, update, __setitem__, an augmented, annotated or unpacking
-    assignment, a value other than the rule, the key bound to a name, each fails."""
+    assignment, a value other than the rule, the key bound to a name, the bytes key, each fails."""
     tree = ast.parse(source)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     wrong = []
     for node in ast.walk(tree):
         if isinstance(node, ast.keyword) and node.arg == "PYTHONPATH":
             wrong.append(node.value.lineno)
-        elif (
-            isinstance(node, ast.Constant)
-            and node.value == "PYTHONPATH"
-            and not _allowed_key_use(node, parents)
-        ):
+        elif _is_key(node, text=False) or (_is_key(node) and not _allowed_key_use(node, parents)):
             wrong.append(node.lineno)
     return sorted(wrong)
 
@@ -371,6 +378,10 @@ _OTHER_FORMS = (
     "env = dict(os.environ, PYTHONPATH=child_pythonpath(value))\n",
     "env = {**os.environ, 'PYTHONPATH': child_pythonpath(value)}\n",
     "env.setdefault('PYTHONPATH', child_pythonpath(value))\n",
+    # The bytes key, which os.environb takes on macOS and Linux, in any form.
+    "os.environb[b'PYTHONPATH'] = b'.'\n",
+    "env = {**os.environb, b'PYTHONPATH': b':'}\n",
+    "os.environb[b'PYTHONPATH'] = child_pythonpath(value)\n",
 )
 
 
