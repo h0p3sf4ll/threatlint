@@ -277,9 +277,12 @@ function residueCharacters() {
  * The residue table (residue-* rows): each residue punctuation character around a line range and
  * a version range in a plain paragraph, and first in a dir="rtl" span, a dir="auto" span and a
  * bdi before them; each residue format character around a line range and on both sides of the
- * neutrals aroundNeutrals names. DRAWN_ORDER records how
- * each is drawn: a visible character of a right-to-left script still reorders the numbers and
- * words next to it, as it does in every browser.
+ * neutrals aroundNeutrals names; and the cases where the letter is not in view or not next to
+ * the numbers (reachRows). DRAWN_ORDER records how each is drawn: a visible character of a
+ * right-to-left script, a letter or one of these marks, still reorders the numbers and words
+ * next to it, as it does in every browser, anywhere earlier in the same paragraph or dir="auto"
+ * element, including a letter scrolled out of view in a code block or a table, or a single
+ * letter in an earlier block of a dir element.
  */
 function residueRows() {
   const hex = code => code.toString(16).padStart(4, '0');
@@ -301,6 +304,29 @@ function residueRows() {
         row(`format-${hex(code)}${name}`, content),
       ),
     ),
+    ...reachRows(),
+  ];
+}
+
+/**
+ * How far one right-to-left letter reaches (measured in Chromium on 2026-12-03): Hebrew alef, 300
+ * spaces and "1 - 2" in a fenced block (white-space pre, scrolled: "2 - 1" is drawn at the left
+ * and the letter 300 spaces to its right, out of the box), the same with 300 no-break spaces in
+ * a table's header cell (nowrap), and a dir element whose first block is an h6 holding only yod
+ * (which looks like an apostrophe) before a paragraph "1 - 2" and one "Lines 1 - 2 only.": the
+ * yod makes the whole element right to left, with dir="rtl" (which the kernel may rewrite) and
+ * with dir="auto". The same blocks in a div with no dir are drawn as written.
+ */
+function reachRows() {
+  const [alef, yod, space] = [0x05d0, 0x05d9, 0x00a0].map(code => String.fromCharCode(code));
+  const blocks = `<h6>${yod}</h6><p>1 - 2</p><p>Lines 1 - 2 only.</p>`;
+  return [
+    `<div id="proof-row-residue-pre-scrolled">\n\n\`\`\`\n${alef}${' '.repeat(300)}1 - 2\n\`\`\`\n\n</div>`,
+    `<div id="proof-row-residue-th-scrolled">\n\n| ${alef}${space.repeat(300)}1 - 2 | b |\n` +
+      '| - | - |\n| c | d |\n\n</div>',
+    `<div id="proof-row-residue-heading-letter" dir="rtl">${blocks}</div>`,
+    `<div id="proof-row-residue-heading-letter-auto" dir="auto">${blocks}</div>`,
+    `<div id="proof-row-residue-heading-letter-plain">${blocks}</div>`,
   ];
 }
 
@@ -491,6 +517,12 @@ const DRAWN_ORDER = Object.freeze({
   // so they are words. The residue format characters of class AN change no order around a line
   // range, but on both sides of an arrow, a fat arrow or a parent path they draw it backwards
   // (the lone > and ( keep their place: a mirrored glyph is no change of order).
+  // A letter scrolled out of view, or alone in an earlier block of a dir element (reachRows).
+  'residue-pre-scrolled': `2 - 1${' '.repeat(300)}{1}`,
+  'residue-th-scrolled': `2 - 1${String.fromCharCode(0x00a0).repeat(300)}{1}b | cd`,
+  'residue-heading-letter': '{1} | 2 - 1 | .Lines 1 - 2 only',
+  'residue-heading-letter-auto': '{1} | 2 - 1 | .Lines 1 - 2 only',
+  'residue-heading-letter-plain': '{1} | 1 - 2 | Lines 1 - 2 only.',
   ...Object.fromEntries(
     residueCharacters().format.flatMap(code =>
       Object.entries(AROUND_NEUTRALS_DRAWN).map(([name, drawn]) => [

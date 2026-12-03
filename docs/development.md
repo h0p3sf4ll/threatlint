@@ -483,9 +483,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   format characters of class AN that Chromium draws visibly (U+0600 to
   U+0604, U+06DD, U+0890, U+0891, U+08E2). A visible character of a
   right-to-left script, a letter or one of these marks, still reorders the
-  numbers and words next to it, as it does in every browser: geresh on both
-  sides of `1 - 2` draws `2 - 1`, and one of those format characters on both
-  sides of `a -> b` draws `a >- b`. The rendering proof's `residue-*` rows
+  numbers and words next to it, as it does in every browser, anywhere
+  earlier in the same paragraph or `dir="auto"` element, including a letter
+  scrolled out of view in a code block or a table, or a single letter in an
+  earlier block of a `dir` element: geresh on both sides of `1 - 2` draws
+  `2 - 1`; one of those format characters on both sides of `a -> b` draws
+  `a >- b`; a fenced block holding Hebrew alef, 300 spaces and `1 - 2` draws
+  `2 - 1` at its left with the letter scrolled out of the box; and in a
+  `dir` element whose first block is an `h6` holding only yod (which looks
+  like an apostrophe), a later paragraph `1 - 2` is drawn `2 - 1`. The
+  rendering proof's `residue-*` rows
   record each (`DRAWN_ORDER`).
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000

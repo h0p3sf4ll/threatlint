@@ -2693,6 +2693,58 @@ describe('Feature: the format characters of a right-to-left class in untrusted M
 const PROOF_RESIDUE = require('./helpers/render-proof/fixtures.cjs').RESIDUE;
 
 /*
+ * How far one right-to-left letter reaches, as the rendering proof's reachRows write it: a letter
+ * scrolled out of view in a fenced block and in a table's header cell, and one letter alone in an
+ * earlier block of a dir element. The kernel keeps the letter, as honest Hebrew needs; Chromium
+ * draws the numbers after it reversed (fixtures.DRAWN_ORDER, residue-*). A row is [given,
+ * Markdown, the exact text, the elements with their dir values].
+ */
+const REACH_ROWS = (() => {
+  const [alef, yod, space] = [0x05d0, 0x05d9, 0x00a0].map(code => String.fromCharCode(code));
+  const blocks = `<h6>${yod}</h6><p>1 - 2</p><p>Lines 1 - 2 only.</p>`;
+  const kept = `${yod}1 - 2Lines 1 - 2 only.`;
+  return [
+    [
+      'a fenced block with a letter, 300 spaces and a line range',
+      `\`\`\`\n${alef}${' '.repeat(300)}1 - 2\n\`\`\``,
+      `${alef}${' '.repeat(300)}1 - 2\n\n`,
+      'pre code',
+    ],
+    [
+      "a table's header cell with a letter, 300 no-break spaces and a line range",
+      `| ${alef}${space.repeat(300)}1 - 2 | b |\n| - | - |\n| c | d |`,
+      `\n\n\n${alef}${space.repeat(300)}1 - 2\nb\n\n\n\nc\nd\n\n\n`,
+      'table thead tr th th tbody tr td td',
+    ],
+    [
+      'a dir="rtl" element whose first block holds one letter',
+      `<div dir="rtl">${blocks}</div>`,
+      kept,
+      'div[dir=rtl] h6 p p',
+    ],
+    [
+      'a dir="auto" element whose first block holds one letter',
+      `<div dir="auto">${blocks}</div>`,
+      kept,
+      'div[dir=auto] h6 p p',
+    ],
+  ];
+})();
+
+describe('Feature: one right-to-left letter in untrusted Markdown reaches the numbers after it', () => {
+  for (const entry of ENTRIES) {
+    for (const [given, markdown, text, elements] of REACH_ROWS) {
+      it(`Residue, kept for honest text: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text with the letter as written and the row's elements, which Chromium draws with the numbers reversed`, () => {
+        const { render } = markdownPage();
+        const container = render(entry, markdown);
+        assert.equal(container.textContent, text, given);
+        assert.equal(elementsOf(container), elements, given);
+      });
+    }
+  }
+});
+
+/*
  * Text direction, measured in Chromium on 2026-12-03 through the kernel at 3bcca92 (every
  * character of a rendered line located on screen and the line read off from left to right). An
  * invisible right-to-left mark (U+200F, or the Arabic letter mark U+061C) on both sides of a slash
