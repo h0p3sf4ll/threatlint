@@ -735,7 +735,8 @@ def ci_user_prompts(case: str) -> tuple[str, str]:
 # sends the fallback text (py.ci-fallback), except that a --findings file first imports threatlint from
 # a threatlint source checkout when there is one (appsec_api._findings_context), after which the
 # package composition is used. tests/test_prompt_goldens.py proves this table complete against the
-# workflow, pipeline, action and script files.
+# workflow, pipeline, action and script files; tests/test_skills.py proves the two compositions are
+# the same text for every mode.
 CI_ENTRYPOINTS: dict[tuple[str, str], dict[str, object]] = {
     (".github/workflows/appsec-api-security.yml", "api-security"): {
         "installs": False,
@@ -1279,13 +1280,7 @@ def _render_install(client: str):
 
 # Surfaces whose composition differs from agent_prompt today. A golden is not an approval: each row is
 # a sign-off item for the owner (phase7/signoff/prompt-goldens in the programme's scratch folder).
-KNOWN_DRIFTS = {
-    "py.ci-fallback": (
-        "Defect, pinned as it is today: without the package the CI runner rewords the contract "
-        "sentences, so the ledger sentence 'Analysis remains read-only.' is sent only as part of a "
-        "reworded sentence."
-    ),
-}
+KNOWN_DRIFTS: dict[str, str] = {}
 
 
 # ── The surface table ───────────────────────────────────────────────────────────────────────────

@@ -304,6 +304,30 @@ def test_snapshot_runner_loads_specialist_skills_with_or_without_package(
     assert positions == sorted(positions)
 
 
+def test_given_each_mode_when_the_snapshot_runner_composes_with_and_without_the_package_then_both_send_agent_prompt_byte_for_byte(
+    snapshot_runner, monkeypatch
+):
+    import builtins
+
+    modes = snapshot_runner._MODE_TO_AGENT
+    with_package = {mode: snapshot_runner.required_workflows(mode) for mode in modes}
+    original_import = builtins.__import__
+
+    def without_package(name, *args, **kwargs):
+        if name == "threatlint" or name.startswith("threatlint."):
+            raise ImportError("Exercise the standalone checkout loader")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_package)
+    without = {mode: snapshot_runner.required_workflows(mode) for mode in modes}
+    monkeypatch.undo()
+
+    assert len(modes) == 24
+    for mode, agent in modes.items():
+        assert with_package[mode] == agent_prompt(agent), mode
+        assert without[mode] == with_package[mode], mode
+
+
 @pytest.mark.parametrize("mode", list(SPECIALISTS))
 def test_snapshot_specialist_modes_review_supplied_evidence_without_live_actions(
     snapshot_runner, mode, tmp_path, monkeypatch
