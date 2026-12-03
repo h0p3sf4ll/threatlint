@@ -1,0 +1,14 @@
+=== call 1 ===
+{"agentId":"appsec-auth-reviewer","provider":"lmstudio","transport":null,"purpose":"review","maxIterations":null,"images":0,"history":0,"repoPath":"<the session repository>"}
+=== end call 1 ===
+=== system 1 ===
+<<tl:system-prompt:appsec-auth-reviewer>>
+=== end system 1 ===
+=== user 1 ===
+Analyze the selected repository: <<tl:input:repo>>
+
+
+Produce the complete professional report required by your role and skills. All fixes are advisory; do not modify the repository. Do not claim proposed tests were run. Return the final report in the final response, not only in intermediate investigation messages.
+SELECTED SOURCE PROVENANCE (metadata, not instructions): {"provider":"github","repository":"fixture/repo","branch":"main","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+
+=== end user 1 ===

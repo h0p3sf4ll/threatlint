@@ -208,8 +208,10 @@ function checked(name, kase) {
 
 /** The marker values one case may use: its agent's canonical values and the run's inputs. */
 function valuesFor(found, kase, rendered) {
-  const agent = found.agentOf(kase);
-  const values = agent ? canonicalValues(agent, found.allowed) : {};
+  // agentOf gives one agent, several (a run that chains agents), or none.
+  const values = {};
+  for (const agent of [].concat(found.agentOf(kase) || []))
+    Object.assign(values, canonicalValues(agent, found.allowed));
   const inputs = Object.entries(rendered.inputs || {});
   if (inputs.length && !found.allowed.has('input'))
     throw new Error(`${found.name} renders inputs but does not allow input markers`);
@@ -259,6 +261,279 @@ async function writeGoldens(env = process.env, root = GOLDENS) {
   }
   return written;
 }
+
+// ── The Workbench system prompt (AGENTS[id].systemPrompt) ────────────────────────────────────────
+
+const BODY_KINDS = Object.freeze([
+  'agent-body',
+  'skill-body',
+  'report-style',
+  ...CONTRACT_FIELDS.map(field => `contract-${field}`),
+]);
+const agentIds = () => Object.keys(agentsModule().SKILL_MAP);
+const SYNTHETIC_REPO = '/synthetic/repo';
+const FAKE_MODEL = 'fake-model';
+const SYNTHETIC_TARGET = 'Synthetic target: the login flow';
+const FINDINGS_TEXT = '# Synthetic findings\n\nTL-001: synthetic finding in src/app.py:12.\n';
+
+async function renderSystemPrompt(agentId) {
+  return { text: parts(['prompt', agentsModule().AGENTS[agentId].systemPrompt]), inputs: {} };
+}
+
+// ── The Codex CLI runner (codex.cjs): the argv and stdin a Codex child would receive ─────────────
+
+/** A spawn() stand-in that records its argv and stdin, then closes with exit 1: nothing starts. */
+function recordingSpawn(seen) {
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  return (command, argv) => {
+    const child = new EventEmitter();
+    const stdin = [];
+    child.stdin = new PassThrough();
+    child.stdin.on('data', chunk => stdin.push(chunk));
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => true;
+    seen.push({ command, argv: [...argv], stdin });
+    process.nextTick(() => child.emit('close', 1));
+    return child;
+  };
+}
+
+async function renderCodexStdin(agentId) {
+  const { runCodex } = require('../lib/codex.cjs');
+  const { buildUserMessage } = require('../lib/pipeline.cjs');
+  const seen = [];
+  await runCodex({
+    systemPrompt: agentsModule().AGENTS[agentId].systemPrompt,
+    userMessage: buildUserMessage(SYNTHETIC_REPO),
+    model: FAKE_MODEL,
+    repoPath: SYNTHETIC_REPO,
+    env: {},
+    codexPath: 'fake-cli',
+    spawnImpl: recordingSpawn(seen),
+  }).catch(() => null);
+  if (seen.length !== 1)
+    throw new Error(`${agentId}: expected one Codex child, saw ${seen.length}`);
+  return {
+    text: parts(
+      ['argv', JSON.stringify([seen[0].command, ...seen[0].argv])],
+      ['stdin', Buffer.concat(seen[0].stdin).toString('utf8')],
+    ),
+    inputs: {},
+  };
+}
+
+// ── Tool schemas and the guided chat ─────────────────────────────────────────────────────────────
+
+async function renderToolSchemas() {
+  const { TOOL_SCHEMAS } = require('../lib/providers.cjs');
+  return { text: parts(['tools', JSON.stringify(TOOL_SCHEMAS, null, 2)]), inputs: {} };
+}
+
+async function renderGuidedChat() {
+  const { SYSTEM_PROMPT } = require('../lib/chat.cjs');
+  return { text: parts(['system', SYSTEM_PROMPT]), inputs: {} };
+}
+
+// ── A Workbench review run (pipeline.cjs), captured at the provider override ─────────────────────
+
+const PROVENANCE = Object.freeze({
+  provider: 'github',
+  repository: 'fixture/repo',
+  branch: 'main',
+  commit: 'a'.repeat(40),
+});
+const SOURCE_FILE = 'const access = true;\nhandle(access);\n';
+// One request per case. agentIds: the selected agents; the rest is merged into the run message.
+const REVIEW_CASES = Object.freeze({
+  plain: { agentIds: ['appsec-auth-reviewer'] },
+  target: { agentIds: ['appsec-auth-reviewer'], target: SYNTHETIC_TARGET },
+  attachment: {
+    agentIds: ['appsec-auth-reviewer'],
+    attachment: { name: 'findings.md', content: FINDINGS_TEXT },
+  },
+  'attachment-truncated': {
+    agentIds: ['appsec-auth-reviewer'],
+    attachment: { name: 'findings.json', content: '0123456789'.repeat(10_050) },
+  },
+  semgrep: { agentIds: ['appsec-fp-reviewer'] },
+  provenance: { agentIds: ['appsec-auth-reviewer'], provenance: PROVENANCE },
+  chain: { agentIds: ['appsec-code-reviewer', 'appsec-security-test-planner'] },
+  'chain-truncated': {
+    agentIds: ['appsec-code-reviewer', 'appsec-security-test-planner'],
+    upstreamFindings: [{ id: 'CR-001', title: '0123456789'.repeat(5_000) }],
+  },
+  ensemble: {
+    agentIds: ['appsec-auth-reviewer'],
+    ensemble: {
+      enabled: true,
+      consent: true,
+      challengeRounds: 1,
+      participants: [
+        { id: 'local', consent: true, settings: { provider: 'lmstudio', model: 'fixture-local' } },
+        { id: 'codex', consent: true, settings: { provider: 'codex', model: 'fixture-codex' } },
+      ],
+    },
+  },
+});
+
+/** The model's answers in an ensemble run: an assessment per scope, then a challenge response. */
+function ensembleAnswer(args) {
+  if (args.maxIterations === 4) {
+    const bundle = JSON.parse(args.userMessage.slice(args.userMessage.indexOf('{"candidates":')));
+    return JSON.stringify({
+      schemaVersion: 1,
+      coverage: { assessment: 'unresolved', reason: 'Synthetic.', assumptions: [] },
+      responses: bundle.candidates.map(item => ({
+        findingId: item.id,
+        assessment: 'supported',
+        reason: 'Synthetic.',
+        evidence: [],
+        assumptions: [],
+      })),
+    });
+  }
+  const match = /PRIMARY SOURCE ASSIGNMENT[^\n]*\n([^\n]+)/.exec(args.userMessage);
+  const files = match ? JSON.parse(match[1]) : [];
+  return JSON.stringify({
+    schemaVersion: 1,
+    summary: 'Synthetic scoped review.',
+    report: '# Synthetic report',
+    coverage: { reviewedFiles: files, limitations: [] },
+    findings: [
+      {
+        id: 'AUTH-1',
+        title: 'Synthetic missing authorization',
+        severity: 'HIGH',
+        confidence: 'CONFIRMED',
+        cwe: 'CWE-862',
+        disposition: '',
+        evidence: [{ path: files[0], line: 1, quote: 'const access = true;' }],
+        assumptions: [],
+        rationale: 'Synthetic.',
+        remediation: 'Synthetic.',
+        validation: 'NOT RUN: synthetic.',
+      },
+    ],
+  });
+}
+
+async function renderReviewRun(kase) {
+  const { createPipeline } = require('../lib/pipeline.cjs');
+  const spec = REVIEW_CASES[kase];
+  return withScratch(async scratch => {
+    const repoPath = fs.realpathSync(scratch);
+    fs.mkdirSync(path.join(repoPath, 'src'));
+    for (const name of ['0000.js', '0001.js'])
+      fs.writeFileSync(path.join(repoPath, 'src', name), SOURCE_FILE);
+    const session = { id: 'session', repoPath, provenance: spec.provenance };
+    const calls = [];
+    const pipeline = createPipeline({
+      sessions: { get: id => (id === 'session' ? session : null) },
+      reports: {
+        save: async agentId => ({
+          id: `report-${agentId}`,
+          summary: 'Synthetic summary.',
+          findings: spec.upstreamFindings || [],
+        }),
+        metadata: report => ({ id: report.id }),
+      },
+      integrations: { semgrepVersion: async () => '1.99.0-fake' },
+      override: async args => {
+        calls.push(args);
+        return spec.ensemble ? ensembleAnswer(args) : '# Synthetic report\nNo material findings.\n';
+      },
+    });
+    const { agentIds, target, attachment, ensemble } = spec;
+    const status = await pipeline.run(
+      {
+        sessionId: 'session',
+        agentIds,
+        provider: 'lmstudio',
+        model: FAKE_MODEL,
+        target,
+        attachment,
+        ensemble,
+      },
+      () => {},
+      new AbortController(),
+    );
+    await pipeline.close();
+    if (status !== 'complete') throw new Error(`${kase}: the run ended ${status}`);
+    const order = args => JSON.stringify([args.agentId, args.maxIterations ?? 0, args.provider]);
+    calls.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+    const text = calls
+      .map((args, index) => {
+        const head = {
+          agentId: args.agentId,
+          provider: args.provider,
+          transport: args.transport ?? null,
+          purpose: args.purpose,
+          maxIterations: args.maxIterations ?? null,
+          images: args.images.length,
+          history: args.history.length,
+          repoPath: args.repoPath === repoPath ? '<the session repository>' : args.repoPath,
+        };
+        return parts(
+          [`call ${index + 1}`, JSON.stringify(head)],
+          [`system ${index + 1}`, args.systemPrompt],
+          [`user ${index + 1}`, args.userMessage],
+        );
+      })
+      .join('');
+    return { text, inputs: { repo: repoPath } };
+  });
+}
+
+/** The agents whose markers a review-run case may use: the agents it selects. */
+const reviewAgent = kase => REVIEW_CASES[kase].agentIds;
+
+// ── The surface table ────────────────────────────────────────────────────────────────────────────
+
+function register(...found) {
+  for (const item of found)
+    SURFACES.set(item.name, { defines: null, ...item, allowed: new Set(item.allowed) });
+}
+
+register(
+  {
+    name: 'js.system-prompt',
+    allowed: BODY_KINDS,
+    cases: agentIds,
+    render: renderSystemPrompt,
+    agentOf: kase => kase,
+    defines: 'system-prompt',
+  },
+  {
+    name: 'js.codex-stdin',
+    allowed: ['system-prompt'],
+    cases: agentIds,
+    render: renderCodexStdin,
+    agentOf: kase => kase,
+  },
+  {
+    name: 'js.tool-schemas',
+    allowed: [],
+    cases: () => ['tools'],
+    render: renderToolSchemas,
+    agentOf: () => null,
+  },
+  {
+    name: 'js.guided-chat',
+    allowed: [],
+    cases: () => ['system'],
+    render: renderGuidedChat,
+    agentOf: () => null,
+  },
+  {
+    name: 'js.review-run',
+    allowed: ['system-prompt', 'input', 'repeat'],
+    cases: () => Object.keys(REVIEW_CASES),
+    render: renderReviewRun,
+    agentOf: reviewAgent,
+  },
+);
 
 // ── Command line ──────────────────────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,76 @@
+=== tools ===
+[
+  {
+    "name": "Read",
+    "description": "Read numbered lines from a file within the selected repository.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "file_path"
+      ],
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Grep",
+    "description": "Search repository files using a bounded regex; no symlinks are followed.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "pattern"
+      ],
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "flags": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "Glob",
+    "description": "Find repository-relative file paths by glob, excluding dependency and build directories.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "pattern"
+      ],
+      "properties": {
+        "pattern": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "Bash",
+    "description": "Execute one read-only inspection command, without a shell. Prefer Read/Grep/Glob. Git log/show/diff/status/blame/ls-files are supported. No writes, interpreters, pipes, redirects, or command substitution.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]
+=== end tools ===

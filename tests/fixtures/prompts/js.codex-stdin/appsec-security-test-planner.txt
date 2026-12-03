@@ -1,0 +1,17 @@
+=== argv ===
+["fake-cli","exec","--json","--ephemeral","--sandbox","read-only","--ignore-user-config","--skip-git-repo-check","-C","/synthetic/repo","-c","daybreak=false","--model","fake-model","-"]
+=== end argv ===
+=== stdin ===
+# Threatlint specialist instructions
+
+<<tl:system-prompt:appsec-security-test-planner>>
+
+# Current request
+
+Analyze the selected repository: /synthetic/repo
+
+
+Produce the complete professional report required by your role and skills. All fixes are advisory; do not modify the repository. Do not claim proposed tests were run. Return the final report in the final response, not only in intermediate investigation messages.
+
+Return the complete report as your final answer. Keep all repository inspection read-only.
+=== end stdin ===

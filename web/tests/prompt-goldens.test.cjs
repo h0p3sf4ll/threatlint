@@ -192,3 +192,110 @@ describe('Feature: the JavaScript prompt marker kernel', () => {
     });
   });
 });
+
+const REGENERATE =
+  'If this prompt change is signed off, regenerate and review the diff:\n' +
+  '  THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-goldens';
+const CONTRACT_SENTENCE =
+  'Analysis remains read-only. Any operational action belongs to a separate authorized host workflow.';
+const CLOSING =
+  'These evidence and reporting workflows govern this analysis. Proposals are advisory; no changes may be applied.';
+
+describe('Feature: the JavaScript prompt goldens', () => {
+  for (const [name, found] of kernel.SURFACES)
+    for (const kase of found.cases())
+      it(`Scenario: Given ${name}/${kase} when rendered then its golden is the compressed render and expands back byte for byte`, async () => {
+        const rendered = await kernel.render(name, kase);
+        const file = kernel.goldenPath(name, kase);
+        assert.ok(
+          fs.existsSync(file),
+          `missing golden ${path.relative(kernel.ROOT, file)}. ${REGENERATE}`,
+        );
+        const golden = fs.readFileSync(file).toString('utf8');
+        assert.equal(await kernel.skeleton(name, kase, rendered), golden, REGENERATE);
+        assert.ok(
+          Buffer.from(kernel.expandGolden(name, kase, golden, rendered), 'utf8').equals(
+            Buffer.from(rendered.text, 'utf8'),
+          ),
+        );
+      });
+
+  it('Scenario: Given the golden directories when listed then the JavaScript runtime owns exactly its surfaces and cases', () => {
+    const directories = fs
+      .readdirSync(kernel.GOLDENS, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name);
+    assert.ok(
+      directories.every(name => /^(py|js)\./.test(name)),
+      directories.join(),
+    );
+    assert.deepEqual(
+      directories.filter(name => name.startsWith('js.')).sort(),
+      [...kernel.SURFACES.keys()].sort(),
+    );
+    for (const [name, found] of kernel.SURFACES)
+      assert.deepEqual(
+        fs.readdirSync(path.join(kernel.GOLDENS, name)).sort(),
+        found
+          .cases()
+          .map(kase => `${kase}.txt`)
+          .sort(),
+        name,
+      );
+  });
+
+  it('Scenario: Given the shared marker hashes when compared then the JavaScript values mean the same bytes as the Python ones', () => {
+    const recorded = JSON.parse(fs.readFileSync(kernel.MARKER_HASHES, 'utf8'));
+    assert.deepEqual(kernel.sharedMarkerHashes(), recorded);
+  });
+
+  it('Scenario: Given each surface when its markers are listed then it never uses the marker its function defines', () => {
+    for (const [name, found] of kernel.SURFACES) {
+      assert.ok(
+        [...found.allowed].every(kind => kernel.KINDS.includes(kind)),
+        name,
+      );
+      assert.ok(!found.defines || !found.allowed.has(found.defines), name);
+    }
+  });
+
+  it('Scenario: Given the system-prompt goldens when read then the composition stays literal and no system-prompt marker appears', () => {
+    const { SKILL_MAP } = require('../lib/agents.cjs');
+    for (const agent of kernel.SURFACES.get('js.system-prompt').cases()) {
+      const golden = fs.readFileSync(kernel.goldenPath('js.system-prompt', agent), 'utf8');
+      assert.ok(!golden.includes('<<tl:system-prompt:'), agent);
+      assert.ok(
+        golden.startsWith(
+          `=== prompt ===\n<<tl:agent-body:${agent}>>\n\n## Required Skill Workflows`,
+        ),
+        agent,
+      );
+      const positions = SKILL_MAP[agent].map(skill =>
+        golden.indexOf(`### Required skill: ${skill}\n\n<<tl:skill-body:${skill}>>`),
+      );
+      assert.ok(
+        positions.every(position => position > 0),
+        agent,
+      );
+      assert.deepEqual(
+        positions,
+        [...positions].sort((a, b) => a - b),
+        agent,
+      );
+      assert.ok(golden.includes('## Report Writing\n\n<<tl:report-style>>'), agent);
+      assert.ok(golden.includes(`${CONTRACT_SENTENCE}\n\n${CLOSING}\n=== end prompt ===`), agent);
+    }
+  });
+
+  it('Scenario: Given every agent when the Codex wrapper is rendered then the system prompt passes through unchanged', async () => {
+    for (const agent of kernel.SURFACES.get('js.codex-stdin').cases()) {
+      const golden = fs.readFileSync(kernel.goldenPath('js.codex-stdin', agent), 'utf8');
+      assert.ok(
+        golden.includes(
+          `# Threatlint specialist instructions\n\n<<tl:system-prompt:${agent}>>\n\n`,
+        ),
+        agent,
+      );
+    }
+  });
+});
