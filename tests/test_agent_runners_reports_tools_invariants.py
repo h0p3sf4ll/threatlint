@@ -522,3 +522,22 @@ def test_given_a_wildcard_operand_that_climbs_out_when_bash_runs_then_it_is_refu
     calls = recorded_run()
     assert agent_tools._tool_bash(str(repo), "cat 'x*/../../outside.txt'") == OUTSIDE_REFUSAL
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find -files0-from src/list",
+        "find -files0-from src/list -ls",
+        "find -files0-from src/list -name outside.txt",
+        "find -maxdepth 1 -files0-from src/list",
+    ],
+)
+def test_given_find_files0_from_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, command
+):
+    # find reads its starting points from the list, which can name folders outside the root.
+    (repo / "src" / "list").write_text("../..", encoding="utf-8")
+    calls = recorded_run()
+    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
+    assert calls == []

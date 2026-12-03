@@ -110,6 +110,9 @@ _BLOCKED_OPTION_PREFIXES = (
     "--textconv",
     "--no-index",
     "--files",
+    # find -files0-from (findutils 4.9+) reads its starting points from a list file, which can
+    # name folders outside the repository; find accepts no abbreviation of it.
+    "-files0-from",
     "-L",
     "--dereference",
     "--git-dir",

@@ -427,6 +427,22 @@ describe('Feature: Bash never reads a list of file names from a file', () => {
   );
 
   it(
+    'Scenario: Given find -files0-from when Bash runs then it is refused before any process ' +
+      'starts',
+    async t => {
+      const { repo } = fixture(t);
+      fs.writeFileSync(path.join(repo, 'src', 'list'), '../outside\0');
+      const commands = [
+        'find -files0-from src/list',
+        'find -files0-from src/list -ls',
+        'find -files0-from src/list -name secret.txt',
+        'find -maxdepth 1 -files0-from src/list',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
     'Scenario: Given an f that is the value of file -F, -m, -e or -P when Bash runs then file ' +
       'starts',
     async t => {

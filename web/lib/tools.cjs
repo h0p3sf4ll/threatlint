@@ -94,7 +94,9 @@ const PROGRAM_DENY = {
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
-  find: rest => rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls)/.test(arg)),
+  // find -files0-from (findutils 4.9+) reads its starting points from a list file.
+  find: rest =>
+    rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from)/.test(arg)),
   // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
   // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
   // the rest of the cluster as their value, so "-to" sets the separator to o).
