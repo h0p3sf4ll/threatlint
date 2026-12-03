@@ -905,6 +905,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       row('p', 'direction-marks', [], `Lines ${rlm}1 - 2${rlm} only.`),
       row('p', 'direction-title', [element('abbr', { title: `x${pdi}` }, [], 'X')], 'X'),
       row('p', 'honest-rtl-mark', [], `src/app.js${alm}.`),
+      row('p', 'direction-syriac', [], `Lines ${String.fromCharCode(0x070f)}1 - 2 only.`),
       row('p', 'direction-marked', [], 'Lines <U+200F>1 - 2<U+200F> only.'),
       row('p', 'plain', [], `Not a bidi row ${rtl}${rlm}.`),
     ];
@@ -933,6 +934,7 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<p proof-row=direction-marks direction-mark>',
         '<p proof-row=direction-title direction-mark>',
         '<p proof-row=honest-rtl-mark direction-mark>',
+        '<p proof-row=direction-syriac direction-mark>',
       ],
     );
   });

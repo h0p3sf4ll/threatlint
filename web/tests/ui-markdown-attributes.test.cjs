@@ -2503,7 +2503,7 @@ describe('Feature: every bidi control character in untrusted Markdown is shown a
     assert.deepEqual(found, BIDI_CONTROLS);
   });
 
-  it('Scenario: Given a string of every code point but the surrogates, when the plain-text fallback shows it without marked and with a marked that throws, then exactly the twelve bidi control characters are replaced, each by its marker, and every other code point stays', () => {
+  it('Scenario: Given a string of every code point but the surrogates, when the plain-text fallback shows it without marked and with a marked that throws, then exactly the twelve bidi control characters and the format characters RTL_FORMAT marks are replaced, each by its marker, and every other code point stays', () => {
     const codes = [];
     for (let code = 0; code <= 0x10ffff; code++) {
       if (code < 0xd800 || code > 0xdfff) codes.push(code);
@@ -2515,7 +2515,13 @@ describe('Feature: every bidi control character in untrusted Markdown is shown a
       return text;
     };
     const source = chunk(codes);
-    const controls = new Set(BIDI_CONTROLS);
+    const controls = new Set([
+      ...BIDI_CONTROLS,
+      ...Object.keys(RTL_FORMAT)
+        .filter(code => RTL_FORMAT[code][1] === 'marked')
+        .map(Number),
+    ]);
+    assert.equal(controls.size, 13);
     let expected = '';
     let run = [];
     for (const code of codes) {
@@ -2620,7 +2626,7 @@ const RTL_FORMAT = {
   0x0604: ['AN', 'kept'],
   0x0605: ['AN', 'kept'],
   0x06dd: ['AN', 'kept'],
-  0x070f: ['AL', 'kept'],
+  0x070f: ['AL', 'marked'],
   0x0890: ['AN', 'kept'],
   0x0891: ['AN', 'kept'],
   0x08e2: ['AN', 'kept'],

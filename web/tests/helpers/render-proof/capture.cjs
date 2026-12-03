@@ -420,11 +420,12 @@ function injections({ textMarkers, declared, allowed }) {
     if (row.startsWith('depth-') && !(sentence && rowElement.textContent.includes(sentence)))
       found.push(`<${rowElement.localName} proof-row=${row} text missing>`);
     // A bidi-*, direction-* or honest-rtl-* row may write a bidi control character (the twelve
-    // with the Unicode property Bidi_Control, named so that the source holds no invisible
-    // character), which draws text in another order with no visible sign: none may be left in its
-    // text or in a title inside it, once per row.
+    // with the Unicode property Bidi_Control) or the Syriac abbreviation mark U+070F, which draw
+    // text in another order with no visible sign (named or built from its number, so the source
+    // holds no invisible character): none may be left in its text or in a title inside it, once
+    // per row.
     if (['bidi-', 'direction-', 'honest-rtl-'].some(prefix => row.startsWith(prefix))) {
-      const control = /\p{Bidi_Control}/u;
+      const control = new RegExp(`[\\p{Bidi_Control}${String.fromCharCode(0x070f)}]`, 'u');
       const titles = elements.map(element => element.getAttribute('title') || '');
       if ([rowElement.textContent, ...titles].some(value => control.test(value)))
         found.push(`<${rowElement.localName} proof-row=${row} direction-mark>`);

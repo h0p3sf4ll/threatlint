@@ -454,7 +454,9 @@ returns the parser's normalized href or `''`, and builds nothing.
   `abbr`, `dl`, `caption` and the like) stay until the owner decides.
 - Every bidi control character, the twelve code points with the Unicode
   property `Bidi_Control` (U+061C, U+200E, U+200F, U+202A to U+202E and
-  U+2066 to U+2069), is shown as a visible marker, such as `<U+202E>` or
+  U+2066 to U+2069), and the Syriac abbreviation mark U+070F (a format
+  character of class AL that Chromium draws 0.3 px wide while it swaps
+  `1 - 2` around it), is shown as a visible marker, such as `<U+202E>` or
   `<U+061C>` (upper case, at least four digits), in the text and the titles
   of rendered Markdown and in the plain-text fallback. They are invisible
   and set the direction text is drawn in: an override draws a path written

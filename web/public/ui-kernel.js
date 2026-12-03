@@ -180,14 +180,18 @@
   // visible marker, <U+XXXX> with at least four hexadecimal digits, in the text and titles of
   // rendered Markdown and in the plain-text fallback. The left-to-right ones cannot reorder Latin
   // text on this left-to-right page; they are marked too, so the set is one closed Unicode
-  // property. dir="rtl" alone still draws "1 - 2" as "2 - 1" (pinned in
-  // ui-markdown-attributes.test.cjs, DIRECTION_ROWS). The patterns name the property, so the source
-  // holds no invisible character; the one that tests has no g flag, since a global pattern carries
-  // lastIndex from one text node or title to the next. One read of textContent (native in the
-  // browser) spares the walk when no text holds one.
-  const DIRECTION_MARKS = /\p{Bidi_Control}/gu;
-  const HAS_DIRECTION_MARK = /\p{Bidi_Control}/u;
-  /** value as a string, each bidi control character written as its visible marker. */
+  // property. One format character more is marked: the Syriac abbreviation mark U+070F, of class
+  // AL, which Chromium draws 0.3px wide while it draws "1 - 2" around it as "2 - 1". The other
+  // format characters of a right-to-left class are drawn visibly or change no order, and stay
+  // (RTL_FORMAT in ui-markdown-attributes.test.cjs). dir="rtl" alone still draws "1 - 2" as
+  // "2 - 1" (pinned there in DIRECTION_ROWS). The patterns name the property and build U+070F
+  // from its number, so the source holds no invisible character; the one that tests has no g flag,
+  // since a global pattern carries lastIndex from one text node or title to the next. One read of
+  // textContent (native in the browser) spares the walk when no text holds one.
+  const DIRECTION_CHARACTERS = `[\\p{Bidi_Control}${String.fromCharCode(0x070f)}]`;
+  const DIRECTION_MARKS = new RegExp(DIRECTION_CHARACTERS, 'gu');
+  const HAS_DIRECTION_MARK = new RegExp(DIRECTION_CHARACTERS, 'u');
+  /** value as a string, each direction character written as its visible marker. */
   function shownDirectionMarks(value) {
     return String(value).replace(
       DIRECTION_MARKS,

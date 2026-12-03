@@ -357,14 +357,9 @@ const SWEEP_PROOF_ROWS = [
  * made of what fonts cannot change: the order of whole words and of the characters outside them.
  */
 const DRAWN_ORDER = Object.freeze({
-  // The bidi control characters are shown as markers, so the rows they reordered are drawn as
-  // written; this one holds a Hebrew word.
+  // The bidi control characters and the Syriac abbreviation mark are shown as markers, so the
+  // rows they reordered are drawn as written; this one holds a Hebrew word.
   'direction-embedding-hebrew': 'Fix <U+202B>app.js<U+200F>/<U+200F>src<U+202C> first. {1}',
-  // Defects, pinned as they are today: the Syriac abbreviation mark, a format character of class
-  // AL drawn 0.3px wide, around a line range or first in a dir="auto" span or a bdi.
-  'direction-syriac-mark': 'Lines 2 - 1 only.',
-  'direction-syriac-mark-auto': 'Lines 2 - 1 only.',
-  'direction-syriac-mark-bdi': 'Lines 2 - 1 only.',
   // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
   'direction-span-path': 'Open etc/passwd/../.. now.',
   'direction-span-lines': 'Lines 2 - 1 only.',
