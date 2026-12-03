@@ -97,6 +97,7 @@ const DATA_PROOF_ROWS = [
     'Text a closed section would hide.</details>',
   ...bidiRows(),
   ...directionRows(),
+  ...residueRows(),
   ...nestingRows(),
 ].join('\n\n');
 
@@ -215,6 +216,51 @@ function measuredDirectionRows() {
     row('p', 'syriac-mark', `Lines ${sam}1 - 2${sam} only.`),
     row('p', 'syriac-mark-auto', `Lines <span dir="auto">${sam}1 - 2</span> only.`),
     row('p', 'syriac-mark-bdi', `Lines <bdi>${sam}1 - 2</bdi> only.`),
+  ];
+}
+
+/**
+ * What remains: characters of right-to-left scripts that honest Hebrew and Arabic text uses, so
+ * the kernel neither marks nor removes them. punctuation: visible marks of a right-to-left class
+ * that look like ASCII punctuation, U+05F3 geresh and U+05F4 gershayim (quotes), U+05BE maqaf
+ * (a hyphen), U+05C0 paseq (a bar), U+05C3 sof pasuq (a colon), U+06D4 the Arabic full stop,
+ * U+07F4 and U+07F5 the NKo apostrophes, and U+0640 tatweel (a stretch of line). format: the
+ * format characters of class AN that Chromium draws visibly (or, U+0605, as nothing) and that
+ * changed no order where measured. Built from their numbers.
+ */
+function residueCharacters() {
+  return {
+    punctuation: [0x05f3, 0x05f4, 0x05be, 0x05c0, 0x05c3, 0x06d4, 0x07f4, 0x07f5, 0x0640],
+    format: [0x0600, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x06dd, 0x0890, 0x0891, 0x08e2],
+  };
+}
+
+/**
+ * The residue table (residue-* rows): each residue punctuation character around a line range and
+ * a version range in a plain paragraph, and first in a dir="rtl" span, a dir="auto" span and a
+ * bdi before them; each residue format character around a line range. DRAWN_ORDER records how
+ * each is drawn: a visible character of a right-to-left script still reorders the numbers and
+ * words next to it, as it does in every browser.
+ */
+function residueRows() {
+  const hex = code => code.toString(16).padStart(4, '0');
+  const { punctuation, format } = residueCharacters();
+  const row = (name, content) => `<p id="proof-row-residue-${name}">${content}</p>`;
+  return [
+    ...punctuation.flatMap(code => {
+      const x = String.fromCharCode(code);
+      const ranges = `${x}1 - 2, 2.17.0 - 2.17.1`;
+      return [
+        row(`${hex(code)}-around`, `Lines ${x}1 - 2${x}, use ${x}2.17.0 - 2.17.1${x}.`),
+        row(`${hex(code)}-rtl`, `Lines <span dir="rtl">${ranges}</span> only.`),
+        row(`${hex(code)}-auto`, `Lines <span dir="auto">${ranges}</span> only.`),
+        row(`${hex(code)}-bdi`, `Lines <bdi>${ranges}</bdi> only.`),
+      ];
+    }),
+    ...format.map(code => {
+      const x = String.fromCharCode(code);
+      return row(`format-${hex(code)}`, `Lines ${x}1 - 2${x} only.`);
+    }),
   ];
 }
 
@@ -395,6 +441,46 @@ const DRAWN_ORDER = Object.freeze({
   'honest-rtl-latin-first': 'src/app.js {1} CVE-2024-1234',
   'honest-rtl-latin-list': '{1} src/app.js | {2} 2 - 1',
   'honest-rtl-latin-table': '{1}src/app.js',
+  // The residue table (residueRows): a visible character of a right-to-left script, a letter or
+  // one of these marks, still reorders the numbers and words next to it, as it does in every
+  // browser. The marks do not count in the order and the NKo apostrophes and tatweel are letters,
+  // so they are words; the residue format characters change no order and are not recorded.
+  'residue-05f3-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
+  'residue-05f3-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05f3-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05f3-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05f4-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
+  'residue-05f4-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05f4-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05f4-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05be-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
+  'residue-05be-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05be-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05be-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05c0-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
+  'residue-05c0-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05c0-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05c0-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05c3-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
+  'residue-05c3-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05c3-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-05c3-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-06d4-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
+  'residue-06d4-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-06d4-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-06d4-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
+  'residue-07f4-around': 'Lines {2}2 - 1{1}, use {4}2.17.1 - 2.17.0{3}.',
+  'residue-07f4-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-07f4-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-07f4-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-07f5-around': 'Lines {2}2 - 1{1}, use {4}2.17.1 - 2.17.0{3}.',
+  'residue-07f5-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-07f5-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-07f5-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-0640-around': 'Lines {2}2 - 1{1}, use {4}2.17.1 - 2.17.0{3}.',
+  'residue-0640-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-0640-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
+  'residue-0640-bdi': 'Lines 2.17.1 - 2.17.0 ,2 - 1{1} only.',
 });
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
@@ -717,6 +803,7 @@ module.exports = {
   RTL_WORDS,
   RTL_HONEST_ROWS,
   DRAWN_ORDER,
+  RESIDUE: Object.freeze(residueCharacters()),
   SWEEP_PROOF_ROWS,
   TEXT_MARKER,
   API,

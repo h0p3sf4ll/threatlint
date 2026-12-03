@@ -473,6 +473,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   `1 - 2` as `2 - 1` and `2.17.0 - 2.17.1` as `2.17.1 - 2.17.0`, with no
   visible sign: pinned as it is today (`DIRECTION_ROWS` in
   `ui-markdown-attributes.test.cjs`).
+- What remains is visible. The characters of right-to-left scripts that
+  honest Hebrew and Arabic text uses are neither marked nor removed: the
+  letters, the punctuation that looks like ASCII punctuation (U+05F3,
+  U+05F4, U+05BE, U+05C0, U+05C3, U+06D4, U+07F4, U+07F5, U+0640) and the
+  format characters of class AN that are drawn or changed no order (U+0600
+  to U+0605, U+06DD, U+0890, U+0891, U+08E2). A visible character of a
+  right-to-left script, a letter or one of these marks, still reorders the
+  numbers and words next to it, as it does in every browser: geresh on both
+  sides of `1 - 2` draws `2 - 1`. The rendering proof's `residue-*` rows
+  record each (`DRAWN_ORDER`).
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size exceeded`),
@@ -753,8 +763,9 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   the limit), a `depth-*` row whose text lost the sentence its `title` repeats,
   a `bidi-*`, `direction-*` or `honest-rtl-*` row whose text or a `title`
   in it still holds a bidi control character (the rows write them as a
-  reference, raw, in a code span and in a title), one such row drawn in another
-  order than `DRAWN_ORDER` in `fixtures.cjs` records, or, when not recorded,
+  reference, raw, in a code span and in a title), one such row or a
+  `residue-*` row drawn in another order than `DRAWN_ORDER` in `fixtures.cjs`
+  records, or, when not recorded,
   one whose characters outside right-to-left words (Latin letters, ASCII
   digits, neutrals, a marker) are drawn from left to right in another order
   than written, or that holds a right-to-left word at all (`capture.drawnOrder`

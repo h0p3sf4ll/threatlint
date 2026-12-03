@@ -2663,8 +2663,32 @@ describe('Feature: the format characters of a right-to-left class in untrusted M
         assert.equal(container.textContent, `Lines ${shown}1 - 2 only.\n`, markerOf(code));
       }
     });
+
+    it(`Scenario: Given each character of the residue table (right-to-left punctuation that looks like ASCII, and the format characters left as written), around a line range and first in a dir="auto" span, when ${entry} renders it, then it reaches the page as written: honest Hebrew and Arabic text uses them`, () => {
+      const { render } = markdownPage();
+      const { punctuation, format } = PROOF_RESIDUE;
+      for (const code of [...punctuation, ...format]) {
+        const x = String.fromCharCode(code);
+        assert.equal(
+          render(entry, `Lines ${x}1 - 2${x} only.`).textContent,
+          `Lines ${x}1 - 2${x} only.\n`,
+          markerOf(code),
+        );
+        const auto = render(entry, `Lines <span dir="auto">${x}1 - 2</span> only.`);
+        assert.equal(auto.textContent, `Lines ${x}1 - 2 only.\n`, markerOf(code));
+        assert.equal(elementsOf(auto), 'p span[dir=auto]', markerOf(code));
+      }
+      assert.deepEqual(
+        format,
+        Object.keys(RTL_FORMAT)
+          .map(Number)
+          .filter(code => RTL_FORMAT[code][1] === 'kept'),
+      );
+    });
   }
 });
+// The residue table of the rendering proof (fixtures.RESIDUE), built there from the numbers.
+const PROOF_RESIDUE = require('./helpers/render-proof/fixtures.cjs').RESIDUE;
 
 /*
  * Text direction, measured in Chromium on 2026-12-03 through the kernel at 3bcca92 (every
