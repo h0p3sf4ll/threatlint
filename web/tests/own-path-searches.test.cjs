@@ -230,7 +230,7 @@ describe('Feature: the Workbench searches PATH folders by their kind', () => {
 
   // A program found under a rooted folder without a drive is started by libuv on the drive of the
   // child's working folder (a repository), while the search looked on the Workbench's own drive.
-  for (const label of ['python()', 'the Codex executable search']) {
+  for (const label of Object.keys(SEARCHES)) {
     it(
       `Scenario: Given PATH with only a rooted folder that names no drive (\\tools, /tools, \\) that holds the program, when ${label} looks for it on Windows, then nothing is found`,
       { skip: !WINDOWS && 'Windows only: on macOS and Linux a slash folder is absolute' },
@@ -244,6 +244,7 @@ describe('Feature: the Workbench searches PATH folders by their kind', () => {
   // The fixed macOS folders after PATH are rooted folders without a drive on Windows.
   for (const [label, specifier, program] of [
     ['the Codex executable search', '../lib/codex.cjs', 'codex'],
+    ['the Claude Code executable search', '../lib/claude-code.cjs', 'claude'],
   ]) {
     it(
       `Scenario: Given an empty PATH and the program in /opt/homebrew/bin or /usr/local/bin, when ${label} looks for it on Windows, then nothing is found`,
