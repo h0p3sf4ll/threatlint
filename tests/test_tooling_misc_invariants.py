@@ -9,6 +9,7 @@ blocklist; the deploy files are only read, never run.
 """
 
 import base64
+import json
 import os
 import re
 import shutil
@@ -571,18 +572,128 @@ def _nginx_directives(text):
     return [(words[0], words[1:]) for words in (s.split() for s in statements) if words]
 
 
+def _tls_server(text):
+    return text[text.index("listen 443 ssl;") :]
+
+
+def _site_parts():
+    """threatlint-web.conf split into what precedes the TLS server (map, log format, port 80) and it."""
+    text = (NGINX / "threatlint-web.conf").read_text(encoding="utf-8")
+    tls = _tls_server(text)
+    return {"before-tls": text[: -len(tls)], "tls": tls}
+
+
+# Only the TLS server serves the application. The HTTP-only file answers 503 to everything but the ACME
+# challenge, the port-80 server only redirects, and the default server drops the connection.
 @pytest.mark.parametrize(
-    "name", ["threatlint-web.conf", "threatlint-web.http.conf", "default-server.conf"]
+    ("name", "part"),
+    [
+        ("threatlint-web.conf", "before-tls"),
+        ("threatlint-web.http.conf", None),
+        ("default-server.conf", None),
+    ],
 )
-def test_given_the_nginx_site_files_when_read_then_no_directive_turns_on_compression(name):
-    directives = _nginx_directives((NGINX / name).read_text(encoding="utf-8"))
+def test_given_a_server_that_does_not_serve_the_app_when_read_then_no_directive_compresses(
+    name, part
+):
+    text = (NGINX / name).read_text(encoding="utf-8")
+    directives = _nginx_directives(_site_parts()[part] if part else text)
 
     assert directives
     assert not [d for d, _ in directives if d.startswith("gzip")]
 
 
-def _tls_server(text):
-    return text[text.index("listen 443 ssl;") :]
+def _gzip_settings():
+    found = {}
+    for name, args in _nginx_directives(_site_parts()["tls"]):
+        if name.startswith("gzip"):
+            assert name not in found, f"{name} is set twice"
+            found[name] = args
+    return found
+
+
+@pytest.mark.parametrize(
+    ("directive", "value"),
+    [
+        ("gzip", ["on"]),
+        ("gzip_comp_level", ["5"]),
+        ("gzip_min_length", ["1024"]),
+        ("gzip_vary", ["on"]),
+        ("gzip_proxied", ["any"]),
+        ("gzip_types", ["text/css", "text/javascript", "image/svg+xml"]),
+    ],
+)
+def test_given_the_tls_server_when_read_then_each_gzip_directive_has_its_value(directive, value):
+    assert _gzip_settings()[directive] == value
+
+
+def test_given_the_tls_server_when_read_then_no_other_gzip_directive_is_set():
+    assert sorted(_gzip_settings()) == sorted(
+        ["gzip", "gzip_comp_level", "gzip_min_length", "gzip_vary", "gzip_proxied", "gzip_types"]
+    )
+
+
+# API answers carry tokens next to reflected input (BREACH), an event stream stalls when compressed,
+# text/html is compressed by nginx whatever the list says, and the rest is already compressed.
+@pytest.mark.parametrize(
+    "media_type",
+    [
+        "application/json",
+        "application/problem+json",
+        "application/json-patch+json",
+        "application/x-www-form-urlencoded",
+        "text/event-stream",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "text/html",
+        "*",
+        "image/png",
+        "image/jpeg",
+        "video/mp4",
+        "application/pdf",
+        "application/zip",
+        "application/gzip",
+        "font/woff2",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+)
+def test_given_the_gzip_types_when_read_then_an_excluded_type_is_absent(media_type):
+    assert media_type not in _gzip_settings()["gzip_types"]
+
+
+def test_given_the_tls_server_when_read_then_the_comment_says_why_json_is_left_out():
+    comments = " ".join(
+        line.strip().lstrip("# ")
+        for line in _site_parts()["tls"].splitlines()
+        if line.strip().startswith("#")
+    )
+
+    for words in ("application/json", "BREACH", "text/html", "deploy-compression-pins.test.cjs"):
+        assert words in comments, words
+
+
+STATIC_TYPES = ROOT / "web" / "tests" / "fixtures" / "deploy" / "static-content-types.json"
+# Static types the pages load that are compressed already; nginx must not spend time on them.
+ALREADY_COMPRESSED = {"image/png"}
+
+
+def test_given_the_pages_static_types_when_compared_then_every_text_type_is_in_gzip_types():
+    """The fixture is checked against the live Workbench and gateway answers by
+    web/tests/deploy-compression-pins.test.cjs, so a renamed or new static type fails here."""
+    pages = json.loads(STATIC_TYPES.read_text(encoding="utf-8"))
+    served = {
+        content_type.split(";")[0].strip()
+        for page in pages.values()
+        for content_type in page.values()
+    }
+    gzip_types = _gzip_settings()["gzip_types"]
+
+    assert "text/html" in served
+    text_types = served - {"text/html"} - ALREADY_COMPRESSED
+    assert sorted(text_types) == sorted(gzip_types)
+    assert not ALREADY_COMPRESSED & set(gzip_types)
 
 
 # The site file's directives in order, compression aside: the HTTP redirect and ACME server, then the TLS
