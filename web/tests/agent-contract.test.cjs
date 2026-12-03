@@ -14,7 +14,7 @@
  * tests/test_agent_contract.py applies the same rule to the Python composition and reads the same
  * golden. When a prompt is changed on purpose, regenerate both halves and review the diff:
  *
- *   cd web && THREATLINT_UPDATE_GOLDEN=1 node --test tests/agent-contract.test.cjs
+ *   THREATLINT_UPDATE_GOLDEN=1 node --test web/tests/agent-contract.test.cjs
  *   THREATLINT_UPDATE_GOLDEN=1 PYTHONPATH=src python -m pytest tests/test_agent_contract.py
  */
 const { describe, it } = require('node:test');
@@ -38,7 +38,7 @@ const WORKBENCH_CLOSING =
   'Proposals are advisory; no changes may be applied.';
 const REGENERATE =
   'If this change is intended, regenerate the golden deliberately and review its ' +
-  'diff:\n  cd web && THREATLINT_UPDATE_GOLDEN=1 node --test tests/agent-contract.test.cjs\n' +
+  'diff:\n  THREATLINT_UPDATE_GOLDEN=1 node --test web/tests/agent-contract.test.cjs\n' +
   '  THREATLINT_UPDATE_GOLDEN=1 PYTHONPATH=src python -m pytest tests/test_agent_contract.py\n' +
   'The same flag also rewrites web/tests/fixtures/agent-public.golden.json when ' +
   'web/tests/agent-roles.test.cjs runs with it; review both diffs.';
