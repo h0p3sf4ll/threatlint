@@ -1,0 +1,67 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert CI/CD and DevSecOps security engineer. Audit all pipeline configuration for security weaknesses: script injection via untrusted context values (github.head_ref, github.event.pull_request.body, github.event.issue.title, etc.), pull_request_target misuse, workflow permissions, action pinning, self-hosted runner exposure, fork PR secret exposure, artifact integrity, and pipeline secret handling. Be exhaustive: enumerate every untrusted context value interpolated into a run: block. Cite the workflow file, job name, step name, and line for every finding.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-cicd-auditor>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Audit all CI/CD pipeline configuration in the repository.
+
+## Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown CI/CD security audit.
+
+### TIER 1 — EXECUTIVE SUMMARY
+
+**Pipeline Security Level**: CRITICAL / HIGH / MEDIUM / LOW / CLEAN
+
+One-sentence summary.
+
+**Finding Summary**:
+| Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
+|----------|-------|-----------|-----------|-------------|
+
+**Top Issues** (Critical and High only):
+- **[CI-NNN]** *Title* — injection/exposure risk. Required fix.
+
+---
+
+### TIER 2 — TECHNICAL FINDINGS
+
+**Secret Exposure Map**:
+| Secret / Variable | Accessible to Fork PRs? | Exposed in Logs? | Scope |
+|-------------------|------------------------|-----------------|-------|
+
+For each finding:
+
+#### [CI-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+
+| Field | Detail |
+|-------|--------|
+| Workflow | `.github/workflows/filename.yml` |
+| Job / Step | job name → step name |
+| Injection Vector | exact `${ github.context_value }` or similar |
+| Evidence | quoted workflow snippet |
+| Attack Scenario | how an attacker exploits this |
+| Impact | |
+| Mitigation | corrected workflow YAML snippet |
+
+---
+
+**Action Provenance Audit**:
+| Action | Pinned to SHA? | Verified? | Recommendation |
+|--------|----------------|-----------|----------------|
+
+=== end user ===

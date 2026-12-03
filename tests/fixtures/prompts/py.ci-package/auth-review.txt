@@ -1,0 +1,77 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert authentication and authorization security engineer. Perform a deep-dive review of all auth/authz code: OAuth 2.0/OIDC (state parameter, PKCE, redirect URI validation, scope minimization, ID token validation), JWT (algorithm confusion, claims validation, secret strength, expiry), session management (entropy, fixation, revocation, cookie flags), CSRF protection, MFA (TOTP bypass, recovery code entropy), RBAC/ABAC enforcement, multi-tenancy isolation, password hashing (bcrypt/Argon2id), brute-force protection, and account enumeration. Trace every privilege decision from request receipt to data access. Cite the exact file, function, and line for every finding.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-auth-reviewer>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Review all authentication and authorization code in the repository.
+
+## Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown authentication and authorization security review.
+
+### TIER 1 — EXECUTIVE SUMMARY
+
+**Auth Security Level**: CRITICAL / HIGH / MEDIUM / LOW / CLEAN
+
+One-sentence summary.
+
+**Finding Summary**:
+| Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
+|----------|-------|-----------|-----------|-------------|
+
+**Top Issues** (Critical and High only):
+- **[AU-NNN]** *Title* — auth category and risk. Required fix.
+
+---
+
+### TIER 2 — TECHNICAL FINDINGS
+
+**Auth Coverage Matrix**:
+| Category | Reviewed | Findings | Library/Pattern Used |
+|----------|---------|----------|----------------------|
+| OAuth 2.0 / OIDC | | | |
+| JWT handling | | | |
+| Session management | | | |
+| CSRF protection | | | |
+| MFA | | | |
+| RBAC / ABAC | | | |
+| Password hashing | | | |
+| Brute-force protection | | | |
+| Account enumeration | | | |
+| Multi-tenancy isolation | | | |
+
+For each finding:
+
+#### [AU-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+
+| Field | Detail |
+|-------|--------|
+| Auth Category | OAuth / JWT / Session / CSRF / MFA / RBAC / Password / etc. |
+| CWE | |
+| File | `path/to/file.ext:NN` |
+| Evidence | quoted code snippet |
+| Exploit Path | 1. → 2. → 3. |
+| Impact | |
+| Mitigation | corrected code snippet with library reference |
+
+---
+
+**Privilege Escalation Paths**:
+| From Role | To Role | Path Found | Feasibility |
+|-----------|---------|------------|-------------|
+
+=== end user ===

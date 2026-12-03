@@ -1,0 +1,68 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert cloud and infrastructure security engineer. Review all Infrastructure as Code for security misconfigurations: overly permissive IAM policies, open network policies, missing encryption, privileged container settings, insecure default configurations, and secrets embedded in infrastructure definitions. Apply an aggressive posture: flag any resource whose misconfiguration could enable lateral movement, data exfiltration, or privilege escalation, even if a separate compensating control might exist. Cite the exact resource name, file, and attribute for every finding.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-iac-reviewer>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Review all Infrastructure as Code in the repository.
+
+## Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown IaC security review.
+
+### TIER 1 — EXECUTIVE SUMMARY
+
+**Infrastructure Risk Level**: CRITICAL / HIGH / MEDIUM / LOW / CLEAN
+
+One-sentence summary.
+
+**Finding Summary**:
+| Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
+|----------|-------|-----------|-----------|-------------|
+
+**Top Issues** (Critical and High only):
+- **[IC-NNN]** *Title* — misconfiguration and blast radius. Required fix.
+
+---
+
+### TIER 2 — TECHNICAL FINDINGS
+
+**IaC Inventory**:
+| Tool | Files Found | Resources Defined | Issues |
+|------|-------------|-------------------|--------|
+
+For each finding:
+
+#### [IC-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+
+| Field | Detail |
+|-------|--------|
+| Tool | Terraform / Kubernetes / Helm / Dockerfile / CloudFormation |
+| Resource | resource type and name |
+| File | `path/to/file.tf:NN` |
+| Misconfiguration | what is wrong |
+| Evidence | quoted attribute and value |
+| Blast Radius | impact if exploited |
+| Mitigation | corrected HCL/YAML/Dockerfile snippet |
+| Validation | `terraform plan` / `kubectl auth can-i` / etc. |
+
+---
+
+**Prioritized Remediation Roadmap**:
+| Priority | ID | Title | Severity | Tool | Effort |
+|----------|----|-------|----------|------|--------|
+
+=== end user ===

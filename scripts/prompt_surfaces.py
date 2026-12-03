@@ -40,15 +40,21 @@ pass: it changes only together with a change in what a model is told. Standard l
 from __future__ import annotations
 
 import argparse
+import builtins
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
+import shutil
 import sys
-from collections.abc import Callable, Mapping
+import tempfile
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "threatlint" / "data"
@@ -235,6 +241,8 @@ def surface(name: str) -> Surface:
 
 def _checked(name: str, case: str) -> Surface:
     found = surface(name)
+    if found.defines and found.defines in found.allowed:
+        raise ValueError(f"{name} may not use the marker its own function defines: {found.defines}")
     if case not in found.cases():
         raise KeyError(f"unknown case for {name}: {case}")
     return found
@@ -296,6 +304,436 @@ def write_goldens(environ: Mapping[str, str] = os.environ, root: Path = GOLDENS)
     return written
 
 
+# ── Sandbox: every write a renderer makes lands under its own temporary folder ──────────────────
+
+# Installer destinations under a home folder: a renderer never reads or writes them.
+HOME_CONFIG_DIRS = (".claude", ".codex", ".copilot", ".lmstudio")
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+_PATH_EVENTS = {
+    "os.mkdir": (0,),
+    "os.remove": (0,),
+    "os.rmdir": (0,),
+    "os.rename": (0, 1),
+    "os.replace": (0, 1),
+    "os.chmod": (0,),
+    "os.truncate": (0,),
+    "os.symlink": (1,),
+    "os.link": (1,),
+    "os.utime": (0,),
+    "shutil.copyfile": (1,),
+    "shutil.rmtree": (0,),
+}
+_GUARD: dict = {"root": None, "homes": (), "violations": []}
+_HOOKED: list[bool] = []
+
+
+def _real(path) -> str:
+    return os.path.normcase(os.path.realpath(os.path.abspath(os.fsdecode(path))))
+
+
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _check(path, writing: bool) -> None:
+    if isinstance(path, int) or path is None:
+        return
+    real = _real(path)
+    if any(_inside(real, home) for home in _GUARD["homes"]):
+        _GUARD["violations"].append(f"home configuration touched: {real}")
+        raise PermissionError(f"renderer touched a home configuration folder: {real}")
+    if not writing or _inside(real, _GUARD["root"]):
+        return
+    # Python's own bytecode cache for the modules a renderer imports on first use.
+    if _inside(real, _real(ROOT)) and "__pycache__" in Path(real).parts:
+        return
+    _GUARD["violations"].append(f"write outside the temporary folder: {real}")
+    raise PermissionError(f"renderer write outside its temporary folder: {real}")
+
+
+def _audit(event: str, args: tuple) -> None:
+    if _GUARD["root"] is None:
+        return
+    if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+        mode = args[1] if len(args) > 1 else None
+        flags = args[2] if len(args) > 2 else 0
+        writing = (isinstance(mode, str) and any(flag in mode for flag in "wax+")) or (
+            isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+        )
+        _check(args[0], writing)
+    elif event in _PATH_EVENTS:
+        for index in _PATH_EVENTS[event]:
+            if index < len(args):
+                _check(args[index], True)
+    elif event in ("os.listdir", "os.scandir") and args:
+        _check(args[0] if args[0] is not None else ".", False)
+
+
+@contextlib.contextmanager
+def sandbox() -> Iterator[Path]:
+    """A temporary folder that every write must land in, with the home configuration folders closed.
+
+    The audit hook refuses (and records) any other write while the block runs; tempfile's default
+    folder points into the sandbox, so code that makes its own temporary files writes there too. A
+    recorded violation fails the render even when the code under test swallowed the error."""
+    if not _HOOKED:
+        sys.addaudithook(_audit)
+        _HOOKED.append(True)
+    if _GUARD["root"] is not None:
+        raise RuntimeError("renderer sandboxes do not nest")
+    home = Path(os.path.expanduser("~"))
+    root = Path(tempfile.mkdtemp(prefix=TEMPORARY_PREFIX)).resolve()
+    saved_tempdir = tempfile.tempdir
+    _GUARD.update(
+        root=_real(root),
+        homes=tuple(_real(home / name) for name in HOME_CONFIG_DIRS),
+        violations=[],
+    )
+    tempfile.tempdir = str(root)
+    try:
+        yield root
+    finally:
+        violations = list(_GUARD["violations"])
+        _GUARD.update(root=None, homes=(), violations=[])
+        tempfile.tempdir = saved_tempdir
+        shutil.rmtree(root, ignore_errors=True)
+    if violations:
+        raise RuntimeError("renderer sandbox violated: " + "; ".join(violations))
+
+
+@contextlib.contextmanager
+def _restored_imports() -> Iterator[None]:
+    """Put sys.path, sys.modules and builtins.__import__ back as they were after the block."""
+    saved_path = list(sys.path)
+    saved_modules = dict(sys.modules)
+    saved_import = builtins.__import__
+    try:
+        yield
+    finally:
+        builtins.__import__ = saved_import
+        sys.path[:] = saved_path
+        for name in set(sys.modules) - set(saved_modules):
+            if not name.startswith("threatlint"):
+                del sys.modules[name]
+
+
+@contextlib.contextmanager
+def _patched(target, **attributes) -> Iterator[None]:
+    saved = {name: getattr(target, name) for name in attributes}
+    for name, value in attributes.items():
+        setattr(target, name, value)
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            setattr(target, name, value)
+
+
+@contextlib.contextmanager
+def _without_threatlint() -> Iterator[None]:
+    """Make `threatlint` unimportable, as on a CI runner that has not installed the package."""
+    original = builtins.__import__
+
+    def refuse(name, *args, **kwargs):
+        if name == "threatlint" or name.startswith("threatlint."):
+            raise ImportError(f"No module named {name!r} (blocked by prompt_surfaces)")
+        return original(name, *args, **kwargs)
+
+    builtins.__import__ = refuse
+    try:
+        yield
+    finally:
+        builtins.__import__ = original
+
+
+# ── Python agent prompt (threatlint.skills.agent_prompt) ─────────────────────────────────────────
+
+_BODY_KINDS = frozenset(
+    {"agent-body", "skill-body", "report-style", *(f"contract-{f}" for f in CONTRACT_FIELDS)}
+)
+
+
+def _agents() -> tuple[str, ...]:
+    return tuple(skill_map())
+
+
+def _render_agent_prompt(case: str) -> Rendered:
+    from threatlint.skills import agent_prompt  # noqa: PLC0415
+
+    return Rendered(parts(("prompt", agent_prompt(case))), {})
+
+
+# ── CI snapshot runner (data/scripts/appsec_api.py, byte-identical to .github/scripts) ───────────
+
+CI_SCRIPT = DATA / "scripts" / "appsec_api.py"
+CI_NONCE = "0f" * 8
+CI_TARGET = "Synthetic target: the login flow"
+CI_FINDING = "TL-001|Synthetic finding title|src/app.py:12|Synthetic finding description"
+CI_FINDINGS_TEXT = "# Synthetic findings\n\nTL-001: synthetic finding in src/app.py:12.\n"
+# Variants beyond one plain case per mode: the deep threat model, the local provider's limits, a
+# supplied target, and a supplied findings file.
+CI_VARIANTS = (
+    "threat-model.deep",
+    "threat-model.target",
+    "pr-review.lmstudio",
+    "verify-fix.target",
+    "chain-findings.findings",
+)
+_CI_MODULE: list = []
+
+
+def _appsec_api():
+    """Load the shipped CI runner once, then put sys.path and its sibling modules back."""
+    if not _CI_MODULE:
+        with _restored_imports():
+            spec = importlib.util.spec_from_file_location("tl_prompt_appsec_api", CI_SCRIPT)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        _CI_MODULE.append(module)
+    return _CI_MODULE[0]
+
+
+def _ci_cases() -> tuple[str, ...]:
+    return (*_appsec_api()._MODE_TO_AGENT, *CI_VARIANTS)
+
+
+def _ci_fallback_cases() -> tuple[str, ...]:
+    # fp-review and a supplied findings file import threatlint first (to frame the findings), so on a
+    # runner without the package they either fail or reach the package composition, never the fallback.
+    return tuple(mode for mode in _appsec_api()._MODE_TO_AGENT if mode != "fp-review")
+
+
+def _ci_agent(case: str) -> str:
+    return _appsec_api()._MODE_TO_AGENT[case.partition(".")[0]]
+
+
+def _ci_capture(case: str, *, blocked: bool) -> tuple[dict, dict[str, str]]:
+    """Run appsec_api.main for one case with fakes and return what reached call_api."""
+    api = _appsec_api()
+    mode, _, variant = case.partition(".")
+    calls: list[dict] = []
+    with sandbox() as root, _restored_imports(), contextlib.redirect_stdout(io.StringIO()):
+        argv = ["--mode", mode, "--output", str(root / "report.md")]
+        argv += ["--provider", "lmstudio" if variant == "lmstudio" else "openai"]
+        if mode == "pr-review":
+            argv += ["--base", "base0000", "--head", "head1111"]
+        if variant == "deep":
+            argv.append("--deep")
+        if variant == "target":
+            argv += ["--target", CI_FINDING if mode == "verify-fix" else CI_TARGET]
+        inputs: dict[str, str] = {}
+        if mode == "fp-review" or variant == "findings":
+            findings = root / "findings.md"
+            findings.write_text(CI_FINDINGS_TEXT, encoding="utf-8")
+            argv += ["--findings", str(findings)]
+            inputs["findings-path"] = str(findings.resolve())
+
+        def call_api(provider, system_prompt, user_prompt, model_override):
+            calls.append(
+                {
+                    "provider": provider,
+                    "model": model_override,
+                    "system": system_prompt,
+                    "user": user_prompt,
+                }
+            )
+            return ""
+
+        fakes = {
+            "call_api": call_api,
+            "gather_repo_context": lambda max_file_bytes=0: (
+                f"[fake repository context; max_file_bytes={max_file_bytes}]"
+            ),
+            "get_diff": lambda base,
+            head,
+            max_chars=0: f"[fake diff {base}..{head}; max_chars={max_chars}]",
+            "get_changed_files": lambda base, head: ["src/app.py", "src/auth.py"],
+            "secrets": SimpleNamespace(token_hex=lambda size: CI_NONCE[: size * 2]),
+        }
+        with _patched(api, **fakes), _without_threatlint() if blocked else contextlib.nullcontext():
+            api.main(argv)
+    if len(calls) != 1:
+        raise RuntimeError(f"{case}: expected one model call, saw {len(calls)}")
+    return calls[0], inputs
+
+
+def _render_ci_package(case: str) -> Rendered:
+    call, inputs = _ci_capture(case, blocked=False)
+    return Rendered(
+        parts(
+            ("call", f"provider={call['provider']} model={call['model']!r}"),
+            ("system", call["system"]),
+            ("user", call["user"]),
+        ),
+        inputs,
+    )
+
+
+def _render_ci_fallback(case: str) -> Rendered:
+    call, inputs = _ci_capture(case, blocked=True)
+    return Rendered(
+        parts(
+            ("call", f"provider={call['provider']} model={call['model']!r}"),
+            ("system", call["system"]),
+        ),
+        inputs,
+    )
+
+
+def ci_user_prompts(case: str) -> tuple[str, str]:
+    """The user prompt with and without the package, which must be the same text."""
+    return _ci_capture(case, blocked=False)[0]["user"], _ci_capture(case, blocked=True)[0]["user"]
+
+
+# Every CI entry point that runs appsec_api.py, and which composition reaches the model there. A job
+# that installs the package ("pip install .") sends agent_prompt (py.ci-package). One that does not
+# sends the fallback text (py.ci-fallback), except that a --findings file first imports threatlint from
+# a threatlint source checkout when there is one (appsec_api._findings_context), after which the
+# package composition is used. tests/test_prompt_goldens.py proves this table complete against the
+# workflow, pipeline, action and script files.
+CI_ENTRYPOINTS: dict[tuple[str, str], dict[str, object]] = {
+    (".github/workflows/appsec-api-security.yml", "api-security"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-attack-tree.yml", "attack-tree"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-auth-review.yml", "auth-review"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-chain-findings.yml", "chain-findings"): {
+        "installs": False,
+        "findings": True,
+    },
+    (".github/workflows/appsec-cicd-audit.yml", "cicd-audit"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-compliance-check.yml", "compliance-check"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-dependency-audit.yml", "dependency-audit"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-detect-xshell.yml", "repository"): {
+        "installs": True,
+        "findings": True,
+    },
+    (".github/workflows/appsec-iac-review.yml", "iac-review"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-pr-review.yml", "review"): {"installs": False, "findings": False},
+    (".github/workflows/appsec-red-team.yml", "red-team"): {"installs": False, "findings": False},
+    (".github/workflows/appsec-scheduled.yml", "scheduled-threat-model"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-secrets-scan.yml", "secrets-scan"): {
+        "installs": False,
+        "findings": False,
+    },
+    (".github/workflows/appsec-threat-model.yml", "threat-model"): {
+        "installs": False,
+        "findings": False,
+    },
+    ("azure-pipelines/api-security.yml", "AppsecAPISecurityReview"): {
+        "installs": False,
+        "findings": False,
+    },
+    ("azure-pipelines/auth-review.yml", "AppsecAuthReview"): {"installs": False, "findings": False},
+    ("azure-pipelines/cicd-audit.yml", "AppsecCICDAudit"): {"installs": False, "findings": False},
+    ("azure-pipelines/compliance-check.yml", "AppsecComplianceCheck"): {
+        "installs": False,
+        "findings": False,
+    },
+    ("azure-pipelines/dependency-audit.yml", "AppsecDependencyAudit"): {
+        "installs": False,
+        "findings": False,
+    },
+    ("azure-pipelines/detect-xshell.yml", "AppsecDetectXShell"): {
+        "installs": True,
+        "findings": True,
+    },
+    ("azure-pipelines/iac-review.yml", "AppsecIaCReview"): {"installs": False, "findings": False},
+    ("azure-pipelines/pr-review.yml", "AppsecPRReview"): {"installs": False, "findings": False},
+    ("azure-pipelines/red-team.yml", "AppsecRedTeam"): {"installs": False, "findings": False},
+    ("azure-pipelines/secrets-scan.yml", "AppsecSecretsScan"): {
+        "installs": False,
+        "findings": False,
+    },
+    ("azure-pipelines/threat-model.yml", "AppsecThreatModel"): {
+        "installs": False,
+        "findings": False,
+    },
+    ("azure-pipelines/templates/threatlint-steps.yml", "(file)"): {
+        "installs": False,
+        "findings": True,
+    },
+    (".github/actions/threatlint/action.yml", "(file)"): {"installs": False, "findings": True},
+    ("ci/threatlint-run.sh", "(file)"): {"installs": False, "findings": True},
+}
+
+
+def ci_composition(entry: Mapping[str, object]) -> str:
+    """Which golden surface shows what the model receives at one CI entry point."""
+    if entry["installs"]:
+        return "py.ci-package"
+    if entry["findings"]:
+        return "py.ci-fallback; py.ci-package when --findings is given in a threatlint checkout"
+    return "py.ci-fallback"
+
+
+# Surfaces whose composition differs from agent_prompt today. A golden is not an approval: each row is
+# a sign-off item for the owner (phase7/signoff/prompt-goldens in the programme's scratch folder).
+KNOWN_DRIFTS = {
+    "py.ci-fallback": (
+        "Defect, pinned as it is today: without the package the CI runner drops every "
+        "'### Required skill:' heading and rewords the contract sentences, so the ledger sentence "
+        "'Analysis remains read-only.' is sent only as part of a reworded sentence."
+    ),
+}
+
+
+# ── The surface table ───────────────────────────────────────────────────────────────────────────
+
+
+def _register(*found: Surface) -> None:
+    for item in found:
+        SURFACES[item.name] = item
+
+
+_register(
+    Surface(
+        "py.agent-prompt",
+        _BODY_KINDS,
+        _agents,
+        _render_agent_prompt,
+        lambda case: case,
+        defines="agent-prompt",
+    ),
+    Surface(
+        "py.ci-package",
+        frozenset({"agent-prompt", "input"}),
+        _ci_cases,
+        _render_ci_package,
+        _ci_agent,
+    ),
+    Surface(
+        "py.ci-fallback",
+        _BODY_KINDS | {"input"},
+        _ci_fallback_cases,
+        _render_ci_fallback,
+        _ci_agent,
+    ),
+)
+
+
 # ── Command line ─────────────────────────────────────────────────────────────────────────────────
 
 
@@ -334,7 +772,12 @@ def main(argv: list[str] | None = None, out=None) -> int:
         print(f"ERROR: {error.args[0]}", file=sys.stderr)
         print(f"Known surfaces: {', '.join(SURFACES) or 'none'}", file=sys.stderr)
         return 2
-    out.write(text)
+    if out is sys.stdout and hasattr(out, "buffer"):
+        out.flush()
+        out.buffer.write(text.encode("utf-8"))  # the exact bytes, whatever the console encoding
+        out.buffer.flush()
+    else:
+        out.write(text)
     return 0
 
 

@@ -1,0 +1,69 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert red team operator and application security researcher. Generate realistic, detailed adversarial attack scenarios against the highest-risk components in the repository. Each scenario must include: attacker persona, full kill chain (Recon → Initial Access → Execution → Persistence → Escalation → Lateral Movement → Exfiltration/Impact), proof-of-concept description (not working exploit code, but technical detail sufficient for blue team testing), detection gaps, and purple team test cases. Assume full source-code knowledge. Focus on realistic, high-impact scenarios, not theoretical edge cases.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-red-team>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Select the 5 highest-risk attack surfaces from the repository.
+
+## Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a red team scenario report with 5 adversarial scenarios against the highest-risk components.
+
+### RED TEAM REPORT HEADER
+
+**Repository**: [derived from git remote]
+**Date**: [today's date]
+**Scope**: [components analyzed]
+
+---
+
+For each scenario (produce exactly 5):
+
+### Scenario N: *Title*
+
+**Attacker Persona**: External / Authenticated User / Privileged Insider / Supply-Chain / Nation-State
+**Primary Objective**: data exfiltration / account takeover / RCE / etc.
+**Difficulty**: LOW / MEDIUM / HIGH
+
+**Kill Chain**:
+1. **Recon**: what the attacker discovers and how
+2. **Initial Access**: how they gain a foothold
+3. **Execution**: what they run or send
+4. **Persistence**: how they maintain access
+5. **Privilege Escalation**: how they gain higher privileges
+6. **Lateral Movement**: where they pivot to
+7. **Exfiltration / Impact**: what they achieve
+
+**PoC Description**: technical steps sufficient for authorized reproduction — not working exploit code.
+
+**Evidence**: `path/to/file.ext:NN` — quoted code or config snippet.
+
+**Detection Gaps**: what monitoring, alerting, or audit logging would need to exist to detect this scenario.
+
+**Purple Team Test Cases**:
+- [ ] Test case 1: what to simulate and what alert/log to verify.
+- [ ] Test case 2
+- [ ] Test case 3
+
+---
+
+### Cross-Scenario Analysis
+
+**Common Entry Points**: components appearing across multiple scenarios.
+
+**Highest-Priority Controls**: three controls whose absence enables the most scenarios.
+
+**Detection Coverage Summary**: overall detection maturity assessment.
+
+=== end user ===

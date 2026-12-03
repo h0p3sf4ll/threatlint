@@ -17,6 +17,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,14 +38,22 @@ SAMPLE = (
 )
 
 
-@pytest.fixture(scope="module")
-def kernel():
+def _load_kernel():
     spec = importlib.util.spec_from_file_location("threatlint_prompt_surfaces", SCRIPT)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+    sys.modules[spec.name] = module  # dataclasses look their module up while it loads
     spec.loader.exec_module(module)
-    yield module
-    sys.modules.pop(spec.name, None)
+    return module
+
+
+# Loaded at collection: the surface table gives the parametrized cases.
+KERNEL = _load_kernel()
+CASES = [(name, case) for name, found in KERNEL.SURFACES.items() for case in found.cases()]
+
+
+@pytest.fixture(scope="module")
+def kernel():
+    return KERNEL
 
 
 def _body(path: Path) -> str:
@@ -53,8 +63,6 @@ def _body(path: Path) -> str:
 
 
 def _sample_expansion() -> str:
-    import json
-
     contracts = json.loads((DATA / "agent-contracts.json").read_text(encoding="utf-8"))
     return (
         _body(DATA / "agents" / f"{AGENT}.md")
@@ -240,3 +248,180 @@ def test_given_the_shared_values_when_hashed_then_every_agent_and_skill_marker_i
     for marker, value in sample.items():
         assert hashes[marker] == hashlib.sha256(value.encode("utf-8")).hexdigest()
     assert len([m for m in hashes if m.startswith("<<tl:agent-body:")]) == 24
+
+
+# ── The goldens ──────────────────────────────────────────────────────────────────────────────────
+
+REGENERATE = (
+    "If this prompt change is signed off, regenerate and review the diff:\n"
+    "  THREATLINT_UPDATE_PROMPT_GOLDENS=1 PYTHONPATH=src py -3 scripts/prompt_surfaces.py "
+    "--write-goldens"
+)
+CONTRACT_SENTENCE = "Analysis remains read-only. Any operational action belongs to a separate authorized host workflow."
+
+
+@pytest.mark.parametrize(("name", "case"), CASES, ids=[f"{name}/{case}" for name, case in CASES])
+def test_given_a_case_when_rendered_then_its_golden_is_the_compressed_render_and_expands_back_byte_for_byte(
+    name, case
+):
+    rendered = KERNEL.render(name, case)
+    path = KERNEL.golden_path(name, case)
+    assert path.is_file(), f"missing golden {path.relative_to(ROOT).as_posix()}. {REGENERATE}"
+    golden = path.read_bytes().decode("utf-8")
+
+    assert KERNEL.skeleton(name, case, rendered) == golden, REGENERATE
+    assert KERNEL.expand_golden(name, case, golden, rendered).encode("utf-8") == (
+        rendered.text.encode("utf-8")
+    )
+
+
+def test_given_the_golden_directories_when_listed_then_each_runtime_owns_exactly_its_surfaces_and_cases():
+    directories = sorted(path.name for path in KERNEL.GOLDENS.iterdir() if path.is_dir())
+
+    assert all(name.startswith(("py.", "js.")) for name in directories), directories
+    assert [name for name in directories if name.startswith("py.")] == sorted(KERNEL.SURFACES)
+    for name, found in KERNEL.SURFACES.items():
+        files = sorted(path.name for path in (KERNEL.GOLDENS / name).iterdir())
+        assert files == sorted(f"{case}.txt" for case in found.cases()), name
+
+
+def test_given_every_golden_when_scanned_then_it_holds_no_machine_path_and_only_lf_line_endings():
+    for path in sorted(KERNEL.GOLDENS.rglob("*")):
+        if path.is_file():
+            data = path.read_bytes()
+            assert b"\r" not in data, path.name
+            assert KERNEL.machine_paths(data.decode("utf-8")) == [], path.relative_to(
+                KERNEL.GOLDENS
+            )
+
+
+def test_given_each_surface_when_its_markers_are_listed_then_it_never_uses_the_marker_its_function_defines():
+    for name, found in KERNEL.SURFACES.items():
+        assert found.allowed <= set(KERNEL.KINDS), name
+        assert found.defines not in found.allowed, name
+
+
+def test_given_the_agent_prompt_goldens_when_read_then_the_composition_stays_literal_and_no_agent_prompt_marker_appears():
+    skills = KERNEL.skill_map()
+    for agent in KERNEL.SURFACES["py.agent-prompt"].cases():
+        golden = KERNEL.golden_path("py.agent-prompt", agent).read_text(encoding="utf-8")
+
+        assert "<<tl:agent-prompt:" not in golden
+        assert golden.startswith(
+            f"=== prompt ===\n<<tl:agent-body:{agent}>>\n\n## Required Skill Workflows"
+        )
+        positions = [
+            golden.index(f"### Required skill: {skill}\n\n<<tl:skill-body:{skill}>>")
+            for skill in skills[agent]
+        ]
+        assert positions == sorted(positions)
+        assert "## Report Writing\n\n<<tl:report-style>>" in golden
+        assert "## Execution and Handoff Contract" in golden
+        assert CONTRACT_SENTENCE in golden
+
+
+def test_given_the_shared_marker_hashes_when_compared_then_the_fixture_matches_the_python_values():
+    recorded = json.loads(KERNEL.MARKER_HASHES.read_text(encoding="utf-8"))
+
+    assert recorded == KERNEL.shared_marker_hashes(), REGENERATE
+
+
+def test_given_the_known_drifts_when_listed_then_each_names_a_surface_and_is_marked_as_a_defect():
+    for name, note in KERNEL.KNOWN_DRIFTS.items():
+        assert name in KERNEL.SURFACES
+        assert note.startswith("Defect, pinned as it is today:")
+
+
+@pytest.mark.parametrize("case", KERNEL.SURFACES["py.ci-fallback"].cases())
+def test_given_a_ci_mode_when_threatlint_cannot_be_imported_then_only_the_system_prompt_changes(
+    case,
+):
+    with_package, without_package = KERNEL.ci_user_prompts(case)
+
+    assert with_package == without_package
+
+
+def test_given_a_fallback_render_when_it_finishes_then_imports_and_the_search_path_are_restored():
+    import builtins
+
+    saved_import, saved_path = builtins.__import__, list(sys.path)
+
+    KERNEL.render("py.ci-fallback", "auth-review")
+
+    assert builtins.__import__ is saved_import
+    assert sys.path == saved_path
+    assert "_appsec_prompts" not in sys.modules
+
+
+def test_given_the_ci_runner_when_its_copies_are_compared_then_the_rendered_shipped_copy_equals_the_checkout_copy():
+    shipped = ROOT / "src" / "threatlint" / "data" / "scripts"
+    checkout = ROOT / ".github" / "scripts"
+    for name in ("appsec_api.py", "_chat_content.py") + tuple(
+        path.name for path in shipped.glob("_appsec_prompts*.py")
+    ):
+        assert (shipped / name).read_bytes() == (checkout / name).read_bytes(), name
+
+
+# ── The CI entry points ──────────────────────────────────────────────────────────────────────────
+
+
+def _github_jobs(text: str) -> dict[str, str]:
+    jobs: dict[str, list[str]] = {}
+    in_jobs, current = False, None
+    for line in text.splitlines():
+        if re.match(r"^\S", line):
+            in_jobs, current = line.startswith("jobs:"), None
+            continue
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line) if in_jobs else None
+        if match:
+            current = match.group(1)
+            jobs[current] = []
+        elif current:
+            jobs[current].append(line)
+    return {name: "\n".join(lines) for name, lines in jobs.items()}
+
+
+def _azure_jobs(text: str) -> dict[str, str]:
+    jobs: dict[str, list[str]] = {}
+    current = None
+    for line in text.splitlines():
+        match = re.match(r"^\s*- job:\s*(\S+)", line)
+        if match:
+            current = match.group(1)
+            jobs[current] = []
+        elif current:
+            jobs[current].append(line)
+    return {name: "\n".join(lines) for name, lines in jobs.items()} or {"(file)": text}
+
+
+def _ci_units() -> dict[tuple[str, str], str]:
+    units: dict[tuple[str, str], str] = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for job, body in _github_jobs(path.read_text(encoding="utf-8")).items():
+            units[(path.relative_to(ROOT).as_posix(), job)] = body
+    for path in sorted((ROOT / "azure-pipelines").rglob("*.yml")):
+        for job, body in _azure_jobs(path.read_text(encoding="utf-8")).items():
+            units[(path.relative_to(ROOT).as_posix(), job)] = body
+    for relative in (".github/actions/threatlint/action.yml", "ci/threatlint-run.sh"):
+        units[(relative, "(file)")] = (ROOT / relative).read_text(encoding="utf-8")
+    return {key: body for key, body in units.items() if "appsec_api.py" in body}
+
+
+def test_given_every_ci_entry_point_when_listed_then_the_composition_table_names_exactly_the_jobs_that_run_appsec_api():
+    units = _ci_units()
+
+    assert sorted(units) == sorted(KERNEL.CI_ENTRYPOINTS)
+    for key, body in units.items():
+        entry = KERNEL.CI_ENTRYPOINTS[key]
+        installs = bool(re.search(r"pip install[^\n]*\s\.\s*$", body, re.MULTILINE))
+        assert entry == {"installs": installs, "findings": "--findings" in body}, key
+        assert KERNEL.ci_composition(entry).split(";")[0] in KERNEL.SURFACES
+
+
+def test_given_the_detect_xshell_jobs_when_composed_then_they_install_the_package_and_the_others_fall_back():
+    package = sorted(key for key, entry in KERNEL.CI_ENTRYPOINTS.items() if entry["installs"])
+
+    assert package == [
+        (".github/workflows/appsec-detect-xshell.yml", "repository"),
+        ("azure-pipelines/detect-xshell.yml", "AppsecDetectXShell"),
+    ]

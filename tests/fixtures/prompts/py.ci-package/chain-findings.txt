@@ -1,0 +1,19 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-chain-analyst>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Specialist review: chain-findings
+Scope / objective: Review only the supplied evidence; identify missing context.
+
+## Repository Snapshot
+
+[fake repository context; max_file_bytes=6000]
+=== end user ===

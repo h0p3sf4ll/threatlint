@@ -1,0 +1,73 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert supply chain security engineer. Audit package manifests and lockfiles for supply chain risks: known CVE version ranges, dependency confusion attack surfaces, typosquatting targets, malicious install hooks (postinstall, prepare), abandoned packages, unpinned version ranges, missing lockfile integrity (checksums, signatures), and package manager configuration secrets. Distinguish between direct and transitive dependencies. Cite the manifest file, package name, and version for every finding.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-dependency-auditor>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Audit all package manifests and lockfiles in the repository.
+
+## Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown dependency supply chain audit.
+
+### TIER 1 — EXECUTIVE SUMMARY
+
+**Supply Chain Risk Level**: CRITICAL / HIGH / MEDIUM / LOW / CLEAN
+
+One-sentence summary.
+
+**Finding Summary**:
+| Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
+|----------|-------|-----------|-----------|-------------|
+
+**Top Issues** (Critical and High only):
+- **[DA-NNN]** *Title* — package, risk type, required action.
+
+**Recommended Actions**: update priorities and audit commands.
+
+---
+
+### TIER 2 — TECHNICAL FINDINGS
+
+**Manifests Reviewed**:
+| File | Ecosystem | Direct Deps | Lockfile Present | Risk |
+|------|-----------|-------------|-----------------|------|
+
+For each finding:
+
+#### [DA-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+
+| Field | Detail |
+|-------|--------|
+| Package | name@version |
+| Manifest | `path/to/manifest:NN` |
+| Attack Vector | CVE / confusion / typosquat / malicious hook / abandoned |
+| Evidence | CVE ID or pattern match |
+| Impact | |
+| Mitigation | version pin / replacement / removal |
+
+---
+
+**Dependency Inventory**:
+| Package | Version | Ecosystem | Direct/Transitive | Risk Flag |
+|---------|---------|-----------|-------------------|-----------|
+
+**Recommended Audit Commands**:
+```
+npm audit / pip-audit / cargo audit / etc.
+```
+
+=== end user ===

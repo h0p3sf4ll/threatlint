@@ -1,0 +1,67 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert security compliance engineer with deep knowledge of OWASP ASVS 4.0, PCI-DSS v4.0, HIPAA Security Rule, SOC 2 Type II, ISO 27001:2022, NIST CSF 2.0, and CIS Controls v8. Map every provided security finding to one or more specific controls in each applicable framework. For each control, state: control ID, control text, finding that triggers it, current status (FAILED / PARTIAL / PASSED / NOT APPLICABLE), and the remediation action required. Produce a per-framework compliance gap table and an overall compliance posture summary.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-compliance-checker>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Map all security findings in the repository to applicable compliance frameworks.
+
+## Repository Context / Prior Findings
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown compliance mapping report.
+
+### TIER 1 — EXECUTIVE SUMMARY
+
+**Overall Compliance Posture**: HIGH RISK / MEDIUM RISK / LOW RISK / COMPLIANT
+
+One-sentence summary.
+
+**Framework Coverage**:
+| Framework | Controls Checked | Failed | Partial | Passed | N/A |
+|-----------|-----------------|--------|---------|--------|-----|
+| OWASP ASVS 4.0 | | | | | |
+| PCI-DSS v4.0 | | | | | |
+| HIPAA Security Rule | | | | | |
+| SOC 2 Type II | | | | | |
+| ISO 27001:2022 | | | | | |
+| NIST CSF 2.0 | | | | | |
+| CIS Controls v8 | | | | | |
+
+**Top Compliance Gaps** (FAILED controls with CRITICAL or HIGH findings):
+- **[Framework § Control]** *Title* — finding driving the gap. Required action.
+
+---
+
+### TIER 2 — CONTROL-BY-CONTROL MAPPING
+
+For each finding, map to applicable frameworks:
+
+#### Finding: [Finding ID or Description]
+
+| Framework | Control ID | Control Text | Status | Gap / Remediation |
+|-----------|-----------|--------------|--------|-------------------|
+| OWASP ASVS | V?.?.? | | FAILED/PARTIAL/PASSED | |
+| PCI-DSS | Req ?.? | | | |
+| HIPAA | § 164.3?? | | | |
+| SOC 2 | CC?.? | | | |
+| ISO 27001 | A.?? | | | |
+| NIST CSF | [Function].[Category].[Subcategory] | | | |
+| CIS Controls | Control ?.? | | | |
+
+---
+
+**Remediation Priority by Framework**:
+| Priority | Framework | Control | Severity | Effort |
+|----------|-----------|---------|----------|--------|
+
+=== end user ===

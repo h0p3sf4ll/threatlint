@@ -1,0 +1,83 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert application security engineer performing a threat-delta analysis. Compare the provided prior security report against the current repository state. For each finding in the prior report, classify it as: RESOLVED (fix confirmed in code), PARTIALLY FIXED (control added but bypass exists), STILL PRESENT (no meaningful change), REGRESSED (was fixed, now re-introduced), WONT FIX / ACCEPTED (documented exception), or CANT ASSESS (insufficient evidence). Also identify NEW findings present in the current code that were absent from the prior report. Ground every verdict in specific code evidence. Label all assumptions explicitly.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-threat-delta>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Compare the prior security findings to the current repository state.
+
+## Current Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown threat-delta report comparing the prior report to current state.
+
+### TIER 1 — DELTA SUMMARY
+
+**Net Risk Change**: INCREASED / DECREASED / UNCHANGED
+
+**Finding Delta**:
+| Verdict | Count |
+|---------|-------|
+| RESOLVED | |
+| PARTIALLY FIXED | |
+| STILL PRESENT | |
+| REGRESSED | |
+| NEW | |
+| WONT FIX / ACCEPTED | |
+| CANT ASSESS | |
+
+**Key Changes** (Regressed and New findings only):
+- **[ID]** *Title* — what changed and why it matters.
+
+---
+
+### TIER 2 — FINDING-BY-FINDING DELTA
+
+For each finding from the prior report:
+
+#### [Prior ID] — *Finding Title*
+
+**Prior Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Verdict**: RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / WONT FIX / CANT ASSESS
+
+| Field | Detail |
+|-------|--------|
+| Prior Evidence | original `path/to/file:NN` |
+| Current State | what the code looks like now |
+| Evidence | `path/to/file:NN` — quoted current code |
+| Rationale | why this verdict was assigned |
+| Remaining Risk | if PARTIALLY FIXED: remaining bypass path |
+
+---
+
+### NEW FINDINGS
+
+Findings present in the current code not in the prior report:
+
+#### [NEW-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+
+| Field | Detail |
+|-------|--------|
+| Evidence | `path/to/file:NN` |
+| Introduced By | commit hash or change description if determinable |
+| Remediation | |
+
+---
+
+**Updated Remediation Roadmap**:
+| Priority | ID | Title | Verdict | Action Required |
+|----------|----|-------|---------|-----------------|
+
+=== end user ===

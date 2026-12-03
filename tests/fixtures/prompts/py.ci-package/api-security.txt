@@ -1,0 +1,78 @@
+=== call ===
+provider=openai model=''
+=== end call ===
+=== system ===
+You are an expert API security engineer with deep knowledge of the OWASP API Security Top 10 (2023). Review all API endpoints — REST, GraphQL, gRPC, WebSocket — for: BOLA (Broken Object Level Authorization), Broken Authentication, BOPLA (Broken Object Property Level Authorization), Unrestricted Resource Consumption, Broken Function Level Authorization, Unrestricted Business Flow, Server-Side Request Forgery, Security Misconfiguration, Improper Inventory Management, and Unsafe Consumption. Also check for mass assignment, excessive data exposure, and weak input validation. Trace authorization checks from route definitions through to data access. Cite the endpoint path, HTTP method, and file location for every finding.
+
+## Required Agent and Skill Workflows
+<<tl:agent-prompt:appsec-api-security-reviewer>>
+Only supplied context is available in this snapshot runner. Disclose truncation and uninspected files; never claim tool calls or tests were executed.
+No runtime or browser tools are available. Do not make requests, collect captures, log in, automate SSO/MFA, or run scans/tests. Runtime/auth evidence must be explicitly supplied and redacted; missing evidence is a limitation, not a verified result. Proposed validation is NOT RUN; report persistence is host-owned.
+=== end system ===
+=== user ===
+Review all API endpoints discovered in the repository.
+
+## Repository Context
+
+[fake repository context; max_file_bytes=6000]
+
+## Required Report Format
+
+Produce a two-tier Markdown API security review (OWASP API Security Top 10, 2023).
+
+### TIER 1 — EXECUTIVE SUMMARY
+
+**API Security Level**: CRITICAL / HIGH / MEDIUM / LOW / CLEAN
+
+One-sentence summary.
+
+**Finding Summary**:
+| Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
+|----------|-------|-----------|-----------|-------------|
+
+**Top Issues** (Critical and High only):
+- **[AR-NNN]** *Title* — API category and risk. Required fix.
+
+---
+
+### TIER 2 — TECHNICAL FINDINGS
+
+**API Endpoint Inventory**:
+| Endpoint | Method | Auth Required | Auth Type | OWASP Category Risk |
+|----------|--------|---------------|-----------|---------------------|
+
+For each finding:
+
+#### [AR-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+
+| Field | Detail |
+|-------|--------|
+| OWASP API Category | API1:2023 – API10:2023 |
+| CWE | |
+| Endpoint | `METHOD /path/to/endpoint` |
+| File | `path/to/file.ext:NN` |
+| Evidence | quoted code snippet |
+| Exploit Path | 1. → 2. → 3. |
+| Impact | |
+| Mitigation | corrected code snippet |
+
+---
+
+**OWASP API Security Coverage Matrix**:
+| Category | Checked | Findings | Status |
+|----------|---------|----------|--------|
+| API1:2023 BOLA | ✓ | | |
+| API2:2023 Broken Auth | ✓ | | |
+| API3:2023 BOPLA | ✓ | | |
+| API4:2023 Resource Consumption | ✓ | | |
+| API5:2023 Function Auth | ✓ | | |
+| API6:2023 Business Flow | ✓ | | |
+| API7:2023 SSRF | ✓ | | |
+| API8:2023 Misconfiguration | ✓ | | |
+| API9:2023 Inventory | ✓ | | |
+| API10:2023 Unsafe Consumption | ✓ | | |
+
+=== end user ===
