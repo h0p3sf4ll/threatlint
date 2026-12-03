@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import types
 
+import pytest
+
 from threatlint import claude_api
 
 LIMIT_MESSAGE = "Model stream exceeded the response limit."
@@ -116,3 +118,26 @@ def test_given_a_stream_larger_than_the_byte_cap_when_read_then_it_is_refused_wi
 ):
     monkeypatch.setattr(claude_api, "_MAX_STREAM_BYTES", 20)
     assert _run(monkeypatch, 0) == (f"ERROR: {LIMIT_MESSAGE}", [600])
+
+
+MIB = 1024 * 1024
+
+
+def _ignored_lines(total):
+    """SSE comment lines, which the reader skips, adding up to `total` bytes in 1 MiB pieces."""
+    pieces = []
+    while total:
+        size = min(MIB, total)
+        pieces.append(b":" + b"x" * (size - 2) + b"\n")
+        total -= size
+    return pieces
+
+
+def test_given_exactly_32_mib_of_stream_when_read_then_nothing_is_refused():
+    assert list(claude_api._events(_ignored_lines(32 * MIB))) == []
+
+
+def test_given_one_byte_more_than_32_mib_when_read_then_it_is_refused_with_the_limit_text():
+    with pytest.raises(claude_api.MessagesError) as refused:
+        list(claude_api._events([*_ignored_lines(32 * MIB), b"\n"]))
+    assert str(refused.value) == LIMIT_MESSAGE
