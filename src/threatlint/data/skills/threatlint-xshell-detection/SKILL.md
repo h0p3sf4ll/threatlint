@@ -39,7 +39,8 @@ be vulnerable without defining any Server Function if it serves React Server Com
 
 ## Verified advisory catalog: *-4Shell (Java)
 
-Sources: logging.apache.org/security.html, spring.io/security/cve-2022-22965, the Spring Framework
+Sources: logging.apache.org/security.html (except CVE-2021-44832: the CVE-2021-44832 record and
+the Log4j 2.17.1 release notes), spring.io/security/cve-2022-22965, the Spring Framework
 RCE early-announcement blog post of 2022-03-31, commons.apache.org/proper/commons-text/security.html,
 GHSA-599f-7c49-w659, and for Java4Shell the CVE-2026-114938 record, the CISA alert of 2026-11-17, and
 Red Hat's advisory. Use only these ranges for CONFIRMED findings.

@@ -9,7 +9,7 @@ read the canonical files and the detector's catalogue and fail when one of them 
 import re
 from pathlib import Path
 
-from threatlint.detect_xshell import advisories
+from threatlint.detect_xshell import advisories, scanner
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "threatlint" / "data"
@@ -103,3 +103,22 @@ def test_given_a_listed_disagreement_when_checked_then_skill_and_detector_still_
     rows = catalogue_rows()
     for cve in KNOWN_DISAGREEMENTS:
         assert cve in rows and rows[cve] != detector_fixed(cve), f"{cve}: delete its entry"
+
+
+def test_given_a_vulnerable_log4j_core_when_scanned_then_its_finding_cites_page_and_cve_record(
+    tmp_path,
+):
+    (tmp_path / "pom.xml").write_text(
+        "<project><dependencies><dependency>"
+        "<groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId>"
+        "<version>2.14.1</version>"
+        "</dependency></dependencies></project>\n",
+        encoding="utf-8",
+    )
+    result = scanner.scan_path(str(tmp_path))
+    log4j = [f for f in result.findings if f["package"] == advisories.LOG4J_CORE]
+    assert len(log4j) == 1 and "CVE-2021-44832" in log4j[0]["cves"]
+    assert log4j[0]["sources"] == [
+        "https://logging.apache.org/security.html",
+        "https://cveawg.mitre.org/api/cve/CVE-2021-44832",
+    ]

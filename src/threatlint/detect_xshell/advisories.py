@@ -234,7 +234,10 @@ SPRING_WEB_PACKAGES = (
 # A Spring Boot parent/BOM/plugin version stands in for the Spring Framework it manages.
 SPRING_BOOT = "org.springframework.boot:spring-boot"
 COMMONS_TEXT = "org.apache.commons:commons-text"
-_LOG4J_SOURCES = ("https://logging.apache.org/security.html",)
+_LOG4J_SOURCES = (
+    "https://logging.apache.org/security.html",
+    "https://cveawg.mitre.org/api/cve/CVE-2021-44832",
+)
 _SPRING_SOURCES = (
     "https://spring.io/security/cve-2022-22965",
     "https://spring.io/blog/2022/03/31/spring-framework-rce-early-announcement",
