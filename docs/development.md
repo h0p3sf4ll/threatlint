@@ -446,11 +446,12 @@ returns the parser's normalized href or `''`, and builds nothing.
   keep (`alt`, `src`, the form, media and script attributes) or only in a
   shadow tree or an editable element, nor `download`, which on the report's
   in-page `#` link saves the Workbench's own page under a file name the text
-  chooses: 32 attributes remain, the 5 marked writes on an element that
-  stays (`align`, `class`, `href`, `start`, `title`) and 27 reviewed in
+  chooses: 33 attributes remain, the 5 marked writes on an element that
+  stays (`align`, `class`, `href`, `start`, `title`) and 28 reviewed in
   `KEPT_ATTRIBUTES` (`type` among them: marked writes it only on its
   task-list box, so on raw `ol`, `ul` and `li` it is reviewed like any
-  other). The elements a reader would see go (`ins`, `u`, `s`, `mark`,
+  other; and `wrap`, which acts on a `textarea` and also on a kept `pre`,
+  whose long line it wraps inside the card instead of scrolling). The elements a reader would see go (`ins`, `u`, `s`, `mark`,
   `abbr`, `dl`, `caption` and the like) stay until the owner decides.
 - Every bidi control character, the twelve code points with the Unicode
   property `Bidi_Control` (U+061C, U+200E, U+200F, U+202A to U+202E and

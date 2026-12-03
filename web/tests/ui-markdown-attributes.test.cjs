@@ -698,7 +698,29 @@ const KEPT_ATTRIBUTES = {
   'lets the reader drag the element, nothing more': ['draggable'],
   'the numbering style of a list (ol type="a", "i" or "A"; ul and li type="square" or "circle"): marked writes it only on its task-list input, which is not kept, so on raw HTML it is reviewed here; it hides nothing, and leaving it off would renumber an honest report written in roman numerals or letters, a visible loss the owner decides on (visible-losses.txt)':
     ['type'],
+  'on a pre, turns white-space: pre into pre-wrap (the HTML rendering rule pre[wrap]; .markdown pre and .chat-body pre set no white-space), so a long line wraps inside the card instead of scrolling sideways; it hides, moves and sizes nothing, and acts otherwise only on a textarea, which is not kept (HONEST_ATTRIBUTE_ROWS)':
+    ['wrap'],
 };
+
+/*
+ * Honest raw HTML that puts an attribute on an element the kernel keeps, where the attribute
+ * changes how the element is drawn. Leaving the attribute off would change an honest report with
+ * no hazard named, so each stays and keeps its rendering; the rendering proof's honest rows show
+ * it in Chromium. A row is [given, the Markdown, the markup the container holds afterwards].
+ */
+const HONEST_LONG_LINE = `2026-12-03T04:07:00Z WARN scan finished:${' finding TM-001 in src/app.js line 12,'.repeat(8)} done.`;
+const HONEST_ATTRIBUTE_ROWS = [
+  [
+    'a pre written with wrap, whose long line wraps inside the card',
+    `<pre wrap>${HONEST_LONG_LINE}</pre>`,
+    `<pre wrap="">${HONEST_LONG_LINE}</pre>`,
+  ],
+  [
+    'a pre written with wrap="" and a code span inside',
+    `<pre wrap=""><code>${HONEST_LONG_LINE}</code></pre>`,
+    `<pre wrap=""><code>${HONEST_LONG_LINE}</code></pre>`,
+  ],
+];
 
 describe('Feature: the attributes and elements the review found surviving', () => {
   for (const entry of ENTRIES) {
@@ -718,6 +740,17 @@ describe('Feature: the attributes and elements the review found surviving', () =
         const container = render(entry, markup);
         assert.equal(container.querySelector(tag) !== null, SURVIVOR_KEPT[tag], given);
         assert.equal(container.textContent.trim(), text, given);
+      }
+    });
+  }
+});
+
+describe('Feature: an attribute honest Markdown writes on a kept element keeps its rendering', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given each row of HONEST_ATTRIBUTE_ROWS (a pre written with wrap), when ${entry} renders it, then the container holds exactly the row's markup, attribute included`, () => {
+      const { render } = markdownPage();
+      for (const [given, markdown, markup] of HONEST_ATTRIBUTE_ROWS) {
+        assert.equal(treeMarkup(render(entry, markdown)), markup, given);
       }
     });
   }
