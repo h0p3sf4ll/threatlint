@@ -575,7 +575,45 @@ def _spawn_python(marker: Path) -> None:
     os.spawnv(os.P_WAIT, sys.executable, [sys.executable, "-c", f"open({str(marker)!r}, 'w')"])
 
 
-@pytest.mark.parametrize("start", [_start_python, _spawn_python], ids=["subprocess", "spawn"])
+def _winapi_create_process(marker: Path) -> None:
+    import subprocess
+
+    import _winapi  # Windows only: what multiprocessing and ProcessPoolExecutor start children with
+
+    command = subprocess.list2cmdline(
+        [sys.executable, "-I", "-c", f"open({str(marker)!r}, 'w').close()"]
+    )
+    process, thread, _pid, _tid = _winapi.CreateProcess(
+        sys.executable, command, None, None, False, 0, None, None, None
+    )
+    _winapi.CloseHandle(thread)
+    _winapi.WaitForSingleObject(process, 30_000)
+    _winapi.CloseHandle(process)
+
+
+def _multiprocessing_spawn(marker: Path) -> None:
+    import multiprocessing
+
+    child = multiprocessing.get_context("spawn").Process(target=marker.touch)
+    child.start()
+    child.join(30)
+
+
+_WINDOWS_ONLY = pytest.mark.skipif(
+    sys.platform != "win32", reason="_winapi.CreateProcess exists only on Windows"
+)
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        _start_python,
+        _spawn_python,
+        pytest.param(_winapi_create_process, marks=_WINDOWS_ONLY),
+        pytest.param(_multiprocessing_spawn, marks=_WINDOWS_ONLY),
+    ],
+    ids=["subprocess", "spawn", "winapi", "multiprocessing-spawn"],
+)
 def test_given_a_renderer_when_it_starts_a_process_then_the_sandbox_refuses_it_before_it_starts_and_fails_the_render(
     tmp_path, start
 ):

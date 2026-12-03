@@ -28,8 +28,8 @@ own agent and that agent's skills.
 
 Renderers call production code with fakes, at the model-call boundary where one exists (the call to
 the provider client, the stdin a CLI receives). Every renderer runs in a sandbox whose audit hook
-refuses and records any process start and any network access, and any write outside the renderer's
-own temporary folder, so a fake that a move or rename leaves unapplied fails the render instead of
+refuses and records each process start, network access and write outside the renderer's own
+temporary folder that raises an audit event (sandbox() names the known limits), so a fake that a move or rename leaves unapplied fails the render instead of
 starting the real tool; an installer runs only with its destination and its home lookup pointed at
 that folder.
 
@@ -345,6 +345,8 @@ _PROCESS_EVENTS = frozenset(
         "os.startfile",
         "os.fork",
         "os.forkpty",
+        # Windows: multiprocessing (spawn) and ProcessPoolExecutor call this directly, not Popen.
+        "_winapi.CreateProcess",
     }
 )
 _NETWORK_EVENTS = frozenset(
@@ -421,11 +423,16 @@ def sandbox() -> Iterator[Path]:
     """A temporary folder that every write must land in, with the home configuration folders closed.
 
     The audit hook refuses (and records) any other write while the block runs, and every process
-    start (subprocess, os.system, exec, spawn, posix_spawn, startfile, fork) and network access
+    start that raises an audit event (subprocess, os.system, exec, spawn, posix_spawn, startfile,
+    fork, and _winapi.CreateProcess, which multiprocessing uses on Windows) and network access
     (socket connect, name lookups, urllib and http.client opens), so a renamed fake cannot let the
     real Semgrep or Codex CLI start or a prompt reach a provider. tempfile's default folder points
     into the sandbox, so code that makes its own temporary files writes there too. A recorded
-    violation fails the render even when the code under test swallowed the error."""
+    violation fails the render even when the code under test swallowed the error. Known limits, as
+    the hook sees only audit events: a direct ctypes call, a direct _posixsubprocess.fork_exec call
+    (multiprocessing's spawn and forkserver start methods on Linux and macOS, not verified here)
+    and asyncio's Proactor loop on Windows, which connects through _overlapped.ConnectEx without a
+    socket.connect event when the address is a numeric IP."""
     if not _HOOKED:
         sys.addaudithook(_audit)
         _HOOKED.append(True)
