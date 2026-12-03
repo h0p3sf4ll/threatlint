@@ -563,6 +563,24 @@ def test_given_the_review_commands_when_given_a_path_then_git_receives_it_single
     assert "-- $ARGUMENTS" not in cloud
 
 
+# The local review compares two commits, so with no argument it reviews the last commit and says
+# that uncommitted changes are left out (sign-off item CMD-02).
+def test_given_the_local_review_with_no_argument_when_read_then_it_names_the_last_commit():
+    path = COMMANDS / "security-review-local.md"
+    meta = _frontmatter(path)
+    assert "Analyzes the last commit by default" in meta["description"]
+    assert "uncommitted changes are not reviewed." in meta["description"]
+    assert meta["argument-hint"].endswith('(defaults to the last commit)"')
+    text = path.read_text(encoding="utf-8")
+    assert "working-tree diff" not in text
+    blank = next(line for line in text.split("\n") if line.startswith("- Empty / blank:"))
+    assert blank == (
+        "- Empty / blank: the last commit. Set `base` to `HEAD~1` and `head` to `HEAD`. The runner "
+        "reviews commit ranges only: run `git status --short` and, if it lists changes, tell the "
+        "user that uncommitted changes are not part of this review."
+    )
+
+
 def test_given_the_cloud_commands_when_read_then_the_host_owned_report_set_is_exact():
     carriers = {
         name

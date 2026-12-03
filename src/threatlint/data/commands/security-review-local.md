@@ -1,6 +1,6 @@
 ---
-description: "Security code review using a local model via LM Studio. Analyzes the working-tree diff by default, or a specified branch, commit range, or PR. No API key required."
-argument-hint: "Optional: branch, commit range (base..head), PR number, or path (defaults to working-tree diff)"
+description: "Security code review using a local model via LM Studio. Analyzes the last commit by default, or a specified branch, commit range, or PR; uncommitted changes are not reviewed. No API key required."
+argument-hint: "Optional: branch, commit range (base..head), PR number, or path (defaults to the last commit)"
 ---
 
 Run an application security code review against the local LM Studio model. No Anthropic, OpenAI, or GitHub credentials are required.
@@ -9,7 +9,7 @@ Run an application security code review against the local LM Studio model. No An
 
 Determine the base and head commits from `$ARGUMENTS`:
 
-- Empty / blank: working-tree diff — run `git stash list` and `git status` to understand what is staged and unstaged. Use `git diff HEAD` as the working diff. Set `base` to `HEAD~1` and `head` to `HEAD`, or use the most meaningful base available.
+- Empty / blank: the last commit. Set `base` to `HEAD~1` and `head` to `HEAD`. The runner reviews commit ranges only: run `git status --short` and, if it lists changes, tell the user that uncommitted changes are not part of this review.
 - Commit range (`base..head` or `abc123..def456`): use those SHAs directly.
 - Branch name (`main..feature/x`): resolve to SHAs with `git rev-parse`.
 - PR number (`42` or `#42`): fetch the diff with `gh pr view 42 --json baseRefOid,headRefOid` to get base and head SHAs.
