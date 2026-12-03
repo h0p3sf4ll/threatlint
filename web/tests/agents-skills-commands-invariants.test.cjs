@@ -5,12 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 
 const AGENTS_LIB = require.resolve('../lib/agents.cjs');
 const { parseReport } = require('../lib/reports.cjs');
 
-const BOT_FILE = path.resolve(__dirname, '../../teams-app/bot.js');
 const AGENT = 'appsec-threat-modeler';
 const CONTRACT = { evidenceMode: 'source', inputs: 'In', outputs: 'Out', boundaries: 'No' };
 const ROLE = {
@@ -42,7 +40,7 @@ function dataDir(options = {}) {
   const dir = tempDir();
   fs.mkdirSync(path.join(dir, 'agents'));
   fs.mkdirSync(path.join(dir, 'skills', 'threatlint-alpha'), { recursive: true });
-  const skills = { [AGENT]: [skillId] };
+  const skills = { [AGENT]: options.skillIds || [skillId] };
   const contracts = options.contracts || { [AGENT]: { ...CONTRACT } };
   const registry = { schemaVersion: options.schema ?? 1, reportStyle: 'Plain.', agents: contracts };
   fs.writeFileSync(path.join(dir, 'agent-skills.json'), JSON.stringify(skills));
@@ -77,22 +75,23 @@ function loadAgents(dir) {
   }
 }
 
-// Evaluates only the Teams prompt loader against a recording fake fs; no bot or listener starts.
-function teamsLoader(files) {
-  const source = fs.readFileSync(BOT_FILE, 'utf8');
-  const loader = source.match(/function loadAgentPrompt\(agentId\) \{[\s\S]*?\n\}/)[0];
+// Loads a fresh registry from dir while recording every file fs.readFileSync opens; returns the
+// error it threw (or null) and the files read. No bot or listener starts.
+function loadAgentsRecordingReads(dir) {
+  const original = fs.readFileSync;
   const reads = [];
-  const fakeFs = {
-    existsSync: file => Object.hasOwn(files, path.normalize(file)),
-    readFileSync: file => {
-      reads.push(path.normalize(file));
-      if (!Object.hasOwn(files, path.normalize(file))) throw new Error(`ENOENT ${file}`);
-      return files[path.normalize(file)];
-    },
+  fs.readFileSync = (file, ...rest) => {
+    reads.push(path.resolve(String(file)));
+    return original.call(fs, file, ...rest);
   };
-  const DATA_DIR = path.join(path.sep, 'data');
-  const context = { fs: fakeFs, path, DATA_DIR, AGENTS_DIR: path.join(DATA_DIR, 'agents') };
-  return { load: vm.runInNewContext(`(${loader})`, context), reads, DATA_DIR };
+  try {
+    loadAgents(dir);
+    return { error: null, reads };
+  } catch (error) {
+    return { error, reads };
+  } finally {
+    fs.readFileSync = original;
+  }
 }
 
 function finding(prefix, label, word) {
@@ -307,62 +306,55 @@ describe('Feature: the Workbench agent roles are validated and frozen at load', 
   );
 });
 
+// The Teams bot composes through the Workbench registry (teams-app/bot.js requires
+// web/lib/agents.cjs), so its skill-ID refusals are the registry loader's.
 describe('Feature: the Teams prompt loader reads the shared registry', () => {
+  const traversal = /^Error: Invalid skill: /;
   const badIds = [
-    ['a parent-directory traversal', '../../escape'],
-    ['a traversal that ends in a valid-looking name', '../threatlint-alpha'],
-    ['a valid prefix followed by traversal', 'threatlint-alpha/../../escape'],
-    ['an absolute path', path.join(path.sep, 'escape')],
-    ['Windows separators', '..\\..\\escape'],
-    ['uppercase letters', 'threatlint-ALPHA'],
-    ['a trailing newline', 'threatlint-alpha\n'],
-    ['a non-string ID', ['threatlint-alpha']],
+    ['a parent-directory traversal', '../../escape', traversal],
+    ['a traversal that ends in a valid-looking name', '../threatlint-alpha', traversal],
+    ['a valid prefix followed by traversal', 'threatlint-alpha/../../escape', traversal],
+    ['an absolute path', 'ABSOLUTE', traversal],
+    ['Windows separators', '..\\..\\escape', traversal],
+    ['uppercase letters', 'threatlint-ALPHA', traversal],
+    ['a trailing newline', 'threatlint-alpha\n', traversal],
+    // Refused only because path.join throws on a non-string, before any file is opened.
+    [
+      'a non-string ID',
+      ['threatlint-alpha'],
+      /^TypeError\b.*"path" argument must be of type string/,
+    ],
   ];
-  for (const [name, badId] of badIds) {
+  for (const [name, badId, message] of badIds) {
     it(
       `Scenario: Given a registry skill ID with ${name}, when the Teams prompt is loaded, then ` +
         'loading throws and no file outside the skills folder is read',
       () => {
-        const root = path.join(path.sep, 'data');
-        const outside = path.normalize(path.join(root, '..', 'escape', 'SKILL.md'));
-        const alpha = path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md');
-        const agentFile = path.join(root, 'agents', `${AGENT}.md`);
-        const registryFile = path.join(root, 'agent-skills.json');
-        const files = {
-          [agentFile]: `---\nname: ${AGENT}\n---\nAGENT BODY\n`,
-          [registryFile]: JSON.stringify({ [AGENT]: ['threatlint-alpha', badId] }),
-          [alpha]: '---\nname: threatlint-alpha\n---\nALPHA BODY\n',
-          [outside]: 'SMUGGLED OUTSIDE TEXT',
-        };
-        const { load, reads } = teamsLoader(files);
-        assert.throws(() => load(AGENT), /Invalid skill ID in registry for appsec-threat-modeler/);
+        const probe = tempDir();
+        const outside = path.join(probe, 'escape');
+        fs.mkdirSync(outside);
+        fs.writeFileSync(path.join(outside, 'SKILL.md'), 'SMUGGLED OUTSIDE TEXT');
+        const id = badId === 'ABSOLUTE' ? outside : badId;
+        const dir = dataDir({ skillIds: ['threatlint-alpha', id] });
+        const allowed = [
+          path.join(dir, 'agent-skills.json'),
+          path.join(dir, 'agent-contracts.json'),
+          path.join(dir, 'agent-roles.json'),
+          path.join(dir, 'skills', 'threatlint-alpha', 'SKILL.md'),
+          AGENTS_LIB,
+        ].map(file => path.resolve(file));
+
+        const { error, reads } = loadAgentsRecordingReads(dir);
+
+        assert.ok(error, 'loading did not throw');
+        assert.match(String(error), message);
         assert.deepEqual(
-          reads.filter(file => ![agentFile, registryFile, alpha].includes(file)),
+          reads.filter(file => !allowed.includes(file)),
           [],
         );
       },
     );
   }
-
-  // Defect, pinned as it is today: the Teams loader strips only LF frontmatter, so a CRLF
-  // agent or skill file leaks its frontmatter (agents.cjs and skills.py accept CRLF).
-  it(
-    'Scenario: Given CRLF agent and skill files, when the Teams prompt is loaded, then the ' +
-      'frontmatter stays in the prompt',
-    () => {
-      const root = path.join(path.sep, 'data');
-      const files = {
-        [path.join(root, 'agents', `${AGENT}.md`)]:
-          `---\r\nname: ${AGENT}\r\n---\r\nAGENT BODY\r\n`,
-        [path.join(root, 'agent-skills.json')]: JSON.stringify({ [AGENT]: ['threatlint-alpha'] }),
-        [path.join(root, 'skills', 'threatlint-alpha', 'SKILL.md')]:
-          '---\r\nname: threatlint-alpha\r\n---\r\nALPHA BODY\r\n',
-      };
-      const prompt = teamsLoader(files).load(AGENT);
-      assert.ok(prompt.startsWith(`---\r\nname: ${AGENT}`));
-      assert.match(prompt, /name: threatlint-alpha/);
-    },
-  );
 });
 
 describe('Feature: the verdict words agents are told to use are the words the parser reads', () => {

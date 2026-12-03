@@ -14,18 +14,15 @@
  *                         or THREATLINT_SCAN_MODEL / org.json scanModel; see web/lib/model-policy.cjs)
  */
 
-const path = require('node:path');
-const fs = require('node:fs');
 const restify = require('restify');
 const { BotFrameworkAdapter, TurnContext, ActivityHandler } = require('botbuilder');
 const Anthropic = require('@anthropic-ai/sdk');
 const { scanModel } = require('../web/lib/model-policy.cjs');
+const { AGENTS } = require('../web/lib/agents.cjs');
 
 const PORT = Number.parseInt(process.env.PORT || '3978', 10);
 // Every bot command runs a security analysis agent, so it follows the scanning model policy.
 const MODEL = process.env.CLAUDE_MODEL || scanModel();
-const DATA_DIR = path.resolve(__dirname, '../src/threatlint/data');
-const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const MAX_OUTPUT_TOKENS = 8192;
 // Teams accepts roughly 28 KB per activity; leave headroom for formatting.
 const TEAMS_MESSAGE_CHARS = 25000;
@@ -107,21 +104,13 @@ const COMMAND_TO_AGENT = {
   'chain-findings': 'appsec-chain-analyst',
 };
 
+// What only this runner has to be told. It stays last, after the prompt every runner shares.
+const TEAMS_NOTE =
+  'This Teams runner has no repository inspection tools. Analyze only evidence explicitly supplied in the conversation. Do not claim a repository was inspected or findings verified when source is unavailable; identify the evidence needed or recommend the desktop/CLI runner. No runtime or browser tools are available: do not collect captures, send requests, log in, automate SSO/MFA, or execute tests. Missing source/auth/runtime evidence is a limitation, not a verified result; proposed validation is NOT RUN.';
+
+// The Workbench composition: role, skills, report rule, handoff contract and closing.
 function loadAgentPrompt(agentId) {
-  const agentPath = path.join(AGENTS_DIR, `${agentId}.md`);
-  if (!fs.existsSync(agentPath)) return null;
-  const raw = fs.readFileSync(agentPath, 'utf8');
-  const match = raw.match(/^---\n[\s\S]*?\n---\n([\s\S]*)$/);
-  const body = match ? match[1].trim() : raw.trim();
-  const registry = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'agent-skills.json'), 'utf8'));
-  const skills = registry[agentId].map(id => {
-    if (typeof id !== 'string' || !/^threatlint-[a-z0-9-]+$/.test(id)) {
-      throw new Error(`Invalid skill ID in registry for ${agentId}`);
-    }
-    const source = fs.readFileSync(path.join(DATA_DIR, 'skills', id, 'SKILL.md'), 'utf8');
-    return source.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
-  });
-  return `${body}\n\n## Required Skill Workflows\n${skills.join('\n\n')}\n\nThis Teams runner has no repository inspection tools. Analyze only evidence explicitly supplied in the conversation. Do not claim a repository was inspected or findings verified when source is unavailable; identify the evidence needed or recommend the desktop/CLI runner. No runtime or browser tools are available: do not collect captures, send requests, log in, automate SSO/MFA, or execute tests. Missing source/auth/runtime evidence is a limitation, not a verified result; proposed validation is NOT RUN.`;
+  return Object.hasOwn(AGENTS, agentId) ? `${AGENTS[agentId].systemPrompt}\n\n${TEAMS_NOTE}` : null;
 }
 
 // ── Command parsing ────────────────────────────────────────────────────────────

@@ -891,10 +891,8 @@ async function renderTriage(kase) {
 // approval: each row is a sign-off item for the owner.
 const KNOWN_DRIFTS = Object.freeze({
   'js.teams': [
-    'Defect, pinned as it is today: the Teams bot composes its own prompt with no',
-    "'### Required skill:' headings, no Report Writing section and no Execution and Handoff",
-    "Contract, and its no-target message says 'Discover the repository scope automatically.'",
-    'although the bot has no repository inspection tools.',
+    "Defect, pinned as it is today: the Teams bot's no-target message says 'Discover the",
+    "repository scope automatically.' although the bot has no repository inspection tools.",
   ].join(' '),
 });
 
@@ -944,7 +942,7 @@ register(
   },
   {
     name: 'js.teams',
-    allowed: ['agent-body', 'skill-body'],
+    allowed: ['system-prompt'],
     cases: teamsCases,
     render: renderTeams,
     agentOf: teamsAgent,

@@ -25,9 +25,12 @@ inspection, browser, runtime-capture, login, or test-execution tools.
   secret store.
 - Permission from your Teams administrator to upload/install the app.
 
-Deploy with the repository layout intact: the bot loads agent definitions from
-`src/threatlint/data/` and the model policy from `web/lib/`. Copying only
-`teams-app/` is not a complete deployment.
+Deploy with the repository layout intact: the bot loads the agent registry module
+`web/lib/agents.cjs`, which reads the agent definitions from `src/threatlint/data/`
+(or from `THREATLINT_DATA_DIR` when it is set), and the model policy from `web/lib/`.
+It reads the agent definitions once at start and refuses to start if they are
+broken; restart it after editing an agent file. Copying only `teams-app/` is not a
+complete deployment.
 
 ## Set up the bot
 
@@ -77,7 +80,7 @@ Missing source is a limitation, not permission to invent a code path.
 | Routing | Azure Bot messaging endpoint matches `/api/messages` on the deployed host |
 | Credentials | App ID/password and Anthropic key are configured in the host, not just locally |
 | App package | Manifest App ID matches the Bot registration; icons exist in the uploaded ZIP |
-| Data files | Agent definitions and model-policy module are deployed with the bot |
+| Data files | Agent definitions, the agent registry module `web/lib/agents.cjs` and the model-policy module are deployed with the bot |
 | Diagnostics | Inspect host logs without copying secrets into chat or tickets |
 
 **Next:** move a source-dependent question into the [Workbench](workbench.md)

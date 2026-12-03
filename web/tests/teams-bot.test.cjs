@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const SKILL_MAP = require('../../src/threatlint/data/agent-skills.json');
+const { AGENTS } = require('../lib/agents.cjs');
 
 const TEAMS_APP_DIR = path.resolve(__dirname, '../../teams-app');
 const BOT_FILE = path.join(TEAMS_APP_DIR, 'bot.js');
@@ -79,17 +80,17 @@ describe('Teams bot command routing', () => {
 
   it('routes to every registered agent with its ordered skill bodies', () => {
     assert.deepEqual([...new Set(Object.values(routes))].sort(), Object.keys(SKILL_MAP).sort());
-    // Evaluate only the prompt loader; do not import the bot, create a listener, or call a provider.
+    // Evaluate only the Teams paragraph and the prompt loader over the Workbench registry; do not
+    // import the bot, create a listener, or call a provider.
+    const note = botSrc.match(/const TEAMS_NOTE =\n[\s\S]*?';\n/)[0];
     const loader = botSrc.match(/function loadAgentPrompt\(agentId\) \{[\s\S]*?\n\}/)[0];
     const DATA_DIR = path.resolve(TEAMS_APP_DIR, '../src/threatlint/data');
-    const loadPrompt = vm.runInNewContext(`(${loader})`, {
-      fs,
-      path,
-      DATA_DIR,
-      AGENTS_DIR: path.join(DATA_DIR, 'agents'),
-    });
+    const loadPrompt = vm.runInNewContext(`${note}(${loader})`, { AGENTS });
+    assert.equal(loadPrompt('appsec-unregistered'), null);
+    assert.equal(loadPrompt('constructor'), null);
     for (const id of Object.keys(SKILL_MAP)) {
       const prompt = loadPrompt(id);
+      assert.ok(prompt.startsWith(`${AGENTS[id].systemPrompt}\n\nThis Teams runner`), id);
       let previous = -1;
       for (const skill of SKILL_MAP[id]) {
         const body = fs
