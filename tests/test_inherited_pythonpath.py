@@ -141,9 +141,12 @@ ROOT = SRC.parent
 # nothing of its own; what could undo it is code that sets the variable later or gives a child a value
 # of its own. A source that uses the key and is not listed fails here until it is reviewed.
 # It sees the key as a string and as a keyword (dict(os.environ, PYTHONPATH=x), env.update(PYTHONPATH=x)).
+# In the listed package sources the key may stand only in three forms ("PYTHONPATH" in env, a read
+# env["PYTHONPATH"], and env["PYTHONPATH"] = child_pythonpath(...)); any other use fails.
 # What this static read cannot see: an environment read from a file or a caller's argument that
-# carries a PYTHONPATH key, a computed key, keywords spread from a mapping (**options), os.putenv,
-# and a child a third-party package starts.
+# carries a PYTHONPATH key, a computed key ("PYTHON" + "PATH"), keywords spread from a mapping
+# (**options), os.putenv, a child_pythonpath of another module or a local function of that name
+# (the check reads the callee's name only), and a child a third-party package starts.
 # The standalone scripts (.github/scripts, src/threatlint/data/scripts, scripts) import the package
 # only inside their functions, so a child they start before that import inherits the value as it is:
 # in CI the workflows set an absolute PYTHONPATH, and scripts/bench.py and scripts/format_proof.py are
@@ -182,31 +185,43 @@ def _is_rule(value):
     }
 
 
-def _values_set_for_pythonpath(tree):
-    """(line, value) for each place that gives the key a value: env["PYTHONPATH"] = value, a
-    PYTHONPATH=value keyword (dict(...), env.update(...), a call's own keyword) and a
-    {"PYTHONPATH": value} literal."""
+def _allowed_key_use(constant, parents):
+    """True when the "PYTHONPATH" string stands in one of the three allowed forms: the left side of
+    an 'in' test ("PYTHONPATH" in env), a read (env["PYTHONPATH"]), or the target of a plain
+    assignment whose value is the rule applied (env["PYTHONPATH"] = child_pythonpath(...))."""
+    parent = parents.get(constant)
+    if isinstance(parent, ast.Compare):
+        return parent.left is constant and [type(op) for op in parent.ops] == [ast.In]
+    if not isinstance(parent, ast.Subscript) or parent.slice is not constant:
+        return False
+    if isinstance(parent.ctx, ast.Load):
+        return True
+    statement = parents.get(parent)
+    return (
+        isinstance(parent.ctx, ast.Store)
+        and isinstance(statement, ast.Assign)
+        and any(target is parent for target in statement.targets)
+        and _is_rule(statement.value)
+    )
+
+
+def _wrong_pythonpath_uses(source):
+    """Lines that use the key in any form but the three allowed ones: a PYTHONPATH= keyword, a
+    dict literal, setdefault, update, __setitem__, an augmented, annotated or unpacking
+    assignment, a value other than the rule, the key bound to a name, each fails."""
+    tree = ast.parse(source)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    wrong = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if (
-                    isinstance(target, ast.Subscript)
-                    and isinstance(target.slice, ast.Constant)
-                    and target.slice.value == "PYTHONPATH"
-                ):
-                    yield node.lineno, node.value
-        elif isinstance(node, ast.keyword) and node.arg == "PYTHONPATH":
-            yield node.value.lineno, node.value
-        elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values):
-                if isinstance(key, ast.Constant) and key.value == "PYTHONPATH":
-                    yield key.lineno, value
-
-
-def _wrong_pythonpath_values(source):
-    return [
-        line for line, value in _values_set_for_pythonpath(ast.parse(source)) if not _is_rule(value)
-    ]
+        if isinstance(node, ast.keyword) and node.arg == "PYTHONPATH":
+            wrong.append(node.value.lineno)
+        elif (
+            isinstance(node, ast.Constant)
+            and node.value == "PYTHONPATH"
+            and not _allowed_key_use(node, parents)
+        ):
+            wrong.append(node.lineno)
+    return sorted(wrong)
 
 
 def test_given_every_python_source_when_its_syntax_tree_is_read_then_only_the_listed_ones_use_the_pythonpath_key():
@@ -218,36 +233,63 @@ def test_given_every_python_source_when_its_syntax_tree_is_read_then_only_the_li
     assert using == sorted(USES_PYTHONPATH)
 
 
-# Sources a new start site could be written as; each must be seen by the closed list and, inside the
-# package, fail unless the value is the rule applied.
-_KEYWORD_FORMS = (
+# Sources a new start site could be written as, each on its first line; each must be seen by the
+# closed list and, inside the package, fail: the package check is an allow-list of three forms.
+_OTHER_FORMS = (
     "env = dict(os.environ, PYTHONPATH=value)\n",
     "os.environ.update(PYTHONPATH=value)\n",
     "subprocess.run(argv, env=dict(os.environ, PYTHONPATH=os.environ.get('X', '')))\n",
+    "env = {**os.environ, 'PYTHONPATH': value}\n",
+    "env['PYTHONPATH'] = value\n",
+    "env['PYTHONPATH'] += os.pathsep + '.'\n",
+    "env.setdefault('PYTHONPATH', value)\n",
+    "env.update([('PYTHONPATH', value)])\n",
+    "env.__setitem__('PYTHONPATH', value)\n",
+    "env['PYTHONPATH']: str = value\n",
+    "env['PYTHONPATH'], other = value, 1\n",
+    "env['PYTHONPATH'] = child_pythonpath(value) + os.pathsep + '.'\n",
+    "KEY = 'PYTHONPATH'\n",
+    "os.environ.get('PYTHONPATH')\n",
+    # Even with the rule as the value: only a subscript assignment may give the key a value.
+    "env = dict(os.environ, PYTHONPATH=child_pythonpath(value))\n",
+    "env = {**os.environ, 'PYTHONPATH': child_pythonpath(value)}\n",
+    "env.setdefault('PYTHONPATH', child_pythonpath(value))\n",
 )
 
 
-def test_given_a_new_source_that_sets_pythonpath_as_a_keyword_when_its_syntax_tree_is_read_then_the_closed_list_sees_it():
-    for source in _KEYWORD_FORMS:
+def test_given_a_new_source_that_uses_pythonpath_in_any_form_when_its_syntax_tree_is_read_then_the_closed_list_sees_it():
+    for source in _OTHER_FORMS:
         assert _uses_key(ast.parse(source)), source
 
 
-def test_given_a_pythonpath_keyword_or_literal_whose_value_is_not_the_rule_when_the_package_check_reads_it_then_it_fails():
-    for source in (*_KEYWORD_FORMS, "env = {**os.environ, 'PYTHONPATH': value}\n"):
-        assert _wrong_pythonpath_values(source) == [1], source
+def test_given_a_pythonpath_use_outside_the_three_allowed_forms_when_the_package_check_reads_it_then_it_fails():
+    for source in _OTHER_FORMS:
+        assert _wrong_pythonpath_uses(source) == [1], source
 
 
-def test_given_a_pythonpath_keyword_or_literal_whose_value_is_the_rule_when_the_package_check_reads_it_then_it_passes():
+def test_given_only_the_three_allowed_forms_when_the_package_check_reads_them_then_it_passes():
     for source in (
-        "env = dict(os.environ, PYTHONPATH=child_pythonpath(value))\n",
-        "os.environ.update(PYTHONPATH=_child_pythonpath(value))\n",
-        "env = {**os.environ, 'PYTHONPATH': child_pythonpath(value)}\n",
-        "env['PYTHONPATH'] = child_pythonpath(env['PYTHONPATH'])\n",
+        "if 'PYTHONPATH' in env:\n    env['PYTHONPATH'] = child_pythonpath(env['PYTHONPATH'])\n",
+        "if 'PYTHONPATH' in os.environ:\n"
+        "    os.environ['PYTHONPATH'] = _child_pythonpath(os.environ['PYTHONPATH'])\n",
+        "seen = env['PYTHONPATH']\n",
     ):
-        assert _wrong_pythonpath_values(source) == [], source
+        assert _wrong_pythonpath_uses(source) == [], source
 
 
-def test_given_the_listed_package_sources_when_they_assign_pythonpath_then_the_value_is_the_rule_applied():
+def test_given_tool_env_with_a_dot_appended_after_the_rule_when_the_package_check_reads_tls_then_it_fails_at_that_line():
+    lines = (SRC / "threatlint" / "tls.py").read_text(encoding="utf-8").splitlines(True)
+    rule = [
+        index for index, line in enumerate(lines) if 'env["PYTHONPATH"] = child_pythonpath(' in line
+    ]
+    assert len(rule) == 1
+    after = rule[0] + 1
+    mutated = [*lines[:after], "        env['PYTHONPATH'] += os.pathsep + '.'\n", *lines[after:]]
+    assert _wrong_pythonpath_uses("".join(lines)) == []
+    assert _wrong_pythonpath_uses("".join(mutated)) == [after + 1]
+
+
+def test_given_the_listed_package_sources_when_they_use_pythonpath_then_only_the_three_allowed_forms_appear():
     wrong = []
     for name in (
         "src/threatlint/__init__.py",
@@ -255,5 +297,5 @@ def test_given_the_listed_package_sources_when_they_assign_pythonpath_then_the_v
         "src/threatlint/agent_batch.py",
     ):
         source = (ROOT / name).read_text(encoding="utf-8")
-        wrong.extend(f"{name}:{line}" for line in _wrong_pythonpath_values(source))
+        wrong.extend(f"{name}:{line}" for line in _wrong_pythonpath_uses(source))
     assert wrong == []
