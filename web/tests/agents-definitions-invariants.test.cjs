@@ -310,7 +310,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     'appsec-xshell-detector': [true, true],
     'appsec-compliance-checker': [true, false],
     'appsec-red-team': [false, true],
-    'appsec-verify-fix': [false, false],
+    'appsec-verify-fix': [false, true],
   };
   it(
     'Scenario: Given each composed prompt, when the parsed labels are looked up, then exactly the ' +

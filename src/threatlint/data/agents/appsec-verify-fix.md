@@ -87,6 +87,7 @@ For REMEDIATED and PARTIALLY FIXED verdicts, verify the replacement code is actu
 **Finding ID**: <ID or "Not provided">
 **Date**: YYYY-MM-DD
 **Verdict**: REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
 ```
 
 ---

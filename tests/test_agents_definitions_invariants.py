@@ -648,6 +648,18 @@ def test_given_the_verify_fix_role_when_read_then_it_has_four_verdicts_and_one_v
     assert lines == ["REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED"]
 
 
+def test_given_the_verify_fix_role_when_read_then_confidence_and_coverage_are_separate_fields():
+    body = role("appsec-verify-fix")
+    assert re.findall(r"(?m)^\*\*Confidence\*\*: (.+)$", body) == [
+        "CONFIRMED / PLAUSIBLE / THEORETICAL"
+    ]
+    assert re.findall(r"(?m)^\*\*Coverage\*\*: (.+)$", body) == ["HIGH / MEDIUM / LOW"]
+    assert (
+        "**Verdict**: REMEDIATED / PARTIALLY FIXED / STILL PRESENT / REGRESSED\n"
+        "**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL\n```"
+    ) in body
+
+
 INSPECTION = ["find", "grep", "cat", "head", "ls", "wc"]
 GIT_COMPACT = ["git status", "git diff", "git log", "git show", "git ls-files", "git blame"]
 OLDER_LIST = ["find", "grep", "cat", "head", "ls", "git log", "git show", "wc"]
