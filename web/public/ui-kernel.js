@@ -20,12 +20,13 @@
  *   the elements and attributes MARKDOWN_TAGS and MARKDOWN_ATTRIBUTES name. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
- *   keeps a name. Every details is shown open. A bidi override character (U+202D, U+202E) is
- *   shown as a visible marker, <U+202D> or <U+202E>, in the text and titles.
+ *   keeps a name. Every details is shown open. Every bidi control character (the twelve with
+ *   the Unicode property Bidi_Control) is shown as a visible marker, such as <U+202E> or
+ *   <U+061C>, in the text and titles.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
- *   console.warn), with each bidi override character shown as its marker.
+ *   console.warn), with each bidi control character shown as its marker.
  * - checkedHttpsUrl(value) and checkedPlainHttpsUrl(value): the only rules for which value may
  *   become the target of a link that leaves the page. Each returns the URL parser's normalized
  *   href, or '' when it refuses: the first accepts an absolute https URL with no username or
@@ -135,7 +136,7 @@
   //   a shadow tree or an editable element, which a fragment can make neither.
   // - bdo: its one use is a bidi override, which draws a path or a finding id backwards (the same
   //   override written as a character is shown as a marker: showDirectionMarks). dir stays,
-  //   though it can reorder a Latin-only path on screen (see showDirectionMarks).
+  //   though dir="rtl" can reorder a Latin-only path on screen (see showDirectionMarks).
   // A removed element's text stays, except a template's, an audio's and a video's, which DOMPurify
   // drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
@@ -169,45 +170,47 @@
   // message, since both can carry what the hostile text put there.
   const UNRENDERED = 'ThreatLint could not render this Markdown, so it is shown as plain text.';
 
-  // The bidi override characters U+202D and U+202E draw every character after them in one
-  // direction, whatever it is, so a path or a finding id written after one reads backwards on
-  // screen while the text underneath does not. bdo is not kept, but the same override written as
-  // a character passes marked, DOMPurify and the kernel's other passes, as a reference or raw,
-  // even in code. Each becomes a visible marker, <U+202D> or <U+202E>, in the text and titles of
-  // rendered Markdown and in the plain-text fallback. The rest of the direction controls stay as
-  // written, and that is a defect: measured in Chromium, a right-to-left mark (U+200F or U+061C)
-  // on both sides of a slash inside an embedding, an isolate, dir or bdi draws "app.js/src" as
-  // "src/app.js", and dir="rtl" alone draws "1 - 2" as "2 - 1", with no visible sign. It is pinned
-  // as it is today in ui-markdown-attributes.test.cjs (DIRECTION_ROWS) until the next package.
-  // Built in code: the source holds no invisible character. One read of textContent (native in
-  // the browser) spares the walk when no text holds one.
-  const OVERRIDE_CHARACTERS = String.fromCharCode(0x202d, 0x202e);
-  const OVERRIDES = new RegExp(`[${OVERRIDE_CHARACTERS}]`, 'g');
-  const HAS_OVERRIDE = new RegExp(`[${OVERRIDE_CHARACTERS}]`);
-  /** value as a string, each override character written as its visible marker. */
+  // The bidi control characters, exactly the twelve with the Unicode property Bidi_Control
+  // (U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069), are invisible and set the
+  // direction text is drawn in. An override draws a path written backwards as src/app.js; measured
+  // in Chromium, a right-to-left mark (U+200F or U+061C) on both sides of a slash inside an
+  // embedding, an isolate, dir or bdi draws "app.js/src" as "src/app.js", and one on both sides of
+  // "1 - 2" draws "2 - 1", with no visible sign. bdo is not kept, but the characters pass marked,
+  // DOMPurify and the kernel's other passes, as a reference or raw, even in code. Each becomes a
+  // visible marker, <U+XXXX> with at least four hexadecimal digits, in the text and titles of
+  // rendered Markdown and in the plain-text fallback. The left-to-right ones cannot reorder Latin
+  // text on this left-to-right page; they are marked too, so the set is one closed Unicode
+  // property. dir="rtl" alone still draws "1 - 2" as "2 - 1" (pinned in
+  // ui-markdown-attributes.test.cjs, DIRECTION_ROWS). The patterns name the property, so the source
+  // holds no invisible character; the one that tests has no g flag, since a global pattern carries
+  // lastIndex from one text node or title to the next. One read of textContent (native in the
+  // browser) spares the walk when no text holds one.
+  const DIRECTION_MARKS = /\p{Bidi_Control}/gu;
+  const HAS_DIRECTION_MARK = /\p{Bidi_Control}/u;
+  /** value as a string, each bidi control character written as its visible marker. */
   function shownDirectionMarks(value) {
     return String(value).replace(
-      OVERRIDES,
-      character => `<U+${character.charCodeAt(0).toString(16).toUpperCase()}>`,
+      DIRECTION_MARKS,
+      character => `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`,
     );
   }
   /** The plain-text fallback's text: null and undefined stay as they are (no text). */
   function plainText(text) {
     return text == null ? text : shownDirectionMarks(text);
   }
-  /** Rewrites every override character in the text nodes and titles below container. */
+  /** Rewrites every bidi control character in the text nodes and titles below container. */
   function showDirectionMarks(container) {
-    if (HAS_OVERRIDE.test(container.textContent)) {
+    if (HAS_DIRECTION_MARK.test(container.textContent)) {
       for (const element of [container, ...container.querySelectorAll('*')]) {
         for (const node of element.childNodes) {
-          if (node.nodeType === 3 && HAS_OVERRIDE.test(node.data))
+          if (node.nodeType === 3 && HAS_DIRECTION_MARK.test(node.data))
             node.data = shownDirectionMarks(node.data);
         }
       }
     }
     for (const element of container.querySelectorAll('[title]')) {
       const title = element.getAttribute('title');
-      if (HAS_OVERRIDE.test(title)) element.setAttribute('title', shownDirectionMarks(title));
+      if (HAS_DIRECTION_MARK.test(title)) element.setAttribute('title', shownDirectionMarks(title));
     }
   }
 

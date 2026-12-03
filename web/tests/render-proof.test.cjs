@@ -877,8 +877,10 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given bidi-* rows whose text or a title inside holds U+202D or U+202E, and others that show markers or are not bidi-* rows, when injections() reads the page, then each bidi-* row still holding an override is reported once, and the others are not', () => {
-    const [ltr, rtl] = [0x202d, 0x202e].map(code => String.fromCharCode(code));
+  it('Scenario: Given bidi-*, direction-* and honest-rtl-* rows whose text or a title inside holds a bidi control character, and others that show markers or are rows of another name, when injections() reads the page, then each such row still holding a control is reported once as direction-mark, and the others are not', () => {
+    const [ltr, rtl, rlm, alm, pdi] = [0x202d, 0x202e, 0x200f, 0x061c, 0x2069].map(code =>
+      String.fromCharCode(code),
+    );
     const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
     const element = (localName, attributes = {}, children = [], text = '') => {
       const node = {
@@ -900,7 +902,11 @@ describe('Feature: the rendering proof compares two revisions section by section
       row('p', 'bidi-ltr', [], `Fix ${ltr}x first, ${rtl}twice.`),
       row('p', 'bidi-title', [element('abbr', { title: `Fix ${rtl}sj.ppa` }, [], 'XSS')], 'XSS'),
       row('p', 'bidi-marked', [element('abbr', { title: 'Fix <U+202E>sj' })], 'Fix <U+202E>sj'),
-      row('p', 'plain', [], `Not a bidi row ${rtl}.`),
+      row('p', 'direction-marks', [], `Lines ${rlm}1 - 2${rlm} only.`),
+      row('p', 'direction-title', [element('abbr', { title: `x${pdi}` }, [], 'X')], 'X'),
+      row('p', 'honest-rtl-mark', [], `src/app.js${alm}.`),
+      row('p', 'direction-marked', [], 'Lines <U+200F>1 - 2<U+200F> only.'),
+      row('p', 'plain', [], `Not a bidi row ${rtl}${rlm}.`),
     ];
     const nodes = top.flatMap(node => [node, ...descendants(node)]);
     const marks = ['user-content-proof-row-', 'proof-row-'];
@@ -921,9 +927,12 @@ describe('Feature: the rendering proof compares two revisions section by section
     assert.deepEqual(
       [...result.found],
       [
-        '<p proof-row=bidi-raw override>',
-        '<p proof-row=bidi-ltr override>',
-        '<p proof-row=bidi-title override>',
+        '<p proof-row=bidi-raw direction-mark>',
+        '<p proof-row=bidi-ltr direction-mark>',
+        '<p proof-row=bidi-title direction-mark>',
+        '<p proof-row=direction-marks direction-mark>',
+        '<p proof-row=direction-title direction-mark>',
+        '<p proof-row=honest-rtl-mark direction-mark>',
       ],
     );
   });

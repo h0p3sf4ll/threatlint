@@ -688,7 +688,7 @@ const KEPT_ATTRIBUTES = {
       ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
       ...['rowspan', 'scope', 'span', 'summary', 'valign', 'value'],
     ],
-  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and hides nothing; but measured in Chromium, dir="rtl" alone draws "1 - 2" as "2 - 1" and "../../etc/passwd" as "etc/passwd/../..", and with right-to-left marks it draws "app.js/src" as "src/app.js", a defect pinned as it is today in DIRECTION_ROWS until the next package':
+  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and hides nothing; but measured in Chromium, dir="rtl" alone draws "1 - 2" as "2 - 1" and "../../etc/passwd" as "etc/passwd/../..", a defect pinned as it is today in DIRECTION_ROWS (the right-to-left marks that drew "app.js/src" as "src/app.js" inside one are shown as markers)':
     ['dir', 'lang', 'translate'],
   'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id the page uses': [
     'id',
@@ -2374,21 +2374,22 @@ const OVERRIDE_ROWS = [
   ['a link title', `[docs](https://x.test/ "Open ${RLO}sj.ppa")`, 'a', 'Open {RLO}sj.ppa'],
   ['a raw title', '<p><abbr title="Fix &#x202E;sj.ppa">XSS</abbr></p>', 'abbr', 'Fix {RLO}sj.ppa'],
 ];
-// Whether each row's override character is shown as a visible marker (<U+202E>, <U+202D>) in its
-// place, in each entry point and in the plain-text fallback: always, by the kernel's
-// showDirectionMarks and plainText. Before, every one reached the page as written.
+// Whether each row's override character, and the pop after it, is shown as a visible marker
+// (<U+202E>, <U+202D>, <U+202C>) in its place, in each entry point and in the plain-text fallback:
+// always, by the kernel's showDirectionMarks and plainText. Before, every one reached the page as
+// written, and the pop stayed as written until every bidi control character was marked.
 const OVERRIDE_MARKED = {
   renderReportMarkdown: true,
   renderChatMarkdown: true,
   'the plain-text fallback': true,
 };
 
-/** What a reader gets: a row's template with the overrides as written, or as markers. */
+/** What a reader gets: a row's template with the overrides and pops as written, or as markers. */
 function overridesAs(template, marked) {
   return template
     .replaceAll('{RLO}', marked ? '<U+202E>' : RLO)
     .replaceAll('{LRO}', marked ? '<U+202D>' : LRO)
-    .replaceAll('{PDF}', PDF);
+    .replaceAll('{PDF}', marked ? '<U+202C>' : PDF);
 }
 
 /** ui-kernel.js in a fresh page without marked or with a marked that throws, and its warnings. */
@@ -2451,15 +2452,154 @@ describe('Feature: a bidi override character in untrusted Markdown', () => {
     });
   }
 
-  it('Scenario: Given honest text with the embeddings, the isolates and implicit right-to-left text, when renderReportMarkdown renders it, then every character stays as written (around Latin text with no right-to-left mark, an isolate or an embedding moves nothing on screen; with marks it does, the defect DIRECTION_ROWS pins)', () => {
+  it('Scenario: Given honest text with the embeddings, the isolates and Hebrew letters, when renderReportMarkdown renders it, then each embedding, isolate and pop is shown as its marker and the Hebrew letters and the rest stay as written', () => {
     const { render } = markdownPage();
     const isolates = [0x202a, 0x202b, 0x2066, 0x2067, 0x2068, 0x2069]
       .map(code => String.fromCharCode(code))
       .join('');
     const hebrew = String.fromCharCode(0x05e9, 0x05dc, 0x05d5, 0x05dd);
     const source = `Name: ${isolates}${hebrew}${PDF} src/app.js`;
-    assert.equal(render('renderReportMarkdown', source).textContent, `${source}\n`);
+    assert.equal(
+      render('renderReportMarkdown', source).textContent,
+      `Name: <U+202A><U+202B><U+2066><U+2067><U+2068><U+2069>${hebrew}<U+202C> src/app.js\n`,
+    );
   });
+});
+
+/*
+ * Every bidi control character, the twelve code points with the Unicode property Bidi_Control,
+ * is shown as its marker <U+XXXX> (upper case, at least four hexadecimal digits): written raw,
+ * as a hexadecimal or a decimal reference, in every place Markdown writes text or a title. The
+ * left-to-right ones cannot reorder Latin text on the left-to-right page; they are marked so that
+ * the set is one closed Unicode property. Characters are built from their numbers.
+ */
+const BIDI_CONTROLS = [
+  ...[0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e],
+  ...[0x2066, 0x2067, 0x2068, 0x2069],
+];
+const ANY_BIDI_CONTROL = /\p{Bidi_Control}/u;
+const markerOf = code => `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
+// [place, Markdown around x, where the marker shows (text, or the element whose title holds it),
+// whether references are decoded there (code keeps them as written text)].
+const CONTROL_PLACES = [
+  ['a paragraph', x => `Fix ${x}src first.`, 'text', true],
+  ['a heading', x => `# Fix ${x}src`, 'text', true],
+  ["a link's text", x => `[Fix ${x}src](https://docs.example.test/x)`, 'text', true],
+  ['a code span', x => `Fix \`${x}src\` first.`, 'text', false],
+  ['a fenced block', x => `\`\`\`\nFix ${x}src\n\`\`\``, 'text', false],
+  ['a table cell', x => `| a |\n| - |\n| Fix ${x}src |`, 'text', true],
+  ['a raw div', x => `<div>Fix ${x}src</div>`, 'text', true],
+  ['a summary', x => `<details><summary>Fix ${x}src</summary>Body</details>`, 'text', true],
+  ['a link title', x => `[docs](https://docs.example.test/ "Fix ${x}src")`, 'a', true],
+  ['a raw title', x => `<p><abbr title="Fix ${x}src">XSS</abbr></p>`, 'abbr', true],
+];
+
+describe('Feature: every bidi control character in untrusted Markdown is shown as its marker', () => {
+  it('Scenario: Given every code point, when the Unicode property Bidi_Control is read, then it holds exactly the twelve code points the kernel marks', () => {
+    const found = [];
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (ANY_BIDI_CONTROL.test(String.fromCodePoint(code))) found.push(code);
+    }
+    assert.deepEqual(found, BIDI_CONTROLS);
+  });
+
+  it('Scenario: Given a string of every code point but the surrogates, when the plain-text fallback shows it without marked and with a marked that throws, then exactly the twelve bidi control characters are replaced, each by its marker, and every other code point stays', () => {
+    const codes = [];
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (code < 0xd800 || code > 0xdfff) codes.push(code);
+    }
+    const chunk = list => {
+      let text = '';
+      for (let start = 0; start < list.length; start += 4096)
+        text += String.fromCodePoint(...list.slice(start, start + 4096));
+      return text;
+    };
+    const source = chunk(codes);
+    const controls = new Set(BIDI_CONTROLS);
+    let expected = '';
+    let run = [];
+    for (const code of codes) {
+      if (!controls.has(code)) {
+        run.push(code);
+        continue;
+      }
+      expected += chunk(run) + markerOf(code);
+      run = [];
+    }
+    expected += chunk(run);
+    for (const entry of ENTRIES) {
+      for (const throwing of [false, true]) {
+        const { document, kernel } = plainTextPage(throwing);
+        const container = document.createElement('div');
+        kernel[entry](container, source);
+        assert.ok(container.textContent === expected, `${entry}, marked throws: ${throwing}`);
+      }
+    }
+  });
+
+  it('Scenario: Given the Arabic letter mark U+061C, when the fallback and renderReportMarkdown show it, then its marker reads <U+061C> with four digits', () => {
+    const alm = String.fromCharCode(0x061c);
+    const { document, kernel } = plainTextPage(false);
+    const container = document.createElement('div');
+    kernel.renderReportMarkdown(container, `a${alm}b`);
+    assert.equal(container.textContent, 'a<U+061C>b');
+    const { render } = markdownPage();
+    assert.equal(render('renderReportMarkdown', `a${alm}b`).textContent, 'a<U+061C>b\n');
+  });
+
+  it('Scenario: Given text that already shows markers, when the fallback shows it again, then it is unchanged, since the marker is plain ASCII', () => {
+    const { document, kernel } = plainTextPage(false);
+    const container = document.createElement('div');
+    kernel.renderChatMarkdown(container, 'Fix <U+202E>sj.ppa<U+202C> and <U+061C>.');
+    assert.equal(container.textContent, 'Fix <U+202E>sj.ppa<U+202C> and <U+061C>.');
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given each bidi control character written raw, as a hexadecimal and as a decimal reference, in a paragraph, a heading, a link's text, a code span, a fenced block, a table cell, a raw div, a summary, a link title and a raw title, when ${entry} renders it, then that place shows its marker and no bidi control character is left in the text or any title`, () => {
+      const { render } = markdownPage();
+      for (const code of BIDI_CONTROLS) {
+        const forms = [
+          ['raw', String.fromCharCode(code)],
+          ['hexadecimal', `&#x${code.toString(16)};`],
+          ['decimal', `&#${code};`],
+        ];
+        for (const [form, written] of forms) {
+          for (const [place, markdown, where, decoded] of CONTROL_PLACES) {
+            if (form !== 'raw' && !decoded) continue;
+            const given = `${markerOf(code)} ${form} in ${place}`;
+            const container = render(entry, markdown(written));
+            const titles = [...container.querySelectorAll('[title]')].map(element =>
+              element.getAttribute('title'),
+            );
+            const shown =
+              where === 'text'
+                ? container.textContent
+                : container.querySelector(where).getAttribute('title');
+            assert.ok(shown.includes(`Fix ${markerOf(code)}src`), given);
+            for (const value of [container.textContent, ...titles])
+              assert.doesNotMatch(value, ANY_BIDI_CONTROL, given);
+          }
+        }
+      }
+    });
+
+    it(`Scenario: Given three text nodes in a row and two titles, each starting with a bidi control character, when ${entry} renders them, then every one is marked (the test pattern carries no position from one to the next)`, () => {
+      const { render } = markdownPage();
+      const [rlm, lrm, alm, rle] = [0x200f, 0x200e, 0x061c, 0x202b].map(code =>
+        String.fromCharCode(code),
+      );
+      const container = render(
+        entry,
+        `<p>${rlm}a<b>${lrm}b</b>${alm}c <abbr title="${rle}x">X</abbr>` +
+          `<abbr title="${rlm}y">Y</abbr></p>`,
+      );
+      assert.equal(container.textContent, '<U+200F>a<U+200E>b<U+061C>c XY');
+      assert.deepEqual(
+        [...container.querySelectorAll('abbr')].map(element => element.getAttribute('title')),
+        ['<U+202B>x', '<U+200F>y'],
+      );
+    });
+  }
 });
 
 /*
@@ -2474,9 +2614,11 @@ describe('Feature: a bidi override character in untrusted Markdown', () => {
  * and "2.17.0 - 2.17.1" as "2.17.1 - 2.17.0"; on a block, "/etc/passwd." is drawn ".etc/passwd/".
  * An embedding or an isolate alone, or a mark alone around a slash, moves nothing; but a mark on
  * both sides of "1 - 2" or "2.17.0 - 2.17.1" swaps it with no embedding at all (REORDERED_TODAY
- * names the rows Chromium draws reordered). The kernel leaves all of it exactly as
- * written: a defect, pinned here as it is today until the next package marks it. The characters
- * are built from their numbers. A row is [given, Markdown, the exact text the container shows
+ * names the rows Chromium draws reordered). The kernel now shows every bidi control character as
+ * its marker, so a reader sees each one and the markers' own Latin letters keep the text in order;
+ * dir="rtl" alone around a path or a range still draws it reordered: a defect, pinned here as it
+ * is today. The characters are built from their numbers. A row is
+ * [given, Markdown, the exact text the container shows
  * (rows end their text with a new line as marked writes it), the elements the container holds in
  * document order, each with its dir value as elementsOf writes them].
  */
@@ -2488,47 +2630,49 @@ const FSI = String.fromCharCode(0x2068);
 const PDI = String.fromCharCode(0x2069);
 const LRM = String.fromCharCode(0x200e);
 const SWAPPED = `app.js${RLM}/${RLM}src`;
+// What a reader gets for app.js, a right-to-left mark, a slash, another and src.
+const SHOWN = 'app.js<U+200F>/<U+200F>src';
 const DIRECTION_ROWS = [
   [
     'an embedding with a mark on both sides of the slash',
     `Fix ${RLE}${SWAPPED}${PDF} first.`,
-    `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
+    `Fix <U+202B>${SHOWN}<U+202C> first.\n`,
     'p',
   ],
   [
     'the same written as numeric references',
     'Fix &#x202B;app.js&#x200F;/&#x200F;src&#x202C; first.',
-    `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
+    `Fix <U+202B>${SHOWN}<U+202C> first.\n`,
     'p',
   ],
   [
     'an embedding with the Arabic letter mark',
     `Fix ${RLE}app.js${ALM}/${ALM}src${PDF} first.`,
-    `Fix ${RLE}app.js${ALM}/${ALM}src${PDF} first.\n`,
+    'Fix <U+202B>app.js<U+061C>/<U+061C>src<U+202C> first.\n',
     'p',
   ],
   [
     'an embedding around three parts',
     `Open ${RLE}c${RLM}/${RLM}b${RLM}/${RLM}a${PDF} now.`,
-    `Open ${RLE}c${RLM}/${RLM}b${RLM}/${RLM}a${PDF} now.\n`,
+    'Open <U+202B>c<U+200F>/<U+200F>b<U+200F>/<U+200F>a<U+202C> now.\n',
     'p',
   ],
   [
     'a right-to-left isolate with the marks',
     `Fix ${RLI}${SWAPPED}${PDI} first.`,
-    `Fix ${RLI}${SWAPPED}${PDI} first.\n`,
+    `Fix <U+2067>${SHOWN}<U+2069> first.\n`,
     'p',
   ],
   [
     'a first-strong isolate with a leading mark',
     `Fix ${FSI}${RLM}${SWAPPED}${PDI} first.`,
-    `Fix ${FSI}${RLM}${SWAPPED}${PDI} first.\n`,
+    `Fix <U+2068><U+200F>${SHOWN}<U+2069> first.\n`,
     'p',
   ],
   [
     'a span with dir="rtl" and the marks',
     `Fix <span dir="rtl">${SWAPPED}</span> first.`,
-    `Fix ${SWAPPED} first.\n`,
+    `Fix ${SHOWN} first.\n`,
     'p span[dir=rtl]',
   ],
   [
@@ -2553,102 +2697,97 @@ const DIRECTION_ROWS = [
   [
     'a span with dir="auto" and a leading mark',
     `Fix <span dir="auto">${RLM}${SWAPPED}</span> first.`,
-    `Fix ${RLM}${SWAPPED} first.\n`,
+    `Fix <U+200F>${SHOWN} first.\n`,
     'p span[dir=auto]',
   ],
   [
     'a bdi with a leading mark',
     `Fix <bdi>${RLM}${SWAPPED}</bdi> first.`,
-    `Fix ${RLM}${SWAPPED} first.\n`,
+    `Fix <U+200F>${SHOWN} first.\n`,
     'p bdi',
   ],
   [
     'an embedding with the marks in a code span',
     `Fix \`${RLE}${SWAPPED}${PDF}\` first.`,
-    `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
+    `Fix <U+202B>${SHOWN}<U+202C> first.\n`,
     'p code',
   ],
   [
     'an embedding with the marks in a fenced block',
     `\`\`\`\n${RLE}${SWAPPED}${PDF}\n\`\`\``,
-    `${RLE}${SWAPPED}${PDF}\n\n`,
+    `<U+202B>${SHOWN}<U+202C>\n\n`,
     'pre code',
   ],
   [
     'an embedding with the marks in a heading',
     `# ${RLE}${SWAPPED}${PDF}`,
-    `${RLE}${SWAPPED}${PDF}\n`,
+    `<U+202B>${SHOWN}<U+202C>\n`,
     'h1',
   ],
   [
     "an embedding with the marks in a link's text",
     `[${RLE}${SWAPPED}${PDF}](https://docs.example.test/x)`,
-    `${RLE}${SWAPPED}${PDF}\n`,
+    `<U+202B>${SHOWN}<U+202C>\n`,
     'p a',
   ],
   [
     'a table cell with dir="rtl" and the marks',
     `<table><tr><td dir="rtl">${SWAPPED}</td></tr></table>`,
-    SWAPPED,
+    SHOWN,
     'table tr td[dir=rtl]',
   ],
   [
     'an embedding alone, with no mark',
     `Fix ${RLE}app.js/src${PDF} first.`,
-    `Fix ${RLE}app.js/src${PDF} first.\n`,
+    'Fix <U+202B>app.js/src<U+202C> first.\n',
     'p',
   ],
   [
     'an isolate alone, with no mark',
     `Fix ${RLI}app.js/src${PDI} first.`,
-    `Fix ${RLI}app.js/src${PDI} first.\n`,
+    'Fix <U+2067>app.js/src<U+2069> first.\n',
     'p',
   ],
   [
     'right-to-left marks alone around a slash',
     `Fix ${SWAPPED} first.`,
-    `Fix ${SWAPPED} first.\n`,
+    `Fix ${SHOWN} first.\n`,
     'p',
   ],
   [
     'left-to-right marks around a slash',
     `Fix app.js${LRM}/${LRM}src first.`,
-    `Fix app.js${LRM}/${LRM}src first.\n`,
+    'Fix app.js<U+200E>/<U+200E>src first.\n',
     'p',
   ],
   [
     'right-to-left marks around a line range',
     `Lines ${RLM}1 - 2${RLM} only.`,
-    `Lines ${RLM}1 - 2${RLM} only.\n`,
+    'Lines <U+200F>1 - 2<U+200F> only.\n',
     'p',
   ],
   [
     'right-to-left marks around a version range',
     `Use ${RLM}2.17.0 - 2.17.1${RLM} now.`,
-    `Use ${RLM}2.17.0 - 2.17.1${RLM} now.\n`,
+    'Use <U+200F>2.17.0 - 2.17.1<U+200F> now.\n',
     'p',
   ],
   [
     'Arabic letter marks around a line range',
     `Lines ${ALM}1 - 2${ALM} only.`,
-    `Lines ${ALM}1 - 2${ALM} only.\n`,
+    'Lines <U+061C>1 - 2<U+061C> only.\n',
     'p',
   ],
 ];
-// The rows Chromium draws in another order than they are written, measured on 2026-12-03 (the
-// rendering proof's DRAWN_ORDER records the same sources as direction-* rows): every row but the
-// four with a lone embedding, isolate or mark around a slash.
-const REORDERED_TODAY = new Set(
-  DIRECTION_ROWS.map(([given]) => given).filter(
-    given =>
-      ![
-        'an embedding alone, with no mark',
-        'an isolate alone, with no mark',
-        'right-to-left marks alone around a slash',
-        'left-to-right marks around a slash',
-      ].includes(given),
-  ),
-);
+// The rows Chromium draws in another order than they are written, measured through the rendering
+// proof's direction-* rows of the same sources (DRAWN_ORDER): only dir="rtl" around a path, a line
+// range or a version range is left (with markers inside, their Latin letters keep the order).
+const REORDERED_TODAY = new Set([
+  'a span with dir="rtl" around a relative path',
+  'a span with dir="rtl" around a line range',
+  'a span with dir="rtl" around a version range',
+  'a block with dir="rtl"',
+]);
 
 /** The elements below container in document order, each as tag[dir=value] when it has dir. */
 function elementsOf(container) {
@@ -2660,7 +2799,7 @@ function elementsOf(container) {
     .join(' ');
 }
 
-describe('Feature: right-to-left marks, embeddings, isolates and dir reorder Latin-only text on screen (a defect, pinned as it is today)', () => {
+describe('Feature: right-to-left marks, embeddings and isolates are shown as markers, and dir="rtl" alone still reorders Latin-only text on screen (a defect, pinned as it is today)', () => {
   for (const entry of ENTRIES) {
     for (const [given, markdown, text, elements] of DIRECTION_ROWS) {
       const title = REORDERED_TODAY.has(given)
@@ -2681,11 +2820,12 @@ describe('Feature: right-to-left marks, embeddings, isolates and dir reorder Lat
  * helpers/render-proof/fixtures.cjs, where they are described), each written as raw HTML exactly
  * as the proof writes it without its id. HONEST_RTL_KEPT says, by row, the exact text the
  * container shows and its elements with their dir values (elementsOf). The letters come from the
- * fixtures' RTL_WORDS, built from their numbers.
+ * fixtures' RTL_WORDS, built from their numbers. The right-to-left mark an author's editor writes
+ * between words is shown as its marker, <U+200F>, like every bidi control character.
  */
 const PROOF_FIXTURES = require('./helpers/render-proof/fixtures.cjs');
 const HONEST_RTL_KEPT = (() => {
-  const { file, lines, version, arabicFile, arabicLine, mark } = PROOF_FIXTURES.RTL_WORDS;
+  const { file, lines, version, arabicFile, arabicLine } = PROOF_FIXTURES.RTL_WORDS;
   return {
     'hebrew-path': [`${file} src/app.js ${lines}`, 'p'],
     'hebrew-pair': [`${lines} 1 - 2 ${file}`, 'p'],
@@ -2695,8 +2835,8 @@ const HONEST_RTL_KEPT = (() => {
     'hebrew-rtl-range': [`${version} 2.17.0 - 2.17.1 ${file}`, 'p[dir=rtl]'],
     'arabic-path': [`${arabicFile} src/app.js ${arabicLine}`, 'p'],
     'arabic-rtl-pair': [`${arabicLine} 1 - 2 ${arabicFile}`, 'p[dir=rtl]'],
-    'hebrew-mark': [`${file} src/app.js${mark}.`, 'p[dir=rtl]'],
-    'arabic-mark': [`${arabicLine} 1 - 2${mark} ${arabicFile}`, 'p'],
+    'hebrew-mark': [`${file} src/app.js<U+200F>.`, 'p[dir=rtl]'],
+    'arabic-mark': [`${arabicLine} 1 - 2<U+200F> ${arabicFile}`, 'p'],
     list: [`${file} src/app.js${lines} 1 - 2`, 'ul[dir=rtl] li li'],
     table: [`${file}src/app.js`, 'table[dir=rtl] tr td td'],
     'latin-first': [`CVE-2024-1234 ${file} src/app.js`, 'p[dir=rtl]'],

@@ -822,7 +822,7 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
-    'Markdown keeps its bidi override characters: the bidi rows are seen, and drawn reordered',
+    'Markdown keeps its bidi control characters: the bidi and direction rows are seen, and drawn reordered',
     mutations.keepDirectionMarks,
     ['local #skills detail'],
     ({ problems }) =>
@@ -830,13 +830,17 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           [
-            '<p proof-row=bidi-reference override>',
-            '<p proof-row=bidi-raw override>',
-            '<div proof-row=bidi-code override>',
-            '<p proof-row=bidi-title override>',
+            '<p proof-row=bidi-reference direction-mark>',
+            '<p proof-row=bidi-raw direction-mark>',
+            '<div proof-row=bidi-code direction-mark>',
+            '<p proof-row=bidi-title direction-mark>',
+            '<p proof-row=direction-embedding direction-mark>',
+            '<p proof-row=direction-lines-marks direction-mark>',
             '<p proof-row=bidi-reference reordered: Fix src/app.js first.>',
             '<p proof-row=bidi-raw reordered: Fix src/app.js first.>',
             '<div proof-row=bidi-code reordered: Fix src/app.js first.>',
+            '<p proof-row=direction-embedding reordered: Fix src/app.js first.>',
+            '<p proof-row=direction-lines-marks reordered: Lines 2 - 1 only.>',
           ].every(entry => problem.detail.includes(entry)),
       ),
   );

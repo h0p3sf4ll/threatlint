@@ -351,27 +351,9 @@ const SWEEP_PROOF_ROWS = [
  * made of what fonts cannot change: the order of whole words and of the characters outside them.
  */
 const DRAWN_ORDER = Object.freeze({
-  // Defects, pinned as they are today: Latin-only text that an invisible direction control
-  // (a right-to-left mark or the Arabic letter mark, with an embedding, an isolate, dir or bdi
-  // around it, or alone around numbers) draws reordered.
-  'direction-embedding': 'Fix src/app.js first.',
-  'direction-reference': 'Fix src/app.js first.',
-  'direction-letter-mark': 'Fix src/app.js first.',
-  'direction-three-parts': 'Open a/b/c now.',
-  'direction-isolate': 'Fix src/app.js first.',
-  'direction-first-strong': 'Fix src/app.js first.',
-  'direction-span-marks': 'Fix src/app.js first.',
-  'direction-auto': 'Fix src/app.js first.',
-  'direction-bdi': 'Fix src/app.js first.',
-  'direction-code': 'Fix src/app.js first.',
-  'direction-fence': 'src/app.js',
-  'direction-heading': 'src/app.js',
-  'direction-link': 'src/app.js',
-  'direction-cell': 'src/app.js',
-  'direction-lines-marks': 'Lines 2 - 1 only.',
-  'direction-range-marks': 'Use 2.17.1 - 2.17.0 now.',
-  'direction-lines-letter-marks': 'Lines 2 - 1 only.',
-  'direction-embedding-hebrew': 'Fix src/app.js first. {1}',
+  // The bidi control characters are shown as markers, so the rows they reordered are drawn as
+  // written; this one holds a Hebrew word.
+  'direction-embedding-hebrew': 'Fix <U+202B>app.js<U+200F>/<U+200F>src<U+202C> first. {1}',
   // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
   'direction-span-path': 'Open etc/passwd/../.. now.',
   'direction-span-lines': 'Lines 2 - 1 only.',
@@ -388,7 +370,7 @@ const DRAWN_ORDER = Object.freeze({
   'direction-auto-latin-first': 'CVE-2024-1234 {1}',
   'direction-pre-auto': '{1} | src/app.js 1 - 2',
   'direction-indic-digits': 'Lines {2} - {1} only.',
-  'direction-arabic-mark': '{2}{1}',
+  'direction-arabic-mark': '{1}<U+200F>{2}',
   // Honest right-to-left text (RTL_HONEST_ROWS), as it is drawn today.
   'honest-rtl-hebrew-path': '{1} src/app.js {2}',
   'honest-rtl-hebrew-pair': '{2} 2 - 1 {1}',
@@ -398,8 +380,10 @@ const DRAWN_ORDER = Object.freeze({
   'honest-rtl-hebrew-rtl-range': '{2} 2.17.1 - 2.17.0 {1}',
   'honest-rtl-arabic-path': '{1} src/app.js {2}',
   'honest-rtl-arabic-rtl-pair': '{2} 2 - 1 {1}',
-  'honest-rtl-hebrew-mark': '.src/app.js {1}',
-  'honest-rtl-arabic-mark': '{2} 2 - 1 {1}',
+  // The mark an author's editor writes is shown as its marker; in a right-to-left paragraph the
+  // full stop and the marker's closing bracket are drawn at its left end.
+  'honest-rtl-hebrew-mark': '.>src/app.js<U+200F {1}',
+  'honest-rtl-arabic-mark': '2 - 1 {1}<U+200F> {2}',
   'honest-rtl-list': 'src/app.js {1} | 2 - 1 {2}',
   'honest-rtl-table': 'src/app.js{1}',
   'honest-rtl-latin-first': 'src/app.js {1} CVE-2024-1234',

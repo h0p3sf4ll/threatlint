@@ -277,8 +277,9 @@ function keepDetailsClosed(files) {
 }
 
 /**
- * The kernel's override markers write nothing: shownDirectionMarks returns its value unchanged, so
- * the fixtures' bidi-* rows keep their U+202E in their text and title.
+ * The kernel's direction markers write nothing: shownDirectionMarks returns its value unchanged,
+ * so the fixtures' bidi-* and direction-* rows keep their bidi control characters in their text
+ * and titles, and the browser draws them reordered.
  */
 function keepDirectionMarks(files) {
   const opener = 'function shownDirectionMarks(value) {';

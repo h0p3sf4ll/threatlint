@@ -452,26 +452,29 @@ returns the parser's normalized href or `''`, and builds nothing.
   task-list box, so on raw `ol`, `ul` and `li` it is reviewed like any
   other). The elements a reader would see go (`ins`, `u`, `s`, `mark`,
   `abbr`, `dl`, `caption` and the like) stay until the owner decides.
-- A bidi override character, U+202D (left-to-right) or U+202E
-  (right-to-left), is shown as a visible marker, `<U+202D>` or `<U+202E>`,
-  in the text and the titles of rendered Markdown and in the plain-text
-  fallback. Each draws every character after it in one direction, so a path
-  written reversed after one reads `src/app.js` on screen while the text
-  underneath does not; dropping `bdo` did not close that, since the
-  character passes marked and DOMPurify as a numeric reference or raw, even
-  inside code. The kernel builds the characters in code, so the source holds
-  no invisible character. The other direction controls stay as written, and
-  that is a defect, measured in Chromium on 2026-12-03: a right-to-left mark
-  (U+200F or U+061C) on both sides of a slash inside an embedding, an
-  isolate, a `dir` element or a `bdi` draws `app.js/src` as `src/app.js`,
-  and `dir="rtl"` alone draws `1 - 2` as `2 - 1` and `2.17.0 - 2.17.1` as
-  `2.17.1 - 2.17.0`, with no visible sign. It is pinned as it is today
-  (`DIRECTION_ROWS` in `ui-markdown-attributes.test.cjs`) until the next
-  package closes it.
+- Every bidi control character, the twelve code points with the Unicode
+  property `Bidi_Control` (U+061C, U+200E, U+200F, U+202A to U+202E and
+  U+2066 to U+2069), is shown as a visible marker, such as `<U+202E>` or
+  `<U+061C>` (upper case, at least four digits), in the text and the titles
+  of rendered Markdown and in the plain-text fallback. They are invisible
+  and set the direction text is drawn in: an override draws a path written
+  reversed as `src/app.js`, and, measured in Chromium on 2026-12-03, a
+  right-to-left mark (U+200F or U+061C) on both sides of a slash inside an
+  embedding, an isolate, a `dir` element or a `bdi` draws `app.js/src` as
+  `src/app.js`, and one on both sides of `1 - 2` draws `2 - 1`. Dropping
+  `bdo` did not close that, since the characters pass marked and DOMPurify
+  as a numeric reference or raw, even inside code. The left-to-right ones
+  cannot reorder Latin text on the left-to-right page; they are marked so
+  that the set is one closed Unicode property. Honest right-to-left text
+  that uses a mark shows its marker too. The kernel names the property, so
+  its source holds no invisible character. `dir="rtl"` alone still draws
+  `1 - 2` as `2 - 1` and `2.17.0 - 2.17.1` as `2.17.1 - 2.17.0`, with no
+  visible sign: pinned as it is today (`DIRECTION_ROWS` in
+  `ui-markdown-attributes.test.cjs`).
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size exceeded`),
-  the container's text becomes the source text (with each bidi override
+  the container's text becomes the source text (with each bidi control
   character shown as its marker), exactly as when marked or DOMPurify is
   missing, so no half-written markup or markup of an earlier render is left.
   One `console.warn` carries a fixed sentence, never the text or the error's
@@ -746,9 +749,9 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   elements that with their row reach the limit exactly and stay whole; no row
   nests deeper than 61, so the self-test still finishes when a mutation removes
   the limit), a `depth-*` row whose text lost the sentence its `title` repeats,
-  a `bidi-*` row whose text or a `title` in it still holds U+202D or U+202E
-  (the rows write the override as a reference, raw, in a code span and in a
-  title), a `bidi-*`, `direction-*` or `honest-rtl-*` row drawn in another
+  a `bidi-*`, `direction-*` or `honest-rtl-*` row whose text or a `title`
+  in it still holds a bidi control character (the rows write them as a
+  reference, raw, in a code span and in a title), one such row drawn in another
   order than `DRAWN_ORDER` in `fixtures.cjs` records, or, when not recorded,
   one whose characters outside right-to-left words (Latin letters, ASCII
   digits, neutrals, a marker) are drawn from left to right in another order
@@ -756,7 +759,9 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   locates every character with a one-character `Range`; a run of characters
   of the right-to-left blocks counts as one word, so joined Arabic letters and
   fonts never decide the order, and what it compares is the same on Linux and
-  Windows), any element or attribute left in a `sweep-*` row that the kernel's
+  Windows; it reads them at 1280 px and wider, where every row fits its line,
+  since where a line breaks depends on the fonts), any element or attribute
+  left in a `sweep-*` row that the kernel's
   lists (as `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows
   hold every tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event
   handlers and `style`, so the allow-list is proven against the real
