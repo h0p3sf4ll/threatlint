@@ -478,6 +478,32 @@ describe('Feature: Bash git never runs the alternate-refs command of the reposit
       await assertRefusedUnstarted(repo, ALTERNATE_REFS, NOT_PERMITTED);
     },
   );
+
+  it(
+    'Scenario: Given an allowed git command when Bash starts git then core.alternateRefsCommand ' +
+      'is set empty before the subcommand',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of ['git log -p', 'git rev-list --all', 'git status']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        await tools.executeTool('Bash', { command }, repo);
+        assert.equal(calls.length, 1, command);
+        const args = calls[0].args;
+        const subcommand = args.indexOf(command.split(' ')[1]);
+        const override = args.indexOf('core.alternateRefsCommand=');
+        assert.ok(override > 0 && override < subcommand, `${command}: ${args.join(' ')}`);
+        assert.equal(args[override - 1], '-c', command);
+        assert.deepEqual(args.slice(0, 6), [
+          '--no-pager',
+          '--no-optional-locks',
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'core.pager=cat',
+        ]);
+      }
+    },
+  );
 });
 
 describe('Feature: a wildcard in a Bash operand is a literal name, checked like any path', () => {

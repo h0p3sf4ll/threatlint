@@ -14,7 +14,15 @@ import pytest
 
 from threatlint import agent_tools
 
-HARDENED_GIT = ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+HARDENED_GIT = [
+    "git",
+    "--no-pager",
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.alternateRefsCommand=",
+]
 OPTION_REFUSAL = "command not permitted " + chr(0x2014) + " unsafe inspection option"
 
 PAGER_SPELLINGS = [

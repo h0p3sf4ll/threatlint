@@ -81,7 +81,7 @@ def test_given_any_shell_metacharacter_when_bash_runs_then_it_is_refused_unexecu
 def test_given_an_allowlisted_git_subcommand_when_validated_then_it_is_accepted(repo, subcommand):
     argv = agent_tools._validate_bash(str(repo), f"git {subcommand}")
     assert argv[0] == "git"
-    assert argv[5] == subcommand
+    assert argv[7] == subcommand
 
 
 @pytest.mark.parametrize(
@@ -173,6 +173,8 @@ def test_given_a_diffing_git_subcommand_when_validated_then_git_is_hardened_with
         "--no-optional-locks",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "core.alternateRefsCommand=",
         subcommand,
         "--no-ext-diff",
         "--no-textconv",
@@ -191,6 +193,8 @@ def test_given_another_git_subcommand_when_validated_then_only_the_global_harden
         "--no-optional-locks",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "core.alternateRefsCommand=",
         subcommand,
     ]
 
@@ -600,3 +604,12 @@ def test_given_git_alternate_refs_when_bash_runs_then_it_is_refused_unexecuted(
     calls = recorded_run()
     assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
     assert calls == []
+
+
+@pytest.mark.parametrize("command", ["git log -p", "git rev-list --all", "git status"])
+def test_given_an_allowed_git_command_when_validated_then_the_alternate_refs_command_is_emptied(
+    repo, command
+):
+    argv = agent_tools._validate_bash(str(repo), command)
+    assert argv[5:7] == ["-c", "core.alternateRefsCommand="]
+    assert argv[7] == command.split()[1]

@@ -237,6 +237,9 @@ def _harden_git(args: list[str]) -> list[str]:
         "--no-optional-locks",
         "-c",
         "core.fsmonitor=false",
+        # Empty: git never runs the repository's own alternate-refs command.
+        "-c",
+        "core.alternateRefsCommand=",
         subcommand,
     ]
     if subcommand in {"log", "show", "diff"}:

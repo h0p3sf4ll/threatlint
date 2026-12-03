@@ -400,6 +400,9 @@ function gitArguments(args) {
     'core.fsmonitor=false',
     '-c',
     'core.pager=cat',
+    // Empty: git never runs the repository's own alternate-refs command (see GIT_UNSAFE_FLAG).
+    '-c',
+    'core.alternateRefsCommand=',
     subcommand,
     ...noExternalDiff,
     ...rest,
