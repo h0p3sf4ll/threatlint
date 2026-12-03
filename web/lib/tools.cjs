@@ -118,15 +118,16 @@ const locatedWindowsNames = names => names.map(name => name.split(':', 1)[0]).fi
  * own there. `walk` keeps '.' and '..' as written, each part trimmed the same way, for the link
  * walk that follows links before a '..' (openedPath). Node's file calls skip Win32's trimming, so
  * the checks look up these texts, never the word itself. Tested against every row of
- * tests/fixtures/windows-path-words.json, which agent_tools.py _windows_reading also follows.
+ * tests/fixtures/windows-path-words.json, which agent_tools.py _windows_reading also follows. With
+ * `devices` false a device name is read as a name (a word searched for, see deviceTested).
  */
-function windowsReading(root, word) {
+function windowsReading(root, word, devices = true) {
   if (WINDOWS_REFUSED_START.test(word)) return null;
   const drive = WINDOWS_DRIVE.test(word) ? word.slice(0, 2) : '';
   let parts = word.slice(drive.length).split(/[\\/]/);
   const anchored = parts.length > 1 && parts[0] === '';
   if (anchored) parts = parts.slice(1);
-  if (namesWindowsDevice(parts)) return null;
+  if (devices && namesWindowsDevice(parts)) return null;
   const rootDrive = WINDOWS_DRIVE.test(root) ? root.slice(0, 2) : '';
   const onDrive = drive && (anchored || drive.toUpperCase() !== rootDrive.toUpperCase());
   const endsInName = !(parts.length > 1 && parts[parts.length - 1] === '');
@@ -205,6 +206,9 @@ function clusterHas(arg, refused, valued) {
   return false;
 }
 
+// The short options of grep and rg that take the rest of a cluster or the next word as their value.
+const VALUE_LETTERS = { grep: 'efmABCdD', rg: 'ABCEMTdefgjmrt' };
+
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
@@ -268,7 +272,7 @@ const PROGRAM_DENY = {
     rest.some(
       arg =>
         /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg) ||
-        clusterHas(arg, 'L', 'ABCEMTdefgjmrt'),
+        clusterHas(arg, 'L', VALUE_LETTERS.rg),
     ),
   // grep -R and every abbreviation of --dereference-recursive follow links, and so does BSD grep's
   // -S (macOS); -e, -f, -m, -A, -B, -C, -d and -D take the rest of a cluster as their value.
@@ -276,7 +280,7 @@ const PROGRAM_DENY = {
     rest.some(
       arg =>
         /^-[^-]*R/.test(arg) ||
-        clusterHas(arg, 'S', 'efmABCdD') ||
+        clusterHas(arg, 'S', VALUE_LETTERS.grep) ||
         abbreviates(arg, '--dereference-recursive'),
     ),
 };
@@ -392,6 +396,67 @@ function linkReachesShare(root, arg) {
   return false;
 }
 
+// The programs whose words are something to search for (a pattern, a revision, a name to match): a
+// device name among them is never refused. Every other program opens each operand as a file (cat,
+// head, tail, wc, ls, file, stat, sort, uniq, cut) or reads it as a name (basename, dirname), so a
+// device name there stays refused (agent_tools.py _SEARCH_PROGRAMS).
+const SEARCH_PROGRAMS = new Set(['grep', 'rg', 'git', 'find']);
+// \\?\, \\.\ or \??\ in either separator: a namespace, which names a device or a volume.
+const WINDOWS_NAMESPACE_START = /^(?:[\\/]{2}[?.](?:[\\/]|$)|[\\/]\?\?(?:[\\/]|$))/;
+
+/**
+ * Whether a device name in `word`, one of the words of `arg` (pathOperands), is refused: in a
+ * program that opens every operand, as the argument itself or as the value of a long option
+ * (--name=value), never as letters of an option cluster (ls -laux).
+ */
+function deviceTested(program, arg, word) {
+  if (SEARCH_PROGRAMS.has(program)) return false;
+  if (word === arg) return !arg.startsWith('-');
+  return arg.startsWith('--');
+}
+
+/**
+ * The index in `args` of the word grep or rg reads as its pattern, which it never opens: the first
+ * word that is not an option or an option's value, when no -e, --regexp, -f or --file names the
+ * patterns; -1 when there is none or when it cannot be told from the value letters PROGRAM_DENY
+ * reads clusters with (a long option written without '=' before it may take the next word).
+ * agent_tools.py _grep_pattern_index reads grep the same way.
+ */
+function patternIndex(program, args) {
+  const valued = VALUE_LETTERS[program];
+  if (!valued) return -1;
+  let candidate = -1;
+  let ended = false;
+  let valueNext = false;
+  for (const [index, arg] of args.entries()) {
+    if (valueNext) valueNext = false;
+    else if (ended || arg === '-' || !arg.startsWith('-')) {
+      if (candidate < 0) candidate = index;
+    } else if (arg === '--') ended = true;
+    else if (arg.startsWith('--')) {
+      if (abbreviates(arg, '--regexp') || abbreviates(arg, '--file')) return -1;
+      if (!arg.includes('=') && candidate < 0) return -1;
+    } else {
+      for (let at = 1; at < arg.length; at += 1) {
+        if ('ef'.includes(arg[at])) return -1;
+        if (valued.includes(arg[at])) {
+          valueNext = at === arg.length - 1;
+          break;
+        }
+      }
+    }
+  }
+  return candidate;
+}
+
+/**
+ * A pattern is never opened, so the shape of a share (grep -rnE '\\d+') is not refused; a namespace
+ * word, or a share word whose last name is a device, still is.
+ */
+const windowsRefusedPattern = word =>
+  WINDOWS_NAMESPACE_START.test(word) ||
+  (WINDOWS_REFUSED_START.test(word) && namesWindowsDevice(word.split(/[\\/]/)));
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -402,22 +467,43 @@ function pathOperands(arg) {
 }
 
 function verifyCommandPaths(repoPath, program, args) {
+  const windows = process.platform === 'win32';
+  // On Windows the pattern of grep or rg (patternIndex) is never opened, so it is not checked as
+  // a path; only a namespace word, or a share word naming a device, is refused there.
+  const pattern = windows ? patternIndex(program, args) : -1;
+  if (pattern >= 0 && windowsRefusedPattern(args[pattern]))
+    throw new Error('Command path is outside the repository');
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
-  const operands = args.flatMap(pathOperands).filter(Boolean);
-  // On Windows every word and attached value is read first, on its text alone: a share, namespace
-  // or device word is refused before any file-system call could open it, and every check below
-  // runs on the path a Win32 program opens (form) and on the parts as written (walk), so the check
-  // and the program read the same path. Elsewhere both are the word itself.
-  const readings = operands.map(arg =>
-    process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg },
+  const words = args.flatMap((arg, index) =>
+    index === pattern ? [] : pathOperands(arg).map(word => ({ arg, word })),
+  );
+  const operands = words.map(({ word }) => word).filter(Boolean);
+  const devicesTested = words
+    .filter(({ word }) => word)
+    .map(({ arg, word }) => deviceTested(program, arg, word));
+  // On Windows every word and attached value is read first, on its text alone: a share or
+  // namespace word, and a device word where the program opens it (deviceTested), is refused before
+  // any file-system call could open it, and every check below runs on the path a Win32 program
+  // opens (form) and on the parts as written (walk), so the check and the program read the same
+  // path. Elsewhere both are the word itself.
+  const readings = operands.map((arg, index) =>
+    windows ? windowsReading(repoPath, arg, devicesTested[index]) : { form: arg, walk: arg },
   );
   if (readings.includes(null)) throw new Error('Command path is outside the repository');
+  // A device name searched for is never looked up, as agent_tools.py never looks it up: it must
+  // name a place inside the root on its text, and only the folder it names is walked.
+  const searched = operands.map(arg => windows && windowsReading(repoPath, arg) === null);
+  const walks = readings.map(({ form, walk }, index) =>
+    searched[index]
+      ? { form: path.win32.dirname(form), walk: path.win32.dirname(walk) }
+      : { form, walk },
+  );
   // A link on the way to any of them that leads to a share is refused before existsSync or
   // realpath below could follow it, and before the program could open it (linkReachesShare).
   if (
-    process.platform === 'win32' &&
-    readings.some(
+    windows &&
+    walks.some(
       ({ form, walk }) =>
         linkReachesShare(repoPath, form) ||
         // The walk is another path only where it holds '..' or Win32's trimming changed a name.
@@ -426,21 +512,28 @@ function verifyCommandPaths(repoPath, program, args) {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  const candidates = readings.filter(({ form, walk }, index) =>
-    looksLikePath(repoPath, operands[index], form, walk),
-  );
-  for (const { form, walk } of candidates) {
+  const candidates = readings
+    .map((reading, index) => ({ ...reading, index }))
+    .filter(
+      ({ form, walk, index }) =>
+        searched[index] || looksLikePath(repoPath, operands[index], form, walk),
+    );
+  for (const { form, walk, index } of candidates) {
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
     if (!inside(repoPath, resolved) || !inside(repoPath, walked))
       throw new Error('Command path is outside the repository');
+    const folders = walks[index];
     // The form is walked too where Win32's trimming makes it another place than the walk
     // ('lnk. /.' opens lnk); never on Linux and macOS, where both are the word.
     if (
-      !inside(repoPath, openedPath(repoPath, walk)) ||
+      !inside(repoPath, openedPath(repoPath, folders.walk)) ||
       (walked !== resolved &&
-        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved)))) ||
-      (fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
+        !inside(
+          repoPath,
+          openedPath(repoPath, path.relative(repoPath, path.resolve(repoPath, folders.form))),
+        )) ||
+      (!searched[index] && fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
     )
       throw new Error('Command path escapes through a symlink');
   }

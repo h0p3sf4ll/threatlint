@@ -1000,3 +1000,63 @@ describe('Feature: on Windows a device name stays refused as a file to open', ()
     },
   );
 });
+
+describe('Feature: a device name searched for, and a pattern shaped like a share, run on every system', () => {
+  // Searches a reviewer of code writes: a device name as something to search for (a word of grep,
+  // rg, git or find, or a letter of an option cluster) and patterns that start with two
+  // backslashes. None of these words is opened as a device or a share.
+  const HONEST_SEARCHES = [
+    'grep -rn con src',
+    "grep -rni 'con' src",
+    "grep -rn 'con.execute' src",
+    "grep -rn 'con.cursor()' src",
+    'grep -rn aux src',
+    "grep -rn 'aux.js' src",
+    'grep -rn nul src',
+    "grep -rn 'nul.h' src",
+    "grep -rn 'NUL:' src",
+    'grep -rn prn src',
+    "grep -rn 'prn.write' src",
+    'grep -rn COM1 src',
+    'grep -rn LPT1 src',
+    "grep -rn 'src/con' .",
+    'rg -n -w aux src',
+    "find . -name 'con.*'",
+    'git log --grep=con',
+    'git log --author=Con',
+    'git log -S nul',
+    "git grep -n 'con.execute'",
+    'ls -laux src',
+    String.raw`grep -rnE '\\d+' src`,
+    String.raw`grep -rn '\\n' src`,
+    String.raw`grep -rn -- '\\d+' src`,
+    String.raw`grep -m 5 '\\d+' src`,
+    String.raw`rg -n '\\d+' src`,
+    String.raw`rg -g '*.py' '\\d+' src`,
+  ];
+
+  it(
+    'Scenario: Given a search for a device name or a grep or rg pattern starting with two ' +
+      'backslashes when Bash runs then its program starts and no file-system call names the word',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of HONEST_SEARCHES) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result, calls: touched } = await withRecordedFileSystem(repo, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+        const { program, args } = tools.parseReadCommand(command);
+        assert.equal(calls[0].file, program, command);
+        const tail = program === 'git' ? args.slice(1) : args;
+        assert.deepEqual(calls[0].args.slice(calls[0].args.length - tail.length), tail, command);
+        assert.deepEqual(
+          touched.filter(p => refusedOnText(repo, p)),
+          [],
+          command,
+        );
+      }
+    },
+  );
+});
