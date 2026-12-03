@@ -7,8 +7,6 @@ imports only os. tests/test_inherited_pythonpath.py fails when the two functions
 docstring included: change both together.
 """
 
-from __future__ import annotations
-
 import os
 
 

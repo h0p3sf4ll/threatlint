@@ -122,7 +122,8 @@ def test_given_the_kernel_module_when_its_imports_are_read_then_it_imports_only_
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in node.names
     )
-    assert imported == ["__future__", "os"]
+    # Not even __future__: it is a module of its own, about 1 ms at the package's first import.
+    assert imported == ["os"]
 
 
 def test_given_a_pythonpath_of_absolute_folders_only_when_guard_starts_git_in_a_repository_then_the_child_gets_it_unchanged(
