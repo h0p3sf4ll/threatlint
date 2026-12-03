@@ -115,6 +115,12 @@ def required_workflows(mode):
             re.sub(r"^---\n[\s\S]*?\n---\n", "", source.read_text(encoding="utf-8")).strip()
             for source in paths
         ]
+        # The headings threatlint.skills.agent_prompt writes, so both branches send one text.
+        workflows = "\n\n".join(
+            f"### Required skill: {name}\n\n{body}"
+            for name, body in zip(mapping[agent_id], bodies[1:])
+        )
+        bodies = [bodies[0] + "\n\n## Required Skill Workflows\n\n" + workflows]
         contracts = json.loads((root / "agent-contracts.json").read_text(encoding="utf-8"))
         if contracts.get("schemaVersion") != 1:
             raise RuntimeError("Unsupported Threatlint agent contract version")

@@ -7,11 +7,21 @@ provider=openai model=''
 ## Required Agent and Skill Workflows
 <<tl:agent-body:appsec-runtime-reviewer>>
 
+## Required Skill Workflows
+
+### Required skill: threatlint-evidence-analysis
+
 <<tl:skill-body:threatlint-evidence-analysis>>
+
+### Required skill: threatlint-actionable-reporting
 
 <<tl:skill-body:threatlint-actionable-reporting>>
 
+### Required skill: threatlint-runtime-validation
+
 <<tl:skill-body:threatlint-runtime-validation>>
+
+### Required skill: threatlint-runtime-auth-workflows
 
 <<tl:skill-body:threatlint-runtime-auth-workflows>>
 

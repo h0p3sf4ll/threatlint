@@ -7,9 +7,17 @@ You are an expert API security engineer with deep knowledge of the OWASP API Sec
 ## Required Agent and Skill Workflows
 <<tl:agent-body:appsec-api-security-reviewer>>
 
+## Required Skill Workflows
+
+### Required skill: threatlint-evidence-analysis
+
 <<tl:skill-body:threatlint-evidence-analysis>>
 
+### Required skill: threatlint-actionable-reporting
+
 <<tl:skill-body:threatlint-actionable-reporting>>
+
+### Required skill: threatlint-api-security
 
 <<tl:skill-body:threatlint-api-security>>
 

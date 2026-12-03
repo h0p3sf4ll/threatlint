@@ -7,11 +7,21 @@ provider=openai model=''
 ## Required Agent and Skill Workflows
 <<tl:agent-body:appsec-security-test-planner>>
 
+## Required Skill Workflows
+
+### Required skill: threatlint-evidence-analysis
+
 <<tl:skill-body:threatlint-evidence-analysis>>
+
+### Required skill: threatlint-actionable-reporting
 
 <<tl:skill-body:threatlint-actionable-reporting>>
 
+### Required skill: threatlint-security-test-design
+
 <<tl:skill-body:threatlint-security-test-design>>
+
+### Required skill: threatlint-runtime-auth-workflows
 
 <<tl:skill-body:threatlint-runtime-auth-workflows>>
 

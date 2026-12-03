@@ -719,7 +719,10 @@ def test_given_lf_files_when_the_standalone_fallback_composes_then_frontmatter_i
     result = run()
     assert result.returncode == 0, result.stderr
     prompt = json.loads(result.stdout)
-    assert prompt.startswith("AGENT BODY\n\nALPHA BODY\n\n## Execution and Handoff Contract")
+    assert prompt.startswith(
+        "AGENT BODY\n\n## Required Skill Workflows\n\n### Required skill: threatlint-alpha\n\n"
+        "ALPHA BODY\n\n## Execution and Handoff Contract"
+    )
     assert "name:" not in prompt
 
 
@@ -733,7 +736,10 @@ def test_given_crlf_files_when_the_standalone_fallback_composes_then_frontmatter
     result = run()
     assert result.returncode == 0, result.stderr
     prompt = json.loads(result.stdout)
-    assert prompt.startswith("AGENT BODY\n\nALPHA BODY\n\n## Execution and Handoff Contract")
+    assert prompt.startswith(
+        "AGENT BODY\n\n## Required Skill Workflows\n\n### Required skill: threatlint-alpha\n\n"
+        "ALPHA BODY\n\n## Execution and Handoff Contract"
+    )
     assert "name:" not in prompt
     assert "\r" not in prompt
 

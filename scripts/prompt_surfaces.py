@@ -1281,9 +1281,9 @@ def _render_install(client: str):
 # a sign-off item for the owner (phase7/signoff/prompt-goldens in the programme's scratch folder).
 KNOWN_DRIFTS = {
     "py.ci-fallback": (
-        "Defect, pinned as it is today: without the package the CI runner drops every "
-        "'### Required skill:' heading and rewords the contract sentences, so the ledger sentence "
-        "'Analysis remains read-only.' is sent only as part of a reworded sentence."
+        "Defect, pinned as it is today: without the package the CI runner rewords the contract "
+        "sentences, so the ledger sentence 'Analysis remains read-only.' is sent only as part of a "
+        "reworded sentence."
     ),
 }
 

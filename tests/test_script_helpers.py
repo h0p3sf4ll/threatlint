@@ -347,7 +347,9 @@ def test_copied_snapshot_workflow_fallback_reads_installed_data_without_package(
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.startswith("AGENT\n\nSKILL\n")
+    assert result.stdout.startswith(
+        "AGENT\n\n## Required Skill Workflows\n\n### Required skill: threatlint-fixture\n\nSKILL\n"
+    )
     assert "FIXTURE INPUT" in result.stdout
     assert "FIXTURE OUTPUT" in result.stdout
     assert "READ ONLY" in result.stdout
