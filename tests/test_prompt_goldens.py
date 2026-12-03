@@ -1,7 +1,8 @@
-"""Feature: every Python prompt surface is pinned by a readable golden, byte for byte.
+"""Feature: every Python prompt surface in the renderer's table is pinned by a readable golden.
 
-scripts/prompt_surfaces.py renders what each Python surface hands a model and compresses it into a
-skeleton golden under tests/fixtures/prompts/py.*/: canonical agent and skill text becomes a marker
+scripts/prompt_surfaces.py renders what each Python surface in its table hands a model and
+compresses it into a skeleton golden under tests/fixtures/prompts/py.*/ (CONTRIBUTING.md, "Change
+what a model is told", lists the surfaces known to be unpinned): canonical agent and skill text becomes a marker
 <<tl:KIND:ARG>>, and everything that makes up the composition stays literal. For every case the
 golden must equal the compressed render, and the expanded golden must equal the render, so a bug in
 the compression cannot hide a change.

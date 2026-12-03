@@ -1,8 +1,10 @@
 'use strict';
-// Feature: every JavaScript prompt surface is pinned by a readable golden, byte for byte.
+// Feature: every JavaScript prompt surface in the renderer's surface table is pinned by a readable
+// golden, byte for byte.
 //
-// web/scripts/prompt-surfaces.cjs renders what each Workbench surface hands a model and compresses it
-// into a skeleton golden under tests/fixtures/prompts/js.*/. For every case the golden must equal the
+// web/scripts/prompt-surfaces.cjs renders what each Workbench surface in its table hands a model and
+// compresses it into a skeleton golden under tests/fixtures/prompts/js.*/ (CONTRIBUTING.md, "Change
+// what a model is told", lists the surfaces known to be unpinned). For every case the golden must equal the
 // compressed render, and the expanded golden must equal the render, so a bug in the compression
 // cannot hide a change. A golden never changes to make a test pass. When a prompt changes on purpose
 // (with the owner's sign-off), regenerate both runtimes and review the diff:
