@@ -2472,7 +2472,9 @@ describe('Feature: a bidi override character in untrusted Markdown', () => {
  * paragraph, a heading, a link's text, a table cell, a code span and a fenced block. dir="rtl"
  * alone on an inline element draws "../../etc/passwd" as "etc/passwd/../..", "1 - 2" as "2 - 1"
  * and "2.17.0 - 2.17.1" as "2.17.1 - 2.17.0"; on a block, "/etc/passwd." is drawn ".etc/passwd/".
- * An embedding, an isolate or a mark alone moves nothing. The kernel leaves all of it exactly as
+ * An embedding or an isolate alone, or a mark alone around a slash, moves nothing; but a mark on
+ * both sides of "1 - 2" or "2.17.0 - 2.17.1" swaps it with no embedding at all (REORDERED_TODAY
+ * names the rows Chromium draws reordered). The kernel leaves all of it exactly as
  * written: a defect, pinned here as it is today until the next package marks it. The characters
  * are built from their numbers. A row is [given, Markdown, the exact text the container shows
  * (rows end their text with a new line as marked writes it), the elements the container holds in
@@ -2484,6 +2486,7 @@ const ALM = String.fromCharCode(0x061c);
 const RLI = String.fromCharCode(0x2067);
 const FSI = String.fromCharCode(0x2068);
 const PDI = String.fromCharCode(0x2069);
+const LRM = String.fromCharCode(0x200e);
 const SWAPPED = `app.js${RLM}/${RLM}src`;
 const DIRECTION_ROWS = [
   [
@@ -2589,9 +2592,64 @@ const DIRECTION_ROWS = [
     SWAPPED,
     'table tr td[dir=rtl]',
   ],
+  [
+    'an embedding alone, with no mark',
+    `Fix ${RLE}app.js/src${PDF} first.`,
+    `Fix ${RLE}app.js/src${PDF} first.\n`,
+    'p',
+  ],
+  [
+    'an isolate alone, with no mark',
+    `Fix ${RLI}app.js/src${PDI} first.`,
+    `Fix ${RLI}app.js/src${PDI} first.\n`,
+    'p',
+  ],
+  [
+    'right-to-left marks alone around a slash',
+    `Fix ${SWAPPED} first.`,
+    `Fix ${SWAPPED} first.\n`,
+    'p',
+  ],
+  [
+    'left-to-right marks around a slash',
+    `Fix app.js${LRM}/${LRM}src first.`,
+    `Fix app.js${LRM}/${LRM}src first.\n`,
+    'p',
+  ],
+  [
+    'right-to-left marks around a line range',
+    `Lines ${RLM}1 - 2${RLM} only.`,
+    `Lines ${RLM}1 - 2${RLM} only.\n`,
+    'p',
+  ],
+  [
+    'right-to-left marks around a version range',
+    `Use ${RLM}2.17.0 - 2.17.1${RLM} now.`,
+    `Use ${RLM}2.17.0 - 2.17.1${RLM} now.\n`,
+    'p',
+  ],
+  [
+    'Arabic letter marks around a line range',
+    `Lines ${ALM}1 - 2${ALM} only.`,
+    `Lines ${ALM}1 - 2${ALM} only.\n`,
+    'p',
+  ],
 ];
-// Whether each row reaches the page exactly as written (no marker, nothing removed, dir kept), in
-// each entry point: today, always. The next package is expected to flip this.
+// The rows Chromium draws in another order than they are written, measured on 2026-12-03 (the
+// rendering proof's DRAWN_ORDER records the same sources as direction-* rows): every row but the
+// four with a lone embedding, isolate or mark around a slash.
+const REORDERED_TODAY = new Set(
+  DIRECTION_ROWS.map(([given]) => given).filter(
+    given =>
+      ![
+        'an embedding alone, with no mark',
+        'an isolate alone, with no mark',
+        'right-to-left marks alone around a slash',
+        'left-to-right marks around a slash',
+      ].includes(given),
+  ),
+);
+
 /** The elements below container in document order, each as tag[dir=value] when it has dir. */
 function elementsOf(container) {
   return [...container.querySelectorAll('*')]
@@ -2605,7 +2663,10 @@ function elementsOf(container) {
 describe('Feature: right-to-left marks, embeddings, isolates and dir reorder Latin-only text on screen (a defect, pinned as it is today)', () => {
   for (const entry of ENTRIES) {
     for (const [given, markdown, text, elements] of DIRECTION_ROWS) {
-      it(`Defect, pinned as it is today: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text (every character as written, no marker) and the row's elements with their dir values, although Chromium draws it in another order`, () => {
+      const title = REORDERED_TODAY.has(given)
+        ? `Defect, pinned as it is today: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text and the row's elements with their dir values, although Chromium draws it in another order`
+        : `Scenario: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text and the row's elements with their dir values, which Chromium draws as written`;
+      it(title, () => {
         const { render } = markdownPage();
         const container = render(entry, markdown);
         assert.equal(container.textContent, text, given);
