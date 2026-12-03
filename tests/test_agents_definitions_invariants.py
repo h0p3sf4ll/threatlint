@@ -575,7 +575,7 @@ SSRF_LINE = (
 # The API reviewer's SSRF check names the IPv6 loopback address and the unique local range
 # correctly (sign-off item CON-03) in the role and in each host copy that carries the line.
 @pytest.mark.parametrize(
-    "text",
+    "read_copy",
     [
         pytest.param(lambda: role("appsec-api-security-reviewer"), id="role"),
         pytest.param(
@@ -587,8 +587,10 @@ SSRF_LINE = (
         pytest.param(lambda: codex_instructions("appsec-api-security-reviewer"), id="codex"),
     ],
 )
-def test_given_the_api_reviewer_ssrf_check_when_read_then_it_names_ipv6_loopback_and_ula(text):
-    body = text()
+def test_given_the_api_reviewer_ssrf_check_when_read_then_it_names_ipv6_loopback_and_ula(
+    read_copy,
+):
+    body = read_copy()
     assert SSRF_LINE in body.splitlines()
     assert "(IPv6 localhost)" not in body
     assert "fd00::/8" not in body

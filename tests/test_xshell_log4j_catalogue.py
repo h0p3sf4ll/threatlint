@@ -90,7 +90,16 @@ def test_given_the_log4j_advisories_when_their_advice_is_read_then_it_names_the_
 
 def test_given_the_4shell_catalogue_when_each_cve_row_is_read_then_it_has_the_detector_fixes():
     rows = catalogue_rows()
-    assert len(rows) == 7, sorted(rows)
+    # One row per CVE: the four Log4j records are split since CON-06.
+    assert sorted(rows) == [
+        "CVE-2021-44228",
+        "CVE-2021-44832",
+        "CVE-2021-45046",
+        "CVE-2021-45105",
+        "CVE-2022-22965",
+        "CVE-2022-42889",
+        "CVE-2026-114938",
+    ]
     drift = {
         cve: (sorted(versions), sorted(detector_fixed(cve)))
         for cve, versions in rows.items()

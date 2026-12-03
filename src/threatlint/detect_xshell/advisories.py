@@ -11,6 +11,7 @@ Sources (read 2026-11-28):
   https://github.com/advisories/GHSA-fv66-9v8q-g76r
   https://github.com/vercel/next.js/security/advisories/GHSA-9qr9-h5gf-34mp
   https://logging.apache.org/security.html
+  https://cveawg.mitre.org/api/cve/CVE-2021-44832
   https://spring.io/security/cve-2022-22965
   https://spring.io/blog/2022/03/31/spring-framework-rce-early-announcement
   https://commons.apache.org/proper/commons-text/security.html

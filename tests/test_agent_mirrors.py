@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "threatlint" / "data"
 AGENTS = sorted(path.stem for path in (DATA / "agents").glob("*.md"))
 
-SOURCE_COMMAND_STUBS = {"source-command-fp-review"}
+SOURCE_COMMAND_SKILLS = {"source-command-fp-review"}
 COPILOT_FIXED_HEADER = {
     "appsec-ai-security-reviewer",
     "appsec-business-logic-reviewer",
@@ -90,7 +90,7 @@ def test_given_the_agents_skill_folder_when_listed_then_only_the_fp_review_comma
         path.parent.name for path in (ROOT / ".agents" / "skills").glob("source-command-*/SKILL.md")
     }
 
-    assert found == SOURCE_COMMAND_STUBS
+    assert found == SOURCE_COMMAND_SKILLS
 
 
 def test_given_the_codex_fp_review_stub_when_read_then_it_runs_only_commands_the_cli_accepts():

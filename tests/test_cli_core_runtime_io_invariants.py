@@ -2,8 +2,9 @@
 
 The ServiceNow opener that integrations share never follows a redirect, the Semgrep token file
 keeps the keys the Workbench reads, and a local install renders agents with platform newlines and
-points its commands at the project's own scripts while copying every other file byte for byte. Modules that build a TLS opener at import are
-imported inside tests so the CA bundle lands in the isolated THREATLINT_HOME.
+points its commands at the project's own scripts while copying every other file byte for byte.
+Modules that build a TLS opener at import are imported inside tests so the CA bundle lands in the
+isolated THREATLINT_HOME.
 """
 
 import argparse

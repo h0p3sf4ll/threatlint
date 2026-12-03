@@ -388,7 +388,7 @@ def test_given_the_xshell_skill_when_read_then_the_java4shell_row_closes_the_4sh
     table = lines[header:end]
     assert table[-1].startswith("| CVE-2026-114938 Java4Shell, HotSpot x86-64 Base64 decoder |")
     assert table[-2].startswith("| CVE-2022-42889 Text4Shell, interpolation RCE |")
-    assert lines[end] == ""
+    assert end < len(lines) and lines[end] == "", "the table must be followed by a blank line"
 
 
 @pytest.mark.parametrize("agent", AGENTS)
