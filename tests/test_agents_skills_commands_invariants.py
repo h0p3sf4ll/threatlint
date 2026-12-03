@@ -82,9 +82,9 @@ LOCAL_NO_SERVICE_COMMANDS = frozenset(
     }
 )
 
-# Defect, pinned as it is today: red-team, attack-tree and threat-delta delegate to the threat
-# modeler instead of appsec-red-team, appsec-attack-tree and appsec-threat-delta (the routing
-# CLAUDE.md and the CLI use), and compliance-check names no agent at all.
+# Defect, pinned as it is today: red-team and attack-tree delegate to the threat modeler instead
+# of appsec-red-team and appsec-attack-tree (the routing CLAUDE.md and the CLI use), and
+# compliance-check names no agent at all.
 CLOUD_COMMAND_AGENTS = {
     "ai-security-review": {"appsec-ai-security-reviewer"},
     "api-security-review": {"appsec-api-security-reviewer"},
@@ -107,7 +107,7 @@ CLOUD_COMMAND_AGENTS = {
     "secure-codegen-review": {"appsec-secure-codegen-reviewer"},
     "security-review": {"appsec-code-reviewer"},
     "security-test-plan": {"appsec-security-test-planner"},
-    "threat-delta": {"appsec-threat-modeler"},
+    "threat-delta": {"appsec-threat-delta"},
     "threat-model-deep": {"appsec-threat-modeler"},
     "threat-model": {"appsec-threat-modeler"},
     "verify-fix": {"appsec-verify-fix"},
@@ -126,6 +126,7 @@ HOST_OWNED_CLOUD_COMMANDS = frozenset(
         "runtime-review",
         "secure-codegen-review",
         "security-test-plan",
+        "threat-delta",
         "verify-fix",
     }
 )
@@ -171,6 +172,9 @@ DERIVATIVE_REPORTS = frozenset(
 )
 # The report kinds each command's lookup must list, and nothing else.
 REPORT_LOOKUPS = {
+    "threat-delta": frozenset(
+        kind for kind in ORIGINATING_REPORTS if kind.startswith("threat-model")
+    ),
     "verify-fix": ORIGINATING_REPORTS,
 }
 _TEMPLATE_SAMPLES = {
@@ -470,6 +474,15 @@ def test_given_the_cloud_commands_when_read_then_the_host_owned_report_set_is_ex
         if HOST_OWNED_SENTENCE in _flat((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
     }
     assert carriers == HOST_OWNED_CLOUD_COMMANDS
+
+
+def test_given_the_threat_delta_command_when_given_a_git_ref_then_git_verifies_it_first():
+    text = _flat((COMMANDS / "threat-delta.md").read_text(encoding="utf-8"))
+    assert "and does not start with `-`; otherwise stop and ask." in text
+    assert (
+        '`git rev-parse --verify --end-of-options "<ref>^{commit}"` and stop if that fails' in text
+    )
+    assert "use the commit ID that command prints, never the text from the arguments" in text
 
 
 def test_given_the_verify_fix_command_when_read_then_every_agent_finding_prefix_fits_its_id_rule():
