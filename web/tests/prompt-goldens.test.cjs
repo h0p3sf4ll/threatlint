@@ -485,6 +485,34 @@ describe('Feature: a renderer starts no process and opens no connection', () => 
       assert.deepEqual(listing(outside), [['kept.txt', 'kept']]);
     });
 
+  // Each way a renderer could remove an empty folder it did not make (one the test made, outside any
+  // render); the folder must still exist afterwards.
+  const removals = {
+    rmdirSync: folder => fs.rmdirSync(folder),
+    rmSync: folder => fs.rmSync(folder, { recursive: true, force: true }),
+    'fs.promises.rmdir': folder => fs.promises.rmdir(folder),
+    'fs.promises.rm': folder => fs.promises.rm(folder, { recursive: true, force: true }),
+  };
+  for (const [name, removal] of Object.entries(removals))
+    it(`Scenario: Given a renderer that removes a folder it did not make through ${name} when rendered then the render fails even though the renderer caught the refusal and the folder is still there`, async t => {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-guard-test-'));
+      t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+      const found = sampleSurface({
+        render: async () => {
+          try {
+            await removal(folder);
+          } catch {
+            // code under test that swallows the refusal still fails the render
+          }
+          return { text: sampleExpansion(), inputs: {} };
+        },
+      });
+      await withSurface(found, () =>
+        assert.rejects(kernel.render('js.sample', 'one'), /guard violated: .*outside/),
+      );
+      assert.equal(fs.statSync(folder).isDirectory(), true);
+    });
+
   it('Scenario: Given a renderer that writes, renames and removes files in its temporary folder when rendered then the render succeeds and the folder is gone afterwards', async () => {
     let kept = null;
     const found = sampleSurface({
