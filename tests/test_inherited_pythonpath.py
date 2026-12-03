@@ -261,11 +261,14 @@ ROOT = SRC.parent
 # as a keyword (dict(os.environ, PYTHONPATH=x), env.update(PYTHONPATH=x)).
 # In the listed package sources the key may stand only in three forms ("PYTHONPATH" in env, a read
 # env["PYTHONPATH"], and env["PYTHONPATH"] = child_pythonpath(...)); any other use fails, and so
-# does the bytes key in any form (child_pythonpath takes and gives a str).
+# does the bytes key in any form (child_pythonpath takes and gives a str). The callee is read by
+# name, so in those sources the rule's names may be bound only by an import of the rule from
+# threatlint.tls or threatlint.kernel.python_path, or by a module-level def identical to the kernel
+# copy; any other binding of the name fails.
 # What this static read cannot see: an environment read from a file or a caller's argument that
 # carries a PYTHONPATH key, a computed key ("PYTHON" + "PATH"), keywords spread from a mapping
-# (**options), os.putenv, a child_pythonpath of another module or a local function of that name
-# (the check reads the callee's name only), and a child a third-party package starts.
+# (**options), os.putenv, a name changed from outside the module (builtins, setattr on the
+# module), and a child a third-party package starts.
 # The standalone scripts (.github/scripts, src/threatlint/data/scripts, scripts) import the package
 # only inside their functions, so a child they start before that import inherits the value as it is:
 # in CI the workflows set an absolute PYTHONPATH, and scripts/bench.py and scripts/format_proof.py are
@@ -305,18 +308,78 @@ def _uses_key(tree):
     )
 
 
-def _is_rule(value):
-    callee = getattr(value, "func", None)
-    return isinstance(value, ast.Call) and getattr(callee, "id", None) in {
-        "child_pythonpath",
-        "_child_pythonpath",
+_RULE_NAMES = frozenset({"child_pythonpath", "_child_pythonpath"})
+# The modules the package may import the rule from, as (module, level) of a from-import.
+_RULE_MODULES = frozenset(
+    {
+        ("threatlint.tls", 0),
+        ("tls", 1),
+        ("threatlint.kernel.python_path", 0),
+        ("kernel.python_path", 1),
     }
+)
 
 
-def _allowed_key_use(constant, parents):
+def _rule_bindings(tree, parents):
+    """(names bound to the rule, lines that bind a rule name otherwise). A rule name is bound to
+    the rule by a from-import of child_pythonpath from one of _RULE_MODULES, or by a module-level
+    def whose syntax tree is the kernel copy's; any other binding of the name (an assignment, a
+    def or class, an argument, an import from elsewhere, global, del, except or match) is wrong."""
+    kernel = _function_tree(SRC / "threatlint" / "kernel" / "python_path.py", "child_pythonpath")
+    bound, wrong = set(), []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                name = alias.asname or alias.name
+                if name not in _RULE_NAMES:
+                    continue
+                if alias.name == "child_pythonpath" and (node.module, node.level) in _RULE_MODULES:
+                    bound.add(name)
+                else:
+                    wrong.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            if any((alias.asname or alias.name) in _RULE_NAMES for alias in node.names):
+                wrong.append(node.lineno)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name not in _RULE_NAMES:
+                continue
+            if (
+                isinstance(parents.get(node), ast.Module)
+                and ast.dump(node, include_attributes=False) == kernel
+            ):
+                bound.add(node.name)
+            else:
+                wrong.append(node.lineno)
+        elif _names_rule_otherwise(node):
+            wrong.append(node.lineno)
+    return bound, wrong
+
+
+def _names_rule_otherwise(node):
+    """Whether node binds a rule name other than by a def, a class or an import."""
+    if isinstance(node, ast.Name):
+        return not isinstance(node.ctx, ast.Load) and node.id in _RULE_NAMES
+    if isinstance(node, ast.arg):
+        return node.arg in _RULE_NAMES
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return bool(_RULE_NAMES & set(node.names))
+    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return node.name in _RULE_NAMES
+    if isinstance(node, ast.MatchMapping):
+        return node.rest in _RULE_NAMES
+    return False
+
+
+def _is_rule(value, rule_names):
+    callee = getattr(value, "func", None)
+    return isinstance(value, ast.Call) and getattr(callee, "id", None) in rule_names
+
+
+def _allowed_key_use(constant, parents, rule_names):
     """True when the "PYTHONPATH" string stands in one of the three allowed forms: the left side of
     an 'in' test ("PYTHONPATH" in env), a read (env["PYTHONPATH"]), or the target of a plain
-    assignment whose value is the rule applied (env["PYTHONPATH"] = child_pythonpath(...))."""
+    assignment whose value is the rule applied (env["PYTHONPATH"] = child_pythonpath(...)), the
+    callee being a name bound to the rule (_rule_bindings)."""
     parent = parents.get(constant)
     if isinstance(parent, ast.Compare):
         return parent.left is constant and [type(op) for op in parent.ops] == [ast.In]
@@ -329,21 +392,24 @@ def _allowed_key_use(constant, parents):
         isinstance(parent.ctx, ast.Store)
         and isinstance(statement, ast.Assign)
         and any(target is parent for target in statement.targets)
-        and _is_rule(statement.value)
+        and _is_rule(statement.value, rule_names)
     )
 
 
 def _wrong_pythonpath_uses(source):
     """Lines that use the key in any form but the three allowed ones: a PYTHONPATH= keyword, a
     dict literal, setdefault, update, __setitem__, an augmented, annotated or unpacking
-    assignment, a value other than the rule, the key bound to a name, the bytes key, each fails."""
+    assignment, a value other than the rule, the key bound to a name, the bytes key, each fails;
+    and lines that bind the rule's name to anything but the rule."""
     tree = ast.parse(source)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    wrong = []
+    rule_names, wrong = _rule_bindings(tree, parents)
     for node in ast.walk(tree):
         if isinstance(node, ast.keyword) and node.arg == "PYTHONPATH":
             wrong.append(node.value.lineno)
-        elif _is_key(node, text=False) or (_is_key(node) and not _allowed_key_use(node, parents)):
+        elif _is_key(node, text=False) or (
+            _is_key(node) and not _allowed_key_use(node, parents, rule_names)
+        ):
             wrong.append(node.lineno)
     return sorted(wrong)
 
@@ -381,7 +447,7 @@ _OTHER_FORMS = (
     # The bytes key, which os.environb takes on macOS and Linux, in any form.
     "os.environb[b'PYTHONPATH'] = b'.'\n",
     "env = {**os.environb, b'PYTHONPATH': b':'}\n",
-    "os.environb[b'PYTHONPATH'] = child_pythonpath(value)\n",
+    "from .tls import child_pythonpath; os.environb[b'PYTHONPATH'] = child_pythonpath(value)\n",
 )
 
 
@@ -397,12 +463,67 @@ def test_given_a_pythonpath_use_outside_the_three_allowed_forms_when_the_package
 
 def test_given_only_the_three_allowed_forms_when_the_package_check_reads_them_then_it_passes():
     for source in (
+        "from threatlint.tls import child_pythonpath\n"
         "if 'PYTHONPATH' in env:\n    env['PYTHONPATH'] = child_pythonpath(env['PYTHONPATH'])\n",
+        "from threatlint.kernel.python_path import child_pythonpath as _child_pythonpath\n"
         "if 'PYTHONPATH' in os.environ:\n"
         "    os.environ['PYTHONPATH'] = _child_pythonpath(os.environ['PYTHONPATH'])\n",
         "seen = env['PYTHONPATH']\n",
+        # agent_batch's form, and one assignment that gives two environments the rule's value.
+        "from .tls import child_pythonpath as _child_pythonpath\n"
+        "if 'PYTHONPATH' in environment:\n"
+        "    environment['PYTHONPATH'] = _child_pythonpath(environment['PYTHONPATH'])\n",
+        "from threatlint.tls import child_pythonpath\n"
+        "env['PYTHONPATH'] = other['PYTHONPATH'] = child_pythonpath(value)\n",
     ):
         assert _wrong_pythonpath_uses(source) == [], source
+
+
+def test_given_the_rule_defined_as_the_kernel_copy_when_the_package_check_reads_it_then_it_passes():
+    kernel = (SRC / "threatlint" / "kernel" / "python_path.py").read_text(encoding="utf-8")
+    definition = kernel[kernel.index("def child_pythonpath(") :]
+    source = f"import os\n\n\n{definition}\nenv['PYTHONPATH'] = child_pythonpath(value)\n"
+    assert _wrong_pythonpath_uses(source) == []
+
+
+# Sources that give the rule's name another meaning, with the lines the package check must refuse:
+# the check reads the callee by name, so the name may be bound only by an import of the rule from
+# threatlint.tls or threatlint.kernel.python_path, or by a module-level def that is the kernel copy.
+_REBOUND_RULE = (
+    ("child_pythonpath = str\nenv['PYTHONPATH'] = child_pythonpath(value)\n", [1, 2]),
+    (
+        "from os.path import abspath as child_pythonpath\n"
+        "env['PYTHONPATH'] = child_pythonpath(value)\n",
+        [1, 2],
+    ),
+    (
+        "def child_pythonpath(value):\n    return value\nenv['PYTHONPATH'] = child_pythonpath(x)\n",
+        [1, 3],
+    ),
+    ("def build(child_pythonpath):\n    env['PYTHONPATH'] = child_pythonpath(x)\n", [1, 2]),
+    (
+        "from threatlint.tls import child_pythonpath\nchild_pythonpath = str\n"
+        "env['PYTHONPATH'] = child_pythonpath(value)\n",
+        [2],
+    ),
+    ("import threatlint.tls as _child_pythonpath\n", [1]),
+    ("env['PYTHONPATH'] = child_pythonpath(value)\n", [1]),
+)
+
+
+def test_given_the_rule_name_bound_to_something_else_when_the_package_check_reads_it_then_it_fails():
+    for source, lines in _REBOUND_RULE:
+        assert _wrong_pythonpath_uses(source) == lines, source
+
+
+def test_given_the_key_as_a_loop_or_with_target_or_a_conditional_value_when_the_package_check_reads_it_then_it_fails():
+    rule = "from threatlint.tls import child_pythonpath\n"
+    for line in (
+        "for env['PYTHONPATH'] in values:\n    pass\n",
+        "with open(x) as env['PYTHONPATH']:\n    pass\n",
+        "env['PYTHONPATH'] = child_pythonpath(value) if value else '.'\n",
+    ):
+        assert _wrong_pythonpath_uses(rule + line) == [2], line
 
 
 def test_given_tool_env_with_a_dot_appended_after_the_rule_when_the_package_check_reads_tls_then_it_fails_at_that_line():
