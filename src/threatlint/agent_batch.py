@@ -85,8 +85,11 @@ def load_targets(args) -> list[str]:
 
 
 def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str, str]]:
+    # -P: with -m, Python would put the working folder (usually the reviewed repository) first on
+    # sys.path, so a threatlint/ folder there would be imported. PYTHONPATH still applies.
     command = [
         sys.executable,
+        "-P",
         "-m",
         "threatlint",
         "run",

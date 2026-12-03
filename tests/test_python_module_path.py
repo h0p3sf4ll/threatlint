@@ -11,7 +11,6 @@ environment in a temporary folder that holds a made-up tl_probe_<hex> module.
 import secrets
 import subprocess
 import sys
-from pathlib import Path
 
 from threatlint import agent_batch
 from threatlint.cli import build_parser
@@ -73,18 +72,19 @@ class _NeverCancelled:
         return False
 
 
-# Defect, pinned as it is today: the child is started as python -m threatlint with no interpreter
-# option, so a made-up module in its working folder is imported in place of anything real.
-def test_given_a_made_up_module_in_the_working_folder_when_a_batch_child_starts_then_it_imports_it(
+# The child is started as python -P -m threatlint, so a made-up module in its working folder is
+# not found there.
+def test_given_a_made_up_module_in_the_working_folder_when_a_batch_child_starts_then_it_is_not_imported(
     tmp_path,
 ):
     command, environment = agent_batch.child_command(
         _batch_arguments(tmp_path), "src/auth", tmp_path / "scope-001"
     )
+    assert command[1:4] == ["-P", "-m", "threatlint"]
     folder = tmp_path / "working-folder"
     folder.mkdir()
     name = f"tl_probe_{secrets.token_hex(6)}"
     (folder / f"{name}.py").write_text("", encoding="utf-8")
     result = _replay(command, environment, folder, f"import {name}; print({name}.__file__)")
-    assert result.returncode == 0, result.stderr
-    assert Path(result.stdout.strip()).name == f"{name}.py"
+    assert result.returncode != 0
+    assert f"ModuleNotFoundError: No module named '{name}'" in result.stderr
