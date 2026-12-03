@@ -267,6 +267,8 @@ def test_given_a_validated_fix_when_the_branch_is_pushed_then_the_token_is_only_
     for name in ("AWS_SECRET_ACCESS_KEY", "THREATLINT_ADO_PAT", "GIT_ASKPASS"):
         assert name not in env
     assert env["HTTPS_PROXY"] == "http://proxy.example.test:3128"
+    # The env is an allow-list, so on Windows it carries the program-search variable itself.
+    assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if os.name == "nt" else None)
     argv = " ".join(push["command"])
     assert TOKEN not in argv and header not in argv
 
@@ -500,7 +502,10 @@ def test_given_hostile_parent_environment_when_avit_runs_git_then_only_allowlist
         "GIT_NO_LAZY_FETCH": "1",
     }
     assert {key: env[key] for key in fixed} == fixed
-    assert set(env) <= {"PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", *fixed}
+    # On Windows the allow-list env also keeps the program-search variable (kernel/program_search.py).
+    windows = {"NoDefaultCurrentDirectoryInExePath"} if os.name == "nt" else set()
+    assert set(env) <= {"PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", *fixed, *windows}
+    assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
 
 
 def test_given_a_failing_git_command_when_avit_runs_it_then_git_diagnostics_are_not_echoed(

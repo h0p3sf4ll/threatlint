@@ -297,6 +297,13 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
 - An environment written from nothing or from an allow-list for a child goes
   through `withProgramSearch(env)`, so the child's own children keep the
   rule.
+- Python: `src/threatlint/__init__.py` sets the variable at the package's
+  first import, and every standalone script that imports `subprocess`
+  (under `.github/scripts`, `src/threatlint/data/scripts`, `scripts`,
+  `.claude/scripts` and `ci`) carries the same three lines after its
+  imports; `tests/test_program_search.py` lists them and fails on a new
+  script without them. An allow-list environment goes through
+  `threatlint.kernel.program_search.with_program_search(env)`.
 
 ## Find the right source
 

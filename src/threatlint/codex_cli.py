@@ -18,6 +18,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from threatlint.kernel.program_search import with_program_search
+
 STATUS_TIMEOUT_S = 15
 RUN_TIMEOUT_S = 60 * 60
 MAX_EVENT_LINE = 8 * 1024 * 1024
@@ -91,7 +93,9 @@ def executable() -> str | None:
 
 def child_env(env: dict[str, str] | None = None) -> dict[str, str]:
     source = env if env is not None else os.environ
-    return {name: value for name, value in source.items() if name in CHILD_ENV_NAMES}
+    return with_program_search(
+        {name: value for name, value in source.items() if name in CHILD_ENV_NAMES}
+    )
 
 
 def login_status(codex: str | None = None) -> LoginStatus:

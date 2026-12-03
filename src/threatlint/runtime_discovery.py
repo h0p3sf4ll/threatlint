@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 
+from threatlint.kernel.program_search import with_program_search
 from threatlint.runtime_config import _read, example_env, synthetic
 from threatlint.runtime_compose import parse_services
 from threatlint.runtime_models import EnvError, Plan, Service
@@ -222,11 +223,13 @@ def compose_services(checkout: str, compose: str, cache: dict) -> list[Service]:
     docker = shutil.which("docker")
     if not docker:
         raise EnvError("Docker is required")
-    env = {
-        key: os.environ[key]
-        for key in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT")
-        if key in os.environ
-    }
+    env = with_program_search(
+        {
+            key: os.environ[key]
+            for key in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT")
+            if key in os.environ
+        }
+    )
     # Repository paths are separate arguments, never interpreted by a shell.
     result = subprocess.run(  # nosec B603
         [

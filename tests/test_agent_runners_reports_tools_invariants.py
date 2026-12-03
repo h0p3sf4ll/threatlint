@@ -249,7 +249,11 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     assert agent_tools._tool_bash(str(repo), "git status") == "ok"
     argv, options = calls[0]
     env = options["env"]
-    assert set(env) <= {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
+    # On Windows the allow-list env also keeps the program-search variable (kernel/program_search.py).
+    windows = {"NoDefaultCurrentDirectoryInExePath"} if os.name == "nt" else set()
+    allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
+    assert set(env) <= allowed | windows
+    assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert env["LANG"] == "C.UTF-8"
     assert "synthetic-anthropic" not in env.values()
