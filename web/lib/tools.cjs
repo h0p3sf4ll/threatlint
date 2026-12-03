@@ -152,14 +152,22 @@ function safeResolvePath(repoPath, filePath) {
   // open it. A share path that names a place inside the root is the repository's own (one kept on
   // a share), refused only when the rest of it names a device, as agent_tools.py
   // _windows_refused_path reads it.
-  if (process.platform === 'win32' && windowsReading(repoPath, filePath) === null) {
+  const reading = process.platform === 'win32' ? windowsReading(repoPath, filePath) : undefined;
+  if (reading === null) {
     const base = path.resolve(repoPath);
     const full = path.resolve(base, filePath);
     if (!inside(base, full) || windowsReading(base, path.relative(base, full)) === null)
       return null;
   }
-  // So is a path through a link that leads to a share, before realpath could follow it.
-  if (process.platform === 'win32' && linkReachesShare(repoPath, path.resolve(repoPath, filePath)))
+  // So is a path through a link that leads to a share, before realpath could follow it: walked in
+  // the form Win32 reads ('lnk:x' is a stream of what lnk points at, and realpath follows lnk where
+  // lstat of 'lnk:x' finds nothing), and as written, which is what realpath looks up.
+  const written = path.resolve(repoPath, filePath);
+  if (
+    reading !== undefined &&
+    ((reading && linkReachesShare(repoPath, reading.form)) ||
+      ((!reading || reading.form !== written) && linkReachesShare(repoPath, written)))
+  )
     return null;
   try {
     const root = fs.realpathSync(repoPath);

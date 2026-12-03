@@ -597,17 +597,21 @@ describe('Feature: on Windows Read, Grep and evidence checks refuse a share path
 });
 
 /**
- * Runs fn as if repo/lnk were a link a cloned repository planted, pointing at `target`: lstat says
- * it is a link and readlink answers the target, while nothing is created. Any other call that names
- * lnk or a path through it (existsSync, realpath, stat) would follow the link to the share, so it
- * is recorded in `followed` and answered "missing" without being made. Other calls on the
- * repository reach the real file system.
+ * Runs fn as if repo/<name> (lnk unless named) were a link a cloned repository planted, pointing at
+ * `target`: lstat says it is a link and readlink answers the target, while nothing is created. Any other call that names the link, a stream of it or a path through
+ * it (existsSync, realpath, stat) would follow the link to the share, so it is recorded in
+ * `followed` and answered "missing" without being made. Other calls on the repository reach the
+ * real file system.
  */
-async function withPlantedShareLink(repo, target, fn) {
-  const link = path.join(repo, 'lnk');
+async function withPlantedShareLink(repo, target, fn, name = 'lnk') {
+  const link = path.join(repo, name);
   const through = p => {
     const full = path.resolve(String(p)).toLowerCase();
-    return full === link.toLowerCase() || full.startsWith(link.toLowerCase() + path.sep);
+    return (
+      full === link.toLowerCase() ||
+      full.startsWith(link.toLowerCase() + path.sep) ||
+      full.startsWith(link.toLowerCase() + ':')
+    );
   };
   const followed = [];
   const originals = {
@@ -700,7 +704,8 @@ describe('Feature: on Windows a link that leads to a share is refused before any
       const { tools } = loadToolsWithFakeExecFile();
       const { verifyEvidence } = require('../lib/review-evidence.cjs');
       for (const target of TARGETS) {
-        for (const name of ['lnk', 'lnk/x', String.raw`lnk\x`]) {
+        // A stream of the link ('lnk:x') is a stream of what it points at: Win32 follows lnk.
+        for (const name of ['lnk', 'lnk/x', String.raw`lnk\x`, 'lnk:x', 'lnk::$DATA', 'lnk:x/y']) {
           const { result, followed } = await withPlantedShareLink(repo, target, async () => [
             await tools.executeTool('Read', { file_path: name }, repo),
             await tools.executeTool('Grep', { pattern: 'x', path: name }, repo),
