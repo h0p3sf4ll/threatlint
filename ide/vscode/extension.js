@@ -5,6 +5,7 @@ const vscode = require('vscode');
 const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { discoverClaudeModels, askClaude } = require('./models.js');
+const { resolveProgram } = require('./program.js');
 
 const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 const LEVEL = {
@@ -41,21 +42,23 @@ function trusted(warn) {
   return false;
 }
 
+const CLI_MISSING =
+  'threatlint CLI not found. Install it with `pip install threatlint` or set threatlint.executable.';
+
 function guard(targets, cwd) {
+  // A full path found on PATH alone (program.js), never a copy in the workspace folder.
+  const program = resolveProgram(config().get('executable'));
+  if (!program) return Promise.reject(new Error(CLI_MISSING));
   // execFile with an argument array: file names never pass through a shell.
   return new Promise((resolve, reject) => {
     execFile(
-      config().get('executable'),
+      program,
       ['guard', '--format', 'json', '--fail-on', 'none', ...targets],
       { cwd, maxBuffer: GUARD_MAX_OUTPUT_BYTES, timeout: GUARD_TIMEOUT_MS, windowsHide: true },
       (error, stdout, stderr) => {
         if (error && !stdout)
           return reject(
-            new Error(
-              error.code === 'ENOENT'
-                ? 'threatlint CLI not found. Install it with `pip install threatlint` or set threatlint.executable.'
-                : (stderr || error.message).trim(),
-            ),
+            new Error(error.code === 'ENOENT' ? CLI_MISSING : (stderr || error.message).trim()),
           );
         try {
           resolve(JSON.parse(stdout).findings || []);
@@ -418,8 +421,10 @@ function activate(context) {
       if (!trusted(true)) return;
       const folder = vscode.workspace.workspaceFolders?.[0];
       if (!folder) return vscode.window.showWarningMessage('Open a folder first.');
+      const program = resolveProgram(config().get('executable'));
+      if (!program) return vscode.window.showErrorMessage(`Threatlint: ${CLI_MISSING}`);
       execFile(
-        config().get('executable'),
+        program,
         ['ide', 'install', '--target', folder.uri.fsPath],
         { windowsHide: true },
         (error, stdout) => {

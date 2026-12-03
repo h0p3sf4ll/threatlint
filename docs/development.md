@@ -308,6 +308,10 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   the same module, never `shutil.which(name)` directly: `shutil.which`
   still answers with a file in the current folder through an empty `PATH`
   entry (a trailing `;`). The test fails on a direct call.
+- The VS Code extension shares its host with other extensions, so it sets
+  no variable: `ide/vscode/program.js` turns a configured bare name into the
+  full path Node would find on `PATH` alone, never in the workspace folder; a
+  configured path with a folder is used as it is.
 
 ## Find the right source
 
