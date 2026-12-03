@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob as _glob_module
+import itertools
 import ntpath
 import os
 import re
@@ -562,13 +563,15 @@ def _tool_glob(repo_root: str, pattern: str) -> str:
     matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
     root = Path(repo_root).resolve()
     # On Windows a match through a link that leads to a share is left out before resolve() could
-    # follow it, as a match outside the root is.
-    rel = [
+    # follow it, as a match outside the root is. The matches are checked in order and only until
+    # the cap is reached, so the cost follows the lines returned, not the number of matches.
+    kept = (
         os.path.relpath(m, repo_root)
         for m in sorted(matches)
         if not (_WINDOWS and _windows_path_reaches_share(repo_root, m))
         and Path(m).resolve().is_relative_to(root)
-    ][:_MAX_GLOB_RESULTS]
+    )
+    rel = list(itertools.islice(kept, _MAX_GLOB_RESULTS))
     return "\n".join(rel) if rel else "(no matches)"
 
 

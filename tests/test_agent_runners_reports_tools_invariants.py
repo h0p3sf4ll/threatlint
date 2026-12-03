@@ -410,6 +410,54 @@ def test_given_more_than_500_glob_matches_when_globbed_then_500_sorted_paths_ret
     assert lines[-1] == os.path.join("many", "f0499.txt")
 
 
+def test_given_12000_glob_matches_when_globbed_then_the_checks_stop_at_the_cap_and_the_output_is_unchanged(
+    repo, monkeypatch
+):
+    # 12,000 made-up matches three names below the root: glob answers them, and lstat and realpath
+    # answer for them without a file-system call, counting each call.
+    import stat as stat_module
+
+    names = [os.path.join("pkg", f"d{n // 1000:02d}", f"f{n:05d}.py") for n in range(12_000)]
+    matches = [os.path.join(str(repo), name) for name in reversed(names)]
+    folders = {os.path.normcase(os.path.join(str(repo), "pkg"))} | {
+        os.path.normcase(os.path.dirname(match)) for match in matches
+    }
+    files = {os.path.normcase(match) for match in matches}
+    # One early match leads outside the root: it is left out and the 501st takes its place.
+    escaping = os.path.normcase(os.path.join(str(repo), names[3]))
+    counted = {"lstat": 0, "realpath": 0}
+    real_realpath = os.path.realpath
+
+    def lstat(path, *args, **kwargs):
+        counted["lstat"] += 1
+        key = os.path.normcase(os.fspath(path))
+        if key in folders:
+            return SimpleNamespace(st_mode=stat_module.S_IFDIR | 0o755, st_reparse_tag=0)
+        if key in files:
+            return SimpleNamespace(st_mode=stat_module.S_IFREG | 0o644, st_reparse_tag=0)
+        raise FileNotFoundError(2, "made up", os.fspath(path))
+
+    def realpath(path, *args, **kwargs):
+        key = os.path.normcase(os.fspath(path))
+        if key not in files:
+            return real_realpath(path, *args, **kwargs)
+        counted["realpath"] += 1
+        return str(repo.parent / "outside.txt") if key == escaping else os.fspath(path)
+
+    monkeypatch.setattr(agent_tools._glob_module, "glob", lambda pattern, recursive: matches)
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    result = agent_tools._tool_glob(str(repo), "**/*.py")
+    monkeypatch.undo()
+    expected = sorted(names)
+    del expected[3]
+    assert result == "\n".join(expected[:500])
+    # Each match is looked at once per name below the root (three), and only until the cap; the
+    # pattern's own check adds at most one look per name of the pattern.
+    assert counted["realpath"] <= 501
+    assert counted["lstat"] <= 501 * 3 + 2
+
+
 def test_given_a_glob_pattern_outside_the_repository_when_globbed_then_it_is_denied(repo):
     assert agent_tools._tool_glob(str(repo), "../*.txt") == OUTSIDE_REFUSAL
 
