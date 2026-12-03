@@ -320,6 +320,15 @@ describe('Feature: Bash sort never writes a file', () => {
         'sort -S 1 --t=src src/a.js',
         'sort -S 1 --temp=src src/a.js',
         'sort -S 1 --temporary-dir src src/a.js',
+        // The short forms alone (a cluster of one letter) and the full long names.
+        'sort -T src src/a.js',
+        'sort -Tsrc src/a.js',
+        'sort -o new.txt src/a.js',
+        'sort -onew.txt src/a.js',
+        'sort --temporary-directory=src src/a.js',
+        'sort --temporary-directory src src/a.js',
+        'sort --output=new.txt src/a.js',
+        'sort --output new.txt src/a.js',
       ];
       await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
     },
