@@ -612,6 +612,9 @@ const GIT_CONFIG_TABLE = Object.freeze([
   ['mailmap.file', ''],
   ['core.excludesFile', ''],
   ['core.attributesFile', ''],
+  // A folder shaped like a git directory is not taken as a repository unless git is told so: its
+  // own configuration could name a work tree outside it.
+  ['safe.bareRepository', 'explicit'],
 ]);
 const GIT_TABLE_VARIABLES = Object.freeze({});
 

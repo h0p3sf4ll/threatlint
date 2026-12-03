@@ -731,6 +731,22 @@ const CASES = [
       acted: prints('outside content'),
     }),
   },
+  {
+    id: 'a folder shaped like a git directory whose configuration names an outside work tree, with git status',
+    rows: ['safe.bareRepository'],
+    since: [2, 38],
+    build: scratch => {
+      const outside = path.join(scratch.folder, 'outside-tree');
+      scratch.write(path.join(outside, 'outside-file-name.txt'), 'outside\n');
+      const root = path.join(scratch.folder, 'bare-root');
+      scratch.git(scratch.folder, 'init', '-q', '--bare', root);
+      scratch.append(
+        path.join(root, 'config'),
+        `[core]\n\tbare = false\n\tworktree = ${Scratch.text(outside)}\n`,
+      );
+      return { root, command: 'git status --porcelain', acted: prints('outside-file-name') };
+    },
+  },
 ];
 
 describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {

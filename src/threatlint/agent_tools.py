@@ -512,6 +512,9 @@ _GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
     ("mailmap.file", ""),
     ("core.excludesFile", ""),
     ("core.attributesFile", ""),
+    # A folder shaped like a git directory is not taken as a repository unless git is told so:
+    # its own configuration could name a work tree outside it.
+    ("safe.bareRepository", "explicit"),
 )
 _GIT_TABLE_VARIABLES: dict[str, str] = {}
 

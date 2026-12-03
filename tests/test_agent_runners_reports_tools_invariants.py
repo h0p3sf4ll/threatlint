@@ -1193,6 +1193,22 @@ def _submodule_of_another_repository(setting: str, command: str, needle: str):
     return build
 
 
+def _bare_repository_as_the_folder(command: str):
+    def build(scratch: _Scratch):
+        """The reviewed folder is itself shaped like a git directory (HEAD, objects, refs, config),
+        and its configuration names a work tree outside it."""
+        outside = scratch.folder / "outside-tree"
+        scratch.write(outside / "outside-file-name.txt", "outside\n")
+        root = scratch.folder / "bare-root"
+        scratch.git(scratch.folder, "init", "-q", "--bare", str(root))
+        scratch.append(
+            root / "config", f"[core]\n\tbare = false\n\tworktree = {scratch.text(outside)}\n"
+        )
+        return root, command, _Evidence(prints="outside-file-name")
+
+    return build
+
+
 _CASES = [
     _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
     _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
@@ -1325,6 +1341,19 @@ _CASES = [
             "outside content",
         ),
         rows=("submodule.recurse",),
+    ),
+    # git lists the files of the outside work tree.
+    _Case(
+        "safe.bareRepository-status",
+        _bare_repository_as_the_folder("git status --porcelain"),
+        rows=("safe.bareRepository",),
+        since=(2, 38),
+    ),
+    _Case(
+        "safe.bareRepository-ls-files",
+        _bare_repository_as_the_folder("git ls-files --others"),
+        rows=("safe.bareRepository",),
+        since=(2, 38),
     ),
 ]
 

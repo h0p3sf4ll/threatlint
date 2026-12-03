@@ -15,7 +15,8 @@
     ["submodule.recurse", "false"],
     ["mailmap.file", ""],
     ["core.excludesFile", ""],
-    ["core.attributesFile", ""]
+    ["core.attributesFile", ""],
+    ["safe.bareRepository", "explicit"]
   ],
   "environment": {}
 }
