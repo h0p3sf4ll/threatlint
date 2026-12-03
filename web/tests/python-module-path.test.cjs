@@ -434,14 +434,14 @@ describe(
       ['an empty entry', ''],
       ['a "." entry', '.'],
     ]) {
-      it(`Scenario: Defect, pinned as it is today: Given a PYTHONPATH with ${label}, when the report writer converts a report to PDF, then the converter imports a made-up module from the working folder`, async t => {
+      it(`Scenario: Given a PYTHONPATH with ${label}, when the report writer converts a report to PDF, then the converter does not import a made-up module from the working folder`, async t => {
         userPythonPath(t, [entry]);
         const start = await startPdfConversion(t);
         assert.equal(start.options.cwd, undefined, 'the converter inherits the Workbench folder');
         const { folder, name } = plantProbe(t);
         const result = replayScript(start, `import ${name}; print(${name}.__file__)`, folder);
-        assert.equal(result.status, 0, result.stderr);
-        assert.ok(sameFile(result.stdout.trim(), path.join(folder, `${name}.py`)), result.stdout);
+        assert.notEqual(result.status, 0, 'the made-up module in the working folder was imported');
+        assert.match(result.stderr, new RegExp(`ModuleNotFoundError: No module named '${name}'`));
       });
     }
 

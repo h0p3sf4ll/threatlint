@@ -48,6 +48,14 @@ function childPythonPath(extra, root = pythonPath()) {
   return [root, ...absoluteEntries(extra)].join(path.delimiter);
 }
 
+/**
+ * The PYTHONPATH of a Python child that does not import the package (the keyring probe, the PDF
+ * converter): the absolute entries of value only, or an empty value, which Python reads as unset.
+ */
+function absolutePythonPath(value) {
+  return absoluteEntries(value).join(path.delimiter);
+}
+
 // The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
 let chosenPython;
 function python() {
@@ -71,11 +79,7 @@ function python() {
         encoding: 'utf8',
         timeout: 10_000,
         windowsHide: true,
-        // Python reads an empty PYTHONPATH as unset.
-        env: {
-          ...process.env,
-          PYTHONPATH: absoluteEntries(process.env.PYTHONPATH).join(path.delimiter),
-        },
+        env: { ...process.env, PYTHONPATH: absolutePythonPath(process.env.PYTHONPATH) },
       },
     );
     return Number(probe.stdout?.trim()) || 0;
@@ -188,4 +192,5 @@ module.exports = {
   setupStatus,
   pythonArgs,
   childPythonPath,
+  absolutePythonPath,
 };
