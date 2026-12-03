@@ -39,7 +39,9 @@ const WORKBENCH_CLOSING =
 const REGENERATE =
   'If this change is intended, regenerate the golden deliberately and review its ' +
   'diff:\n  cd web && THREATLINT_UPDATE_GOLDEN=1 node --test tests/agent-contract.test.cjs\n' +
-  '  THREATLINT_UPDATE_GOLDEN=1 PYTHONPATH=src python -m pytest tests/test_agent_contract.py';
+  '  THREATLINT_UPDATE_GOLDEN=1 PYTHONPATH=src python -m pytest tests/test_agent_contract.py\n' +
+  'The same flag also rewrites web/tests/fixtures/agent-public.golden.json when ' +
+  'web/tests/agent-roles.test.cjs runs with it; review both diffs.';
 const REWRITTEN = UPDATE && 'golden rewritten: tests/fixtures/agent-ledger.json';
 
 // ---------------------------------------------------------------------------------------------

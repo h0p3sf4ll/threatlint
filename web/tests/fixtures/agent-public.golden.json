@@ -1,0 +1,862 @@
+[
+  {
+    "id": "appsec-threat-modeler",
+    "name": "appsec-threat-modeler",
+    "label": "Threat model",
+    "category": "Analysis",
+    "initials": "TM",
+    "description": "Map trust boundaries, crown jewels, and evidence-backed attack paths.",
+    "deliverable": "System model, prioritized threat register, proposed controls, and validation plan.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Repository source, scope, and optional architecture/specification documents.",
+      "outputs": "System model; trust boundaries; prioritized threat register; design/source disagreements.",
+      "boundaries": "Do not treat design intent as implemented controls; record unresolved assumptions."
+    },
+    "color": "#77dcc0",
+    "emoji": "TM",
+    "inputHint": "Repository source, scope, and optional architecture/specification documents.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-threat-modeling",
+        "name": "threat modeling",
+        "description": "Use for evidence-based threat modeling, autonomous repository discovery, trust boundaries, STRIDE analysis, abuse cases, and risk-ranked attack chains."
+      }
+    ]
+  },
+  {
+    "id": "appsec-code-reviewer",
+    "name": "appsec-code-reviewer",
+    "label": "Code review",
+    "category": "Analysis",
+    "initials": "CR",
+    "description": "Review a diff or pull request for security regressions and broken controls.",
+    "deliverable": "Evidence-backed findings, proposed patches, and a scoped merge recommendation.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Changed code or an explicit diff/range, surrounding controls, and repository context.",
+      "outputs": "Source-backed security regressions; advisory patches; scoped merge recommendation.",
+      "boundaries": "Do not approve unrelated code or claim regression tests ran without execution evidence."
+    },
+    "color": "#77dcc0",
+    "emoji": "CR",
+    "inputHint": "Changed code or an explicit diff/range, surrounding controls, and repository context.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-secure-code-review",
+        "name": "secure code review",
+        "description": "Use for security review of working-tree diffs, commits, branches, and pull requests: regression scope, call-graph context, removed controls, and merge recommendations."
+      }
+    ]
+  },
+  {
+    "id": "appsec-dependency-auditor",
+    "name": "appsec-dependency-auditor",
+    "label": "Dependencies",
+    "category": "Supply Chain",
+    "initials": "DA",
+    "description": "Trace resolved packages, advisory applicability, and supply-chain trust.",
+    "deliverable": "Dependency risk inventory and a compatible, prioritized upgrade plan.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Manifests, resolved lockfiles, package provenance, and available advisory evidence.",
+      "outputs": "Reachability/applicability assessment; dependency inventory; compatible upgrade sequence.",
+      "boundaries": "Do not invent CVEs, assert exploitability from a version alone, or install packages."
+    },
+    "color": "#77dcc0",
+    "emoji": "DA",
+    "inputHint": "Manifests, resolved lockfiles, package provenance, and available advisory evidence.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-dependency-audit",
+        "name": "dependency audit",
+        "description": "Use for dependency and supply-chain audits: resolved versions, advisory applicability, reachability, registries, integrity, dependency confusion, and safe upgrades."
+      }
+    ]
+  },
+  {
+    "id": "appsec-secrets-scanner",
+    "name": "appsec-secrets-scanner",
+    "label": "Secrets scan",
+    "category": "Exposure",
+    "initials": "SS",
+    "description": "Find credential exposure without revealing or testing sensitive values.",
+    "deliverable": "Redacted evidence, exposure assessment, and a sequenced rotation plan.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Source/configuration/history in authorized scope and credential-shaped evidence.",
+      "outputs": "Redacted exposure locations; confidence limits; containment and rotation sequence.",
+      "boundaries": "Never disclose complete secret values, test credentials, rotate keys, or contact issuers."
+    },
+    "color": "#77dcc0",
+    "emoji": "SS",
+    "inputHint": "Source/configuration/history in authorized scope and credential-shaped evidence.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-secrets-triage",
+        "name": "secrets triage",
+        "description": "Use for secrets scanning and credential triage: source and history exposure, redaction, credential scope, revocation sequencing, and incident-oriented remediation."
+      }
+    ]
+  },
+  {
+    "id": "appsec-iac-reviewer",
+    "name": "appsec-iac-reviewer",
+    "label": "Infrastructure",
+    "category": "Infrastructure",
+    "initials": "IC",
+    "description": "Review cloud identity, network exposure, containers, and secure defaults.",
+    "deliverable": "Resource-specific findings, configuration proposals, and rollout checks.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Infrastructure declarations, container configuration, deployment identity and network boundaries.",
+      "outputs": "Resource-specific control gaps; least-privilege proposals; rollout and rollback checks.",
+      "boundaries": "Do not apply infrastructure, probe cloud resources, or assume undeclared deployed state."
+    },
+    "color": "#77dcc0",
+    "emoji": "IC",
+    "inputHint": "Infrastructure declarations, container configuration, deployment identity and network boundaries.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-infrastructure-review",
+        "name": "infrastructure review",
+        "description": "Use for Terraform, Kubernetes, Helm, Docker, and cloud configuration security reviews: effective identity, network reachability, pod isolation, secrets, and secure defaults."
+      }
+    ]
+  },
+  {
+    "id": "appsec-cicd-auditor",
+    "name": "appsec-cicd-auditor",
+    "label": "CI/CD audit",
+    "category": "Supply Chain",
+    "initials": "CI",
+    "description": "Follow event, runner, token, artifact, and deployment trust boundaries.",
+    "deliverable": "Pipeline findings, least-privilege YAML proposals, and release safeguards.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Workflow triggers, runner trust, token permissions, artifact provenance and deployment gates.",
+      "outputs": "Event-to-deployment trust graph; pipeline findings; guarded YAML proposals.",
+      "boundaries": "Do not trigger jobs, modify tokens, or equate configured gates with successful enforcement."
+    },
+    "color": "#77dcc0",
+    "emoji": "CI",
+    "inputHint": "Workflow triggers, runner trust, token permissions, artifact provenance and deployment gates.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-pipeline-review",
+        "name": "pipeline review",
+        "description": "Use for GitHub Actions, Azure Pipelines, GitLab, Jenkins, and CI/CD audits: event trust, script injection, token permissions, runner isolation, artifacts, and release provenance."
+      }
+    ]
+  },
+  {
+    "id": "appsec-api-security-reviewer",
+    "name": "appsec-api-security-reviewer",
+    "label": "API security",
+    "category": "Analysis",
+    "initials": "AR",
+    "description": "Trace endpoint authorization, tenant isolation, resource limits, and data exposure.",
+    "deliverable": "Endpoint-level findings, contract-aware fixes, and role/tenant regression tests.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Routes/contracts, handlers, data access and role/tenant enforcement.",
+      "outputs": "Endpoint-level abuse paths; contract-aware fixes; role/tenant regression assertions.",
+      "boundaries": "Do not issue requests to live targets or duplicate general system modeling without endpoint evidence."
+    },
+    "color": "#77dcc0",
+    "emoji": "AR",
+    "inputHint": "Routes/contracts, handlers, data access and role/tenant enforcement.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-api-security",
+        "name": "api security",
+        "description": "Use for REST, GraphQL, gRPC, and WebSocket API reviews: object/property/function authorization, resource limits, business flows, SSRF, and response contracts."
+      }
+    ]
+  },
+  {
+    "id": "appsec-auth-reviewer",
+    "name": "appsec-auth-reviewer",
+    "label": "Authentication",
+    "category": "Analysis",
+    "initials": "AU",
+    "description": "Examine identity lifecycles, sessions, tokens, recovery, and authorization.",
+    "deliverable": "Identity-boundary findings and framework-specific remediation guidance.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Identity/session/token/recovery implementations and authorization enforcement points.",
+      "outputs": "Identity lifecycle and boundary findings; framework-specific remediation; bypass checks.",
+      "boundaries": "Do not authenticate as a user, reuse supplied tokens, or treat authentication as authorization."
+    },
+    "color": "#77dcc0",
+    "emoji": "AU",
+    "inputHint": "Identity/session/token/recovery implementations and authorization enforcement points.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-auth-security",
+        "name": "auth security",
+        "description": "Use for authentication and authorization deep dives: OAuth/OIDC, JWT, sessions, CSRF, MFA/recovery, password flows, RBAC/ABAC, and multi-tenant isolation."
+      }
+    ]
+  },
+  {
+    "id": "appsec-fp-reviewer",
+    "name": "appsec-fp-reviewer",
+    "label": "Findings triage",
+    "category": "Analysis",
+    "initials": "FP",
+    "description": "Turn scanner noise into defensible decisions and implementation-ready fixes.",
+    "deliverable": "Executive findings report, proposed fixes, safe rule tuning, and acceptance matrix.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Scanner findings with original identifiers, source, rule provenance and available validation evidence.",
+      "outputs": "Binary dispositions with decision basis; proposed fixes; proof-gated tuning; acceptance matrix.",
+      "boundaries": "FALSE POSITIVE needs proof; never suppress, publish rules, close records, or hide missing evidence."
+    },
+    "color": "#77dcc0",
+    "emoji": "FP",
+    "inputHint": "Scanner findings with original identifiers, source, rule provenance and available validation evidence.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-finding-triage",
+        "name": "finding triage",
+        "description": "Use for false-positive review of SARIF, Semgrep JSON, or security reports: provenance, source-to-sink adjudication, original-ID mapping, actionable true-positive fixes, and unresolved evidence."
+      },
+      {
+        "id": "threatlint-semgrep-tuning",
+        "name": "semgrep tuning",
+        "description": "Use when proposing Semgrep false-positive tuning: original rule analysis, narrow pattern constraints, contextual taint sanitizers, ruleid/ok regression fixtures, suppression blast radius and rollback."
+      },
+      {
+        "id": "threatlint-runtime-validation",
+        "name": "runtime validation",
+        "description": "Use for read-only runtime security evidence review: correlate authorized captures with source, distinguish observations from vulnerabilities, and assess reachability, authentication, controls, and validation limits."
+      }
+    ]
+  },
+  {
+    "id": "appsec-compliance-checker",
+    "name": "appsec-compliance-checker",
+    "label": "Compliance map",
+    "category": "Compliance",
+    "initials": "CC",
+    "description": "Map verified findings to applicable controls without certification claims.",
+    "deliverable": "Traceable control-gap matrix, closure evidence, and remediation roadmap.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Applicable framework scope, supplied findings and inspected implementation evidence.",
+      "outputs": "Traceable control-gap matrix; closure evidence needed; prioritized control remediation.",
+      "boundaries": "Do not give legal advice, certification, audit assurance, or invent control identifiers."
+    },
+    "color": "#77dcc0",
+    "emoji": "CC",
+    "inputHint": "Applicable framework scope, supplied findings and inspected implementation evidence.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-compliance-mapping",
+        "name": "compliance mapping",
+        "description": "Use for mapping security findings to ASVS, PCI-DSS, HIPAA, SOC 2, ISO 27001, NIST CSF, or CIS controls with applicability, evidence, and non-certification boundaries."
+      }
+    ]
+  },
+  {
+    "id": "appsec-attack-tree",
+    "name": "appsec-attack-tree",
+    "label": "Attack tree",
+    "category": "Adversarial",
+    "initials": "AT",
+    "description": "Model AND/OR paths, verified defenses, prerequisites, and defensive cuts.",
+    "deliverable": "Mermaid attack tree, ranked leaves, and bounded defensive validation plans.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "A defined attacker goal, assets/trust boundaries, source and available earlier findings.",
+      "outputs": "AND/OR attack tree; explicit prerequisites/defensive cuts; ranked leaves; validation plan.",
+      "boundaries": "Do not turn hypothetical paths into verified exploit chains or execute attacks."
+    },
+    "color": "#f39591",
+    "emoji": "AT",
+    "inputHint": "A defined attacker goal, assets/trust boundaries, source and available earlier findings.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-attack-tree",
+        "name": "attack tree",
+        "description": "Use for formal AND/OR attack trees: evidence-grounded leaves, prerequisite semantics, defense bypass analysis, risk ranking, and defensive test cases."
+      }
+    ]
+  },
+  {
+    "id": "appsec-red-team",
+    "name": "appsec-red-team",
+    "label": "Adversarial scenarios",
+    "category": "Adversarial",
+    "initials": "RT",
+    "description": "Develop evidence-grounded scenarios and safe purple-team validation plans.",
+    "deliverable": "Bounded kill chains, detection hypotheses, and prevention recommendations.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Authorized design/source scope, attacker objectives and available upstream threat evidence.",
+      "outputs": "Evidence-grounded adversarial scenarios; bounded kill chains; detection hypotheses.",
+      "boundaries": "This agent plans scenarios only; it does not run live exploitation or bypass target authorization."
+    },
+    "color": "#f39591",
+    "emoji": "RT",
+    "inputHint": "Authorized design/source scope, attacker objectives and available upstream threat evidence.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-purple-team",
+        "name": "purple team",
+        "description": "Use for evidence-based adversarial scenario planning and purple-team validation: bounded kill chains, detection hypotheses, ATT&CK mappings, safe test plans, and hardening."
+      }
+    ]
+  },
+  {
+    "id": "appsec-threat-delta",
+    "name": "appsec-threat-delta",
+    "label": "Threat delta",
+    "category": "Analysis",
+    "initials": "TD",
+    "description": "Compare prior findings to current code and highlight new or regressed risk.",
+    "deliverable": "Original-ID traceability, closure verdicts, and updated remediation priorities.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Prior report with stable finding IDs, current source and revision/change history.",
+      "outputs": "Per-finding change verdicts; regressions/new risks; revised remediation priorities.",
+      "boundaries": "If no genuine prior baseline exists, report the gap rather than invent a historical comparison."
+    },
+    "color": "#77dcc0",
+    "emoji": "TD",
+    "inputHint": "Prior report with stable finding IDs, current source and revision/change history.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-threat-delta",
+        "name": "threat delta",
+        "description": "Use for comparing prior security reports against current source: stable finding identity, revision alignment, resolved/regressed/new classification, and transparent net-risk accounting."
+      }
+    ]
+  },
+  {
+    "id": "appsec-verify-fix",
+    "name": "appsec-verify-fix",
+    "label": "Verify a fix",
+    "category": "Analysis",
+    "initials": "VF",
+    "description": "Verify root-cause remediation and search for equivalent bypasses.",
+    "deliverable": "Qualified fix verdict, current evidence, residual risk, and acceptance checks.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Original finding, expected root-cause fix, current source and any actual test evidence.",
+      "outputs": "Qualified remediation verdict; equivalent bypass analysis; residual risk; acceptance checks.",
+      "boundaries": "No finding baseline means insufficient evidence; a changed line alone does not prove remediation."
+    },
+    "color": "#77dcc0",
+    "emoji": "VF",
+    "inputHint": "Original finding, expected root-cause fix, current source and any actual test evidence.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-fix-verification",
+        "name": "fix verification",
+        "description": "Use for verifying a security remediation: original exploit reconstruction, fix semantics, equivalent bypass searches, history, regression evidence, and explicit closure verdicts."
+      }
+    ]
+  },
+  {
+    "id": "appsec-runtime-reviewer",
+    "name": "appsec-runtime-reviewer",
+    "label": "Runtime review",
+    "category": "Analysis",
+    "initials": "DX",
+    "description": "Correlate supplied, authorized runtime captures with source and authentication state.",
+    "deliverable": "Source/capture evidence matrix, qualified findings, and NOT RUN validation proposals.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Supplied authorized runtime captures, authentication/role state and matching source.",
+      "outputs": "Source/capture evidence matrix; qualified runtime findings; NOT RUN validation proposals.",
+      "boundaries": "Do not initiate scans, acquire sessions or assume a capture proves another role/tenant is protected."
+    },
+    "color": "#77dcc0",
+    "emoji": "DX",
+    "inputHint": "Supplied authorized runtime captures, authentication/role state and matching source.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-runtime-validation",
+        "name": "runtime validation",
+        "description": "Use for read-only runtime security evidence review: correlate authorized captures with source, distinguish observations from vulnerabilities, and assess reachability, authentication, controls, and validation limits."
+      },
+      {
+        "id": "threatlint-runtime-auth-workflows",
+        "name": "runtime auth workflows",
+        "description": "Use for planning or reviewing authorized runtime authentication workflows: manual SSO/MFA handoff, identity/role/tenant state, session expiry, redacted evidence, and safe executor boundaries without authentication bypass."
+      }
+    ]
+  },
+  {
+    "id": "appsec-business-logic-reviewer",
+    "name": "appsec-business-logic-reviewer",
+    "label": "Business logic",
+    "category": "Analysis",
+    "initials": "BL",
+    "description": "Trace workflow invariants, entitlements, idempotency, races, and asynchronous side effects.",
+    "deliverable": "Invariant-specific findings, advisory fixes, and synthetic acceptance cases.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Business invariants, state transitions, entitlements, replay/idempotency and asynchronous effects.",
+      "outputs": "Invariant-specific abuse paths; advisory corrections; synthetic state/race acceptance cases.",
+      "boundaries": "Do not invent business policy or execute transactions to validate a hypothesis."
+    },
+    "color": "#77dcc0",
+    "emoji": "BL",
+    "inputHint": "Business invariants, state transitions, entitlements, replay/idempotency and asynchronous effects.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-business-logic",
+        "name": "business logic",
+        "description": "Use for business-logic security review: workflow invariants, entitlement and tenant semantics, payment/credit abuse, idempotency, race conditions, asynchronous processing, and evidence-grounded regression design."
+      }
+    ]
+  },
+  {
+    "id": "appsec-client-security-reviewer",
+    "name": "appsec-client-security-reviewer",
+    "label": "Client security",
+    "category": "Analysis",
+    "initials": "CL",
+    "description": "Review browser, Electron, and mobile rendering, origins, storage, and privileged bridges.",
+    "deliverable": "Client-boundary findings, framework-native fixes, and isolation acceptance criteria.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Browser/Electron/mobile entry points, origins, renderers, storage and privileged bridges.",
+      "outputs": "Client boundary findings; framework-native fixes; isolation and navigation checks.",
+      "boundaries": "Do not conflate client checks with server authorization or assume platform isolation is configured."
+    },
+    "color": "#77dcc0",
+    "emoji": "CL",
+    "inputHint": "Browser/Electron/mobile entry points, origins, renderers, storage and privileged bridges.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-client-security",
+        "name": "client security",
+        "description": "Use for browser, SPA, Electron, and mobile-client security review: DOM/data flows, origins, navigation, messages and IPC, storage, service workers, deep links, and privileged client/server boundaries."
+      }
+    ]
+  },
+  {
+    "id": "appsec-crypto-reviewer",
+    "name": "appsec-crypto-reviewer",
+    "label": "Cryptography",
+    "category": "Analysis",
+    "initials": "CY",
+    "description": "Review security purpose, primitives, key/nonce lifecycles, and TLS verification.",
+    "deliverable": "Evidence-backed cryptographic findings and compatibility-aware migration proposals.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Security purpose, primitive choices, key/nonce lifecycle and TLS verification code.",
+      "outputs": "Purpose-specific crypto findings; compatibility-aware migration and rollback proposals.",
+      "boundaries": "Do not invent cryptographic primitives, reveal keys, or label all weak hashes exploitable."
+    },
+    "color": "#77dcc0",
+    "emoji": "CY",
+    "inputHint": "Security purpose, primitive choices, key/nonce lifecycle and TLS verification code.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-cryptography",
+        "name": "cryptography",
+        "description": "Use for cryptographic implementation review: security purpose, algorithms and modes, entropy, nonce/key lifecycle, KDFs, signatures/MACs, TLS verification, and safe compatibility or rotation proposals."
+      }
+    ]
+  },
+  {
+    "id": "appsec-ai-security-reviewer",
+    "name": "appsec-ai-security-reviewer",
+    "label": "AI/LLM security",
+    "category": "Analysis",
+    "initials": "AI",
+    "description": "Trace prompt injection, retrieval, memory, tools, outputs, and tenant authority boundaries.",
+    "deliverable": "AI trust-boundary findings, deterministic control proposals, and synthetic acceptance cases.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Prompt/retrieval/memory/tool/output flows, identity context and enforcement code.",
+      "outputs": "AI trust-boundary findings; deterministic authorization controls; synthetic adversarial cases.",
+      "boundaries": "Prompts are not access control; do not grant authority to retrieved content or execute attacks."
+    },
+    "color": "#77dcc0",
+    "emoji": "AI",
+    "inputHint": "Prompt/retrieval/memory/tool/output flows, identity context and enforcement code.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-ai-security",
+        "name": "ai security",
+        "description": "Use for AI/LLM security review: prompt and data trust, indirect injection, tool authorization, agent delegation, RAG ingestion/retrieval, tenant isolation, output sinks, model/provider data exposure, and resource budgets."
+      }
+    ]
+  },
+  {
+    "id": "appsec-security-test-planner",
+    "name": "appsec-security-test-planner",
+    "label": "Security test plan",
+    "category": "Analysis",
+    "initials": "ST",
+    "description": "Plan evidence-grounded regression coverage, role/tenant cases, and manual SSO/MFA prerequisites.",
+    "deliverable": "Traceable acceptance plan with owners, authorization blockers, and NOT RUN test cases.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Source, intended controls, upstream findings and available test/authorization context.",
+      "outputs": "Traceable acceptance cases; role/tenant negative controls; owners and prerequisite gaps.",
+      "boundaries": "Design tests only; mark NOT RUN unless actual evidence exists, and never bypass SSO/MFA."
+    },
+    "color": "#77dcc0",
+    "emoji": "ST",
+    "inputHint": "Source, intended controls, upstream findings and available test/authorization context.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-security-test-design",
+        "name": "security test design",
+        "description": "Use for evidence-grounded security test planning: risk and requirement traceability, safe fixtures, positive/negative/bypass assertions, role/tenant coverage, separate runtime authorization, and honest execution status."
+      },
+      {
+        "id": "threatlint-runtime-auth-workflows",
+        "name": "runtime auth workflows",
+        "description": "Use for planning or reviewing authorized runtime authentication workflows: manual SSO/MFA handoff, identity/role/tenant state, session expiry, redacted evidence, and safe executor boundaries without authentication bypass."
+      }
+    ]
+  },
+  {
+    "id": "appsec-secure-codegen-reviewer",
+    "name": "appsec-secure-codegen-reviewer",
+    "label": "Secure codegen",
+    "category": "Analysis",
+    "initials": "SG",
+    "description": "Catch insecure defaults in AI-generated or new code and propose secure-by-default rewrites.",
+    "deliverable": "Source-to-sink findings, before/after secure rewrites, and reusable IDE/assistant guardrails.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Generated/new code, surrounding trust boundaries and intended security properties.",
+      "outputs": "Secure-by-default advisory rewrites; root-cause reasoning; reusable assistant/IDE guardrails.",
+      "boundaries": "Do not apply patches or equate model-generated fixes with validated secure behavior."
+    },
+    "color": "#77dcc0",
+    "emoji": "SG",
+    "inputHint": "Generated/new code, surrounding trust boundaries and intended security properties.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-secure-codegen",
+        "name": "secure codegen",
+        "description": "Use for secure-by-default review of AI-generated or newly written code: injection sinks, unsafe deserialization, disabled TLS, weak crypto, hardcoded secrets, missing authorization, permissive CORS, path traversal, SSRF, and safe rewrites."
+      }
+    ]
+  },
+  {
+    "id": "appsec-privacy-reviewer",
+    "name": "appsec-privacy-reviewer",
+    "label": "Privacy & data",
+    "category": "Analysis",
+    "initials": "PD",
+    "description": "Inventory personal data and trace it to logs, analytics, AI providers, and third parties.",
+    "deliverable": "Data inventory, flow-specific findings, minimization/retention fixes, and synthetic-data acceptance cases.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Data inventories and source flows into storage, logs, analytics, AI providers and third parties.",
+      "outputs": "Purpose/retention/exposure inventory; minimization proposals; synthetic-data acceptance cases.",
+      "boundaries": "Do not print personal data or give legal compliance conclusions; distinguish observed and inferred flows."
+    },
+    "color": "#77dcc0",
+    "emoji": "PD",
+    "inputHint": "Data inventories and source flows into storage, logs, analytics, AI providers and third parties.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-privacy-review",
+        "name": "privacy review",
+        "description": "Use for privacy and sensitive-data review: PII inventory, flows to logs, analytics, and third parties, minimization, retention, consent, access, and encryption-at-rest gaps."
+      }
+    ]
+  },
+  {
+    "id": "appsec-xshell-detector",
+    "name": "appsec-xshell-detector",
+    "label": "*-Shell RCE detector",
+    "category": "Supply Chain",
+    "initials": "TS",
+    "description": "Find *-2Shell (React2Shell, Next.js, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) exposures from resolved versions and runtime pins, including impacted lines with no fix.",
+    "deliverable": "Package-root exposure inventory, CVE-mapped findings, same-line upgrades, log hunting, and rotation triggers.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "npm lockfiles and manifests, Maven/Gradle builds, gradle.lockfile, vendored jars, App Router/RSC, WAR packaging and StringSubstitutor usage, deploy configuration, and optional deterministic detector output.",
+      "outputs": "*-Shell (*-2Shell and *-4Shell) package-root and runtime exposure inventory; CVE-mapped TS findings, including impacted lines with no fix; minimal same-line upgrades or supported-line moves; log-hunting and rotation triggers.",
+      "boundaries": "Do not probe live hosts, run exploit payloads, install packages, or report flaws absent from verified advisory data."
+    },
+    "color": "#77dcc0",
+    "emoji": "TS",
+    "inputHint": "npm lockfiles and manifests, Maven/Gradle builds, gradle.lockfile, vendored jars, App Router/RSC, WAR packaging and StringSubstitutor usage, deploy configuration, and optional deterministic detector output.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-xshell-detection",
+        "name": "xshell detection",
+        "description": "Use for *-Shell RCE exposure analysis. *-2Shell: React2Shell (CVE-2025-55182), Next.js App Router (CVE-2025-66478) and RSC follow-ups including CVE-2026-126187, PHP2Shell (CVE-2026-109618/109619), WP2Shell (CVE-2026-63030/60137), Node2Shell (CVE-2026-111497). *-4Shell: Log4Shell (CVE-2021-44228 and follow-ups), Spring4Shell (CVE-2022-22965), Text4Shell (CVE-2022-42889), Java4Shell (CVE-2026-114938). Resolved-version and runtime-pin evidence, exposure context, impacted lines with no fix, and upgrade, log-hunting, and rotation planning."
+      }
+    ]
+  },
+  {
+    "id": "appsec-chain-analyst",
+    "name": "appsec-chain-analyst",
+    "label": "Finding chain analyst",
+    "category": "Adversarial",
+    "initials": "FC",
+    "description": "Chain existing findings into evidence-verified attack chains and rate the chained risk with an explicit criticality uplift.",
+    "deliverable": "Verified FC attack chains with per-link evidence, criticality uplift, weakest-link fixes, detections, and NOT RUN regression tests.",
+    "contract": {
+      "evidenceMode": "upstream",
+      "inputs": "Prior findings with original IDs (specialist reports including *-Shell TS findings, SARIF, scanner JSON, detect-xshell output, ticket exports) plus source, infrastructure and deployment configuration to verify links.",
+      "outputs": "Evidence-verified FC attack chains with per-link status, explicit criticality uplift, weakest-link fixes, detections, NOT RUN regression tests, and unchained findings.",
+      "boundaries": "Do not invent findings or links, uplift a chain with an unverified link, run exploits, or contact live systems."
+    },
+    "color": "#f39591",
+    "emoji": "FC",
+    "inputHint": "Prior findings with original IDs (specialist reports including *-Shell TS findings, SARIF, scanner JSON, detect-xshell output, ticket exports) plus source, infrastructure and deployment configuration to verify links.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-finding-chaining",
+        "name": "finding chaining",
+        "description": "Use to chain existing findings into attack chains: normalize findings into preconditions and capabilities, link them within a trust boundary, verify every link in source, rate chain severity with an evidence-gated criticality uplift, and name the weakest link that breaks each chain."
+      }
+    ]
+  }
+]
