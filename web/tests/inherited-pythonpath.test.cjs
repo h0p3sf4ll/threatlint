@@ -193,3 +193,37 @@ describe('Feature: keepAbsolutePythonPath is the Workbench rule for PYTHONPATH o
     assert.deepEqual(keepAbsolutePythonPath({ PATH: '/usr/bin' }, 'darwin'), { PATH: '/usr/bin' });
   });
 });
+
+describe('Feature: the VS Code extension applies the same PYTHONPATH rule as the Workbench', () => {
+  // The extension is packaged on its own and cannot load web/lib, so program.js keeps a copy.
+  const workbench = require(PROGRAM_SEARCH).absolutePythonPath;
+  const extension = require(path.join(ROOT, 'ide', 'vscode', 'program.js')).absolutePythonPath;
+
+  it('Scenario: Given the same PYTHONPATH values on Windows, macOS and Linux, when both rules are applied, then they keep the same entries', () => {
+    const entries = [
+      '',
+      '.',
+      'src',
+      '..',
+      'C:\\py',
+      'C:py',
+      '\\py',
+      '/opt/py',
+      '\\\\srv\\py',
+      '"C:\\q"',
+    ];
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      const delimiter = platform === 'win32' ? ';' : ':';
+      for (const a of entries)
+        for (const b of entries) {
+          const value = [a, b, '/usr/lib'].join(delimiter);
+          assert.equal(
+            extension(value, platform),
+            workbench(value, platform),
+            `${platform} ${value}`,
+          );
+        }
+      assert.equal(extension(undefined, platform), workbench(undefined, platform));
+    }
+  });
+});

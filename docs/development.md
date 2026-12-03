@@ -322,7 +322,10 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   configured path with a folder is used as it is. Every program it starts
   gets its own environment from `childOptions` in the same module (a copy
   with `NoDefaultCurrentDirectoryInExePath` on Windows), so that program's own
-  children follow the rule too.
+  children follow the rule too. On every system that copy also keeps only the
+  absolute entries of `PYTHONPATH`, the Workbench's rule, which
+  `web/tests/inherited-pythonpath.test.cjs` compares with the extension's
+  copy.
 
 ## Find the right source
 

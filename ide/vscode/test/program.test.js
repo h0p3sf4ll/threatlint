@@ -143,17 +143,30 @@ describe('Feature: the programs the extension starts keep the Windows search rul
  * Python console script) the extension starts there.
  */
 describe('Feature: the programs the extension starts and the host PYTHONPATH', () => {
-  it('Scenario: Defect, pinned as it is today: Given a Windows host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the copy carries it unchanged', () => {
+  it('Scenario: Given a Windows host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the copy keeps the absolute folder only and the host is unchanged', () => {
     const host = { PATH: 'C:\\tools', PYTHONPATH: ';C:\\py;.' };
-    assert.equal(childEnv({ env: host, platform: 'win32' }).PYTHONPATH, ';C:\\py;.');
+    assert.equal(childEnv({ env: host, platform: 'win32' }).PYTHONPATH, 'C:\\py');
+    assert.equal(host.PYTHONPATH, ';C:\\py;.');
   });
 
-  it('Scenario: Defect, pinned as it is today: Given a macOS or Linux host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the child inherits it unchanged', () => {
+  it('Scenario: Given a Windows host PythonPath spelt in another case with only relative entries when a child environment is made then the copy has no PYTHONPATH in any case', () => {
+    const env = childEnv({ env: { PATH: 'C:\\tools', PythonPath: '.;src' }, platform: 'win32' });
+    assert.deepEqual(env, { PATH: 'C:\\tools', NoDefaultCurrentDirectoryInExePath: '1' });
+  });
+
+  it('Scenario: Given a macOS or Linux host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the child gets its own copy with the absolute folder only and the host is unchanged', () => {
     for (const platform of ['darwin', 'linux']) {
-      assert.equal(
-        childEnv({ env: { PATH: '/usr/bin', PYTHONPATH: ':/opt/py:.' }, platform }),
-        undefined,
-      );
+      const host = { PATH: '/usr/bin', PYTHONPATH: ':/opt/py:.' };
+      assert.deepEqual(childEnv({ env: host, platform }), {
+        PATH: '/usr/bin',
+        PYTHONPATH: '/opt/py',
+      });
+      assert.equal(host.PYTHONPATH, ':/opt/py:.');
+      const options = { cwd: '/work' };
+      assert.deepEqual(childOptions(options, { env: host, platform }), {
+        cwd: '/work',
+        env: { PATH: '/usr/bin', PYTHONPATH: '/opt/py' },
+      });
     }
   });
 
