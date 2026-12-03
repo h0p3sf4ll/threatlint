@@ -2936,9 +2936,7 @@ const DIRECTION_ROWS = [
 ];
 // The rows Chromium draws in another order than they are written, measured through the rendering
 // proof's direction-* rows of the same sources (DRAWN_ORDER): only dir="rtl" around a path, a line
-// range or a version range is left (with markers inside, their Latin letters keep the order), and
-// the Arabic number mark above (U+0605, drawn 0px wide) on both sides of an arrow or a parent path,
-// which Chromium draws "a >- b" and "x /.. y".
+// range or a version range is left (with markers inside, their Latin letters keep the order).
 const REORDERED_TODAY = new Set([
   'a span with dir="rtl" around a relative path',
   'a span with dir="rtl" around a line range',
