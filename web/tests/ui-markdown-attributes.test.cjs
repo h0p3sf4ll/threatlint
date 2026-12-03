@@ -2474,8 +2474,9 @@ describe('Feature: a bidi override character in untrusted Markdown', () => {
  * and "2.17.0 - 2.17.1" as "2.17.1 - 2.17.0"; on a block, "/etc/passwd." is drawn ".etc/passwd/".
  * An embedding, an isolate or a mark alone moves nothing. The kernel leaves all of it exactly as
  * written: a defect, pinned here as it is today until the next package marks it. The characters
- * are built from their numbers. A row is [given, Markdown, the text the container shows (rows
- * end their text with a new line as marked writes it), the tag that carries dir (or null)].
+ * are built from their numbers. A row is [given, Markdown, the exact text the container shows
+ * (rows end their text with a new line as marked writes it), the elements the container holds in
+ * document order, each with its dir value as elementsOf writes them].
  */
 const RLE = String.fromCharCode(0x202b);
 const RLM = String.fromCharCode(0x200f);
@@ -2489,121 +2490,126 @@ const DIRECTION_ROWS = [
     'an embedding with a mark on both sides of the slash',
     `Fix ${RLE}${SWAPPED}${PDF} first.`,
     `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
-    null,
+    'p',
   ],
   [
     'the same written as numeric references',
     'Fix &#x202B;app.js&#x200F;/&#x200F;src&#x202C; first.',
     `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
-    null,
+    'p',
   ],
   [
     'an embedding with the Arabic letter mark',
     `Fix ${RLE}app.js${ALM}/${ALM}src${PDF} first.`,
     `Fix ${RLE}app.js${ALM}/${ALM}src${PDF} first.\n`,
-    null,
+    'p',
   ],
   [
     'an embedding around three parts',
     `Open ${RLE}c${RLM}/${RLM}b${RLM}/${RLM}a${PDF} now.`,
     `Open ${RLE}c${RLM}/${RLM}b${RLM}/${RLM}a${PDF} now.\n`,
-    null,
+    'p',
   ],
   [
     'a right-to-left isolate with the marks',
     `Fix ${RLI}${SWAPPED}${PDI} first.`,
     `Fix ${RLI}${SWAPPED}${PDI} first.\n`,
-    null,
+    'p',
   ],
   [
     'a first-strong isolate with a leading mark',
     `Fix ${FSI}${RLM}${SWAPPED}${PDI} first.`,
     `Fix ${FSI}${RLM}${SWAPPED}${PDI} first.\n`,
-    null,
+    'p',
   ],
   [
     'a span with dir="rtl" and the marks',
     `Fix <span dir="rtl">${SWAPPED}</span> first.`,
     `Fix ${SWAPPED} first.\n`,
-    'span',
+    'p span[dir=rtl]',
   ],
   [
     'a span with dir="rtl" around a relative path',
     'Open <span dir="rtl">../../etc/passwd</span> now.',
     'Open ../../etc/passwd now.\n',
-    'span',
+    'p span[dir=rtl]',
   ],
   [
     'a span with dir="rtl" around a line range',
     'Lines <span dir="rtl">1 - 2</span> only.',
     'Lines 1 - 2 only.\n',
-    'span',
+    'p span[dir=rtl]',
   ],
   [
     'a span with dir="rtl" around a version range',
     'Use <span dir="rtl">2.17.0 - 2.17.1</span> now.',
     'Use 2.17.0 - 2.17.1 now.\n',
-    'span',
+    'p span[dir=rtl]',
   ],
-  ['a block with dir="rtl"', '<div dir="rtl">/etc/passwd.</div>', '/etc/passwd.', 'div'],
+  ['a block with dir="rtl"', '<div dir="rtl">/etc/passwd.</div>', '/etc/passwd.', 'div[dir=rtl]'],
   [
     'a span with dir="auto" and a leading mark',
     `Fix <span dir="auto">${RLM}${SWAPPED}</span> first.`,
     `Fix ${RLM}${SWAPPED} first.\n`,
-    'span',
+    'p span[dir=auto]',
   ],
   [
     'a bdi with a leading mark',
     `Fix <bdi>${RLM}${SWAPPED}</bdi> first.`,
     `Fix ${RLM}${SWAPPED} first.\n`,
-    null,
+    'p bdi',
   ],
   [
     'an embedding with the marks in a code span',
     `Fix \`${RLE}${SWAPPED}${PDF}\` first.`,
     `Fix ${RLE}${SWAPPED}${PDF} first.\n`,
-    null,
+    'p code',
   ],
   [
     'an embedding with the marks in a fenced block',
     `\`\`\`\n${RLE}${SWAPPED}${PDF}\n\`\`\``,
     `${RLE}${SWAPPED}${PDF}\n\n`,
-    null,
+    'pre code',
   ],
   [
     'an embedding with the marks in a heading',
     `# ${RLE}${SWAPPED}${PDF}`,
     `${RLE}${SWAPPED}${PDF}\n`,
-    null,
+    'h1',
   ],
   [
     "an embedding with the marks in a link's text",
     `[${RLE}${SWAPPED}${PDF}](https://docs.example.test/x)`,
     `${RLE}${SWAPPED}${PDF}\n`,
-    null,
+    'p a',
   ],
   [
     'a table cell with dir="rtl" and the marks',
     `<table><tr><td dir="rtl">${SWAPPED}</td></tr></table>`,
     SWAPPED,
-    'td',
+    'table tr td[dir=rtl]',
   ],
 ];
 // Whether each row reaches the page exactly as written (no marker, nothing removed, dir kept), in
 // each entry point: today, always. The next package is expected to flip this.
-const DIRECTION_AS_WRITTEN = { renderReportMarkdown: true, renderChatMarkdown: true };
+/** The elements below container in document order, each as tag[dir=value] when it has dir. */
+function elementsOf(container) {
+  return [...container.querySelectorAll('*')]
+    .map(element => {
+      const dir = element.getAttribute('dir');
+      return dir === null ? element.localName : `${element.localName}[dir=${dir}]`;
+    })
+    .join(' ');
+}
 
 describe('Feature: right-to-left marks, embeddings, isolates and dir reorder Latin-only text on screen (a defect, pinned as it is today)', () => {
   for (const entry of ENTRIES) {
-    for (const [given, markdown, text, dirTag] of DIRECTION_ROWS) {
-      it(`Defect, pinned as it is today: Given ${given}, when ${entry} renders it, then it reaches the page exactly as DIRECTION_AS_WRITTEN says (every character as written, no marker, and dir kept), although Chromium draws it in another order`, () => {
+    for (const [given, markdown, text, elements] of DIRECTION_ROWS) {
+      it(`Defect, pinned as it is today: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text (every character as written, no marker) and the row's elements with their dir values, although Chromium draws it in another order`, () => {
         const { render } = markdownPage();
         const container = render(entry, markdown);
-        const written =
-          container.textContent === text &&
-          !container.textContent.includes('<U+') &&
-          (dirTag === null || container.querySelector(dirTag)?.hasAttribute('dir') === true);
-        assert.equal(written, DIRECTION_AS_WRITTEN[entry], given);
+        assert.equal(container.textContent, text, given);
+        assert.equal(elementsOf(container), elements, given);
       });
     }
   }
