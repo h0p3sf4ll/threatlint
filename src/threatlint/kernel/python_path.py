@@ -1,0 +1,37 @@
+"""The PYTHONPATH a child process gets: no entry that names a working folder.
+
+child_pythonpath here is a copy of threatlint.tls.child_pythonpath, which tool_env applies. Kernel
+leaves import only the standard library (tests/test_architecture.py), so neither can import the
+other, and the package cannot import tls at its first import without loading ssl. This module
+imports only os. tests/test_inherited_pythonpath.py fails when the two functions differ in any way,
+docstring included: change both together.
+"""
+
+from __future__ import annotations
+
+import os
+
+
+def child_pythonpath(value: str) -> str:
+    """The PYTHONPATH of a child process, without the entries that name a working folder.
+
+    Python makes every entry absolute against the child's working folder at start-up, so an empty
+    entry (a leading, doubled or trailing separator) or a relative one names a folder there: for a
+    batch child the folder it inherits, usually the reviewed repository, and for a tool started by
+    tool_env (a scanner engine, which runs in the scanned repository) that repository. -P cannot
+    leave it out. An empty entry and a relative entry that resolves to this process's own working
+    folder are left out; any other relative entry, such as src in a checkout, is made absolute
+    here as this process read it at start-up, and an absolute entry is kept as it is, in order.
+    An empty result is read by Python as unset.
+    """
+    here = os.path.normcase(os.getcwd())
+    kept = []
+    for entry in value.split(os.pathsep):
+        if not entry:
+            continue
+        if not os.path.isabs(entry):
+            entry = os.path.abspath(entry)
+            if os.path.normcase(entry) == here:
+                continue
+        kept.append(entry)
+    return os.pathsep.join(kept)

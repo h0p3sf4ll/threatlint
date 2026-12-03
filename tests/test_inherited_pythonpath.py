@@ -14,6 +14,7 @@ command line's working folder, imports the package, replaces subprocess.run with
 reports the PYTHONPATH that start gives its child: its own env, or the inherited os.environ.
 """
 
+import ast
 import json
 import os
 import subprocess
@@ -69,6 +70,31 @@ def test_given_a_pythonpath_with_an_empty_entry_the_package_folder_and_dot_when_
     value = os.pathsep.join(["", str(SRC), "."])
     report = _command_line(tmp_path, value)
     assert report["starts"][0]["pythonpath"] == value
+
+
+def _function_tree(path: Path, name: str) -> str:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    assert len(found) == 1, f"{name} in {path}"
+    return ast.dump(found[0], include_attributes=False)
+
+
+def test_given_the_kernel_copy_of_child_pythonpath_when_its_syntax_tree_is_compared_with_tls_then_they_are_identical():
+    # Kernel leaves cannot import each other (tests/test_architecture.py), so the rule has two copies.
+    assert _function_tree(SRC / "threatlint" / "kernel" / "python_path.py", "child_pythonpath") == (
+        _function_tree(SRC / "threatlint" / "tls.py", "child_pythonpath")
+    )
+
+
+def test_given_the_kernel_module_when_its_imports_are_read_then_it_imports_only_os():
+    tree = ast.parse((SRC / "threatlint" / "kernel" / "python_path.py").read_text(encoding="utf-8"))
+    imported = sorted(
+        alias.name if isinstance(node, ast.Import) else node.module or ""
+        for node in tree.body
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    )
+    assert imported == ["__future__", "os"]
 
 
 def test_given_a_pythonpath_of_absolute_folders_only_when_guard_starts_git_in_a_repository_then_the_child_gets_it_unchanged(
