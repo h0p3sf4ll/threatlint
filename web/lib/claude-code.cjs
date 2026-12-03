@@ -76,9 +76,10 @@ function executable({ env = process.env, home = os.homedir() } = {}) {
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
+  // Absolute folders only: an empty or relative PATH entry ('.') names the working folder.
   return (
     dirs
-      .filter(Boolean)
+      .filter(dir => path.isAbsolute(dir))
       .map(dir => path.join(dir, name))
       .find(file => {
         try {

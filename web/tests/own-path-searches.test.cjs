@@ -77,13 +77,12 @@ describe('Feature: the Workbench searches PATH for a program itself', () => {
     assert.equal(found, null);
   });
 
-  // Defect, pinned as it is today: the "." entry is searched.
-  it('Scenario: Given PATH with an empty and a "." entry and a claude beside the process, when the Claude Code executable is looked for, then the relative name is returned', t => {
+  it('Scenario: Given PATH with an empty and a "." entry and a claude beside the process, when the Claude Code executable is looked for, then nothing is found', t => {
     const { executable } = require('../lib/claude-code.cjs');
     const name = WINDOWS ? 'claude.exe' : 'claude';
     onlyBeside(t, name);
     const found = executable({ env: { PATH: RELATIVE_PATH }, home: HOME });
     t.mock.restoreAll();
-    assert.equal(found, name);
+    assert.equal(found, null);
   });
 });
