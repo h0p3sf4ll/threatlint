@@ -13,6 +13,7 @@ import json
 import ntpath
 import os
 import re
+import shlex
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -636,6 +637,48 @@ def test_given_a_grep_pattern_an_msys2_program_would_rewrite_when_the_grep_tool_
     argv = ["grep", "-rnE", "-e", "{..,q}'*'", "--", str((repo / "src").resolve())]
     assert started == agent_tools._windows_command_line(argv)
     assert _native_reading(started) == argv
+
+
+# The Windows find.exe does not read its command line by the C runtime's rules: it splits a quoted
+# word at an embedded double quote and takes no backslash as an escape, so the first word below
+# gives it the /V switch and a file outside the repository, whose every line it prints.
+FIND_WITH_A_QUOTE = [
+    "find NOMATCH 'zz\" /V ../secret.txt \"'",
+    "find NOMATCH 'zz\" /V C:/outside/secret.txt \"'",
+    "find . -name '\"x'",
+    "find . -name 'x\"'",
+    "find . -name 'a\"b\"c'",
+    "find '\"src'",
+]
+
+
+@pytest.mark.parametrize("command", FIND_WITH_A_QUOTE)
+def test_given_a_find_argument_with_a_double_quote_when_bash_runs_on_windows_then_it_is_refused_before_any_check_or_start(
+    repo, monkeypatch, command
+):
+    # Windows is stood in for: the refusal comes before any file-system call, so the row runs on
+    # every system, and the program start is a recorder.
+    started = []
+    monkeypatch.setattr(agent_tools, "_WINDOWS", True)
+    monkeypatch.setattr(agent_tools, "_windows_reading", lambda *args: pytest.fail(command))
+    monkeypatch.setattr(agent_tools.subprocess, "run", lambda *args, **kw: started.append(args))
+    assert agent_tools._tool_bash(str(repo), command) == "Error: " + agent_tools._UNSAFE_OPTION
+    assert started == []
+
+
+@pytest.mark.parametrize("command", ["find . -name '*.py'", "find src -type f"])
+def test_given_a_find_command_without_a_double_quote_when_validated_then_it_runs(repo, command):
+    assert agent_tools._validate_bash(str(repo), command) == shlex.split(command)
+
+
+@pytest.mark.skipif(WINDOWS, reason="GNU find on POSIX reads a double quote as part of a pattern")
+def test_given_a_find_pattern_with_a_double_quote_when_validated_on_posix_then_it_runs(repo):
+    assert agent_tools._validate_bash(str(repo), "find . -name 'a\"b'") == [
+        "find",
+        ".",
+        "-name",
+        'a"b',
+    ]
 
 
 def _msys2_reading(quoted: str) -> str:
