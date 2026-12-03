@@ -441,6 +441,93 @@ describe('Feature: a wildcard in a Bash operand is a literal name, checked like 
   );
 });
 
+describe('Feature: a link followed by ".." in a Bash operand is followed before the ".."', () => {
+  // A POSIX kernel follows deep -> outside/sub before it applies the '..', so 'deep/../secret.txt'
+  // opens outside/secret.txt, while the text alone reads as repo/secret.txt.
+  function linkedFixture(t) {
+    const made = fixture(t);
+    const sub = path.join(path.dirname(made.repo), 'outside', 'sub');
+    fs.mkdirSync(sub);
+    try {
+      fs.symlinkSync(sub, path.join(made.repo, 'deep'), 'dir');
+      fs.symlinkSync(sub, path.join(made.repo, 'k['), 'dir');
+      fs.symlinkSync(path.join(made.repo, 'src'), path.join(made.repo, 'inlink'), 'dir');
+    } catch {
+      return null;
+    }
+    return made;
+  }
+
+  it(
+    'Scenario: Given a link to an outside folder followed by ".." when Bash runs then it is ' +
+      'refused before any process starts',
+    async t => {
+      const made = linkedFixture(t);
+      if (!made) {
+        t.skip('symbolic links cannot be created on this host');
+        return;
+      }
+      await assertRefusedUnstarted(
+        made.repo,
+        [
+          'cat deep/../secret.txt',
+          'head -n 1 deep/../secret.txt',
+          'sort --random-source=deep/../secret.txt src/a.js',
+          'cat "k[/../secret.txt"',
+          'cat deep/./../secret.txt',
+        ],
+        'Tool error: Command path escapes through a symlink',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a link to an outside folder spelled with "://" when Bash runs then it is ' +
+      'refused before any process starts',
+    async t => {
+      if (process.platform === 'win32') {
+        t.skip('Windows allows no : in a file name; the rows above cover the walk there');
+        return;
+      }
+      const made = linkedFixture(t);
+      fs.symlinkSync(
+        path.join(path.dirname(made.repo), 'outside', 'sub'),
+        path.join(made.repo, 'x:'),
+      );
+      await assertRefusedUnstarted(
+        made.repo,
+        ['cat x://../secret.txt'],
+        'Tool error: Command path escapes through a symlink',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a link inside the repository followed by ".." that stays inside when Bash ' +
+      'runs then the program starts',
+    async t => {
+      const made = linkedFixture(t);
+      if (!made) {
+        t.skip('symbolic links cannot be created on this host');
+        return;
+      }
+      for (const command of [
+        'cat inlink/../src/a.js',
+        'cat inlink/a.js',
+        'grep -rn https://x src',
+      ]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Bash', { command }, made.repo),
+          'fake-output\n',
+          command,
+        );
+        assert.equal(calls.length, 1, command);
+      }
+    },
+  );
+});
+
 describe('Feature: tool child processes get a minimal environment', () => {
   const PARENT_HOME = path.join(os.tmpdir(), 'threatlint-pin-parent-home');
 

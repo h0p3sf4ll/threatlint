@@ -152,10 +152,37 @@ function isCommandSafe(command) {
   return !!parseReadCommand(command);
 }
 
+// A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a
+// URL passes the checks below whenever it stays inside the root.
 function looksLikePath(repoPath, arg) {
   if (/^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/.test(arg)) return true;
   if (fs.existsSync(path.resolve(repoPath, arg))) return true;
-  return arg.includes('/') && !arg.includes('://') && !arg.includes('[');
+  return arg.includes('/');
+}
+
+/**
+ * Where a program really opens a path: each existing part is resolved, links included, before a
+ * following '..' applies, as a POSIX kernel reads it (path.resolve drops 'link/..' on the text).
+ * A part that cannot be resolved ends the walk and the rest is read on its text.
+ */
+function openedPath(root, arg) {
+  const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
+  const parts = arg.slice(anchor.length).split(process.platform === 'win32' ? /[\\/]/ : '/');
+  let current = anchor ? path.resolve(anchor) : root;
+  for (const [index, part] of parts.entries()) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, part);
+    try {
+      current = fs.realpathSync(next);
+    } catch {
+      return path.resolve(next, ...parts.slice(index + 1));
+    }
+  }
+  return current;
 }
 
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
@@ -174,7 +201,10 @@ function verifyCommandPaths(repoPath, program, args) {
   for (const arg of candidates) {
     const resolved = path.resolve(repoPath, arg);
     if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
-    if (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg))
+    if (
+      !inside(repoPath, openedPath(repoPath, arg)) ||
+      (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg))
+    )
       throw new Error('Command path escapes through a symlink');
   }
   if (program === 'find' && args.includes('-L'))
