@@ -17,7 +17,8 @@
  * - Every system: PYTHONPATH keeps only its absolute entries, and is removed when none is left.
  *   Python makes every entry absolute against the working folder of the process that reads it, so
  *   an empty entry (a leading, doubled or trailing separator, as setx leaves them) or a relative
- *   one such as "." names that folder. Programs the Workbench starts by name (semgrep, aws, a
+ *   one such as "." names that folder; on Windows an entry is absolute only with a drive letter
+ *   and a separator or as a share, since \py names a folder on the working folder's drive. Programs the Workbench starts by name (semgrep, aws, a
  *   user's own tool) may be Python console scripts and inherit this environment, so one started
  *   from a repository would import a sitecustomize.py or a package of its own name from there.
  *   Nothing later in the process sets PYTHONPATH (web/tests/inherited-pythonpath.test.cjs reads
@@ -41,13 +42,25 @@ function withProgramSearch(env, platform = process.platform) {
   return { ...env, [VARIABLE]: '1' };
 }
 
+/**
+ * Whether a PYTHONPATH entry names the same folder whatever the reading process's working folder.
+ * On Windows only a drive letter, a colon and a separator (C:\py, C:/py) or a share (two
+ * separators and a host name) does: Python reads a rooted entry without a drive (\py, /py, \)
+ * against the drive of its working folder and a drive-relative one (C:py) against that drive's
+ * own folder, and path.win32.isAbsolute calls the rooted ones absolute.
+ */
+function isAbsoluteEntry(entry, platform) {
+  if (platform !== 'win32') return path.posix.isAbsolute(entry);
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(entry);
+}
+
 /** The absolute entries of a PYTHONPATH value on platform, joined; '' when there are none. */
 function absolutePythonPath(value, platform = process.platform) {
-  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
   return String(value || '')
-    .split(paths.delimiter)
-    .filter(entry => paths.isAbsolute(entry))
-    .join(paths.delimiter);
+    .split(delimiter)
+    .filter(entry => isAbsoluteEntry(entry, platform))
+    .join(delimiter);
 }
 
 /**

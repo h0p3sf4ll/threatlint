@@ -185,6 +185,13 @@ describe('Feature: the programs the extension starts and the host PYTHONPATH', (
     );
   });
 
+  it('Scenario: Given a Windows host PYTHONPATH with rooted entries that name no drive when a child environment is made then they are left out, because Python reads them against the drive of the workspace folder', () => {
+    const host = { PYTHONPATH: '\\py;C:\\py;/py;\\;/' };
+    assert.equal(childEnv({ env: host, platform: 'win32' }).PYTHONPATH, 'C:\\py');
+    const none = childEnv({ env: { PYTHONPATH: '\\;\\py' }, platform: 'win32' });
+    assert.equal(Object.hasOwn(none, 'PYTHONPATH'), false);
+  });
+
   it('Scenario: Given a host PYTHONPATH of absolute folders only when a child environment is made then the child gets it unchanged', () => {
     assert.equal(
       childEnv({ env: { PYTHONPATH: 'C:\\py;D:\\lib' }, platform: 'win32' }).PYTHONPATH,

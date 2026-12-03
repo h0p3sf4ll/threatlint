@@ -53,18 +53,31 @@ function resolveProgram(
 const SEARCH_RULE = 'NoDefaultCurrentDirectoryInExePath';
 
 /**
+ * Whether a PYTHONPATH entry names the same folder whatever the reading process's working folder.
+ * On Windows only a drive letter, a colon and a separator (C:\py, C:/py) or a share (two
+ * separators and a host name) does: Python reads a rooted entry without a drive (\py, /py, \)
+ * against the drive of its working folder and a drive-relative one (C:py) against that drive's
+ * own folder, and path.win32.isAbsolute calls the rooted ones absolute.
+ */
+function isAbsoluteEntry(entry, platform) {
+  if (platform !== 'win32') return path.posix.isAbsolute(entry);
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(entry);
+}
+
+/**
  * The absolute entries of a PYTHONPATH value on platform, joined; '' when there are none. The
- * Workbench's rule (web/lib/program-search.cjs absolutePythonPath, compared with this one by
- * web/tests/inherited-pythonpath.test.cjs): Python makes every entry absolute against the working
- * folder of the process that reads it, so an empty or relative entry names the workspace folder
- * for the threatlint CLI, a Python console script, started there.
+ * Workbench's rule (web/lib/program-search.cjs absolutePythonPath, held to the same table as this
+ * one by web/tests/inherited-pythonpath.test.cjs): Python makes every entry absolute against the
+ * working folder of the process that reads it, so an empty, relative or (on Windows) driveless
+ * entry names the workspace folder or its drive for the threatlint CLI, a Python console script,
+ * started there.
  */
 function absolutePythonPath(value, platform = process.platform) {
-  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
   return String(value || '')
-    .split(paths.delimiter)
-    .filter(entry => paths.isAbsolute(entry))
-    .join(paths.delimiter);
+    .split(delimiter)
+    .filter(entry => isAbsoluteEntry(entry, platform))
+    .join(delimiter);
 }
 
 /** The names of env that are PYTHONPATH on platform (any case on Windows) and need cleaning. */

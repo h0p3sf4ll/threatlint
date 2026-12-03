@@ -299,7 +299,11 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   rule.
 - On every system, loading `web/lib/program-search.cjs` also keeps only the
   absolute entries of `PYTHONPATH` in the process environment, and removes it
-  when none is left. Python makes an empty or relative entry absolute against
+  when none is left. On Windows an entry is absolute only with a drive
+  letter, a colon and a separator (`C:\py`) or as a share (`\\host\share`):
+  a rooted entry without a drive (`\py`) names a folder on the drive of the
+  reader's working folder, and a drive-relative one (`C:py`) that drive's
+  own folder. Python makes an empty or relative entry absolute against
   the working folder of the program that reads it, so a program the
   Workbench starts by name (`semgrep`, `aws`, a user's own tool) that is a
   Python console script would import from that folder. The Workbench's own

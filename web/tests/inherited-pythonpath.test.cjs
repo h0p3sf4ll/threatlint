@@ -214,6 +214,15 @@ const ENTRY_ROWS = Object.freeze([
   // Drive-relative: Python reads it against that drive's own working folder.
   ['win32', 'C:py', false],
   ['win32', 'C:', false],
+  // Rooted without a drive: Python reads it against the drive of the reading process's working
+  // folder, so with a repository at the root of a mapped, removable or subst drive it names the
+  // repository. path.win32.isAbsolute calls these absolute; the rule does not.
+  ['win32', '\\py', false],
+  ['win32', '/py', false],
+  ['win32', '\\', false],
+  ['win32', '/', false],
+  // Three separators: no host name, so no share.
+  ['win32', '\\\\\\srv', false],
   // macOS and Linux: an entry that starts with a slash, nothing else; a backslash is a name.
   ...['darwin', 'linux'].flatMap(platform => [
     [platform, '/opt/py', true],
@@ -256,8 +265,10 @@ describe('Feature: the VS Code extension applies the same PYTHONPATH rule as the
       'C:\\py',
       'C:py',
       '\\py',
+      '\\',
       '/opt/py',
       '\\\\srv\\py',
+      '\\\\\\srv',
       '"C:\\q"',
     ];
     for (const platform of ['win32', 'darwin', 'linux']) {
