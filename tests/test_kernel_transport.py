@@ -237,7 +237,12 @@ def test_given_a_fresh_interpreter_when_the_kernel_is_imported_then_no_other_thr
         check=True,
     )
     assert result.stdout.strip() == str(
-        ["threatlint", "threatlint.kernel", "threatlint.kernel.transport"]
+        [
+            "threatlint",
+            "threatlint.kernel",
+            "threatlint.kernel.python_path",
+            "threatlint.kernel.transport",
+        ]
     )
 
 

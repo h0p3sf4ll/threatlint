@@ -171,5 +171,10 @@ def test_given_a_fresh_interpreter_when_secret_store_is_imported_then_no_keyring
         check=True,
     )
     assert result.stdout.strip() == str(
-        ["threatlint", "threatlint.kernel", "threatlint.kernel.secret_store"]
+        [
+            "threatlint",
+            "threatlint.kernel",
+            "threatlint.kernel.python_path",
+            "threatlint.kernel.secret_store",
+        ]
     )
