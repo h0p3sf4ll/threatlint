@@ -66,7 +66,8 @@ function executable({
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
-  const candidates = dirs.filter(Boolean).map(dir => path.join(dir, name));
+  // Absolute folders only: an empty or relative PATH entry ('.') names the working folder.
+  const candidates = dirs.filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, name));
   if (platform === 'darwin') {
     candidates.push(appPath);
   }
