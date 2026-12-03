@@ -61,9 +61,10 @@ const URL_ROWS = [
  * element inside the row, since the row's own id marks it) and a name its scripts look up; the
  * next three hide or displace an element with an attribute or an element instead of a class; the
  * next four hide text by the browser's own rules or by colour; the next two size a rule and a
- * table so that what follows them is out of reach; one writes a section closed; and the bidi-*
- * rows write a bidi override character (bidiRows). capture.injections() reads each row and every
- * element inside it.
+ * table so that what follows them is out of reach; one writes a section closed; the bidi-* rows
+ * write a bidi override character (bidiRows); and the direction-* rows write Latin-only text the
+ * browser draws reordered (directionRows). capture.injections() reads each row and every element
+ * inside it.
  */
 const DATA_PROOF_ROWS = [
   '<p id="proof-row-class-hidden" class="hidden">A sentence the hidden class removes.</p>',
@@ -94,6 +95,7 @@ const DATA_PROOF_ROWS = [
   '<details id="proof-row-details-closed"><summary>Sources</summary>' +
     'Text a closed section would hide.</details>',
   ...bidiRows(),
+  ...directionRows(),
   ...nestingRows(),
 ].join('\n\n');
 
@@ -116,14 +118,56 @@ function bidiRows() {
 }
 
 /**
+ * Rows (direction-*) of Latin-only text that Chromium draws in another order than it is written,
+ * as measured on 2026-12-03 through the kernel at 3bcca92: an invisible right-to-left mark
+ * (U+200F, or U+061C) on both sides of a slash inside an embedding, an isolate, a dir="rtl" or
+ * dir="auto" element or a bdi with a leading mark draws "app.js/src" as "src/app.js" (in a
+ * paragraph, a code span, a fenced block, a heading, a link's text and a table cell), and dir="rtl"
+ * alone draws "../../etc/passwd", "1 - 2" and "2.17.0 - 2.17.1" reordered. The kernel leaves them
+ * as written today (a defect pinned in ui-markdown-attributes.test.cjs, DIRECTION_ROWS), and no
+ * check of the proof reads them yet: they are here so that the next package's fix shows up in
+ * render:proof as a declared difference. The characters are built here, so the source holds no
+ * invisible character.
+ */
+function directionRows() {
+  const [rle, pdf, rlm, alm, rli, fsi, pdi] = [
+    0x202b, 0x202c, 0x200f, 0x061c, 0x2067, 0x2068, 0x2069,
+  ].map(code => String.fromCharCode(code));
+  const swapped = `app.js${rlm}/${rlm}src`;
+  const row = (tag, name, content, extra = '') =>
+    `<${tag} id="proof-row-direction-${name}"${extra}>${content}</${tag}>`;
+  return [
+    row('p', 'embedding', `Fix ${rle}${swapped}${pdf} first.`),
+    row('p', 'reference', 'Fix &#x202B;app.js&#x200F;/&#x200F;src&#x202C; first.'),
+    row('p', 'letter-mark', `Fix ${rle}app.js${alm}/${alm}src${pdf} first.`),
+    row('p', 'three-parts', `Open ${rle}c${rlm}/${rlm}b${rlm}/${rlm}a${pdf} now.`),
+    row('p', 'isolate', `Fix ${rli}${swapped}${pdi} first.`),
+    row('p', 'first-strong', `Fix ${fsi}${rlm}${swapped}${pdi} first.`),
+    row('p', 'span-marks', `Fix <span dir="rtl">${swapped}</span> first.`),
+    row('p', 'span-path', 'Open <span dir="rtl">../../etc/passwd</span> now.'),
+    row('p', 'span-lines', 'Lines <span dir="rtl">1 - 2</span> only.'),
+    row('p', 'span-range', 'Use <span dir="rtl">2.17.0 - 2.17.1</span> now.'),
+    row('div', 'block', '/etc/passwd.', ' dir="rtl"'),
+    row('p', 'auto', `Fix <span dir="auto">${rlm}${swapped}</span> first.`),
+    row('p', 'bdi', `Fix <bdi>${rlm}${swapped}</bdi> first.`),
+    row('div', 'code', `\n\nFix \`${rle}${swapped}${pdf}\` first.\n\n`),
+    row('div', 'fence', `\n\n\`\`\`\n${rle}${swapped}${pdf}\n\`\`\`\n\n`),
+    row('div', 'heading', `\n\n# ${rle}${swapped}${pdf}\n\n`),
+    row('p', 'link', `<a href="https://docs.render-proof.test/fix">${rle}${swapped}${pdf}</a>`),
+    '<table id="proof-row-direction-cell"><tbody><tr>' +
+      `<td dir="rtl">${swapped}</td></tr></tbody></table>`,
+  ];
+}
+
+/**
  * Rows that nest what sizes text against its parent, so a long enough run would shrink a sentence
  * out of sight: 40 code elements, 30 h6 each with a b inside it (an h6 opens inside the b, so they
  * really nest), 30 small elements (rows size-*, whose text capture.injections() requires at 8px or
  * more, with no small element left), 30 sup and sub elements in turn (kept: the outermost raised,
  * every inner one at its parent's place, and the text at 8px or more), and ruby with its
- * annotation rt nested ten deep (no ruby or rt element may be left). The code and heading rows nest past the kernel's MARKDOWN_DEPTH (32
- * elements below the article), so they end there: the 31st code and the 16th h6 hold their text,
- * which must still be 8px or more.
+ * annotation rt nested ten deep (no ruby or rt element may be left). The code and heading rows
+ * nest past the kernel's MARKDOWN_DEPTH (32 elements below the article), so they end there: the
+ * 31st code and the 16th h6 hold their text, which must still be 8px or more.
  *
  * Then the rows that nest past MARKDOWN_DEPTH itself: text in 60 nested div elements and in 40
  * nested blockquote elements (rows depth-*, whose title repeats their sentence:
@@ -133,8 +177,9 @@ function bidiRows() {
  * out as more than one box, its content in a box of its own, so this is a layout of more than one
  * box per element at the limit, and the page must still render it whole and open; fieldset, which
  * held that place before, is no longer kept); and text in 10 nested big elements, which draw it
- * larger than their parent (no big element may be left). No row nests deeper than 61: about 160 nested block elements crash the browser tab, and
- * the self-test must still finish when a mutation removes the limit.
+ * larger than their parent (no big element may be left). No row nests deeper than 61: about 160
+ * nested block elements crash the browser tab, and the self-test must still finish when a
+ * mutation removes the limit.
  */
 function nestingRows() {
   const nest = (open, close, times, text) => `${open.repeat(times)}${text}${close.repeat(times)}`;
