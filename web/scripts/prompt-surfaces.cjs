@@ -16,8 +16,10 @@
 // kernel writes, so both runtimes' markers mean the same bytes.
 //
 // Renderers call production code with fakes at the model-call boundary (the provider override, the
-// stdin a CLI child receives, the Anthropic client's stream call). Nothing starts a process or opens a
-// connection; the only files written are under a temporary folder the renderer makes and removes.
+// stdin a CLI child receives, the Anthropic client's stream call). Every render runs inside a guard
+// that refuses and records any process start and any connection (see withGuard), whether the file is
+// run by npm test or as a command; the only files written are under a temporary folder the renderer
+// makes and removes.
 // Regenerating needs THREATLINT_UPDATE_PROMPT_GOLDENS=1 (not THREATLINT_UPDATE_GOLDEN, which the
 // requirement ledger uses); a golden never changes to make a test pass.
 //
@@ -195,6 +197,106 @@ async function withScratch(work) {
   }
 }
 
+// ── Guard: a renderer starts no process and opens no connection ──────────────────────────────────
+//
+// Every render runs inside withGuard. While one runs, each way Node starts a process (spawn, exec,
+// execFile and fork, which all end in ChildProcess.prototype.spawn, and spawnSync, execSync and
+// execFileSync) and each way it reaches the network (net and tls connects, which http, https, ws and
+// fetch end in; http and https requests; dns lookups; globalThis.fetch) is refused, loopback
+// included, and recorded. A recorded refusal fails the render even when the code under test caught
+// it, so a fake that a move or rename leaves unapplied fails here instead of starting the real
+// Semgrep or Codex CLI. The wrappers are installed once, when this file loads, and call the original
+// whenever no render runs, so a module a render loads keeps working afterwards. Not covered: a
+// module loaded before this file that kept its own reference to a synchronous child_process
+// function (the asynchronous ones still end in the prototype).
+
+const GUARD = { active: false, violations: [] };
+
+function refuse(what) {
+  GUARD.violations.push(what);
+  const error = new Error(`prompt renderer guard refused ${what}`);
+  error.code = 'ERR_PROMPT_RENDER_GUARD';
+  throw error;
+}
+
+function guardFunction(target, name, label) {
+  const original = target[name];
+  if (typeof original !== 'function') return;
+  const guarded = function (...args) {
+    if (GUARD.active) refuse(label);
+    return original.apply(this, args);
+  };
+  const { promisify } = require('node:util');
+  if (original[promisify.custom]) guarded[promisify.custom] = original[promisify.custom];
+  target[name] = guarded;
+}
+
+function installGuard() {
+  const childProcess = require('node:child_process');
+  for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'])
+    guardFunction(childProcess, name, `child_process.${name}`);
+  guardFunction(childProcess.ChildProcess.prototype, 'spawn', 'a child process');
+  const net = require('node:net');
+  guardFunction(net.Socket.prototype, 'connect', 'a socket connect');
+  for (const name of ['connect', 'createConnection']) guardFunction(net, name, `net.${name}`);
+  const tls = require('node:tls');
+  guardFunction(tls, 'connect', 'tls.connect');
+  for (const [label, module] of [
+    ['http', require('node:http')],
+    ['https', require('node:https')],
+  ])
+    for (const name of ['request', 'get']) guardFunction(module, name, `${label}.${name}`);
+  const dns = require('node:dns');
+  for (const name of ['lookup', 'lookupService', 'resolve', 'resolve4', 'resolve6', 'resolveAny'])
+    guardFunction(dns, name, `dns.${name}`);
+  for (const name of ['lookup', 'lookupService', 'resolve', 'resolve4', 'resolve6', 'resolveAny'])
+    guardFunction(dns.promises, name, `dns.promises.${name}`);
+  guardFunction(globalThis, 'fetch', 'fetch');
+}
+installGuard();
+
+/** Run `work` (sync or async) with the guard on; a recorded refusal fails it. Nested calls share one. */
+async function withGuard(work) {
+  if (GUARD.active) return work();
+  GUARD.active = true;
+  GUARD.violations = [];
+  let failure = null;
+  let result;
+  try {
+    result = await work();
+  } catch (error) {
+    failure = error;
+  } finally {
+    GUARD.active = false;
+  }
+  const violations = GUARD.violations.splice(0);
+  if (violations.length)
+    throw new Error(`prompt renderer guard violated: ${violations.join('; ')}`);
+  if (failure) throw failure;
+  return result;
+}
+
+/** withGuard for synchronous work, such as reading the Teams bot's commands. */
+function withGuardSync(work) {
+  if (GUARD.active) return work();
+  GUARD.active = true;
+  GUARD.violations = [];
+  let failure = null;
+  let result;
+  try {
+    result = work();
+  } catch (error) {
+    failure = error;
+  } finally {
+    GUARD.active = false;
+  }
+  const violations = GUARD.violations.splice(0);
+  if (violations.length)
+    throw new Error(`prompt renderer guard violated: ${violations.join('; ')}`);
+  if (failure) throw failure;
+  return result;
+}
+
 // ── Surfaces ──────────────────────────────────────────────────────────────────────────────────────
 
 /** name -> { name, allowed: Set, cases(), render(case) -> Promise<{text, inputs}>, agentOf(case), defines } */
@@ -231,12 +333,13 @@ function valuesFor(found, kase, rendered) {
 
 /** Render one case in full. Rejects for an unknown surface or case before anything runs. */
 async function render(name, kase) {
-  return checked(name, kase).render(kase);
+  const found = checked(name, kase);
+  return withGuard(() => found.render(kase));
 }
 
 async function skeleton(name, kase, rendered) {
   const found = checked(name, kase);
-  const result = rendered || (await found.render(kase));
+  const result = rendered || (await withGuard(() => found.render(kase)));
   return compress(result.text, valuesFor(found, kase, result), {
     repeat: found.allowed.has('repeat'),
   });
@@ -586,11 +689,12 @@ async function teamsSay(text) {
 let teamsCommands = null;
 function teamsCases() {
   if (!teamsCommands) {
-    const seen = loadTeamsBot();
     const replies = [];
-    seen.handler(
-      { activity: { text: 'help' }, sendActivity: async reply => replies.push(reply) },
-      async () => {},
+    withGuardSync(() =>
+      loadTeamsBot().handler(
+        { activity: { text: 'help' }, sendActivity: async reply => replies.push(reply) },
+        async () => {},
+      ),
     );
     const commands = [...replies.join('\n').matchAll(/• `\/([a-z0-9-]+)`/g)].map(match => match[1]);
     if (!commands.length) throw new Error('the Teams help reply listed no commands');
@@ -785,6 +889,8 @@ module.exports = {
   expand,
   machinePaths,
   withScratch,
+  withGuard,
+  withGuardSync,
   surface,
   render,
   skeleton,

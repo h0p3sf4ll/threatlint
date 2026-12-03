@@ -335,3 +335,90 @@ describe('Feature: the Teams bot and scan-import goldens', () => {
     );
   });
 });
+
+describe('Feature: a renderer starts no process and opens no connection', () => {
+  const tempMarker = t => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-guard-test-'));
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    return path.join(folder, 'started.txt');
+  };
+  const writeMarker = marker => `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'x')`;
+  const starts = {
+    spawn: marker =>
+      new Promise((resolve, reject) => {
+        const child = require('node:child_process').spawn(process.execPath, [
+          '-e',
+          writeMarker(marker),
+        ]);
+        child.on('error', reject);
+        child.on('close', resolve);
+      }),
+    spawnSync: marker =>
+      require('node:child_process').spawnSync(process.execPath, ['-e', writeMarker(marker)]),
+    execFileSync: marker =>
+      require('node:child_process').execFileSync(process.execPath, ['-e', writeMarker(marker)]),
+  };
+
+  for (const [name, start] of Object.entries(starts))
+    it(`Scenario: Given a renderer that starts node through ${name} when rendered then the child never starts and the render fails even though the renderer caught the refusal`, async t => {
+      const marker = tempMarker(t);
+      const found = sampleSurface({
+        render: async () => {
+          await Promise.resolve(start(marker)).catch(() => null);
+          return { text: sampleExpansion(), inputs: {} };
+        },
+      });
+      await withSurface(found, async () => {
+        await assert.rejects(kernel.render('js.sample', 'one'), /guard violated: /);
+        await assert.rejects(kernel.skeleton('js.sample', 'one'), /guard violated: /);
+      });
+      assert.equal(fs.existsSync(marker), false);
+    });
+
+  const reaches = {
+    fetch: () => fetch('http://127.0.0.1:9/'),
+    'net.connect': () =>
+      new Promise((resolve, reject) => {
+        const socket = require('node:net').connect({ host: '127.0.0.1', port: 9 });
+        socket.on('error', reject);
+        socket.on('connect', () => resolve(socket.destroy()));
+      }),
+    'https.request': () => require('node:https').request('https://127.0.0.1:9/').end(),
+    'dns.lookup': () => require('node:dns').promises.lookup('localhost'),
+  };
+
+  for (const [name, reach] of Object.entries(reaches))
+    it(`Scenario: Given a renderer that reaches loopback through ${name} when rendered then the render fails even though the renderer caught the refusal`, async () => {
+      const found = sampleSurface({
+        render: async () => {
+          try {
+            await reach();
+          } catch {
+            // code under test that turns the refusal into a friendly error still fails the render
+          }
+          return { text: sampleExpansion(), inputs: {} };
+        },
+      });
+      await withSurface(found, () =>
+        assert.rejects(kernel.render('js.sample', 'one'), /guard violated: /),
+      );
+    });
+
+  it('Scenario: Given a refused render when the next render is clean then the refusal does not carry over and the error of a failing renderer is kept', async () => {
+    await assert.rejects(
+      kernel.withGuard(() => require('node:dns').promises.lookup('localhost')),
+      /guard violated: dns\.promises\.lookup/,
+    );
+    assert.equal(await kernel.withGuard(() => 'value'), 'value');
+    assert.equal(
+      kernel.withGuardSync(() => 'value'),
+      'value',
+    );
+    await assert.rejects(
+      kernel.withGuard(async () => {
+        throw new Error('renderer bug');
+      }),
+      /renderer bug/,
+    );
+  });
+});
