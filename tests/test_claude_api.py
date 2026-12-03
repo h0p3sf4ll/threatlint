@@ -125,7 +125,7 @@ def test_native_http_contract_images_and_fragmented_utf8(endpoint):
     marker = {"cache_control": {"type": "ephemeral"}}
     assert body["model"] == "global.synthetic-profile"
     assert body["system"] == [{"type": "text", "text": "system instructions", **marker}]
-    assert body["stream"] is True and body["max_tokens"] == 16000
+    assert body["stream"] is True and body["max_tokens"] == 64000
     assert all("input_schema" in tool and "function" not in tool for tool in body["tools"])
     assert body["messages"] == [
         {

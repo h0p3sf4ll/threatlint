@@ -114,7 +114,7 @@ Begin your analysis now and produce the complete report as specified.
       }
     }
   ],
-  "max_tokens": 16000,
+  "max_tokens": 64000,
   "stream": true
 }
 === end body ===

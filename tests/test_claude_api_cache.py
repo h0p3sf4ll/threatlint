@@ -220,7 +220,7 @@ def test_given_a_direct_run_when_the_first_request_is_sent_then_its_body_bytes_k
             }
         ],
         "tools": _native_tools(),
-        "max_tokens": 16000,
+        "max_tokens": 64000,
         "stream": True,
     }
     assert script.requests[0].data == json.dumps(expected).encode("utf-8")
@@ -431,7 +431,7 @@ def test_given_the_uncached_form_when_a_body_is_built_then_it_serializes_like_th
         "system": "synthetic system prompt",
         "messages": messages,
         "tools": _native_tools(),
-        "max_tokens": 16000,
+        "max_tokens": 64000,
         "stream": True,
     }
     assert json.dumps(body).encode("utf-8") == json.dumps(expected).encode("utf-8")
@@ -533,7 +533,7 @@ def test_given_bedrock_rejects_the_first_cached_request_when_run_then_one_uncach
         "system": "synthetic system prompt",
         "messages": [{"role": "user", "content": [{"type": "text", "text": "synthetic request"}]}],
         "tools": _native_tools(),
-        "max_tokens": 16000,
+        "max_tokens": 64000,
         "stream": True,
     }
     assert script.requests[1].data == json.dumps(uncached).encode("utf-8")

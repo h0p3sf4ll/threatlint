@@ -20,7 +20,9 @@ from .kernel import transport
 
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 _MAX_AGENT_ITERATIONS = 80
-_MAX_OUTPUT_TOKENS = 16000
+# Streamed, so the cap can be large; on current models thinking counts toward it. The Workbench
+# twin is CLAUDE_MAX_OUTPUT_TOKENS in web/lib/providers.cjs.
+_MAX_OUTPUT_TOKENS = 64000
 _MODEL_REQUEST_TIMEOUT_S = 600
 # One turn's stream, first byte to last. The socket timeout above ends a silent peer; this ends
 # one that keeps sending.
