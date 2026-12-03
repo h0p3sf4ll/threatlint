@@ -808,6 +808,20 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown leaves its sections closed: the closed details rows are seen',
+    mutations.keepDetailsClosed,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<details proof-row=details-closed closed>',
+            '<details proof-row=depth-details closed>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'Markdown keeps small, ruby and rt: the shrunk text and the annotation elements are seen',
     mutations.keepShrinkingElements,
     ['local #skills detail'],

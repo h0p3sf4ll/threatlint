@@ -357,14 +357,23 @@ returns the parser's normalized href or `''`, and builds nothing.
   `ALLOW_ARIA_ATTR` and `ALLOW_DATA_ATTR` false (DOMPurify checks both
   before the lists and defaults them to true). A name a DOMPurify upgrade
   adds is refused until it is listed.
+- A collapsible section (`details` and `summary`) is kept and always shown
+  open: the kernel's last pass sets `open` on every `details`, whatever the
+  text wrote (`open` itself is not on the list, and no element keeps a
+  `name`), so text cannot fold a finding away on screen, in print or in a
+  screenshot. The reader can still fold one with the browser's own marker.
+  No rule or script of the application reaches a Markdown `details` or
+  `summary` (`ui-markdown-attributes.test.cjs` pins it: the bare `summary`
+  rule in `controls.css` carries `:where(:not(.markdown *))`), and only a
+  link and a section's summary take focus.
 - Markdown keeps no `class` except the `language-<word>` marked writes on
   the code element of a fenced block, so untrusted text cannot borrow a
   stylesheet class (`hidden`, a fixed position, the look of a button).
   These do the same without a class and are not on the lists either: the `hidden`,
   `popover`, `popovertarget`, `popovertargetaction`, `open`, `color`,
   `bgcolor`, `role`, `inert` and `tabindex` attributes, and the `dialog`,
-  `textarea`, `select`, `datalist`, `option`, `optgroup`, `details`,
-  `summary`, `rp`, `canvas`, `meter`, `progress`, `template`, `marquee`,
+  `textarea`, `select`, `datalist`, `option`, `optgroup`, `rp`, `canvas`,
+  `meter`, `progress`, `template`, `marquee`,
   `font`, `small`, `sub`, `sup`, `nobr`, `ruby`, `rt` and `big` elements. A
   removed element's text stays, in its line, except a template's, an
   audio's and a video's, which DOMPurify drops with them and the browser
@@ -684,17 +693,19 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   HTML does not declare, an `on*` handler or `javascript:` URL, a URL on
   fixture markup that is neither https nor an in-page fragment, a class, an id
   or name not prefixed `user-content-`, or a
-  `hidden`, `popover`, `open`, `color`, `bgcolor`, `size`, `height`,
-  `width` or `border` attribute left on a
+  `hidden`, `popover`, `open` (but on a `details`), `color`, `bgcolor`,
+  `size`, `height`, `width` or `border` attribute left on a
   fixture row or on any element inside it (the fixtures mark each row with the
   id `proof-row-<row>`, which the sanitiser renames `user-content-proof-row-<row>`,
-  and the proof finds the rows by that id), any element of a `tag-*` row (a
+  and the proof finds the rows by that id), a `details` there without
+  `open`, any element of a `tag-*` row (a
   forbidden element), a `small`, `ruby`, `rt` or `big` element on or inside
   a row, text in a `size-*` row whose element computes a font size under
   8px, an element of a row more than 32 levels below its `.markdown`
   article (the kernel's nesting limit; the `depth-*` rows nest 60 `div` and
-  40 `blockquote` elements, and 31 `fieldset` elements that with their row
-  reach the limit exactly and stay whole; no row nests deeper than 61, so
+  40 `blockquote` elements, and 31 `fieldset` and 31 `details` elements
+  that with their row reach the limit exactly and stay whole; no row nests
+  deeper than 61, so
   the self-test still finishes when a mutation removes the limit), a
   `depth-*` row whose text lost the sentence its `title` repeats, any
   element or attribute left in a `sweep-*` row that the kernel's lists (as

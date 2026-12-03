@@ -89,6 +89,9 @@ const DATA_PROOF_ROWS = [
   '<hr id="proof-row-attr-size" size="9000">',
   '<table id="proof-row-attr-table-size" height="9000" border="400"><tbody><tr>' +
     '<td>Text in a table 9000px tall.</td></tr></tbody></table>',
+  // A section written closed, which would hide all but its summary: the kernel opens it.
+  '<details id="proof-row-details-closed"><summary>Sources</summary>' +
+    'Text a closed section would hide.</details>',
   ...nestingRows(),
 ].join('\n\n');
 
@@ -106,7 +109,10 @@ const DATA_PROOF_ROWS = [
  * capture.injections() requires no element of any row deeper than the limit below the article,
  * and the sentence in a depth-* row); text in 31 nested fieldset elements, which with their row
  * reach the limit exactly and so stay whole (the browser lays a fieldset out as two boxes, so
- * this is the deepest layout the limit lets through, and the page must still render it); and
+ * this is the deepest layout the limit lets through, and the page must still render it); text in
+ * 31 nested details elements, which the kernel opens, and which the browser also lays out as more
+ * than one box (the section's content sits in a box of its own), so they reach the limit too and
+ * must render whole and open; and
  * text in 10 nested big elements, which draw it larger than their parent (no big element may be
  * left). No row nests deeper than 61: about 160 nested block elements crash the browser tab, and
  * the self-test must still finish when a mutation removes the limit.
@@ -118,6 +124,7 @@ function nestingRows() {
   const divs = 'Text in 60 div elements.';
   const quotes = 'Text in 40 blockquote elements.';
   const fields = 'Text in 31 fieldset elements.';
+  const sections = 'Text in 31 details elements.';
   return [
     `<p id="proof-row-size-code">${nest('<code>', '</code>', 40, 'Text in 40 code elements.')}</p>`,
     `<div id="proof-row-size-heading">${nest('<h6><b>', '</b></h6>', 30, 'Text in 30 h6 and b.')}</div>`,
@@ -126,6 +133,7 @@ function nestingRows() {
     `<div id="proof-row-depth-div" title="${divs}">${nest('<div>', '</div>', 59, divs)}</div>`,
     `<div id="proof-row-depth-quote" title="${quotes}">${nest('<blockquote>', '</blockquote>', 40, quotes)}</div>`,
     `<div id="proof-row-depth-fieldset" title="${fields}">${nest('<fieldset>', '</fieldset>', 31, fields)}</div>`,
+    `<div id="proof-row-depth-details" title="${sections}">${nest('<details>', '</details>', 31, sections)}</div>`,
     `<p id="proof-row-big-nested">${nest('<big>', '</big>', 10, 'Text in 10 big elements.')}</p>`,
   ];
 }

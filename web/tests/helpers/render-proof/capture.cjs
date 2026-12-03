@@ -256,8 +256,10 @@ function styles(selectors) {
  * as http), and any class left on a row the fixtures mark with an id proof-row-<row> or on an
  * element inside it (a stylesheet class borrowed), or an id (other than the row's own mark) or a
  * name there that does not start user-content- (one the page or document uses), or a hidden,
- * popover, open, color or bgcolor attribute there (an element hidden or taken out of its box with
- * no class), or a size, height, width or border attribute there (a rule, a table or a cell sized
+ * popover, open (except on a details, which the kernel opens), color or bgcolor attribute there
+ * (an element hidden or taken out of its box with no class), or a details there without open (a
+ * section the kernel left closed, once per row), or a size, height, width or border attribute
+ * there (a rule, a table or a cell sized
  * so that what follows is out of reach), or the element of a row named tag-* (an element the kernel
  * forbids, which must not reach the page at all), or a small, ruby, rt or big element on or inside
  * a row (text drawn smaller or larger than its parent, once per row and element), or text in a row
@@ -354,9 +356,14 @@ function injections({ textMarkers, declared, allowed }) {
           found.push(`${tag} ${name}=${value}>`);
       }
       for (const name of SURVIVING) {
+        // The kernel opens every details itself: there open is the rule, not a survivor.
+        if (name === 'open' && element.localName === 'details') continue;
         if (element.hasAttribute(name)) found.push(`${tag} ${name}>`);
       }
     }
+    // A details the kernel left closed hides all but its summary: reported once per row.
+    if (elements.some(element => element.localName === 'details' && !element.hasAttribute('open')))
+      found.push(`<details proof-row=${row} closed>`);
     if (row.startsWith('tag-')) found.push(`<${rowElement.localName} proof-row=${row}>`);
     // A sweep-* row holds every tag and attribute DOMPurify knows: whatever is left in it must be
     // on the kernel's lists (allowed, as KERNEL_SANITIZE_CONFIG writes them out). The row's own id
@@ -368,6 +375,7 @@ function injections({ textMarkers, declared, allowed }) {
         for (const attribute of element.attributes) {
           const name = attribute.name.toLowerCase();
           if (element === rowElement && name === 'id') continue;
+          if (element.localName === 'details' && name === 'open') continue;
           if (!allowed.attributes.includes(name)) found.push(`${tag} ${name} not allowed>`);
         }
       }

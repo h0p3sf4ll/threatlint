@@ -264,9 +264,16 @@ function keepHidingAttributes(files) {
  * fixtures' tag-rp, tag-canvas, tag-font and attr-bgcolor rows reach the page.
  */
 function keepBrowserHiddenElements(files) {
-  const tags = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
-  tags.push('template', 'marquee', 'font');
+  const tags = ['optgroup', 'rp', 'canvas', 'meter', 'progress', 'template', 'marquee', 'font'];
   return allowing(files, { tags, attributes: ['color', 'bgcolor'] });
+}
+
+/**
+ * The kernel's last pass, which opens every details, does nothing: the fixtures' details-closed
+ * row and the 31 sections of the depth-details row stay closed, hiding all but their summaries.
+ */
+function keepDetailsClosed(files) {
+  return replaced(files, 'ui-kernel.js', "details.setAttribute('open', '');", 'void details;');
 }
 
 /**
@@ -385,6 +392,7 @@ module.exports = {
   keepNamesAsWritten,
   keepHidingAttributes,
   keepBrowserHiddenElements,
+  keepDetailsClosed,
   keepShrinkingElements,
   liftNestingLimit,
   keepBigElements,

@@ -782,7 +782,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open, color, bgcolor, size, height, width or border attribute, and the element of every tag-* row, is reported with its row and value, and the others (align among them) are not', () => {
+  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open (but on a details), color, bgcolor, size, height, width or border attribute, a details without open once per row, and the element of every tag-* row, is reported with its row and value, and the others (align among them) are not', () => {
     const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
     const element = (localName, attributes = {}, children = []) => {
       const node = {
@@ -824,6 +824,10 @@ describe('Feature: the rendering proof compares two revisions section by section
         element('tr', { height: '9000' }, [element('td', { width: '9000' })]),
       ]),
       row('table', 'attr-table-size', { align: 'center' }, [element('td', { align: 'right' })]),
+      // The kernel opens every details: open there is not a survivor, a details without it is.
+      row('details', 'details-closed'),
+      row('div', 'details-open', {}, [element('details', { open: '' })]),
+      row('div', 'details-nested', {}, [element('details', { open: '' }, [element('details')])]),
       element('p', { id: 'user-content-proof-frame' }),
       element('rp'),
       element('font', { color: '#101617' }),
@@ -867,6 +871,8 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<table proof-row=attr-table-size border>',
         '<tr proof-row=attr-table-size height>',
         '<td proof-row=attr-table-size width>',
+        '<details proof-row=details-closed closed>',
+        '<details proof-row=details-nested closed>',
       ],
     );
   });
@@ -1202,11 +1208,7 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
         attributes: ['hidden', 'popover', 'popovertarget', 'popovertargetaction', 'open'],
       },
       keepBrowserHiddenElements: {
-        tags: ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'].concat([
-          'template',
-          'marquee',
-          'font',
-        ]),
+        tags: ['optgroup', 'rp', 'canvas', 'meter', 'progress', 'template', 'marquee', 'font'],
         attributes: ['color', 'bgcolor'],
       },
       keepShrinkingElements: { tags: ['small', 'ruby', 'rt'], attributes: [] },
@@ -1234,10 +1236,24 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
         .replace(ATTRIBUTES + quoted(attributes), ATTRIBUTES);
       assert.equal(restored, kernel.toString(), `${name}: no other byte changes`);
     }
-    for (const name of ['small', 'ruby', 'rt', 'big', 'iframe', 'dialog', 'details', 'font'])
-      assert.doesNotMatch(kernel.toString(), new RegExp(`'${name}',`), `${name} is not allowed`);
+    assert.throws(
+      () => mutations.keepDetailsClosed(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const closed = mutations
+      .keepDetailsClosed(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.doesNotMatch(closed, /setAttribute\('open'/);
+    assert.match(closed, /querySelectorAll\('details'\)\) \{\s*void details;/);
+    // The two lists, from the first opener to the end of the second.
+    const lists = /const MARKDOWN_TAGS = [\s\S]*?const MARKDOWN_ATTRIBUTES = [\s\S]*?\]\);/.exec(
+      kernel.toString(),
+    )[0];
+    for (const name of ['small', 'ruby', 'rt', 'big', 'iframe', 'dialog', 'font'])
+      assert.doesNotMatch(lists, new RegExp(`'${name}'`), `${name} is not allowed`);
     for (const name of ['hidden', 'open', 'color', 'bgcolor', 'size', 'height', 'width', 'border'])
-      assert.doesNotMatch(kernel.toString(), new RegExp(`'${name}',`), `${name} is not allowed`);
+      assert.doesNotMatch(lists, new RegExp(`'${name}'`), `${name} is not allowed`);
     assert.throws(
       () => mutations.liftNestingLimit(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,

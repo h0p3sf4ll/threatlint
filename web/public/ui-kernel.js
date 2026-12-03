@@ -20,7 +20,7 @@
  *   the elements and attributes MARKDOWN_TAGS and MARKDOWN_ATTRIBUTES name. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
  *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
- *   keeps a name.
+ *   keeps a name. Every details is shown open.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
@@ -108,8 +108,8 @@
   // dialog and the other form controls dress as the application's own controls; the hidden,
   // popover and open attributes and their popover targets hide text or take an element out of its
   // fragment's box; color and bgcolor paint text in the page's own background colour; rp, canvas,
-  // meter, progress and template hold text the browser never shows; details and summary are the
-  // application's own disclosure control; marquee and font; small, sub and sup, and ruby with its
+  // meter, progress and template hold text the browser never shows; marquee and font; small, sub
+  // and sup, and ruby with its
   // annotation rt (half its parent's size), which the browser draws smaller than their parent, so
   // a nested run shrinks a sentence out of sight (the stylesheet floors code, h5 and h6 the same
   // way); big, which the browser draws larger than its parent, so a nested run blows a sentence up
@@ -136,6 +136,8 @@
     ...['legend', 'main', 'map', 'mark', 'menu', 'menuitem', 'nav', 'output', 'picture', 'q'],
     ...['s', 'samp', 'search', 'section', 'shadow', 'slot', 'spacer', 'span', 'strike'],
     ...['tfoot', 'time', 'tt', 'u', 'var', 'wbr'],
+    // A collapsible section, which the pass at the end of writeMarkdown always opens.
+    ...['details', 'summary'],
   ]);
   const MARKDOWN_ATTRIBUTES = Object.freeze([
     ...['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title'],
@@ -212,6 +214,14 @@
       } else if (!(policy.fragmentLinks && href.startsWith('#'))) {
         anchor.removeAttribute('href');
       }
+    }
+    // A collapsible section is always shown open, so text cannot fold a finding away on screen,
+    // in print or in a screenshot; the reader may still fold it with the browser's own marker,
+    // which no rule or script of the application touches. The open attribute is not on the list,
+    // so whatever the text wrote (open="false", none) is gone before this sets it, and no details
+    // keeps a name, which would make opening one close the others.
+    for (const details of container.querySelectorAll('details')) {
+      details.setAttribute('open', '');
     }
   }
   /** An entry point bound to one policy, which it carries as its frozen policy property. */

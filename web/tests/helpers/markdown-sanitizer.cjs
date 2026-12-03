@@ -346,6 +346,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
     ...['legend', 'main', 'map', 'mark', 'menu', 'menuitem', 'nav', 'output', 'picture', 'q'],
     ...['s', 'samp', 'search', 'section', 'shadow', 'slot', 'spacer', 'span', 'strike'],
     ...['tfoot', 'time', 'tt', 'u', 'var', 'wbr'],
+    ...['details', 'summary'],
   ]),
   ALLOWED_ATTR: Object.freeze([
     ...['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title'],

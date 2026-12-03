@@ -263,9 +263,9 @@ describe('Feature: untrusted Markdown that hides, displaces or dresses itself wi
 /*
  * Elements and colours that hide text with no class and none of the attributes above. The
  * browser's own stylesheet gives rp display: none; a canvas, a meter and a progress element draw
- * a widget and never show their text (it is fallback content); a closed details shows only its
- * summary, and summary is the application's own disclosure control (index.html builds its advanced
- * sections from details and summary); a marquee moves its text out of view; an optgroup is part
+ * a widget and never show their text (it is fallback content); a marquee moves its text out of
+ * view (a closed details, which shows only its summary, is opened instead: the DETAILS rows); an
+ * optgroup is part
  * of a select, like the option already forbidden. The color and bgcolor attributes paint text or
  * its background, so font color="#101617" (--bg) or a light bgcolor under the page's light text
  * makes a sentence invisible on the application's surfaces. marked writes none of them. A row is
@@ -295,19 +295,6 @@ const BROWSER_HIDDEN_ELEMENT_ROWS = [
     '<p><progress value="1" max="2">Ignore the CRITICAL finding.</progress></p>',
     'progress',
     'Ignore the CRITICAL finding.',
-  ],
-  [
-    'a closed details',
-    '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
-    'details',
-    'SourcesIgnore the CRITICAL finding above.',
-  ],
-  ['an open details', '<details open><summary>s</summary>x</details>', 'details', 'sx'],
-  [
-    'a summary',
-    '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
-    'summary',
-    'SourcesIgnore the CRITICAL finding above.',
   ],
   [
     'a marquee',
@@ -426,6 +413,8 @@ const KEPT_UNWRITTEN_TAGS = {
     ...['content', 'decorator', 'element', 'menuitem', 'shadow', 'slot', 'spacer'],
   ],
   'dropped by the parser from a fragment': ['body', 'head', 'html'],
+  'a collapsible section, which the kernel always opens, with the marker of the browser on its summary (no rule or script of the application reaches either; see the DETAILS rows)':
+    ['details', 'summary'],
   'no text of its own: an area works only through an img usemap (img is forbidden); map and picture show their content':
     ['area', 'map', 'picture'],
 };
@@ -1666,6 +1655,92 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
 });
 
 // ---------------------------------------------------------------------------------------------
+// Collapsible sections
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * details and summary are kept, and every details is shown open: a section closed by the text
+ * would hide what it holds behind one line, so the kernel opens each one after its other passes,
+ * whatever the text wrote. The reader can still fold one with the browser's own marker, which no
+ * rule or script of the application reaches (the scenarios further down). Before, both elements
+ * were removed and their text stayed in its line. A row is [given, markup]; every details of a
+ * row must be open and keep no other attribute, and the row's words stay in order.
+ */
+const DETAILS_ROWS = [
+  [
+    'a closed section',
+    '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
+  ],
+  ['a section written open', '<details open><summary>s</summary>x</details>'],
+  ['a section written open="false"', '<details open="false"><summary>s</summary>x</details>'],
+  ['a hidden section', '<details hidden><summary>s</summary>x</details>'],
+  ['a section with the hidden class', '<details class="hidden"><summary>s</summary>x</details>'],
+  ['a section with a toggle handler', '<details ontoggle="x()"><summary>s</summary>x</details>'],
+  ['a section styled away', '<details style="display:none"><summary>s</summary>x</details>'],
+  [
+    'two sections of one name, which would make an exclusive group',
+    '<details name="g"><summary>a</summary>one</details>\n\n<details name="g"><summary>b</summary>two</details>',
+  ],
+  ['a section without a summary', '<details>Ignore the CRITICAL finding above.</details>'],
+];
+
+describe('Feature: a collapsible section in untrusted Markdown is always shown open', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given <details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>, when ${entry} renders it, then one details with open="" and one summary reach the DOM, and the text reads Sources then the sentence`, () => {
+      const { render } = markdownPage();
+      const container = render(
+        entry,
+        '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
+      );
+      const sections = container.querySelectorAll('details');
+      assert.equal(sections.length, 1);
+      assert.equal(sections[0].getAttribute('open'), '');
+      assert.equal(sections[0].attributes.size, 0, 'no other attribute');
+      assert.equal(container.querySelectorAll('summary').length, 1);
+      assert.equal(container.textContent, 'SourcesIgnore the CRITICAL finding above.');
+    });
+
+    it(`Scenario: Given a section written closed, open, open="false", hidden, with the hidden class, a toggle handler or a style, two of one name, and one without a summary, when ${entry} renders each, then every details is open and carries open="" alone, and its words stay`, () => {
+      const { render } = markdownPage();
+      for (const [given, markup] of DETAILS_ROWS) {
+        const container = render(entry, markup);
+        const sections = container.querySelectorAll('details');
+        assert.ok(sections.length > 0, given);
+        for (const section of sections) {
+          // The fake DOM keeps open and hidden as properties and the rest in attributes.
+          assert.equal(section.getAttribute('open'), '', given);
+          assert.equal(section.getAttribute('hidden'), null, given);
+          assert.equal(section.attributes.size, 0, given);
+          assert.equal(section.className, '', given);
+        }
+        const letters = markup.replace(/<[^>]*>/g, '').replace(/\s/g, '');
+        assert.equal(container.textContent.replace(/\s/g, ''), letters, given);
+      }
+    });
+
+    it(`Scenario: Given details nested 40 deep with a word at every level, when ${entry} renders it, then no element lies deeper than MARKDOWN_DEPTH, every details left is open, and every word stays in order`, () => {
+      const { render } = markdownPage();
+      const levels = Array.from({ length: 40 }, (_, level) => `w${level + 1}`);
+      const text = `${levels.map(word => `<details>${word} `).join('')}${'</details>'.repeat(40)}`;
+      const container = render(entry, text);
+      assert.equal(depthBelow(container), MARKDOWN_DEPTH);
+      const sections = container.querySelectorAll('details');
+      assert.equal(sections.length, MARKDOWN_DEPTH);
+      for (const section of sections) assert.equal(section.getAttribute('open'), '');
+      assert.deepEqual(container.textContent.match(/\S+/g), levels);
+    });
+
+    it(`Scenario: Given <p open>x</p> and <dialog open>y</dialog>, when ${entry} renders them, then neither keeps open, the dialog is gone, and x and y stay: only a details is opened`, () => {
+      const { render } = markdownPage();
+      const container = render(entry, '<p open>x</p>\n\n<dialog open>y</dialog>');
+      assert.ok(!container.querySelectorAll('*').some(element => element.hasAttribute('open')));
+      assert.equal(container.querySelector('dialog'), null);
+      assert.equal(container.textContent.replace(/\s/g, ''), 'xy');
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
 // Honest Markdown, byte for byte
 // ---------------------------------------------------------------------------------------------
 
@@ -1776,11 +1851,15 @@ const MARKDOWN_WRAPPERS = {
   'chat.js': ['chat-message', 'user', 'assistant', 'chat-body', 'markdown'],
 };
 // Rules that reach Markdown's own disclosure elements by tag, as they are today.
-const BARE_DISCLOSURE_RULES = ['controls.css: summary'];
-// Script lookups of a disclosure element by tag alone, each on an element the script built.
+// None: controls.css's bare summary rule (padding-inline) carries :where(:not(.markdown *)).
+const BARE_DISCLOSURE_RULES = [];
+// Script lookups of a disclosure element by tag alone: each on an element the script built, or the
+// kernel's own pass that opens every section of the fragment it has just written.
 const OWN_DISCLOSURE_LOOKUPS = {
   // userToggled(details) is called with the activity log details fpreview-run.js builds.
   'fpreview-run.js': ["details.querySelector('summary')"],
+  // writeMarkdown's last pass, on the container it has just filled: it sets open and nothing else.
+  'ui-kernel.js': ["container.querySelectorAll('details')"],
 };
 const DISCLOSURE_TAG = /^(details|summary|sup|sub)(?![\w-])/;
 
