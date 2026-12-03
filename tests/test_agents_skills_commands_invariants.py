@@ -699,6 +699,51 @@ def test_given_the_roles_file_when_read_then_it_names_exactly_the_registered_age
     }
 
 
+def _docker_excludes(path: str, lines: list[str]) -> bool:
+    """Whether a .dockerignore leaves `path` out of the build context, as Docker reads it: blank
+    lines and comments are skipped; a leading "!" re-includes; each pattern is cleaned as Docker
+    cleans it (a leading or trailing "/" removed); "**" spans any number of folders, "*" and "?"
+    stay inside one; a pattern that matches a folder covers everything below it; the last
+    matching line wins."""
+    excluded = False
+    for line in lines:
+        pattern = line.strip()
+        if not pattern or pattern.startswith("#"):
+            continue
+        negated = pattern.startswith("!")
+        pattern = pattern.removeprefix("!").strip().strip("/")
+        regex = (
+            re.escape(pattern)
+            .replace(r"\*\*/", "(?:.*/)?")
+            .replace(r"\*\*", ".*")
+            .replace(r"\*", "[^/]*")
+            .replace(r"\?", "[^/]")
+        )
+        if re.fullmatch(f"{regex}(?:/.*)?", path):
+            excluded = not negated
+    return excluded
+
+
+@pytest.mark.parametrize(
+    ("lines", "excluded"),
+    [
+        (["src/threatlint/data/"], True),  # a trailing slash, which fnmatch never matched
+        (["/src/threatlint"], True),
+        (["**/data"], True),
+        (["src/**/*.json"], True),
+        (["src", "!src/threatlint/data"], False),
+        (["!src/threatlint/data", "src"], True),
+        (["src/threatlint/data/*.md"], False),
+        (["# src/threatlint/data", ""], False),
+        (["src/threatlint/dat?"], True),
+    ],
+)
+def test_given_a_dockerignore_pattern_when_the_roles_file_is_matched_then_docker_semantics_decide(
+    lines, excluded
+):
+    assert _docker_excludes("src/threatlint/data/agent-roles.json", lines) is excluded
+
+
 def test_given_the_roles_file_when_packaged_then_the_wheel_desktop_app_and_web_image_ship_it():
     assert (DATA / "agent-roles.json").is_file()
     # The wheel: a package-data glob matches the file.
@@ -713,25 +758,8 @@ def test_given_the_roles_file_when_packaged_then_the_wheel_desktop_app_and_web_i
     # The web image: src is copied whole and .dockerignore leaves the data folder in.
     dockerfile = (ROOT / "Dockerfile.web").read_text(encoding="utf-8").splitlines()
     assert "COPY src ./src" in dockerfile
-    ignored = [
-        line.strip()
-        for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    parts = "src/threatlint/data/agent-roles.json".split("/")
-    # The file and each folder above it, also as a tail, since "**/" matches at any depth.
-    candidates = {
-        "/".join(parts[start:end]) for end in range(1, len(parts) + 1) for start in range(end)
-    }
-    excluded = [
-        pattern
-        for pattern in ignored
-        if any(
-            fnmatch.fnmatchcase(candidate, pattern.removeprefix("**/").lstrip("/"))
-            for candidate in candidates
-        )
-    ]
-    assert excluded == []
+    lines = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert not _docker_excludes("src/threatlint/data/agent-roles.json", lines)
 
 
 def test_given_crlf_frontmatter_when_the_package_strips_it_then_only_the_body_remains():
