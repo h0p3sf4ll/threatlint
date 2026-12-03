@@ -28,15 +28,22 @@ SECRET_VARIABLES = (
     "BITBUCKET_ACCESS_TOKEN",
     "THREATLINT_CLONE_TOKEN",
 )
-_MENTION = re.compile(r"@(?=[A-Za-z0-9_{])")
+# Bitbucket draws an HTML character reference as the character, so an "@" written as one (&#64; &#x40; &commat;, with
+# or without leading zeros, a numeric one also without its semicolon) counts as an "@", and a reference after an "@"
+# may spell the name or the id (@&#97;lice, @&#123;id}). A numeric reference that runs on into more digits is another
+# character.
+_MENTION = re.compile(
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{&])"
+)
 
 
 def neutralize(markdown: str) -> str:
     """Stop report text from notifying anyone: every "@" gets a zero-width space (@name, @{id}).
 
+    An "@" written as an HTML character reference, or followed by one, gets it too (&#64;name, @&#97;lice).
     Code fences get it too, so a fence the report fakes or leaves open cannot shield a mention.
     """
-    return _MENTION.sub("@\u200b", markdown)
+    return _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)
 
 
 def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:

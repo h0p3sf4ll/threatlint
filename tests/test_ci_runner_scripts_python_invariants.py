@@ -8,6 +8,7 @@ monkeypatched run helpers, fake modules and temporary files. No network, git rem
 
 import ast
 import hashlib
+import html
 import importlib
 import importlib.util
 import io
@@ -1205,6 +1206,76 @@ def test_given_text_that_confuses_fence_tracking_when_the_body_is_built_then_men
 
     assert "@victim" not in body
     assert "@\u200bvictim" in body
+
+
+# GitLab and Bitbucket draw HTML character references as the character, so an at-sign written
+# as one ("&#64;victim") or followed by one ("@&#118;ictim") gets the same zero-width space.
+# Each row is (text in the report, text posted).
+_ZWSP = chr(0x200B)
+_REFERENCE_MENTIONS = [
+    ("&#64;victim", "&#64;" + _ZWSP + "victim"),
+    ("&#064;victim", "&#064;" + _ZWSP + "victim"),
+    ("&#x40;acme/team", "&#x40;" + _ZWSP + "acme/team"),
+    ("&#X0040;acme/team", "&#X0040;" + _ZWSP + "acme/team"),
+    ("&commat;victim", "&commat;" + _ZWSP + "victim"),
+    ("@&#118;ictim", "@" + _ZWSP + "&#118;ictim"),
+    ("&#64;&#118;ictim", "&#64;" + _ZWSP + "&#118;ictim"),
+    ("&#64victim", "&#64" + _ZWSP + "victim"),
+    ("`&#64;inline`", "`&#64;" + _ZWSP + "inline`"),
+]
+_REFERENCE_MENTION_IDS = [
+    "decimal-reference",
+    "decimal-reference-leading-zero",
+    "hex-reference",
+    "hex-reference-upper-x",
+    "named-reference",
+    "reference-after-at-sign",
+    "reference-on-both-sides",
+    "decimal-reference-without-semicolon",
+    "reference-in-code-span",
+]
+# References that do not decode to an at-sign before a name: none of them may change.
+_NOT_A_MENTION = "R&amp;D &lt;b&gt; &#169; &#641; &#x40a; &#64; alone, mail&#64;"
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("text,defused", _REFERENCE_MENTIONS, ids=_REFERENCE_MENTION_IDS)
+def test_given_an_at_sign_written_as_an_html_reference_when_the_body_is_built_then_it_is_defused(
+    monkeypatch, poster, text, defused
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\nLeak cc {text}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\nLeak cc {defused}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_{])", html.unescape(body)) is None
+
+
+def test_given_an_at_sign_reference_before_an_account_id_when_bitbucket_builds_the_body_then_it_is_defused(
+    monkeypatch,
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module("bitbucket_pr_comment")
+    report = "Leak cc &#64;{557058:abc} @&#123;557058:def}\n"
+
+    body = module.body_for(report, "appsec-code-reviewer", "", {})
+
+    assert f"Leak cc &#64;{_ZWSP}{{557058:abc}} @{_ZWSP}&#123;557058:def}}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_{])", html.unescape(body)) is None
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then_they_are_unchanged(
+    monkeypatch, poster
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\n{_NOT_A_MENTION}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\n{_NOT_A_MENTION}\n" in body
+    assert _ZWSP not in body
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])

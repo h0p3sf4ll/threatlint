@@ -35,7 +35,12 @@ SECRET_VARIABLES = (
 _AGENT = re.compile(r"^appsec-[a-z0-9-]{2,60}$")
 _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 _SLASH_LINE = re.compile(r"^(\s*)/")
-_MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
+# GitLab draws an HTML character reference as the character, so an "@" written as one (&#64; &#x40; &commat;, with
+# or without leading zeros, a numeric one also without its semicolon) counts as an "@", and a reference after an "@"
+# may spell the name (@&#97;lice). A numeric reference that runs on into more digits is another character.
+_MENTION = re.compile(
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_&])"
+)
 
 
 def marker_for(agent: str) -> str:
@@ -47,7 +52,8 @@ def neutralize(markdown: str) -> str:
 
     Outside code fences a leading slash is backslash-escaped (renders as "/"). Inside fences it gets a zero-width space
     instead, so code stays readable. Either way no line starts with "/", even if GitLab's own fence detection disagrees
-    with ours. For the same reason every "@" gets a zero-width space, in fences too.
+    with ours. For the same reason every "@" gets a zero-width space, in fences too, also an "@" written as an HTML
+    character reference or followed by one (&#64;name, @&#97;lice).
     """
     lines, fenced = [], False
     for line in markdown.split("\n"):
@@ -58,7 +64,7 @@ def neutralize(markdown: str) -> str:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\u200b/", line, count=1))
         else:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\\/", line, count=1))
-    return _MENTION.sub("@\u200b", "\n".join(lines))
+    return _MENTION.sub(lambda match: match.group(0) + "\u200b", "\n".join(lines))
 
 
 def redact(text: str, environ=os.environ) -> str:
