@@ -83,6 +83,10 @@ describe('Feature: honest commands keep running through the Bash tool on every s
         String.raw`grep '\d+' src/a.js`,
         'git show HEAD:src/a.js',
         'cat ./src/../src/a.js',
+        // A reserved device name that is not the last name opens nothing special.
+        "grep 'http://con.example.com/x' src/a.js",
+        "grep 'https://example.com/aux/x' src/a.js",
+        'cat src/con/x',
       ]);
     },
   );
@@ -172,8 +176,11 @@ const SHARE_NAMESPACE_DEVICE = [
   'nul.',
   String.raw`src\NUL`,
   'src/nul.txt',
-  'src/con/x',
   'C:NUL',
+  // The last name the word leaves once '.' and '..' are applied.
+  String.raw`NUL\.`,
+  'x/NUL/.',
+  'x/../con',
 ];
 
 describe('Feature: on Windows a share, namespace or device word is refused on its text', () => {
@@ -205,6 +212,14 @@ describe('Feature: on Windows a share, namespace or device word is refused on it
         'con-fig',
         'http://example.com/a.',
         'lnk.',
+        // Win32 opens a device name only as the last name of a path.
+        'src/con/x',
+        'con/x',
+        String.raw`src\aux\x`,
+        'lpt1.txt/x',
+        'x/nul/..',
+        'http://con.example.com/x',
+        'https://example.com/aux/x',
       ]) {
         assert.notEqual(tools.windowsReading(ROOT, word), null, word);
       }

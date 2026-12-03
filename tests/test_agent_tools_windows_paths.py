@@ -59,6 +59,16 @@ def repo(tmp_path):
         (r"grep '\d+' src/app.py", ["grep", r"\d+", "src/app.py"]),
         ("git show HEAD:src/app.py", ["show", "--no-ext-diff", "--no-textconv", "HEAD:src/app.py"]),
         ("cat ./src/../src/app.py", ["cat", "./src/../src/app.py"]),
+        # A reserved device name that is not the last name opens nothing special.
+        (
+            "grep 'http://con.example.com/x' src/app.py",
+            ["grep", "http://con.example.com/x", "src/app.py"],
+        ),
+        (
+            "grep 'https://example.com/aux/x' src/app.py",
+            ["grep", "https://example.com/aux/x", "src/app.py"],
+        ),
+        ("cat src/con/x", ["cat", "src/con/x"]),
     ],
 )
 def test_given_an_honest_command_with_slashes_colons_dots_or_patterns_when_validated_then_it_runs_as_given(
@@ -203,9 +213,30 @@ SHARE_NAMESPACE_DEVICE = [
     "nul.",
     r"src\NUL",
     "src/nul.txt",
-    "src/con/x",
     "C:NUL",
+    # The last name the word leaves once "." and ".." are applied.
+    r"NUL\.",
+    "x/NUL/.",
+    "x/../con",
 ]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "src/con/x",
+        "con/x",
+        r"src\aux\x",
+        "lpt1.txt/x",
+        "x/nul/..",
+        "http://con.example.com/x",
+        "https://example.com/aux/x",
+    ],
+)
+def test_given_a_device_name_that_is_not_the_last_name_when_read_for_windows_then_it_is_not_refused(
+    word,
+):
+    assert agent_tools._windows_reading(ROOT, word) is not None
 
 
 @pytest.mark.parametrize("word", SHARE_NAMESPACE_DEVICE)

@@ -171,12 +171,28 @@ def _is_windows_device(part: str) -> bool:
     return name.rstrip(" ").upper() in _WINDOWS_DEVICES
 
 
+def _names_windows_device(parts: list[str]) -> bool:
+    """Win32 opens a reserved device name only as the last name of a path ("src\\con\\x" is an
+    ordinary path): the last part as written, or the last name the word itself leaves once "." and
+    ".." are applied ("NUL\\." opens <root>\\NUL). A name removed by "..", and the root's own
+    names, never count (the Workbench's namesWindowsDevice)."""
+    names: list[str] = []
+    for part in parts:
+        if part == "..":
+            if names:
+                names.pop()
+        elif part not in ("", "."):
+            names.append(part)
+    return _is_windows_device(parts[-1]) or bool(names) and _is_windows_device(names[-1])
+
+
 def _windows_refused(word: str) -> bool:
     """Whether a word names a share, a namespace or a device on its text (see _windows_reading)."""
     if _WINDOWS_REFUSED_START.match(word):
         return True
-    parts = re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
-    return any(_is_windows_device(part) for part in parts)
+    return _names_windows_device(
+        re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
+    )
 
 
 def _trimmed_windows_names(names: list[str], last_is_name: bool) -> list[str]:

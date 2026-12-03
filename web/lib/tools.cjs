@@ -79,6 +79,20 @@ const isWindowsDevice = part =>
   );
 
 /**
+ * Win32 opens a reserved device name only as the last name of a path ('src\con\x' is an ordinary
+ * path): the last part as written, or the last name the word itself leaves once '.' and '..' are
+ * applied ('NUL\.' opens <root>\NUL). A name removed by '..', and the root's own names, never count.
+ */
+function namesWindowsDevice(parts) {
+  const names = [];
+  for (const part of parts) {
+    if (part === '..') names.pop();
+    else if (part !== '' && part !== '.') names.push(part);
+  }
+  return isWindowsDevice(parts[parts.length - 1]) || isWindowsDevice(names.at(-1) ?? '');
+}
+
+/**
  * Win32's trimming of names (GetFullPathNameW): the last one loses every trailing dot and space,
  * any other one a single trailing dot; '.' and '..' stay.
  */
@@ -112,7 +126,7 @@ function windowsReading(root, word) {
   let parts = word.slice(drive.length).split(/[\\/]/);
   const anchored = parts.length > 1 && parts[0] === '';
   if (anchored) parts = parts.slice(1);
-  if (parts.some(isWindowsDevice)) return null;
+  if (namesWindowsDevice(parts)) return null;
   const rootDrive = WINDOWS_DRIVE.test(root) ? root.slice(0, 2) : '';
   const onDrive = drive && (anchored || drive.toUpperCase() !== rootDrive.toUpperCase());
   const endsInName = !(parts.length > 1 && parts[parts.length - 1] === '');

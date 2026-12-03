@@ -704,7 +704,8 @@
     },
     {
       "word": "src/con/x",
-      "refused": true
+      "form": "C:\\tl-fake\\repo\\src\\con\\x",
+      "walk": "src\\con\\x"
     },
     {
       "word": "C:NUL",
@@ -720,6 +721,52 @@
     },
     {
       "word": "auX",
+      "refused": true
+    },
+    {
+      "word": "http://con.example.com/x",
+      "form": "C:\\tl-fake\\repo\\http\\con.example.com\\x",
+      "walk": "http\\con.example.com\\x"
+    },
+    {
+      "word": "https://example.com/aux/x",
+      "form": "C:\\tl-fake\\repo\\https\\example.com\\aux\\x",
+      "walk": "https\\example.com\\aux\\x"
+    },
+    {
+      "word": "con/x",
+      "form": "C:\\tl-fake\\repo\\con\\x",
+      "walk": "con\\x"
+    },
+    {
+      "word": "src\\aux\\x",
+      "form": "C:\\tl-fake\\repo\\src\\aux\\x",
+      "walk": "src\\aux\\x"
+    },
+    {
+      "word": "lpt1.txt/x",
+      "form": "C:\\tl-fake\\repo\\lpt1.txt\\x",
+      "walk": "lpt1.txt\\x"
+    },
+    {
+      "word": "NUL\\.",
+      "refused": true
+    },
+    {
+      "word": "x/NUL/.",
+      "refused": true
+    },
+    {
+      "word": "x/nul/..",
+      "form": "C:\\tl-fake\\repo\\x",
+      "walk": "x\\nul\\.."
+    },
+    {
+      "word": "src/con/",
+      "refused": true
+    },
+    {
+      "word": "x/../con",
       "refused": true
     }
   ]
