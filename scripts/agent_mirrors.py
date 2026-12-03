@@ -82,8 +82,9 @@ HAND_MAINTAINED: dict[str, str] = {
         )
     },
     ".codex/skills/appsec-fp-reviewer/SKILL.md": (
-        "carries a hand-written ServiceNow preamble that is stale (it attaches a Word report); "
-        "it stays in the file a reviewer of model-read text opens, not in this script"
+        "opens with the ServiceNow text that threatlint install --codex writes "
+        "(installation._fp_workflow), which has no canonical file; it stays in the file a "
+        "reviewer of model-read text opens, not in this script"
     ),
 }
 

@@ -249,3 +249,5 @@ def test_repo_local_codex_entry_points_resolve_to_canonical_protocols():
     assert (
         "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
     )
+    # The repository copy opens with the ServiceNow text the Codex installer writes (MIR-04).
+    assert installation._fp_workflow("codex") in fp_skill

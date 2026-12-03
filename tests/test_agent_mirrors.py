@@ -167,12 +167,12 @@ def test_given_a_codex_skill_pointer_when_read_then_it_is_the_fixed_pointer_text
     assert text == codex_pointer(agent, skills)
 
 
-def test_given_the_codex_fp_skill_when_read_then_its_preamble_still_attaches_a_word_report():
-    # Defect, pinned as it is today: the hand-written ServiceNow preamble of the Codex FP skill
-    # says Threatlint attaches a Word report; the packaged fp-review workflow produces a PDF.
+def test_given_the_codex_fp_skill_when_read_then_its_preamble_names_no_word_report():
+    # The ServiceNow opening of the Codex FP skill is the installer's text (sign-off item
+    # MIR-04); tests/test_installation.py pins it against installation._fp_workflow("codex").
     text = (ROOT / ".codex" / "skills" / "appsec-fp-reviewer" / "SKILL.md").read_text("utf-8")
 
-    assert "reviews its recorded repository and branch, attaches the Word report to the\n" in text
+    assert "Word report" not in text
     assert text.index("## Headless ServiceNow reviews") < text.index("Read and apply the [")
 
 

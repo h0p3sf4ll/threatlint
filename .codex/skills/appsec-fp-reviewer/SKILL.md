@@ -5,23 +5,9 @@ description: "Use to adjudicate SARIF, Semgrep JSON, security-report findings, a
 
 ## Headless ServiceNow reviews
 
-When the request names ServiceNow AVITs and authorizes write-back, run
-`threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes`
-from a terminal. Repeat `--avit` for more records. Threatlint fetches each AVIT,
-reviews its recorded repository and branch, attaches the Word report to the
-AVIT, and applies its disposition: true positives stay open; false positives
-close and receive scoped Semgrep triage and eligible rule tuning. Inspect the
-outcome of each record because ServiceNow and Semgrep are separate writes.
-Use this headless CLI workflow for the actions; no browser or UI is needed.
+When the request names ServiceNow AVITs and authorizes write-back, run `threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes` from a terminal, repeating `--avit` for more records. For an ISST request, run `threatlint run fp-review --provider codex --isst ISST... --resolve-avits --yes`; repeat `--isst` for more records. The CLI discovers the ISST's AVITs from its repository and branch, reviews each AVIT, attaches reports, applies the verdict, and posts true-positive reports and an outcome comment to the ISST. A true-positive AVIT stays open; a false positive closes and receives scoped Semgrep triage and eligible rule tuning. Inspect each outcome because ServiceNow and Semgrep writes are separate. Use this headless CLI workflow without a browser or UI. The read-only reviewer constraints below apply inside the model run; the authorized host command performs tracker and scanner updates.
 
-For an ISST request, run
-`threatlint run fp-review --provider codex --isst ISST... --resolve-avits --yes`.
-Repeat `--isst` for multiple records. Threatlint discovers associated AVITs from
-the ISST repository and branch, reviews them, and posts true-positive reports
-and an outcome comment to the ISST.
-
-For a report-only AVIT review, omit `--resolve-avits --yes`. Do not infer
-write-back authorization from an ordinary findings-file review.
+For a report-only AVIT review, omit `--resolve-avits --yes`. Do not infer write-back authorization from an ordinary findings-file review.
 
 Read and apply the [complete appsec-fp-reviewer protocol](../../../src/threatlint/data/agents/appsec-fp-reviewer.md). Use the Markdown body as the agent instructions; Claude-specific frontmatter fields do not configure Codex.
 
