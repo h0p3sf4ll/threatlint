@@ -344,14 +344,11 @@ describe('Feature: the CLI child environments match variable names as the platfo
   };
   const WINDOWS_NAMES = ['Path', 'SystemRoot', 'windir', 'ComSpec'];
 
-  // Defect, pinned as it is today: names are matched by their exact spelling.
-  it('Scenario: Given a parent environment with the Explorer spellings when Codex builds its child environment for win32 then PATH, SYSTEMROOT, WINDIR and COMSPEC are all left out', () => {
+  it('Scenario: Given a parent environment with the Explorer spellings when Codex builds its child environment for win32 then PATH, SYSTEMROOT, WINDIR and COMSPEC are all kept as spelled', () => {
     const env = codex.childEnv(explorer, 'win32');
-    assert.deepEqual(
-      WINDOWS_NAMES.filter(name => name in env),
-      [],
-    );
+    for (const name of WINDOWS_NAMES) assert.equal(env[name], explorer[name], name);
     assert.equal(env.HOME, 'C:\\Users\\reviewer');
+    assert.equal(env.NoDefaultCurrentDirectoryInExePath, '1');
   });
 
   it('Scenario: Given a lower-case path beside PATH when Codex builds its child environment for linux then only the exact name PATH is kept', () => {
