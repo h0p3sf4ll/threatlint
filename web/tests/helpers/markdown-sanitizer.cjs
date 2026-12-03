@@ -14,9 +14,11 @@
  *   the value is trimmed, SANITIZE_NAMED_PROPS prefixes an id or a name with user-content-, then
  *   FORBID_ATTR, then for on any element but label and output (DOMPurify's patch-linkage rule),
  *   then SANITIZE_DOM removes an id or a name whose value is a property of document or of a form
- *   element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
- *   allowlist, with data-* unless ALLOW_DATA_ATTR is false and aria-* unless ALLOW_ARIA_ATTR is
- *   false. A tag outside the allowlist or in FORBID_TAGS is removed and its content kept, as
+ *   element (CLOBBERING_NAMES holds the ones the tests use), then the attribute allowlist (the
+ *   profile's, or ALLOWED_ATTR), with data-* unless ALLOW_DATA_ATTR is false and aria-* unless
+ *   ALLOW_ARIA_ATTR is false. The tag allowlist is the html profile's (USE_PROFILES) or
+ *   ALLOWED_TAGS, never both. A tag outside the allowlist or in FORBID_TAGS is removed and its
+ *   content kept, as
  *   DOMPurify's KEEP_CONTENT does, except the elements of its FORBID_CONTENTS default (audio,
  *   video, template, svg, math and the others it lists), whose content DOMPurify drops with them.
  *   URL values are not judged here:
@@ -184,7 +186,7 @@ function sanitizeNodes(nodes, config, lists) {
       out.push(node);
       continue;
     }
-    const forbidden = (config.FORBID_TAGS || []).includes(node.tag);
+    const forbidden = lists.forbidTags.has(node.tag);
     if (forbidden || !lists.tags.has(node.tag)) {
       if (!lists.forbidContents.has(node.tag))
         out.push(...sanitizeNodes(node.children, config, lists));
@@ -199,21 +201,53 @@ function sanitizeNodes(nodes, config, lists) {
   return out;
 }
 
-/** A DOMPurify for the fake DOM with the real html profile and its attribute rules; calls lists each call. */
+/**
+ * The tag and attribute lists DOMPurify works with for config: the html profile's, or the
+ * configuration's own ALLOWED_TAGS and ALLOWED_ATTR. With an allow-list DOMPurify adds #text
+ * (KEEP_CONTENT) and, when table is allowed, tbody, which it also takes out of FORBID_TAGS
+ * (purify.cjs.js _parseConfig). It ignores the allow-list when USE_PROFILES is given too, with
+ * only a console warning, so the stand-in throws on that and on a configuration with neither.
+ */
+function listsFor(config, profile) {
+  const profiles = config.USE_PROFILES !== undefined;
+  const allowList = 'ALLOWED_TAGS' in config || 'ALLOWED_ATTR' in config;
+  assert.ok(!(profiles && allowList), 'USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR');
+  assert.ok(profiles || allowList, 'the stand-in models the html profile or an allow-list');
+  const forbidContents = new Set(profile.forbidContents);
+  if (profiles) {
+    // The configuration comes from the page's vm context: compared as plain data.
+    const named = JSON.stringify(config.USE_PROFILES);
+    assert.equal(named, '{"html":true}', 'the stand-in models the html profile');
+    return {
+      tags: new Set(profile.tags),
+      attributes: new Set(profile.attributes),
+      forbidContents,
+      forbidTags: new Set(config.FORBID_TAGS || []),
+    };
+  }
+  assert.ok(Array.isArray(config.ALLOWED_TAGS), 'ALLOWED_TAGS is a list');
+  assert.ok(Array.isArray(config.ALLOWED_ATTR), 'ALLOWED_ATTR is a list');
+  const tags = new Set([...config.ALLOWED_TAGS.map(name => name.toLowerCase()), '#text']);
+  const forbidTags = new Set(config.FORBID_TAGS || []);
+  if (tags.has('table')) {
+    tags.add('tbody');
+    forbidTags.delete('tbody');
+  }
+  const attributes = new Set(config.ALLOWED_ATTR.map(name => name.toLowerCase()));
+  return { tags, attributes, forbidContents, forbidTags };
+}
+
+/**
+ * A DOMPurify for the fake DOM with the real html profile, or the allow-list a configuration
+ * gives, and DOMPurify's attribute rules; calls lists each call.
+ */
 function purifyStandIn() {
   const profile = purifyAllowlists();
-  const lists = {
-    tags: new Set(profile.tags),
-    attributes: new Set(profile.attributes),
-    forbidContents: new Set(profile.forbidContents),
-  };
   const calls = [];
   return {
     calls,
     sanitize(html, config = {}) {
-      // The configuration comes from the page's vm context: compared as plain data.
-      const profiles = JSON.stringify(config.USE_PROFILES);
-      assert.equal(profiles, '{"html":true}', 'the stand-in models the html profile');
+      const lists = listsFor(config, profile);
       calls.push({ html, config });
       return serialize(sanitizeNodes(parseMarkup(html), config, lists));
     },
@@ -221,12 +255,11 @@ function purifyStandIn() {
 }
 
 /**
- * The DOMPurify configuration web/public/ui-kernel.js passes for both Markdown entry points, as
- * the suites that pin it expect it (ui-kernel.test.cjs, ui-shell-invariants.test.cjs and
- * ui-shell-pages-invariants.test.cjs). It is written out here, not read from the kernel, so a
- * change to the kernel's lists fails those pins until it is made here too, once for all of them.
+ * The deny-list configuration the kernel passed before it named an allow-list: the html profile
+ * with FORBID_TAGS and FORBID_ATTR. Kept, frozen, for the scenario that shows the allow-list
+ * renders every corpus exactly as this did.
  */
-const KERNEL_SANITIZE_CONFIG = Object.freeze({
+const LEGACY_SANITIZE_CONFIG = Object.freeze({
   USE_PROFILES: Object.freeze({ html: true }),
   FORBID_TAGS: Object.freeze([
     'img',
@@ -289,9 +322,18 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
   SANITIZE_NAMED_PROPS: true,
 });
 
+/**
+ * The DOMPurify configuration web/public/ui-kernel.js passes for both Markdown entry points, as
+ * the suites that pin it expect it (ui-kernel.test.cjs, ui-shell-invariants.test.cjs and
+ * ui-shell-pages-invariants.test.cjs). It is written out here, not read from the kernel, so a
+ * change to the kernel's lists fails those pins until it is made here too, once for all of them.
+ */
+const KERNEL_SANITIZE_CONFIG = LEGACY_SANITIZE_CONFIG;
+
 module.exports = {
   CLOBBERING_NAMES,
   KERNEL_SANITIZE_CONFIG,
+  LEGACY_SANITIZE_CONFIG,
   NAMED_PROPS_PREFIX,
   parseMarkup,
   purifyAllowlists,

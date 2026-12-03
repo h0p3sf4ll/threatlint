@@ -1711,3 +1711,63 @@ describe('Feature: honest Markdown renders byte for byte as the golden file reco
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The stand-in itself
+// ---------------------------------------------------------------------------------------------
+
+describe('Feature: the DOMPurify stand-in models an allow-list as DOMPurify does', () => {
+  const allowList = (tags, attributes, extra = {}) => ({
+    ALLOWED_TAGS: tags,
+    ALLOWED_ATTR: attributes,
+    ...extra,
+  });
+
+  it('Scenario: Given ALLOWED_TAGS p and ALLOWED_ATTR title, when a paragraph with a title, a class and a u inside it is sanitised, then only the paragraph, its title and the text stay', () => {
+    const { sanitize } = purifyStandIn();
+    assert.equal(
+      sanitize('<p title=t class=c><u>x</u></p>', allowList(['p'], ['title'])),
+      '<p title="t">x</p>',
+    );
+  });
+
+  it('Scenario: Given ALLOWED_TAGS with table but without tbody, when a table with a tbody is sanitised, then the tbody stays, as DOMPurify adds it to an allowed table, even when FORBID_TAGS names it', () => {
+    const { sanitize } = purifyStandIn();
+    const table = '<table><tbody><tr><td>x</td></tr></tbody></table>';
+    assert.equal(sanitize(table, allowList(['table', 'tr', 'td'], [])), table);
+    const forbidden = allowList(['table', 'tr', 'td'], [], { FORBID_TAGS: ['tbody'] });
+    assert.equal(sanitize(table, forbidden), table);
+  });
+
+  it("Scenario: Given ALLOWED_TAGS without thead, when a table with a header is sanitised, then the thead goes with its cells and their text, as DOMPurify's FORBID_CONTENTS drops a thead's content, while a removed tr keeps its cells", () => {
+    const { sanitize } = purifyStandIn();
+    const table =
+      '<table><thead><tr><th>head</th></tr></thead><tbody><tr><td>x</td></tr></tbody></table>';
+    assert.equal(
+      sanitize(table, allowList(['table', 'tbody', 'tr', 'th', 'td'], [])),
+      '<table><tbody><tr><td>x</td></tr></tbody></table>',
+    );
+    assert.equal(
+      sanitize('<table><tr><td>x</td></tr></table>', allowList(['table', 'td'], [])),
+      '<table><td>x</td></table>',
+    );
+  });
+
+  it('Scenario: Given an allow-list, when data-* and aria-* attributes are sanitised, then each stays unless ALLOW_DATA_ATTR or ALLOW_ARIA_ATTR is false, since DOMPurify checks both before the allow-list, and FORBID_TAGS still removes an allowed tag', () => {
+    const { sanitize } = purifyStandIn();
+    const span = '<span data-tip="t" aria-label="l">x</span>';
+    assert.equal(sanitize(span, allowList(['span'], [])), span);
+    const closed = allowList(['span'], [], { ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false });
+    assert.equal(sanitize(span, closed), '<span>x</span>');
+    assert.equal(sanitize(span, allowList(['span'], [], { FORBID_TAGS: ['span'] })), 'x');
+  });
+
+  it('Scenario: Given a configuration with USE_PROFILES and ALLOWED_TAGS together, or with neither, when it is sanitised, then the stand-in throws, since DOMPurify then ignores the allow-list with only a console warning', () => {
+    const { sanitize } = purifyStandIn();
+    const both = { USE_PROFILES: { html: true }, ALLOWED_TAGS: ['p'], ALLOWED_ATTR: [] };
+    assert.throws(() => sanitize('<p>x</p>', both), /USE_PROFILES overrides ALLOWED_TAGS/);
+    assert.throws(() => sanitize('<p>x</p>', {}), /the html profile or an allow-list/);
+    assert.throws(() => sanitize('<p>x</p>', { ALLOWED_TAGS: ['p'] }), /ALLOWED_ATTR is a list/);
+    assert.equal(sanitize('<p>x</p>', { USE_PROFILES: { html: true } }), '<p>x</p>');
+  });
+});
