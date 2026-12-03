@@ -22,7 +22,7 @@
   "<<tl:agent-body:appsec-threat-delta>>": "7efa2e23d028ae5a76aa418cd7b4a40b0848b5fad30d20c409bac1740ee09bca",
   "<<tl:agent-body:appsec-threat-modeler>>": "4c95d2b1aff0b8c0ca76989e868f2ad8de499c0a95cdc27772d0d1ca7a1a3e69",
   "<<tl:agent-body:appsec-verify-fix>>": "a194238dbb671bb9bb97a6d62c880878a87f3204843b10c3052c76d9a99b996a",
-  "<<tl:agent-body:appsec-xshell-detector>>": "86404c75c647d5e3ee8a71ce61a91b0eb97f79baa70ca8dbc36505c3385adf15",
+  "<<tl:agent-body:appsec-xshell-detector>>": "7302d451b0ac51be581c47174795c969a19e4b419aba15d0da231e76eddc4952",
   "<<tl:agent-file:appsec-ai-security-reviewer>>": "19622bfe30880823f2c24f719ca1e897136b6d695bea45a930698c595b400430",
   "<<tl:agent-file:appsec-api-security-reviewer>>": "337b09c59b5d5dd0c8637294c34c25bbc86f12d78dcb0b7195a69c172a7819ca",
   "<<tl:agent-file:appsec-attack-tree>>": "23ec8f640d8873b49f2c4500b5343038864d31ddaa6c32bef739adcdae47038d",
@@ -46,7 +46,7 @@
   "<<tl:agent-file:appsec-threat-delta>>": "2ad4676d625cb73ad73456f705d1032974b0ea91e0e33ad8617f6429b8fc4f21",
   "<<tl:agent-file:appsec-threat-modeler>>": "0b0bf50c26024679f76b09fe08bc3fcffb70f4367bdb64918fbc488524212e5f",
   "<<tl:agent-file:appsec-verify-fix>>": "80ebcfa8908e98cb13ca2a6f9c441445e2659ee7dc0c59b7dd8139a5a9ca25a6",
-  "<<tl:agent-file:appsec-xshell-detector>>": "b31ed34f0102348931f801e244e572b93fbca2a7dba4a1114d4db5495c931473",
+  "<<tl:agent-file:appsec-xshell-detector>>": "58e62021aff8aa29ec8308b8b3d519ac5d129984b1ae317bc13ee492f731ee5c",
   "<<tl:contract-boundaries:appsec-ai-security-reviewer>>": "5988a4599426270e05b1a72c4e3db1a96a8101bc65237b5b8cfdc3ed050c1fed",
   "<<tl:contract-boundaries:appsec-api-security-reviewer>>": "415a5d46c9abe09ad0b511a924f22eb392067e32717e66e086a76790fb106949",
   "<<tl:contract-boundaries:appsec-attack-tree>>": "6d485b95fbafeef555ae98bbfd2956419504e2e2b6c6a8949bc5ec590cbf5863",
@@ -147,5 +147,5 @@
   "<<tl:skill-body:threatlint-semgrep-tuning>>": "40e179581611f51f1177dd2b06ade118e2800d19a08459f7262caf4b73e68487",
   "<<tl:skill-body:threatlint-threat-delta>>": "a1cd503e2eb008b5219faa7b01a04171b225ddef265c9f190b2a589acd90197c",
   "<<tl:skill-body:threatlint-threat-modeling>>": "922e7855608a16971fe5d68249da1842251c247316a9e6f5a0d1e793c9eebbd6",
-  "<<tl:skill-body:threatlint-xshell-detection>>": "058059902b1d21dc082d76998764a694c892ecfb2778a71dee06644563e277c5"
+  "<<tl:skill-body:threatlint-xshell-detection>>": "8e5d33e5ccaef380cfa65615c7518bca1275d6ed517b9471fbf39c25f3c185ac"
 }
