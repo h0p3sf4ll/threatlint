@@ -493,7 +493,8 @@ def _check_bash_argument(
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
     if pattern:
-        # grep's pattern (_grep_pattern_index, Windows only) is never opened, so never looked up.
+        # grep's pattern shaped like a share (_grep_pattern_index, Windows only) is never opened,
+        # so never looked up.
         return
     # On Windows a word is looked up in the form the started program opens, never as written.
     form = argument
@@ -593,6 +594,10 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     if _WINDOWS and args[0] == "find" and any('"' in argument for argument in args[1:]):
         raise ValueError(_UNSAFE_OPTION)
     pattern = _grep_pattern_index(args[1:]) if _WINDOWS and args[0] == "grep" else None
+    # Only a pattern shaped like a share is freed from the path checks (they would reach the
+    # network); any other pattern is checked as every other word is.
+    if pattern is not None and not _WINDOWS_REFUSED_START.match(args[1 + pattern]):
+        pattern = None
     if _WINDOWS:
         _check_windows_words(args[0], args[1:], pattern)
     for index, argument in enumerate(args[1:]):

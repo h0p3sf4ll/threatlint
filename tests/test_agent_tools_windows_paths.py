@@ -808,6 +808,10 @@ STAYS_REFUSED = [
     r"grep --recursive '\\d+' src",
     # The pattern is the first operand; the second is a file to open.
     r"grep '\\d+' '\\host.invalid\share\x'",
+    # Only the shape of a share frees the pattern from the path checks; any other pattern is
+    # checked as before, as on main.
+    "grep -rn '/dev/null' src",
+    "grep -rn 'D:/data' src",
 ]
 
 
