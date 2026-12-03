@@ -42,8 +42,8 @@ function onlyBeside(t, name) {
   });
 }
 
-describe('Feature: the Workbench searches PATH for a program itself (defect, pinned as it is today)', () => {
-  it('Scenario: Given PATH with an empty and a "." entry and a python beside the process, when python() looks for an interpreter, then it probes that relative name', t => {
+describe('Feature: the Workbench searches PATH for a program itself', () => {
+  it('Scenario: Given PATH with an empty and a "." entry and a python beside the process, when python() looks for an interpreter, then it probes nothing and falls back to the bare default name', t => {
     const name = WINDOWS ? 'python.exe' : 'python3';
     const launcher = fresh('../lib/python-cli.cjs');
     onlyBeside(t, name);
@@ -64,10 +64,11 @@ describe('Feature: the Workbench searches PATH for a program itself (defect, pin
       else process.env.THREATLINT_PYTHON = saved.THREATLINT_PYTHON;
       t.mock.restoreAll();
     }
-    assert.deepEqual(probes, [name, name]);
-    assert.equal(chosen, name);
+    assert.deepEqual(probes, []);
+    assert.equal(chosen, WINDOWS ? 'python' : 'python3');
   });
 
+  // Defect, pinned as it is today: the "." entry is searched.
   it('Scenario: Given PATH with an empty and a "." entry and a codex beside the process, when the Codex executable is looked for, then the relative name is returned', t => {
     const { executable } = require('../lib/codex.cjs');
     const name = WINDOWS ? 'codex.exe' : 'codex';
@@ -77,6 +78,7 @@ describe('Feature: the Workbench searches PATH for a program itself (defect, pin
     assert.equal(found, name);
   });
 
+  // Defect, pinned as it is today: the "." entry is searched.
   it('Scenario: Given PATH with an empty and a "." entry and a claude beside the process, when the Claude Code executable is looked for, then the relative name is returned', t => {
     const { executable } = require('../lib/claude-code.cjs');
     const name = WINDOWS ? 'claude.exe' : 'claude';

@@ -39,8 +39,10 @@ function python() {
   if (chosenPython) return chosenPython;
   const { spawnSync } = require('node:child_process');
   const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  // Absolute folders only: an empty or relative PATH entry names the working folder.
   const candidates = String(process.env.PATH || '')
     .split(path.delimiter)
+    .filter(dir => path.isAbsolute(dir))
     .flatMap(dir =>
       names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name)),
     )
