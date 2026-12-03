@@ -15,16 +15,21 @@
  *    .redirect, .download, .render, .format, .end, .write, .writeHead, .type, .contentType and
  *    .attachment calls, a Content-Type set by name with .setHeader, .set, .header or .append,
  *    express.static and the text text/html. It does not list .json or .jsonp bodies: they are
- *    application/json unless a call before them set another type, and that call is listed. It skips end and write on a socket, a WebSocket, an outgoing request (request, req,
- *    upstream), a child's stdin or a text decoder. It counts how often each line stands in its file,
- *    so a second identical call fails too.
+ *    application/json unless a call before them set another type, and that call is listed.
+ *    It skips every matched call made directly on socket, ws, client, webContents, stdin, decoder,
+ *    request, req, upstream or onePager, and on require('.../one-pager.cjs'), whatever the method
+ *    (.send, .end, .type, .writeHead and the rest), because those are not HTTP responses: raw
+ *    sockets and WebSockets, outgoing requests and clients, a child's stdin, a text decoder, an
+ *    Electron window and the PDF renderer. It counts how often each line stands in its file, so a
+ *    second identical call fails too.
  *    What it still cannot see: a body piped or streamed into a response (the gateway's worker relay
  *    pipes the worker's answer; the worker runs server.js, whose calls are listed); a Content-Type
  *    given only in a headers object (res.set({...})) or under a computed header name; a response
- *    reached under one of the skipped names, through a computed method (res[name]()) or a
- *    destructured one; Express's and its middleware's own answers (the escaped "Cannot GET" page,
- *    serve-static's redirects) and any code under node_modules; and files outside the three places
- *    above (profile-worker.cjs only starts server.js; web/desktop is not behind nginx).
+ *    reached under one of the skipped names (so client.send(html) or webContents.send(html) is not
+ *    reported), through a computed method (res[name]()) or a destructured one; Express's and its
+ *    middleware's own answers (the escaped "Cannot GET" page, serve-static's redirects) and any
+ *    code under node_modules; and files outside the three places above (profile-worker.cjs only
+ *    starts server.js; web/desktop is not behind nginx).
  *
  * The Workbench runs in the shared harness (offline integrations, a private home) and the gateway with
  * a refused identity provider and a fake worker pool, both on loopback. No browser, scanner or network.
