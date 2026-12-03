@@ -11,6 +11,11 @@
  * before -c or -m) and environment, in this test's own temporary folder standing in for the
  * inherited one, and asks it to import a made-up tl_probe_<hex> module placed there. The
  * child-process guard allows exactly that probe (helpers/no-child-process.cjs).
+ *
+ * -P leaves out only the folder Python itself would put first. An empty or relative entry in the
+ * PYTHONPATH a child inherits names its working folder too (Python makes every entry absolute
+ * against it), so the second feature gives the Workbench such a PYTHONPATH (set on process.env for
+ * one scenario and restored after it) and starts the same children again.
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -132,141 +137,239 @@ const sameFile = (a, b) => {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 };
 
+/**
+ * One start of each Workbench Python child through its seam, where nothing real starts: each
+ * resolves to the recorded { file, args, options }.
+ */
+const START = {
+  keyringProbe(t) {
+    // A fresh launcher: python() caches its choice per module instance.
+    const launcher = fresh('../lib/python-cli.cjs');
+    const bin = path.join(os.tmpdir(), 'threatlint-made-up-bin');
+    const candidate = path.join(bin, process.platform === 'win32' ? 'python.exe' : 'python3');
+    const starts = [];
+    t.mock.method(fs, 'existsSync', file => file === candidate);
+    t.mock.method(childProcess, 'spawnSync', (file, args, options = {}) => {
+      starts.push({ file, args, options });
+      return { status: 0, stdout: '0\n' };
+    });
+    const previousPath = process.env.PATH;
+    process.env.PATH = bin;
+    delete process.env.THREATLINT_PYTHON;
+    let chosen;
+    try {
+      chosen = launcher.python();
+    } finally {
+      process.env.PATH = previousPath;
+      process.env.THREATLINT_PYTHON = INTERPRETER;
+      t.mock.restoreAll();
+    }
+    assert.equal(chosen, candidate);
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].file, candidate);
+    return starts[0];
+  },
+
+  async runCli() {
+    const { runCli } = require('../lib/python-cli.cjs');
+    const { starts, spawnImpl } = recorder();
+    await runCli(['setup', '--check', '--json'], { spawnImpl });
+    assert.equal(starts.length, 1);
+    return starts[0];
+  },
+
+  async sidekick() {
+    const { starts, spawnImpl } = recorder(1);
+    const { registerSidekickRoutes } = loadWith('../lib/routes/sidekick.cjs', 'spawn', spawnImpl);
+    const routes = new Map();
+    const app = {
+      get: (route, handler) => routes.set(`GET ${route}`, handler),
+      post: (route, handler) => routes.set(`POST ${route}`, handler),
+      delete: (route, handler) => routes.set(`DELETE ${route}`, handler),
+    };
+    registerSidekickRoutes(app);
+    const res = new Proxy({}, { get: (target, key) => (key === 'then' ? undefined : () => res) });
+    await routes.get('GET /api/sidekick/orgs')({ query: {}, params: {}, body: {} }, res);
+    assert.equal(starts.length, 1);
+    return starts[0];
+  },
+
+  async semgrepEngine() {
+    const starts = [];
+    const execFile = (file, args, options, callback) => {
+      starts.push({ file, args, options });
+      callback(null, { stdout: JSON.stringify({ cli_version: null }), stderr: '' });
+    };
+    const engine = loadWith('../lib/semgrep-engine.cjs', 'execFile', execFile);
+    const value = await engine.status();
+    assert.equal(value.descriptor, 'Semgrep is not installed on this runner');
+    assert.equal(starts.length, 1);
+    return starts[0];
+  },
+
+  async runtimeSandbox(t) {
+    const repo = temporary(t, 'threatlint-module-path-repo-');
+    const { starts, spawnImpl } = recorder();
+    const { createSandboxRuntime } = require('../lib/runtime-sandbox.cjs');
+    const runtime = createSandboxRuntime({
+      live: {
+        active: false,
+        start: () => ({ id: 'live' }),
+        get: () => {
+          throw new Error('Scan not found');
+        },
+        cancel: () => true,
+        exportScan: () => ({}),
+      },
+      store: { sessions: new Map([['ws', { id: 'ws', repoPath: repo }]]) },
+      spawnImpl,
+      resolveSource: async () => {
+        throw new Error('resolveSource is not used here');
+      },
+    });
+    await runtime.start({
+      source: { workspaceId: 'ws', confirmBuild: true },
+      authorization: { confirmed: true, reason: 'owned synthetic sandbox' },
+      paths: ['/'],
+      auth: { type: 'bearer', token: 'synthetic-token' },
+      limits: { maxRequests: 10 },
+    });
+    assert.equal(starts.length, 1);
+    return starts[0];
+  },
+
+  async shellFleet() {
+    const { spawnCli } = require('../lib/two-shell-fleet.cjs');
+    const { starts, spawnImpl } = recorder();
+    await spawnCli(['detect-xshell', 'fleet'], { env: {}, spawnImpl });
+    assert.equal(starts.length, 1);
+    return starts[0];
+  },
+
+  awsSignIn(t) {
+    const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
+    const directory = temporary(t, 'threatlint-module-path-aws-');
+    const starts = [];
+    const manager = createAwsParameters({
+      directory,
+      env: { ...process.env },
+      cli: async () => ({ code: 0, stdout: '{}' }),
+      spawnImpl: (file, args, options) => {
+        starts.push({ file, args, options });
+        return fakeChild();
+      },
+      readParameters: async () => ({}),
+    });
+    t.after(() => manager.close());
+    manager.save({
+      profile: 'fixture',
+      region: 'us-east-2',
+      autoLoad: false,
+      parameters: {
+        ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
+        OPENAI_API_KEY: '/fixture/key',
+      },
+    });
+    manager.login();
+    assert.equal(starts.length, 1);
+    return starts[0];
+  },
+};
+
 describe(
   'Feature: a Workbench Python child does not import from its working folder',
   { skip: SKIP },
   () => {
     it('Scenario: Given no THREATLINT_PYTHON, when python() probes a PATH interpreter for keyring, then the probe does not import a made-up module from the working folder', t => {
-      // A fresh launcher: python() caches its choice per module instance.
-      const launcher = fresh('../lib/python-cli.cjs');
-      const bin = path.join(os.tmpdir(), 'threatlint-made-up-bin');
-      const candidate = path.join(bin, process.platform === 'win32' ? 'python.exe' : 'python3');
-      const starts = [];
-      t.mock.method(fs, 'existsSync', file => file === candidate);
-      t.mock.method(childProcess, 'spawnSync', (file, args, options = {}) => {
-        starts.push({ file, args, options });
-        return { status: 0, stdout: '0\n' };
-      });
-      const previousPath = process.env.PATH;
-      process.env.PATH = bin;
-      delete process.env.THREATLINT_PYTHON;
-      let chosen;
-      try {
-        chosen = launcher.python();
-      } finally {
-        process.env.PATH = previousPath;
-        process.env.THREATLINT_PYTHON = INTERPRETER;
-        t.mock.restoreAll();
-      }
-      assert.equal(chosen, candidate);
-      assert.equal(starts.length, 1);
-      assert.equal(starts[0].file, candidate);
-      assertIgnoresWorkingFolder(t, starts[0]);
+      assertIgnoresWorkingFolder(t, START.keyringProbe(t));
     });
 
     it('Scenario: Given runCli, when the CLI child starts, then it does not import a made-up module from the working folder', async t => {
-      const { runCli } = require('../lib/python-cli.cjs');
-      const { starts, spawnImpl } = recorder();
-      await runCli(['setup', '--check', '--json'], { spawnImpl });
-      assert.equal(starts.length, 1);
-      assertIgnoresWorkingFolder(t, starts[0]);
+      assertIgnoresWorkingFolder(t, await START.runCli());
     });
 
     it('Scenario: Given a Sidekick read, when its CLI child starts, then it does not import a made-up module from the working folder', async t => {
-      const { starts, spawnImpl } = recorder(1);
-      const { registerSidekickRoutes } = loadWith('../lib/routes/sidekick.cjs', 'spawn', spawnImpl);
-      const routes = new Map();
-      const app = {
-        get: (route, handler) => routes.set(`GET ${route}`, handler),
-        post: (route, handler) => routes.set(`POST ${route}`, handler),
-        delete: (route, handler) => routes.set(`DELETE ${route}`, handler),
-      };
-      registerSidekickRoutes(app);
-      const res = new Proxy({}, { get: (target, key) => (key === 'then' ? undefined : () => res) });
-      await routes.get('GET /api/sidekick/orgs')({ query: {}, params: {}, body: {} }, res);
-      assert.equal(starts.length, 1);
-      assertIgnoresWorkingFolder(t, starts[0]);
+      assertIgnoresWorkingFolder(t, await START.sidekick());
     });
 
     it('Scenario: Given the Semgrep engine status, when its first Python child starts, then it does not import a made-up module from the working folder', async t => {
-      const starts = [];
-      const execFile = (file, args, options, callback) => {
-        starts.push({ file, args, options });
-        callback(null, { stdout: JSON.stringify({ cli_version: null }), stderr: '' });
-      };
-      const engine = loadWith('../lib/semgrep-engine.cjs', 'execFile', execFile);
-      const value = await engine.status();
-      assert.equal(value.descriptor, 'Semgrep is not installed on this runner');
-      assert.equal(starts.length, 1);
-      assertIgnoresWorkingFolder(t, starts[0]);
+      assertIgnoresWorkingFolder(t, await START.semgrepEngine());
     });
 
     it('Scenario: Given an isolated runtime scan, when its bridge child starts, then it does not import a made-up module from the working folder', async t => {
-      const repo = temporary(t, 'threatlint-module-path-repo-');
-      const { starts, spawnImpl } = recorder();
-      const { createSandboxRuntime } = require('../lib/runtime-sandbox.cjs');
-      const runtime = createSandboxRuntime({
-        live: {
-          active: false,
-          start: () => ({ id: 'live' }),
-          get: () => {
-            throw new Error('Scan not found');
-          },
-          cancel: () => true,
-          exportScan: () => ({}),
-        },
-        store: { sessions: new Map([['ws', { id: 'ws', repoPath: repo }]]) },
-        spawnImpl,
-        resolveSource: async () => {
-          throw new Error('resolveSource is not used here');
-        },
-      });
-      await runtime.start({
-        source: { workspaceId: 'ws', confirmBuild: true },
-        authorization: { confirmed: true, reason: 'owned synthetic sandbox' },
-        paths: ['/'],
-        auth: { type: 'bearer', token: 'synthetic-token' },
-        limits: { maxRequests: 10 },
-      });
-      assert.equal(starts.length, 1);
-      assertIgnoresWorkingFolder(t, starts[0]);
+      assertIgnoresWorkingFolder(t, await START.runtimeSandbox(t));
     });
 
     it('Scenario: Given the *-Shell fleet collector with no command, when its CLI child starts, then it does not import a made-up module from the working folder', async t => {
-      const { spawnCli } = require('../lib/two-shell-fleet.cjs');
-      const { starts, spawnImpl } = recorder();
-      await spawnCli(['detect-xshell', 'fleet'], { env: {}, spawnImpl });
-      assert.equal(starts.length, 1);
-      assertIgnoresWorkingFolder(t, starts[0]);
+      assertIgnoresWorkingFolder(t, await START.shellFleet());
     });
 
     it('Scenario: Given AWS sign-in with no interpreter configured, when its CLI child starts, then it does not import a made-up module from the working folder', t => {
-      const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
-      const directory = temporary(t, 'threatlint-module-path-aws-');
-      const starts = [];
-      const manager = createAwsParameters({
-        directory,
-        env: { ...process.env },
-        cli: async () => ({ code: 0, stdout: '{}' }),
-        spawnImpl: (file, args, options) => {
-          starts.push({ file, args, options });
-          return fakeChild();
-        },
-        readParameters: async () => ({}),
+      assertIgnoresWorkingFolder(t, START.awsSignIn(t));
+    });
+  },
+);
+
+/**
+ * Gives the Workbench a PYTHONPATH of `entries` (an absolute folder of this test after them) for
+ * the rest of the scenario, and returns that folder.
+ */
+function userPythonPath(t, entries) {
+  const other = temporary(t, 'threatlint-module-path-other-');
+  const previous = process.env.PYTHONPATH;
+  process.env.PYTHONPATH = [...entries, other].join(path.delimiter);
+  t.after(() => {
+    if (previous === undefined) delete process.env.PYTHONPATH;
+    else process.env.PYTHONPATH = previous;
+  });
+  return other;
+}
+
+/** Defect, pinned as it is today: the child imports the made-up module from its working folder. */
+function assertImportsFromWorkingFolder(t, start) {
+  assert.equal(start.options.cwd, undefined, 'the child inherits the Workbench folder');
+  const { folder, name } = plantProbe(t);
+  const result = replay(start, `import ${name}; print(${name}.__file__)`, folder);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(sameFile(result.stdout.trim(), path.join(folder, `${name}.py`)), result.stdout);
+}
+
+describe(
+  'Feature: a Workbench Python child ignores PYTHONPATH entries that name its working folder',
+  { skip: SKIP },
+  () => {
+    for (const [label, start] of [
+      ['python() probes a PATH interpreter for keyring', START.keyringProbe],
+      ['runCli starts the CLI child', START.runCli],
+      ['a Sidekick read starts its CLI child', START.sidekick],
+      ['the Semgrep engine status starts its first Python child', START.semgrepEngine],
+      ['an isolated runtime scan starts its bridge child', START.runtimeSandbox],
+      ['the *-Shell fleet collector starts its CLI child', START.shellFleet],
+      ['AWS sign-in starts its CLI child', START.awsSignIn],
+    ]) {
+      it(`Scenario: Defect, pinned as it is today: Given a PYTHONPATH with an empty entry, when ${label}, then the child imports a made-up module from the working folder`, async t => {
+        userPythonPath(t, ['']);
+        assertImportsFromWorkingFolder(t, await start(t));
       });
-      t.after(() => manager.close());
-      manager.save({
-        profile: 'fixture',
-        region: 'us-east-2',
-        autoLoad: false,
-        parameters: {
-          ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
-          OPENAI_API_KEY: '/fixture/key',
-        },
-      });
-      manager.login();
-      assert.equal(starts.length, 1);
-      assertIgnoresWorkingFolder(t, starts[0]);
+    }
+
+    it('Scenario: Defect, pinned as it is today: Given a PYTHONPATH with a "." entry, when runCli starts the CLI child, then the child imports a made-up module from the working folder', async t => {
+      userPythonPath(t, ['.']);
+      assertImportsFromWorkingFolder(t, await START.runCli());
+    });
+
+    it('Scenario: Given a PYTHONPATH with an empty entry and an absolute folder, when runCli starts the CLI child, then a module in that absolute folder is still imported', async t => {
+      const other = userPythonPath(t, ['']);
+      const name = `tl_probe_${crypto.randomBytes(6).toString('hex')}`;
+      fs.writeFileSync(path.join(other, `${name}.py`), '');
+      const folder = temporary(t, 'threatlint-module-path-');
+      const result = replay(
+        await START.runCli(),
+        `import ${name}; print(${name}.__file__)`,
+        folder,
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(sameFile(result.stdout.trim(), path.join(other, `${name}.py`)), result.stdout);
     });
   },
 );
