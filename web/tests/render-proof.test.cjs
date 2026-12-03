@@ -1393,19 +1393,19 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.match(lifted, /const MARKDOWN_DEPTH = 1000;/);
     assert.match(lifted, /endNestingAtDepth\(container\);/);
     assert.throws(
-      () => mutations.keepOverrides(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      () => mutations.keepDirectionMarks(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
-    const opener = 'function shownOverrides(value) {';
+    const opener = 'function shownDirectionMarks(value) {';
     const overrides = mutations
-      .keepOverrides(new Map([['ui-kernel.js', kernel]]))
+      .keepDirectionMarks(new Map([['ui-kernel.js', kernel]]))
       .get('ui-kernel.js')
       .toString();
     assert.ok(overrides.includes(`${opener}\n    return String(value);`));
     assert.equal(
       overrides.replace(`${opener}\n    return String(value);`, opener),
       kernel.toString(),
-      'keepOverrides changes no other byte',
+      'keepDirectionMarks changes no other byte',
     );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);

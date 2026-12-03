@@ -277,11 +277,11 @@ function keepDetailsClosed(files) {
 }
 
 /**
- * The kernel's override markers write nothing: shownOverrides returns its value unchanged, so the
- * fixtures' bidi-* rows keep their U+202E in their text and title.
+ * The kernel's override markers write nothing: shownDirectionMarks returns its value unchanged, so
+ * the fixtures' bidi-* rows keep their U+202E in their text and title.
  */
-function keepOverrides(files) {
-  const opener = 'function shownOverrides(value) {';
+function keepDirectionMarks(files) {
+  const opener = 'function shownDirectionMarks(value) {';
   return replaced(files, 'ui-kernel.js', opener, `${opener}\n    return String(value);`);
 }
 
@@ -415,7 +415,7 @@ module.exports = {
   keepHidingAttributes,
   keepBrowserHiddenElements,
   keepDetailsClosed,
-  keepOverrides,
+  keepDirectionMarks,
   keepShrinkingElements,
   liftNestingLimit,
   keepBigElements,

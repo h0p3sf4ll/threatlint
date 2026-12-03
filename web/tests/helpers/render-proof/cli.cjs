@@ -823,7 +823,7 @@ async function selfTest(renderer, head) {
   );
   await mutated(
     'Markdown keeps its bidi override characters: the bidi rows are seen',
-    mutations.keepOverrides,
+    mutations.keepDirectionMarks,
     ['local #skills detail'],
     ({ problems }) =>
       problems.some(

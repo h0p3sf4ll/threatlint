@@ -2375,8 +2375,8 @@ const OVERRIDE_ROWS = [
   ['a raw title', '<p><abbr title="Fix &#x202E;sj.ppa">XSS</abbr></p>', 'abbr', 'Fix {RLO}sj.ppa'],
 ];
 // Whether each row's override character is shown as a visible marker (<U+202E>, <U+202D>) in its
-// place, in each entry point and in the plain-text fallback: always, by the kernel's showOverrides
-// and plainText. Before, every one reached the page as written.
+// place, in each entry point and in the plain-text fallback: always, by the kernel's
+// showDirectionMarks and plainText. Before, every one reached the page as written.
 const OVERRIDE_MARKED = {
   renderReportMarkdown: true,
   renderChatMarkdown: true,

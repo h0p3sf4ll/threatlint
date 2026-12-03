@@ -134,8 +134,8 @@
   //   those of the form controls, media, button, font, track, script, link and area), or only in
   //   a shadow tree or an editable element, which a fragment can make neither.
   // - bdo: its one use is a bidi override, which draws a path or a finding id backwards (the same
-  //   override written as a character is shown as a marker: showOverrides). dir stays, though it
-  //   can reorder a Latin-only path on screen (see showOverrides).
+  //   override written as a character is shown as a marker: showDirectionMarks). dir stays,
+  //   though it can reorder a Latin-only path on screen (see showDirectionMarks).
   // A removed element's text stays, except a template's, an audio's and a video's, which DOMPurify
   // drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
@@ -185,7 +185,7 @@
   const OVERRIDES = new RegExp(`[${OVERRIDE_CHARACTERS}]`, 'g');
   const HAS_OVERRIDE = new RegExp(`[${OVERRIDE_CHARACTERS}]`);
   /** value as a string, each override character written as its visible marker. */
-  function shownOverrides(value) {
+  function shownDirectionMarks(value) {
     return String(value).replace(
       OVERRIDES,
       character => `<U+${character.charCodeAt(0).toString(16).toUpperCase()}>`,
@@ -193,21 +193,21 @@
   }
   /** The plain-text fallback's text: null and undefined stay as they are (no text). */
   function plainText(text) {
-    return text == null ? text : shownOverrides(text);
+    return text == null ? text : shownDirectionMarks(text);
   }
   /** Rewrites every override character in the text nodes and titles below container. */
-  function showOverrides(container) {
+  function showDirectionMarks(container) {
     if (HAS_OVERRIDE.test(container.textContent)) {
       for (const element of [container, ...container.querySelectorAll('*')]) {
         for (const node of element.childNodes) {
           if (node.nodeType === 3 && HAS_OVERRIDE.test(node.data))
-            node.data = shownOverrides(node.data);
+            node.data = shownDirectionMarks(node.data);
         }
       }
     }
     for (const element of container.querySelectorAll('[title]')) {
       const title = element.getAttribute('title');
-      if (HAS_OVERRIDE.test(title)) element.setAttribute('title', shownOverrides(title));
+      if (HAS_OVERRIDE.test(title)) element.setAttribute('title', shownDirectionMarks(title));
     }
   }
 
@@ -248,11 +248,11 @@
     endNestingAtDepth(container);
     // After the depth walk, which turns what lies below the limit into text: no override
     // character is left in a text node or a title.
-    showOverrides(container);
+    showDirectionMarks(container);
     // Untrusted Markdown keeps no class but the one the renderer writes, so it cannot borrow a rule
     // of the stylesheets: hidden, a fixed position, or the look of the application's own controls.
-    // The element and its text stay. Only the depth walk and showOverrides run between the write
-    // above and this pass; neither adds an element or a class.
+    // The element and its text stay. Only the depth walk and showDirectionMarks run between the
+    // write above and this pass; neither adds an element or a class.
     for (const element of container.querySelectorAll('[class]')) {
       if (!rendererClass(element)) element.removeAttribute('class');
     }
