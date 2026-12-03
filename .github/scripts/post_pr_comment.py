@@ -46,6 +46,18 @@ MERGE_REC_STYLE = {
 
 DEFAULT_REPORT_TYPE = "code-review"
 
+# The rule of ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py; this script runs standalone, so it keeps its
+# own copy.
+_MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
+
+
+def neutralize(markdown):
+    """Stop report text from notifying anyone: every "@" before a name gets a zero-width space (@name, @org/team).
+
+    Code spans and fences get it too, so a span or fence the report fakes or leaves open cannot shield a mention.
+    """
+    return _MENTION.sub("@\u200b", markdown)
+
 
 @dataclass
 class Summary:
@@ -159,7 +171,8 @@ def build_comment(summary, run_url):
     if summary.top_issues:
         lines.append("**Top issues:**")
         for issue in summary.top_issues[:5]:
-            lines.append(f"- **{issue['id']}** {issue['detail']}")
+            # The detail is a model's report text: no name in it may notify anyone.
+            lines.append(f"- **{issue['id']}** {neutralize(issue['detail'])}")
         lines.append("")
 
     lines.append(f"[View full report in workflow run]({run_url})")

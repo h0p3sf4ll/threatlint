@@ -521,6 +521,27 @@ def test_given_a_finding_with_a_link_when_its_issue_is_filed_then_the_link_stays
     assert f"Fix: {link}\n" in body
 
 
+# The pull-request summary repeats each top issue's text from the report: the same rule applies.
+@pytest.mark.parametrize(
+    "text,defused",
+    [
+        ("flagged by @alice", "flagged by @" + ZERO_WIDTH_SPACE + "alice"),
+        ("owned by `@acme/security`", "owned by `@" + ZERO_WIDTH_SPACE + "acme/security`"),
+    ],
+    ids=["at-name", "at-team-in-code-span"],
+)
+def test_given_a_top_issue_with_a_mention_when_the_pr_summary_is_built_then_no_mention_survives(
+    text, defused
+):
+    module = load_script("post_pr_comment")
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {text}\n"
+
+    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
+
+    assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
+    assert re.search(r"@(?=[A-Za-z0-9_])", comment) is None
+
+
 def _sarif_uploads(text):
     return [step for step in steps("\n".join(jobs(text).values())) if "upload-sarif@" in step]
 
