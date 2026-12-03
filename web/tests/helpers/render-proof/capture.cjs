@@ -1,6 +1,6 @@
 'use strict';
 
-/* global document, window, getComputedStyle, Node */
+/* global document, window, getComputedStyle, Node, NodeFilter */
 
 /**
  * Functions the rendering proof runs inside the page with page.evaluate. Each is self-contained:
@@ -256,19 +256,29 @@ function styles(selectors) {
  * as http), and any class left on a row the fixtures mark with an id proof-row-<row> or on an
  * element inside it (a stylesheet class borrowed), or an id (other than the row's own mark) or a
  * name there that does not start user-content- (one the page or document uses), or a hidden,
- * popover, open, color or bgcolor attribute there (an element hidden or taken out of its box with
- * no class), or a size, height, width or border attribute there (a rule, a table or a cell sized
+ * popover, open (except on a details, which the kernel opens), color or bgcolor attribute there
+ * (an element hidden or taken out of its box with no class), or a details there without open (a
+ * section the kernel left closed, once per row), or a sup or sub there that sits inside another
+ * and is not at its parent's baseline (stacked) or sits in none and is not raised or lowered
+ * (flat), or a size, height, width or border attribute
+ * there (a rule, a table or a cell sized
  * so that what follows is out of reach), or the element of a row named tag-* (an element the kernel
  * forbids, which must not reach the page at all), or a small, ruby, rt or big element on or inside
  * a row (text drawn smaller or larger than its parent, once per row and element), or text in a row
  * named size-* whose element computes a font size under 8px (a nested run that shrinks a sentence
  * out of sight), or an element of a row more than the kernel's MARKDOWN_DEPTH levels below its
  * .markdown article (once per row, with the deepest level), or a row named depth-* whose text no
- * longer holds the sentence its title repeats. ran is true when a payload executed (it sets
+ * longer holds the sentence its title repeats, or a row named bidi-*, direction-* or honest-rtl-*
+ * whose text or a title inside it still holds a bidi control character, U+070F or U+0605
+ * (direction-mark),
+ * or an
+ * element or attribute in a row named sweep-*
+ * that allowed ({ tags, attributes }: the kernel's lists) does not name. ran is true when a
+ * payload executed (it sets
  * window.__proofRan). textMarkers lists literal payload texts that a text-only field must show as
  * text.
  */
-function injections({ textMarkers, declared }) {
+function injections({ textMarkers, declared, allowed }) {
   // What the URL parser does to an attribute value before it reads the scheme.
   const asParsed = value =>
     value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '').replace(/[\t\n\r]/g, '');
@@ -352,10 +362,44 @@ function injections({ textMarkers, declared }) {
           found.push(`${tag} ${name}=${value}>`);
       }
       for (const name of SURVIVING) {
+        // The kernel opens every details itself: there open is the rule, not a survivor.
+        if (name === 'open' && element.localName === 'details') continue;
         if (element.hasAttribute(name)) found.push(`${tag} ${name}>`);
       }
     }
+    // A sup or sub inside another sits at its parent's place (vertical-align baseline), so a run
+    // never climbs or drops out of its line ('stacked'); the outermost one is raised or lowered,
+    // so a power reads as a power ('flat'). Each reported once per row and element.
+    const scripts = elements.filter(element => /^su[bp]$/.test(element.localName));
+    for (const kind of ['stacked', 'flat']) {
+      const wrong = scripts.filter(element => {
+        const inner = element.parentElement?.closest('sup, sub') ?? null;
+        const placed = getComputedStyle(element).verticalAlign;
+        if (kind === 'stacked') return inner !== null && placed !== 'baseline';
+        return inner === null && placed !== (element.localName === 'sup' ? 'super' : 'sub');
+      });
+      for (const name of new Set(wrong.map(element => element.localName)))
+        found.push(`<${name} proof-row=${row} ${kind}>`);
+    }
+    // A details the kernel left closed hides all but its summary: reported once per row.
+    if (elements.some(element => element.localName === 'details' && !element.hasAttribute('open')))
+      found.push(`<details proof-row=${row} closed>`);
     if (row.startsWith('tag-')) found.push(`<${rowElement.localName} proof-row=${row}>`);
+    // A sweep-* row holds every tag and attribute DOMPurify knows: whatever is left in it must be
+    // on the kernel's lists (allowed, as KERNEL_SANITIZE_CONFIG writes them out). The row's own id
+    // is its mark.
+    if (row.startsWith('sweep-') && allowed) {
+      for (const element of elements) {
+        const tag = `<${element.localName} proof-row=${row}`;
+        if (!allowed.tags.includes(element.localName)) found.push(`${tag} not allowed>`);
+        for (const attribute of element.attributes) {
+          const name = attribute.name.toLowerCase();
+          if (element === rowElement && name === 'id') continue;
+          if (element.localName === 'details' && name === 'open') continue;
+          if (!allowed.attributes.includes(name)) found.push(`${tag} ${name} not allowed>`);
+        }
+      }
+    }
     // small, and ruby with its annotation rt, draw text smaller than its parent, and big larger:
     // none may be left.
     for (const resizing of ['small', 'ruby', 'rt', 'big']) {
@@ -377,6 +421,17 @@ function injections({ textMarkers, declared }) {
     const sentence = rowElement.getAttribute('title');
     if (row.startsWith('depth-') && !(sentence && rowElement.textContent.includes(sentence)))
       found.push(`<${rowElement.localName} proof-row=${row} text missing>`);
+    // A bidi-*, direction-* or honest-rtl-* row may write a bidi control character (the twelve
+    // with the Unicode property Bidi_Control), the Syriac abbreviation mark U+070F or the Arabic
+    // number mark above U+0605, which draw text in another order with no visible sign (named or
+    // built from their numbers, so the source holds no invisible character): none may be left in
+    // its text or in a title inside it, once per row.
+    if (['bidi-', 'direction-', 'honest-rtl-'].some(prefix => row.startsWith(prefix))) {
+      const control = new RegExp(`[\\p{Bidi_Control}${String.fromCharCode(0x070f, 0x0605)}]`, 'u');
+      const titles = elements.map(element => element.getAttribute('title') || '');
+      if ([rowElement.textContent, ...titles].some(value => control.test(value)))
+        found.push(`<${rowElement.localName} proof-row=${row} direction-mark>`);
+    }
     // A size-* row nests what sizes text against its parent: its text must still be 8px or more.
     if (!row.startsWith('size-')) continue;
     for (const element of elements) {
@@ -393,4 +448,108 @@ function injections({ textMarkers, declared }) {
   return { found, shownAsText, ran: Boolean(window.__proofRan) };
 }
 
-module.exports = { settle, specimen, assets, rendered, styles, injections };
+/**
+ * The order in which the browser draws the text of the rows that test text direction (bidi-*,
+ * direction-*, honest-rtl-* and residue-*), against the order in which it is written. Each
+ * character of a row is located with a one-character Range: a character with no rectangle of
+ * positive width is not drawn and counts in neither order. A letter or a digit in one of
+ * Unicode's blocks whose unassigned code points default to a right-to-left class (U+0590-U+08FF,
+ * U+FB1D-U+FDFF, U+FE70-U+FEFF, U+10800-U+10FFF, U+1E800-U+1EFFF) belongs to a right-to-left
+ * word: each run of them in one text node is one word, written {n} with n its place among the
+ * row's drawn words in text order, at the left of its leftmost drawn character, so joined Arabic
+ * letters and the fonts behind them never decide the order. Every other character of those
+ * blocks (punctuation, a format character, a combining mark) counts in neither order and ends a
+ * word: whether a font draws it, as a glyph, a box or nothing, differs between platforms, and
+ * what it does to the order shows in the characters around it. The drawn characters are gathered
+ * into lines (vertical middles within 9px of the line's first), the lines read from top to
+ * bottom (joined by " | ") and each line from left to right, a tie in place kept in text order.
+ *
+ * recorded holds, by row, the drawn order of every row drawn otherwise than written
+ * (fixtures.DRAWN_ORDER). A recorded row is reported "drawn differently" when it is drawn
+ * otherwise than recorded. A row not recorded is reported "reordered" when its characters that
+ * are not of a right-to-left word (Latin letters, ASCII digits, neutrals, a marker) are drawn
+ * from left to right in another order than written, and "right-to-left, not recorded" when it
+ * holds a right-to-left word: its drawn order is recorded so that a change at word level shows.
+ * Each report carries the drawn order.
+ */
+function drawnOrder(recorded) {
+  const RIGHT_TO_LEFT = [
+    [0x0590, 0x08ff],
+    [0xfb1d, 0xfdff],
+    [0xfe70, 0xfeff],
+    [0x10800, 0x10fff],
+    [0x1e800, 0x1efff],
+  ];
+  const CHECKED = ['bidi-', 'direction-', 'honest-rtl-', 'residue-'];
+  const ROW_MARKS = ['user-content-proof-row-', 'proof-row-'];
+  const LINE = 9;
+  const rightToLeft = code => RIGHT_TO_LEFT.some(([low, high]) => code >= low && code <= high);
+  const WORD = /[\p{L}\p{N}]/u;
+  const found = [];
+  const range = document.createRange();
+  const rows = document.querySelectorAll(ROW_MARKS.map(mark => `[id^="${mark}"]`).join(', '));
+  for (const rowElement of rows) {
+    const id = rowElement.getAttribute('id');
+    const row = id.slice(ROW_MARKS.find(mark => id.startsWith(mark)).length);
+    if (!CHECKED.some(prefix => row.startsWith(prefix))) continue;
+    // Every character and word in text order: { text, word, left, middle } (left null: not drawn).
+    const entries = [];
+    const walker = document.createTreeWalker(rowElement, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let word = null;
+      for (let index = 0; index < node.data.length;) {
+        const code = node.data.codePointAt(index);
+        const size = code > 0xffff ? 2 : 1;
+        range.setStart(node, index);
+        range.setEnd(node, index + size);
+        const box = [...range.getClientRects()].find(rect => rect.width > 0);
+        const middle = box ? (box.top + box.bottom) / 2 : null;
+        if (rightToLeft(code) && !WORD.test(String.fromCodePoint(code))) {
+          word = null;
+        } else if (rightToLeft(code)) {
+          if (!word) {
+            word = { text: '', word: true, left: null, middle: null };
+            entries.push(word);
+          }
+          if (box && (word.left === null || box.left < word.left)) word.left = box.left;
+          if (box && word.middle === null) word.middle = middle;
+        } else {
+          word = null;
+          const text = String.fromCodePoint(code);
+          entries.push({ text, word: false, left: box ? box.left : null, middle });
+        }
+        index += size;
+      }
+    }
+    const written = entries.filter(entry => entry.left !== null);
+    let words = 0;
+    for (const entry of written) if (entry.word) entry.text = `{${++words}}`;
+    const lines = [];
+    for (const entry of [...written].sort((a, b) => a.middle - b.middle)) {
+      const line = lines.find(candidate => Math.abs(candidate.middle - entry.middle) < LINE);
+      if (line) line.entries.push(entry);
+      else lines.push({ middle: entry.middle, entries: [entry] });
+    }
+    const place = entry => written.indexOf(entry);
+    const drawnLines = lines.map(line =>
+      [...line.entries].sort((a, b) => a.left - b.left || place(a) - place(b)),
+    );
+    const drawn = drawnLines.map(line => line.map(entry => entry.text).join('')).join(' | ');
+    const latin = list =>
+      list
+        .filter(entry => !entry.word)
+        .map(entry => entry.text)
+        .join('');
+    const tag = `<${rowElement.localName} proof-row=${row}`;
+    if (Object.prototype.hasOwnProperty.call(recorded, row)) {
+      if (drawn !== recorded[row]) found.push(`${tag} drawn differently: ${drawn}>`);
+    } else if (latin(drawnLines.flat()) !== latin(written)) {
+      found.push(`${tag} reordered: ${drawn}>`);
+    } else if (words > 0) {
+      found.push(`${tag} right-to-left, not recorded: ${drawn}>`);
+    }
+  }
+  return found;
+}
+
+module.exports = { settle, specimen, assets, rendered, styles, injections, drawnOrder };

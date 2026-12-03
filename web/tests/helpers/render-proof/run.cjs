@@ -24,8 +24,19 @@
 const crypto = require('node:crypto');
 const capture = require('./capture.cjs');
 const { ORIGIN, createSite, embedsOf } = require('./site.cjs');
+const { KERNEL_SANITIZE_CONFIG } = require('../markdown-sanitizer.cjs');
+const { DRAWN_ORDER } = require('./fixtures.cjs');
+
+// The kernel's lists as the tests write them out, not as the revision under proof holds them, so a
+// revision that allows one name more is seen by the sweep rows (capture.injections).
+const KERNEL_LISTS = {
+  tags: [...KERNEL_SANITIZE_CONFIG.ALLOWED_TAGS],
+  attributes: [...KERNEL_SANITIZE_CONFIG.ALLOWED_ATTR],
+};
 
 const QUIET_MS = 250;
+// The narrowest width at which capture.drawnOrder reads the rows: render:check's width.
+const DRAWN_ORDER_WIDTH = 1280;
 const SETTLE_LIMIT_MS = 15_000;
 const HEIGHT = 900;
 // 2026-01-15 09:30 UTC: every view that shows a date or an age shows the same one.
@@ -168,6 +179,7 @@ async function render(browser, options) {
       injections: await page.evaluate(capture.injections, {
         textMarkers: spec.textMarkers || [],
         declared,
+        allowed: KERNEL_LISTS,
       }),
       violations: await page.evaluate(() => window.__renderProofViolations),
       requests: [...state.requests],
@@ -180,6 +192,13 @@ async function render(browser, options) {
       running,
       screenshot: shot ? crypto.createHash('sha256').update(shot).digest('hex') : null,
     };
+    // Text drawn in another order than it is written took over the page's direction: each such
+    // row joins the injections (capture.drawnOrder, against the recorded fixtures.DRAWN_ORDER).
+    // Read only at DRAWN_ORDER_WIDTH and wider, where every row fits on its line: at a narrower
+    // width a row wraps, and where a line breaks depends on the fonts.
+    if (width >= DRAWN_ORDER_WIDTH) {
+      report.injections.found.push(...(await page.evaluate(capture.drawnOrder, DRAWN_ORDER)));
+    }
     // Last, because it changes the page: everything hidden laid out, for the whitespace there.
     if (reveal) {
       const revealed = await page.evaluate(capture.rendered, { reveal: true });

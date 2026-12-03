@@ -59,7 +59,7 @@ select[multiple] {
 select[multiple] option {
   padding: 5px 8px;
 }
-summary {
+summary:where(:not(.markdown *)) {
   padding-inline: 6px 12px;
 }
 .triage-controls {

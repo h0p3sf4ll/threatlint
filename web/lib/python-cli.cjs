@@ -21,6 +21,41 @@ function pythonPath() {
   return path.resolve(__dirname, '../../src');
 }
 
+/**
+ * The arguments of a Workbench Python child: -P, then args. A Python started with -c or -m puts
+ * its working folder first on its module path, and these children inherit the Workbench's own
+ * folder, which may be a repository: a threatlint/ folder or a json.py there would be imported in
+ * place of the real one. -P (Python 3.11+; the project requires 3.12) leaves that folder out.
+ * PYTHONPATH still applies, so the package is found as before. Every -c or -m child starts so.
+ */
+function pythonArgs(args) {
+  return ['-P', ...args];
+}
+
+/**
+ * The absolute entries of a PYTHONPATH value. Python makes every entry absolute against the
+ * child's working folder, so an empty entry (a leading, doubled or trailing separator) or a
+ * relative one such as "." names that folder again, which -P cannot leave out.
+ */
+function absoluteEntries(value) {
+  return String(value || '')
+    .split(path.delimiter)
+    .filter(entry => path.isAbsolute(entry));
+}
+
+/** The PYTHONPATH of a Workbench Python child: the package, then the absolute entries of extra. */
+function childPythonPath(extra, root = pythonPath()) {
+  return [root, ...absoluteEntries(extra)].join(path.delimiter);
+}
+
+/**
+ * The PYTHONPATH of a Python child that does not import the package (the keyring probe, the PDF
+ * converter): the absolute entries of value only, or an empty value, which Python reads as unset.
+ */
+function absolutePythonPath(value) {
+  return absoluteEntries(value).join(path.delimiter);
+}
+
 // The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
 let chosenPython;
 function python() {
@@ -28,35 +63,70 @@ function python() {
   if (chosenPython) return chosenPython;
   const { spawnSync } = require('node:child_process');
   const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
-  const candidates = String(process.env.PATH || '')
+  // Absolute folders only: an empty or relative PATH entry names the working folder.
+  const files = String(process.env.PATH || '')
     .split(path.delimiter)
+    .filter(dir => path.isAbsolute(dir))
     .flatMap(dir =>
       names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name)),
-    )
-    .filter(file => fs.existsSync(file));
+    );
+  const candidates = files.filter(file => fs.existsSync(file));
   const score = file => {
     const probe = spawnSync(
       file,
-      ['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))'],
-      { encoding: 'utf8', timeout: 10_000, windowsHide: true },
+      pythonArgs(['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))']),
+      {
+        encoding: 'utf8',
+        timeout: 10_000,
+        windowsHide: true,
+        env: { ...process.env, PYTHONPATH: absolutePythonPath(process.env.PYTHONPATH) },
+      },
     );
     return Number(probe.stdout?.trim()) || 0;
   };
+  // Never a bare name: the spawn would search PATH for it, "." and empty entries included. A
+  // Windows app execution alias is a link that fs.existsSync cannot follow; it is started by path.
   chosenPython =
-    candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] || names[0];
+    candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+    files.find(linkEntry);
+  if (!chosenPython)
+    throw Object.assign(
+      new Error(
+        'Python was not found in an absolute PATH folder. Set THREATLINT_PYTHON to the interpreter.',
+      ),
+      { code: 'THREATLINT_PYTHON_NOT_FOUND' },
+    );
   return chosenPython;
+}
+
+/** A directory entry that exists although stat cannot follow it (a link). */
+function linkEntry(file) {
+  try {
+    return Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+  } catch {
+    return false;
+  }
 }
 
 function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
   if (signal?.aborted)
     return Promise.reject(Object.assign(new Error('Run cancelled'), { name: 'AbortError' }));
-  const python = module.exports.python();
-  const pythonpath = [pythonPath(), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
+  let python;
+  try {
+    python = module.exports.python();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const pythonpath = childPythonPath(process.env.PYTHONPATH);
   return new Promise((resolve, reject) => {
-    const child = spawnImpl(python, ['-c', 'from threatlint.cli import main; main()', ...args], {
-      env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },
-      windowsHide: true,
-    });
+    const child = spawnImpl(
+      python,
+      pythonArgs(['-c', 'from threatlint.cli import main; main()', ...args]),
+      {
+        env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },
+        windowsHide: true,
+      },
+    );
     let stdout = '',
       stderr = '';
     const lifecycle = superviseChild(child, {
@@ -113,4 +183,14 @@ async function setupStatus(cli = runCli, env = {}) {
   }
 }
 
-module.exports = { pythonPath, python, runCli, lastLine, errorOf, setupStatus };
+module.exports = {
+  pythonPath,
+  python,
+  runCli,
+  lastLine,
+  errorOf,
+  setupStatus,
+  pythonArgs,
+  childPythonPath,
+  absolutePythonPath,
+};

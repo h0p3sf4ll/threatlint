@@ -39,6 +39,9 @@ class _Engines:
         monkeypatch.setattr(tls, "ca_bundle", lambda: None)
         monkeypatch.delenv("SEMGREP_APP_TOKEN", raising=False)
         monkeypatch.delenv("THREATLINT_REVIEWED_TRIVY_POLICY", raising=False)
+        # tool_env makes relative PYTHONPATH entries absolute (tests/test_python_module_path.py
+        # pins that), so the shell's own value (PYTHONPATH=src) must not reach these pins.
+        monkeypatch.delenv("PYTHONPATH", raising=False)
         monkeypatch.setattr(engines, "_run", self)
         monkeypatch.setattr(engines, "shutil", SimpleNamespace(which=which or (lambda _n: None)))
         monkeypatch.setattr(mobile, "shutil", SimpleNamespace(which=lambda n: "/synthetic/" + n))

@@ -17,7 +17,7 @@ const {
   plain,
 } = require('./helpers/dom.cjs');
 const { HOSTILE_URLS, rowsFor } = require('./helpers/hostile-urls.cjs');
-const { KERNEL_SANITIZE_CONFIG, purifyAllowlists } = require('./helpers/markdown-sanitizer.cjs');
+const { KERNEL_SANITIZE_CONFIG } = require('./helpers/markdown-sanitizer.cjs');
 
 const SANITIZE_CONFIG = KERNEL_SANITIZE_CONFIG;
 const LINKS = {
@@ -209,7 +209,12 @@ describe('Feature: Markdown has one implementation and two named entry points', 
       ]);
       assert.deepEqual(plain(markdown.calls.sanitize[0].config), SANITIZE_CONFIG);
       assert.deepEqual(plain(markdown.calls.sanitize[1].config), SANITIZE_CONFIG);
-      assert.notEqual(markdown.calls.sanitize[0].config, markdown.calls.sanitize[1].config);
+      const [first, second] = markdown.calls.sanitize.map(call => call.config);
+      assert.notEqual(first, second);
+      assert.notEqual(first.ALLOWED_TAGS, second.ALLOWED_TAGS, 'a fresh tag list each time');
+      assert.notEqual(first.ALLOWED_ATTR, second.ALLOWED_ATTR, 'a fresh attribute list each time');
+      for (const key of ['USE_PROFILES', 'FORBID_TAGS', 'FORBID_ATTR'])
+        assert.equal(key in first, false, `no ${key}: it would override or bypass the allow-list`);
       assert.equal(markdown.calls.sanitize[0].html, '<p>42</p>');
     });
   }
@@ -400,7 +405,6 @@ const URL_ATTRIBUTES = {
 // closed. Relative URLs and http(s) pass DOMPurify's URI check; only <a> goes through the link pass.
 const SURVIVING_URL_ATTRIBUTES = {
   'a href': 'on click; judged by the kernel link pass',
-  'area href': 'unreachable: an area works only through an img usemap, and img is forbidden',
   'blockquote cite': 'never requested',
   'del cite': 'never requested',
   'ins cite': 'never requested',
@@ -408,20 +412,18 @@ const SURVIVING_URL_ATTRIBUTES = {
 };
 
 describe('Feature: the URL-bearing attributes Markdown can still carry are listed, as they are', () => {
-  it('Scenario: Given the DOMPurify the page loads and the configuration the kernel passes it, when every URL-bearing attribute is matched against them, then the pairs that survive are exactly SURVIVING_URL_ATTRIBUTES', () => {
+  it('Scenario: Given the allow-list the kernel passes DOMPurify, when every URL-bearing attribute is matched against it, then the pairs that survive are exactly SURVIVING_URL_ATTRIBUTES', () => {
     const markdown = libraries();
     const { document, kernel } = page({ markdown, allowInnerHTML: true });
     kernel.renderReportMarkdown(document.createElement('div'), 'x');
     const config = markdown.calls.sanitize[0].config;
-    assert.deepEqual(plain(config.USE_PROFILES), { html: true });
-    const { tags, attributes } = purifyAllowlists();
+    for (const key of ['USE_PROFILES', 'FORBID_TAGS', 'FORBID_ATTR'])
+      assert.equal(key in config, false, key);
     const surviving = [];
     for (const [attribute, elements] of Object.entries(URL_ATTRIBUTES)) {
-      if (!attributes.includes(attribute) || config.FORBID_ATTR.includes(attribute)) continue;
+      if (!config.ALLOWED_ATTR.includes(attribute)) continue;
       for (const tag of elements) {
-        if (tags.includes(tag) && !config.FORBID_TAGS.includes(tag)) {
-          surviving.push(`${tag} ${attribute}`);
-        }
+        if (config.ALLOWED_TAGS.includes(tag)) surviving.push(`${tag} ${attribute}`);
       }
     }
     assert.deepEqual(surviving.sort(), Object.keys(SURVIVING_URL_ATTRIBUTES).sort());

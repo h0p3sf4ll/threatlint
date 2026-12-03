@@ -590,7 +590,8 @@ function withoutChildEnv(options) {
   const { env, ...rest } = options;
   if (process.platform !== 'win32') assert.equal('env' in options, false);
   else {
-    assert.notEqual(env, process.env);
+    // A boolean with a message: a failure must not print this machine's environment.
+    assert.ok(env !== process.env, 'the child env must be a copy, not the host object');
     assert.equal(hasSearchRule(env), true);
   }
   return rest;

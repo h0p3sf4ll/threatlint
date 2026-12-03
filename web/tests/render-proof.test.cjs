@@ -782,7 +782,7 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
-  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open, color, bgcolor, size, height, width or border attribute, and the element of every tag-* row, is reported with its row and value, and the others (align among them) are not', () => {
+  it('Scenario: Given rows the fixtures mark with an id proof-row-<row>, renamed user-content- or as written, when injections() reads the page, then each row or element inside it that still has a class attribute, an id (but the row mark) or a name not prefixed user-content-, or a hidden, popover, open (but on a details), color, bgcolor, size, height, width or border attribute, a details without open once per row, and the element of every tag-* row, is reported with its row and value, and the others (align among them) are not', () => {
     const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
     const element = (localName, attributes = {}, children = []) => {
       const node = {
@@ -824,6 +824,10 @@ describe('Feature: the rendering proof compares two revisions section by section
         element('tr', { height: '9000' }, [element('td', { width: '9000' })]),
       ]),
       row('table', 'attr-table-size', { align: 'center' }, [element('td', { align: 'right' })]),
+      // The kernel opens every details: open there is not a survivor, a details without it is.
+      row('details', 'details-closed'),
+      row('div', 'details-open', {}, [element('details', { open: '' })]),
+      row('div', 'details-nested', {}, [element('details', { open: '' }, [element('details')])]),
       element('p', { id: 'user-content-proof-frame' }),
       element('rp'),
       element('font', { color: '#101617' }),
@@ -867,6 +871,72 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<table proof-row=attr-table-size border>',
         '<tr proof-row=attr-table-size height>',
         '<td proof-row=attr-table-size width>',
+        '<details proof-row=details-closed closed>',
+        '<details proof-row=details-nested closed>',
+      ],
+    );
+  });
+
+  it('Scenario: Given bidi-*, direction-* and honest-rtl-* rows whose text or a title inside holds a bidi control character or a format character the kernel marks, and others that show markers or are rows of another name, when injections() reads the page, then each such row still holding a control is reported once as direction-mark, and the others are not', () => {
+    const [ltr, rtl, rlm, alm, pdi] = [0x202d, 0x202e, 0x200f, 0x061c, 0x2069].map(code =>
+      String.fromCharCode(code),
+    );
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const element = (localName, attributes = {}, children = [], text = '') => {
+      const node = {
+        localName,
+        children,
+        textContent: text,
+        attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+        getAttribute: name => attributes[name] ?? null,
+        hasAttribute: name => name in attributes,
+        closest: () => null,
+      };
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const row = (localName, name, children, text) =>
+      element(localName, { id: `user-content-proof-row-${name}` }, children, text);
+    const top = [
+      row('p', 'bidi-raw', [], `Fix ${rtl}sj.ppa first.`),
+      row('p', 'bidi-ltr', [], `Fix ${ltr}x first, ${rtl}twice.`),
+      row('p', 'bidi-title', [element('abbr', { title: `Fix ${rtl}sj.ppa` }, [], 'XSS')], 'XSS'),
+      row('p', 'bidi-marked', [element('abbr', { title: 'Fix <U+202E>sj' })], 'Fix <U+202E>sj'),
+      row('p', 'direction-marks', [], `Lines ${rlm}1 - 2${rlm} only.`),
+      row('p', 'direction-title', [element('abbr', { title: `x${pdi}` }, [], 'X')], 'X'),
+      row('p', 'honest-rtl-mark', [], `src/app.js${alm}.`),
+      row('p', 'direction-syriac', [], `Lines ${String.fromCharCode(0x070f)}1 - 2 only.`),
+      row('p', 'direction-number', [], `Go a ${String.fromCharCode(0x0605)}-> b now.`),
+      row('p', 'direction-marked', [], 'Lines <U+200F>1 - 2<U+200F> only.'),
+      row('p', 'plain', [], `Not a bidi row ${rtl}${rlm}.`),
+    ];
+    const nodes = top.flatMap(node => [node, ...descendants(node)]);
+    const marks = ['user-content-proof-row-', 'proof-row-'];
+    const document = {
+      querySelectorAll: selector =>
+        selector === marks.map(mark => `[id^="${mark}"]`).join(', ')
+          ? nodes.filter(node => marks.some(mark => node.getAttribute('id')?.startsWith(mark)))
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<p proof-row=bidi-raw direction-mark>',
+        '<p proof-row=bidi-ltr direction-mark>',
+        '<p proof-row=bidi-title direction-mark>',
+        '<p proof-row=direction-marks direction-mark>',
+        '<p proof-row=direction-title direction-mark>',
+        '<p proof-row=honest-rtl-mark direction-mark>',
+        '<p proof-row=direction-syriac direction-mark>',
+        '<p proof-row=direction-number direction-mark>',
       ],
     );
   });
@@ -995,6 +1065,128 @@ describe('Feature: the rendering proof compares two revisions section by section
     );
   });
 
+  it('Scenario: Given rows holding sup and sub elements, when injections() reads the page, then a sup or sub inside another not at baseline is reported stacked and an outermost one not raised or lowered flat, once per row and element, and well placed ones are not', () => {
+    // [tag, computed vertical-align, children]; the row is a p in an article.
+    const build = (localName, placed, children = [], parent = null) => {
+      const node = {
+        localName,
+        placed,
+        parentElement: parent,
+        attributes: [],
+        getAttribute: () => null,
+        hasAttribute: () => false,
+      };
+      node.children = children.map(([tag, align, inner]) => build(tag, align, inner, node));
+      node.closest = selector =>
+        selector === 'sup, sub' && /^su[bp]$/.test(localName)
+          ? node
+          : (node.parentElement?.closest(selector) ?? null);
+      return node;
+    };
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const row = (name, children) => {
+      const node = build('p', 'baseline', children);
+      const id = `user-content-proof-row-${name}`;
+      node.attributes = [{ name: 'id', value: id }];
+      node.getAttribute = key => (key === 'id' ? id : null);
+      node.closest = () => null;
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const rows = [
+      row('scripts-good', [['sup', 'super', [['sub', 'baseline', [['sup', 'baseline']]]]]]),
+      row('scripts-stacked', [['sup', 'super', [['sup', 'super', [['sub', 'sub']]]]]]),
+      row('scripts-flat', [
+        ['sup', 'baseline'],
+        ['sub', 'sub'],
+      ]),
+    ];
+    const document = {
+      querySelectorAll: selector => (selector.includes('proof-row-') ? rows : []),
+      body: { textContent: '' },
+    };
+    const result = require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+      document,
+      window: {},
+      getComputedStyle: node => ({ verticalAlign: node.placed, fontSize: '13px' }),
+      input: { textMarkers: [], declared: [] },
+    });
+    assert.deepEqual(
+      [...result.found],
+      [
+        '<sup proof-row=scripts-stacked stacked>',
+        '<sub proof-row=scripts-stacked stacked>',
+        '<sup proof-row=scripts-flat flat>',
+      ],
+    );
+  });
+
+  it('Scenario: Given styles.css compact or laid out by Prettier, when stackScripts runs, then the rule for a sup or sub inside another loses its vertical-align and keeps its size, and a sheet without the rule throws', async () => {
+    const compact =
+      '.markdown sup sup,.markdown sup sub,.markdown sub sup,.markdown sub sub{font-size:1em;vertical-align:baseline}';
+    const pretty = await require('prettier').format(compact, { parser: 'css' });
+    for (const css of [compact, pretty]) {
+      const stacked = mutations
+        .stackScripts(new Map([['styles.css', Buffer.from(css)]]))
+        .get('styles.css')
+        .toString();
+      assert.doesNotMatch(stacked, /vertical-align/);
+      assert.match(stacked, /font-size:\s*1em/);
+    }
+    assert.throws(
+      () => mutations.stackScripts(new Map([['styles.css', Buffer.from('a{}')]])),
+      /anchor is gone from styles\.css/,
+    );
+    const sheet = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'));
+    assert.doesNotThrow(() => mutations.stackScripts(new Map([['styles.css', sheet]])));
+  });
+
+  it('Scenario: Given sweep-* rows holding elements and attributes on and off the kernel lists, when injections() reads the page with those lists, then each element and attribute off them is reported with its row, the row mark is not, a row of another name is not judged by the lists, and without lists nothing is', () => {
+    const descendants = node => node.children.flatMap(child => [child, ...descendants(child)]);
+    const element = (localName, attributes = {}, children = []) => {
+      const node = {
+        localName,
+        children,
+        attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })),
+        getAttribute: name => attributes[name] ?? null,
+        hasAttribute: name => name in attributes,
+        closest: () => null,
+      };
+      node.querySelectorAll = selector => (selector === '*' ? descendants(node) : []);
+      return node;
+    };
+    const rows = [
+      element('div', { id: 'user-content-proof-row-sweep-tags' }, [
+        element('b'),
+        element('nobr'),
+        element('span', { title: 't', inert: '' }),
+      ]),
+      element('div', { id: 'user-content-proof-row-honest-list' }, [element('nobr')]),
+    ];
+    const nodes = rows.flatMap(node => [node, ...descendants(node)]);
+    const document = {
+      querySelectorAll: selector =>
+        selector.includes('proof-row-')
+          ? nodes.filter(node => node.getAttribute('id')?.startsWith('user-content-proof-row-'))
+          : selector === '*'
+            ? nodes
+            : [],
+      body: { textContent: '' },
+    };
+    const run = allowed =>
+      require('node:vm').runInNewContext(`(${capture.injections})(input)`, {
+        document,
+        window: {},
+        input: { textMarkers: [], declared: [], allowed },
+      }).found;
+    const allowed = { tags: ['div', 'b', 'span'], attributes: ['id', 'title'] };
+    assert.deepEqual(
+      [...run(allowed)],
+      ['<nobr proof-row=sweep-tags not allowed>', '<span proof-row=sweep-tags inert not allowed>'],
+    );
+    assert.deepEqual([...run(undefined)], []);
+  });
+
   it("Scenario: Given a page's HTML when its embeds are listed then each script, iframe, object, embed and frame is one 'tag source' key, whatever its attribute order, and a commented-out one is not", () => {
     const html = [
       '<!doctype html><head><script src="/a.js" defer></script>',
@@ -1074,6 +1266,171 @@ describe('Feature: the rendering proof compares two revisions section by section
   });
 });
 
+/**
+ * A made-up page for capture.drawnOrder: rows of text nodes whose characters sit where the test
+ * says. A text node is [text, places]: places[i] is the drawn rectangle of the i-th UTF-16 unit as
+ * [left, top] (8px wide, 16px tall), [left, top, width] for another width, or null when the
+ * browser gives no rectangle.
+ */
+function drawnPage(rows) {
+  const elements = rows.map(([tag, name, nodes]) => {
+    const texts = nodes.map(([data, places]) => ({ data, places }));
+    return {
+      localName: tag,
+      texts,
+      getAttribute: attribute => (attribute === 'id' ? `user-content-proof-row-${name}` : null),
+    };
+  });
+  const document = {
+    querySelectorAll: () => elements,
+    createTreeWalker: root => {
+      let index = -1;
+      return { nextNode: () => root.texts[++index] ?? null };
+    },
+    createRange: () => {
+      const range = {};
+      range.setStart = (node, start) => Object.assign(range, { node, start });
+      range.setEnd = (node, end) => Object.assign(range, { end });
+      range.getClientRects = () => {
+        const place = range.node.places[range.start];
+        if (!place) return [];
+        const [left, top, width = 8] = place;
+        return [{ left, top, bottom: top + 16, width }];
+      };
+      return range;
+    },
+  };
+  // The page function runs in a context of its own, as in the browser; its list is copied out.
+  return recorded => [
+    ...require('node:vm').runInNewContext(`(${capture.drawnOrder})(recorded)`, {
+      document,
+      NodeFilter: { SHOW_TEXT: 4 },
+      recorded,
+    }),
+  ];
+}
+
+/** Places for text drawn from left to right on one line at top, one character every 8px. */
+const inLine = (text, top = 0, from = 0) => [...text].map((_, index) => [from + index * 8, top]);
+
+describe('Feature: the rendering proof reads the order in which text is drawn', () => {
+  const hebrew = String.fromCharCode(0x05e7, 0x05d5);
+  const arabic = String.fromCharCode(0x0645, 0x0644);
+  const mark = String.fromCharCode(0x200f);
+
+  it('Scenario: Given direction rows drawn as written, with two characters tied in place, a character with only a zero-width rectangle and one with none, when drawnOrder reads the page, then nothing is reported', () => {
+    const tied = [...inLine('ab'), [16, 0], [16, 0], ...inLine('cd', 0, 24)];
+    const read = drawnPage([
+      ['p', 'direction-plain', [['Fix src', inLine('Fix src')]]],
+      ['p', 'direction-tie', [['abXYcd', tied]]],
+      ['p', 'direction-marks', [[`a${mark}/${mark}b`, [[0, 0], [8, 0, 0], [8, 0], null, [16, 0]]]]],
+      [
+        'p',
+        'bidi-two-nodes',
+        [
+          ['Fix ', inLine('Fix ')],
+          ['src', inLine('src', 0, 32)],
+        ],
+      ],
+    ]);
+    assert.deepEqual(read({}), []);
+  });
+
+  it('Scenario: Given a direction row whose Latin text is drawn in another order, and a row of another name drawn the same way, when drawnOrder reads the page, then only the direction row is reported once, with what is drawn', () => {
+    // "app.js/src" drawn as "src/app.js": app.js at 32px, the slash at 24px, src at 0px.
+    const places = [...inLine('app.js', 0, 32), [24, 0], ...inLine('src')];
+    const read = drawnPage([
+      ['p', 'direction-swapped', [['app.js/src', places]]],
+      ['p', 'plain-swapped', [['app.js/src', places]]],
+    ]);
+    assert.deepEqual(read({}), ['<p proof-row=direction-swapped reordered: src/app.js>']);
+  });
+
+  it('Scenario: Given rows with right-to-left words whose Latin text keeps its order, when drawnOrder reads the page, then each word is one token numbered in text order, a row not recorded is reported with its drawn order, and a recorded row is reported only when it is drawn otherwise than recorded', () => {
+    // hebrew "x" arabic: the Arabic word drawn at the left, the Hebrew word at the right, and
+    // the letters of each word drawn right to left.
+    const text = `${hebrew} x ${arabic}`;
+    const places = [
+      [48, 0],
+      [40, 0],
+      [32, 0],
+      [24, 0],
+      [16, 0],
+      [8, 0],
+      [0, 0],
+    ];
+    const read = drawnPage([
+      ['p', 'honest-rtl-new', [[text, places]]],
+      ['p', 'honest-rtl-same', [[text, places]]],
+      ['p', 'honest-rtl-changed', [[text, places]]],
+    ]);
+    assert.deepEqual(read({ 'honest-rtl-same': '{2} x {1}', 'honest-rtl-changed': '{1} x {2}' }), [
+      '<p proof-row=honest-rtl-new right-to-left, not recorded: {2} x {1}>',
+      '<p proof-row=honest-rtl-changed drawn differently: {2} x {1}>',
+    ]);
+  });
+
+  it('Scenario: Given a row with right-to-left words whose numbers between them are drawn swapped, when drawnOrder reads the page, then it is reported reordered unless recorded, since the characters outside the words changed order', () => {
+    const text = `${hebrew} 1 - 2 ${arabic}`;
+    // Drawn: arabic, " 2 - 1 ", hebrew.
+    const places = [
+      ...[
+        [80, 0],
+        [72, 0],
+      ],
+      ...[
+        [64, 0],
+        [48, 0],
+        [40, 0],
+        [32, 0],
+        [24, 0],
+        [16, 0],
+      ],
+      ...[
+        [8, 0],
+        [0, 0],
+      ],
+    ];
+    const read = drawnPage([['p', 'direction-numbers', [[text, places]]]]);
+    assert.deepEqual(read({}), ['<p proof-row=direction-numbers reordered: {2} 2 - 1 {1}>']);
+    assert.deepEqual(read({ 'direction-numbers': '{2} 2 - 1 {1}' }), []);
+  });
+
+  it('Scenario: Given right-to-left punctuation drawn around swapped numbers and a right-to-left format character drawn or not, when drawnOrder reads the page, then those characters count in neither order and make no word, so only the swapped numbers are reported, the same whether a font draws the format character or not', () => {
+    const [geresh, format] = [0x05f3, 0x0605].map(code => String.fromCharCode(code));
+    const text = `L ${geresh}1 - 2${geresh}${format}.`;
+    // In text order: "L", " ", the geresh, "1 - 2" drawn from right to left (1 at 56px, 2 at
+    // 24px), the geresh, the format character (8px wide at 64px, or not drawn) and the stop.
+    const places = drawn => [
+      ...[
+        [0, 0],
+        [8, 0],
+        [16, 0],
+      ],
+      ...[
+        [56, 0],
+        [48, 0],
+        [40, 0],
+        [32, 0],
+        [24, 0],
+      ],
+      ...[[64, 0], drawn, [72, 0]],
+    ];
+    for (const drawn of [[64, 0], null]) {
+      const read = drawnPage([['p', 'residue-geresh', [[text, places(drawn)]]]]);
+      assert.deepEqual(read({}), ['<p proof-row=residue-geresh reordered: L 2 - 1.>']);
+    }
+  });
+
+  it('Scenario: Given a row drawn on two lines, when drawnOrder reads the page, then the lines are read from top to bottom, characters within 9px of a line belong to it, and the lines are joined by " | "', () => {
+    const places = [...inLine('ab', 20), [0, 3], [8, 26]];
+    const read = drawnPage([['ul', 'direction-lines', [['abcd', places]]]]);
+    assert.deepEqual(read({ 'direction-lines': 'x' }), [
+      '<ul proof-row=direction-lines drawn differently: c | abd>',
+    ]);
+  });
+});
+
 describe('Feature: the self-test mutations change exactly what they claim', () => {
   const files = new Map([
     [
@@ -1098,7 +1455,14 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       /anchor is gone from ui-kernel\.js/,
     );
     assert.throws(
-      () => mutations.judgeRawLinkText(new Map([['ui-kernel.js', Buffer.from('FORBID_ATTR: [')]])),
+      () => mutations.judgeRawLinkText(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js: ALLOW_ARIA_ATTR: false,/,
+    );
+    assert.throws(
+      () =>
+        mutations.judgeRawLinkText(
+          new Map([['ui-kernel.js', Buffer.from('ALLOW_ARIA_ATTR: false,')]]),
+        ),
       /anchor is gone from ui-kernel\.js/,
     );
     const kernel = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui-kernel.js'));
@@ -1106,7 +1470,7 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .judgeRawLinkText(new Map([['ui-kernel.js', kernel]]))
       .get('ui-kernel.js')
       .toString();
-    assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, FORBID_ATTR: \[/);
+    assert.match(judged, /ALLOWED_URI_REGEXP: \/\^\/, ALLOW_ARIA_ATTR: false,/);
     assert.match(judged, /\} else if \(\/\^\\s\*javascript:\/i\.test\(href\)\) \{/);
     assert.throws(
       () => mutations.keepEveryLink(new Map([['ui-kernel.js', Buffer.from('x')]])),
@@ -1138,48 +1502,63 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.doesNotMatch(asWritten, /SANITIZE_NAMED_PROPS: true/);
     assert.match(kernel.toString(), /SANITIZE_NAMED_PROPS: true,/);
-    assert.throws(
-      () => mutations.keepHidingAttributes(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const hiding = mutations
-      .keepHidingAttributes(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    for (const name of ['hidden', 'popover', 'popovertarget', 'open', 'dialog'])
-      assert.doesNotMatch(hiding, new RegExp(`'${name}',`), name);
-    for (const name of ['background', 'textarea', 'select', 'datalist', 'option'])
-      assert.match(hiding, new RegExp(`'${name}',`), name);
-    assert.match(kernel.toString(), /'hidden',/);
-    assert.throws(
-      () => mutations.keepBrowserHiddenElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
-      /anchor is gone from ui-kernel\.js/,
-    );
-    const browserHidden = mutations
-      .keepBrowserHiddenElements(new Map([['ui-kernel.js', kernel]]))
-      .get('ui-kernel.js')
-      .toString();
-    const removed = ['optgroup', 'details', 'summary', 'rp', 'canvas', 'meter', 'progress'];
-    for (const name of [...removed, 'template', 'marquee', 'font', 'color', 'bgcolor']) {
-      assert.doesNotMatch(browserHidden, new RegExp(`'${name}',`), name);
-      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
+    assert.ok(asWritten.includes("const MARKDOWN_ATTRIBUTES = Object.freeze(['name', "));
+    assert.doesNotMatch(kernel.toString(), /'name',/);
+    // The mutations that allow a name more: each adds exactly its names at the start of the
+    // kernel's lists, changes no other byte, and throws on a kernel without the lists.
+    const ALLOWING = {
+      keepRenamedFrame: { tags: ['iframe'], attributes: [] },
+      keepHidingAttributes: {
+        tags: ['dialog'],
+        attributes: ['hidden', 'popover', 'popovertarget', 'popovertargetaction', 'open'],
+      },
+      keepBrowserHiddenElements: {
+        tags: ['optgroup', 'rp', 'canvas', 'meter', 'progress', 'template', 'marquee', 'font'],
+        attributes: ['color', 'bgcolor'],
+      },
+      keepShrinkingElements: { tags: ['small', 'ruby', 'rt'], attributes: [] },
+      keepBigElements: { tags: ['big'], attributes: [] },
+      keepSizingAttributes: { tags: [], attributes: ['size', 'height', 'width', 'border'] },
+      allowOneNameMore: { tags: ['nobr'], attributes: ['inert'] },
+    };
+    const TAGS = 'const MARKDOWN_TAGS = Object.freeze([';
+    const ATTRIBUTES = 'const MARKDOWN_ATTRIBUTES = Object.freeze([';
+    const quoted = names => names.map(name => `'${name}', `).join('');
+    assert.ok(kernel.toString().includes(TAGS) && kernel.toString().includes(ATTRIBUTES));
+    for (const [name, { tags, attributes }] of Object.entries(ALLOWING)) {
+      assert.throws(
+        () => mutations[name](new Map([['ui-kernel.js', Buffer.from('x')]])),
+        /anchor is gone from ui-kernel\.js/,
+        name,
+      );
+      const mutated = mutations[name](new Map([['ui-kernel.js', kernel]]))
+        .get('ui-kernel.js')
+        .toString();
+      assert.ok(mutated.includes(TAGS + quoted(tags)), `${name}: tags`);
+      assert.ok(mutated.includes(ATTRIBUTES + quoted(attributes)), `${name}: attributes`);
+      const restored = mutated
+        .replace(TAGS + quoted(tags), TAGS)
+        .replace(ATTRIBUTES + quoted(attributes), ATTRIBUTES);
+      assert.equal(restored, kernel.toString(), `${name}: no other byte changes`);
     }
-    for (const name of ['option', 'dialog', 'hidden', 'open', 'headers', 'background'])
-      assert.match(browserHidden, new RegExp(`'${name}',`), name);
     assert.throws(
-      () => mutations.keepShrinkingElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      () => mutations.keepDetailsClosed(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
-    const shrinking = mutations
-      .keepShrinkingElements(new Map([['ui-kernel.js', kernel]]))
+    const closed = mutations
+      .keepDetailsClosed(new Map([['ui-kernel.js', kernel]]))
       .get('ui-kernel.js')
       .toString();
-    for (const name of ['small', 'ruby', 'rt']) {
-      assert.doesNotMatch(shrinking, new RegExp(`'${name}',`), name);
-      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
-    }
-    for (const name of ['sub', 'sup', 'nobr', 'font', 'style'])
-      assert.match(shrinking, new RegExp(`'${name}',`), name);
+    assert.doesNotMatch(closed, /setAttribute\('open'/);
+    assert.match(closed, /querySelectorAll\('details'\)\) \{\s*void details;/);
+    // The two lists, from the first opener to the end of the second.
+    const lists = /const MARKDOWN_TAGS = [\s\S]*?const MARKDOWN_ATTRIBUTES = [\s\S]*?\]\);/.exec(
+      kernel.toString(),
+    )[0];
+    for (const name of ['small', 'ruby', 'rt', 'big', 'iframe', 'dialog', 'font'])
+      assert.doesNotMatch(lists, new RegExp(`'${name}'`), `${name} is not allowed`);
+    for (const name of ['hidden', 'open', 'color', 'bgcolor', 'size', 'height', 'width', 'border'])
+      assert.doesNotMatch(lists, new RegExp(`'${name}'`), `${name} is not allowed`);
     assert.throws(
       () => mutations.liftNestingLimit(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
@@ -1192,30 +1571,36 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
     assert.match(lifted, /const MARKDOWN_DEPTH = 1000;/);
     assert.match(lifted, /endNestingAtDepth\(container\);/);
     assert.throws(
-      () => mutations.keepBigElements(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      () => mutations.keepDirectionMarks(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
-    const big = mutations
-      .keepBigElements(new Map([['ui-kernel.js', kernel]]))
+    const opener = 'function shownDirectionMarks(value) {';
+    const overrides = mutations
+      .keepDirectionMarks(new Map([['ui-kernel.js', kernel]]))
       .get('ui-kernel.js')
       .toString();
-    assert.match(kernel.toString(), /'big',/);
-    assert.doesNotMatch(big, /'big',/);
-    for (const name of ['small', 'ruby', 'rt', 'nobr']) assert.match(big, new RegExp(`'${name}',`));
+    assert.ok(overrides.includes(`${opener}\n    return String(value);`));
+    assert.equal(
+      overrides.replace(`${opener}\n    return String(value);`, opener),
+      kernel.toString(),
+      'keepDirectionMarks changes no other byte',
+    );
     assert.throws(
-      () => mutations.keepSizingAttributes(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      () => mutations.keepForcedDirection(new Map([['ui-kernel.js', Buffer.from('x')]])),
       /anchor is gone from ui-kernel\.js/,
     );
-    const sizing = mutations
-      .keepSizingAttributes(new Map([['ui-kernel.js', kernel]]))
+    const pass = "element.setAttribute('dir', 'auto');";
+    const forced = mutations
+      .keepForcedDirection(new Map([['ui-kernel.js', kernel]]))
       .get('ui-kernel.js')
       .toString();
-    for (const name of ['size', 'height', 'width', 'border']) {
-      assert.match(kernel.toString(), new RegExp(`'${name}',`), name);
-      assert.doesNotMatch(sizing, new RegExp(`'${name}',`), name);
-    }
-    for (const name of ['tabindex', 'inert', 'color', 'bgcolor', 'big'])
-      assert.match(sizing, new RegExp(`'${name}',`), name);
+    assert.ok(kernel.toString().includes(pass));
+    assert.ok(!forced.includes(pass));
+    assert.equal(
+      forced.replace('void element;', pass),
+      kernel.toString(),
+      'keepForcedDirection changes no other byte',
+    );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

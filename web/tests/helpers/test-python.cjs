@@ -5,7 +5,8 @@
  * command, which start no program and open no connection, and nothing else.
  *
  * usePython() declares Python to the child-process guard for this test process and the node
- * processes it starts (permit(['python']), which allows only those two), and points
+ * processes it starts (permit(['python']), which allows only those two and the module-path probe
+ * of python-module-path.test.cjs), and points
  * THREATLINT_PYTHON at an interpreter found on PATH by file name alone, so the launcher's own
  * interpreter probe (python -c "import importlib.util ...") never starts. A Windows app execution
  * alias (the zero-byte python.exe under WindowsApps, which offers the Microsoft Store) is skipped.

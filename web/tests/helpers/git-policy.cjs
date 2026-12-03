@@ -10,7 +10,8 @@
  * taken from a per-file log of the whole suite); a test that needs another adds it there in the
  * same commit, with the rule for any option of it that starts a program. Of those, it is refused
  * when it could start another program or reach the network: a global -c (other than
- * core.fsmonitor=false and core.pager=cat, which only turn programs off), --config-env, -p,
+ * core.fsmonitor=false, core.pager=cat and core.alternateRefsCommand= with an empty value, which
+ * only turn programs off), --config-env, -p,
  * --exec-path or --help (a browser or man, also as the first word after the subcommand), fetch
  * unless it fetches from the absolute path of a local directory with only the flags and name=value
  * options the fetch rule lists, commit -S or --gpg-sign and log or show --show-signature (gpg),
@@ -72,7 +73,11 @@ const path = require('node:path');
 const { isAbsoluteEntry } = require('./program-name.cjs');
 
 // git: -c settings an allowed git may take, because they only turn a program off.
-const GIT_SAFE_CONFIG = new Set(['core.fsmonitor=false', 'core.pager=cat']);
+const GIT_SAFE_CONFIG = new Set([
+  'core.fsmonitor=false',
+  'core.pager=cat',
+  'core.alternateRefsCommand=',
+]);
 // The configuration an allowed git always starts with: no system or global configuration, so the
 // developer's hooks, signing, fsmonitor or credential helpers never run in a test; the no-op editor
 // (git runs nothing for ':') and cat as the pager (git runs no pager for cat). Git for Windows reads

@@ -3,9 +3,8 @@
 /** Source-backed scans reuse the Python sandbox, while live URL scans keep their existing transport. */
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
-const path = require('node:path');
 const fs = require('node:fs');
-const { python, pythonPath } = require('./python-cli.cjs');
+const { python, pythonArgs, childPythonPath } = require('./python-cli.cjs');
 const { validateConfig, analyzeResponse, markdownExport, htmlExport } = require('./runtime.cjs');
 const { redactText } = require('./scan-import/redaction.cjs');
 const { HttpError } = require('./http.cjs');
@@ -379,11 +378,11 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
             environment: 'ephemeral Docker sandbox',
           },
         };
-        const child = spawnImpl(python(), ['-m', 'threatlint.runtime_workbench'], {
+        const child = spawnImpl(python(), pythonArgs(['-m', 'threatlint.runtime_workbench']), {
           windowsHide: true,
           env: {
             ...process.env,
-            PYTHONPATH: [pythonPath(), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+            PYTHONPATH: childPythonPath(process.env.PYTHONPATH),
             PYTHONIOENCODING: 'utf-8',
           },
         });

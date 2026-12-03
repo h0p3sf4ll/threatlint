@@ -808,6 +808,60 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
+    'Markdown leaves its sections closed: the closed details rows are seen',
+    mutations.keepDetailsClosed,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<details proof-row=details-closed closed>',
+            '<details proof-row=depth-details closed>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
+    'Markdown keeps its bidi control characters: the bidi and direction rows are seen, and drawn reordered',
+    mutations.keepDirectionMarks,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<p proof-row=bidi-reference direction-mark>',
+            '<p proof-row=bidi-raw direction-mark>',
+            '<div proof-row=bidi-code direction-mark>',
+            '<p proof-row=bidi-title direction-mark>',
+            '<p proof-row=direction-embedding direction-mark>',
+            '<p proof-row=direction-lines-marks direction-mark>',
+            '<p proof-row=bidi-reference reordered: Fix src/app.js first.>',
+            '<p proof-row=bidi-raw reordered: Fix src/app.js first.>',
+            '<div proof-row=bidi-code reordered: Fix src/app.js first.>',
+            '<p proof-row=direction-embedding reordered: Fix src/app.js first.>',
+            '<p proof-row=direction-lines-marks reordered: Lines 2 - 1 only.>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
+    'Markdown keeps dir="rtl": the rows it draws reordered are seen',
+    mutations.keepForcedDirection,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<p proof-row=direction-span-path reordered: Open etc/passwd/../.. now.>',
+            '<p proof-row=direction-span-lines reordered: Lines 2 - 1 only.>',
+            '<p proof-row=direction-span-range reordered: Use 2.17.1 - 2.17.0 now.>',
+            '<div proof-row=direction-block reordered: .etc/passwd/>',
+            '<p proof-row=honest-rtl-latin-first drawn differently: src/app.js {1} CVE-2024-1234>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
     'Markdown keeps small, ruby and rt: the shrunk text and the annotation elements are seen',
     mutations.keepShrinkingElements,
     ['local #skills detail'],
@@ -862,6 +916,32 @@ async function selfTest(renderer, head) {
             '<hr proof-row=attr-size size>',
             '<table proof-row=attr-table-size height>',
             '<table proof-row=attr-table-size border>',
+          ].every(entry => problem.detail.includes(entry)),
+      ),
+  );
+  await mutated(
+    'a nested sup or sub climbs: the stacked script row is seen',
+    mutations.stackScripts,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          problem.detail.includes('<sup proof-row=size-script stacked>'),
+      ),
+  );
+  await mutated(
+    'the kernel allows nobr and inert: the completeness sweep sees both',
+    mutations.allowOneNameMore,
+    ['local #skills detail'],
+    ({ problems }) =>
+      problems.some(
+        problem =>
+          problem.problem === 'untrusted markup rendered' &&
+          [
+            '<nobr proof-row=sweep-tags not allowed>',
+            '<span proof-row=sweep-attributes inert not allowed>',
+            '<td proof-row=sweep-attributes inert not allowed>',
           ].every(entry => problem.detail.includes(entry)),
       ),
   );

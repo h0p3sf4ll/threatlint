@@ -74,8 +74,8 @@ describe('Feature: the Bash inspection tool path boundary', () => {
     async t => {
       const { repo, secret } = fixture(t);
       const commands = [
-        `wc --files0-from="${secret}"`,
-        'wc --files0-from=../outside/secret.txt',
+        `sort --random-source="${secret}" src/a.js`,
+        'sort --random-source=../outside/secret.txt src/a.js',
         `grep --file="${secret}" src/a.js`,
         'grep -f../outside/secret.txt src/a.js',
         'grep -nf../outside/secret.txt src/a.js',
@@ -113,7 +113,7 @@ describe('Feature: the Bash inspection tool path boundary', () => {
         'cat -- --x/../../outside/secret.txt',
         'cat -- --x/../../../outside/secret.txt',
         'head -- --x/../../outside/secret.txt',
-        'wc -- --files0-from=../outside/secret.txt',
+        'cat -- --x=../outside/secret.txt',
       ];
       for (const command of commands) {
         const { tools, calls } = loadToolsWithFakeExecFile();
@@ -138,7 +138,7 @@ describe('Feature: the Bash inspection tool path boundary', () => {
         t.skip('symlinks cannot be created on this host');
         return;
       }
-      for (const command of ['wc --files0-from=link', 'grep -flink src/a.js']) {
+      for (const command of ['sort --random-source=link src/a.js', 'grep -flink src/a.js']) {
         const { tools, calls } = loadToolsWithFakeExecFile();
         assert.equal(
           await tools.executeTool('Bash', { command }, repo),
@@ -153,10 +153,14 @@ describe('Feature: the Bash inspection tool path boundary', () => {
   it('Scenario: Given an inside path attached to a flag when Bash runs then the command starts', async t => {
     const { repo } = fixture(t);
     const { tools, calls } = loadToolsWithFakeExecFile();
-    const result = await tools.executeTool('Bash', { command: 'wc --files0-from=src/a.js' }, repo);
+    const result = await tools.executeTool(
+      'Bash',
+      { command: 'sort --random-source=src/a.js src/a.js' },
+      repo,
+    );
     assert.equal(result, 'fake-output\n');
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].args, ['--files0-from=src/a.js']);
+    assert.deepEqual(calls[0].args, ['--random-source=src/a.js', 'src/a.js']);
   });
 
   it(
@@ -199,6 +203,566 @@ describe('Feature: the Bash inspection tool path boundary', () => {
       const result = await tools.executeTool('Bash', { command }, repo);
       assert.equal(result, OUTSIDE_REPOSITORY);
       assert.equal(calls.length, 0);
+    },
+  );
+});
+
+describe('Feature: honest inspection commands keep running through the Bash tool', () => {
+  // Each row starts its program once with the arguments as given (git behind its fixed prefix).
+  const HONEST = [
+    'sort -u src/a.js',
+    'sort -t, -k 2 src/a.js',
+    'sort -t , -k 2 src/a.js',
+    'sort -n src/a.js',
+    'sort -c src/a.js',
+    'sort --check src/a.js',
+    // In a short cluster the letter after -t is the separator and the letters after -S a size.
+    'sort -to -k 2 src/a.js',
+    'sort -uS1T src/a.js',
+    'sort --random-source=src/a.js src/a.js',
+    'cat src/a.js',
+    'wc -l src/a.js',
+    'file src/a.js',
+    'file -b src/a.js',
+    'uniq src/a.js',
+    'uniq -c src/a.js',
+    'find . -name "*.py"',
+    "find src -name '*.js' -type f",
+    "rg -g '*.js' visible",
+    "rg --glob 'src/**/*.js' visible src",
+    "rg '--glob=src/**/*.js' visible",
+    'grep -rn visible src',
+    'git log -p',
+    'git rev-list --all',
+    "git log -- '*.js'",
+    "git ls-files 'src/*.js'",
+    "git log -- ':(glob)src/**/*.js'",
+  ];
+
+  it(
+    'Scenario: Given an honest read-only command when Bash runs then its program starts once ' +
+      'with the arguments as given',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of HONEST) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(tools.isCommandSafe(command), true, command);
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+        const { program, args } = tools.parseReadCommand(command);
+        assert.equal(calls[0].file, program, command);
+        if (program !== 'git') {
+          assert.deepEqual(calls[0].args, args, command);
+          continue;
+        }
+        // git: the subcommand, then (log, show and diff) the driver switches, then the rest.
+        const [subcommand, ...rest] = args;
+        const at = calls[0].args.indexOf(subcommand);
+        assert.ok(at > 0, command);
+        assert.deepEqual(calls[0].args.slice(calls[0].args.length - rest.length), rest, command);
+      }
+    },
+  );
+});
+
+/** Each command is refused with the given reply, by the validator, and no program starts. */
+async function assertRefusedUnstarted(repo, commands, reply) {
+  for (const command of commands) {
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    assert.equal(await tools.executeTool('Bash', { command }, repo), reply, command);
+    assert.equal(calls.length, 0, command);
+  }
+}
+
+describe('Feature: Bash sort never starts a program the command names', () => {
+  // GNU getopt takes any unique abbreviation of a long option, with its value after '=' or as the
+  // next word. With a tiny buffer sort writes temporaries and pipes the sorted data into the program.
+  it(
+    'Scenario: Given any spelling of sort --compress-program when Bash runs then it is refused ' +
+      'before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'sort -S 1 --compress-program=sh src/a.js',
+        'sort -S 1 --compress-program sh src/a.js',
+        'sort -S 1 --compress-prog=sh src/a.js',
+        'sort -S1 --comp=sh src/a.js',
+        'sort --buffer-size=1 --compress-pro sh src/a.js',
+        'sort -S 1 --co=sh src/a.js',
+        'sort -S 1 --compr sh src/a.js',
+        'sort src/a.js -S 1 --compress=sh',
+      ];
+      for (const command of commands) {
+        const { tools } = loadToolsWithFakeExecFile();
+        assert.equal(tools.isCommandSafe(command), false, command);
+      }
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+});
+
+describe('Feature: Bash sort never writes a file', () => {
+  it(
+    'Scenario: Given any spelling of sort --output or --temporary-directory, or -o or -T inside ' +
+      'a short cluster, when Bash runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'sort --outp=new.txt src/a.js',
+        'sort --o=new.txt src/a.js',
+        'sort --ou=new.txt src/a.js',
+        'sort --outp new.txt src/a.js',
+        'sort src/a.js --o .git/config',
+        'sort -uo.git/config src/a.js',
+        'sort -uo .git/config src/a.js',
+        'sort -uonew.txt src/a.js',
+        'sort -so new.txt src/a.js',
+        'sort -nro new.txt src/a.js',
+        'sort -uT src src/a.js',
+        'sort -uTsrc src/a.js',
+        'sort -S 1 --t=src src/a.js',
+        'sort -S 1 --temp=src src/a.js',
+        'sort -S 1 --temporary-dir src src/a.js',
+        // The short forms alone (a cluster of one letter) and the full long names.
+        'sort -T src src/a.js',
+        'sort -Tsrc src/a.js',
+        'sort -o new.txt src/a.js',
+        'sort -onew.txt src/a.js',
+        'sort --temporary-directory=src src/a.js',
+        'sort --temporary-directory src src/a.js',
+        'sort --output=new.txt src/a.js',
+        'sort --output new.txt src/a.js',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+});
+
+describe('Feature: Bash file never writes a file', () => {
+  // file -C / --compile writes <magic file name>.mgc into the working folder, the repository.
+  it(
+    'Scenario: Given any spelling of file --compile when Bash runs then it is refused before ' +
+      'any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'file -C',
+        'file -C -m src/a.js',
+        'file -Cm src/a.js',
+        'file -bC -m src/a.js',
+        'file --compile -m src/a.js',
+        'file --comp -m src/a.js',
+        'file --co=x -m src/a.js',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it('Scenario: Given a C that is the value of -m, -e, -F or -P when Bash runs then file starts', async t => {
+    const { repo } = fixture(t);
+    fs.writeFileSync(path.join(repo, 'C'), '0 string x X\n');
+    for (const command of ['file -mC src/a.js', 'file -FC src/a.js', 'file -b -F C src/a.js']) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+      assert.equal(calls.length, 1, command);
+    }
+  });
+});
+
+describe('Feature: Bash uniq never writes a file', () => {
+  // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line; '-' as INPUT is standard
+  // input, and every word after '--' is an operand, whatever it starts with.
+  it(
+    'Scenario: Given uniq with an output operand after "-" or after "--" when Bash runs then it ' +
+      'is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      fs.writeFileSync(path.join(repo, '-x'), 'dash-named input\n');
+      const commands = [
+        'uniq - .git/config',
+        'uniq - new.txt',
+        'uniq -c - new.txt',
+        'uniq -- -x new.txt',
+        'uniq -- -x -y',
+        'uniq -u -- - new.txt',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given uniq with one input, or standard output named "-", when Bash runs then uniq ' +
+      'starts',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of ['uniq src/a.js', 'uniq -c src/a.js', 'uniq src/a.js -']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+      }
+    },
+  );
+});
+
+describe('Feature: Bash never reads a list of file names from a file', () => {
+  // A list committed to the repository can name files outside it; the path check sees only the
+  // list's own name.
+  it(
+    'Scenario: Given any spelling of sort or wc --files0-from, or of file -f / --files-from, ' +
+      'when Bash runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      fs.writeFileSync(path.join(repo, 'src', 'list'), '../outside/secret.txt\n');
+      const commands = [
+        'sort --files0-from=src/list',
+        'sort --files0-from src/list',
+        'sort --fil=src/list',
+        'sort --files0=src/list',
+        'sort --files0-fr src/list',
+        'wc --files0-from=src/list',
+        'wc --files0-from src/list',
+        'wc --f=src/list',
+        'wc --fil src/list',
+        'wc -l --files0-f=src/list',
+        'file -f src/list',
+        'file -fsrc/list',
+        'file -bf src/list',
+        'file -bfsrc/list',
+        'file --files-from=src/list',
+        'file --files-from src/list',
+        'file --files-fr=src/list',
+        'file --f src/list',
+        'file --fil=src/list',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given find -files0-from when Bash runs then it is refused before any process ' +
+      'starts',
+    async t => {
+      const { repo } = fixture(t);
+      fs.writeFileSync(path.join(repo, 'src', 'list'), '../outside\0');
+      const commands = [
+        'find -files0-from src/list',
+        'find -files0-from src/list -ls',
+        'find -files0-from src/list -name secret.txt',
+        'find -maxdepth 1 -files0-from src/list',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given an f that is the value of file -F, -m, -e or -P when Bash runs then file ' +
+      'starts',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of ['file -Ff src/a.js', 'file -F f src/a.js', 'file -bF: src/a.js']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+      }
+    },
+  );
+});
+
+describe('Feature: Bash git never runs the alternate-refs command of the repository', () => {
+  // --alternate-refs makes git run core.alternateRefsCommand from the repository's own
+  // configuration, through the shell, for each alternate object store.
+  const ALTERNATE_REFS = [
+    'git log --alternate-refs -p',
+    'git log --alternate-refs',
+    'git rev-list --alternate-refs',
+    'git rev-list --all --alternate-refs --count',
+    'git show --alternate-refs HEAD',
+    'git shortlog --alternate-refs',
+    'git blame --alternate-refs src/a.js',
+    'git rev-list --alternate=x',
+  ];
+
+  it(
+    'Scenario: Given git with --alternate-refs, or any option starting --alternate, when Bash ' +
+      'runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRefusedUnstarted(repo, ALTERNATE_REFS, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given an allowed git command when Bash starts git then core.alternateRefsCommand ' +
+      'is set empty before the subcommand',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of ['git log -p', 'git rev-list --all', 'git status']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        await tools.executeTool('Bash', { command }, repo);
+        assert.equal(calls.length, 1, command);
+        const args = calls[0].args;
+        const subcommand = args.indexOf(command.split(' ')[1]);
+        const override = args.indexOf('core.alternateRefsCommand=');
+        assert.ok(override > 0 && override < subcommand, `${command}: ${args.join(' ')}`);
+        assert.equal(args[override - 1], '-c', command);
+        assert.deepEqual(args.slice(0, 6), [
+          '--no-pager',
+          '--no-optional-locks',
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'core.pager=cat',
+        ]);
+      }
+    },
+  );
+});
+
+describe('Feature: a wildcard in a Bash operand is a literal name, checked like any path', () => {
+  // execFile expands nothing, so 'x*' reaches the program as that name, which a POSIX repository
+  // can give to a folder or a link.
+  it(
+    'Scenario: Given a wildcard operand that leaves the repository on its text when Bash runs ' +
+      'then it is refused before any process starts',
+    async t => {
+      const { repo, secret } = fixture(t);
+      const commands = [
+        "cat 'x*/../../outside/secret.txt'",
+        "head '*/../../outside/secret.txt'",
+        `cat "${secret.replace(/secret/, 'secr*')}"`,
+        "sort '--random-source=../outside/*' src/a.js",
+        "cat '../outside/*'",
+      ];
+      await assertRefusedUnstarted(repo, commands, OUTSIDE_REPOSITORY);
+    },
+  );
+
+  it(
+    'Scenario: Given a link named k* to an outside file when Bash cats it then it is refused ' +
+      'before any process starts',
+    async t => {
+      if (process.platform === 'win32') {
+        t.skip('Windows allows no * in a file name; the text rows above cover the check there');
+        return;
+      }
+      const { repo, secret } = fixture(t);
+      fs.symlinkSync(secret, path.join(repo, 'k*'));
+      fs.mkdirSync(path.join(repo, 'x*'));
+      await assertRefusedUnstarted(
+        repo,
+        ["cat 'k*'", "head -n 1 'k*'"],
+        'Tool error: Command path escapes through a symlink',
+      );
+      await assertRefusedUnstarted(repo, ["cat 'x*/../../outside/secret.txt'"], OUTSIDE_REPOSITORY);
+    },
+  );
+
+  it(
+    'Scenario: Given a wildcard pattern anchored at the root of the disk when Bash runs then it ' +
+      'is refused, as the same pattern without a wildcard already was',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRefusedUnstarted(
+        repo,
+        ["rg -g '/src/a.js' visible", "rg -g '/src/*.js' visible"],
+        OUTSIDE_REPOSITORY,
+      );
+    },
+  );
+});
+
+describe('Feature: Bash never follows links while it walks a folder', () => {
+  // A walk that follows links reads or lists what a link inside the repository points at outside
+  // it; the path check sees only the starting folder. The command line refuses the same options.
+  it(
+    'Scenario: Given any spelling of a link-following option for grep, find or ls when Bash ' +
+      'runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'grep --deref -n secret .',
+        'grep --dere secret .',
+        'grep --dereference-rec secret .',
+        'grep -rS secret .',
+        'grep -Sr secret .',
+        'grep -nrS secret src',
+        'find src -follow -name x',
+        'find . -name x -follow',
+        'ls -RL .',
+        'ls -LR src',
+        'ls -lL src',
+        'ls --dereference -R .',
+        'ls --deref src',
+        // BSD ls (macOS): -T, -w and -I take no value, so an L after them still follows links.
+        'ls -lTL src',
+        'ls -RwL .',
+        'ls -IL src',
+        'ls -TL src',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given rg -L inside a short cluster when Bash runs then it is refused before any ' +
+      'process starts',
+    async t => {
+      const { repo } = fixture(t);
+      await assertRefusedUnstarted(
+        repo,
+        [
+          'rg -L secret .',
+          'rg -nL secret .',
+          'rg -iL secret .',
+          'rg -Li secret .',
+          'rg -uL secret .',
+          'rg -nwL secret src',
+          'rg --follow secret .',
+        ],
+        NOT_PERMITTED,
+      );
+    },
+  );
+
+  it('Scenario: Given an L that is the value of an rg option when Bash runs then rg starts', async t => {
+    const { repo } = fixture(t);
+    for (const command of [
+      'rg -eL src',
+      'rg -e L src',
+      "rg -g 'L*' visible .",
+      "rg -n '-gL*' visible .",
+      'rg -tjs -n visible src',
+      'rg -n visible src',
+    ]) {
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+      assert.equal(calls.length, 1, command);
+    }
+  });
+
+  it(
+    'Scenario: Given a link inside the repository to an outside folder when Bash runs ls with an ' +
+      'L in a short cluster then it is refused before any process starts',
+    async t => {
+      if (process.platform === 'win32') {
+        t.skip('ls is a POSIX program and BSD ls is macOS only; the rows above run everywhere');
+        return;
+      }
+      const { repo } = fixture(t);
+      fs.symlinkSync(path.join(path.dirname(repo), 'outside'), path.join(repo, 'src', 'out'));
+      await assertRefusedUnstarted(
+        repo,
+        ['ls -lTL src', 'ls -RwL .', 'ls -IL src', 'ls -lL src/out'],
+        NOT_PERMITTED,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a walk that does not follow links, or an S that is a grep pattern, when ' +
+      'Bash runs then the program starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'grep -rn visible src',
+        'grep -eSELECT -rn src',
+        'grep -rn -e SELECT src',
+        'ls -la src',
+        'ls -R src',
+        'find src -name x',
+      ];
+      for (const command of commands) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+      }
+    },
+  );
+});
+
+describe('Feature: a link followed by ".." in a Bash operand is followed before the ".."', () => {
+  // A POSIX kernel follows deep -> outside/sub before it applies the '..', so 'deep/../secret.txt'
+  // opens outside/secret.txt, while the text alone reads as repo/secret.txt.
+  function linkedFixture(t) {
+    const made = fixture(t);
+    const sub = path.join(path.dirname(made.repo), 'outside', 'sub');
+    fs.mkdirSync(sub);
+    try {
+      fs.symlinkSync(sub, path.join(made.repo, 'deep'), 'dir');
+      fs.symlinkSync(sub, path.join(made.repo, 'k['), 'dir');
+      fs.symlinkSync(path.join(made.repo, 'src'), path.join(made.repo, 'inlink'), 'dir');
+    } catch {
+      return null;
+    }
+    return made;
+  }
+
+  it(
+    'Scenario: Given a link to an outside folder followed by ".." when Bash runs then it is ' +
+      'refused before any process starts',
+    async t => {
+      const made = linkedFixture(t);
+      if (!made) {
+        t.skip('symbolic links cannot be created on this host');
+        return;
+      }
+      await assertRefusedUnstarted(
+        made.repo,
+        [
+          'cat deep/../secret.txt',
+          'head -n 1 deep/../secret.txt',
+          'sort --random-source=deep/../secret.txt src/a.js',
+          'cat "k[/../secret.txt"',
+          'cat deep/./../secret.txt',
+        ],
+        'Tool error: Command path escapes through a symlink',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a link to an outside folder spelled with "://" when Bash runs then it is ' +
+      'refused before any process starts',
+    async t => {
+      if (process.platform === 'win32') {
+        t.skip('Windows allows no : in a file name; the rows above cover the walk there');
+        return;
+      }
+      const made = linkedFixture(t);
+      fs.symlinkSync(
+        path.join(path.dirname(made.repo), 'outside', 'sub'),
+        path.join(made.repo, 'x:'),
+      );
+      await assertRefusedUnstarted(
+        made.repo,
+        ['cat x://../secret.txt'],
+        'Tool error: Command path escapes through a symlink',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a link inside the repository followed by ".." that stays inside when Bash ' +
+      'runs then the program starts',
+    async t => {
+      const made = linkedFixture(t);
+      if (!made) {
+        t.skip('symbolic links cannot be created on this host');
+        return;
+      }
+      for (const command of [
+        'cat inlink/../src/a.js',
+        'cat inlink/a.js',
+        'grep -rn https://x src',
+      ]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Bash', { command }, made.repo),
+          'fake-output\n',
+          command,
+        );
+        assert.equal(calls.length, 1, command);
+      }
     },
   );
 });
@@ -329,6 +893,49 @@ describe('Feature: the two CLI children use different environment policies', () 
       });
     },
   );
+});
+
+describe('Feature: the CLI child environments match variable names as the platform does', () => {
+  // A Windows process started from Explorer or cmd spells these names so; Git Bash upper-cases
+  // them, which is why this was not seen in a terminal. The platform is passed explicitly, so
+  // every system runs these rows.
+  const explorer = {
+    Path: 'C:\\Windows\\System32',
+    SystemRoot: 'C:\\Windows',
+    windir: 'C:\\Windows',
+    ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+    HOME: 'C:\\Users\\reviewer',
+  };
+  const WINDOWS_NAMES = ['Path', 'SystemRoot', 'windir', 'ComSpec'];
+
+  it('Scenario: Given a parent environment with the Explorer spellings when Codex builds its child environment for win32 then PATH, SYSTEMROOT, WINDIR and COMSPEC are all kept as spelled', () => {
+    const env = codex.childEnv(explorer, 'win32');
+    for (const name of WINDOWS_NAMES) assert.equal(env[name], explorer[name], name);
+    assert.equal(env.HOME, 'C:\\Users\\reviewer');
+    assert.equal(env.NoDefaultCurrentDirectoryInExePath, '1');
+  });
+
+  it('Scenario: Given a lower-case path beside PATH when Codex builds its child environment for linux then only the exact name PATH is kept', () => {
+    const env = codex.childEnv({ path: '/opt/other', PATH: '/usr/bin' }, 'linux');
+    assert.equal('path' in env, false);
+    assert.equal(env.PATH, '/usr/bin');
+  });
+
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key is removed and the rest is kept as spelled', () => {
+    const env = claudeCode.childEnv(
+      { ...explorer, Anthropic_Api_Key: 'sk-ant-fixture', aws_bearer_token_bedrock: 'b-fixture' },
+      'win32',
+    );
+    assert.deepEqual(env, explorer);
+  });
+
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for linux then it is a different variable and is kept', () => {
+    const env = claudeCode.childEnv(
+      { anthropic_api_key: 'not-the-key', ANTHROPIC_API_KEY: 'sk-ant-fixture' },
+      'linux',
+    );
+    assert.deepEqual(env, { anthropic_api_key: 'not-the-key' });
+  });
 });
 
 /** spawn() stand-in for Claude Code that writes the given stdout chunks, then closes. */

@@ -1758,6 +1758,26 @@
   .markdown h6 {
     font-size: max(0.67em, 8px);
   }
+  /* A power or a formula keeps its raise or drop at the browser's ratio, never under 8px; one
+     inside another is drawn at its parent's size and place, so a nested run neither shrinks nor
+     climbs. */
+  .markdown sup,
+  .markdown sub {
+    font-size: max(0.83em, 8px);
+  }
+  .markdown sup {
+    vertical-align: super;
+  }
+  .markdown sub {
+    vertical-align: sub;
+  }
+  .markdown sup sup,
+  .markdown sup sub,
+  .markdown sub sup,
+  .markdown sub sub {
+    font-size: 1em;
+    vertical-align: baseline;
+  }
   .markdown p {
     margin: 10px 0;
   }

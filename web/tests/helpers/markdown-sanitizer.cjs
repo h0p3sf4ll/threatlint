@@ -14,16 +14,17 @@
  *   the value is trimmed, SANITIZE_NAMED_PROPS prefixes an id or a name with user-content-, then
  *   FORBID_ATTR, then for on any element but label and output (DOMPurify's patch-linkage rule),
  *   then SANITIZE_DOM removes an id or a name whose value is a property of document or of a form
- *   element (CLOBBERING_NAMES holds the ones the tests use), then the profile's attribute
- *   allowlist, with data-* unless ALLOW_DATA_ATTR is false and aria-* unless ALLOW_ARIA_ATTR is
- *   false. A tag outside the allowlist or in FORBID_TAGS is removed and its content kept, as
- *   DOMPurify's KEEP_CONTENT does, except the elements of its FORBID_CONTENTS default (audio,
- *   video, template, svg, math and the others it lists), whose content DOMPurify drops with them.
- *   URL values are not judged here:
- *   the kernel's link pass and the hostile-URL table cover them, and the rendering proof runs the
- *   real DOMPurify in Chromium.
+ *   element (CLOBBERING_NAMES holds the ones the tests use), then the attribute allowlist (the
+ *   profile's, or ALLOWED_ATTR), with data-* unless ALLOW_DATA_ATTR is false and aria-* unless
+ *   ALLOW_ARIA_ATTR is false. The tag allowlist is the html profile's (USE_PROFILES) or
+ *   ALLOWED_TAGS, never both. A tag outside the allowlist or in FORBID_TAGS is removed and its
+ *   content kept, as DOMPurify's KEEP_CONTENT does, except the elements of its FORBID_CONTENTS
+ *   default (audio, video, template, svg, math and the others it lists), whose content DOMPurify
+ *   drops with them. URL values are not judged here: the kernel's link pass and the hostile-URL
+ *   table cover them, and the rendering proof runs the real DOMPurify in Chromium.
  * - parseMarkup(html) and toFake(document, nodes): the small markup reader both use, for the
- *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements).
+ *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements,
+ *   the named references marked writes and the numeric ones codePointOf describes).
  */
 
 const fs = require('node:fs');
@@ -84,18 +85,106 @@ function purifyAllowlists() {
     assert.equal(found.length, 1, `one DOMPurify list holds ${names}`);
     return found[0];
   };
+  const lower = list => list.map(name => name.toLowerCase());
   allowlists = {
     tags: find('a', 'abbr', 'acronym'),
     attributes: find('accept', 'autocapitalize'),
     // DOMPurify's default FORBID_CONTENTS: a removed element of these takes its content with it.
     forbidContents: find('annotation-xml', 'audio', 'colgroup', 'xmp'),
+    // Every tag DOMPurify knows: html, svg, svg filters, mathMl and the svg and mathMl tags it
+    // lists as disallowed (lower case, as the HTML parser writes them), and every attribute: html,
+    // svg, mathMl and xml.
+    knownTags: [
+      ...new Set(
+        lower([
+          ...find('a', 'abbr', 'acronym'),
+          ...find('svg', 'altglyph'),
+          ...find('feBlend', 'feColorMatrix'),
+          ...find('animate', 'discard'),
+          ...find('math', 'menclose'),
+          ...find('maction', 'mlongdiv'),
+        ]),
+      ),
+    ],
+    knownAttributes: [
+      ...new Set(
+        lower([
+          ...find('accept', 'autocapitalize'),
+          ...find('accent-height', 'accumulate'),
+          ...find('accentunder', 'bevelled'),
+          ...find('xlink:href', 'xml:id'),
+        ]),
+      ),
+    ],
   };
   return allowlists;
 }
 
+// The sweep's elements the HTML parser treats as void, written as a start tag alone.
+const SWEEP_VOID = new Set([
+  ...VOID,
+  ...['base', 'basefont', 'bgsound', 'frame', 'image', 'keygen', 'param', 'source', 'track'],
+]);
+// Written as a start tag alone: in a body the parser ignores them or merges their attributes into
+// the page's own element, and an end tag would end the body.
+const SWEEP_START_ONLY = new Set(['html', 'head', 'body', 'frameset']);
+// Created by the parser only inside a table, so the sweep writes them in one.
+const TABLE_PARTS = new Set(['caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'th']);
+TABLE_PARTS.add('td').add('table');
+// Takes every byte after it as its text and cannot be closed, so it would swallow the rest of the
+// fixture: left out of the sweep (DOMPurify drops it with its content, FORBID_CONTENTS).
+const SWEEP_UNCLOSABLE = new Set(['plaintext']);
+// Attributes DOMPurify judges by pattern, not by list (aria-*, data-*, event handlers), and style.
+const SWEEP_PATTERN_ATTRIBUTES = [
+  ...['aria-label', 'aria-controls', 'aria-describedby', 'aria-hidden', 'aria-owns'],
+  ...['data-tip', 'data-go-view', 'data-view', 'style'],
+  ...['onclick', 'onerror', 'onload', 'onfocus', 'onmouseover', 'ontoggle', 'onbeforetoggle'],
+];
+
+/**
+ * The markup of the completeness sweep: tags, every tag DOMPurify knows, each holding the text b
+ * (a table part inside a table, a void element alone); attributes, every attribute it knows plus
+ * SWEEP_PATTERN_ATTRIBUTES, all on one span and on one table cell, each with the value #sweep (an
+ * in-page fragment, so a URL attribute that stays is not a request).
+ */
+function sweepMarkup() {
+  const { knownTags, knownAttributes } = purifyAllowlists();
+  const sample = tag =>
+    SWEEP_VOID.has(tag) || SWEEP_START_ONLY.has(tag) ? `<${tag}>` : `<${tag}>b</${tag}>`;
+  const inline = knownTags.filter(tag => !TABLE_PARTS.has(tag) && !SWEEP_UNCLOSABLE.has(tag));
+  const table =
+    '<table><caption>b</caption><colgroup><col></colgroup><thead><tr><th>b</th></tr></thead>' +
+    '<tbody><tr><td>b</td></tr></tbody><tfoot><tr><td>b</td></tr></tfoot></table>';
+  const attributes = [...knownAttributes, ...SWEEP_PATTERN_ATTRIBUTES]
+    .map(name => ` ${name}="#sweep"`)
+    .join('');
+  return {
+    tags: `${inline.map(sample).join('')}${table}`,
+    attributes: `<p><span${attributes}>s</span></p><table><tbody><tr><td${attributes}>t</td></tr></tbody></table>`,
+    swept: {
+      tags: knownTags.filter(tag => !SWEEP_UNCLOSABLE.has(tag)),
+      attributes: [...knownAttributes, ...SWEEP_PATTERN_ATTRIBUTES],
+    },
+  };
+}
+
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+/**
+ * A numeric reference that ends in a semicolon (decode reads no other), with the browser's U+FFFD
+ * cases: zero, past U+10FFFF or a surrogate. Not modelled: the browser's windows-1252 reading of
+ * 128 to 159 (&#150; is an en dash there, U+0096 here), which no row uses.
+ */
+function codePointOf(reference) {
+  const hex = /^#x/i.test(reference);
+  const value = parseInt(reference.slice(hex ? 2 : 1), hex ? 16 : 10);
+  const valid = value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff);
+  return String.fromCodePoint(valid ? value : 0xfffd);
+}
 const decode = text =>
-  text.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_whole, name) => ENTITIES[name]);
+  text.replace(
+    /&(amp|lt|gt|quot|apos|#39|#[xX][0-9a-fA-F]+|#[0-9]+);/g,
+    (_whole, name) => ENTITIES[name] ?? codePointOf(name),
+  );
 const escapeText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escapeAttribute = text => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
@@ -184,7 +273,7 @@ function sanitizeNodes(nodes, config, lists) {
       out.push(node);
       continue;
     }
-    const forbidden = (config.FORBID_TAGS || []).includes(node.tag);
+    const forbidden = lists.forbidTags.has(node.tag);
     if (forbidden || !lists.tags.has(node.tag)) {
       if (!lists.forbidContents.has(node.tag))
         out.push(...sanitizeNodes(node.children, config, lists));
@@ -199,21 +288,53 @@ function sanitizeNodes(nodes, config, lists) {
   return out;
 }
 
-/** A DOMPurify for the fake DOM with the real html profile and its attribute rules; calls lists each call. */
+/**
+ * The tag and attribute lists DOMPurify works with for config: the html profile's, or the
+ * configuration's own ALLOWED_TAGS and ALLOWED_ATTR. With an allow-list DOMPurify adds #text
+ * (KEEP_CONTENT) and, when table is allowed, tbody, which it also takes out of FORBID_TAGS
+ * (purify.cjs.js _parseConfig). It ignores the allow-list when USE_PROFILES is given too, with
+ * only a console warning, so the stand-in throws on that and on a configuration with neither.
+ */
+function listsFor(config, profile) {
+  const profiles = config.USE_PROFILES !== undefined;
+  const allowList = 'ALLOWED_TAGS' in config || 'ALLOWED_ATTR' in config;
+  assert.ok(!(profiles && allowList), 'USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR');
+  assert.ok(profiles || allowList, 'the stand-in models the html profile or an allow-list');
+  const forbidContents = new Set(profile.forbidContents);
+  if (profiles) {
+    // The configuration comes from the page's vm context: compared as plain data.
+    const named = JSON.stringify(config.USE_PROFILES);
+    assert.equal(named, '{"html":true}', 'the stand-in models the html profile');
+    return {
+      tags: new Set(profile.tags),
+      attributes: new Set(profile.attributes),
+      forbidContents,
+      forbidTags: new Set(config.FORBID_TAGS || []),
+    };
+  }
+  assert.ok(Array.isArray(config.ALLOWED_TAGS), 'ALLOWED_TAGS is a list');
+  assert.ok(Array.isArray(config.ALLOWED_ATTR), 'ALLOWED_ATTR is a list');
+  const tags = new Set([...config.ALLOWED_TAGS.map(name => name.toLowerCase()), '#text']);
+  const forbidTags = new Set(config.FORBID_TAGS || []);
+  if (tags.has('table')) {
+    tags.add('tbody');
+    forbidTags.delete('tbody');
+  }
+  const attributes = new Set(config.ALLOWED_ATTR.map(name => name.toLowerCase()));
+  return { tags, attributes, forbidContents, forbidTags };
+}
+
+/**
+ * A DOMPurify for the fake DOM with the real html profile, or the allow-list a configuration
+ * gives, and DOMPurify's attribute rules; calls lists each call.
+ */
 function purifyStandIn() {
   const profile = purifyAllowlists();
-  const lists = {
-    tags: new Set(profile.tags),
-    attributes: new Set(profile.attributes),
-    forbidContents: new Set(profile.forbidContents),
-  };
   const calls = [];
   return {
     calls,
     sanitize(html, config = {}) {
-      // The configuration comes from the page's vm context: compared as plain data.
-      const profiles = JSON.stringify(config.USE_PROFILES);
-      assert.equal(profiles, '{"html":true}', 'the stand-in models the html profile');
+      const lists = listsFor(config, profile);
       calls.push({ html, config });
       return serialize(sanitizeNodes(parseMarkup(html), config, lists));
     },
@@ -227,62 +348,26 @@ function purifyStandIn() {
  * change to the kernel's lists fails those pins until it is made here too, once for all of them.
  */
 const KERNEL_SANITIZE_CONFIG = Object.freeze({
-  USE_PROFILES: Object.freeze({ html: true }),
-  FORBID_TAGS: Object.freeze([
-    'img',
-    'style',
-    'form',
-    'input',
-    'button',
-    'iframe',
-    'object',
-    'audio',
-    'video',
-    'source',
-    'track',
-    'dialog',
-    'textarea',
-    'select',
-    'datalist',
-    'option',
-    'optgroup',
-    'details',
-    'summary',
-    'rp',
-    'canvas',
-    'meter',
-    'progress',
-    'template',
-    'marquee',
-    'font',
-    'small',
-    'sub',
-    'sup',
-    'nobr',
-    'ruby',
-    'rt',
-    'big',
+  ALLOWED_TAGS: Object.freeze([
+    ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+    ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
+    ...['ul'],
+    ...['body'],
+    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'blink'],
+    ...['caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd', 'decorator'],
+    ...['dfn', 'dir', 'div', 'dl', 'dt', 'element', 'figcaption', 'figure', 'head', 'hgroup'],
+    ...['html', 'i', 'ins', 'kbd', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],
+    ...['samp', 'shadow', 'slot', 'spacer', 'span', 'strike', 'tfoot', 'time', 'tt', 'u'],
+    ...['var', 'wbr'],
+    ...['details', 'summary'],
+    ...['sup', 'sub'],
   ]),
-  FORBID_ATTR: Object.freeze([
-    'style',
-    'srcset',
-    'background',
-    'hidden',
-    'popover',
-    'popovertarget',
-    'popovertargetaction',
-    'open',
-    'for',
-    'headers',
-    'color',
-    'bgcolor',
-    'role',
-    'inert',
-    'tabindex',
-    'size',
-    'height',
-    'width',
-    'border',
+  ALLOWED_ATTR: Object.freeze([
+    ...['align', 'class', 'href', 'start', 'title'],
+    ...['cellpadding', 'cellspacing', 'cite', 'clear', 'colspan', 'datetime', 'dir'],
+    ...['draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
+    ...['radiogroup', 'rel', 'rev', 'reversed', 'rowspan', 'scope', 'span', 'summary'],
+    ...['translate', 'type', 'valign', 'value', 'wrap', 'xmlns'],
   ]),
   ALLOW_ARIA_ATTR: false,
   ALLOW_DATA_ATTR: false,
@@ -298,5 +383,6 @@ module.exports = {
   purifyStandIn,
   realMarked,
   serialize,
+  sweepMarkup,
   toFake,
 };
