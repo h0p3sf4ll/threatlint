@@ -895,3 +895,159 @@ describe('Feature: the git the tools start runs no program and reads no outside 
     assert.match(await outcome(false, true), /cannot spawn \/dev\/null\/\|/);
   });
 });
+
+// Honest repositories: what the table must not change. The commands the validator allows that read
+// history, the work tree and the index.
+const HONEST_COMMANDS = [
+  'git log --stat',
+  'git log -p -2',
+  'git show HEAD',
+  'git diff',
+  'git diff HEAD~1',
+  'git status',
+  'git status --porcelain',
+  // At a revision: git dates a line not committed yet by the clock.
+  'git blame HEAD -- a.txt',
+  'git grep -n alpha',
+  'git ls-files -s',
+  'git rev-list --all',
+];
+
+/** Three commits, a renamed file, a staged change, a work-tree change and an untracked file. */
+function honestHistory(scratch) {
+  const root = scratch.repo('honest');
+  scratch.write(path.join(root, 'a.txt'), 'alpha one\nalpha two\n');
+  scratch.git(root, 'add', '-A');
+  scratch.git(root, 'commit', '-q', '-m', 'second');
+  fs.renameSync(path.join(root, 'b.txt'), path.join(root, 'c.txt'));
+  scratch.git(root, 'add', '-A');
+  scratch.git(root, 'commit', '-q', '-m', 'rename');
+  scratch.write(path.join(root, 'c.txt'), 'beta staged\n');
+  scratch.git(root, 'add', 'c.txt');
+  scratch.write(path.join(root, 'a.txt'), 'alpha one\nalpha two\nalpha three\n');
+  scratch.write(path.join(root, 'new.txt'), 'untracked\n');
+  return root;
+}
+
+/** A superproject with a real submodule that has moved on and has a dirty work tree. */
+function honestSuperproject(scratch) {
+  const root = honestHistory(scratch);
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+  scratch.git(sub, 'init', '-q', '-b', 'main');
+  for (const text of ['sub one\n', 'sub one\nsub two\n']) {
+    scratch.write(path.join(sub, 's.txt'), text);
+    scratch.git(sub, 'add', '-A');
+    scratch.git(sub, 'commit', '-q', '-m', 'sub');
+  }
+  const first = scratch.git(sub, 'rev-parse', 'HEAD~1');
+  scratch.write(path.join(root, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
+  scratch.git(root, 'add', '.gitmodules');
+  scratch.git(root, 'update-index', '--add', '--cacheinfo', `160000,${first},sub`);
+  scratch.git(root, 'commit', '-q', '-m', 'add sub');
+  scratch.write(path.join(sub, 's.txt'), 'sub one\nsub two\nsub dirty\n');
+  return root;
+}
+
+/**
+ * Git LFS-style settings with a made-up filter: a script that passes its input through with shell
+ * builtins only and writes a marker, so a test sees that the filter still runs.
+ */
+function honestFiltered(scratch) {
+  const root = honestHistory(scratch);
+  const marker = Scratch.text(path.join(scratch.folder, 'markers', 'filter'));
+  const script = path.join(scratch.folder, 'bin', 'tlfilter');
+  scratch.write(
+    script,
+    `#!/bin/sh\necho "$0" >> "${marker}"\n` +
+      'while IFS= read -r line; do printf "%s\\n" "$line"; done\n',
+  );
+  fs.chmodSync(script, 0o755);
+  scratch.write(
+    path.join(root, '.gitattributes'),
+    '*.bin filter=lfsstyle diff=lfsstyle merge=lfsstyle -text\n',
+  );
+  scratch.append(
+    path.join(root, '.git', 'config'),
+    `[filter "lfsstyle"]\n\tclean = ${Scratch.text(script)}\n` +
+      `\tsmudge = ${Scratch.text(script)}\n\trequired = true\n`,
+  );
+  scratch.write(path.join(root, 'data.bin'), 'binary-ish payload\n');
+  scratch.git(root, 'add', '.gitattributes', 'data.bin');
+  scratch.git(root, 'commit', '-q', '-m', 'filtered');
+  // A new time stamp and the same content: status and diff must hash it again, through the filter.
+  fs.utimesSync(path.join(root, 'data.bin'), 2_000_000_000, 2_000_000_000);
+  return root;
+}
+
+const ALL_ROWS = GIT_TABLE.config.map(([key]) => key);
+const ALL_VARIABLES = Object.keys(GIT_TABLE.environment);
+
+describe('Feature: the git table changes no output of git in an honest repository', () => {
+  for (const build of [honestHistory, honestSuperproject, honestFiltered]) {
+    it(`Scenario: Given ${build.name} when the Bash tool runs each reading git command in turn then every output is the same with and without the table`, async t => {
+      const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
+      t.after(() =>
+        fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+      );
+      // One repository for each mode, the commands run in the same order in both (git status and
+      // diff refresh the index, which a later command then reads).
+      const outputs = [];
+      for (const [label, rows, variables] of [
+        ['without', ALL_ROWS, ALL_VARIABLES],
+        ['with', [], []],
+      ]) {
+        const scratch = new Scratch(path.join(top, label));
+        const root = build(scratch);
+        for (const name of scratch.markers()) fs.rmSync(path.join(scratch.folder, 'markers', name));
+        const tools = loadToolsWithout(rows, variables);
+        const answers = [];
+        for (const command of HONEST_COMMANDS)
+          answers.push([command, await tools.executeTool('Bash', { command }, root)]);
+        outputs.push({ answers, markers: scratch.markers() });
+      }
+      assert.deepEqual(outputs[1], outputs[0]);
+      for (const [command, output] of outputs[1].answers)
+        assert.ok(output && !output.startsWith('Tool error'), `${command}: ${output}`);
+    });
+  }
+
+  it('Scenario: Given an honest repository when the Grep tool searches it then the output is the same with and without the table', async t => {
+    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
+    t.after(() =>
+      fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+    );
+    const root = honestSuperproject(new Scratch(top));
+    const without = await loadToolsWithout(ALL_ROWS, ALL_VARIABLES).executeTool(
+      'Grep',
+      { pattern: 'alpha|sub' },
+      root,
+    );
+    const withTable = await loadToolsWithout([], []).executeTool(
+      'Grep',
+      { pattern: 'alpha|sub' },
+      root,
+    );
+    assert.equal(withTable, without);
+    assert.match(withTable, /a\.txt:1:alpha one/);
+  });
+
+  it('Scenario: Given Git LFS-style settings when the Bash tool runs git status then the repository filter still runs with the table', async t => {
+    // The table names no filter driver: a repository's own filters still run (the full isolation,
+    // not this table, stops them; docs/development.md lists it among what the table does not close).
+    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
+    t.after(() =>
+      fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+    );
+    const scratch = new Scratch(top);
+    const root = honestFiltered(scratch);
+    for (const name of scratch.markers()) fs.rmSync(path.join(top, 'markers', name));
+    const output = await loadToolsWithout().executeTool(
+      'Bash',
+      { command: 'git status --porcelain' },
+      root,
+    );
+    assert.equal(output, ' M a.txt\n?? new.txt\n');
+    assert.deepEqual(scratch.markers(), ['filter']);
+  });
+});

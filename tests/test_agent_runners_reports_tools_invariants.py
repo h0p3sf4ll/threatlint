@@ -1474,3 +1474,122 @@ def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_w
     # The table's value: nothing on PATH can change what git does.
     assert outcome("/dev/null/|", True) == outcome("/dev/null/|", False)
     assert "cannot spawn /dev/null/|" in outcome("/dev/null/|", True)
+
+
+# Honest repositories: what the table must not change. The commands every validator allows that
+# read history, the work tree and the index.
+_HONEST_COMMANDS = [
+    "git log --stat",
+    "git log -p -2",
+    "git show HEAD",
+    "git diff",
+    "git diff HEAD~1",
+    "git status",
+    "git status --porcelain",
+    # At a revision: git dates a line not committed yet by the clock.
+    "git blame HEAD -- a.txt",
+    "git grep -n alpha",
+    "git ls-files -s",
+    "git rev-list --all",
+]
+
+
+def _honest_history(scratch: _Scratch) -> Path:
+    """Three commits, a renamed file, a staged change, a work-tree change and an untracked file."""
+    root = scratch.repo("honest")
+    scratch.write(root / "a.txt", "alpha one\nalpha two\n")
+    scratch.git(root, "commit", "-q", "-am", "second")
+    scratch.git(root, "mv", "b.txt", "c.txt")
+    scratch.git(root, "commit", "-q", "-m", "rename")
+    scratch.write(root / "c.txt", "beta staged\n")
+    scratch.git(root, "add", "c.txt")
+    scratch.write(root / "a.txt", "alpha one\nalpha two\nalpha three\n")
+    scratch.write(root / "new.txt", "untracked\n")
+    return root
+
+
+def _honest_superproject(scratch: _Scratch) -> Path:
+    """A superproject with a real submodule that has moved on and has a dirty work tree."""
+    root = _honest_history(scratch)
+    sub = root / "sub"
+    sub.mkdir()
+    scratch.git(sub, "init", "-q", "-b", "main")
+    for text in ("sub one\n", "sub one\nsub two\n"):
+        scratch.write(sub / "s.txt", text)
+        scratch.git(sub, "add", "-A")
+        scratch.git(sub, "commit", "-q", "-m", "sub")
+    first = scratch.git(sub, "rev-parse", "HEAD~1")
+    scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
+    scratch.git(root, "add", ".gitmodules")
+    scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{first},sub")
+    scratch.git(root, "commit", "-q", "-m", "add sub")
+    scratch.write(sub / "s.txt", "sub one\nsub two\nsub dirty\n")
+    return root
+
+
+def _honest_filtered(scratch: _Scratch) -> Path:
+    """Git LFS-style settings with a made-up filter: a script that passes its input through with
+    shell builtins only and writes a marker, so a test sees that the filter still runs."""
+    root = _honest_history(scratch)
+    marker = scratch.text(scratch.folder / "markers" / "filter")
+    script = scratch.folder / "bin" / "tlfilter"
+    scratch.write(
+        script,
+        f'#!/bin/sh\necho "$0" >> "{marker}"\n'
+        'while IFS= read -r line; do printf "%s\\n" "$line"; done\n',
+    )
+    script.chmod(0o755)
+    scratch.write(
+        root / ".gitattributes", "*.bin filter=lfsstyle diff=lfsstyle merge=lfsstyle -text\n"
+    )
+    scratch.append(
+        root / ".git" / "config",
+        f'[filter "lfsstyle"]\n\tclean = {scratch.text(script)}\n'
+        f"\tsmudge = {scratch.text(script)}\n\trequired = true\n",
+    )
+    scratch.write(root / "data.bin", "binary-ish payload\n")
+    scratch.git(root, "add", ".gitattributes", "data.bin")
+    scratch.git(root, "commit", "-q", "-m", "filtered")
+    # A new time stamp and the same content: status and diff must hash it again, through the filter.
+    os.utime(root / "data.bin", (_FUTURE, _FUTURE))
+    return root
+
+
+@pytest.mark.parametrize(
+    "build", [_honest_history, _honest_superproject, _honest_filtered], ids=lambda b: b.__name__
+)
+def test_given_an_honest_repository_when_bash_runs_each_reading_git_command_then_the_table_changes_no_output(
+    tmp_path, monkeypatch, build
+):
+    if _git_version() < (2, 31):
+        pytest.skip("git older than 2.31 ignores the table")
+    # One repository for each mode, the commands run in the same order in both (git status and
+    # diff refresh the index, which a later command then reads).
+    outputs = []
+    for label, table, variables in [("without", (), {}), ("with", _FULL_TABLE, _FULL_VARIABLES)]:
+        folder = tmp_path / label
+        folder.mkdir()
+        scratch = _Scratch(folder, monkeypatch)
+        root = build(scratch)
+        scratch.clear()
+        monkeypatch.setattr(agent_tools, "_GIT_CONFIG_TABLE", table)
+        monkeypatch.setattr(agent_tools, "_GIT_TABLE_VARIABLES", variables)
+        answers = [
+            (command, agent_tools._tool_bash(str(root), command)) for command in _HONEST_COMMANDS
+        ]
+        outputs.append((answers, scratch.markers()))
+    assert outputs[1] == outputs[0]
+    for command, output in outputs[1][0]:
+        assert output and not output.startswith("Error:"), command
+
+
+def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_filter_still_runs_with_the_table(
+    tmp_path, monkeypatch
+):
+    # The table names no filter driver: a repository's own filters still run (the full isolation,
+    # not this table, stops them; docs/development.md lists it among what the table does not close).
+    scratch = _Scratch(tmp_path, monkeypatch)
+    root = _honest_filtered(scratch)
+    scratch.clear()
+    assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"
+    assert scratch.markers() == ["filter"]
