@@ -136,3 +136,32 @@ describe('Feature: the programs the extension starts keep the Windows search rul
     assert.deepEqual(options, { cwd: 'C:\\work', windowsHide: true, env: { [RULE]: '1' } });
   });
 });
+
+/**
+ * Python makes every PYTHONPATH entry absolute against the working folder of the process that
+ * reads it, so an empty or relative entry names the workspace folder for the threatlint CLI (a
+ * Python console script) the extension starts there.
+ */
+describe('Feature: the programs the extension starts and the host PYTHONPATH', () => {
+  it('Scenario: Defect, pinned as it is today: Given a Windows host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the copy carries it unchanged', () => {
+    const host = { PATH: 'C:\\tools', PYTHONPATH: ';C:\\py;.' };
+    assert.equal(childEnv({ env: host, platform: 'win32' }).PYTHONPATH, ';C:\\py;.');
+  });
+
+  it('Scenario: Defect, pinned as it is today: Given a macOS or Linux host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the child inherits it unchanged', () => {
+    for (const platform of ['darwin', 'linux']) {
+      assert.equal(
+        childEnv({ env: { PATH: '/usr/bin', PYTHONPATH: ':/opt/py:.' }, platform }),
+        undefined,
+      );
+    }
+  });
+
+  it('Scenario: Given a host PYTHONPATH of absolute folders only when a child environment is made then the child gets it unchanged', () => {
+    assert.equal(
+      childEnv({ env: { PYTHONPATH: 'C:\\py;D:\\lib' }, platform: 'win32' }).PYTHONPATH,
+      'C:\\py;D:\\lib',
+    );
+    assert.equal(childEnv({ env: { PYTHONPATH: '/opt/py' }, platform: 'linux' }), undefined);
+  });
+});
