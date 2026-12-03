@@ -408,6 +408,14 @@ def _check_bash_argument(repo_root: str, argument: str) -> None:
         if reading is None or _windows_link_reaches_share(repo_root, reading):
             raise ValueError(_OUTSIDE)
         form = reading
+    elif _WINDOWS:
+        # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
+        # the program opens, and to the whole argument (an operand after "--"), as the
+        # Workbench's verifyCommandPaths walks them.
+        for operand in filter(None, _path_operands(argument)):
+            reading = _windows_reading(repo_root, operand)
+            if reading is None or _windows_link_reaches_share(repo_root, reading):
+                raise ValueError(_OUTSIDE)
     looks_like_path = (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )

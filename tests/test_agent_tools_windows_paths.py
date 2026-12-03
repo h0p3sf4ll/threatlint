@@ -495,7 +495,18 @@ SHARE_TARGETS = [
 @pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
 @pytest.mark.parametrize("target", SHARE_TARGETS)
 @pytest.mark.parametrize(
-    "command", ["cat lnk", "cat lnk/x", r"cat 'lnk\x'", "wc src/app.py lnk", "grep -r x lnk"]
+    "command",
+    [
+        "cat lnk",
+        "cat lnk/x",
+        r"cat 'lnk\x'",
+        "wc src/app.py lnk",
+        "grep -r x lnk",
+        # A value attached to an option: grep opens lnk as its pattern file.
+        "grep --file=lnk x src/app.py",
+        "grep -flnk src/app.py",
+        "grep -f'lnk/x' src/app.py",
+    ],
 )
 def test_given_a_planted_link_to_a_share_when_bash_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
     planted_share_link, target, command, repo
