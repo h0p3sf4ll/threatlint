@@ -103,6 +103,25 @@ This covers report import in the Workbench (the modules under `web/lib/scan-impo
 5. When the record is `selectable`, add its option to `#scanimport-source` in `web/public/index.html` (drift-tested). The browser keeps its own copies, drift-tested but not derived: the label table and job monograms in `web/public/scan-import.js` (today's gaps are pinned; correcting a label is a `[behaviour]` commit) and the write-back map in `web/public/scanners.js`. Scanner tuning for a new origin is separate work in `web/lib/routes/triage.cjs`, `web/public/workbench-reports.js` (which origins get the action) and `web/public/workbench-false-positives.js` (its confirmation).
 6. Add the format to the supported-format lists users read: the upload sentence in `docs/workbench.md` and the table under Supported uploaded reports in `docs/reports.md`.
 
+## Change what a model is told
+
+Every prompt a model receives is pinned by a readable golden under `tests/fixtures/prompts`: one directory per surface (`py.*` for the Python package, the CI runner, the installers and the CLI runners; `js.*` for the Workbench, the Codex runner and the Teams bot), one file per case. A golden is the exact text, captured where it reaches the model, with each agent body, skill body, report style and contract field replaced by a marker such as `<<tl:skill-body:threatlint-auth-security>>`; headings, contract sentences, envelopes and templates stay literal, so a diff shows exactly how a composition changed. `tests/fixtures/prompts/markers.sha256.json` proves the markers mean the same bytes in both languages. The renderers are `scripts/prompt_surfaces.py` and `web/scripts/prompt-surfaces.cjs`; each lists its surfaces, prints a case in full or as its golden, and never writes outside its own temporary folder:
+
+```bash
+PYTHONPATH=src python3 scripts/prompt_surfaces.py --list
+PYTHONPATH=src python3 scripts/prompt_surfaces.py py.ci-fallback auth-review           # the full text
+node web/scripts/prompt-surfaces.cjs --skeleton js.system-prompt appsec-auth-reviewer  # the golden form
+```
+
+`tests/test_prompt_goldens.py` and `web/tests/prompt-goldens.test.cjs` fail on any change. A golden never changes to make a test pass: when a prompt change is intended and signed off, regenerate both halves (Python first, because it also writes the marker hashes) and review the diff with the requirement ledger's (`tests/fixtures/agent-ledger.json`), which has its own variable, `THREATLINT_UPDATE_GOLDEN`:
+
+```bash
+THREATLINT_UPDATE_PROMPT_GOLDENS=1 PYTHONPATH=src python3 scripts/prompt_surfaces.py --write-goldens
+THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-goldens
+```
+
+A new agent appears as a case on every per-agent surface; a new composing surface is one row in a renderer's surface table. `KNOWN_DRIFTS` in each renderer names the surfaces whose composition differs today (the CI runner without the package, the Teams bot): a golden pins them as they are and is not an approval. `CI_ENTRYPOINTS` in `scripts/prompt_surfaces.py` lists every CI job that runs `appsec_api.py` and which composition it sends; its test fails until a new job is added there.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.
