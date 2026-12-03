@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "agents": {
+    "appsec-threat-modeler": {
+      "label": "Threat model",
+      "category": "Analysis",
+      "initials": "TM",
+      "description": "Map trust boundaries, crown jewels, and evidence-backed attack paths.",
+      "deliverable": "System model, prioritized threat register, proposed controls, and validation plan."
+    },
+    "appsec-code-reviewer": {
+      "label": "Code review",
+      "category": "Analysis",
+      "initials": "CR",
+      "description": "Review a diff or pull request for security regressions and broken controls.",
+      "deliverable": "Evidence-backed findings, proposed patches, and a scoped merge recommendation."
+    },
+    "appsec-dependency-auditor": {
+      "label": "Dependencies",
+      "category": "Supply Chain",
+      "initials": "DA",
+      "description": "Trace resolved packages, advisory applicability, and supply-chain trust.",
+      "deliverable": "Dependency risk inventory and a compatible, prioritized upgrade plan."
+    },
+    "appsec-secrets-scanner": {
+      "label": "Secrets scan",
+      "category": "Exposure",
+      "initials": "SS",
+      "description": "Find credential exposure without revealing or testing sensitive values.",
+      "deliverable": "Redacted evidence, exposure assessment, and a sequenced rotation plan."
+    },
+    "appsec-iac-reviewer": {
+      "label": "Infrastructure",
+      "category": "Infrastructure",
+      "initials": "IC",
+      "description": "Review cloud identity, network exposure, containers, and secure defaults.",
+      "deliverable": "Resource-specific findings, configuration proposals, and rollout checks."
+    },
+    "appsec-cicd-auditor": {
+      "label": "CI/CD audit",
+      "category": "Supply Chain",
+      "initials": "CI",
+      "description": "Follow event, runner, token, artifact, and deployment trust boundaries.",
+      "deliverable": "Pipeline findings, least-privilege YAML proposals, and release safeguards."
+    },
+    "appsec-api-security-reviewer": {
+      "label": "API security",
+      "category": "Analysis",
+      "initials": "AR",
+      "description": "Trace endpoint authorization, tenant isolation, resource limits, and data exposure.",
+      "deliverable": "Endpoint-level findings, contract-aware fixes, and role/tenant regression tests."
+    },
+    "appsec-auth-reviewer": {
+      "label": "Authentication",
+      "category": "Analysis",
+      "initials": "AU",
+      "description": "Examine identity lifecycles, sessions, tokens, recovery, and authorization.",
+      "deliverable": "Identity-boundary findings and framework-specific remediation guidance."
+    },
+    "appsec-fp-reviewer": {
+      "label": "Findings triage",
+      "category": "Analysis",
+      "initials": "FP",
+      "description": "Turn scanner noise into defensible decisions and implementation-ready fixes.",
+      "deliverable": "Executive findings report, proposed fixes, safe rule tuning, and acceptance matrix."
+    },
+    "appsec-compliance-checker": {
+      "label": "Compliance map",
+      "category": "Compliance",
+      "initials": "CC",
+      "description": "Map verified findings to applicable controls without certification claims.",
+      "deliverable": "Traceable control-gap matrix, closure evidence, and remediation roadmap."
+    },
+    "appsec-attack-tree": {
+      "label": "Attack tree",
+      "category": "Adversarial",
+      "initials": "AT",
+      "description": "Model AND/OR paths, verified defenses, prerequisites, and defensive cuts.",
+      "deliverable": "Mermaid attack tree, ranked leaves, and bounded defensive validation plans."
+    },
+    "appsec-red-team": {
+      "label": "Adversarial scenarios",
+      "category": "Adversarial",
+      "initials": "RT",
+      "description": "Develop evidence-grounded scenarios and safe purple-team validation plans.",
+      "deliverable": "Bounded kill chains, detection hypotheses, and prevention recommendations."
+    },
+    "appsec-threat-delta": {
+      "label": "Threat delta",
+      "category": "Analysis",
+      "initials": "TD",
+      "description": "Compare prior findings to current code and highlight new or regressed risk.",
+      "deliverable": "Original-ID traceability, closure verdicts, and updated remediation priorities."
+    },
+    "appsec-verify-fix": {
+      "label": "Verify a fix",
+      "category": "Analysis",
+      "initials": "VF",
+      "description": "Verify root-cause remediation and search for equivalent bypasses.",
+      "deliverable": "Qualified fix verdict, current evidence, residual risk, and acceptance checks."
+    },
+    "appsec-runtime-reviewer": {
+      "label": "Runtime review",
+      "category": "Analysis",
+      "initials": "DX",
+      "description": "Correlate supplied, authorized runtime captures with source and authentication state.",
+      "deliverable": "Source/capture evidence matrix, qualified findings, and NOT RUN validation proposals."
+    },
+    "appsec-business-logic-reviewer": {
+      "label": "Business logic",
+      "category": "Analysis",
+      "initials": "BL",
+      "description": "Trace workflow invariants, entitlements, idempotency, races, and asynchronous side effects.",
+      "deliverable": "Invariant-specific findings, advisory fixes, and synthetic acceptance cases."
+    },
+    "appsec-client-security-reviewer": {
+      "label": "Client security",
+      "category": "Analysis",
+      "initials": "CL",
+      "description": "Review browser, Electron, and mobile rendering, origins, storage, and privileged bridges.",
+      "deliverable": "Client-boundary findings, framework-native fixes, and isolation acceptance criteria."
+    },
+    "appsec-crypto-reviewer": {
+      "label": "Cryptography",
+      "category": "Analysis",
+      "initials": "CY",
+      "description": "Review security purpose, primitives, key/nonce lifecycles, and TLS verification.",
+      "deliverable": "Evidence-backed cryptographic findings and compatibility-aware migration proposals."
+    },
+    "appsec-ai-security-reviewer": {
+      "label": "AI/LLM security",
+      "category": "Analysis",
+      "initials": "AI",
+      "description": "Trace prompt injection, retrieval, memory, tools, outputs, and tenant authority boundaries.",
+      "deliverable": "AI trust-boundary findings, deterministic control proposals, and synthetic acceptance cases."
+    },
+    "appsec-security-test-planner": {
+      "label": "Security test plan",
+      "category": "Analysis",
+      "initials": "ST",
+      "description": "Plan evidence-grounded regression coverage, role/tenant cases, and manual SSO/MFA prerequisites.",
+      "deliverable": "Traceable acceptance plan with owners, authorization blockers, and NOT RUN test cases."
+    },
+    "appsec-secure-codegen-reviewer": {
+      "label": "Secure codegen",
+      "category": "Analysis",
+      "initials": "SG",
+      "description": "Catch insecure defaults in AI-generated or new code and propose secure-by-default rewrites.",
+      "deliverable": "Source-to-sink findings, before/after secure rewrites, and reusable IDE/assistant guardrails."
+    },
+    "appsec-privacy-reviewer": {
+      "label": "Privacy & data",
+      "category": "Analysis",
+      "initials": "PD",
+      "description": "Inventory personal data and trace it to logs, analytics, AI providers, and third parties.",
+      "deliverable": "Data inventory, flow-specific findings, minimization/retention fixes, and synthetic-data acceptance cases."
+    },
+    "appsec-xshell-detector": {
+      "label": "*-Shell RCE detector",
+      "category": "Supply Chain",
+      "initials": "TS",
+      "description": "Find *-2Shell (React2Shell, Next.js, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) exposures from resolved versions and runtime pins, including impacted lines with no fix.",
+      "deliverable": "Package-root exposure inventory, CVE-mapped findings, same-line upgrades, log hunting, and rotation triggers."
+    },
+    "appsec-chain-analyst": {
+      "label": "Finding chain analyst",
+      "category": "Adversarial",
+      "initials": "FC",
+      "description": "Chain existing findings into evidence-verified attack chains and rate the chained risk with an explicit criticality uplift.",
+      "deliverable": "Verified FC attack chains with per-link evidence, criticality uplift, weakest-link fixes, detections, and NOT RUN regression tests."
+    }
+  }
+}

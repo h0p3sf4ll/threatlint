@@ -47,8 +47,12 @@ function dataDir(options = {}) {
   const registry = { schemaVersion: options.schema ?? 1, reportStyle: 'Plain.', agents: contracts };
   fs.writeFileSync(path.join(dir, 'agent-skills.json'), JSON.stringify(skills));
   fs.writeFileSync(path.join(dir, 'agent-contracts.json'), JSON.stringify(registry));
-  const roles = options.roles || { schemaVersion: 1, agents: { [AGENT]: { ...ROLE } } };
-  fs.writeFileSync(path.join(dir, 'agent-roles.json'), JSON.stringify(roles));
+  // options.roles === null leaves the roles file out.
+  const roles =
+    options.roles === undefined
+      ? { schemaVersion: 1, agents: { [AGENT]: { ...ROLE } } }
+      : options.roles;
+  if (roles !== null) fs.writeFileSync(path.join(dir, 'agent-roles.json'), JSON.stringify(roles));
   const agent = options.agentRaw ?? `---${nl}name: ${AGENT}${nl}---${nl}AGENT BODY${nl}`;
   fs.writeFileSync(path.join(dir, 'agents', `${AGENT}.md`), agent);
   const skill =
@@ -176,6 +180,129 @@ describe('Feature: the Workbench agent registry fails closed on a bad contract o
       const prompt = AGENTS[AGENT].systemPrompt;
       assert.ok(prompt.startsWith('AGENT BODY\n\n## Required Skill Workflows'));
       assert.doesNotMatch(prompt, /name:|^---/m);
+    },
+  );
+});
+
+/** Adds a second agent with its own skill list, contract and role to a dataDir() folder. */
+function addAgent(dir, id, role) {
+  const read = name => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+  const write = (name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
+  const skills = read('agent-skills.json');
+  const contracts = read('agent-contracts.json');
+  const roles = read('agent-roles.json');
+  skills[id] = ['threatlint-alpha'];
+  contracts.agents[id] = { ...CONTRACT };
+  roles.agents[id] = role;
+  write('agent-skills.json', skills);
+  write('agent-contracts.json', contracts);
+  write('agent-roles.json', roles);
+  fs.writeFileSync(path.join(dir, 'agents', `${id}.md`), `---\nname: ${id}\n---\nSECOND BODY\n`);
+  return dir;
+}
+
+const rolesDoc = agents => ({ schemaVersion: 1, agents });
+const roleDoc = fields => rolesDoc({ [AGENT]: { ...ROLE, ...fields } });
+
+describe('Feature: the Workbench agent roles are validated and frozen at load', () => {
+  it(
+    'Scenario: Given a valid roles file, when the registry is loaded, then the agent carries ' +
+      'its role untransformed and the table is frozen',
+    () => {
+      const description = '  Map it, & keep *-Shell.  ';
+      const { AGENTS, ROLES } = loadAgents(dataDir({ roles: roleDoc({ description }) }));
+      const agent = AGENTS[AGENT];
+      assert.deepEqual(
+        [agent.label, agent.category, agent.initials, agent.description, agent.deliverable],
+        ['Threat model', 'Analysis', 'TM', description, 'A model.'],
+      );
+      assert.equal(agent.color, '#77dcc0');
+      assert.equal(agent.emoji, 'TM');
+      assert.ok(Object.isFrozen(ROLES));
+      assert.ok(Object.isFrozen(ROLES[AGENT]));
+    },
+  );
+
+  it(
+    'Scenario: Given an Adversarial role, when the registry is loaded, then its colour is the ' +
+      'adversarial one',
+    () => {
+      const { AGENTS } = loadAgents(dataDir({ roles: roleDoc({ category: 'Adversarial' }) }));
+      assert.equal(AGENTS[AGENT].color, '#f39591');
+    },
+  );
+
+  const coverage = /^Error: Agent roles must cover exactly the canonical agent registry$/;
+  const invalid = new RegExp(`^Error: Invalid agent role: ${AGENT}$`);
+  const roleRefusals = [
+    ['a roles file without the agent', rolesDoc({}), coverage],
+    [
+      'a roles file with an extra agent',
+      rolesDoc({ [AGENT]: ROLE, 'appsec-extra': ROLE }),
+      coverage,
+    ],
+    ['roles schema version 2', { schemaVersion: 2, agents: { [AGENT]: ROLE } }, coverage],
+    ['a roles file without an agents object', { schemaVersion: 1 }, coverage],
+    ['roles given as an array', { schemaVersion: 1, agents: [ROLE] }, coverage],
+    ['an empty label', roleDoc({ label: '' }), invalid],
+    ['a whitespace description', roleDoc({ description: '   ' }), invalid],
+    ['a non-text deliverable', roleDoc({ deliverable: 3 }), invalid],
+    ['an unknown category', roleDoc({ category: 'Review' }), invalid],
+    ['lower-case initials', roleDoc({ initials: 'tm' }), invalid],
+    ['three initials', roleDoc({ initials: 'TMX' }), invalid],
+    ['a field outside the closed set', roleDoc({ icon: 'shield' }), invalid],
+    [
+      'a role without its deliverable',
+      rolesDoc({ [AGENT]: { ...ROLE, deliverable: undefined } }),
+      invalid,
+    ],
+    ['a role that is not an object', rolesDoc({ [AGENT]: 'Threat model' }), invalid],
+  ];
+  for (const [name, document, message] of roleRefusals) {
+    it(`Scenario: Given ${name}, when the registry is loaded, then loading throws`, () => {
+      assert.throws(() => loadAgents(dataDir({ roles: document })), message);
+    });
+  }
+
+  it(
+    'Scenario: Given two agents with the same initials, when the registry is loaded, then the ' +
+      'second is refused',
+    () => {
+      const dir = addAgent(dataDir(), 'appsec-code-reviewer', { ...ROLE, label: 'Code review' });
+      assert.throws(() => loadAgents(dir), /^Error: Invalid agent role: appsec-code-reviewer$/);
+    },
+  );
+
+  it(
+    'Scenario: Given a second agent with its own role, when the registry is loaded, then both ' +
+      'agents load in registry order',
+    () => {
+      const second = { ...ROLE, label: 'Code review', initials: 'CR' };
+      const { AGENTS } = loadAgents(addAgent(dataDir(), 'appsec-code-reviewer', second));
+      assert.deepEqual(Object.keys(AGENTS), [AGENT, 'appsec-code-reviewer']);
+      assert.equal(AGENTS['appsec-code-reviewer'].label, 'Code review');
+    },
+  );
+
+  it('Scenario: Given a data folder without agent-roles.json, when loaded, then loading throws', () => {
+    assert.throws(() => loadAgents(dataDir({ roles: null })), /ENOENT.*agent-roles\.json/);
+  });
+
+  it(
+    'Scenario: Given broken contracts and broken roles, when the registry is loaded, then the ' +
+      'contracts refusal wins',
+    () => {
+      const dir = dataDir({ contracts: {}, roles: rolesDoc({}) });
+      assert.throws(() => loadAgents(dir), /^Error: Agent contracts must cover exactly/);
+    },
+  );
+
+  it(
+    'Scenario: Given broken roles and a broken skill, when the registry is loaded, then the ' +
+      'roles refusal wins',
+    () => {
+      const dir = dataDir({ roles: rolesDoc({}), skillId: '../threatlint-alpha' });
+      assert.throws(() => loadAgents(dir), coverage);
     },
   );
 });

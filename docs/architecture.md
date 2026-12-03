@@ -66,7 +66,7 @@ tests and actual runner configuration determine what a particular entry point en
 
 | Boundary | Responsibility | Implementation |
 | --- | --- | --- |
-| Canonical contracts | Specialist protocols, shared methods, domain skills | [agents](../src/threatlint/data/agents/), [skills](../src/threatlint/data/skills/), [registry](../src/threatlint/data/agent-skills.json), [contracts](../src/threatlint/data/agent-contracts.json) |
+| Canonical contracts | Specialist protocols, shared methods, domain skills, Workbench role metadata | [agents](../src/threatlint/data/agents/), [skills](../src/threatlint/data/skills/), [registry](../src/threatlint/data/agent-skills.json), [contracts](../src/threatlint/data/agent-contracts.json), [roles](../src/threatlint/data/agent-roles.json) |
 | Native bundles | Client-specific agents, skills, commands, installation; this checkout's mirrors, generated from the canonical files | [installation.py](../src/threatlint/installation.py), [agent_mirrors.py](../scripts/agent_mirrors.py), `.claude/`, `.agents/skills/`, `.codex/agents/`, `.codex/skills/`, `.github/agents/`, `.github/skills/` |
 | Python CLI | Parse request, select provider, assemble context, save report | [cli.py](../src/threatlint/cli.py), [run_context.py](../src/threatlint/run_context.py), [skills.py](../src/threatlint/skills.py) |
 | Python provider loops | Stream model output and dispatch tool requests | [agent_runner.py](../src/threatlint/agent_runner.py), [claude_api.py](../src/threatlint/claude_api.py), [responses_api.py](../src/threatlint/responses_api.py) |

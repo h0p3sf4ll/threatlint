@@ -48,176 +48,62 @@ function parseMarkdown(raw) {
   return { meta, body: match[2].trim() };
 }
 
-const ROLE_META = {
-  'appsec-threat-modeler': [
-    'Threat model',
-    'Analysis',
-    'TM',
-    'Map trust boundaries, crown jewels, and evidence-backed attack paths.',
-    'System model, prioritized threat register, proposed controls, and validation plan.',
-  ],
-  'appsec-code-reviewer': [
-    'Code review',
-    'Analysis',
-    'CR',
-    'Review a diff or pull request for security regressions and broken controls.',
-    'Evidence-backed findings, proposed patches, and a scoped merge recommendation.',
-  ],
-  'appsec-dependency-auditor': [
-    'Dependencies',
-    'Supply Chain',
-    'DA',
-    'Trace resolved packages, advisory applicability, and supply-chain trust.',
-    'Dependency risk inventory and a compatible, prioritized upgrade plan.',
-  ],
-  'appsec-secrets-scanner': [
-    'Secrets scan',
-    'Exposure',
-    'SS',
-    'Find credential exposure without revealing or testing sensitive values.',
-    'Redacted evidence, exposure assessment, and a sequenced rotation plan.',
-  ],
-  'appsec-iac-reviewer': [
-    'Infrastructure',
-    'Infrastructure',
-    'IC',
-    'Review cloud identity, network exposure, containers, and secure defaults.',
-    'Resource-specific findings, configuration proposals, and rollout checks.',
-  ],
-  'appsec-cicd-auditor': [
-    'CI/CD audit',
-    'Supply Chain',
-    'CI',
-    'Follow event, runner, token, artifact, and deployment trust boundaries.',
-    'Pipeline findings, least-privilege YAML proposals, and release safeguards.',
-  ],
-  'appsec-api-security-reviewer': [
-    'API security',
-    'Analysis',
-    'AR',
-    'Trace endpoint authorization, tenant isolation, resource limits, and data exposure.',
-    'Endpoint-level findings, contract-aware fixes, and role/tenant regression tests.',
-  ],
-  'appsec-auth-reviewer': [
-    'Authentication',
-    'Analysis',
-    'AU',
-    'Examine identity lifecycles, sessions, tokens, recovery, and authorization.',
-    'Identity-boundary findings and framework-specific remediation guidance.',
-  ],
-  'appsec-fp-reviewer': [
-    'Findings triage',
-    'Analysis',
-    'FP',
-    'Turn scanner noise into defensible decisions and implementation-ready fixes.',
-    'Executive findings report, proposed fixes, safe rule tuning, and acceptance matrix.',
-  ],
-  'appsec-compliance-checker': [
-    'Compliance map',
-    'Compliance',
-    'CC',
-    'Map verified findings to applicable controls without certification claims.',
-    'Traceable control-gap matrix, closure evidence, and remediation roadmap.',
-  ],
-  'appsec-attack-tree': [
-    'Attack tree',
-    'Adversarial',
-    'AT',
-    'Model AND/OR paths, verified defenses, prerequisites, and defensive cuts.',
-    'Mermaid attack tree, ranked leaves, and bounded defensive validation plans.',
-  ],
-  'appsec-red-team': [
-    'Adversarial scenarios',
-    'Adversarial',
-    'RT',
-    'Develop evidence-grounded scenarios and safe purple-team validation plans.',
-    'Bounded kill chains, detection hypotheses, and prevention recommendations.',
-  ],
-  'appsec-threat-delta': [
-    'Threat delta',
-    'Analysis',
-    'TD',
-    'Compare prior findings to current code and highlight new or regressed risk.',
-    'Original-ID traceability, closure verdicts, and updated remediation priorities.',
-  ],
-  'appsec-verify-fix': [
-    'Verify a fix',
-    'Analysis',
-    'VF',
-    'Verify root-cause remediation and search for equivalent bypasses.',
-    'Qualified fix verdict, current evidence, residual risk, and acceptance checks.',
-  ],
-  'appsec-runtime-reviewer': [
-    'Runtime review',
-    'Analysis',
-    'DX',
-    'Correlate supplied, authorized runtime captures with source and authentication state.',
-    'Source/capture evidence matrix, qualified findings, and NOT RUN validation proposals.',
-  ],
-  'appsec-business-logic-reviewer': [
-    'Business logic',
-    'Analysis',
-    'BL',
-    'Trace workflow invariants, entitlements, idempotency, races, and asynchronous side effects.',
-    'Invariant-specific findings, advisory fixes, and synthetic acceptance cases.',
-  ],
-  'appsec-client-security-reviewer': [
-    'Client security',
-    'Analysis',
-    'CL',
-    'Review browser, Electron, and mobile rendering, origins, storage, and privileged bridges.',
-    'Client-boundary findings, framework-native fixes, and isolation acceptance criteria.',
-  ],
-  'appsec-crypto-reviewer': [
-    'Cryptography',
-    'Analysis',
-    'CY',
-    'Review security purpose, primitives, key/nonce lifecycles, and TLS verification.',
-    'Evidence-backed cryptographic findings and compatibility-aware migration proposals.',
-  ],
-  'appsec-ai-security-reviewer': [
-    'AI/LLM security',
-    'Analysis',
-    'AI',
-    'Trace prompt injection, retrieval, memory, tools, outputs, and tenant authority boundaries.',
-    'AI trust-boundary findings, deterministic control proposals, and synthetic acceptance cases.',
-  ],
-  'appsec-security-test-planner': [
-    'Security test plan',
-    'Analysis',
-    'ST',
-    'Plan evidence-grounded regression coverage, role/tenant cases, and manual SSO/MFA prerequisites.',
-    'Traceable acceptance plan with owners, authorization blockers, and NOT RUN test cases.',
-  ],
-  'appsec-secure-codegen-reviewer': [
-    'Secure codegen',
-    'Analysis',
-    'SG',
-    'Catch insecure defaults in AI-generated or new code and propose secure-by-default rewrites.',
-    'Source-to-sink findings, before/after secure rewrites, and reusable IDE/assistant guardrails.',
-  ],
-  'appsec-privacy-reviewer': [
-    'Privacy & data',
-    'Analysis',
-    'PD',
-    'Inventory personal data and trace it to logs, analytics, AI providers, and third parties.',
-    'Data inventory, flow-specific findings, minimization/retention fixes, and synthetic-data acceptance cases.',
-  ],
-  'appsec-chain-analyst': [
-    'Finding chain analyst',
-    'Adversarial',
-    'FC',
-    'Chain existing findings into evidence-verified attack chains and rate the chained risk with an explicit criticality uplift.',
-    'Verified FC attack chains with per-link evidence, criticality uplift, weakest-link fixes, detections, and NOT RUN regression tests.',
-  ],
-  'appsec-xshell-detector': [
-    '*-Shell RCE detector',
-    'Supply Chain',
-    'TS',
-    'Find *-2Shell (React2Shell, Next.js, PHP2Shell, WP2Shell, Node2Shell) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) exposures from resolved versions and runtime pins, including impacted lines with no fix.',
-    'Package-root exposure inventory, CVE-mapped findings, same-line upgrades, log hunting, and rotation triggers.',
-  ],
-};
+// Each agent's UI role (label, category, monogram, description, deliverable) lives in
+// agent-roles.json. The category list is closed: a new category is a code change here.
+const CATEGORIES = Object.freeze([
+  'Analysis',
+  'Supply Chain',
+  'Exposure',
+  'Infrastructure',
+  'Compliance',
+  'Adversarial',
+]);
+const ROLE_FIELDS = Object.freeze(['label', 'category', 'initials', 'description', 'deliverable']);
+
+function roleColor(category) {
+  return category === 'Adversarial' ? '#f39591' : '#77dcc0';
+}
+
+/** Checks the roles document against the registered agents and returns its table, frozen. */
+function loadRoles(document, agentIds) {
+  const roles = document?.agents;
+  const registered = new Set(agentIds);
+  if (
+    document?.schemaVersion !== 1 ||
+    !roles ||
+    typeof roles !== 'object' ||
+    Array.isArray(roles) ||
+    Object.keys(roles).length !== registered.size ||
+    !Object.keys(roles).every(id => registered.has(id))
+  )
+    throw new Error('Agent roles must cover exactly the canonical agent registry');
+  const initials = new Set();
+  for (const id of agentIds) {
+    const role = roles[id];
+    if (
+      !role ||
+      typeof role !== 'object' ||
+      Array.isArray(role) ||
+      Object.keys(role).length !== ROLE_FIELDS.length ||
+      !ROLE_FIELDS.every(
+        key => Object.hasOwn(role, key) && typeof role[key] === 'string' && role[key].trim(),
+      ) ||
+      !CATEGORIES.includes(role.category) ||
+      !/^[A-Z]{2}$/.test(role.initials) ||
+      initials.has(role.initials)
+    )
+      throw new Error(`Invalid agent role: ${id}`);
+    initials.add(role.initials);
+    Object.freeze(role);
+  }
+  return Object.freeze(roles);
+}
+
+// Validated after the contracts and before the skills, so a broken folder names one cause.
+const ROLES = loadRoles(
+  JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'agent-roles.json'), 'utf8')),
+  Object.keys(SKILL_MAP),
+);
 
 function loadSkills() {
   const skills = {};
@@ -247,7 +133,7 @@ function loadAgents() {
       const { meta, body } = parseMarkdown(
         fs.readFileSync(path.join(DATA_DIR, 'agents', `${id}.md`), 'utf8'),
       );
-      const [label, category, initials, description, deliverable] = ROLE_META[id];
+      const { label, category, initials, description, deliverable } = ROLES[id];
       const skills = skillIds.map(skillId => SKILLS[skillId]);
       const workflows = skills
         .map(skill => `### Required skill: ${skill.id}\n\n${skill.body}`)
@@ -264,7 +150,7 @@ function loadAgents() {
           description,
           deliverable,
           contract,
-          color: category === 'Adversarial' ? '#f39591' : '#77dcc0',
+          color: roleColor(category),
           emoji: initials,
           skills,
           inputHint: contract.inputs,
@@ -291,6 +177,7 @@ module.exports = {
   DATA_DIR,
   SKILL_MAP,
   CONTRACTS,
+  ROLES,
   parseMarkdown,
   loadAgents,
   publicAgent,

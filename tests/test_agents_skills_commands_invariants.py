@@ -7,12 +7,14 @@ snapshot runner; and the files stay LF so frontmatter parsing keeps working. The
 snapshot fallback is exercised against synthetic data folders in a temporary directory.
 """
 
+import fnmatch
 import functools
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -317,6 +319,7 @@ def test_given_the_prompt_material_when_read_as_bytes_then_no_file_holds_a_carri
         *sorted(COMMANDS.glob("*.md")),
         DATA / "agent-skills.json",
         DATA / "agent-contracts.json",
+        DATA / "agent-roles.json",
     ]
     assert len(sources) > 90
     assert [path.name for path in sources if b"\r" in path.read_bytes()] == []
@@ -326,8 +329,59 @@ def test_given_the_registry_json_files_when_read_as_bytes_then_none_starts_with_
     # JSON.parse in the Workbench refuses a leading byte order mark, so a Windows editor's BOM
     # would stop the Workbench at start-up.
     registries = sorted(DATA.glob("agent-*.json"))
-    assert [path.name for path in registries] == ["agent-contracts.json", "agent-skills.json"]
+    assert [path.name for path in registries] == [
+        "agent-contracts.json",
+        "agent-roles.json",
+        "agent-skills.json",
+    ]
     assert [path.name for path in registries if path.read_bytes().startswith(b"\xef\xbb\xbf")] == []
+
+
+def test_given_the_roles_file_when_read_then_it_names_exactly_the_registered_agents_in_order():
+    # The Workbench reads agent-roles.json and refuses to start when it drifts from
+    # agent-skills.json; this names the drift in the Python suite too.
+    document = json.loads((DATA / "agent-roles.json").read_text(encoding="utf-8"))
+    assert document["schemaVersion"] == 1
+    assert list(document["agents"]) == list(skills.skill_map())
+    fields = ["label", "category", "initials", "description", "deliverable"]
+    assert {agent: list(role) for agent, role in document["agents"].items()} == {
+        agent: fields for agent in skills.skill_map()
+    }
+
+
+def test_given_the_roles_file_when_packaged_then_the_wheel_desktop_app_and_web_image_ship_it():
+    assert (DATA / "agent-roles.json").is_file()
+    # The wheel: a package-data glob matches the file.
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    globs = pyproject["tool"]["setuptools"]["package-data"]["threatlint"]
+    assert any(fnmatch.fnmatchcase("data/agent-roles.json", pattern) for pattern in globs)
+    # The desktop app: the whole data folder is copied into the resources as "data".
+    build = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["build"]
+    assert {"from": "../src/threatlint/data", "to": "data", "filter": ["**/*"]} in build[
+        "extraResources"
+    ]
+    # The web image: src is copied whole and .dockerignore leaves the data folder in.
+    dockerfile = (ROOT / "Dockerfile.web").read_text(encoding="utf-8").splitlines()
+    assert "COPY src ./src" in dockerfile
+    ignored = [
+        line.strip()
+        for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    parts = "src/threatlint/data/agent-roles.json".split("/")
+    # The file and each folder above it, also as a tail, since "**/" matches at any depth.
+    candidates = {
+        "/".join(parts[start:end]) for end in range(1, len(parts) + 1) for start in range(end)
+    }
+    excluded = [
+        pattern
+        for pattern in ignored
+        if any(
+            fnmatch.fnmatchcase(candidate, pattern.removeprefix("**/").lstrip("/"))
+            for candidate in candidates
+        )
+    ]
+    assert excluded == []
 
 
 def test_given_crlf_frontmatter_when_the_package_strips_it_then_only_the_body_remains():
