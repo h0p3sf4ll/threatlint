@@ -567,6 +567,153 @@ describe('Feature: on Windows Read, Grep and evidence checks refuse a share path
   );
 });
 
+/**
+ * Runs fn as if repo/lnk were a link a cloned repository planted, pointing at `target`: lstat says
+ * it is a link and readlink answers the target, while nothing is created. Any other call that names
+ * lnk or a path through it (existsSync, realpath, stat) would follow the link to the share, so it
+ * is recorded in `followed` and answered "missing" without being made. Other calls on the
+ * repository reach the real file system.
+ */
+async function withPlantedShareLink(repo, target, fn) {
+  const link = path.join(repo, 'lnk');
+  const through = p => {
+    const full = path.resolve(String(p)).toLowerCase();
+    return full === link.toLowerCase() || full.startsWith(link.toLowerCase() + path.sep);
+  };
+  const followed = [];
+  const originals = {
+    existsSync: fs.existsSync,
+    realpathSync: fs.realpathSync,
+    statSync: fs.statSync,
+    lstatSync: fs.lstatSync,
+    readlinkSync: fs.readlinkSync,
+  };
+  const missing = p =>
+    Object.assign(new Error(`ENOENT: followed and not made: ${p}`), { code: 'ENOENT' });
+  const following =
+    name =>
+    (p, ...rest) => {
+      if (!through(p)) return originals[name](p, ...rest);
+      followed.push(`${name} ${p}`);
+      if (name === 'existsSync') return false;
+      throw missing(p);
+    };
+  for (const name of ['existsSync', 'realpathSync', 'statSync']) fs[name] = following(name);
+  fs.realpathSync.native = following('realpathSync');
+  const isLink = p => path.resolve(String(p)).toLowerCase() === link.toLowerCase();
+  fs.lstatSync = (p, ...rest) => {
+    if (isLink(p)) return { isSymbolicLink: () => true, isDirectory: () => false };
+    return following('lstatSync')(p, ...rest);
+  };
+  fs.readlinkSync = (p, ...rest) => (isLink(p) ? target : following('readlinkSync')(p, ...rest));
+  const statPromise = fs.promises.stat;
+  fs.promises.stat = async (p, ...rest) => {
+    if (!through(p)) return statPromise(p, ...rest);
+    followed.push(`promises.stat ${p}`);
+    throw missing(p);
+  };
+  try {
+    return { result: await fn(), followed };
+  } finally {
+    Object.assign(fs, originals);
+    fs.promises.stat = statPromise;
+  }
+}
+
+describe('Feature: on Windows a link that leads to a share is refused before anything follows it', () => {
+  const TARGETS = [
+    String.raw`\\host.invalid\share`,
+    String.raw`\\?\UNC\host.invalid\share`,
+    '//host.invalid/share',
+    String.raw`\\.\pipe\x`,
+  ];
+
+  it(
+    'Scenario: Given a planted link to a share when Bash names it, through it or as a value on ' +
+      'Windows then the command is refused and nothing follows the link',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows follows a link to a share over SMB; POSIX has no such target');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const target of TARGETS) {
+        for (const command of [
+          'cat lnk',
+          'sort lnk',
+          'cat lnk/x',
+          "cat 'lnk/../src/a.js'",
+          'wc src/a.js lnk',
+          "sort '--random-source=lnk' src/a.js",
+          'grep -r x lnk',
+        ]) {
+          const { tools, calls } = loadToolsWithFakeExecFile();
+          const { result, followed } = await withPlantedShareLink(repo, target, () =>
+            tools.executeTool('Bash', { command }, repo),
+          );
+          assert.equal(result, ESCAPES, `${target} ${command}`);
+          assert.equal(calls.length, 0, `${target} ${command}`);
+          assert.deepEqual(followed, [], `${target} ${command}`);
+        }
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a planted link to a share when Read, Grep or an evidence item names it on ' +
+      'Windows then each gets its usual refusal and nothing follows the link',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows follows a link to a share over SMB; POSIX has no such target');
+        return;
+      }
+      const { repo } = fixture(t);
+      const { tools } = loadToolsWithFakeExecFile();
+      const { verifyEvidence } = require('../lib/review-evidence.cjs');
+      for (const target of TARGETS) {
+        for (const name of ['lnk', 'lnk/x', String.raw`lnk\x`]) {
+          const { result, followed } = await withPlantedShareLink(repo, target, async () => [
+            await tools.executeTool('Read', { file_path: name }, repo),
+            await tools.executeTool('Grep', { pattern: 'x', path: name }, repo),
+            verifyEvidence([{ path: name, line: 1, quote: 'x' }], repo)[0].verified,
+            tools.safeResolvePath(repo, name),
+          ]);
+          assert.deepEqual(
+            result,
+            [
+              'Error: file not found or access outside the repository denied',
+              'Error: search path is outside the repository',
+              false,
+              null,
+            ],
+            `${target} ${name}`,
+          );
+          assert.deepEqual(followed, [], `${target} ${name}`);
+        }
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a junction inside the repository to a folder inside it when Bash reads ' +
+      'through it on Windows then the program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('junctions exist only on Windows; POSIX links are covered by tools.test.cjs');
+        return;
+      }
+      const made = fixture(t);
+      try {
+        fs.symlinkSync(path.join(made.repo, 'src'), path.join(made.repo, 'alias'), 'junction');
+      } catch {
+        t.skip('a junction cannot be created on this host');
+        return;
+      }
+      await assertRuns(made.repo, ['cat alias/a.js', 'sort alias', "cat 'alias/../src/a.js'"]);
+    },
+  );
+});
+
 describe('Feature: on Linux and macOS the Windows path rules do not apply', () => {
   // A backslash, a colon, a trailing dot and the names NUL and CON are ordinary in a POSIX file
   // name, so each of these words is a name in the repository and the command runs.

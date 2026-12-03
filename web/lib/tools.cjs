@@ -158,6 +158,9 @@ function safeResolvePath(repoPath, filePath) {
     if (!inside(base, full) || windowsReading(base, path.relative(base, full)) === null)
       return null;
   }
+  // So is a path through a link that leads to a share, before realpath could follow it.
+  if (process.platform === 'win32' && linkReachesShare(repoPath, path.resolve(repoPath, filePath)))
+    return null;
   try {
     const root = fs.realpathSync(repoPath);
     const resolved = fs.realpathSync(path.resolve(root, filePath));
@@ -327,6 +330,49 @@ function openedPath(root, arg) {
   return current;
 }
 
+const WINDOWS_LINK_HOPS = 32;
+
+/**
+ * On Windows, whether the links on the way to `arg`, read from `root` the way openedPath reads it
+ * (a '..' after a link applies where the link leads), lead to a share, a namespace or a device. A
+ * repository can hold a link to \\host\share, and existsSync or realpathSync through it would open
+ * an SMB connection to that host before any check decided. So each part is looked at with lstat,
+ * which never follows a link, and a link's target is read with readlink and decided on its text
+ * (windowsReading) before anything opens it; a target in the namespace form of a drive path
+ * (\\?\C:\x) names that drive path. More than WINDOWS_LINK_HOPS links count as such a target. A part
+ * that cannot be looked at ends the walk, as it ends every later check.
+ */
+function linkReachesShare(root, arg) {
+  const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
+  let current = anchor ? path.resolve(anchor) : root;
+  let parts = arg.slice(anchor.length).split(/[\\/]/);
+  for (let hops = 0; parts.length;) {
+    const part = parts.shift();
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, part);
+    let target;
+    try {
+      if (!fs.lstatSync(next).isSymbolicLink()) {
+        current = next;
+        continue;
+      }
+      target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+    } catch {
+      return false;
+    }
+    hops += 1;
+    if (hops > WINDOWS_LINK_HOPS || windowsReading(current, target) === null) return true;
+    const resolved = path.resolve(current, target);
+    current = path.parse(resolved).root;
+    parts = [...resolved.slice(current.length).split(/[\\/]/), ...parts];
+  }
+  return false;
+}
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -348,6 +394,15 @@ function verifyCommandPaths(repoPath, program, args) {
     process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg },
   );
   if (readings.includes(null)) throw new Error('Command path is outside the repository');
+  // A link on the way to any of them that leads to a share is refused before existsSync or
+  // realpath below could follow it, and before the program could open it (linkReachesShare).
+  if (
+    process.platform === 'win32' &&
+    readings.some(
+      ({ form, walk }) => linkReachesShare(repoPath, form) || linkReachesShare(repoPath, walk),
+    )
+  )
+    throw new Error('Command path escapes through a symlink');
   const candidates = readings.filter(({ form, walk }, index) =>
     looksLikePath(repoPath, operands[index], form, walk),
   );
