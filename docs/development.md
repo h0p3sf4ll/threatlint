@@ -391,8 +391,9 @@ does, and decide on its text before any file-system call.
   item keep the refusal.
 - The first operand of grep (and of rg in the Workbench) is its pattern when
   no `-e`, `--regexp`, `-f` or `--file` is given and no long option written
-  without `=` stands before it. It is not checked as a path, so
-  `grep -rnE '\\d+' src` runs; a namespace pattern stays refused.
+  without `=` stands before it. Such a pattern shaped like a share is not
+  checked as a path, so `grep -rnE '\\d+' src` runs; a namespace pattern
+  stays refused, and any other pattern is checked as every word is.
 - Every other word is checked in the form `GetFullPathNameW` makes of it
   (`.` and `..` applied, trailing dots and spaces trimmed, cut at a stream
   colon), and the links on the way are walked with `lstat` and `readlink`: a

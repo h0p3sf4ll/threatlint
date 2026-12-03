@@ -468,9 +468,12 @@ function pathOperands(arg) {
 
 function verifyCommandPaths(repoPath, program, args) {
   const windows = process.platform === 'win32';
-  // On Windows the pattern of grep or rg (patternIndex) is never opened, so it is not checked as
-  // a path; only a namespace word, or a share word naming a device, is refused there.
-  const pattern = windows ? patternIndex(program, args) : -1;
+  // On Windows the pattern of grep or rg (patternIndex) is never opened, so a pattern shaped like
+  // a share, which a lookup would take to the network, is not checked as a path; only a namespace
+  // word, or a share word naming a device, is refused there. Any other pattern is checked as
+  // every other word is.
+  let pattern = windows ? patternIndex(program, args) : -1;
+  if (pattern >= 0 && !WINDOWS_REFUSED_START.test(args[pattern])) pattern = -1;
   if (pattern >= 0 && windowsRefusedPattern(args[pattern]))
     throw new Error('Command path is outside the repository');
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.

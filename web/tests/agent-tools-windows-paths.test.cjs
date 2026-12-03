@@ -974,6 +974,10 @@ describe('Feature: on Windows a device name stays refused as a file to open', ()
     String.raw`rg --glob '*.py' '\\d+' src`,
     // The pattern is the first operand; the second is a file to open.
     String.raw`grep '\\d+' '\\host.invalid\share\x'`,
+    // Only the shape of a share frees the pattern from the path checks; any other pattern is
+    // checked as before, as on main.
+    "grep -rn '/dev/null' src",
+    "rg -n 'D:/data' src",
   ];
 
   it(
