@@ -289,13 +289,122 @@ const isName = (node, name) =>
   (node?.type === 'Identifier' && node.name === name) ||
   (node?.type === 'Literal' && node.value === name);
 
-function parse(file) {
-  return require('acorn').parse(fs.readFileSync(path.join(ROOT, file), 'utf8'), {
+function parseText(text) {
+  return require('acorn').parse(text, {
     ecmaVersion: 'latest',
     sourceType: 'script',
     allowHashBang: true,
     allowReturnOutsideFunction: true,
   });
+}
+
+function parse(file) {
+  return parseText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
+}
+
+/**
+ * The VS Code extension cannot clean process.env (its host is shared with other extensions), so
+ * every child it starts must get its own environment from childOptions (ide/vscode/program.js).
+ * This read covers every .js file under ide/vscode (test/ and node_modules/ left out): how each
+ * loads child_process (the closed list below), and each call named execFile, execFileSync, spawn,
+ * spawnSync, fork, exec or execSync, as a bare name or a member (cp.spawn, cp['spawn']), which
+ * must pass a childOptions(...) call as an argument. A RegExp's exec() would count as a start too.
+ *
+ * What it cannot see: a start function held under another name (const run = cp.execFile, or
+ * passed as a value), a member with a computed non-literal name, require with a computed module
+ * name, and processes that the VS Code API starts (terminals and tasks take their environment
+ * from VS Code's own settings, not from the host's process.env; the extension creates none).
+ */
+const CHILD_PROCESS = new Set(['child_process', 'node:child_process']);
+const STARTS = new Set([
+  'execFile',
+  'execFileSync',
+  'spawn',
+  'spawnSync',
+  'fork',
+  'exec',
+  'execSync',
+]);
+const VSCODE_CHILD_PROCESS = Object.freeze({
+  'ide/vscode/extension.js': { childProcess: ['execFile'], starts: 2, withChildOptions: 2 },
+  'ide/vscode/models.js': { childProcess: ['execFile'], starts: 1, withChildOptions: 1 },
+});
+
+function vscodeSources() {
+  const found = {};
+  const walk = folder => {
+    for (const item of fs.readdirSync(path.join(ROOT, folder), { withFileTypes: true })) {
+      const relative = `${folder}/${item.name}`;
+      if (item.isDirectory()) {
+        if (item.name !== 'node_modules' && item.name !== 'test') walk(relative);
+      } else if (/\.(?:c?js)$/.test(item.name))
+        found[relative] = fs.readFileSync(path.join(ROOT, relative), 'utf8');
+    }
+  };
+  walk('ide/vscode');
+  return found;
+}
+
+const requiresChildProcess = node =>
+  node?.type === 'CallExpression' &&
+  node.callee.type === 'Identifier' &&
+  node.callee.name === 'require' &&
+  node.arguments[0]?.type === 'Literal' &&
+  CHILD_PROCESS.has(node.arguments[0].value);
+
+/** How a tree loads child_process: 'execFile', 'execFile as run', '* as cp' or 'inline'. */
+function childProcessBindings(tree) {
+  const bindings = [];
+  const declared = new Set();
+  for (const node of tree) {
+    if (node.type !== 'VariableDeclarator' || !requiresChildProcess(node.init)) continue;
+    declared.add(node.init);
+    if (node.id.type === 'Identifier') bindings.push(`* as ${node.id.name}`);
+    else
+      for (const property of node.id.properties) {
+        if (property.type === 'RestElement') {
+          bindings.push(`...${property.argument.name}`);
+          continue;
+        }
+        const key = property.key.name ?? property.key.value;
+        const local =
+          property.value.type === 'AssignmentPattern' ? property.value.left : property.value;
+        bindings.push(local.name === key ? key : `${key} as ${local.name}`);
+      }
+  }
+  for (const node of tree)
+    if (requiresChildProcess(node) && !declared.has(node)) bindings.push('inline');
+  return bindings;
+}
+
+/** The name a call is made by: a bare name, or a member's literal property. */
+function calledName(callee) {
+  if (callee.type === 'Identifier') return callee.name;
+  if (callee.type !== 'MemberExpression') return null;
+  if (!callee.computed) return callee.property.name;
+  return callee.property.type === 'Literal' ? callee.property.value : null;
+}
+
+/** For each source that loads child_process or makes a start call: its bindings and counts. */
+function vscodeStartSummary(sources) {
+  const summary = {};
+  for (const [file, text] of Object.entries(sources)) {
+    const tree = [...nodes(parseText(text))];
+    const childProcess = childProcessBindings(tree);
+    let starts = 0;
+    let withChildOptions = 0;
+    for (const node of tree) {
+      if (node.type !== 'CallExpression' || !STARTS.has(calledName(node.callee))) continue;
+      starts += 1;
+      const passes = node.arguments.some(
+        argument =>
+          argument.type === 'CallExpression' && calledName(argument.callee) === 'childOptions',
+      );
+      if (passes) withChildOptions += 1;
+    }
+    if (childProcess.length || starts) summary[file] = { childProcess, starts, withChildOptions };
+  }
+  return summary;
 }
 
 describe('Feature: no Workbench source undoes the PYTHONPATH rule', () => {
@@ -354,22 +463,63 @@ describe('Feature: no Workbench source undoes the PYTHONPATH rule', () => {
   });
 
   it('Scenario: Given the VS Code extension when its process starts are read then each passes childOptions', () => {
-    const STARTS = new Set(['execFile', 'execFileSync', 'spawn', 'spawnSync', 'fork', 'exec']);
-    const counted = {};
-    for (const file of ['ide/vscode/extension.js', 'ide/vscode/models.js']) {
-      for (const node of nodes(parse(file))) {
-        if (node.type !== 'CallExpression' || !STARTS.has(node.callee.name)) continue;
-        const passes = node.arguments.some(
-          argument => argument.type === 'CallExpression' && argument.callee.name === 'childOptions',
-        );
-        counted[file] = counted[file] || { starts: 0, withChildOptions: 0 };
-        counted[file].starts += 1;
-        if (passes) counted[file].withChildOptions += 1;
-      }
+    assert.deepEqual(vscodeStartSummary(vscodeSources()), VSCODE_CHILD_PROCESS);
+  });
+});
+
+describe('Feature: the VS Code start check fails on a start that skips childOptions', () => {
+  const real = vscodeSources();
+  const extension = 'ide/vscode/extension.js';
+
+  it('Scenario: Given a member call to execFile without childOptions in extension.js when the starts are read then the check fails', () => {
+    const changed = {
+      ...real,
+      [extension]: `${real[extension]}\nchildProcess.execFile('threatlint', ['guard'], { cwd: folder });\n`,
+    };
+    const summary = vscodeStartSummary(changed);
+    assert.deepEqual(summary[extension], {
+      childProcess: ['execFile'],
+      starts: 3,
+      withChildOptions: 2,
+    });
+    assert.notDeepEqual(summary, VSCODE_CHILD_PROCESS);
+  });
+
+  it('Scenario: Given a new source that requires child_process and spawns without childOptions when the starts are read then the check fails', () => {
+    const changed = {
+      ...real,
+      'ide/vscode/scan.js':
+        "'use strict';\nrequire('node:child_process').spawn('threatlint', ['guard'], { cwd: workspaceFolder });\n",
+    };
+    const summary = vscodeStartSummary(changed);
+    assert.deepEqual(summary['ide/vscode/scan.js'], {
+      childProcess: ['inline'],
+      starts: 1,
+      withChildOptions: 0,
+    });
+    assert.notDeepEqual(summary, VSCODE_CHILD_PROCESS);
+  });
+
+  it('Scenario: Given a namespace or renamed child_process binding when the starts are read then the closed list fails', () => {
+    for (const [line, binding] of [
+      ["const cp = require('child_process');", '* as cp'],
+      ["const { spawn: run } = require('node:child_process');", 'spawn as run'],
+    ]) {
+      const summary = vscodeStartSummary({ ...real, [extension]: `${line}\n${real[extension]}` });
+      assert.deepEqual(summary[extension].childProcess, [binding, 'execFile'], line);
+      assert.notDeepEqual(summary, VSCODE_CHILD_PROCESS, line);
     }
-    assert.deepEqual(counted, {
-      'ide/vscode/extension.js': { starts: 2, withChildOptions: 2 },
-      'ide/vscode/models.js': { starts: 1, withChildOptions: 1 },
+  });
+
+  it('Scenario: Given a computed literal member start that passes childOptions when the starts are read then it counts as covered', () => {
+    const changed = {
+      ...real,
+      [extension]: `${real[extension]}\ncp['spawn']('threatlint', [], childOptions({}));\n`,
+    };
+    assert.deepEqual(vscodeStartSummary(changed)[extension], {
+      childProcess: ['execFile'],
+      starts: 3,
+      withChildOptions: 3,
     });
   });
 });

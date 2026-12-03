@@ -341,7 +341,9 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   children follow the rule too. On every system that copy also keeps only the
   absolute entries of `PYTHONPATH`, the Workbench's rule, which
   `web/tests/inherited-pythonpath.test.cjs` compares with the extension's
-  copy.
+  copy. The same test reads every source of the extension and fails on a
+  process start that does not pass `childOptions(...)` and on a source that
+  loads `child_process` and is not in its closed list.
 
 ## Find the right source
 
