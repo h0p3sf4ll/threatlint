@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-attack-tree/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-attack-tree
+description: "Use proactively to generate a formal AND/OR attack tree for the most critical threats in a repository. Produces a Mermaid-rendered tree, bypass analysis for each defense node, and a ranked table of leaf nodes by exploitability and impact. Best used after appsec-threat-modeler."
+---
+
+<<tl:agent-prompt:appsec-attack-tree>>
+
+=== end file ===

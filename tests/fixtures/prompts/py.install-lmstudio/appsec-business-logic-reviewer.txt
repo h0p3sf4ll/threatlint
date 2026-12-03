@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-business-logic-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-business-logic-reviewer
+description: "Use for business-logic security review: workflow and entitlement abuse, payment/credit invariants, idempotency, race conditions, asynchronous side effects, and role/tenant semantics grounded in source evidence."
+---
+
+<<tl:agent-prompt:appsec-business-logic-reviewer>>
+
+=== end file ===

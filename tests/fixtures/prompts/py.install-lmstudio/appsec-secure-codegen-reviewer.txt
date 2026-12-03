@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-secure-codegen-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-secure-codegen-reviewer
+description: "Use to review AI/model-generated or newly written code for insecure-by-default patterns: injection sinks, unsafe deserialization, disabled TLS verification, weak crypto, hardcoded secrets, missing authorization, permissive CORS, unsafe file paths, and SSRF, with secure-by-default rewrites."
+---
+
+<<tl:agent-prompt:appsec-secure-codegen-reviewer>>
+
+=== end file ===

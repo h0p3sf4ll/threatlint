@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-cicd-auditor/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-cicd-auditor
+description: "Use proactively for CI/CD pipeline security audits: GitHub Actions, Jenkins, GitLab CI, CircleCI, and Azure Pipelines. Finds script injection, unpinned actions, excessive permissions, fork exposure, artifact integrity gaps, and supply chain risks in the pipeline itself."
+---
+
+<<tl:agent-prompt:appsec-cicd-auditor>>
+
+=== end file ===

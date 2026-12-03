@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-dependency-auditor/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-dependency-auditor
+description: "Use proactively for software supply chain security audits: third-party dependency risk, unpinned versions, dependency confusion, typosquatting, lockfile integrity, malicious install hooks, and abandoned packages."
+---
+
+<<tl:agent-prompt:appsec-dependency-auditor>>
+
+=== end file ===

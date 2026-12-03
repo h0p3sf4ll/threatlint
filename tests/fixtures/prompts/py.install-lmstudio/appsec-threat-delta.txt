@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-threat-delta/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-threat-delta
+description: "Use proactively to compare a previous threat model or security report against the current repository state. Classifies each finding as New, Resolved, Regressed, or Unchanged, and surfaces net risk change. Requires a prior report in chain context or as a target file path."
+---
+
+<<tl:agent-prompt:appsec-threat-delta>>
+
+=== end file ===

@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-threat-modeler/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-threat-modeler
+description: "Use proactively for application security threat modeling of source code, architecture, IaC, CI/CD, or dependency configuration. When the user has no target or application context, autonomously discover the repository and produce an initial evidence-based threat model."
+---
+
+<<tl:agent-prompt:appsec-threat-modeler>>
+
+=== end file ===

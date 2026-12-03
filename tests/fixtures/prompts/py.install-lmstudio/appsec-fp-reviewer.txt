@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-fp-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-fp-reviewer
+description: "Use to adjudicate SARIF, Semgrep JSON, security-report findings, and ServiceNow AVITs. Produces an evidence-based findings report with proposed fixes, safe scanner tuning, regression tests, and a remediation plan."
+---
+
+<<tl:agent-prompt:appsec-fp-reviewer>>
+
+=== end file ===

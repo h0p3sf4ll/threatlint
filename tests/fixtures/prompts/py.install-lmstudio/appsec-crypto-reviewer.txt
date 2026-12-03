@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-crypto-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-crypto-reviewer
+description: "Use for cryptographic implementation review: algorithms/modes, security purpose, entropy, nonce and key lifecycle, KDFs, signature/MAC validation, TLS verification, and compatibility-aware remediation."
+---
+
+<<tl:agent-prompt:appsec-crypto-reviewer>>
+
+=== end file ===

@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-api-security-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-api-security-reviewer
+description: "Use proactively for REST, GraphQL, and gRPC API security reviews using the OWASP API Security Top 10. Finds broken object-level authorization, excessive data exposure, missing rate limiting, function-level authorization gaps, and injection in API endpoints."
+---
+
+<<tl:agent-prompt:appsec-api-security-reviewer>>
+
+=== end file ===

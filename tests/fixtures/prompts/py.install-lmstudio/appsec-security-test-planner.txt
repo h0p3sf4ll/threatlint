@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-security-test-planner/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-security-test-planner
+description: "Use to design evidence-grounded security regression and acceptance plans: map findings/invariants to safe cases, role/tenant coverage, manual SSO/MFA prerequisites, separate runtime authorization, owners, and honest validation status."
+---
+
+<<tl:agent-prompt:appsec-security-test-planner>>
+
+=== end file ===

@@ -436,3 +436,103 @@ def test_given_every_agent_prompt_when_the_cli_envelopes_escape_closing_tags_the
 
         assert codex_cli._escape_closing(prompt) == prompt, agent
         assert copilot_cli._escape_closing(prompt) == prompt, agent
+
+
+# ── Installers: where they write and how they end lines ──────────────────────────────────────────
+
+INSTALL_SURFACES = (
+    "py.install-claude",
+    "py.install-copilot",
+    "py.install-codex",
+    "py.install-lmstudio",
+)
+
+
+def test_given_home_pointing_at_an_empty_folder_when_every_installer_renders_then_it_stays_empty_and_the_home_lookup_is_never_called(
+    monkeypatch, tmp_path
+):
+    import pathlib
+
+    sentinel = tmp_path / "home"
+    sentinel.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(sentinel))
+    monkeypatch.setenv("CODEX_HOME", str(sentinel / ".codex"))
+    monkeypatch.delenv("HOMEDRIVE", raising=False)
+    monkeypatch.delenv("HOMEPATH", raising=False)
+    calls = []
+    monkeypatch.setattr(
+        pathlib.Path, "home", classmethod(lambda cls: calls.append(cls) or sentinel)
+    )
+    KERNEL.clear_install_cache()
+
+    try:
+        for name in INSTALL_SURFACES:
+            KERNEL.render(name, AGENT)
+    finally:
+        KERNEL.clear_install_cache()
+
+    assert list(sentinel.iterdir()) == []
+    assert calls == []
+
+
+def _installed_agent_files():
+    for client, (_flags, pattern) in KERNEL.INSTALLERS.items():
+        files = KERNEL.installed_bytes(client)
+        for agent in KERNEL.skill_map():
+            yield client, files[pattern.format(agent=agent)]
+
+
+def _copied_skill_files():
+    for client in ("claude", "copilot"):
+        for path, data in KERNEL.installed_bytes(client).items():
+            if path.endswith("/SKILL.md") and "/skills/threatlint-" in f"/{path}":
+                yield client, data
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows behaviour")
+def test_given_windows_when_the_installers_write_agent_files_then_they_are_crlf_and_copied_skills_stay_lf():
+    """Defect, pinned as it is today: the installers write agent files with Path.write_text and no
+    newline=, so on Windows the Claude, Copilot, Codex and LM Studio agent files are CRLF while the
+    copied commands and skills keep the repository's LF."""
+    for client, data in _installed_agent_files():
+        assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b""), client
+    for client, data in _copied_skill_files():
+        assert b"\r" not in data, client
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS behaviour")
+def test_given_macos_when_the_installers_write_agent_files_then_every_file_is_lf():
+    """Defect, pinned as it is today (it differs from Windows): agent files and copied skills are LF."""
+    for client, data in [*_installed_agent_files(), *_copied_skill_files()]:
+        assert b"\r" not in data, client
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux behaviour")
+def test_given_linux_when_the_installers_write_agent_files_then_every_file_is_lf():
+    """Defect, pinned as it is today (it differs from Windows): agent files and copied skills are LF."""
+    for client, data in [*_installed_agent_files(), *_copied_skill_files()]:
+        assert b"\r" not in data, client
+
+
+def test_given_the_lmstudio_installer_when_it_renders_then_its_destination_comes_only_from_the_home_lookup():
+    files = KERNEL.installed_bytes("lmstudio")
+
+    assert sorted(files) == sorted(
+        f"home/.lmstudio/agents/{agent}/SKILL.md" for agent in KERNEL.skill_map()
+    )
+
+
+def test_given_a_renderer_when_it_writes_outside_its_temporary_folder_then_the_sandbox_refuses_and_fails_the_render(
+    tmp_path,
+):
+    outside = tmp_path / "outside.txt"
+
+    with pytest.raises(RuntimeError, match="sandbox violated"):
+        with KERNEL.sandbox():
+            try:
+                outside.write_text("x", encoding="utf-8")
+            except PermissionError:
+                pass  # code under test that swallows the refusal still fails the render
+
+    assert not outside.exists()

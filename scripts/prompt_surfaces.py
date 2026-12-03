@@ -926,6 +926,103 @@ def _render_tool_schemas(_case: str) -> Rendered:
     return Rendered(parts(("tools", json.dumps(_TOOLS, indent=2, ensure_ascii=False))), {})
 
 
+# ── Installers (threatlint install), run only into the renderer's temporary folder ──────────────
+#
+# Where each installer writes (src/threatlint/installation.py):
+#   Claude    --local: <directory>/.claude/{agents,commands,scripts,skills,agent-*.json}; else ~/.claude
+#   Copilot   --local: <directory>/.github/{agents/*.agent.md,skills}; else ~/.copilot
+#   Codex     --local: <directory>/.codex/skills/<agent>/SKILL.md; else $CODEX_HOME or ~/.codex
+#   LM Studio always ~/.lmstudio/agents/<agent>/SKILL.md, from Path.home(): it has no destination option
+# So Claude, Copilot and Codex run with --local and a directory in the sandbox, CODEX_HOME cleared, and
+# LM Studio runs with the installation module's home lookup pointed at a folder in the sandbox. HOME and
+# USERPROFILE point at an empty sentinel folder that must still be empty afterwards, and the sandbox
+# refuses any write elsewhere and any touch of the real home's configuration folders.
+
+INSTALLERS = {
+    "claude": ((), ".claude/agents/{agent}.md"),
+    "copilot": (("--copilot",), ".github/agents/{agent}.agent.md"),
+    "codex": (("--codex",), ".codex/skills/{agent}/SKILL.md"),
+    "lmstudio": (("--lmstudio",), "home/.lmstudio/agents/{agent}/SKILL.md"),
+}
+_HOME_VARIABLES = ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CODEX_HOME")
+_INSTALLED: dict[str, dict[str, bytes]] = {}
+
+
+@contextlib.contextmanager
+def _home_in(root: Path, client: str) -> Iterator[Path]:
+    """Point every home lookup an installer can reach into the sandbox, or refuse to run it."""
+    from threatlint import installation  # noqa: PLC0415
+
+    sentinel = root / "home-sentinel"
+    sentinel.mkdir()
+    module_home = root / "home" if client == "lmstudio" else sentinel
+    module_home.mkdir(exist_ok=True)
+    saved = {name: os.environ.get(name) for name in _HOME_VARIABLES}
+
+    class HomePath(type(Path())):
+        @classmethod
+        def home(cls):
+            return cls(module_home)
+
+    for name in _HOME_VARIABLES:
+        os.environ.pop(name, None)
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(sentinel)
+    try:
+        with _patched(installation, Path=HomePath):
+            if installation.Path.home() != module_home or Path(os.path.expanduser("~")) != sentinel:
+                raise RuntimeError(
+                    "home lookup is not inside the sandbox; the installer was not run"
+                )
+            yield sentinel
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    if any(sentinel.iterdir()):
+        raise RuntimeError(f"the {client} installer wrote into the home folder")
+
+
+def installed_bytes(client: str) -> dict[str, bytes]:
+    """Every file one installer writes, by its path under the sandbox, as raw bytes (cached)."""
+    if client not in _INSTALLED:
+        from threatlint import cli, installation  # noqa: PLC0415
+
+        flags, _pattern = INSTALLERS[client]
+        files: dict[str, bytes] = {}
+        with sandbox() as root, contextlib.redirect_stdout(io.StringIO()), _home_in(root, client):
+            repository = root / "repository"
+            repository.mkdir()
+            argv = ["install", *flags, "--yes", "--quiet"]
+            if client != "lmstudio":
+                argv += ["--local", "--directory", str(repository)]
+            status = installation.cmd_install(cli.build_parser().parse_args(argv))
+            if status != 0:
+                raise RuntimeError(f"the {client} installer failed with exit {status}")
+            for base, label in ((repository, ""), (root / "home", "home/")):
+                for path in sorted(base.rglob("*")) if base.is_dir() else ():
+                    if path.is_file():
+                        files[label + path.relative_to(base).as_posix()] = path.read_bytes()
+        _INSTALLED[client] = files
+    return _INSTALLED[client]
+
+
+def clear_install_cache() -> None:
+    _INSTALLED.clear()
+
+
+def _render_install(client: str):
+    def render(agent: str) -> Rendered:
+        relative = INSTALLERS[client][1].format(agent=agent)
+        # Text mode: the goldens pin content; the line endings are pinned per platform by a test.
+        text = installed_bytes(client)[relative].decode("utf-8").replace("\r\n", "\n")
+        shown = "~/" + relative.removeprefix("home/") if relative.startswith("home/") else relative
+        return Rendered(parts(("path", shown), ("file", text)), {})
+
+    return render
+
+
 # Surfaces whose composition differs from agent_prompt today. A golden is not an approval: each row is
 # a sign-off item for the owner (phase7/signoff/prompt-goldens in the programme's scratch folder).
 KNOWN_DRIFTS = {
@@ -1009,6 +1106,34 @@ _register(
         lambda: ("tools",),
         _render_tool_schemas,
         lambda case: None,
+    ),
+    Surface(
+        "py.install-claude",
+        frozenset({"agent-file", "report-style", *(f"contract-{f}" for f in CONTRACT_FIELDS)}),
+        _agents,
+        _render_install("claude"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.install-copilot",
+        _BODY_KINDS - {"skill-body"},
+        _agents,
+        _render_install("copilot"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.install-codex",
+        frozenset({"agent-prompt"}),
+        _agents,
+        _render_install("codex"),
+        lambda case: case,
+    ),
+    Surface(
+        "py.install-lmstudio",
+        frozenset({"agent-prompt"}),
+        _agents,
+        _render_install("lmstudio"),
+        lambda case: case,
     ),
 )
 

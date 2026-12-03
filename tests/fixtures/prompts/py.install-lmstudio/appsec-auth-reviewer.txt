@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-auth-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-auth-reviewer
+description: "Use proactively for deep-dive authentication and authorization security reviews: OAuth 2.0/OIDC implementation, JWT security, session management, CSRF, MFA, SSO, RBAC/ABAC correctness, privilege escalation paths, and multi-tenancy isolation."
+---
+
+<<tl:agent-prompt:appsec-auth-reviewer>>
+
+=== end file ===

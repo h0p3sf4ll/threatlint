@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-code-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-code-reviewer
+description: "Use proactively when reviewing a pull request, git diff, code change, or risky configuration change for application security regressions, insecure patterns, missing controls, or exposed secrets."
+---
+
+<<tl:agent-prompt:appsec-code-reviewer>>
+
+=== end file ===

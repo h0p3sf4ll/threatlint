@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-iac-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-iac-reviewer
+description: "Use proactively for Infrastructure as Code security reviews: Terraform, CloudFormation, Pulumi, Kubernetes, Helm, Dockerfile, and docker-compose. Finds misconfigured IAM, open network rules, missing encryption, excessive permissions, and hardcoded secrets."
+---
+
+<<tl:agent-prompt:appsec-iac-reviewer>>
+
+=== end file ===
