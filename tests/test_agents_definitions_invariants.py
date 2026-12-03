@@ -552,6 +552,15 @@ def test_given_the_code_reviewer_posture_when_read_then_it_still_reports_combine
     assert "THEORETICAL link caps" not in text
 
 
+def test_given_the_code_reviewer_posture_when_read_then_escalation_names_the_missing_assumption():
+    text = flat_role("appsec-code-reviewer")
+    assert (
+        "**Lean toward escalation.** Choose PLAUSIBLE over THEORETICAL when a competent attacker "
+        "would pursue the path and preconditions are realistic. State the exact missing runtime "
+        "assumption that would confirm it."
+    ) in text
+
+
 @pytest.mark.parametrize("agent", AGENTS)
 def test_given_an_agent_when_composed_then_severity_and_confidence_stay_separate(agent):
     prompt = flat(agent_prompt(agent))

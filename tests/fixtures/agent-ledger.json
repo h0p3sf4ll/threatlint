@@ -1135,10 +1135,10 @@
   },
   "appsec-code-reviewer": {
    "javascript": {
-    "sha256": "4170af1d683adb6aaa283f08fe8a36861bfd2e78a402ef876c3d67f447447546"
+    "sha256": "0a12d02272282ed93353127007ec0f53eac0be2b91efa0309a516a885accd4bb"
    },
    "python": {
-    "sha256": "db4f728ad6e78f71d94be3e0d9402a5308be2812929e2859f986aabebf48e682"
+    "sha256": "193c82380d7a44c54ce8deda930c03b9383821b20c84c5ada1f5f2166e966d93"
    },
    "requirements": {
     "both": [
