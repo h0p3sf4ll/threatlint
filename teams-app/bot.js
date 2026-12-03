@@ -167,7 +167,7 @@ class ThreatLintBot extends ActivityHandler {
 
       const userMessage = args
         ? `Analyze the following target: ${args}`
-        : 'Perform a complete analysis. Discover the repository scope automatically.';
+        : 'No target or evidence was supplied with this command. Identify the evidence this analysis needs, or recommend the desktop/CLI runner.';
 
       try {
         const stream = await anthropic.messages.stream({

@@ -121,7 +121,7 @@ THREATLINT_UPDATE_PROMPT_GOLDENS=1 PYTHONPATH=src python3 scripts/prompt_surface
 THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-goldens
 ```
 
-A new agent appears as a case on every per-agent surface; a new composing surface is one row in a renderer's surface table. `KNOWN_DRIFTS` in each renderer names the surfaces whose composition differs today (the Teams bot): a golden pins them as they are and is not an approval. `CI_ENTRYPOINTS` in `scripts/prompt_surfaces.py` lists every CI job that runs `appsec_api.py` and which composition it sends; its test fails until a new job is added there.
+A new agent appears as a case on every per-agent surface; a new composing surface is one row in a renderer's surface table. `KNOWN_DRIFTS` in each renderer names the surfaces whose composition differs today (none at present): a golden pins them as they are and is not an approval. `CI_ENTRYPOINTS` in `scripts/prompt_surfaces.py` lists every CI job that runs `appsec_api.py` and which composition it sends; its test fails until a new job is added there.
 
 ## Change an agent, command, skill stub or packaged script
 

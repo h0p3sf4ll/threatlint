@@ -889,12 +889,7 @@ async function renderTriage(kase) {
 
 // Surfaces whose composition differs from the Workbench system prompt today. A golden is not an
 // approval: each row is a sign-off item for the owner.
-const KNOWN_DRIFTS = Object.freeze({
-  'js.teams': [
-    "Defect, pinned as it is today: the Teams bot's no-target message says 'Discover the",
-    "repository scope automatically.' although the bot has no repository inspection tools.",
-  ].join(' '),
-});
+const KNOWN_DRIFTS = Object.freeze({});
 
 // ── The surface table ────────────────────────────────────────────────────────────────────────────
 

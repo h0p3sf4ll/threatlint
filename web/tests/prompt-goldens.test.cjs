@@ -343,7 +343,7 @@ describe('Feature: the Teams bot and scan-import goldens', () => {
     );
     assert.ok(
       plain.includes(
-        '"content": "Perform a complete analysis. Discover the repository scope automatically."',
+        '"content": "No target or evidence was supplied with this command. Identify the evidence this analysis needs, or recommend the desktop/CLI runner."',
       ),
     );
     assert.ok(

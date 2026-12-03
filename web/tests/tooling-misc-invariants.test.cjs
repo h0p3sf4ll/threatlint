@@ -219,6 +219,22 @@ describe('Feature: Teams bot wiring and prompt', () => {
     assert.equal(seen.streams[0].model, 'operator-model');
   });
 
+  it('Scenario: Given a command with nothing after it when it runs then one user message asks for the evidence and the system prompt is unchanged', async () => {
+    const { AGENTS } = require(AGENTS_LIB);
+    const { seen } = loadBot();
+
+    await say(seen, '/threat-model');
+
+    assert.equal(seen.streams.length, 1);
+    const [request] = seen.streams;
+    const message =
+      'No target or evidence was supplied with this command. Identify the evidence this ' +
+      'analysis needs, or recommend the desktop/CLI runner.';
+    assert.deepEqual(request.messages, [{ role: 'user', content: message }]);
+    const prompt = `${AGENTS['appsec-threat-modeler'].systemPrompt}\n\n${TEAMS_NOTE}`;
+    assert.equal(request.system, prompt);
+  });
+
   // The chat text itself still reaches the model unlabelled (sign-off item ASM-06 was declined);
   // the system prompt carries the contract block and the untrusted-evidence clause.
   it(
