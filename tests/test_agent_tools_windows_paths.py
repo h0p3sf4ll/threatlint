@@ -13,6 +13,7 @@ import json
 import ntpath
 import os
 import re
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -411,6 +412,125 @@ def test_given_a_repository_kept_on_a_share_when_a_path_inside_it_is_resolved_th
     resolved = agent_tools._repository_path(root, root + r"\src\a.js")
     recorded_file_system.undo()
     assert str(resolved) == root + r"\src\a.js"
+
+
+@pytest.fixture
+def planted_share_link(monkeypatch, repo):
+    """repo/lnk read as a link a cloned repository planted: an empty file is made so that a
+    directory listing shows it, os.lstat calls it a link and os.readlink answers the target the
+    test sets. Any call that would follow it (os.stat, os.path.realpath) names lnk or a path through
+    it, so it is recorded in .followed and answered "missing" without being made. subprocess.run is
+    a recorder: no program starts."""
+    (repo / "lnk").write_text("", encoding="utf-8")
+    link = os.path.normcase(str(repo / "lnk"))
+    state = SimpleNamespace(target=None, followed=[], started=[])
+    real_stat, real_lstat, real_readlink, real_realpath = (
+        os.stat,
+        os.lstat,
+        os.readlink,
+        os.path.realpath,
+    )
+
+    def full(path):
+        return os.path.normcase(ntpath.normpath(ntpath.join(str(repo), os.fspath(path))))
+
+    def through(path):
+        return full(path) == link or full(path).startswith(link + os.sep)
+
+    def lstat(path, *args, **kwargs):
+        if full(path) == link:
+            return SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_reparse_tag=0xA000000C)
+        if through(path):
+            state.followed.append(("lstat", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return real_lstat(path, *args, **kwargs)
+
+    def readlink(path, *args, **kwargs):
+        return state.target if full(path) == link else real_readlink(path, *args, **kwargs)
+
+    def stat_(path, *args, **kwargs):
+        if through(path):
+            state.followed.append(("stat", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return real_stat(path, *args, **kwargs)
+
+    def realpath(path, *args, **kwargs):
+        if through(path):
+            state.followed.append(("realpath", os.fspath(path)))
+            return os.fspath(path)
+        return real_realpath(path, *args, **kwargs)
+
+    def run(argv, **options):
+        state.started.append(argv)
+        return SimpleNamespace(stdout="ran", stderr="", returncode=0)
+
+    def install(target):
+        state.target = target
+        monkeypatch.setattr(os, "lstat", lstat)
+        monkeypatch.setattr(os, "readlink", readlink)
+        monkeypatch.setattr(os, "stat", stat_)
+        monkeypatch.setattr(os.path, "realpath", realpath)
+        monkeypatch.setattr(agent_tools.subprocess, "run", run)
+
+    state.install, state.undo = install, monkeypatch.undo
+    return state
+
+
+SHARE_TARGETS = [
+    r"\\host.invalid\share",
+    r"\\?\UNC\host.invalid\share",
+    r"\\.\pipe\x",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("target", SHARE_TARGETS)
+@pytest.mark.parametrize(
+    "command", ["cat lnk", "cat lnk/x", r"cat 'lnk\x'", "wc src/app.py lnk", "grep -r x lnk"]
+)
+def test_given_a_planted_link_to_a_share_when_bash_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
+    planted_share_link, target, command, repo
+):
+    planted_share_link.install(target)
+    result = agent_tools._tool_bash(str(repo), command)
+    planted_share_link.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("target", SHARE_TARGETS)
+def test_given_a_planted_link_to_a_share_when_read_grep_or_glob_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
+    planted_share_link, target, repo
+):
+    planted_share_link.install(target)
+    replies = [
+        agent_tools._tool_read(str(repo), "lnk"),
+        agent_tools._tool_read(str(repo), "lnk/x"),
+        agent_tools._tool_grep(str(repo), "x", "lnk"),
+        agent_tools._tool_glob(str(repo), "lnk"),
+        agent_tools._tool_glob(str(repo), "*"),
+    ]
+    planted_share_link.undo()
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 4 + ["src"]
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+@pytest.mark.parametrize("command", ["cat alias/app.py", "cat alias"])
+def test_given_a_junction_inside_the_repository_to_a_folder_inside_it_when_validated_on_windows_then_it_runs(
+    repo, command
+):
+    if not WINDOWS:
+        pytest.skip("junctions exist only on Windows; the POSIX link rows cover links there")
+    import _winapi
+
+    try:
+        _winapi.CreateJunction(str(repo / "src"), str(repo / "alias"))
+    except OSError as error:
+        pytest.skip(f"a junction cannot be created here ({error.__class__.__name__})")
+    assert agent_tools._validate_bash(str(repo), command)[0] == "cat"
 
 
 # An MSYS2 or Cygwin build (Git for Windows' cat, grep, head, sort) reads its own command line: in

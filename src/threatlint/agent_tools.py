@@ -7,6 +7,7 @@ import ntpath
 import os
 import re
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -286,10 +287,57 @@ def _windows_refused_path(repo_root: str, file_path: str) -> bool:
     return _windows_refused(full[len(root) :].lstrip("\\"))
 
 
+_WINDOWS_LINK_HOPS = 32
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+
+
+def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
+    """On Windows, whether the links on the way to an absolute path lead to a share, a namespace or
+    a device; a path inside the root is walked from the root, whose own folders the user chose. A repository can hold a link to \\\\host\\share, and Path.exists or Path.resolve
+    through it would open an SMB connection to that host before any check decided. So each part is
+    looked at with os.lstat, which never follows a link, and a link's or junction's target is read
+    with os.readlink and decided on its text (_windows_refused) before anything opens it; a target
+    in the namespace form of a drive path (\\\\?\\C:\\x) names that drive path. More than
+    _WINDOWS_LINK_HOPS links count as such a target. A part that cannot be looked at ends the walk,
+    as it ends every later check. The Workbench's linkReachesShare follows the same rule."""
+    root = ntpath.normpath(repo_root)
+    within = full.lower() == root.lower() or full.lower().startswith(
+        root.lower().rstrip("\\") + "\\"
+    )
+    current = root if within else "".join(ntpath.splitroot(full)[:2])
+    hops = 0
+    parts = [part for part in re.split(r"[\\/]", full[len(current) :]) if part]
+    while parts:
+        candidate = ntpath.join(current, parts.pop(0))
+        try:
+            status = os.lstat(candidate)
+            if not (
+                stat.S_ISLNK(status.st_mode)
+                or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
+            ):
+                current = candidate
+                continue
+            target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
+        except (OSError, ValueError):
+            return False
+        hops += 1
+        if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
+            return True
+        resolved = ntpath.normpath(ntpath.join(current, target))
+        current = "".join(ntpath.splitroot(resolved)[:2])
+        parts = [part for part in re.split(r"[\\/]", resolved[len(current) :]) if part] + parts
+    return False
+
+
 def _repository_path(repo_root: str, file_path: str) -> Path:
-    # On Windows a share, namespace or device path is refused on its text, before resolve() could
-    # open it.
-    if _WINDOWS and _windows_refused_path(repo_root, file_path):
+    # On Windows a share, namespace or device path is refused on its text, and a path through a
+    # link that leads to one before resolve() could follow it.
+    if _WINDOWS and (
+        _windows_refused_path(repo_root, file_path)
+        or _windows_link_reaches_share(
+            repo_root, ntpath.normpath(ntpath.join(repo_root, file_path))
+        )
+    ):
         raise ValueError(_OUTSIDE)
     root = Path(repo_root).resolve()
     candidate = (root / file_path).resolve()
@@ -347,7 +395,8 @@ def _check_bash_argument(repo_root: str, argument: str) -> None:
     form = argument
     if _WINDOWS and not argument.startswith("-"):
         reading = _windows_reading(repo_root, argument)
-        if reading is None:
+        # A link on the way that leads to a share is refused before exists() could follow it.
+        if reading is None or _windows_link_reaches_share(repo_root, reading):
             raise ValueError(_OUTSIDE)
         form = reading
     looks_like_path = (
@@ -491,10 +540,13 @@ def _tool_glob(repo_root: str, pattern: str) -> str:
         return f"Error: {exc}"
     matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
     root = Path(repo_root).resolve()
+    # On Windows a match through a link that leads to a share is left out before resolve() could
+    # follow it, as a match outside the root is.
     rel = [
         os.path.relpath(m, repo_root)
         for m in sorted(matches)
-        if Path(m).resolve().is_relative_to(root)
+        if not (_WINDOWS and _windows_link_reaches_share(repo_root, ntpath.normpath(m)))
+        and Path(m).resolve().is_relative_to(root)
     ][:_MAX_GLOB_RESULTS]
     return "\n".join(rel) if rel else "(no matches)"
 
