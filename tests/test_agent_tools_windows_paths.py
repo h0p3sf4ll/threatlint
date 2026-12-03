@@ -970,6 +970,51 @@ def test_given_a_planted_link_named_as_a_device_when_a_search_names_it_on_window
     assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
 
 
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep --exclude-from=src/lnk/con x .",
+        "grep -fsrc/lnk/con src",
+        "git log --grep=src/lnk/con",
+        # A value outside the root is refused as the same word given alone is, never listed.
+        "grep --exclude-from=../con x .",
+    ],
+)
+def test_given_an_option_value_naming_a_device_under_a_link_to_a_share_when_bash_runs_on_windows_then_it_is_refused_before_the_folder_is_listed(
+    repo, monkeypatch, command
+):
+    # src\lnk stands for a link or junction to \\host.invalid\share: listing it would follow the
+    # link and open an SMB connection, so the share check must decide first.
+    link = os.path.normcase(str(repo / "src" / "lnk"))
+    listed, started = [], []
+    real_scandir = os.scandir
+
+    def reaches_share(repo_root, full):
+        normal = os.path.normcase(ntpath.normpath(full))
+        return normal == link or normal.startswith(link + os.sep)
+
+    def scandir(path):
+        listed.append(os.path.normcase(os.fspath(path)))
+        return real_scandir(path)
+
+    def run(argv, **options):
+        started.append(argv)
+        return SimpleNamespace(stdout="ran", stderr="", returncode=0)
+
+    monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", reaches_share)
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(agent_tools.subprocess, "run", run)
+    result = agent_tools._tool_bash(str(repo), command)
+    monkeypatch.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert started == []
+    base = os.path.normcase(str(repo))
+    inside = [path for path in listed if path == base or path.startswith(base + os.sep)]
+    assert inside == listed
+    assert [path for path in listed if path == link or path.startswith(link + os.sep)] == []
+
+
 @pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as devices")
 @pytest.mark.parametrize(
     ("name", "kind", "command"),

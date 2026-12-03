@@ -552,18 +552,19 @@ def _check_bash_argument(
         # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
         # the program opens, and to the whole argument (an operand after "--"), as the
         # Workbench's verifyCommandPaths walks them. A device name searched for is never looked
-        # up: the folder it names is walked instead.
+        # up: the folder it names is walked first, before anything lists it (a listing follows
+        # a link to a share), and listed only when it lies inside the root, as for a plain word.
         for operand in filter(None, _path_operands(argument)):
             devices = _device_tested(program, argument, operand)
             reading = _windows_reading(repo_root, operand, devices)
             if reading is None:
                 raise ValueError(_OUTSIDE)
-            if not devices and _windows_refused(operand):
-                if _windows_device_link(reading):
-                    raise ValueError(_OUTSIDE)
-                reading = ntpath.dirname(reading)
-            if _windows_link_reaches_share(repo_root, reading):
+            searched = not devices and _windows_refused(operand)
+            walked = ntpath.dirname(reading) if searched else reading
+            if _windows_link_reaches_share(repo_root, walked):
                 raise ValueError(_OUTSIDE)
+            if searched:
+                _check_windows_device_word(repo_root, reading)
     # An option is never looked up as a whole ("--file=src\\NUL" would open the device).
     if not argument.startswith("-") and (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
