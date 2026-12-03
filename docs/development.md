@@ -440,15 +440,15 @@ returns the parser's normalized href or `''`, and builds nothing.
   `output`), which outside a form renders nothing of its own but a
   fieldset's frame. Nor `area` and `map` (they work only through an `img`
   usemap), nor `bdo`, whose one use is a bidi override that draws a path or
-  a finding id backwards; `dir`, which an honest right-to-left report needs
-  and which reverses no left-to-right run, stays. Their text stays. No
-  attribute stays that acts only on an element Markdown does not keep
-  (`alt`, `src`, the form, media and script attributes) or only in a shadow
-  tree or an editable element, nor `download`, which on the report's
-  in-page `#` link saves the Workbench's own page under a file name the
-  text chooses: 32 attributes remain, the 5 marked writes on an element
-  that stays (`align`, `class`, `href`, `start`, `title`) and 27 reviewed
-  in `KEPT_ATTRIBUTES` (`type` among them: marked writes it only on its
+  a finding id backwards; `dir`, which an honest right-to-left report needs,
+  stays (what it can reorder on screen is the defect below). Their text
+  stays. No attribute stays that acts only on an element Markdown does not
+  keep (`alt`, `src`, the form, media and script attributes) or only in a
+  shadow tree or an editable element, nor `download`, which on the report's
+  in-page `#` link saves the Workbench's own page under a file name the text
+  chooses: 32 attributes remain, the 5 marked writes on an element that
+  stays (`align`, `class`, `href`, `start`, `title`) and 27 reviewed in
+  `KEPT_ATTRIBUTES` (`type` among them: marked writes it only on its
   task-list box, so on raw `ol`, `ul` and `li` it is reviewed like any
   other). The elements a reader would see go (`ins`, `u`, `s`, `mark`,
   `abbr`, `dl`, `caption` and the like) stay until the owner decides.
@@ -459,10 +459,15 @@ returns the parser's normalized href or `''`, and builds nothing.
   written reversed after one reads `src/app.js` on screen while the text
   underneath does not; dropping `bdo` did not close that, since the
   character passes marked and DOMPurify as a numeric reference or raw, even
-  inside code. The embeddings (U+202A, U+202B), the isolates (U+2066 to
-  U+2069) and `dir` reorder whole runs, as honest right-to-left text does,
-  reverse none, and stay. The kernel builds the characters in code, so the
-  source holds no invisible character.
+  inside code. The kernel builds the characters in code, so the source holds
+  no invisible character. The other direction controls stay as written, and
+  that is a defect, measured in Chromium on 2026-12-03: a right-to-left mark
+  (U+200F or U+061C) on both sides of a slash inside an embedding, an
+  isolate, a `dir` element or a `bdi` draws `app.js/src` as `src/app.js`,
+  and `dir="rtl"` alone draws `1 - 2` as `2 - 1` and `2.17.0 - 2.17.1` as
+  `2.17.1 - 2.17.0`, with no visible sign. It is pinned as it is today
+  (`DIRECTION_ROWS` in `ui-markdown-attributes.test.cjs`) until the next
+  package closes it.
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size exceeded`),

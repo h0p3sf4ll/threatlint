@@ -688,7 +688,7 @@ const KEPT_ATTRIBUTES = {
       ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
       ...['rowspan', 'scope', 'span', 'summary', 'valign', 'value'],
     ],
-  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and reverses no left-to-right run (only bdo, which is not kept, overrides it); it hides nothing (for the owner to decide: see the package notes)':
+  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and hides nothing; but measured in Chromium, dir="rtl" alone draws "1 - 2" as "2 - 1" and "../../etc/passwd" as "etc/passwd/../..", and with right-to-left marks it draws "app.js/src" as "src/app.js", a defect pinned as it is today in DIRECTION_ROWS until the next package':
     ['dir', 'lang', 'translate'],
   'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id the page uses': [
     'id',
@@ -1765,8 +1765,9 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
  * - area and map work only through an img usemap, and img is not kept: they render nothing of
  *   their own, and an area's href is a link no reader can reach.
  * - bdo's one use is a bidi override: it draws the characters of a run in reverse, so
- *   src/app.js reads sj.ppa/crs. An honest right-to-left report needs dir, which stays on the
- *   elements that keep it and reverses no left-to-right run; it needs no override.
+ *   src/app.js reads sj.ppa/crs. An honest right-to-left report needs dir, not an override, so
+ *   dir stays on the elements that keep it; what dir can still reorder on screen is the defect
+ *   DIRECTION_ROWS pins.
  */
 const NARROWED_ROWS = [
   ['a header landmark', '<header>Report header</header>', 'header'],
@@ -2398,7 +2399,7 @@ describe('Feature: a bidi override character in untrusted Markdown', () => {
     });
   }
 
-  it('Scenario: Given honest text with the embeddings, the isolates and implicit right-to-left text, when renderReportMarkdown renders it, then every character stays as written, since they reorder whole runs as dir does and reverse no run', () => {
+  it('Scenario: Given honest text with the embeddings, the isolates and implicit right-to-left text, when renderReportMarkdown renders it, then every character stays as written (around Latin text with no right-to-left mark, an isolate or an embedding moves nothing on screen; with marks it does, the defect DIRECTION_ROWS pins)', () => {
     const { render } = markdownPage();
     const isolates = [0x202a, 0x202b, 0x2066, 0x2067, 0x2068, 0x2069]
       .map(code => String.fromCharCode(code))

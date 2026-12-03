@@ -134,8 +134,8 @@
   //   those of the form controls, media, button, font, track, script, link and area), or only in
   //   a shadow tree or an editable element, which a fragment can make neither.
   // - bdo: its one use is a bidi override, which draws a path or a finding id backwards (the same
-  //   override written as a character is shown as a marker: showOverrides). dir, which an honest
-  //   right-to-left report needs, stays.
+  //   override written as a character is shown as a marker: showOverrides). dir stays, though it
+  //   can reorder a Latin-only path on screen (see showOverrides).
   // A removed element's text stays, except a template's, an audio's and a video's, which DOMPurify
   // drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
@@ -174,10 +174,13 @@
   // screen while the text underneath does not. bdo is not kept, but the same override written as
   // a character passes marked, DOMPurify and the kernel's other passes, as a reference or raw,
   // even in code. Each becomes a visible marker, <U+202D> or <U+202E>, in the text and titles of
-  // rendered Markdown and in the plain-text fallback. The embeddings and isolates, like dir,
-  // reorder whole runs as honest right-to-left text does, reverse none, and stay. Built in code:
-  // the source holds no invisible character. One read of textContent (native in the browser)
-  // spares the walk when no text holds one.
+  // rendered Markdown and in the plain-text fallback. The rest of the direction controls stay as
+  // written, and that is a defect: measured in Chromium, a right-to-left mark (U+200F or U+061C)
+  // on both sides of a slash inside an embedding, an isolate, dir or bdi draws "app.js/src" as
+  // "src/app.js", and dir="rtl" alone draws "1 - 2" as "2 - 1", with no visible sign. It is pinned
+  // as it is today in ui-markdown-attributes.test.cjs (DIRECTION_ROWS) until the next package.
+  // Built in code: the source holds no invisible character. One read of textContent (native in
+  // the browser) spares the walk when no text holds one.
   const OVERRIDE_CHARACTERS = String.fromCharCode(0x202d, 0x202e);
   const OVERRIDES = new RegExp(`[${OVERRIDE_CHARACTERS}]`, 'g');
   const HAS_OVERRIDE = new RegExp(`[${OVERRIDE_CHARACTERS}]`);
