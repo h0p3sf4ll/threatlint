@@ -1392,6 +1392,32 @@ describe('Feature: the rendering proof reads the order in which text is drawn', 
     assert.deepEqual(read({ 'direction-numbers': '{2} 2 - 1 {1}' }), []);
   });
 
+  it('Scenario: Given right-to-left punctuation drawn around swapped numbers and a right-to-left format character drawn or not, when drawnOrder reads the page, then those characters count in neither order and make no word, so only the swapped numbers are reported, the same whether a font draws the format character or not', () => {
+    const [geresh, format] = [0x05f3, 0x0605].map(code => String.fromCharCode(code));
+    const text = `L ${geresh}1 - 2${geresh}${format}.`;
+    // In text order: "L", " ", the geresh, "1 - 2" drawn from right to left (1 at 56px, 2 at
+    // 24px), the geresh, the format character (8px wide at 64px, or not drawn) and the stop.
+    const places = drawn => [
+      ...[
+        [0, 0],
+        [8, 0],
+        [16, 0],
+      ],
+      ...[
+        [56, 0],
+        [48, 0],
+        [40, 0],
+        [32, 0],
+        [24, 0],
+      ],
+      ...[[64, 0], drawn, [72, 0]],
+    ];
+    for (const drawn of [[64, 0], null]) {
+      const read = drawnPage([['p', 'residue-geresh', [[text, places(drawn)]]]]);
+      assert.deepEqual(read({}), ['<p proof-row=residue-geresh reordered: L 2 - 1.>']);
+    }
+  });
+
   it('Scenario: Given a row drawn on two lines, when drawnOrder reads the page, then the lines are read from top to bottom, characters within 9px of a line belong to it, and the lines are joined by " | "', () => {
     const places = [...inLine('ab', 20), [0, 3], [8, 26]];
     const read = drawnPage([['ul', 'direction-lines', [['abcd', places]]]]);

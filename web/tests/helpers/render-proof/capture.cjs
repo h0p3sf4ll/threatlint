@@ -447,16 +447,19 @@ function injections({ textMarkers, declared, allowed }) {
 
 /**
  * The order in which the browser draws the text of the rows that test text direction (bidi-*,
- * direction-* and honest-rtl-*), against the order in which it is written. Each character of a
- * row is located with a one-character Range: a character with no rectangle of positive width is
- * not drawn and counts in neither order. A character in one of Unicode's blocks whose unassigned
- * code points default to a right-to-left class (U+0590-U+08FF, U+FB1D-U+FDFF, U+FE70-U+FEFF,
- * U+10800-U+10FFF, U+1E800-U+1EFFF) belongs to a right-to-left word: each run of them in one text
- * node is one word, written {n} with n its place among the row's drawn words in text order, at
- * the left of its leftmost drawn character, so joined Arabic letters and the fonts behind them
- * never decide the order. The drawn characters are gathered into lines (vertical middles within
- * 9px of the line's first), the lines read from top to bottom (joined by " | ") and each line
- * from left to right, a tie in place kept in text order.
+ * direction-*, honest-rtl-* and residue-*), against the order in which it is written. Each
+ * character of a row is located with a one-character Range: a character with no rectangle of
+ * positive width is not drawn and counts in neither order. A letter or a digit in one of
+ * Unicode's blocks whose unassigned code points default to a right-to-left class (U+0590-U+08FF,
+ * U+FB1D-U+FDFF, U+FE70-U+FEFF, U+10800-U+10FFF, U+1E800-U+1EFFF) belongs to a right-to-left
+ * word: each run of them in one text node is one word, written {n} with n its place among the
+ * row's drawn words in text order, at the left of its leftmost drawn character, so joined Arabic
+ * letters and the fonts behind them never decide the order. Every other character of those
+ * blocks (punctuation, a format character, a combining mark) counts in neither order and ends a
+ * word: whether a font draws it, as a glyph, a box or nothing, differs between platforms, and
+ * what it does to the order shows in the characters around it. The drawn characters are gathered
+ * into lines (vertical middles within 9px of the line's first), the lines read from top to
+ * bottom (joined by " | ") and each line from left to right, a tie in place kept in text order.
  *
  * recorded holds, by row, the drawn order of every row drawn otherwise than written
  * (fixtures.DRAWN_ORDER). A recorded row is reported "drawn differently" when it is drawn
@@ -474,10 +477,11 @@ function drawnOrder(recorded) {
     [0x10800, 0x10fff],
     [0x1e800, 0x1efff],
   ];
-  const CHECKED = ['bidi-', 'direction-', 'honest-rtl-'];
+  const CHECKED = ['bidi-', 'direction-', 'honest-rtl-', 'residue-'];
   const ROW_MARKS = ['user-content-proof-row-', 'proof-row-'];
   const LINE = 9;
   const rightToLeft = code => RIGHT_TO_LEFT.some(([low, high]) => code >= low && code <= high);
+  const WORD = /[\p{L}\p{N}]/u;
   const found = [];
   const range = document.createRange();
   const rows = document.querySelectorAll(ROW_MARKS.map(mark => `[id^="${mark}"]`).join(', '));
@@ -497,7 +501,9 @@ function drawnOrder(recorded) {
         range.setEnd(node, index + size);
         const box = [...range.getClientRects()].find(rect => rect.width > 0);
         const middle = box ? (box.top + box.bottom) / 2 : null;
-        if (rightToLeft(code)) {
+        if (rightToLeft(code) && !WORD.test(String.fromCodePoint(code))) {
+          word = null;
+        } else if (rightToLeft(code)) {
           if (!word) {
             word = { text: '', word: true, left: null, middle: null };
             entries.push(word);
