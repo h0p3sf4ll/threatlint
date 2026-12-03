@@ -19,6 +19,7 @@ from pathlib import Path
 from .bounded_work import run_bounded
 from .run_context import _MODE_TO_AGENT
 from .skills import agent_contracts
+from .tls import child_pythonpath as _child_pythonpath
 
 MAX_TARGET_BYTES = 256_000
 CHILD_TIMEOUT_SECONDS = 7200
@@ -82,28 +83,6 @@ def load_targets(args) -> list[str]:
             f"This batch needs {len(targets)} model runs; --max-model-runs is {budget}"
         )
     return targets
-
-
-def _child_pythonpath(value: str) -> str:
-    """The PYTHONPATH of a batch child, without the entries that name its working folder.
-
-    Python makes every entry absolute against the working folder at start-up, so an empty entry
-    (a leading, doubled or trailing separator) or "." names the folder the child inherits, usually
-    the reviewed repository, which -P cannot leave out. A relative entry that names another folder,
-    such as src in a checkout, is made absolute here as this process read it at start-up, and an
-    absolute entry is kept as it is. An empty result is read by Python as unset.
-    """
-    here = os.path.normcase(os.getcwd())
-    kept = []
-    for entry in value.split(os.pathsep):
-        if not entry:
-            continue
-        if not os.path.isabs(entry):
-            entry = os.path.abspath(entry)
-            if os.path.normcase(entry) == here:
-                continue
-        kept.append(entry)
-    return os.pathsep.join(kept)
 
 
 def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str, str]]:
