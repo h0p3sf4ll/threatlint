@@ -251,6 +251,10 @@ def _loaded_snapshot_runner(path: Path):
     siblings = {source.stem for source in path.parent.glob("*.py")}
     saved_path = list(sys.path)
     saved = {name: sys.modules.pop(name) for name in siblings if name in sys.modules}
+    # The runner adds its folder only when sys.path lacks it; put it first, so that another copy's
+    # folder that an earlier test left on sys.path cannot supply the siblings.
+    folder = str(path.parent)
+    sys.path[:] = [folder, *(entry for entry in sys.path if entry != folder)]
     spec = importlib.util.spec_from_file_location("snapshot_runner", path)
     assert spec is not None
     assert spec.loader is not None
