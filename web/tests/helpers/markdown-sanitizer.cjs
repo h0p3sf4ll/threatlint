@@ -367,7 +367,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
     ...['cellpadding', 'cellspacing', 'cite', 'clear', 'colspan', 'datetime', 'dir'],
     ...['draggable', 'hreflang', 'id', 'lang', 'noshade', 'nowrap', 'pubdate'],
     ...['radiogroup', 'rel', 'rev', 'reversed', 'rowspan', 'scope', 'span', 'summary'],
-    ...['translate', 'type', 'valign', 'value', 'xmlns'],
+    ...['translate', 'type', 'valign', 'value', 'wrap', 'xmlns'],
   ]),
   ALLOW_ARIA_ATTR: false,
   ALLOW_DATA_ATTR: false,
