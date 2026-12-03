@@ -1191,6 +1191,18 @@ def test_given_the_threat_delta_role_and_ci_template_when_read_then_a_prior_find
     assert rating_lines(ci_block) == rating_lines(role_block)
 
 
+def test_given_the_copilot_threat_delta_when_read_then_a_prior_finding_has_the_role_rating():
+    copilot = (ROOT / ".github" / "agents" / "appsec-threat-delta.agent.md").read_text(
+        encoding="utf-8"
+    )
+    start = copilot.index("For each prior finding:")
+    block = copilot[start : copilot.index("**Current Evidence**:", start)]
+    role_block = template_block(
+        "appsec-threat-delta", "#### [Prior ID or DELTA-NNN]", "**Evidence**:"
+    )
+    assert rating_lines(block) == rating_lines(role_block)
+
+
 def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_ratings_are_read():
     page = one_pager.summary(threat_delta_report("DELTA-001", "REGRESSED", "HIGH", "CONFIRMED"))
     assert page["id"] == "DELTA-001"

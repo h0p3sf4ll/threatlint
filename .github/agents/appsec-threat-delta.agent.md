@@ -92,6 +92,8 @@ For each prior finding:
 **Prior Severity**: CRITICAL / HIGH / MEDIUM / LOW
 **Prior Evidence**: `path/to/file.ext:NN` (from prior report)
 **Verdict**: RESOLVED / PARTIALLY FIXED / STILL PRESENT / REGRESSED / WONT FIX / CANT ASSESS
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO (current severity: INFO when RESOLVED, the prior severity when CANT ASSESS; add Same / Escalated / Downgraded versus prior)
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL (evidence quality for this verdict and severity; the prior confidence when CANT ASSESS)
 
 **Current Evidence**:
 ```
