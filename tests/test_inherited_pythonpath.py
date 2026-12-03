@@ -64,12 +64,40 @@ def _command_line(tmp_path, pythonpath, *, cwd=None):
     return report
 
 
-def test_given_a_pythonpath_with_an_empty_entry_the_package_folder_and_dot_when_guard_starts_git_in_a_repository_then_the_child_inherits_it_unchanged_defect_pinned_as_it_is_today(
+def test_given_a_pythonpath_with_an_empty_entry_the_package_folder_and_dot_when_guard_starts_git_in_a_repository_then_the_child_gets_the_package_folder_only(
     tmp_path,
 ):
-    value = os.pathsep.join(["", str(SRC), "."])
-    report = _command_line(tmp_path, value)
-    assert report["starts"][0]["pythonpath"] == value
+    report = _command_line(tmp_path, os.pathsep.join(["", str(SRC), "."]))
+    assert report["loaded"] == str(SRC)
+    assert report["starts"][0]["pythonpath"] == str(SRC)
+
+
+def test_given_a_relative_entry_other_than_the_working_folder_when_guard_starts_git_in_a_repository_then_the_child_gets_it_absolute_against_the_command_line_folder(
+    tmp_path,
+):
+    report = _command_line(tmp_path, os.pathsep.join([str(SRC), "lib"]))
+    expected = os.pathsep.join([str(SRC), str(tmp_path / "cli" / "lib")])
+    assert report["starts"][0]["pythonpath"] == expected
+
+
+def test_given_a_checkout_run_with_the_relative_pythonpath_src_when_a_child_imports_threatlint_from_another_folder_then_it_comes_from_the_checkout(
+    tmp_path,
+):
+    report = _command_line(tmp_path, "src", cwd=SRC.parent)
+    assert report["starts"][0]["pythonpath"] == str(SRC)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    result = subprocess.run(
+        [sys.executable, "-c", "import threatlint; print(threatlint.__file__)"],
+        cwd=elsewhere,
+        env={**os.environ, "PYTHONPATH": report["starts"][0]["pythonpath"]},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip()).resolve() == (SRC / "threatlint" / "__init__.py").resolve()
 
 
 def _function_tree(path: Path, name: str) -> str:

@@ -312,6 +312,18 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   imports; `tests/test_program_search.py` lists them and fails on a new
   script without them. An allow-list environment goes through
   `threatlint.kernel.program_search.with_program_search(env)`.
+- Python, every system: `src/threatlint/__init__.py` also rewrites
+  `PYTHONPATH` in `os.environ` at the first import through
+  `threatlint.kernel.python_path.child_pythonpath`: no empty entry, no entry
+  naming the command line's own working folder, other relative entries made
+  absolute against it (so `PYTHONPATH=src` in a checkout keeps working).
+  Every child that inherits or copies `os.environ` gets that value. The
+  process itself has already read the variable, so a command line started
+  inside a repository with an empty or relative entry has imported from it
+  before this runs; the rewrite protects children whose working folder is
+  another one. `tls.child_pythonpath` (applied by `tls.tool_env`) is a copy
+  that `tests/test_inherited_pythonpath.py` keeps identical, because kernel
+  leaves cannot import each other.
 - Python looks a program up with `find_program(name, shutil.which)` from
   the same module, never `shutil.which(name)` directly: `shutil.which`
   still answers with a file in the current folder through an empty `PATH`
