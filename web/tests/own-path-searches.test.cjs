@@ -38,9 +38,12 @@ function fresh(specifier) {
 function assertNotFound(error) {
   assert.ok(error instanceof Error, 'no error was raised');
   assert.equal(error.code, 'THREATLINT_PYTHON_NOT_FOUND');
+  // On Windows a rooted folder without a drive (\Python312) counts as absolute for Windows and for
+  // path.isAbsolute, but is not searched: the sentence names what the folder needs.
+  const folder = WINDOWS ? 'a PATH folder with a drive letter' : 'an absolute PATH folder';
   assert.equal(
     error.message,
-    'Python was not found in an absolute PATH folder. Set THREATLINT_PYTHON to the interpreter.',
+    `Python was not found in ${folder}. Set THREATLINT_PYTHON to the interpreter.`,
   );
 }
 

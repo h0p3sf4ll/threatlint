@@ -95,11 +95,13 @@ function python() {
   chosenPython =
     candidates.map(file => [file, score(file)]).sort((a, b) => b[1] - a[1])[0]?.[0] ||
     files.find(linkEntry);
+  // On Windows a rooted folder without a drive (\Python312) is absolute for Windows and for
+  // path.isAbsolute but is not searched, so the sentence says what the folder needs.
+  const folder =
+    process.platform === 'win32' ? 'a PATH folder with a drive letter' : 'an absolute PATH folder';
   if (!chosenPython)
     throw Object.assign(
-      new Error(
-        'Python was not found in an absolute PATH folder. Set THREATLINT_PYTHON to the interpreter.',
-      ),
+      new Error(`Python was not found in ${folder}. Set THREATLINT_PYTHON to the interpreter.`),
       { code: 'THREATLINT_PYTHON_NOT_FOUND' },
     );
   return chosenPython;
