@@ -2695,14 +2695,21 @@ const PROOF_RESIDUE = require('./helpers/render-proof/fixtures.cjs').RESIDUE;
 /*
  * How far one right-to-left letter reaches, as the rendering proof's reachRows write it: a letter
  * scrolled out of view in a fenced block and in a table's header cell, and one letter alone in an
- * earlier block of a dir element. The kernel keeps the letter, as honest Hebrew needs; Chromium
- * draws the numbers after it reversed (fixtures.DRAWN_ORDER, residue-*). A row is [given,
- * Markdown, the exact text, the elements with their dir values].
+ * earlier block of a dir element; and one geresh (U+05F3, which looks like an apostrophe) as the
+ * LAST character of a dir element, a bdi or a table whose earlier content has no strong
+ * character, which a dir="auto" element and a bdi take their direction from as well. The kernel
+ * keeps the letter, as honest Hebrew needs; Chromium draws the numbers around it reversed
+ * (fixtures.DRAWN_ORDER, residue-*). A row is [given, Markdown, the exact text, the elements with
+ * their dir values].
  */
 const REACH_ROWS = (() => {
-  const [alef, yod, space] = [0x05d0, 0x05d9, 0x00a0].map(code => String.fromCharCode(code));
+  const [alef, yod, space, geresh] = [0x05d0, 0x05d9, 0x00a0, 0x05f3].map(code =>
+    String.fromCharCode(code),
+  );
   const blocks = `<h6>${yod}</h6><p>1 - 2</p><p>Lines 1 - 2 only.</p>`;
   const kept = `${yod}1 - 2Lines 1 - 2 only.`;
+  const trailing = `<p>1 - 2</p><p>2.17.0 - 2.17.1</p><p>${geresh}</p>`;
+  const trailingKept = `1 - 22.17.0 - 2.17.1${geresh}`;
   return [
     [
       'a fenced block with a letter, 300 spaces and a line range',
@@ -2728,10 +2735,34 @@ const REACH_ROWS = (() => {
       kept,
       'div[dir=auto] h6 p p',
     ],
+    [
+      'a dir="rtl" element whose last block holds one geresh after numbers only',
+      `<div dir="rtl">${trailing}</div>`,
+      trailingKept,
+      'div[dir=rtl] p p p',
+    ],
+    [
+      'a dir="auto" element whose last block holds one geresh after numbers only',
+      `<div dir="auto">${trailing}</div>`,
+      trailingKept,
+      'div[dir=auto] p p p',
+    ],
+    [
+      'a bdi whose last character is a geresh after numbers only',
+      `Lines <bdi>1 - 2${geresh}</bdi> only.`,
+      `Lines 1 - 2${geresh} only.\n`,
+      'p bdi',
+    ],
+    [
+      'a dir="rtl" table whose last cell holds one geresh after numbers only',
+      `<table dir="rtl"><tr><td>1 - 2</td><td>3</td><td>${geresh}</td></tr></table>`,
+      `1 - 23${geresh}`,
+      'table[dir=rtl] tr td td td',
+    ],
   ];
 })();
 
-describe('Feature: one right-to-left letter in untrusted Markdown reaches the numbers after it', () => {
+describe('Feature: one right-to-left letter in untrusted Markdown reaches the numbers around it', () => {
   for (const entry of ENTRIES) {
     for (const [given, markdown, text, elements] of REACH_ROWS) {
       it(`Residue, kept for honest text: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text with the letter as written and the row's elements, which Chromium draws with the numbers reversed`, () => {

@@ -316,10 +316,24 @@ function residueRows() {
  * (which looks like an apostrophe) before a paragraph "1 - 2" and one "Lines 1 - 2 only.": the
  * yod makes the whole element right to left, with dir="rtl" (which the kernel may rewrite) and
  * with dir="auto". The same blocks in a div with no dir are drawn as written.
+ *
+ * The letter need not come first either: under the HTML rule for dir="auto" (and a bdi) an
+ * element takes the direction of its first strong character anywhere inside it, so one geresh
+ * (U+05F3, which looks like an apostrophe) AFTER content with no strong character (numbers and
+ * ASCII punctuation only) turns that earlier content around. Measured in Chromium on 2026-12-03:
+ * a div with dir="rtl" or dir="auto" holding paragraphs "1 - 2", "2.17.0 - 2.17.1" and a last one
+ * holding only the geresh draws "2 - 1" and "2.17.1 - 2.17.0"; "Lines <bdi>1 - 2" geresh
+ * "</bdi> only." draws "Lines 2 - 1 only."; a table with dir="rtl" whose cells are "1 - 2", "3" and
+ * the geresh draws its columns 3 2 1 and "1 - 2" as "2 - 1". The same div with no dir is drawn
+ * as written.
  */
 function reachRows() {
-  const [alef, yod, space] = [0x05d0, 0x05d9, 0x00a0].map(code => String.fromCharCode(code));
+  const [alef, yod, space, geresh] = [0x05d0, 0x05d9, 0x00a0, 0x05f3].map(code =>
+    String.fromCharCode(code),
+  );
   const blocks = `<h6>${yod}</h6><p>1 - 2</p><p>Lines 1 - 2 only.</p>`;
+  const trailing = `<p>1 - 2</p><p>2.17.0 - 2.17.1</p><p>${geresh}</p>`;
+  const cells = `<tr><td>1 - 2</td><td>3</td><td>${geresh}</td></tr>`;
   return [
     `<div id="proof-row-residue-pre-scrolled">\n\n\`\`\`\n${alef}${' '.repeat(300)}1 - 2\n\`\`\`\n\n</div>`,
     `<div id="proof-row-residue-th-scrolled">\n\n| ${alef}${space.repeat(300)}1 - 2 | b |\n` +
@@ -327,6 +341,11 @@ function reachRows() {
     `<div id="proof-row-residue-heading-letter" dir="rtl">${blocks}</div>`,
     `<div id="proof-row-residue-heading-letter-auto" dir="auto">${blocks}</div>`,
     `<div id="proof-row-residue-heading-letter-plain">${blocks}</div>`,
+    `<div id="proof-row-residue-trailing-letter-rtl" dir="rtl">${trailing}</div>`,
+    `<div id="proof-row-residue-trailing-letter-auto" dir="auto">${trailing}</div>`,
+    `<div id="proof-row-residue-trailing-letter-plain">${trailing}</div>`,
+    `<p id="proof-row-residue-trailing-letter-bdi">Lines <bdi>1 - 2${geresh}</bdi> only.</p>`,
+    `<table id="proof-row-residue-trailing-letter-table" dir="rtl">${cells}</table>`,
   ];
 }
 
@@ -523,6 +542,11 @@ const DRAWN_ORDER = Object.freeze({
   'residue-heading-letter': '{1} | 2 - 1 | .Lines 1 - 2 only',
   'residue-heading-letter-auto': '{1} | 2 - 1 | .Lines 1 - 2 only',
   'residue-heading-letter-plain': '{1} | 1 - 2 | Lines 1 - 2 only.',
+  // One geresh after content with no strong character (the geresh counts in neither order).
+  'residue-trailing-letter-rtl': '2 - 1 | 2.17.1 - 2.17.0',
+  'residue-trailing-letter-auto': '2 - 1 | 2.17.1 - 2.17.0',
+  'residue-trailing-letter-bdi': 'Lines 2 - 1 only.',
+  'residue-trailing-letter-table': '32 - 1',
   ...Object.fromEntries(
     residueCharacters().format.flatMap(code =>
       Object.entries(AROUND_NEUTRALS_DRAWN).map(([name, drawn]) => [
