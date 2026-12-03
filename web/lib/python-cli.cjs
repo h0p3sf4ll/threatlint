@@ -64,13 +64,15 @@ function python() {
   if (chosenPython) return chosenPython;
   const { spawnSync } = require('node:child_process');
   const names = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
-  // Absolute folders only: an empty or relative PATH entry names the working folder. On Windows
+  // Absolute folders only: an empty or relative PATH entry names the working folder, and on
+  // Windows a rooted one without a drive (\tools) names a folder on the drive of the child's
+  // working folder, where libuv would start what was found on this process's drive. On Windows
   // one pair of surrounding double quotes is taken off first, as libuv's own search and cmd do
   // ("C:\Program Files\Python312"); what is inside must still be absolute.
   const files = String(process.env.PATH || '')
     .split(path.delimiter)
     .map(dir => (process.platform === 'win32' ? dir.replace(/^"(.*)"$/, '$1') : dir))
-    .filter(dir => path.isAbsolute(dir))
+    .filter(dir => programSearch.isAbsoluteEntry(dir, process.platform))
     .flatMap(dir =>
       names.map(name => path.join(dir, process.platform === 'win32' ? `${name}.exe` : name)),
     );

@@ -43,11 +43,13 @@ function withProgramSearch(env, platform = process.platform) {
 }
 
 /**
- * Whether a PYTHONPATH entry names the same folder whatever the reading process's working folder.
- * On Windows only a drive letter, a colon and a separator (C:\py, C:/py) or a share (two
+ * Whether a PYTHONPATH or PATH entry names the same folder whatever the reading process's working
+ * folder. On Windows only a drive letter, a colon and a separator (C:\py, C:/py) or a share (two
  * separators and a host name) does: Python reads a rooted entry without a drive (\py, /py, \)
  * against the drive of its working folder and a drive-relative one (C:py) against that drive's
- * own folder, and path.win32.isAbsolute calls the rooted ones absolute.
+ * own folder, and path.win32.isAbsolute calls the rooted ones absolute. The Workbench's own PATH
+ * searches use it too: libuv starts a program found under a rooted folder on the drive of the
+ * child's working folder, while the search looked on the Workbench's.
  */
 function isAbsoluteEntry(entry, platform) {
   if (platform !== 'win32') return path.posix.isAbsolute(entry);
@@ -83,4 +85,10 @@ if (process.platform === 'win32' && process.env[VARIABLE] === undefined)
   process.env[VARIABLE] = '1';
 keepAbsolutePythonPath(process.env);
 
-module.exports = { VARIABLE, withProgramSearch, absolutePythonPath, keepAbsolutePythonPath };
+module.exports = {
+  VARIABLE,
+  withProgramSearch,
+  absolutePythonPath,
+  keepAbsolutePythonPath,
+  isAbsoluteEntry,
+};

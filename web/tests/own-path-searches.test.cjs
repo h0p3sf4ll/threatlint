@@ -227,6 +227,19 @@ describe('Feature: the Workbench searches PATH folders by their kind', () => {
       for (const folder of RELATIVE_FOLDERS) assert.equal(search(t, folder).found, null, folder);
     });
   }
+
+  // A program found under a rooted folder without a drive is started by libuv on the drive of the
+  // child's working folder (a repository), while the search looked on the Workbench's own drive.
+  for (const label of ['python()']) {
+    it(
+      `Scenario: Given PATH with only a rooted folder that names no drive (\\tools, /tools, \\) that holds the program, when ${label} looks for it on Windows, then nothing is found`,
+      { skip: !WINDOWS && 'Windows only: on macOS and Linux a slash folder is absolute' },
+      t => {
+        for (const folder of ['\\made-up-threatlint-tools', '/made-up-threatlint-tools', '\\'])
+          assert.equal(SEARCHES[label](t, folder).found, null, folder);
+      },
+    );
+  }
 });
 
 /** Runs work with PATH set to value and no THREATLINT_PYTHON, then puts both back. */
