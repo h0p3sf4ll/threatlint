@@ -688,7 +688,7 @@ const KEPT_ATTRIBUTES = {
       ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
       ...['rowspan', 'scope', 'span', 'summary', 'valign', 'value'],
     ],
-  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and hides nothing; dir="rtl" in any letter case becomes dir="auto" (measured in Chromium, rtl alone drew "1 - 2" as "2 - 1" and "../../etc/passwd" as "etc/passwd/../.."), so a passage is right to left only when its first strong character is (DIR_VALUE_ROWS, DIRECTION_ROWS)':
+  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and hides nothing; but measured in Chromium, dir="rtl" alone draws "1 - 2" as "2 - 1" and "../../etc/passwd" as "etc/passwd/../..", a defect pinned as it is today in DIRECTION_ROWS (the right-to-left marks that drew "app.js/src" as "src/app.js" inside one are shown as markers)':
     ['dir', 'lang', 'translate'],
   'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id the page uses': [
     'id',
@@ -1837,7 +1837,7 @@ const NARROWED_ATTRIBUTE_ROWS = [
 
 describe('Feature: elements left off the allow-list for a named hazard or no rendering of their own', () => {
   for (const entry of ENTRIES) {
-    it(`Scenario: Given a right-to-left passage written with dir on a paragraph, a div and a span, when ${entry} renders it, then each keeps a dir and its text (rtl becomes auto, ltr stays): only the override element bdo is gone`, () => {
+    it(`Scenario: Given a right-to-left passage written with dir on a paragraph, a div and a span, when ${entry} renders it, then each keeps dir="rtl" and its text: only the override element bdo is gone`, () => {
       const { render } = markdownPage();
       const container = render(
         entry,
@@ -2720,7 +2720,7 @@ const REACH_ROWS = (() => {
       'a dir="rtl" element whose first block holds one letter',
       `<div dir="rtl">${blocks}</div>`,
       kept,
-      'div[dir=auto] h6 p p',
+      'div[dir=rtl] h6 p p',
     ],
     [
       'a dir="auto" element whose first block holds one letter',
@@ -2758,9 +2758,8 @@ describe('Feature: one right-to-left letter in untrusted Markdown reaches the nu
  * both sides of "1 - 2" or "2.17.0 - 2.17.1" swaps it with no embedding at all (REORDERED_TODAY
  * names the rows Chromium draws reordered). The kernel now shows every bidi control character as
  * its marker, so a reader sees each one and the markers' own Latin letters keep the text in order;
- * dir="rtl" alone around a path or a range drew it reordered, and dir="rtl" in any letter case
- * now becomes dir="auto": these elements start with a Latin letter, a digit or a slash, so they
- * are drawn left to right. The characters are built from their numbers. A row is
+ * dir="rtl" alone around a path or a range still draws it reordered: a defect, pinned here as it
+ * is today. The characters are built from their numbers. A row is
  * [given, Markdown, the exact text the container shows
  * (rows end their text with a new line as marked writes it), the elements the container holds in
  * document order, each with its dir value as elementsOf writes them].
@@ -2817,27 +2816,27 @@ const DIRECTION_ROWS = [
     'a span with dir="rtl" and the marks',
     `Fix <span dir="rtl">${SWAPPED}</span> first.`,
     `Fix ${SHOWN} first.\n`,
-    'p span[dir=auto]',
+    'p span[dir=rtl]',
   ],
   [
     'a span with dir="rtl" around a relative path',
     'Open <span dir="rtl">../../etc/passwd</span> now.',
     'Open ../../etc/passwd now.\n',
-    'p span[dir=auto]',
+    'p span[dir=rtl]',
   ],
   [
     'a span with dir="rtl" around a line range',
     'Lines <span dir="rtl">1 - 2</span> only.',
     'Lines 1 - 2 only.\n',
-    'p span[dir=auto]',
+    'p span[dir=rtl]',
   ],
   [
     'a span with dir="rtl" around a version range',
     'Use <span dir="rtl">2.17.0 - 2.17.1</span> now.',
     'Use 2.17.0 - 2.17.1 now.\n',
-    'p span[dir=auto]',
+    'p span[dir=rtl]',
   ],
-  ['a block with dir="rtl"', '<div dir="rtl">/etc/passwd.</div>', '/etc/passwd.', 'div[dir=auto]'],
+  ['a block with dir="rtl"', '<div dir="rtl">/etc/passwd.</div>', '/etc/passwd.', 'div[dir=rtl]'],
   [
     'a span with dir="auto" and a leading mark',
     `Fix <span dir="auto">${RLM}${SWAPPED}</span> first.`,
@@ -2878,7 +2877,7 @@ const DIRECTION_ROWS = [
     'a table cell with dir="rtl" and the marks',
     `<table><tr><td dir="rtl">${SWAPPED}</td></tr></table>`,
     SHOWN,
-    'table tr td[dir=auto]',
+    'table tr td[dir=rtl]',
   ],
   [
     'an embedding alone, with no mark',
@@ -2936,9 +2935,14 @@ const DIRECTION_ROWS = [
   ],
 ];
 // The rows Chromium draws in another order than they are written, measured through the rendering
-// proof's direction-* rows of the same sources (DRAWN_ORDER): none. dir="rtl" becomes auto, and an
-// element whose first strong character is Latin is drawn left to right.
-const REORDERED_TODAY = new Set();
+// proof's direction-* rows of the same sources (DRAWN_ORDER): only dir="rtl" around a path, a line
+// range or a version range is left (with markers inside, their Latin letters keep the order).
+const REORDERED_TODAY = new Set([
+  'a span with dir="rtl" around a relative path',
+  'a span with dir="rtl" around a line range',
+  'a span with dir="rtl" around a version range',
+  'a block with dir="rtl"',
+]);
 
 /** The elements below container in document order, each as tag[dir=value] when it has dir. */
 function elementsOf(container) {
@@ -2950,7 +2954,7 @@ function elementsOf(container) {
     .join(' ');
 }
 
-describe('Feature: right-to-left marks, embeddings and isolates are shown as markers, and dir="rtl" becomes auto, so no Latin-only text is drawn reordered', () => {
+describe('Feature: right-to-left marks, embeddings and isolates are shown as markers, and dir="rtl" alone still reorders Latin-only text on screen (a defect, pinned as it is today)', () => {
   for (const entry of ENTRIES) {
     for (const [given, markdown, text, elements] of DIRECTION_ROWS) {
       const title = REORDERED_TODAY.has(given)
@@ -2967,29 +2971,28 @@ describe('Feature: right-to-left marks, embeddings and isolates are shown as mar
 });
 
 /*
- * The dir values untrusted Markdown keeps, by element: rtl in any letter case becomes auto, and
- * every other value stays as written: ltr, auto, an empty one and an invalid one cannot draw
- * Latin text right to left. Also an attribute name in upper case (the parser writes it in lower
+ * The dir values untrusted Markdown keeps, by element: every value as written today, whatever its
+ * letter case, an empty one, an attribute name in upper case (the parser writes it in lower
  * case), dir inside dir, and dir on a bdi. A row is [given, Markdown, the elements with their dir
  * values as elementsOf writes them].
  */
 const DIR_VALUE_ROWS = [
-  ['dir="rtl"', '<p dir="rtl">x</p>', 'p[dir=auto]'],
-  ['dir="RTL"', '<p dir="RTL">x</p>', 'p[dir=auto]'],
-  ['dir="Rtl"', '<p dir="Rtl">x</p>', 'p[dir=auto]'],
+  ['dir="rtl"', '<p dir="rtl">x</p>', 'p[dir=rtl]'],
+  ['dir="RTL"', '<p dir="RTL">x</p>', 'p[dir=RTL]'],
+  ['dir="Rtl"', '<p dir="Rtl">x</p>', 'p[dir=Rtl]'],
   ['dir="ltr"', '<p dir="ltr">x</p>', 'p[dir=ltr]'],
   ['dir="auto"', '<p dir="auto">x</p>', 'p[dir=auto]'],
   ['an empty dir', '<p dir="">x</p>', 'p[dir=]'],
   ['an invalid value', '<p dir="x">x</p>', 'p[dir=x]'],
-  ['rtl with a space before it, which DOMPurify trims', '<p dir=" rtl">x</p>', 'p[dir=auto]'],
-  ['an upper-case attribute name', '<p DIR="rtl">x</p>', 'p[dir=auto]'],
+  ['rtl with a space before it, which DOMPurify trims', '<p dir=" rtl">x</p>', 'p[dir=rtl]'],
+  ['an upper-case attribute name', '<p DIR="rtl">x</p>', 'p[dir=rtl]'],
   [
     'dir nested in dir',
     '<div dir="rtl"><p dir="ltr">a <span dir="rtl">b</span> <span dir="auto">c</span></p></div>',
-    'div[dir=auto] p[dir=ltr] span[dir=auto] span[dir=auto]',
+    'div[dir=rtl] p[dir=ltr] span[dir=rtl] span[dir=auto]',
   ],
-  ['dir on a bdi', 'Fix <bdi dir="rtl">x</bdi> first.', 'p bdi[dir=auto]'],
-  ['dir on a table cell', '<table><tr><td dir="RTL">x</td></tr></table>', 'table tr td[dir=auto]'],
+  ['dir on a bdi', 'Fix <bdi dir="rtl">x</bdi> first.', 'p bdi[dir=rtl]'],
+  ['dir on a table cell', '<table><tr><td dir="RTL">x</td></tr></table>', 'table tr td[dir=RTL]'],
 ];
 
 describe('Feature: the dir values untrusted Markdown keeps', () => {
@@ -3020,18 +3023,18 @@ const HONEST_RTL_KEPT = (() => {
     'hebrew-path': [`${file} src/app.js ${lines}`, 'p'],
     'hebrew-pair': [`${lines} 1 - 2 ${file}`, 'p'],
     'hebrew-range': [`${version} 2.17.0 - 2.17.1 ${file}`, 'p'],
-    'hebrew-rtl-path': [`${file} src/app.js ${lines}`, 'p[dir=auto]'],
-    'hebrew-rtl-pair': [`${lines} 1 - 2 ${file}`, 'p[dir=auto]'],
-    'hebrew-rtl-range': [`${version} 2.17.0 - 2.17.1 ${file}`, 'p[dir=auto]'],
+    'hebrew-rtl-path': [`${file} src/app.js ${lines}`, 'p[dir=rtl]'],
+    'hebrew-rtl-pair': [`${lines} 1 - 2 ${file}`, 'p[dir=rtl]'],
+    'hebrew-rtl-range': [`${version} 2.17.0 - 2.17.1 ${file}`, 'p[dir=rtl]'],
     'arabic-path': [`${arabicFile} src/app.js ${arabicLine}`, 'p'],
-    'arabic-rtl-pair': [`${arabicLine} 1 - 2 ${arabicFile}`, 'p[dir=auto]'],
-    'hebrew-mark': [`${file} src/app.js<U+200F>.`, 'p[dir=auto]'],
+    'arabic-rtl-pair': [`${arabicLine} 1 - 2 ${arabicFile}`, 'p[dir=rtl]'],
+    'hebrew-mark': [`${file} src/app.js<U+200F>.`, 'p[dir=rtl]'],
     'arabic-mark': [`${arabicLine} 1 - 2<U+200F> ${arabicFile}`, 'p'],
-    list: [`${file} src/app.js${lines} 1 - 2`, 'ul[dir=auto] li li'],
-    table: [`${file}src/app.js`, 'table[dir=auto] tr td td'],
-    'latin-first': [`CVE-2024-1234 ${file} src/app.js`, 'p[dir=auto]'],
-    'latin-list': [`src/app.js ${file}1 - 2 ${lines}`, 'ul[dir=auto] li li'],
-    'latin-table': [`src/app.js${file}`, 'table[dir=auto] tr td td'],
+    list: [`${file} src/app.js${lines} 1 - 2`, 'ul[dir=rtl] li li'],
+    table: [`${file}src/app.js`, 'table[dir=rtl] tr td td'],
+    'latin-first': [`CVE-2024-1234 ${file} src/app.js`, 'p[dir=rtl]'],
+    'latin-list': [`src/app.js ${file}1 - 2 ${lines}`, 'ul[dir=rtl] li li'],
+    'latin-table': [`src/app.js${file}`, 'table[dir=rtl] tr td td'],
   };
 })();
 
