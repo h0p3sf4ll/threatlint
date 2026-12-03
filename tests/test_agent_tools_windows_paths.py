@@ -9,7 +9,11 @@ starts, and no word that names a share or a device reaches a real file-system ca
 
 from __future__ import annotations
 
+import json
+import ntpath
 import os
+import re
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +21,9 @@ from threatlint import agent_tools
 
 WINDOWS = os.name == "nt"
 OUTSIDE_REFUSAL = "Access outside the selected repository is denied"
+WORD_TABLE = json.loads(
+    (Path(__file__).parent / "fixtures" / "windows-path-words.json").read_text(encoding="ascii")
+)
 
 
 @pytest.fixture
@@ -126,3 +133,37 @@ def test_given_a_junction_out_spelled_with_trailing_dots_or_spaces_when_validate
     # the trimmed name reaches the junction and the containment check refuses it.
     with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
         agent_tools._validate_bash(str(repo), command)
+
+
+def _located(full: str) -> str:
+    """A GetFullPathNameW result with each name cut at a colon (the object a stream belongs to)."""
+    prefix = "".join(ntpath.splitroot(full)[:2])
+    names = (name.split(":", 1)[0] for name in full[len(prefix) :].split("\\"))
+    return prefix + "\\".join(name for name in names if name)
+
+
+@pytest.mark.skipif(
+    not WINDOWS,
+    reason="GetFullPathNameW exists only on Windows; both runtimes are tested against the table everywhere",
+)
+def test_given_every_form_in_the_shared_word_table_when_windows_reads_the_word_then_get_full_path_name_agrees():
+    import nt
+
+    root = WORD_TABLE["root"]
+    checked = 0
+    for row in WORD_TABLE["rows"]:
+        word = row["word"]
+        # A drive-relative word is left out: GetFullPathNameW reads it from this process's own
+        # folder on that drive, which it first checks exists, while the started program has none.
+        if row.get("refused") or re.match(r"[A-Za-z]:(?![\\/])", word):
+            continue
+        if word.startswith(("\\", "/")):
+            text = root[:2] + word  # rooted on the drive of the program's folder, the root's
+        elif re.match(r"[A-Za-z]:", word):
+            text = word
+        else:
+            text = root + "\\" + word
+        # nt._getfullpathname is GetFullPathNameW: lexical, it opens no file.
+        assert _located(nt._getfullpathname(text)) == row["form"], word
+        checked += 1
+    assert checked > 80

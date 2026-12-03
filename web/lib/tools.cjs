@@ -79,14 +79,57 @@ const isWindowsDevice = part =>
   );
 
 /**
+ * Win32's trimming of names (GetFullPathNameW): the last one loses every trailing dot and space,
+ * any other one a single trailing dot; '.' and '..' stay.
+ */
+function trimmedWindowsNames(names, lastIsName) {
+  return names.map((name, index) => {
+    if (name === '.' || name === '..') return name;
+    if (index === names.length - 1 && lastIsName) return name.replace(/[. ]+$/, '');
+    return name.endsWith('.') && !name.endsWith('..') ? name.slice(0, -1) : name;
+  });
+}
+
+// A colon and what follows it select a stream of the object named before it: that object is the
+// one every check looks at.
+const locatedWindowsNames = names => names.map(name => name.split(':', 1)[0]).filter(Boolean);
+
+/**
  * How a Win32 program started in `root` reads a path word, decided on its text alone and before
  * any file-system call, or null when the word is refused on its text: a share or a namespace word
  * reaches the network or a device when it is opened, and a reserved device name opens the device.
+ * `form` is the absolute path GetFullPathNameW makes of the word: '.' and '..' applied, then the
+ * names trimmed and cut at a colon; a drive-relative word is read from the root on the root's
+ * drive, and from that drive's own root on another, as the started program has no folder of its
+ * own there. `walk` keeps '.' and '..' as written, each part trimmed the same way, for the link
+ * walk that follows links before a '..' (openedPath). Node's file calls skip Win32's trimming, so
+ * the checks look up these texts, never the word itself. Tested against every row of
+ * tests/fixtures/windows-path-words.json, which agent_tools.py _windows_reading also follows.
  */
 function windowsReading(root, word) {
   if (WINDOWS_REFUSED_START.test(word)) return null;
-  const parts = word.slice(WINDOWS_DRIVE.test(word) ? 2 : 0).split(/[\\/]/);
-  return parts.some(isWindowsDevice) ? null : word;
+  const drive = WINDOWS_DRIVE.test(word) ? word.slice(0, 2) : '';
+  let parts = word.slice(drive.length).split(/[\\/]/);
+  const anchored = parts.length > 1 && parts[0] === '';
+  if (anchored) parts = parts.slice(1);
+  if (parts.some(isWindowsDevice)) return null;
+  const rootDrive = WINDOWS_DRIVE.test(root) ? root.slice(0, 2) : '';
+  const onDrive = drive && (anchored || drive.toUpperCase() !== rootDrive.toUpperCase());
+  const endsInName = !(parts.length > 1 && parts[parts.length - 1] === '');
+  let walk = locatedWindowsNames(trimmedWindowsNames(parts, endsInName).filter(Boolean)).join('\\');
+  if (onDrive) walk = `${drive}\\${walk}`;
+  else if (anchored) walk = `\\${walk}`;
+  let base = root;
+  if (onDrive) base = `${drive}\\`;
+  else if (anchored) base = path.win32.parse(root).root;
+  const prefix = path.win32.parse(base).root;
+  const names = base.slice(prefix.length).split('\\').filter(Boolean);
+  for (const part of parts) {
+    if (part === '..') names.pop();
+    else if (part !== '' && part !== '.') names.push(part);
+  }
+  const form = prefix + locatedWindowsNames(trimmedWindowsNames(names, endsInName)).join('\\');
+  return { form, walk };
 }
 
 function safeResolvePath(repoPath, filePath) {
@@ -226,10 +269,12 @@ function isCommandSafe(command) {
 }
 
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a
-// URL passes the checks below whenever it stays inside the root.
-function looksLikePath(repoPath, arg) {
-  if (/^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/.test(arg)) return true;
-  if (fs.existsSync(path.resolve(repoPath, arg))) return true;
+// URL passes the checks below whenever it stays inside the root. On Windows the shape is also read
+// from the walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens.
+function looksLikePath(repoPath, arg, form = arg, walk = arg) {
+  const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
+  if (shape.test(arg) || shape.test(walk)) return true;
+  if (fs.existsSync(path.resolve(repoPath, form))) return true;
   return arg.includes('/');
 }
 
@@ -272,16 +317,28 @@ function verifyCommandPaths(repoPath, program, args) {
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
   const operands = args.flatMap(pathOperands).filter(Boolean);
   // On Windows every word and attached value is read first, on its text alone: a share, namespace
-  // or device word is refused before any file-system call could open it.
-  if (process.platform === 'win32' && operands.some(arg => windowsReading(repoPath, arg) === null))
-    throw new Error('Command path is outside the repository');
-  const candidates = operands.filter(arg => looksLikePath(repoPath, arg));
-  for (const arg of candidates) {
-    const resolved = path.resolve(repoPath, arg);
-    if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
+  // or device word is refused before any file-system call could open it, and every check below
+  // runs on the path a Win32 program opens (form) and on the parts as written (walk), so the check
+  // and the program read the same path. Elsewhere both are the word itself.
+  const readings = operands.map(arg =>
+    process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg },
+  );
+  if (readings.includes(null)) throw new Error('Command path is outside the repository');
+  const candidates = readings.filter(({ form, walk }, index) =>
+    looksLikePath(repoPath, operands[index], form, walk),
+  );
+  for (const { form, walk } of candidates) {
+    const resolved = path.resolve(repoPath, form);
+    const walked = path.resolve(repoPath, walk);
+    if (!inside(repoPath, resolved) || !inside(repoPath, walked))
+      throw new Error('Command path is outside the repository');
+    // The form is walked too where Win32's trimming makes it another place than the walk
+    // ('lnk. /.' opens lnk); never on Linux and macOS, where both are the word.
     if (
-      !inside(repoPath, openedPath(repoPath, arg)) ||
-      (fs.existsSync(resolved) && !safeResolvePath(repoPath, arg))
+      !inside(repoPath, openedPath(repoPath, walk)) ||
+      (walked !== resolved &&
+        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved)))) ||
+      (fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
     )
       throw new Error('Command path escapes through a symlink');
   }

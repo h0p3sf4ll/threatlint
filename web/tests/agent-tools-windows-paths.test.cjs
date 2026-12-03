@@ -262,6 +262,121 @@ describe('Feature: on Windows a share, namespace or device word is refused on it
   );
 });
 
+const WORD_TABLE = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'windows-path-words.json'),
+    'utf8',
+  ),
+);
+const ESCAPES = 'Tool error: Command path escapes through a symlink';
+
+/** The fixture with repo/lnk, a junction to the outside folder, or null where none can be made. */
+function junctionFixture(t) {
+  const made = fixture(t);
+  try {
+    fs.symlinkSync(made.outside, path.join(made.repo, 'lnk'), 'junction');
+  } catch {
+    return null;
+  }
+  return made;
+}
+
+describe('Feature: on Windows a word is checked in the form a Win32 program opens', () => {
+  it(
+    'Scenario: Given every row of the shared word table when it is read for Windows then the ' +
+      'form and the walk are as recorded, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      assert.ok(WORD_TABLE.rows.length > 100);
+      for (const row of WORD_TABLE.rows) {
+        const expected = row.refused ? null : { form: row.form, walk: row.walk };
+        assert.deepEqual(tools.windowsReading(WORD_TABLE.root, row.word), expected, row.word);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a drive-relative word when it is read for Windows then it is read from the ' +
+      "root on the root's drive and from that drive's own root on another",
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const read = (root, word) => tools.windowsReading(root, word).form;
+      assert.equal(read(String.raw`D:\work\repo`, 'D:x'), String.raw`D:\work\repo\x`);
+      assert.equal(read(String.raw`D:\work\repo`, 'c:x'), String.raw`c:\x`);
+      assert.equal(read(String.raw`D:\work\repo`, String.raw`d:..\x`), String.raw`D:\work\x`);
+      assert.equal(
+        read(String.raw`\\server.invalid\share\repo`, 'C:x'),
+        String.raw`C:\x`,
+        'a repository on a share has no drive letter of its own',
+      );
+      assert.equal(
+        read(String.raw`\\server.invalid\share\repo`, String.raw`\x`),
+        String.raw`\\server.invalid\share\x`,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a junction out spelled with trailing dots or spaces, or with a stream, when ' +
+      'Bash runs on Windows then it is refused before any process starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('junctions exist only on Windows; the table rows above run everywhere');
+        return;
+      }
+      const made = junctionFixture(t);
+      if (!made) {
+        t.skip('a junction cannot be created on this host');
+        return;
+      }
+      for (const command of [
+        'sort lnk.',
+        'sort lnk..',
+        "cat 'lnk '",
+        "cat 'lnk. '",
+        "cat 'lnk. .'",
+        'rg x lnk./secret.txt',
+        String.raw`cat 'lnk.\secret.txt'`,
+        "sort '--random-source=lnk.' src/a.js",
+        "cat 'lnk:x'",
+        "cat 'lnk::$DATA'",
+        "cat 'lnk::$INDEX_ALLOCATION/secret.txt'",
+        "cat 'lnk. /.'",
+      ]) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, made.repo), ESCAPES, command);
+        assert.equal(calls.length, 0, command);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given words that Win32 does not trim, or that name nothing through the junction, ' +
+      'when Bash runs on Windows then the program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('junctions exist only on Windows; the honest rows above run everywhere');
+        return;
+      }
+      const made = junctionFixture(t);
+      if (!made) {
+        t.skip('a junction cannot be created on this host');
+        return;
+      }
+      // Win32 keeps two trailing dots or a trailing space on a part that is not the last, so the
+      // program looks for a name that is not there, as the check does.
+      await assertRuns(made.repo, [
+        'cat lnk../secret.txt',
+        "cat 'lnk /secret.txt'",
+        'cat src/a.js.',
+        "cat 'src/a.js '",
+        "grep 'http://example.com/a.' src/a.js",
+        'git show HEAD:src/a.js',
+      ]);
+    },
+  );
+});
+
 describe('Feature: on Linux and macOS the Windows path rules do not apply', () => {
   // A backslash, a colon, a trailing dot and the names NUL and CON are ordinary in a POSIX file
   // name, so each of these words is a name in the repository and the command runs.

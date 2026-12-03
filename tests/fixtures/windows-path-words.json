@@ -1,0 +1,726 @@
+{
+  "about": "How a Win32 program started in the repository root reads a Bash word, and the parts the link walk follows. 'form' is the path GetFullPathNameW makes of the word (dot and dot-dot applied, then the last name trimmed of trailing dots and spaces and any other name of one trailing dot, each name cut at a colon: a stream belongs to the object named before it). 'walk' keeps dot and dot-dot as written, each part trimmed the same way. 'refused' words name a share, a namespace or a device. Both runtimes are tested against every row (web/lib/tools.cjs windowsReading, src/threatlint/agent_tools.py _windows_reading), and on Windows each form is checked against GetFullPathNameW itself.",
+  "root": "C:\\tl-fake\\repo",
+  "rows": [
+    {
+      "word": "\\\\host.invalid\\share\\x",
+      "refused": true
+    },
+    {
+      "word": "//host.invalid/share/x",
+      "refused": true
+    },
+    {
+      "word": "\\/host.invalid/share/x",
+      "refused": true
+    },
+    {
+      "word": "/\\host.invalid\\share\\x",
+      "refused": true
+    },
+    {
+      "word": "\\\\?\\C:\\x",
+      "refused": true
+    },
+    {
+      "word": "\\\\?\\UNC\\host.invalid\\share\\x",
+      "refused": true
+    },
+    {
+      "word": "\\\\.\\pipe\\x",
+      "refused": true
+    },
+    {
+      "word": "\\\\.\\C:\\x",
+      "refused": true
+    },
+    {
+      "word": "\\??\\C:\\x",
+      "refused": true
+    },
+    {
+      "word": "/??/C:/x",
+      "refused": true
+    },
+    {
+      "word": "//?/C:/x",
+      "refused": true
+    },
+    {
+      "word": "//./pipe/x",
+      "refused": true
+    },
+    {
+      "word": "C:\\tl-fake\\repo\\src\\a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "C:\\tl-fake\\repo\\src\\a.js"
+    },
+    {
+      "word": "c:/tl-fake/repo/src/a.js",
+      "form": "c:\\tl-fake\\repo\\src\\a.js",
+      "walk": "c:\\tl-fake\\repo\\src\\a.js"
+    },
+    {
+      "word": "C:\\Windows\\win.ini",
+      "form": "C:\\Windows\\win.ini",
+      "walk": "C:\\Windows\\win.ini"
+    },
+    {
+      "word": "c:/windows/win.ini",
+      "form": "c:\\windows\\win.ini",
+      "walk": "c:\\windows\\win.ini"
+    },
+    {
+      "word": "D:\\x",
+      "form": "D:\\x",
+      "walk": "D:\\x"
+    },
+    {
+      "word": "D:x",
+      "form": "D:\\x",
+      "walk": "D:\\x"
+    },
+    {
+      "word": "C:x",
+      "form": "C:\\tl-fake\\repo\\x",
+      "walk": "x"
+    },
+    {
+      "word": "c:x",
+      "form": "C:\\tl-fake\\repo\\x",
+      "walk": "x"
+    },
+    {
+      "word": "C:..\\x",
+      "form": "C:\\tl-fake\\x",
+      "walk": "..\\x"
+    },
+    {
+      "word": "C:../x",
+      "form": "C:\\tl-fake\\x",
+      "walk": "..\\x"
+    },
+    {
+      "word": "C:",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "a:b",
+      "form": "a:\\b",
+      "walk": "a:\\b"
+    },
+    {
+      "word": "\\Windows\\win.ini",
+      "form": "C:\\Windows\\win.ini",
+      "walk": "\\Windows\\win.ini"
+    },
+    {
+      "word": "/Windows/win.ini",
+      "form": "C:\\Windows\\win.ini",
+      "walk": "\\Windows\\win.ini"
+    },
+    {
+      "word": "\\d+",
+      "form": "C:\\d+",
+      "walk": "\\d+"
+    },
+    {
+      "word": "lnk.",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk..",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk...",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk ",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk  ",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk. ",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk .",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk. .",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk./x",
+      "form": "C:\\tl-fake\\repo\\lnk\\x",
+      "walk": "lnk\\x"
+    },
+    {
+      "word": "lnk../x",
+      "form": "C:\\tl-fake\\repo\\lnk..\\x",
+      "walk": "lnk..\\x"
+    },
+    {
+      "word": "lnk.../x",
+      "form": "C:\\tl-fake\\repo\\lnk...\\x",
+      "walk": "lnk...\\x"
+    },
+    {
+      "word": "lnk /x",
+      "form": "C:\\tl-fake\\repo\\lnk \\x",
+      "walk": "lnk \\x"
+    },
+    {
+      "word": "lnk. /x",
+      "form": "C:\\tl-fake\\repo\\lnk. \\x",
+      "walk": "lnk. \\x"
+    },
+    {
+      "word": "lnk . /x",
+      "form": "C:\\tl-fake\\repo\\lnk . \\x",
+      "walk": "lnk . \\x"
+    },
+    {
+      "word": "lnk.\\x",
+      "form": "C:\\tl-fake\\repo\\lnk\\x",
+      "walk": "lnk\\x"
+    },
+    {
+      "word": "src/a.js.",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "src/a.js ",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "src/",
+      "form": "C:\\tl-fake\\repo\\src",
+      "walk": "src"
+    },
+    {
+      "word": "src. /",
+      "form": "C:\\tl-fake\\repo\\src. ",
+      "walk": "src. "
+    },
+    {
+      "word": "src./",
+      "form": "C:\\tl-fake\\repo\\src",
+      "walk": "src"
+    },
+    {
+      "word": "...",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "....",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "x/.../y",
+      "form": "C:\\tl-fake\\repo\\x\\...\\y",
+      "walk": "x\\...\\y"
+    },
+    {
+      "word": "x/..../y",
+      "form": "C:\\tl-fake\\repo\\x\\....\\y",
+      "walk": "x\\....\\y"
+    },
+    {
+      "word": "x/...",
+      "form": "C:\\tl-fake\\repo\\x",
+      "walk": "x"
+    },
+    {
+      "word": ".. ",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "x/.. /y",
+      "form": "C:\\tl-fake\\repo\\x\\.. \\y",
+      "walk": "x\\.. \\y"
+    },
+    {
+      "word": "x/... /y",
+      "form": "C:\\tl-fake\\repo\\x\\... \\y",
+      "walk": "x\\... \\y"
+    },
+    {
+      "word": "x/. /y",
+      "form": "C:\\tl-fake\\repo\\x\\. \\y",
+      "walk": "x\\. \\y"
+    },
+    {
+      "word": "x/ ./y",
+      "form": "C:\\tl-fake\\repo\\x\\ \\y",
+      "walk": "x\\ \\y"
+    },
+    {
+      "word": ". ",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": " ",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "   ",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "x/   /y",
+      "form": "C:\\tl-fake\\repo\\x\\   \\y",
+      "walk": "x\\   \\y"
+    },
+    {
+      "word": "x/   ",
+      "form": "C:\\tl-fake\\repo\\x",
+      "walk": "x"
+    },
+    {
+      "word": "a.js:stream",
+      "form": "C:\\tl-fake\\repo\\a.js",
+      "walk": "a.js"
+    },
+    {
+      "word": "a.js::$DATA",
+      "form": "C:\\tl-fake\\repo\\a.js",
+      "walk": "a.js"
+    },
+    {
+      "word": "src:$I30:$INDEX_ALLOCATION",
+      "form": "C:\\tl-fake\\repo\\src",
+      "walk": "src"
+    },
+    {
+      "word": "src::$INDEX_ALLOCATION/a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "src/a.js:x:$DATA",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "http://example.com/a.",
+      "form": "C:\\tl-fake\\repo\\http\\example.com\\a",
+      "walk": "http\\example.com\\a"
+    },
+    {
+      "word": "key:value",
+      "form": "C:\\tl-fake\\repo\\key",
+      "walk": "key"
+    },
+    {
+      "word": ":",
+      "form": "C:\\tl-fake\\repo",
+      "walk": ""
+    },
+    {
+      "word": "x/:/y",
+      "form": "C:\\tl-fake\\repo\\x\\y",
+      "walk": "x\\y"
+    },
+    {
+      "word": "NUL",
+      "refused": true
+    },
+    {
+      "word": "nul",
+      "refused": true
+    },
+    {
+      "word": "CON",
+      "refused": true
+    },
+    {
+      "word": "COM1",
+      "refused": true
+    },
+    {
+      "word": "COM0",
+      "refused": true
+    },
+    {
+      "word": "LPT9",
+      "refused": true
+    },
+    {
+      "word": "nul.txt",
+      "refused": true
+    },
+    {
+      "word": "NUL.tar.gz",
+      "refused": true
+    },
+    {
+      "word": "src\\NUL",
+      "refused": true
+    },
+    {
+      "word": "src/nul.txt",
+      "refused": true
+    },
+    {
+      "word": "CONIN$",
+      "refused": true
+    },
+    {
+      "word": "CONOUT$",
+      "refused": true
+    },
+    {
+      "word": "NUL:",
+      "refused": true
+    },
+    {
+      "word": "nul ",
+      "refused": true
+    },
+    {
+      "word": "nul.",
+      "refused": true
+    },
+    {
+      "word": "COM\u00b9",
+      "refused": true
+    },
+    {
+      "word": "CLOCK$",
+      "form": "C:\\tl-fake\\repo\\CLOCK$",
+      "walk": "CLOCK$"
+    },
+    {
+      "word": "AUX",
+      "refused": true
+    },
+    {
+      "word": "PRN",
+      "refused": true
+    },
+    {
+      "word": "PROGRA~1",
+      "form": "C:\\tl-fake\\repo\\PROGRA~1",
+      "walk": "PROGRA~1"
+    },
+    {
+      "word": "src//a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "src\\\\a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "./src/../src/a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": ".\\src\\..\\src\\a.js"
+    },
+    {
+      "word": "~/x",
+      "form": "C:\\tl-fake\\repo\\~\\x",
+      "walk": "~\\x"
+    },
+    {
+      "word": "~",
+      "form": "C:\\tl-fake\\repo\\~",
+      "walk": "~"
+    },
+    {
+      "word": "src/a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "src\\a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "C:\\tl-fake\\outside\\secret.txt",
+      "form": "C:\\tl-fake\\outside\\secret.txt",
+      "walk": "C:\\tl-fake\\outside\\secret.txt"
+    },
+    {
+      "word": "c:\\tl-fake\\outside\\secret.txt",
+      "form": "c:\\tl-fake\\outside\\secret.txt",
+      "walk": "c:\\tl-fake\\outside\\secret.txt"
+    },
+    {
+      "word": "C:..\\outside\\secret.txt",
+      "form": "C:\\tl-fake\\outside\\secret.txt",
+      "walk": "..\\outside\\secret.txt"
+    },
+    {
+      "word": "C:src\\a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "lnk",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk/secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk\\secret.txt",
+      "walk": "lnk\\secret.txt"
+    },
+    {
+      "word": "lnk\\secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk\\secret.txt",
+      "walk": "lnk\\secret.txt"
+    },
+    {
+      "word": "lnk./secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk\\secret.txt",
+      "walk": "lnk\\secret.txt"
+    },
+    {
+      "word": "lnk.\\secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk\\secret.txt",
+      "walk": "lnk\\secret.txt"
+    },
+    {
+      "word": "lnk../secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk..\\secret.txt",
+      "walk": "lnk..\\secret.txt"
+    },
+    {
+      "word": "lnk /secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk \\secret.txt",
+      "walk": "lnk \\secret.txt"
+    },
+    {
+      "word": "lnk:x",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk::$DATA",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk"
+    },
+    {
+      "word": "lnk::$INDEX_ALLOCATION/secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk\\secret.txt",
+      "walk": "lnk\\secret.txt"
+    },
+    {
+      "word": "lnk:$I30:$INDEX_ALLOCATION\\secret.txt",
+      "form": "C:\\tl-fake\\repo\\lnk\\secret.txt",
+      "walk": "lnk\\secret.txt"
+    },
+    {
+      "word": "src/a.js:x",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "http://localhost:8080/api",
+      "form": "C:\\tl-fake\\repo\\http\\localhost\\api",
+      "walk": "http\\localhost\\api"
+    },
+    {
+      "word": "HEAD:src/a.js",
+      "form": "C:\\tl-fake\\repo\\HEAD\\a.js",
+      "walk": "HEAD\\a.js"
+    },
+    {
+      "word": "lnk. /.",
+      "form": "C:\\tl-fake\\repo\\lnk",
+      "walk": "lnk. \\."
+    },
+    {
+      "word": "lnk. ./x",
+      "form": "C:\\tl-fake\\repo\\lnk. \\x",
+      "walk": "lnk. \\x"
+    },
+    {
+      "word": "a. \\..",
+      "form": "C:\\tl-fake\\repo",
+      "walk": "a. \\.."
+    },
+    {
+      "word": "x/a. /.",
+      "form": "C:\\tl-fake\\repo\\x\\a",
+      "walk": "x\\a. \\."
+    },
+    {
+      "word": ". /. /.",
+      "form": "C:\\tl-fake\\repo\\. ",
+      "walk": ". \\. \\."
+    },
+    {
+      "word": "src/..",
+      "form": "C:\\tl-fake\\repo",
+      "walk": "src\\.."
+    },
+    {
+      "word": "src/.. ",
+      "form": "C:\\tl-fake\\repo\\src",
+      "walk": "src"
+    },
+    {
+      "word": "src/./a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\.\\a.js"
+    },
+    {
+      "word": "lnk./../secret.txt",
+      "form": "C:\\tl-fake\\repo\\secret.txt",
+      "walk": "lnk\\..\\secret.txt"
+    },
+    {
+      "word": "deep/../secret.txt",
+      "form": "C:\\tl-fake\\repo\\secret.txt",
+      "walk": "deep\\..\\secret.txt"
+    },
+    {
+      "word": "x://../secret.txt",
+      "form": "x:\\secret.txt",
+      "walk": "x:\\..\\secret.txt"
+    },
+    {
+      "word": "C:\\",
+      "form": "C:\\",
+      "walk": "C:\\"
+    },
+    {
+      "word": "C:/",
+      "form": "C:\\",
+      "walk": "C:\\"
+    },
+    {
+      "word": "\\",
+      "form": "C:\\",
+      "walk": "\\"
+    },
+    {
+      "word": "/",
+      "form": "C:\\",
+      "walk": "\\"
+    },
+    {
+      "word": "Q:secret.txt",
+      "form": "Q:\\secret.txt",
+      "walk": "Q:\\secret.txt"
+    },
+    {
+      "word": "q:\\x",
+      "form": "q:\\x",
+      "walk": "q:\\x"
+    },
+    {
+      "word": "C:src/a.js:x",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "a.:x",
+      "form": "C:\\tl-fake\\repo\\a.",
+      "walk": "a."
+    },
+    {
+      "word": "x/a.:y/z",
+      "form": "C:\\tl-fake\\repo\\x\\a.\\z",
+      "walk": "x\\a.\\z"
+    },
+    {
+      "word": "src/a.js:x.",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "src\\a.js"
+    },
+    {
+      "word": "http://host:80./x",
+      "form": "C:\\tl-fake\\repo\\http\\host\\x",
+      "walk": "http\\host\\x"
+    },
+    {
+      "word": ":(glob)src/**/*.js",
+      "form": "C:\\tl-fake\\repo\\**\\*.js",
+      "walk": "**\\*.js"
+    },
+    {
+      "word": "*.js",
+      "form": "C:\\tl-fake\\repo\\*.js",
+      "walk": "*.js"
+    },
+    {
+      "word": "src/*.js",
+      "form": "C:\\tl-fake\\repo\\src\\*.js",
+      "walk": "src\\*.js"
+    },
+    {
+      "word": "k[/../x",
+      "form": "C:\\tl-fake\\repo\\x",
+      "walk": "k[\\..\\x"
+    },
+    {
+      "word": "--x/../src/a.js",
+      "form": "C:\\tl-fake\\repo\\src\\a.js",
+      "walk": "--x\\..\\src\\a.js"
+    },
+    {
+      "word": "-t:",
+      "form": "C:\\tl-fake\\repo\\-t",
+      "walk": "-t"
+    },
+    {
+      "word": "console.log",
+      "form": "C:\\tl-fake\\repo\\console.log",
+      "walk": "console.log"
+    },
+    {
+      "word": "con-fig",
+      "form": "C:\\tl-fake\\repo\\con-fig",
+      "walk": "con-fig"
+    },
+    {
+      "word": "src/con/x",
+      "refused": true
+    },
+    {
+      "word": "C:NUL",
+      "refused": true
+    },
+    {
+      "word": "COM9.log",
+      "refused": true
+    },
+    {
+      "word": "LPT1 .txt",
+      "refused": true
+    },
+    {
+      "word": "auX",
+      "refused": true
+    }
+  ]
+}
