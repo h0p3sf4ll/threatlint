@@ -748,7 +748,15 @@ your machine to check a change: at page load they start the real Semgrep CLI.
   the limit), a `depth-*` row whose text lost the sentence its `title` repeats,
   a `bidi-*` row whose text or a `title` in it still holds U+202D or U+202E
   (the rows write the override as a reference, raw, in a code span and in a
-  title), any element or attribute left in a `sweep-*` row that the kernel's
+  title), a `bidi-*`, `direction-*` or `honest-rtl-*` row drawn in another
+  order than `DRAWN_ORDER` in `fixtures.cjs` records, or, when not recorded,
+  one whose characters outside right-to-left words (Latin letters, ASCII
+  digits, neutrals, a marker) are drawn from left to right in another order
+  than written, or that holds a right-to-left word at all (`capture.drawnOrder`
+  locates every character with a one-character `Range`; a run of characters
+  of the right-to-left blocks counts as one word, so joined Arabic letters and
+  fonts never decide the order, and what it compares is the same on Linux and
+  Windows), any element or attribute left in a `sweep-*` row that the kernel's
   lists (as `KERNEL_SANITIZE_CONFIG` writes them out) do not name (the rows
   hold every tag and attribute DOMPurify knows, plus `aria-*`, `data-*`, event
   handlers and `style`, so the allow-list is proven against the real

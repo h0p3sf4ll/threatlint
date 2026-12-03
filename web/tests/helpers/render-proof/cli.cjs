@@ -822,7 +822,7 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
-    'Markdown keeps its bidi override characters: the bidi rows are seen',
+    'Markdown keeps its bidi override characters: the bidi rows are seen, and drawn reordered',
     mutations.keepDirectionMarks,
     ['local #skills detail'],
     ({ problems }) =>
@@ -834,6 +834,9 @@ async function selfTest(renderer, head) {
             '<p proof-row=bidi-raw override>',
             '<div proof-row=bidi-code override>',
             '<p proof-row=bidi-title override>',
+            '<p proof-row=bidi-reference reordered: Fix src/app.js first.>',
+            '<p proof-row=bidi-raw reordered: Fix src/app.js first.>',
+            '<div proof-row=bidi-code reordered: Fix src/app.js first.>',
           ].every(entry => problem.detail.includes(entry)),
       ),
   );

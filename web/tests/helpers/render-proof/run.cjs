@@ -25,6 +25,7 @@ const crypto = require('node:crypto');
 const capture = require('./capture.cjs');
 const { ORIGIN, createSite, embedsOf } = require('./site.cjs');
 const { KERNEL_SANITIZE_CONFIG } = require('../markdown-sanitizer.cjs');
+const { DRAWN_ORDER } = require('./fixtures.cjs');
 
 // The kernel's lists as the tests write them out, not as the revision under proof holds them, so a
 // revision that allows one name more is seen by the sweep rows (capture.injections).
@@ -189,6 +190,9 @@ async function render(browser, options) {
       running,
       screenshot: shot ? crypto.createHash('sha256').update(shot).digest('hex') : null,
     };
+    // Text drawn in another order than it is written took over the page's direction: each such
+    // row joins the injections (capture.drawnOrder, against the recorded fixtures.DRAWN_ORDER).
+    report.injections.found.push(...(await page.evaluate(capture.drawnOrder, DRAWN_ORDER)));
     // Last, because it changes the page: everything hidden laid out, for the whitespace there.
     if (reveal) {
       const revealed = await page.evaluate(capture.rendered, { reveal: true });

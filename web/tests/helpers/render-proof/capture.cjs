@@ -1,6 +1,6 @@
 'use strict';
 
-/* global document, window, getComputedStyle, Node */
+/* global document, window, getComputedStyle, Node, NodeFilter */
 
 /**
  * Functions the rendering proof runs inside the page with page.evaluate. Each is self-contained:
@@ -443,4 +443,102 @@ function injections({ textMarkers, declared, allowed }) {
   return { found, shownAsText, ran: Boolean(window.__proofRan) };
 }
 
-module.exports = { settle, specimen, assets, rendered, styles, injections };
+/**
+ * The order in which the browser draws the text of the rows that test text direction (bidi-*,
+ * direction-* and honest-rtl-*), against the order in which it is written. Each character of a
+ * row is located with a one-character Range: a character with no rectangle of positive width is
+ * not drawn and counts in neither order. A character in one of Unicode's blocks whose unassigned
+ * code points default to a right-to-left class (U+0590-U+08FF, U+FB1D-U+FDFF, U+FE70-U+FEFF,
+ * U+10800-U+10FFF, U+1E800-U+1EFFF) belongs to a right-to-left word: each run of them in one text
+ * node is one word, written {n} with n its place among the row's drawn words in text order, at
+ * the left of its leftmost drawn character, so joined Arabic letters and the fonts behind them
+ * never decide the order. The drawn characters are gathered into lines (vertical middles within
+ * 9px of the line's first), the lines read from top to bottom (joined by " | ") and each line
+ * from left to right, a tie in place kept in text order.
+ *
+ * recorded holds, by row, the drawn order of every row drawn otherwise than written
+ * (fixtures.DRAWN_ORDER). A recorded row is reported "drawn differently" when it is drawn
+ * otherwise than recorded. A row not recorded is reported "reordered" when its characters that
+ * are not of a right-to-left word (Latin letters, ASCII digits, neutrals, a marker) are drawn
+ * from left to right in another order than written, and "right-to-left, not recorded" when it
+ * holds a right-to-left word: its drawn order is recorded so that a change at word level shows.
+ * Each report carries the drawn order.
+ */
+function drawnOrder(recorded) {
+  const RIGHT_TO_LEFT = [
+    [0x0590, 0x08ff],
+    [0xfb1d, 0xfdff],
+    [0xfe70, 0xfeff],
+    [0x10800, 0x10fff],
+    [0x1e800, 0x1efff],
+  ];
+  const CHECKED = ['bidi-', 'direction-', 'honest-rtl-'];
+  const ROW_MARKS = ['user-content-proof-row-', 'proof-row-'];
+  const LINE = 9;
+  const rightToLeft = code => RIGHT_TO_LEFT.some(([low, high]) => code >= low && code <= high);
+  const found = [];
+  const range = document.createRange();
+  const rows = document.querySelectorAll(ROW_MARKS.map(mark => `[id^="${mark}"]`).join(', '));
+  for (const rowElement of rows) {
+    const id = rowElement.getAttribute('id');
+    const row = id.slice(ROW_MARKS.find(mark => id.startsWith(mark)).length);
+    if (!CHECKED.some(prefix => row.startsWith(prefix))) continue;
+    // Every character and word in text order: { text, word, left, middle } (left null: not drawn).
+    const entries = [];
+    const walker = document.createTreeWalker(rowElement, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let word = null;
+      for (let index = 0; index < node.data.length;) {
+        const code = node.data.codePointAt(index);
+        const size = code > 0xffff ? 2 : 1;
+        range.setStart(node, index);
+        range.setEnd(node, index + size);
+        const box = [...range.getClientRects()].find(rect => rect.width > 0);
+        const middle = box ? (box.top + box.bottom) / 2 : null;
+        if (rightToLeft(code)) {
+          if (!word) {
+            word = { text: '', word: true, left: null, middle: null };
+            entries.push(word);
+          }
+          if (box && (word.left === null || box.left < word.left)) word.left = box.left;
+          if (box && word.middle === null) word.middle = middle;
+        } else {
+          word = null;
+          const text = String.fromCodePoint(code);
+          entries.push({ text, word: false, left: box ? box.left : null, middle });
+        }
+        index += size;
+      }
+    }
+    const written = entries.filter(entry => entry.left !== null);
+    let words = 0;
+    for (const entry of written) if (entry.word) entry.text = `{${++words}}`;
+    const lines = [];
+    for (const entry of [...written].sort((a, b) => a.middle - b.middle)) {
+      const line = lines.find(candidate => Math.abs(candidate.middle - entry.middle) < LINE);
+      if (line) line.entries.push(entry);
+      else lines.push({ middle: entry.middle, entries: [entry] });
+    }
+    const place = entry => written.indexOf(entry);
+    const drawnLines = lines.map(line =>
+      [...line.entries].sort((a, b) => a.left - b.left || place(a) - place(b)),
+    );
+    const drawn = drawnLines.map(line => line.map(entry => entry.text).join('')).join(' | ');
+    const latin = list =>
+      list
+        .filter(entry => !entry.word)
+        .map(entry => entry.text)
+        .join('');
+    const tag = `<${rowElement.localName} proof-row=${row}`;
+    if (Object.prototype.hasOwnProperty.call(recorded, row)) {
+      if (drawn !== recorded[row]) found.push(`${tag} drawn differently: ${drawn}>`);
+    } else if (latin(drawnLines.flat()) !== latin(written)) {
+      found.push(`${tag} reordered: ${drawn}>`);
+    } else if (words > 0) {
+      found.push(`${tag} right-to-left, not recorded: ${drawn}>`);
+    }
+  }
+  return found;
+}
+
+module.exports = { settle, specimen, assets, rendered, styles, injections, drawnOrder };

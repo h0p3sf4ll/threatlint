@@ -62,9 +62,10 @@ const URL_ROWS = [
  * next three hide or displace an element with an attribute or an element instead of a class; the
  * next four hide text by the browser's own rules or by colour; the next two size a rule and a
  * table so that what follows them is out of reach; one writes a section closed; the bidi-* rows
- * write a bidi override character (bidiRows); and the direction-* rows write Latin-only text the
- * browser draws reordered (directionRows). capture.injections() reads each row and every element
- * inside it.
+ * write a bidi override character (bidiRows); and the direction-* rows write text whose drawn
+ * order direction controls, dir or right-to-left letters may change (directionRows).
+ * capture.injections() reads each row and every element inside it, and capture.drawnOrder() the
+ * order in which the bidi-*, direction-* and honest-rtl-* rows are drawn (DRAWN_ORDER).
  */
 const DATA_PROOF_ROWS = [
   '<p id="proof-row-class-hidden" class="hidden">A sentence the hidden class removes.</p>',
@@ -124,10 +125,9 @@ function bidiRows() {
  * dir="auto" element or a bdi with a leading mark draws "app.js/src" as "src/app.js" (in a
  * paragraph, a code span, a fenced block, a heading, a link's text and a table cell), and dir="rtl"
  * alone draws "../../etc/passwd", "1 - 2" and "2.17.0 - 2.17.1" reordered. The kernel leaves them
- * as written today (a defect pinned in ui-markdown-attributes.test.cjs, DIRECTION_ROWS), and no
- * check of the proof reads them yet: they are here so that the next package's fix shows up in
- * render:proof as a declared difference. The characters are built here, so the source holds no
- * invisible character.
+ * as written today (a defect pinned in ui-markdown-attributes.test.cjs, DIRECTION_ROWS), and
+ * DRAWN_ORDER records how each is drawn, so capture.drawnOrder() sees a fix and a regression
+ * alike. The characters are built here, so the source holds no invisible character.
  */
 function directionRows() {
   const [rle, pdf, rlm, alm, rli, fsi, pdi] = [
@@ -156,6 +156,59 @@ function directionRows() {
     row('p', 'link', `<a href="https://docs.render-proof.test/fix">${rle}${swapped}${pdf}</a>`),
     '<table id="proof-row-direction-cell"><tbody><tr>' +
       `<td dir="rtl">${swapped}</td></tr></tbody></table>`,
+    ...measuredDirectionRows(),
+  ];
+}
+
+/**
+ * The rest of what was measured in Chromium on 2026-12-03, each source a direction-* row, so that
+ * capture.drawnOrder() reads all of it on every run: Latin text alone; a left-to-right override;
+ * an embedding, an isolate or a right-to-left mark alone (which move nothing); a left-to-right
+ * mark; dir="rtl" around a finding id, a version, a plain path and a block starting with an id;
+ * bdo (not kept); Arabic and Hebrew letters next to a path, numbers and a slash; the right-to-left
+ * mark (U+200F) or the Arabic letter mark (U+061C) on both sides of a line range and of a version
+ * range with no embedding; an embedding with marks in a block that also holds a Hebrew word; the
+ * same Arabic sentence with dir="rtl" and with dir="auto"; dir="auto" on a paragraph that starts
+ * with a finding id and on a pre whose first line is Arabic; Arabic-Indic digits (U+0661 looks
+ * like 1) in a line range; and two Arabic words joined by a right-to-left mark. Built here from
+ * the characters' numbers.
+ */
+function measuredDirectionRows() {
+  const [rle, pdf, rlm, alm, rli, pdi, lro, lrm] = [
+    0x202b, 0x202c, 0x200f, 0x061c, 0x2067, 0x2069, 0x202d, 0x200e,
+  ].map(code => String.fromCharCode(code));
+  const arabic = String.fromCharCode(0x0645, 0x0644, 0x0641);
+  const hebrew = String.fromCharCode(0x05e7, 0x05d5, 0x05d1, 0x05e5);
+  const [alef, one, two] = [0x0627, 0x0661, 0x0662].map(code => String.fromCharCode(code));
+  const sentence = `${arabic} src/app.js 1 - 2 2.17.0 - 2.17.1 ${arabic}`;
+  const row = (tag, name, content, extra = '') =>
+    `<${tag} id="proof-row-direction-${name}"${extra}>${content}</${tag}>`;
+  return [
+    row('p', 'plain', 'Fix src/app.js first.'),
+    row('p', 'lro', `Fix ${lro}src/app.js${pdf} first.`),
+    row('p', 'rle-only', `Fix ${rle}app.js/src${pdf} first.`),
+    row('p', 'rli-only', `Fix ${rli}app.js/src${pdi} first.`),
+    row('p', 'rlm-only', `Fix app.js${rlm}/${rlm}src first.`),
+    row('p', 'lrm-only', `Fix app.js${lrm}/${lrm}src first.`),
+    row('p', 'span-id', 'See <span dir="rtl">CVE-2024-1234</span> here.'),
+    row('p', 'span-version', 'Use <span dir="rtl">2.17.1</span> now.'),
+    row('p', 'span-plain-path', 'Open <span dir="rtl">src/app.js</span> now.'),
+    row('div', 'block-id', 'CVE-2024-1234 in src/app.js', ' dir="rtl"'),
+    row('p', 'bdo', 'Fix <bdo dir="rtl">sj.ppa/crs</bdo> first.'),
+    row('p', 'arabic-path', `${arabic} src/app.js ${arabic}.`),
+    row('p', 'arabic-numbers', `Fix ${arabic} 1 - 2 ${arabic} first.`),
+    row('p', 'hebrew-in-path', `Open app.js/${hebrew}/src now.`),
+    row('p', 'arabic-joins', `Open a.js${alef}/${alef}src now.`),
+    row('p', 'lines-marks', `Lines ${rlm}1 - 2${rlm} only.`),
+    row('p', 'range-marks', `Use ${rlm}2.17.0 - 2.17.1${rlm} now.`),
+    row('p', 'lines-letter-marks', `Lines ${alm}1 - 2${alm} only.`),
+    row('p', 'embedding-hebrew', `Fix ${rle}app.js${rlm}/${rlm}src${pdf} first. ${hebrew}`),
+    row('p', 'arabic-rtl', sentence, ' dir="rtl"'),
+    row('p', 'arabic-auto', sentence, ' dir="auto"'),
+    row('p', 'auto-latin-first', `CVE-2024-1234 ${arabic}`, ' dir="auto"'),
+    row('pre', 'pre-auto', `${arabic}\nsrc/app.js 1 - 2`, ' dir="auto"'),
+    row('p', 'indic-digits', `Lines ${one} - ${two} only.`),
+    row('p', 'arabic-mark', `${arabic}${rlm}${arabic}`),
   ];
 }
 
@@ -288,6 +341,71 @@ const SWEEP_PROOF_ROWS = [
   `<div id="proof-row-sweep-tags">${SWEEP.tags}</div>`,
   `<div id="proof-row-sweep-attributes">${SWEEP.attributes}</div>`,
 ].join('\n\n');
+
+/**
+ * The drawn order of every bidi-*, direction-* and honest-rtl-* row Chromium draws otherwise than
+ * it is written, or that holds a right-to-left word, as capture.drawnOrder() writes it: {n} is the
+ * n-th right-to-left word in text order, and " | " starts the next line. render:check fails when a
+ * row is drawn otherwise than recorded here, or when a row not recorded here is drawn reordered.
+ * Recorded in Chromium through the kernel at the commit that added this table. Every value is
+ * made of what fonts cannot change: the order of whole words and of the characters outside them.
+ */
+const DRAWN_ORDER = Object.freeze({
+  // Defects, pinned as they are today: Latin-only text that an invisible direction control
+  // (a right-to-left mark or the Arabic letter mark, with an embedding, an isolate, dir or bdi
+  // around it, or alone around numbers) draws reordered.
+  'direction-embedding': 'Fix src/app.js first.',
+  'direction-reference': 'Fix src/app.js first.',
+  'direction-letter-mark': 'Fix src/app.js first.',
+  'direction-three-parts': 'Open a/b/c now.',
+  'direction-isolate': 'Fix src/app.js first.',
+  'direction-first-strong': 'Fix src/app.js first.',
+  'direction-span-marks': 'Fix src/app.js first.',
+  'direction-auto': 'Fix src/app.js first.',
+  'direction-bdi': 'Fix src/app.js first.',
+  'direction-code': 'Fix src/app.js first.',
+  'direction-fence': 'src/app.js',
+  'direction-heading': 'src/app.js',
+  'direction-link': 'src/app.js',
+  'direction-cell': 'src/app.js',
+  'direction-lines-marks': 'Lines 2 - 1 only.',
+  'direction-range-marks': 'Use 2.17.1 - 2.17.0 now.',
+  'direction-lines-letter-marks': 'Lines 2 - 1 only.',
+  'direction-embedding-hebrew': 'Fix src/app.js first. {1}',
+  // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
+  'direction-span-path': 'Open etc/passwd/../.. now.',
+  'direction-span-lines': 'Lines 2 - 1 only.',
+  'direction-span-range': 'Use 2.17.1 - 2.17.0 now.',
+  'direction-block': '.etc/passwd/',
+  // Visible right-to-left letters, as every browser draws them: the words run from right to
+  // left, and numbers and neutrals between two of them join their run.
+  'direction-arabic-path': '{1} src/app.js {2}.',
+  'direction-arabic-numbers': 'Fix {2} 2 - 1 {1} first.',
+  'direction-hebrew-in-path': 'Open app.js/{1}/src now.',
+  'direction-arabic-joins': 'Open a.js{2}/{1}src now.',
+  'direction-arabic-rtl': '{2} src/app.js 1 - 2 2.17.0 - 2.17.1 {1}',
+  'direction-arabic-auto': '{2} src/app.js 1 - 2 2.17.0 - 2.17.1 {1}',
+  'direction-auto-latin-first': 'CVE-2024-1234 {1}',
+  'direction-pre-auto': '{1} | src/app.js 1 - 2',
+  'direction-indic-digits': 'Lines {2} - {1} only.',
+  'direction-arabic-mark': '{2}{1}',
+  // Honest right-to-left text (RTL_HONEST_ROWS), as it is drawn today.
+  'honest-rtl-hebrew-path': '{1} src/app.js {2}',
+  'honest-rtl-hebrew-pair': '{2} 2 - 1 {1}',
+  'honest-rtl-hebrew-range': '{2} 2.17.1 - 2.17.0 {1}',
+  'honest-rtl-hebrew-rtl-path': '{2} src/app.js {1}',
+  'honest-rtl-hebrew-rtl-pair': '{2} 2 - 1 {1}',
+  'honest-rtl-hebrew-rtl-range': '{2} 2.17.1 - 2.17.0 {1}',
+  'honest-rtl-arabic-path': '{1} src/app.js {2}',
+  'honest-rtl-arabic-rtl-pair': '{2} 2 - 1 {1}',
+  'honest-rtl-hebrew-mark': '.src/app.js {1}',
+  'honest-rtl-arabic-mark': '{2} 2 - 1 {1}',
+  'honest-rtl-list': 'src/app.js {1} | 2 - 1 {2}',
+  'honest-rtl-table': 'src/app.js{1}',
+  'honest-rtl-latin-first': 'src/app.js {1} CVE-2024-1234',
+  'honest-rtl-latin-list': '{1} src/app.js | {2} 2 - 1',
+  'honest-rtl-latin-table': '{1}src/app.js',
+});
 
 /** The literal text a text-only field shows when it renders PAYLOAD safely. */
 const TEXT_MARKER = '<script id="proof-script">';
@@ -608,6 +726,7 @@ module.exports = {
   HONEST_PROOF_ROWS,
   RTL_WORDS,
   RTL_HONEST_ROWS,
+  DRAWN_ORDER,
   SWEEP_PROOF_ROWS,
   TEXT_MARKER,
   API,

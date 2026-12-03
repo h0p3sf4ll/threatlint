@@ -1253,6 +1253,145 @@ describe('Feature: the rendering proof compares two revisions section by section
   });
 });
 
+/**
+ * A made-up page for capture.drawnOrder: rows of text nodes whose characters sit where the test
+ * says. A text node is [text, places]: places[i] is the drawn rectangle of the i-th UTF-16 unit as
+ * [left, top] (8px wide, 16px tall), [left, top, width] for another width, or null when the
+ * browser gives no rectangle.
+ */
+function drawnPage(rows) {
+  const elements = rows.map(([tag, name, nodes]) => {
+    const texts = nodes.map(([data, places]) => ({ data, places }));
+    return {
+      localName: tag,
+      texts,
+      getAttribute: attribute => (attribute === 'id' ? `user-content-proof-row-${name}` : null),
+    };
+  });
+  const document = {
+    querySelectorAll: () => elements,
+    createTreeWalker: root => {
+      let index = -1;
+      return { nextNode: () => root.texts[++index] ?? null };
+    },
+    createRange: () => {
+      const range = {};
+      range.setStart = (node, start) => Object.assign(range, { node, start });
+      range.setEnd = (node, end) => Object.assign(range, { end });
+      range.getClientRects = () => {
+        const place = range.node.places[range.start];
+        if (!place) return [];
+        const [left, top, width = 8] = place;
+        return [{ left, top, bottom: top + 16, width }];
+      };
+      return range;
+    },
+  };
+  // The page function runs in a context of its own, as in the browser; its list is copied out.
+  return recorded => [
+    ...require('node:vm').runInNewContext(`(${capture.drawnOrder})(recorded)`, {
+      document,
+      NodeFilter: { SHOW_TEXT: 4 },
+      recorded,
+    }),
+  ];
+}
+
+/** Places for text drawn from left to right on one line at top, one character every 8px. */
+const inLine = (text, top = 0, from = 0) => [...text].map((_, index) => [from + index * 8, top]);
+
+describe('Feature: the rendering proof reads the order in which text is drawn', () => {
+  const hebrew = String.fromCharCode(0x05e7, 0x05d5);
+  const arabic = String.fromCharCode(0x0645, 0x0644);
+  const mark = String.fromCharCode(0x200f);
+
+  it('Scenario: Given direction rows drawn as written, with two characters tied in place, a character with only a zero-width rectangle and one with none, when drawnOrder reads the page, then nothing is reported', () => {
+    const tied = [...inLine('ab'), [16, 0], [16, 0], ...inLine('cd', 0, 24)];
+    const read = drawnPage([
+      ['p', 'direction-plain', [['Fix src', inLine('Fix src')]]],
+      ['p', 'direction-tie', [['abXYcd', tied]]],
+      ['p', 'direction-marks', [[`a${mark}/${mark}b`, [[0, 0], [8, 0, 0], [8, 0], null, [16, 0]]]]],
+      [
+        'p',
+        'bidi-two-nodes',
+        [
+          ['Fix ', inLine('Fix ')],
+          ['src', inLine('src', 0, 32)],
+        ],
+      ],
+    ]);
+    assert.deepEqual(read({}), []);
+  });
+
+  it('Scenario: Given a direction row whose Latin text is drawn in another order, and a row of another name drawn the same way, when drawnOrder reads the page, then only the direction row is reported once, with what is drawn', () => {
+    // "app.js/src" drawn as "src/app.js": app.js at 32px, the slash at 24px, src at 0px.
+    const places = [...inLine('app.js', 0, 32), [24, 0], ...inLine('src')];
+    const read = drawnPage([
+      ['p', 'direction-swapped', [['app.js/src', places]]],
+      ['p', 'plain-swapped', [['app.js/src', places]]],
+    ]);
+    assert.deepEqual(read({}), ['<p proof-row=direction-swapped reordered: src/app.js>']);
+  });
+
+  it('Scenario: Given rows with right-to-left words whose Latin text keeps its order, when drawnOrder reads the page, then each word is one token numbered in text order, a row not recorded is reported with its drawn order, and a recorded row is reported only when it is drawn otherwise than recorded', () => {
+    // hebrew "x" arabic: the Arabic word drawn at the left, the Hebrew word at the right, and
+    // the letters of each word drawn right to left.
+    const text = `${hebrew} x ${arabic}`;
+    const places = [
+      [48, 0],
+      [40, 0],
+      [32, 0],
+      [24, 0],
+      [16, 0],
+      [8, 0],
+      [0, 0],
+    ];
+    const read = drawnPage([
+      ['p', 'honest-rtl-new', [[text, places]]],
+      ['p', 'honest-rtl-same', [[text, places]]],
+      ['p', 'honest-rtl-changed', [[text, places]]],
+    ]);
+    assert.deepEqual(read({ 'honest-rtl-same': '{2} x {1}', 'honest-rtl-changed': '{1} x {2}' }), [
+      '<p proof-row=honest-rtl-new right-to-left, not recorded: {2} x {1}>',
+      '<p proof-row=honest-rtl-changed drawn differently: {2} x {1}>',
+    ]);
+  });
+
+  it('Scenario: Given a row with right-to-left words whose numbers between them are drawn swapped, when drawnOrder reads the page, then it is reported reordered unless recorded, since the characters outside the words changed order', () => {
+    const text = `${hebrew} 1 - 2 ${arabic}`;
+    // Drawn: arabic, " 2 - 1 ", hebrew.
+    const places = [
+      ...[
+        [80, 0],
+        [72, 0],
+      ],
+      ...[
+        [64, 0],
+        [48, 0],
+        [40, 0],
+        [32, 0],
+        [24, 0],
+        [16, 0],
+      ],
+      ...[
+        [8, 0],
+        [0, 0],
+      ],
+    ];
+    const read = drawnPage([['p', 'direction-numbers', [[text, places]]]]);
+    assert.deepEqual(read({}), ['<p proof-row=direction-numbers reordered: {2} 2 - 1 {1}>']);
+    assert.deepEqual(read({ 'direction-numbers': '{2} 2 - 1 {1}' }), []);
+  });
+
+  it('Scenario: Given a row drawn on two lines, when drawnOrder reads the page, then the lines are read from top to bottom, characters within 9px of a line belong to it, and the lines are joined by " | "', () => {
+    const places = [...inLine('ab', 20), [0, 3], [8, 26]];
+    const read = drawnPage([['ul', 'direction-lines', [['abcd', places]]]]);
+    assert.deepEqual(read({ 'direction-lines': 'x' }), [
+      '<ul proof-row=direction-lines drawn differently: c | abd>',
+    ]);
+  });
+});
+
 describe('Feature: the self-test mutations change exactly what they claim', () => {
   const files = new Map([
     [
