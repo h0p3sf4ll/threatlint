@@ -370,10 +370,13 @@ function parse(file) {
  * a call named execFile, execFileSync, spawn, spawnSync, fork, exec or execSync, as a bare name
  * or a member (cp.spawn, cp['spawn']); a RegExp's exec() counts as a start too. A terminal or a
  * task the VS Code API starts (vscode.window.createTerminal, new vscode.ProcessExecution or
- * ShellExecution) counts as a start as well: it cannot take childOptions, so such a child takes
- * the user's PYTHONPATH as it is, empty and relative entries included, and runs in the workspace
- * folder by default. Every start that does not pass childOptions must be named, with its reason,
- * in VSCODE_START_EXCEPTIONS.
+ * ShellExecution) counts as a start as well, and never as covered, even with childOptions among
+ * its arguments: VS Code merges the env it is given into its own environment (TerminalOptions.env
+ * unless strictEnv is set, ProcessExecutionOptions.env, ShellExecutionOptions.env), so a key that
+ * childEnv leaves out stays inherited, and on macOS and Linux childOptions often gives no env at
+ * all. Such a child takes the user's PYTHONPATH as it is, empty and relative entries included, and
+ * runs in the workspace folder by default. Every start that is not covered must be named, with its
+ * reason, in VSCODE_START_EXCEPTIONS.
  *
  * What it cannot see: a start function held under another name (const run = cp.execFile, or
  * passed as a value), a member with a computed non-literal name, and require or import() with a
@@ -392,6 +395,8 @@ const STARTS = new Set([
   'ProcessExecution',
   'ShellExecution',
 ]);
+/** Starts through the VS Code API: childOptions cannot cover them, so each needs an exception. */
+const VSCODE_API_STARTS = new Set(['createTerminal', 'ProcessExecution', 'ShellExecution']);
 const VSCODE_CHILD_PROCESS = Object.freeze({
   'ide/vscode/extension.js': { childProcess: ['execFile'], starts: 2, withChildOptions: 2 },
   'ide/vscode/models.js': { childProcess: ['execFile'], starts: 1, withChildOptions: 1 },
@@ -486,12 +491,15 @@ function vscodeStartSummary(sources) {
     let withChildOptions = 0;
     for (const node of tree) {
       if (node.type !== 'CallExpression' && node.type !== 'NewExpression') continue;
-      if (!STARTS.has(calledName(node.callee))) continue;
+      const name = calledName(node.callee);
+      if (!STARTS.has(name)) continue;
       starts += 1;
-      const passes = node.arguments.some(
-        argument =>
-          argument.type === 'CallExpression' && calledName(argument.callee) === 'childOptions',
-      );
+      const passes =
+        !VSCODE_API_STARTS.has(name) &&
+        node.arguments.some(
+          argument =>
+            argument.type === 'CallExpression' && calledName(argument.callee) === 'childOptions',
+        );
       if (passes) withChildOptions += 1;
     }
     if (childProcess.length || starts) summary[file] = { childProcess, starts, withChildOptions };
@@ -668,6 +676,26 @@ describe('Feature: the VS Code start check fails on a start that skips childOpti
       );
       assert.notDeepEqual(summary, VSCODE_CHILD_PROCESS, line);
       assert.equal(uncoveredStarts(summary, VSCODE_START_EXCEPTIONS).length, 1, line);
+    }
+  });
+
+  it('Scenario: Given a terminal or a task started through the VS Code API with childOptions among its arguments when the starts are read then it still counts as a start without childOptions', () => {
+    for (const line of [
+      "new vscode.ProcessExecution('threatlint', ['guard'], childOptions({ cwd: folder }));",
+      'vscode.window.createTerminal(childOptions({ cwd: folder }));',
+      "new vscode.ShellExecution('threatlint guard', childOptions({ cwd: folder }));",
+    ]) {
+      const summary = vscodeStartSummary({ ...real, [extension]: `${real[extension]}\n${line}\n` });
+      assert.deepEqual(
+        summary[extension],
+        { childProcess: ['execFile'], starts: 3, withChildOptions: 2 },
+        line,
+      );
+      assert.deepEqual(
+        uncoveredStarts(summary, VSCODE_START_EXCEPTIONS),
+        [`${extension}: 1 without childOptions, 0 allowed`],
+        line,
+      );
     }
   });
 
