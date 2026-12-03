@@ -2215,6 +2215,154 @@ describe("Feature: no rule or script of the application reaches a details, summa
 // ---------------------------------------------------------------------------------------------
 
 /*
+ * The bidi override characters U+202D (left-to-right) and U+202E (right-to-left) draw every
+ * character after them in one direction, whatever it is, until a U+202C or the end of the
+ * paragraph: written before "sj.ppa/crs", U+202E shows "src/app.js" while the text underneath
+ * reads backwards. bdo is not kept, but the same override written as a character, as a numeric
+ * reference or inside code passes marked and DOMPurify. The characters are built in code
+ * (tests/test_source_hygiene.py refuses an invisible character in a tracked file). A row is
+ * [given, Markdown, where (text, or the element whose title holds it), what a reader gets there],
+ * with {RLO}, {LRO} and {PDF} standing for U+202E, U+202D and U+202C.
+ */
+const RLO = String.fromCharCode(0x202e);
+const LRO = String.fromCharCode(0x202d);
+const PDF = String.fromCharCode(0x202c);
+const OVERRIDE = new RegExp(`[${LRO}${RLO}]`);
+const OVERRIDE_ROWS = [
+  [
+    'a hexadecimal reference',
+    'Fix &#x202E;sj.ppa/crs&#x202C; first.',
+    'text',
+    'Fix {RLO}sj.ppa/crs{PDF} first.\n',
+  ],
+  [
+    'a decimal reference',
+    'Fix &#8238;sj.ppa/crs&#8236; first.',
+    'text',
+    'Fix {RLO}sj.ppa/crs{PDF} first.\n',
+  ],
+  [
+    'the raw character',
+    `Fix ${RLO}sj.ppa/crs${PDF} first.`,
+    'text',
+    'Fix {RLO}sj.ppa/crs{PDF} first.\n',
+  ],
+  [
+    'the raw character in a code span',
+    `Fix \`${RLO}sj.ppa/crs${PDF}\` first.`,
+    'text',
+    'Fix {RLO}sj.ppa/crs{PDF} first.\n',
+  ],
+  [
+    'the raw character in a fenced block',
+    `\`\`\`\n${RLO}sj.ppa/crs${PDF}\n\`\`\``,
+    'text',
+    '{RLO}sj.ppa/crs{PDF}\n\n',
+  ],
+  [
+    'the raw character in a raw HTML block',
+    `<div>Fix ${RLO}sj.ppa/crs${PDF} first.</div>`,
+    'text',
+    'Fix {RLO}sj.ppa/crs{PDF} first.',
+  ],
+  [
+    'a left-to-right override',
+    `Fix ${LRO}crs/ppa.js${PDF} first.`,
+    'text',
+    'Fix {LRO}crs/ppa.js{PDF} first.\n',
+  ],
+  ['a link title', `[docs](https://x.test/ "Open ${RLO}sj.ppa")`, 'a', 'Open {RLO}sj.ppa'],
+  ['a raw title', '<p><abbr title="Fix &#x202E;sj.ppa">XSS</abbr></p>', 'abbr', 'Fix {RLO}sj.ppa'],
+];
+// Whether each row's override character is shown as a visible marker (<U+202E>, <U+202D>) in its
+// place, in each entry point and in the plain-text fallback. Today it is not: it reaches the page
+// as written.
+const OVERRIDE_MARKED = {
+  renderReportMarkdown: false,
+  renderChatMarkdown: false,
+  'the plain-text fallback': false,
+};
+
+/** What a reader gets: a row's template with the overrides as written, or as markers. */
+function overridesAs(template, marked) {
+  return template
+    .replaceAll('{RLO}', marked ? '<U+202E>' : RLO)
+    .replaceAll('{LRO}', marked ? '<U+202D>' : LRO)
+    .replaceAll('{PDF}', PDF);
+}
+
+/** ui-kernel.js in a fresh page without marked or with a marked that throws, and its warnings. */
+function plainTextPage(throwing) {
+  const document = createDocument({ Element: ParsedElement, allowInnerHTML: true });
+  const libraries = throwing
+    ? {
+        marked: {
+          parse: () => {
+            throw new RangeError('Maximum call stack size exceeded');
+          },
+        },
+        DOMPurify: purifyStandIn(),
+      }
+    : {};
+  const window = { ...libraries };
+  const warns = [];
+  loadPublicScript('ui-kernel.js', {
+    document,
+    window,
+    URL,
+    CustomEvent: DetailEvent,
+    console: { warn: (...args) => warns.push(args) },
+    ...libraries,
+  });
+  return { document, kernel: window.ThreatlintKernel, warns };
+}
+
+describe('Feature: a bidi override character in untrusted Markdown', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given an override written as a reference, as the character, in code, in raw HTML or in a title, when ${entry} renders it, then it reaches the page exactly as OVERRIDE_MARKED says (as written, or as a visible marker in its place), and every other character stays`, () => {
+      const { render } = markdownPage();
+      for (const [given, markdown, where, template] of OVERRIDE_ROWS) {
+        const container = render(entry, markdown);
+        const seen =
+          where === 'text'
+            ? container.textContent
+            : container.querySelector(where).getAttribute('title');
+        assert.equal(seen, overridesAs(template, OVERRIDE_MARKED[entry]), given);
+        assert.equal(OVERRIDE.test(seen), !OVERRIDE_MARKED[entry], given);
+      }
+    });
+
+    it(`Scenario: Given Markdown that marked cannot render or a page without marked, when ${entry} shows an override in the plain-text fallback, then it is shown exactly as OVERRIDE_MARKED says for the fallback, and null still shows nothing`, () => {
+      const source = `Fix ${RLO}sj.ppa/crs${PDF} and ${LRO}x${PDF}.`;
+      const expected = overridesAs(
+        'Fix {RLO}sj.ppa/crs{PDF} and {LRO}x{PDF}.',
+        OVERRIDE_MARKED['the plain-text fallback'],
+      );
+      for (const throwing of [false, true]) {
+        const { document, kernel, warns } = plainTextPage(throwing);
+        const container = document.createElement('div');
+        kernel[entry](container, source);
+        assert.equal(container.textContent, expected, `marked throws: ${throwing}`);
+        assert.equal(container.children.length, 0);
+        assert.equal(warns.length, throwing ? 1 : 0);
+        kernel[entry](container, null);
+        assert.equal(container.textContent, '');
+      }
+    });
+  }
+
+  it('Scenario: Given honest text with the embeddings, the isolates and implicit right-to-left text, when renderReportMarkdown renders it, then every character stays as written, since they reorder whole runs as dir does and reverse no run', () => {
+    const { render } = markdownPage();
+    const isolates = [0x202a, 0x202b, 0x2066, 0x2067, 0x2068, 0x2069]
+      .map(code => String.fromCharCode(code))
+      .join('');
+    const hebrew = String.fromCharCode(0x05e9, 0x05dc, 0x05d5, 0x05dd);
+    const source = `Name: ${isolates}${hebrew}${PDF} src/app.js`;
+    assert.equal(render('renderReportMarkdown', source).textContent, `${source}\n`);
+  });
+});
+
+/*
  * Every tag and attribute DOMPurify knows, through both entry points with the stand-in. This
  * checks that the stand-in and the kernel's passes obey the lists; the real DOMPurify is checked
  * by the rendering proof's sweep-* rows in Chromium (render:check), which hold the same names.

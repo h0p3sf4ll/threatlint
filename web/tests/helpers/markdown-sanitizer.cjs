@@ -25,7 +25,8 @@
  *   the kernel's link pass and the hostile-URL table cover them, and the rendering proof runs the
  *   real DOMPurify in Chromium.
  * - parseMarkup(html) and toFake(document, nodes): the small markup reader both use, for the
- *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements).
+ *   markup marked writes (elements, attributes in quotes or bare, text, comments, void elements,
+ *   the named references marked writes and every numeric one, which the browser decodes too).
  */
 
 const fs = require('node:fs');
@@ -170,8 +171,18 @@ function sweepMarkup() {
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+/** A numeric reference as the browser reads it: one past U+10FFFF, or a surrogate, is U+FFFD. */
+function codePointOf(reference) {
+  const hex = /^#x/i.test(reference);
+  const value = parseInt(reference.slice(hex ? 2 : 1), hex ? 16 : 10);
+  const valid = value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff);
+  return String.fromCodePoint(valid ? value : 0xfffd);
+}
 const decode = text =>
-  text.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_whole, name) => ENTITIES[name]);
+  text.replace(
+    /&(amp|lt|gt|quot|apos|#39|#[xX][0-9a-fA-F]+|#[0-9]+);/g,
+    (_whole, name) => ENTITIES[name] ?? codePointOf(name),
+  );
 const escapeText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escapeAttribute = text => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
