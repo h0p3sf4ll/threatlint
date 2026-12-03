@@ -2458,10 +2458,10 @@
   },
   "appsec-secrets-scanner": {
    "javascript": {
-    "sha256": "e8aa27b427a744bf1938b5fd9e102be3bfeb2eef5fe8ca3db78b7de8b664341c"
+    "sha256": "2a810b9cb7970a5734c566d6c7b899240fe51b1d648cba931f9acabb0b4f6f23"
    },
    "python": {
-    "sha256": "e8aa27b427a744bf1938b5fd9e102be3bfeb2eef5fe8ca3db78b7de8b664341c"
+    "sha256": "2a810b9cb7970a5734c566d6c7b899240fe51b1d648cba931f9acabb0b4f6f23"
    },
    "requirements": {
     "both": [

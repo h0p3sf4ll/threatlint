@@ -53,7 +53,7 @@ Scan the entire repository for these patterns using `grep -rn` or `git grep`:
 - Slack: `xoxb-`, `xoxp-`, `xoxa-`, `xoxs-`
 - SendGrid: `SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}`
 - Anthropic: `sk-ant-[A-Za-z0-9_-]{95}`
-- OpenAI: `sk-[A-Za-z0-9]{48}`
+- OpenAI: `sk-[A-Za-z0-9]{48}`, `sk-proj-`
 - Generic: `Bearer [A-Za-z0-9+/]{20,}`, `token\s*[:=]\s*['"][A-Za-z0-9+/_-]{20,}`
 
 **Private Keys and Certificates**

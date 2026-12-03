@@ -545,6 +545,26 @@ def test_given_the_copilot_secrets_scanner_when_read_then_it_quotes_only_a_maske
     assert "75%" not in text
 
 
+# The secrets scanner's OpenAI patterns find a project key and the older key shape, and still not
+# an Anthropic key, so a finding names the right provider (sign-off item CON-04).
+def test_given_the_openai_patterns_when_matched_then_project_keys_match_and_anthropic_keys_do_not():
+    lines = [
+        line
+        for line in role("appsec-secrets-scanner").splitlines()
+        if line.startswith("- OpenAI: ")
+    ]
+    assert lines == ["- OpenAI: `sk-[A-Za-z0-9]{48}`, `sk-proj-`"]
+    patterns = [re.compile(pattern) for pattern in re.findall(r"`([^`]+)`", lines[0])]
+
+    def matches(value):
+        return any(pattern.search(value) for pattern in patterns)
+
+    assert matches("sk-proj-" + "Ab3_x-" * 6 + "Zq9w")  # sk-proj- plus 40 characters
+    assert matches("sk-" + "a1B2" * 12)  # sk- plus 48 letters and digits
+    assert not matches("sk-ant-api03-" + "c" * 95)
+    assert not matches("sk-ant-synthetic-key-000000000001")
+
+
 SSRF_LINE = (
     "- Missing or insufficient SSRF protection: only blocking `localhost` but not "
     "`169.254.169.254` (AWS IMDS), `::1` (IPv6 loopback), `fc00::/7` (IPv6 unique local "
