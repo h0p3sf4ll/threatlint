@@ -284,7 +284,7 @@ function createAwsParameters({
       {
         env: {
           ...env,
-          PYTHONPATH: [root, env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+          PYTHONPATH: workflow().childPythonPath(env.PYTHONPATH, root),
           PYTHONIOENCODING: 'utf-8',
           AWS_PAGER: '',
         },

@@ -1,8 +1,7 @@
 'use strict';
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const path = require('node:path');
-const { python, pythonPath, pythonArgs } = require('./python-cli.cjs');
+const { python, pythonArgs, childPythonPath } = require('./python-cli.cjs');
 const { semgrepToken } = require('./semgrep-cloud.cjs');
 const execute = promisify(execFile);
 let cached, pending;
@@ -12,7 +11,7 @@ async function status() {
   pending = (async () => {
     const env = {
       ...process.env,
-      PYTHONPATH: [pythonPath(), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+      PYTHONPATH: childPythonPath(process.env.PYTHONPATH),
     };
     try {
       const local = await execute(

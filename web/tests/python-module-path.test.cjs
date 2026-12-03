@@ -325,15 +325,6 @@ function userPythonPath(t, entries) {
   return other;
 }
 
-/** Defect, pinned as it is today: the child imports the made-up module from its working folder. */
-function assertImportsFromWorkingFolder(t, start) {
-  assert.equal(start.options.cwd, undefined, 'the child inherits the Workbench folder');
-  const { folder, name } = plantProbe(t);
-  const result = replay(start, `import ${name}; print(${name}.__file__)`, folder);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(sameFile(result.stdout.trim(), path.join(folder, `${name}.py`)), result.stdout);
-}
-
 describe(
   'Feature: a Workbench Python child ignores PYTHONPATH entries that name its working folder',
   { skip: SKIP },
@@ -347,15 +338,15 @@ describe(
       ['the *-Shell fleet collector starts its CLI child', START.shellFleet],
       ['AWS sign-in starts its CLI child', START.awsSignIn],
     ]) {
-      it(`Scenario: Defect, pinned as it is today: Given a PYTHONPATH with an empty entry, when ${label}, then the child imports a made-up module from the working folder`, async t => {
+      it(`Scenario: Given a PYTHONPATH with an empty entry, when ${label}, then the child does not import a made-up module from the working folder`, async t => {
         userPythonPath(t, ['']);
-        assertImportsFromWorkingFolder(t, await start(t));
+        assertIgnoresWorkingFolder(t, await start(t));
       });
     }
 
-    it('Scenario: Defect, pinned as it is today: Given a PYTHONPATH with a "." entry, when runCli starts the CLI child, then the child imports a made-up module from the working folder', async t => {
+    it('Scenario: Given a PYTHONPATH with a "." entry, when runCli starts the CLI child, then the child does not import a made-up module from the working folder', async t => {
       userPythonPath(t, ['.']);
-      assertImportsFromWorkingFolder(t, await START.runCli());
+      assertIgnoresWorkingFolder(t, await START.runCli());
     });
 
     it('Scenario: Given a PYTHONPATH with an empty entry and an absolute folder, when runCli starts the CLI child, then a module in that absolute folder is still imported', async t => {

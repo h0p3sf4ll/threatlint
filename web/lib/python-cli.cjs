@@ -32,6 +32,22 @@ function pythonArgs(args) {
   return ['-P', ...args];
 }
 
+/**
+ * The absolute entries of a PYTHONPATH value. Python makes every entry absolute against the
+ * child's working folder, so an empty entry (a leading, doubled or trailing separator) or a
+ * relative one such as "." names that folder again, which -P cannot leave out.
+ */
+function absoluteEntries(value) {
+  return String(value || '')
+    .split(path.delimiter)
+    .filter(entry => path.isAbsolute(entry));
+}
+
+/** The PYTHONPATH of a Workbench Python child: the package, then the absolute entries of extra. */
+function childPythonPath(extra, root = pythonPath()) {
+  return [root, ...absoluteEntries(extra)].join(path.delimiter);
+}
+
 // The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
 let chosenPython;
 function python() {
@@ -51,7 +67,16 @@ function python() {
     const probe = spawnSync(
       file,
       pythonArgs(['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))']),
-      { encoding: 'utf8', timeout: 10_000, windowsHide: true },
+      {
+        encoding: 'utf8',
+        timeout: 10_000,
+        windowsHide: true,
+        // Python reads an empty PYTHONPATH as unset.
+        env: {
+          ...process.env,
+          PYTHONPATH: absoluteEntries(process.env.PYTHONPATH).join(path.delimiter),
+        },
+      },
     );
     return Number(probe.stdout?.trim()) || 0;
   };
@@ -64,7 +89,7 @@ function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
   if (signal?.aborted)
     return Promise.reject(Object.assign(new Error('Run cancelled'), { name: 'AbortError' }));
   const python = module.exports.python();
-  const pythonpath = [pythonPath(), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
+  const pythonpath = childPythonPath(process.env.PYTHONPATH);
   return new Promise((resolve, reject) => {
     const child = spawnImpl(
       python,
@@ -130,4 +155,13 @@ async function setupStatus(cli = runCli, env = {}) {
   }
 }
 
-module.exports = { pythonPath, python, runCli, lastLine, errorOf, setupStatus, pythonArgs };
+module.exports = {
+  pythonPath,
+  python,
+  runCli,
+  lastLine,
+  errorOf,
+  setupStatus,
+  pythonArgs,
+  childPythonPath,
+};

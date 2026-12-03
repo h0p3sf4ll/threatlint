@@ -28,9 +28,7 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
 
   /** Run `threatlint sidekick <args>`; resolve {code, json, error}. */
   function cli(args, input, onLine) {
-    const pythonpath = [pythonCli.pythonPath(), process.env.PYTHONPATH]
-      .filter(Boolean)
-      .join(path.delimiter);
+    const pythonpath = pythonCli.childPythonPath(process.env.PYTHONPATH);
     return new Promise((resolve, reject) => {
       const child = spawn(
         pythonCli.python(),

@@ -45,6 +45,7 @@ describe('Feature: avit-batch re-exports the launcher it no longer owns', () => 
       'errorOf',
       'setupStatus',
       'pythonArgs',
+      'childPythonPath',
     ]);
   });
 });
