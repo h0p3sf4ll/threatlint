@@ -171,6 +171,22 @@ describe('Feature: the JavaScript prompt marker kernel', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
+  it('Scenario: Given the update variable and a temporary folder when goldens are written then the render guard lets the writes through and each file equals the checked-in golden', async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-prompt-goldens-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const written = await kernel.writeGoldens({ THREATLINT_UPDATE_PROMPT_GOLDENS: '1' }, root);
+    assert.ok(written.length > 0);
+    for (const file of written) {
+      const relative = path.relative(root, file);
+      const [surfaceName, name] = relative.split(path.sep);
+      assert.equal(
+        fs.readFileSync(file, 'utf8'),
+        fs.readFileSync(kernel.goldenPath(surfaceName, name.slice(0, -4)), 'utf8'),
+        relative,
+      );
+    }
+  });
+
   it('Scenario: Given a data folder other than the repository data when checked then the kernel refuses it', () => {
     assert.throws(() => kernel.checkDataDir(os.tmpdir()), /THREATLINT_DATA_DIR/);
     assert.doesNotThrow(() => kernel.checkDataDir(DATA));
@@ -405,6 +421,99 @@ describe('Feature: a renderer starts no process and opens no connection', () => 
         assert.rejects(kernel.render('js.sample', 'one'), /guard violated: /),
       );
     });
+
+  // Each way a renderer could change a file outside its temporary folder. `outside` is a folder the
+  // test made (outside any render) holding one file, kept.txt; each write must leave it as it was.
+  const writes = {
+    writeFileSync: outside => fs.writeFileSync(path.join(outside, 'new.txt'), 'x'),
+    'fs.promises.writeFile': outside => fs.promises.writeFile(path.join(outside, 'new.txt'), 'x'),
+    appendFileSync: outside => fs.appendFileSync(path.join(outside, 'kept.txt'), 'x'),
+    mkdirSync: outside => fs.mkdirSync(path.join(outside, 'new'), { recursive: true }),
+    'fs.promises.mkdir': outside => fs.promises.mkdir(path.join(outside, 'new')),
+    renameSync: outside =>
+      kernel.withScratch(scratch => {
+        fs.writeFileSync(path.join(scratch, 'moved.txt'), 'x');
+        fs.renameSync(path.join(scratch, 'moved.txt'), path.join(outside, 'new.txt'));
+      }),
+    copyFileSync: outside =>
+      fs.copyFileSync(path.join(outside, 'kept.txt'), path.join(outside, 'new.txt')),
+    rmSync: outside => fs.rmSync(path.join(outside, 'kept.txt')),
+    unlinkSync: outside => fs.unlinkSync(path.join(outside, 'kept.txt')),
+    openSync: outside => fs.closeSync(fs.openSync(path.join(outside, 'new.txt'), 'w')),
+    createWriteStream: outside =>
+      new Promise((resolve, reject) => {
+        const stream = fs.createWriteStream(path.join(outside, 'new.txt'));
+        stream.on('error', reject);
+        stream.end('x', resolve);
+      }),
+    mkdtempSync: outside => fs.mkdtempSync(path.join(outside, 'new-')),
+    'a link inside the temporary folder that points outside': outside =>
+      kernel.withScratch(scratch => {
+        const link = path.join(scratch, 'link');
+        fs.symlinkSync(outside, link, 'junction');
+        fs.writeFileSync(path.join(link, 'new.txt'), 'x');
+      }),
+  };
+  const outsideFolder = t => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-guard-test-'));
+    fs.writeFileSync(path.join(folder, 'kept.txt'), 'kept');
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    return folder;
+  };
+  const listing = folder =>
+    fs
+      .readdirSync(folder)
+      .sort()
+      .map(name => [name, fs.readFileSync(path.join(folder, name), 'utf8')]);
+
+  for (const [name, write] of Object.entries(writes))
+    it(`Scenario: Given a renderer that writes outside its temporary folder through ${name} when rendered then the render fails even though the renderer caught the refusal and the folder is unchanged`, async t => {
+      const outside = outsideFolder(t);
+      const found = sampleSurface({
+        render: async () => {
+          try {
+            await write(outside);
+          } catch {
+            // code under test that swallows the refusal still fails the render
+          }
+          return { text: sampleExpansion(), inputs: {} };
+        },
+      });
+      await withSurface(found, () =>
+        assert.rejects(kernel.render('js.sample', 'one'), /guard violated: .*outside/),
+      );
+      assert.deepEqual(listing(outside), [['kept.txt', 'kept']]);
+    });
+
+  it('Scenario: Given a renderer that writes, renames and removes files in its temporary folder when rendered then the render succeeds and the folder is gone afterwards', async () => {
+    let kept = null;
+    const found = sampleSurface({
+      render: () =>
+        kernel.withScratch(async scratch => {
+          kept = scratch;
+          fs.mkdirSync(path.join(scratch, 'a', 'b'), { recursive: true });
+          fs.writeFileSync(path.join(scratch, 'a', 'b', 'one.txt'), 'x');
+          await fs.promises.appendFile(path.join(scratch, 'a', 'b', 'one.txt'), 'y');
+          fs.renameSync(path.join(scratch, 'a', 'b', 'one.txt'), path.join(scratch, 'two.txt'));
+          fs.copyFileSync(path.join(scratch, 'two.txt'), path.join(scratch, 'three.txt'));
+          fs.rmSync(path.join(scratch, 'a'), { recursive: true });
+          return { text: sampleExpansion(), inputs: {} };
+        }),
+    });
+    await withSurface(found, async () => {
+      assert.equal((await kernel.render('js.sample', 'one')).text, sampleExpansion());
+    });
+    assert.equal(fs.existsSync(kept), false);
+  });
+
+  it('Scenario: Given no render is running when a module writes anywhere then the guard lets it through', t => {
+    const outside = outsideFolder(t);
+    fs.writeFileSync(path.join(outside, 'new.txt'), 'x');
+    assert.deepEqual(listing(outside), [
+      ['kept.txt', 'kept'],
+      ['new.txt', 'x'],
+    ]);
+  });
 
   it('Scenario: Given a refused render when the next render is clean then the refusal does not carry over and the error of a failing renderer is kept', async () => {
     await assert.rejects(

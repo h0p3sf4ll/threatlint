@@ -187,30 +187,143 @@ function machinePaths(text) {
   return [...text.matchAll(MACHINE_PATH)].map(match => match[0]);
 }
 
-/** Run `work` with a temporary folder that is removed afterwards, whatever happens. */
+// The file-system functions withScratch makes and removes its folder with, taken before the guard
+// wraps them: the folder's parent is the system temporary folder, which a render may not write.
+const FS_ORIGINAL = Object.freeze({ mkdtempSync: fs.mkdtempSync, rmSync: fs.rmSync });
+
+/**
+ * Run `work` with a temporary folder that is removed afterwards, whatever happens. While it lives,
+ * it is a folder a guarded render may write in.
+ */
 async function withScratch(work) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), TEMPORARY_PREFIX));
+  const root = FS_ORIGINAL.mkdtempSync(path.join(os.tmpdir(), TEMPORARY_PREFIX));
+  const key = comparable(fs.realpathSync.native(root));
+  GUARD.roots.add(key);
   try {
     return await work(root);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    GUARD.roots.delete(key);
+    FS_ORIGINAL.rmSync(root, { recursive: true, force: true });
   }
 }
 
-// ── Guard: a renderer starts no process and opens no connection ──────────────────────────────────
+// ── Guard: a renderer starts no process, opens no connection and writes only its own folder ───────
 //
 // Every render runs inside withGuard. While one runs, each way Node starts a process (spawn, exec,
 // execFile and fork, which all end in ChildProcess.prototype.spawn, and spawnSync, execSync and
 // execFileSync) and each way it reaches the network (net and tls connects, which http, https, ws and
 // fetch end in; http and https requests; dns lookups; globalThis.fetch) is refused, loopback
-// included, and recorded. A recorded refusal fails the render even when the code under test caught
-// it, so a fake that a move or rename leaves unapplied fails here instead of starting the real
-// Semgrep or Codex CLI. The wrappers are installed once, when this file loads, and call the original
-// whenever no render runs, so a module a render loads keeps working afterwards. Not covered: a
-// module loaded before this file that kept its own reference to a synchronous child_process
-// function (the asynchronous ones still end in the prototype).
+// included, and recorded. So is each file-system write whose path, after links are resolved, is not
+// inside a folder withScratch made for the render (FS_WRITES: writes, appends, opens for writing,
+// write streams, folders made or removed, renames, copies, links, removals, truncation and mode or
+// time changes, in fs and fs.promises). A recorded refusal fails the render even when the code under
+// test caught it, so a fake that a move or rename leaves unapplied fails here instead of starting the
+// real Semgrep or Codex CLI or writing into the home folder. The wrappers are installed once, when
+// this file loads, and call the original whenever no render runs, so a module a render loads keeps
+// working afterwards. Not covered: a module loaded before this file that kept its own reference to
+// a synchronous child_process function or to an fs function (the asynchronous child_process ones
+// still end in the prototype), and a write through a file descriptor opened before the render.
 
-const GUARD = { active: false, violations: [] };
+const GUARD = { active: false, violations: [], roots: new Set() };
+
+/** A path in the form the guard compares: Windows paths ignore case. */
+function comparable(file) {
+  return process.platform === 'win32' ? file.toLowerCase() : file;
+}
+
+/**
+ * Where a write to `target` would land, with every link that exists resolved; null for a file
+ * descriptor (it was opened through the guarded open) or a missing path. A dangling link is
+ * returned unresolved, so it is never inside a folder and a write through it is refused.
+ */
+function writeTarget(target) {
+  if (target === null || target === undefined || typeof target === 'number') return null;
+  const text =
+    target instanceof URL
+      ? require('node:url').fileURLToPath(target)
+      : Buffer.isBuffer(target)
+        ? target.toString('utf8')
+        : String(target);
+  let existing = path.resolve(text);
+  const rest = [];
+  for (;;) {
+    try {
+      return comparable(path.join(fs.realpathSync.native(existing), ...rest));
+    } catch {
+      let present = false;
+      try {
+        present = Boolean(fs.lstatSync(existing));
+      } catch {
+        present = false;
+      }
+      const parent = path.dirname(existing);
+      if (present || parent === existing) return `dangling or unreadable: ${existing}`;
+      rest.unshift(path.basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+function insideScratch(real) {
+  for (const root of GUARD.roots)
+    if (real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep))
+      return true;
+  return false;
+}
+
+const WRITE_OPEN_FLAGS =
+  fs.constants.O_WRONLY |
+  fs.constants.O_RDWR |
+  fs.constants.O_CREAT |
+  fs.constants.O_APPEND |
+  fs.constants.O_TRUNC;
+
+/** Whether open flags (a string such as 'w' or 'r+', or a number) can change the file. */
+function opensForWriting(flags) {
+  if (flags === undefined || flags === null) return false;
+  if (typeof flags === 'number') return (flags & WRITE_OPEN_FLAGS) !== 0;
+  return /[wa+]/.test(String(flags));
+}
+
+// name -> the argument positions that name a path the call changes. open and openSync change a file
+// only when their flags (argument 1) open it for writing.
+const FS_WRITES = Object.freeze({
+  writeFile: [0],
+  appendFile: [0],
+  createWriteStream: [0],
+  open: [0],
+  mkdir: [0],
+  mkdtemp: [0],
+  rename: [0, 1],
+  copyFile: [1],
+  cp: [1],
+  symlink: [1],
+  link: [1],
+  rm: [0],
+  rmdir: [0],
+  unlink: [0],
+  truncate: [0],
+  chmod: [0],
+  utimes: [0],
+});
+const OPENS = new Set(['open', 'openSync']);
+
+function guardWrite(target, name, label, positions) {
+  const original = target[name];
+  if (typeof original !== 'function') return;
+  const guarded = function (...args) {
+    if (GUARD.active && (!OPENS.has(name) || opensForWriting(args[1])))
+      for (const index of positions) {
+        const real = writeTarget(args[index]);
+        if (real !== null && !insideScratch(real))
+          refuse(`${label} outside the temporary folder: ${real}`);
+      }
+    return original.apply(this, args);
+  };
+  const { promisify } = require('node:util');
+  if (original[promisify.custom]) guarded[promisify.custom] = original[promisify.custom];
+  target[name] = guarded;
+}
 
 function refuse(what) {
   GUARD.violations.push(what);
@@ -252,6 +365,11 @@ function installGuard() {
   for (const name of ['lookup', 'lookupService', 'resolve', 'resolve4', 'resolve6', 'resolveAny'])
     guardFunction(dns.promises, name, `dns.promises.${name}`);
   guardFunction(globalThis, 'fetch', 'fetch');
+  for (const [name, positions] of Object.entries(FS_WRITES)) {
+    guardWrite(fs, name, `fs.${name}`, positions);
+    guardWrite(fs, `${name}Sync`, `fs.${name}Sync`, positions);
+    guardWrite(fs.promises, name, `fs.promises.${name}`, positions);
+  }
 }
 installGuard();
 
