@@ -484,6 +484,24 @@ function editorFor(fileUri, file, line) {
 }
 
 const execs = state => state.log.filter(entry => entry[0] === 'exec').map(entry => entry[1]);
+
+const SEARCH_RULE = 'NoDefaultCurrentDirectoryInExePath';
+const hasSearchRule = env =>
+  Object.keys(env).some(name => name.toUpperCase() === SEARCH_RULE.toUpperCase());
+
+/**
+ * A child's options without `env`, after checking it: on Windows a copy of this process's
+ * environment that carries NoDefaultCurrentDirectoryInExePath; elsewhere none (inherited).
+ */
+function withoutChildEnv(options) {
+  const { env, ...rest } = options;
+  if (process.platform !== 'win32') assert.equal('env' in options, false);
+  else {
+    assert.notEqual(env, process.env);
+    assert.equal(hasSearchRule(env), true);
+  }
+  return rest;
+}
 const asked = state => state.log.filter(entry => entry[0] === 'ask').length;
 
 describe('Feature: VS Code extension starts CLIs without a shell', () => {
@@ -506,7 +524,7 @@ describe('Feature: VS Code extension starts CLIs without a shell', () => {
         timeout: 120_000,
         windowsHide: true,
       };
-      assert.deepEqual(call.options, options);
+      assert.deepEqual(withoutChildEnv(call.options), options);
     },
   );
 
@@ -521,7 +539,7 @@ describe('Feature: VS Code extension starts CLIs without a shell', () => {
       const [call] = execs(state);
       assert.equal(call.file, CUSTOM_THREATLINT);
       assert.deepEqual(call.args, ['ide', 'install', '--target', state.folder]);
-      assert.deepEqual(call.options, { windowsHide: true });
+      assert.deepEqual(withoutChildEnv(call.options), { windowsHide: true });
     },
   );
 });
@@ -756,6 +774,44 @@ describe('Feature: VS Code never starts a program from the workspace folder', ()
           [full, '-p'],
         ],
       );
+    },
+  );
+
+  it(
+    'Scenario: Given an extension host without NoDefaultCurrentDirectoryInExePath when a file is ' +
+      'scanned, a finding explained and instructions installed then every child gets it in its own ' +
+      'environment and the host environment stays without it',
+    { skip: WINDOWS_ONLY },
+    async t => {
+      const previous = process.env[SEARCH_RULE];
+      delete process.env[SEARCH_RULE];
+      t.after(() => {
+        if (previous !== undefined) process.env[SEARCH_RULE] = previous;
+      });
+      const state = extensionState();
+      const model = { vendor: 'claude-cli', id: 'opus', name: 'Opus (latest)' };
+      state.globalState = { 'threatlint.model': model, 'threatlint.modelConsent': ['claude-cli'] };
+      const loaded = loadExtension(t, state);
+      const file = path.join(state.folder, 'app.js');
+      state.editor = editorFor(loaded.fileUri, file, 4);
+      state.reply = (_file, args) => ({ stdout: args[0] === 'guard' ? finding(file) : 'ok' });
+
+      await loaded.commands.get('threatlint.scanFile')();
+      await loaded.commands.get('threatlint.explainFinding')();
+      await loaded.commands.get('threatlint.installInstructions')();
+
+      const calls = execs(state);
+      assert.deepEqual(
+        calls.map(call => call.args[0]),
+        ['guard', '--version', '-p', 'ide'],
+      );
+      for (const call of calls) {
+        assert.equal(call.options.env?.[SEARCH_RULE], '1', call.args[0]);
+        // A plain object is case-sensitive: Windows may spell the name Path.
+        const pathName = Object.keys(call.options.env).find(name => name.toUpperCase() === 'PATH');
+        assert.equal(call.options.env[pathName], process.env.PATH, call.args[0]);
+      }
+      assert.equal(hasSearchRule(process.env), false);
     },
   );
 });

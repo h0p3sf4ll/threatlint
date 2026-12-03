@@ -5,7 +5,7 @@ const vscode = require('vscode');
 const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { discoverClaudeModels, askClaude } = require('./models.js');
-const { resolveProgram } = require('./program.js');
+const { childOptions, resolveProgram } = require('./program.js');
 
 const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 const LEVEL = {
@@ -54,7 +54,12 @@ function guard(targets, cwd) {
     execFile(
       program,
       ['guard', '--format', 'json', '--fail-on', 'none', ...targets],
-      { cwd, maxBuffer: GUARD_MAX_OUTPUT_BYTES, timeout: GUARD_TIMEOUT_MS, windowsHide: true },
+      childOptions({
+        cwd,
+        maxBuffer: GUARD_MAX_OUTPUT_BYTES,
+        timeout: GUARD_TIMEOUT_MS,
+        windowsHide: true,
+      }),
       (error, stdout, stderr) => {
         if (error && !stdout)
           return reject(
@@ -426,7 +431,7 @@ function activate(context) {
       execFile(
         program,
         ['ide', 'install', '--target', folder.uri.fsPath],
-        { windowsHide: true },
+        childOptions({ windowsHide: true }),
         (error, stdout) => {
           if (error) vscode.window.showErrorMessage(`Threatlint: ${error.message}`);
           else

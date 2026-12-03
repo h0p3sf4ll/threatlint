@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { resolveProgram } = require('./program.js');
+const { childOptions, resolveProgram } = require('./program.js');
 
 const CLAUDE_ENV_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 const DEFAULT_BASE_URL = 'https://api.anthropic.com';
@@ -110,7 +110,7 @@ function runFile(file, args, { input, cwd, timeout } = {}) {
     const child = execFile(
       program,
       args,
-      { cwd, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      childOptions({ cwd, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }),
       (error, stdout, stderr) => {
         if (error)
           reject(Object.assign(new Error((stderr || error.message).trim()), { code: error.code }));

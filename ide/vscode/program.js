@@ -6,7 +6,9 @@
 // extension host is shared with other extensions, so the extension never sets a process-wide
 // variable to change that: it resolves the name here instead. A configured path that names a
 // folder is the user's choice and is used as it is; macOS and Linux never search the working
-// folder unasked, so there the name is passed on unchanged.
+// folder unasked, so there the name is passed on unchanged. The started program's own children
+// (the Claude CLI starts git in the workspace) follow the same rule through childOptions: each
+// child gets its own copy of the environment with NoDefaultCurrentDirectoryInExePath.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -47,4 +49,26 @@ function resolveProgram(
   return null;
 }
 
-module.exports = { resolveProgram };
+const SEARCH_RULE = 'NoDefaultCurrentDirectoryInExePath';
+
+/**
+ * The environment for a child the extension starts: on Windows a copy of the host's that carries
+ * NoDefaultCurrentDirectoryInExePath (added as '1' when no spelling of it is there), so programs
+ * the child starts by a bare name are not taken from its working folder either; the host's own
+ * environment, shared with other extensions, is never changed. Elsewhere undefined: inherited.
+ */
+function childEnv({ env = process.env, platform = process.platform } = {}) {
+  if (platform !== 'win32') return undefined;
+  const copy = { ...env };
+  if (!Object.keys(copy).some(name => name.toUpperCase() === SEARCH_RULE.toUpperCase()))
+    copy[SEARCH_RULE] = '1';
+  return copy;
+}
+
+/** execFile options plus the child's own environment from childEnv, when there is one. */
+function childOptions(options, seams) {
+  const env = childEnv(seams);
+  return env ? { ...options, env } : options;
+}
+
+module.exports = { childEnv, childOptions, resolveProgram };

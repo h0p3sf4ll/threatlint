@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { resolveProgram } = require('../program.js');
+const { childEnv, childOptions, resolveProgram } = require('../program.js');
 
 const WINDOWS_ONLY =
   process.platform !== 'win32' &&
@@ -87,5 +87,52 @@ describe('Feature: the VS Code extension starts its programs from PATH only', ()
   it('Scenario: Given no configured name when resolved then there is no program', () => {
     assert.equal(resolveProgram('', { platform: 'win32' }), null);
     assert.equal(resolveProgram(undefined, { platform: 'linux' }), null);
+  });
+});
+
+describe('Feature: the programs the extension starts keep the Windows search rule for their own children', () => {
+  const RULE = 'NoDefaultCurrentDirectoryInExePath';
+
+  it(
+    'Scenario: Given a Windows host environment without the variable when a child environment is made ' +
+      'then the copy carries it and the host environment is unchanged',
+    () => {
+      const host = { PATH: 'C:\\tools', USERPROFILE: 'C:\\Users\\someone' };
+
+      const env = childEnv({ env: host, platform: 'win32' });
+
+      assert.deepEqual(env, { ...host, [RULE]: '1' });
+      assert.deepEqual(host, { PATH: 'C:\\tools', USERPROFILE: 'C:\\Users\\someone' });
+    },
+  );
+
+  it(
+    'Scenario: Given a Windows host environment with the variable spelt in another case when a child ' +
+      'environment is made then it is kept as it is and not added twice',
+    () => {
+      const host = { PATH: 'C:\\tools', NODEFAULTCURRENTDIRECTORYINEXEPATH: '' };
+
+      const env = childEnv({ env: host, platform: 'win32' });
+
+      assert.deepEqual(env, host);
+      assert.notEqual(env, host);
+    },
+  );
+
+  it('Scenario: Given macOS or Linux when a child environment is made then the child inherits the host one', () => {
+    for (const platform of ['darwin', 'linux']) {
+      assert.equal(childEnv({ env: { PATH: '/usr/bin' }, platform }), undefined);
+      const options = { cwd: '/work', windowsHide: true };
+      assert.equal(childOptions(options, { env: { PATH: '/usr/bin' }, platform }), options);
+    }
+  });
+
+  it('Scenario: Given Windows when child options are made then they are the given ones plus that environment', () => {
+    const options = childOptions(
+      { cwd: 'C:\\work', windowsHide: true },
+      { env: {}, platform: 'win32' },
+    );
+
+    assert.deepEqual(options, { cwd: 'C:\\work', windowsHide: true, env: { [RULE]: '1' } });
   });
 });
