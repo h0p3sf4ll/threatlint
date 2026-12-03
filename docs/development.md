@@ -403,6 +403,15 @@ does, and decide on its text before any file-system call.
   (`.` and `..` applied, trailing dots and spaces trimmed, cut at a stream
   colon), and the links on the way are walked with `lstat` and `readlink`: a
   link whose target names a share is refused before anything follows it.
+- An MSYS2 program opens another path for some words: it stores each of
+  `:*?<>|"` in a name as U+F000 plus the character (`src:x` is the entry
+  `src<U+F03A>x`, not a stream of `src`) and keeps a trailing dot or space
+  (`lnk.` is the NT entry `lnk.`, not `lnk`). Where that path differs from
+  the Win32 form and lies inside the root, it is checked too
+  (`_check_msys2_reading`, `msys2Escapes`, and the command line's Grep path):
+  walked for a link to a share, a name Win32 cannot reach looked for in its
+  folder's listing, a device name never looked up, and any other path that
+  exists resolved inside the root.
 - Every program a tool starts goes through one function, `_run_program` on
   the command line and `startProgram` in the Workbench: every argument in
   double quotes on a verbatim command line, no standard input (the null
