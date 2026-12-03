@@ -38,7 +38,8 @@ these breaks this file although behaviour is unchanged (fix it in the same commi
 call_api, gather_repo_context, get_diff, get_changed_files, secrets and _MODE_TO_AGENT in the shipped
 CI runner; cli.build_parser, cmd_run, _resolve_provider, _git_output, _semgrep_version and _run_model;
 run_agent's popen and codex/copilot options in codex_cli and copilot_cli; _open in agent_runner and
-claude_api; installation.cmd_install and its module-level Path; run_context._MODE_TO_AGENT;
+claude_api; dast.step_review and the cli names it calls (_resolve_provider, _run_agent,
+_run_claude_api); installation.cmd_install and its module-level Path; run_context._MODE_TO_AGENT;
 agent_tools._TOOLS; and threatlint.skills (agent_prompt, markdown_body).
 
 Regenerating the goldens is a separate command that also needs THREATLINT_UPDATE_PROMPT_GOLDENS=1 (not
@@ -947,27 +948,107 @@ def _record_http(module_name: str):
 def _render_http(provider: str, module_name: str):
     def render(agent: str) -> Rendered:
         call, inputs = _cli_capture(_agent_mode(agent), provider, _record_http(module_name))
-        body = call["body"]
-        if provider == "claude":
-            system, user = body["system"][0], body["messages"][0]["content"][0]
-            texts = (system["text"], user["text"])
-            system["text"], user["text"] = "[the system part]", "[the user part]"
-        else:
-            system, user = body["messages"][0], body["messages"][1]
-            texts = (system["content"], user["content"])
-            system["content"], user["content"] = "[the system part]", "[the user part]"
-        head = {"url": call["url"], "headers": call["headers"]}
-        return Rendered(
-            parts(
-                ("request", json.dumps(head)),
-                ("system", texts[0]),
-                ("user", texts[1]),
-                ("body", json.dumps(body, indent=2, ensure_ascii=False)),
-            ),
-            inputs,
-        )
+        return _http_parts(provider, call, inputs)
 
     return render
+
+
+def _http_parts(provider: str, call: dict, inputs: dict[str, str]) -> Rendered:
+    """A captured HTTP request as golden parts: the head, the system and user text, then the body."""
+    body = call["body"]
+    if provider == "claude":
+        system, user = body["system"][0], body["messages"][0]["content"][0]
+        texts = (system["text"], user["text"])
+        system["text"], user["text"] = "[the system part]", "[the user part]"
+    else:
+        system, user = body["messages"][0], body["messages"][1]
+        texts = (system["content"], user["content"])
+        system["content"], user["content"] = "[the system part]", "[the user part]"
+    head = {"url": call["url"], "headers": call["headers"]}
+    return Rendered(
+        parts(
+            ("request", json.dumps(head)),
+            ("system", texts[0]),
+            ("user", texts[1]),
+            ("body", json.dumps(body, indent=2, ensure_ascii=False)),
+        ),
+        inputs,
+    )
+
+
+# ── The DAST review step (threatlint avit dast --step review), captured at the HTTP opener ──────
+
+DAST_AGENT = "appsec-fp-reviewer"
+DAST_AVIT = "AVIT0000000000001"
+# Each case is a review runner: the provider it resolves to and the module whose opener sends it.
+DAST_RUNNERS = {
+    "chat": ("openai", "threatlint.agent_runner"),
+    "messages": ("claude", "threatlint.claude_api"),
+}
+
+
+def _dast_state(work: Path) -> dict:
+    """A synthetic run state after provision, test and probe: every section of the evidence shows."""
+    return {
+        "avit": DAST_AVIT,
+        "work": str(work),
+        "checkout": CLI_REPO,
+        "provider": "synthetic-sandbox",
+        "app_user": "app",
+        "target": {"web_url": "https://git.example.invalid/synthetic/repo", "branch": "main"},
+        "finding": {
+            "avit": DAST_AVIT,
+            "source": "Invicti",
+            "scan_type": "DAST",
+            "vulnerability": "Cross-site Scripting",
+            "severity": "High",
+            "kind": "xss",
+            "method": "GET",
+            "path": "/search",
+            "parameter": "q",
+            "cwe": "CWE-79",
+            "proof": "Synthetic scanner proof: the q parameter was reflected.",
+        },
+        "plan": {"stack": "python", "services": [{"name": "app"}], "notes": ["Synthetic note."]},
+        "health": {"healthy": True, "path": "/health", "default_route": False},
+        "tests": {"status": "PASSED", "command": "pytest", "exit": 0, "tail": "1 passed"},
+        "probe": {
+            "target": "http://app:8000",
+            "assessment": {"kind": "xss", "observed": False, "signals": ["Synthetic signal."]},
+            "requests": [
+                {"id": "R1", "method": "GET", "path": "/search?q=x", "headers": {"Accept": "*/*"}}
+            ],
+            "responses": [
+                {
+                    "status": 200,
+                    "reason": "OK",
+                    "body_bytes": 2,
+                    "elapsed_ms": 1,
+                    "headers": [["Content-Type", "text/html"]],
+                    "body_excerpt": "ok",
+                }
+            ],
+        },
+    }
+
+
+def _render_dast_review(case: str) -> Rendered:
+    from threatlint import cli, dast  # noqa: PLC0415
+
+    provider, module_name = DAST_RUNNERS[case]
+    seen: list = []
+    args = SimpleNamespace(review_provider=provider, api_key="", base_url="", model=CLI_MODEL)
+    with sandbox() as root, contextlib.redirect_stdout(io.StringIO()):
+        fakes = {"_resolve_provider": lambda _args: CLI_PROVIDERS[provider]}
+        with _patched(cli, **fakes), _record_http(module_name)(seen):
+            try:
+                dast.step_review(args, _dast_state(root))
+            except (OSError, RuntimeError):
+                if not seen:  # the runner wraps the opener's refusal; anything earlier is a failure
+                    raise
+    if len(seen) != 1:
+        raise RuntimeError(f"py.dast-review/{case}: expected one captured request, saw {len(seen)}")
+    return _http_parts(provider, seen[0], {})
 
 
 def _render_tool_schemas(_case: str) -> Rendered:
@@ -1150,6 +1231,13 @@ _register(
         lambda: ("appsec-auth-reviewer",),
         _render_http("claude", "threatlint.claude_api"),
         lambda case: case,
+    ),
+    Surface(
+        "py.dast-review",
+        frozenset({"agent-prompt"}),
+        lambda: tuple(DAST_RUNNERS),
+        _render_dast_review,
+        lambda case: DAST_AGENT,
     ),
     Surface(
         "py.tool-schemas",
