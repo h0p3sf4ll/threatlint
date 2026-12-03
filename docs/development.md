@@ -304,6 +304,10 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   imports; `tests/test_program_search.py` lists them and fails on a new
   script without them. An allow-list environment goes through
   `threatlint.kernel.program_search.with_program_search(env)`.
+- Python looks a program up with `find_program(name, shutil.which)` from
+  the same module, never `shutil.which(name)` directly: `shutil.which`
+  still answers with a file in the current folder through an empty `PATH`
+  entry (a trailing `;`). The test fails on a direct call.
 
 ## Find the right source
 

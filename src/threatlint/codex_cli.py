@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.program_search import find_program, with_program_search
 
 STATUS_TIMEOUT_S = 15
 RUN_TIMEOUT_S = 60 * 60
@@ -86,7 +86,7 @@ def executable() -> str | None:
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
         ),
     )
-    return shutil.which("codex") or next(
+    return find_program("codex", shutil.which) or next(
         (str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
     )
 

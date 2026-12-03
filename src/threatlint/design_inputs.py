@@ -23,6 +23,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
+from threatlint.kernel.program_search import find_program
 
 MAX_FILES = 20
 MAX_FILE = 10 * 1024 * 1024
@@ -343,7 +344,7 @@ def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]
 
 
 def _pdf(path: Path) -> str:
-    tool = shutil.which("pdftotext")
+    tool = find_program("pdftotext", shutil.which)
     if not tool:
         raise DesignInputError(
             f"{path.name}: reading PDFs from the CLI needs pdftotext (Poppler: `brew install poppler`); "

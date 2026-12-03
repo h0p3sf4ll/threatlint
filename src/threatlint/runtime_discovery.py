@@ -12,7 +12,7 @@ import re
 import shutil
 import subprocess
 
-from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.program_search import find_program, with_program_search
 from threatlint.runtime_config import _read, example_env, synthetic
 from threatlint.runtime_compose import parse_services
 from threatlint.runtime_models import EnvError, Plan, Service
@@ -220,7 +220,7 @@ def _compose_file(checkout: str) -> str:
 
 def compose_services(checkout: str, compose: str, cache: dict) -> list[Service]:
     """Services from `docker compose config` (no interpolation of the host environment), without host-level settings."""
-    docker = shutil.which("docker")
+    docker = find_program("docker", shutil.which)
     if not docker:
         raise EnvError("Docker is required")
     env = with_program_search(

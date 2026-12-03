@@ -260,7 +260,8 @@ def test_given_compose_discovery_when_it_runs_docker_compose_then_its_allow_list
 def test_given_an_empty_path_entry_when_shutil_which_looks_up_a_bare_name_then_it_answers_the_current_folder(
     planted, monkeypatch
 ):
-    """Defect, pinned as it is today: the variable alone does not stop an empty PATH entry (a trailing ";")."""
+    """The standard library as it is: the variable alone does not stop an empty PATH entry (a trailing ";"), which is
+    why every product lookup goes through program_search.find_program."""
     folder, name = planted
     monkeypatch.chdir(folder)
     monkeypatch.setenv(VARIABLE, "1")
@@ -268,3 +269,87 @@ def test_given_an_empty_path_entry_when_shutil_which_looks_up_a_bare_name_then_i
     found = shutil.which(name)
     assert found is not None
     assert Path(found).resolve().parent == folder.resolve()
+
+
+@WINDOWS_ONLY
+def test_given_an_empty_path_entry_when_find_program_looks_up_a_program_only_in_the_current_folder_then_none(
+    planted, monkeypatch
+):
+    folder, name = planted
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep)
+    assert program_search.find_program(name, shutil.which) is None
+
+
+@WINDOWS_ONLY
+def test_given_the_variable_absent_when_find_program_looks_up_then_the_current_folder_is_still_skipped(
+    planted, monkeypatch
+):
+    folder, name = planted
+    monkeypatch.chdir(folder)
+    monkeypatch.delenv(VARIABLE, raising=False)
+    assert program_search.find_program(name, shutil.which) is None
+
+
+@WINDOWS_ONLY
+def test_given_a_copy_in_the_current_folder_and_one_on_path_when_find_program_looks_up_then_the_path_one_wins(
+    planted, monkeypatch, tmp_path_factory
+):
+    folder, name = planted
+    elsewhere = tmp_path_factory.mktemp("on-path")
+    shutil.copyfile(folder / f"{name}.exe", elsewhere / f"{name}.exe")
+    monkeypatch.chdir(folder)
+    monkeypatch.delenv(VARIABLE, raising=False)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", str(elsewhere), os.environ["PATH"]]))
+    found = program_search.find_program(name, shutil.which)
+    assert found is not None and Path(found).resolve().parent == elsewhere.resolve()
+
+
+@WINDOWS_ONLY
+def test_given_path_that_names_the_current_folder_when_find_program_looks_up_then_that_folder_counts(
+    planted, monkeypatch
+):
+    folder, name = planted
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
+    found = program_search.find_program(name, shutil.which)
+    assert found is not None and Path(found).resolve().parent == folder.resolve()
+
+
+def test_given_a_lookup_that_answers_elsewhere_when_find_program_asks_it_then_that_answer_is_returned():
+    assert program_search.find_program("git", lambda name: f"/synthetic/{name}") == "/synthetic/git"
+    assert program_search.find_program("git", lambda name: None) is None
+    assert program_search.find_program("git", lambda name: "synthetic-git") == "synthetic-git"
+
+
+def test_given_macos_or_linux_when_find_program_looks_up_then_the_lookup_answers_unchanged(
+    tmp_path,
+):
+    (tmp_path / "tool").write_text("", encoding="utf-8")
+    answer = str(tmp_path / "tool")
+    for platform in ("darwin", "linux"):
+        assert program_search.find_program("tool", lambda name: answer, platform=platform) == answer
+
+
+def _direct_which_calls():
+    """(file, line) of every call of shutil.which itself in the package; passing it as a reference is fine."""
+    import ast
+
+    found = []
+    for path in sorted((SRC / "threatlint").rglob("*.py")):
+        if "data" in path.relative_to(SRC / "threatlint").parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            func = node.func if isinstance(node, ast.Call) else None
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "which"
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "shutil"
+            ):
+                found.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    return found
+
+
+def test_given_the_package_when_its_calls_are_read_then_no_module_calls_shutil_which_directly():
+    assert _direct_which_calls() == [], "use find_program(name, shutil.which)"

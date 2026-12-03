@@ -24,6 +24,7 @@ from pathlib import Path
 from threatlint.aws_profiles import read_section, write_profile
 from threatlint.servicenow import AWS_REGION
 from threatlint.tls import tool_env
+from threatlint.kernel.program_search import find_program
 
 DEFAULT_PROFILE = "appsec"
 DEFAULT_SESSION = "threatlint"
@@ -155,7 +156,7 @@ def _candidates(default_id: str):
 
 def _windows_exe(exe: str) -> str | None:
     """Browser executable on Windows: PATH, then the App Paths registration browsers install."""
-    found = shutil.which(exe)
+    found = find_program(exe, shutil.which)
     if found:
         return found
     try:
@@ -180,7 +181,7 @@ def _linux_exe(exe: str) -> str | None:
         "chrome": ("google-chrome", "google-chrome-stable", "chrome"),
         "msedge": ("microsoft-edge", "microsoft-edge-stable", "msedge"),
     }.get(exe, (exe,))
-    return next((found for name in names if (found := shutil.which(name))), None)
+    return next((found for name in names if (found := find_program(name, shutil.which))), None)
 
 
 def _launch(entry, url: str) -> bool:
@@ -294,7 +295,7 @@ def existing_session(name: str, path: Path | None = None) -> dict[str, str]:
 
 
 def _aws() -> str:
-    aws = shutil.which("aws")
+    aws = find_program("aws", shutil.which)
     if not aws:
         help_text = (
             "The AWS CLI v2 was not found on PATH. Install it or add it to PATH: "
@@ -521,7 +522,7 @@ def cmd_aws(args) -> int:
             ]
             emit(
                 {
-                    "cliAvailable": bool(shutil.which("aws")),
+                    "cliAvailable": bool(find_program("aws", shutil.which)),
                     "profiles": profiles,
                     "browsers": available_browsers(),
                 }

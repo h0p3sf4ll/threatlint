@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 from threatlint import tls
+from threatlint.kernel.program_search import find_program
 
 _PARAMETER = re.compile(
     r"(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter/[A-Za-z0-9_./-]+)\Z",
@@ -92,7 +93,7 @@ def read_parameter(name: str, profile: str | None = None, region: str | None = N
 
     selected_region = aws_region() if region is None else region
     validate_reference(name, profile, selected_region)
-    aws = shutil.which("aws")
+    aws = find_program("aws", shutil.which)
     if not aws:
         raise ParameterStoreError(
             "AWS CLI v2 was not found on PATH. Install it, reopen your terminal, and verify `aws --version`."

@@ -26,7 +26,7 @@ import sys
 from typing import Protocol
 
 from threatlint.avit_report import ResolveError
-from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.program_search import find_program, with_program_search
 from threatlint.runtime_config import _SENSITIVE, _read, example_env, scrub_env, synthetic
 from threatlint.runtime_compose import _inside, parse_services
 from threatlint.runtime_models import EnvError, Limits, Plan, Service, plan_dict, plan_from
@@ -119,7 +119,7 @@ class DockerProvider:
     def __init__(self, limits: Limits | None = None, runner=subprocess.run):
         self.limits = limits or Limits()
         self._run = runner
-        self.docker = shutil.which("docker") or "docker"
+        self.docker = find_program("docker", shutil.which) or "docker"
 
     # Every docker command goes through here; argv only, never a shell.
     def _docker(

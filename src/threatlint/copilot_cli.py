@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.program_search import find_program, with_program_search
 
 RUN_TIMEOUT_S = 60 * 60
 MAX_OUTPUT_CHARS = 8 * 1024 * 1024
@@ -80,7 +80,7 @@ def executable() -> str | None:
         Path("/opt/homebrew/bin/copilot"),
         Path("/usr/local/bin/copilot"),
     )
-    return shutil.which("copilot") or next(
+    return find_program("copilot", shutil.which) or next(
         (str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
     )
 
