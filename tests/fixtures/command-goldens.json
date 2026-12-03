@@ -1,0 +1,193 @@
+{
+  "about": "sha256 and size of every slash-command file a model reads.",
+  "files": {
+    "src/threatlint/data/commands/ai-security-review-local.md": {
+      "bytes": 1562,
+      "sha256": "8c15dd0b113bea579b033d85bf36ea004ca4eaf5cb3cc17ebd6581696f91b090"
+    },
+    "src/threatlint/data/commands/ai-security-review.md": {
+      "bytes": 1187,
+      "sha256": "e268c79c74491fa80fe8ac414200b0de33f91feb89355ad02252b2d5e4a579af"
+    },
+    "src/threatlint/data/commands/api-security-review-local.md": {
+      "bytes": 1774,
+      "sha256": "e03a155dda0bf51a3e4bbc2f1861db535b13f491324512a500eccdf978447c2c"
+    },
+    "src/threatlint/data/commands/api-security-review.md": {
+      "bytes": 1774,
+      "sha256": "42431de8d7c5b9147edab8cbf1440e92638a1248e909a55cb9cd61a76ed15934"
+    },
+    "src/threatlint/data/commands/attack-tree-local.md": {
+      "bytes": 1782,
+      "sha256": "4c608c03fa0aab73a89af497714845b5cdad2983cb7ce9a98e8d2f9516dde443"
+    },
+    "src/threatlint/data/commands/attack-tree.md": {
+      "bytes": 1634,
+      "sha256": "14e019d7d9c67b250a502924f61fd4021b7db69ec8ae4c5aa8f32e31c978e8a7"
+    },
+    "src/threatlint/data/commands/auth-review-local.md": {
+      "bytes": 1836,
+      "sha256": "58fceafbbf9c8baf740234db11f2f48a48bc44e1659e63b3096f528d1157c68f"
+    },
+    "src/threatlint/data/commands/auth-review.md": {
+      "bytes": 1863,
+      "sha256": "b3ac4f359445f97d19e0bd08c5e1f8bbb5f47bbe5b598253c92495f936817508"
+    },
+    "src/threatlint/data/commands/business-logic-review-local.md": {
+      "bytes": 1512,
+      "sha256": "f8f10fbfd56b41d3388b19458a3c2f6310e2dc912416c07e667ea706971a63a3"
+    },
+    "src/threatlint/data/commands/business-logic-review.md": {
+      "bytes": 1091,
+      "sha256": "799b7e7463d3762c3f19a2738bb3151f766665e1ab8bc56b42fe2c4e5fb751db"
+    },
+    "src/threatlint/data/commands/chain-findings-local.md": {
+      "bytes": 1649,
+      "sha256": "b42b6892076f37c387e316c21af2670ac294a67de2c0d5c91e4b45394716bf13"
+    },
+    "src/threatlint/data/commands/chain-findings.md": {
+      "bytes": 1806,
+      "sha256": "13df9e17ca6af5026f7b3c5f7aa9afe146908415f2d906256435c73e466947a0"
+    },
+    "src/threatlint/data/commands/cicd-audit-local.md": {
+      "bytes": 1766,
+      "sha256": "49fbe80e63f2282361027af5999fa982c0a1d67dd8bd000f77f84a1b48377fb1"
+    },
+    "src/threatlint/data/commands/cicd-audit.md": {
+      "bytes": 1896,
+      "sha256": "b3d65d5455012880339fc1f300f0f2b294530276f70d492aa0f5526f4fff50ad"
+    },
+    "src/threatlint/data/commands/client-security-review-local.md": {
+      "bytes": 1533,
+      "sha256": "bac1c5866f9efc8fb7c8949621b9acba23a4cb0e7a4d3e657bf5fb72c453994e"
+    },
+    "src/threatlint/data/commands/client-security-review.md": {
+      "bytes": 1151,
+      "sha256": "119bad32821932f6a27ac286a36989a829c609a83754059befd22895a4ffaf74"
+    },
+    "src/threatlint/data/commands/compliance-check.md": {
+      "bytes": 3257,
+      "sha256": "723e4a81da2e2304ff9c6086b5c9a1b1ad97c69fd0779a3bb01fe7730445bc53"
+    },
+    "src/threatlint/data/commands/crypto-review-local.md": {
+      "bytes": 1528,
+      "sha256": "78cd1783b1e7b993a7e40c60f6fcfd88af20efa0cd4e9b4bea5642fc0ec0d47a"
+    },
+    "src/threatlint/data/commands/crypto-review.md": {
+      "bytes": 1156,
+      "sha256": "c11d441a68d7ddb28d3234b84b7e62e8e38a9f2584c675337a32e2a4a7300c54"
+    },
+    "src/threatlint/data/commands/dependency-audit-local.md": {
+      "bytes": 1768,
+      "sha256": "0cd86fe6cd54d597dfbc809430c738c4f9e8d4d5bae217127f1518983c581a00"
+    },
+    "src/threatlint/data/commands/dependency-audit.md": {
+      "bytes": 1770,
+      "sha256": "9a7e591be3a60e1a468e4824c6a113f84633bf7c00117e664db5ca01b42e3b7b"
+    },
+    "src/threatlint/data/commands/detect-xshell-local.md": {
+      "bytes": 1576,
+      "sha256": "ba27511c3168f361bbfd63654883e38b143eb467e8bdb7c54e75e57d9ce574e8"
+    },
+    "src/threatlint/data/commands/detect-xshell.md": {
+      "bytes": 1479,
+      "sha256": "b10a8e460122a2fdc75b3706f7facf25210e042afb6b3a084382629ceb3caa5c"
+    },
+    "src/threatlint/data/commands/fp-review.md": {
+      "bytes": 4897,
+      "sha256": "6857065412741cddc0f73f85d36cec2a23ca2231c25a6043220eea76c92df6bf"
+    },
+    "src/threatlint/data/commands/iac-review-local.md": {
+      "bytes": 1798,
+      "sha256": "6b17473d16417cf22f99c0f6fab307aed03278e5300278c6a7938fef8950866e"
+    },
+    "src/threatlint/data/commands/iac-review.md": {
+      "bytes": 1822,
+      "sha256": "82f778865d19d33342983140680045293c59ca2feff287be6fb7001b2eac2c73"
+    },
+    "src/threatlint/data/commands/privacy-review-local.md": {
+      "bytes": 1487,
+      "sha256": "f7f0f2838e2757d028073a7980e69c6f5829e96b4078d4b0024f6a53b79f2a83"
+    },
+    "src/threatlint/data/commands/privacy-review.md": {
+      "bytes": 1104,
+      "sha256": "b85ab6dd19470ad5e33e8b5344e30d809c61f8d23488b6c4e75f1e8710d968e9"
+    },
+    "src/threatlint/data/commands/red-team-local.md": {
+      "bytes": 1794,
+      "sha256": "b1052a1e4168a8ebcff05664f686f695beb34870922d2bbee1674334bb68fa6a"
+    },
+    "src/threatlint/data/commands/red-team.md": {
+      "bytes": 1936,
+      "sha256": "edbe99fddf760f3bb0523a3a257ca9e25b896532f75b7595572096cb51955a31"
+    },
+    "src/threatlint/data/commands/runtime-review-local.md": {
+      "bytes": 1705,
+      "sha256": "1065599f5ff25cff897df25987501f701622ec90bf8eed5ed08d05d6be2fec1c"
+    },
+    "src/threatlint/data/commands/runtime-review.md": {
+      "bytes": 1293,
+      "sha256": "257f38262576d1ada94583665b22a1e08e221ba5a35d2c39cfb102df1b1271ec"
+    },
+    "src/threatlint/data/commands/secrets-scan-local.md": {
+      "bytes": 1810,
+      "sha256": "72413d7efecbbfc9641044f543757e8e3d88690a265007a36efd893c198722b1"
+    },
+    "src/threatlint/data/commands/secrets-scan.md": {
+      "bytes": 1617,
+      "sha256": "02099aea5b3bf9434ebe5d261d8eeae672035279f3a4bc8521ed7e4d98c29b55"
+    },
+    "src/threatlint/data/commands/secure-codegen-review-local.md": {
+      "bytes": 1475,
+      "sha256": "6f9192e9a2786fea0fbe9eb59555df38a1e921b07dd89d30ed482a22ac30aa0f"
+    },
+    "src/threatlint/data/commands/secure-codegen-review.md": {
+      "bytes": 1177,
+      "sha256": "10ddc6393622124b750e0751c251d1f5645907ae6b25278731cd6a2f4d006476"
+    },
+    "src/threatlint/data/commands/security-review-local.md": {
+      "bytes": 3409,
+      "sha256": "29679f8bfeba7160926d0eacea530ed7af66a223362788751225478205d1ddca"
+    },
+    "src/threatlint/data/commands/security-review.md": {
+      "bytes": 3420,
+      "sha256": "a517c848d523e6240bacc818ea71845fd7191993408a4ed8d26392924ade4320"
+    },
+    "src/threatlint/data/commands/security-test-plan-local.md": {
+      "bytes": 1693,
+      "sha256": "a7f5d30fb393f1d7da2fcbeb306a2cfcdc0458baffa18037e4f05c4994f33f91"
+    },
+    "src/threatlint/data/commands/security-test-plan.md": {
+      "bytes": 1335,
+      "sha256": "969115dacf90768c7866794f7196aa41b81eea93705968d11520368be66c8c61"
+    },
+    "src/threatlint/data/commands/threat-delta.md": {
+      "bytes": 2752,
+      "sha256": "1bfa69d3c7cd4b23c834d49ee0f87674d37015dd3c24a782b2ff8758a25d3f4c"
+    },
+    "src/threatlint/data/commands/threat-model-deep-local.md": {
+      "bytes": 2935,
+      "sha256": "132f65baeeafcd502397b864c3b61ad3efc08d0c96e702b296390a50e5782c08"
+    },
+    "src/threatlint/data/commands/threat-model-deep.md": {
+      "bytes": 6058,
+      "sha256": "189860527ca560a0e6d61b951eaa7809e508bcd6d6c4dd651109b5c4046647e9"
+    },
+    "src/threatlint/data/commands/threat-model-local.md": {
+      "bytes": 2488,
+      "sha256": "e4ded83268f5eca2a5fdc5f8f50ccd88186016f4b2d6e69465e73c913d453af5"
+    },
+    "src/threatlint/data/commands/threat-model.md": {
+      "bytes": 3395,
+      "sha256": "839603b59af661cedaf94d81eb528ac7a90dc311ac5a7a873648fd646eade618"
+    },
+    "src/threatlint/data/commands/verify-fix.md": {
+      "bytes": 3291,
+      "sha256": "fb39359681c4349c43e8d3ec1e26544e4755fb7e2f3bc53294de2a8e830e3f8a"
+    },
+    ".agents/skills/source-command-fp-review/SKILL.md": {
+      "bytes": 4940,
+      "sha256": "6673a0ee1cc1f0040fb95a4e6f8c64d69bc47344f9171649790992233bdb70e9"
+    }
+  }
+}

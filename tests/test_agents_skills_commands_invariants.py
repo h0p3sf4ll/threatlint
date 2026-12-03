@@ -9,7 +9,9 @@ snapshot fallback is exercised against synthetic data folders in a temporary dir
 
 import fnmatch
 import functools
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -791,6 +793,179 @@ def test_given_the_verify_fix_command_when_read_then_every_agent_finding_prefix_
     assert {"TM", "CR", "CC", "DELTA", "FP", "TS"} <= prefixes
     ids = [*examples, *(f"{prefix}-001" for prefix in sorted(prefixes))]
     assert [value for value in ids if not re.fullmatch(FINDING_ID, value)] == []
+
+
+def test_given_the_workbench_report_parser_when_read_then_it_reads_ids_by_the_verify_fix_rule():
+    # web/lib/reports.cjs turns a finding heading into a finding with this pattern; a prefix the
+    # command accepts but the parser does not would make a verified finding invisible there.
+    source = (ROOT / "web" / "lib" / "reports.cjs").read_text(encoding="utf-8")
+    pattern = r"/^\[([A-Z][A-Z0-9]*-\d+)\]/.exec(heading.title)"
+    assert source.count(pattern) == 1
+    assert f"\\[({FINDING_ID})\\]" in pattern
+
+
+def test_given_the_verify_fix_command_without_a_well_formed_id_when_read_then_it_stops_first():
+    text = (COMMANDS / "verify-fix.md").read_text(encoding="utf-8")
+    stop = "If no ID of that form is present, stop and ask for one."
+    assert text.count(stop) == 1
+    first_shell_block = text.index("`" * 3 + "bash")
+    assert text.index(stop) < text.index("### 2. Locate the original finding") < first_shell_block
+    assert text.index(stop) < text.index("-verify-<finding-id>-YYYY-MM-DD.pdf")
+
+
+# The report lookups list candidates with `sort -u` (by path, not by time); the text then picks by
+# the date written in the file name.
+REPORT_CHOICE = {
+    "compliance-check": "Use at most the five with the latest dates in their file names.",
+    "threat-delta": "use the saved threat model with the latest date in its file name",
+    "verify-fix": "latest date in the file name first and at most five",
+}
+
+
+@pytest.mark.parametrize("command", sorted(REPORT_CHOICE))
+def test_given_a_report_lookup_when_several_reports_match_then_the_latest_named_date_wins(command):
+    raw = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
+    assert _flat(raw).count(REPORT_CHOICE[command]) == 1
+    find = next(
+        line for block in _fenced_blocks(raw) for line in block.split("\n") if "find " in line
+    )
+    assert find.endswith(" 2>/dev/null | sort -u")
+    assert set(REPORT_CHOICE) == set(REPORT_LOOKUPS)
+
+
+# The text a model reads in every command file, frozen byte for byte (sha256 and size). The files
+# change only with the owner's sign-off of the exact text; then regenerate with
+#   THREATLINT_UPDATE_COMMAND_GOLDENS=1 PYTHONPATH=src py -3 -m pytest -q -p no:cacheprovider \
+#     tests/test_agents_skills_commands_invariants.py -k command_goldens
+# .claude/commands are byte copies of data/commands, held by scripts/agent_mirrors.py --check.
+COMMAND_GOLDENS = ROOT / "tests" / "fixtures" / "command-goldens.json"
+
+
+def _command_golden_files():
+    files = sorted(COMMANDS.iterdir())
+    for folder in sorted((ROOT / ".agents" / "skills").glob("source-command-*")):
+        files.extend(sorted(path for path in folder.rglob("*") if path.is_file()))
+    return {
+        path.relative_to(ROOT).as_posix(): {
+            "bytes": len(path.read_bytes()),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for path in files
+    }
+
+
+def test_given_the_command_files_when_hashed_then_each_matches_the_command_goldens():
+    actual = _command_golden_files()
+    if os.environ.get("THREATLINT_UPDATE_COMMAND_GOLDENS") == "1":
+        document = {
+            "about": "sha256 and size of every slash-command file a model reads.",
+            "files": actual,
+        }
+        COMMAND_GOLDENS.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    recorded = json.loads(COMMAND_GOLDENS.read_text(encoding="utf-8"))["files"]
+    assert sorted(recorded) == sorted(actual), "a command file was added or removed"
+    changed = [name for name in recorded if recorded[name] != actual[name]]
+    assert changed == [], f"command text changed without a regenerated golden: {changed}"
+
+
+def test_given_the_command_folder_when_listed_then_it_holds_only_markdown_command_files():
+    entries = list(COMMANDS.iterdir())
+    assert [entry.name for entry in entries if not entry.is_file() or entry.suffix != ".md"] == []
+    assert len(entries) == len(CLOUD_COMMAND_AGENTS) + len(LOCAL_COMMAND_MODES) == 46
+
+
+# The one cloud command whose name is not its CLI mode.
+COMMAND_MODE = {"api-security-review": "api-security"}
+
+
+def _named_agents(path):
+    return set(re.findall(r"`(appsec-[a-z-]+)`", path.read_text(encoding="utf-8")))
+
+
+@functools.lru_cache(maxsize=None)
+def _runner_routes():
+    """The CI runner's mode table, which the local commands' --mode values select from."""
+    code = (
+        "import json, runpy, sys; m = runpy.run_path(sys.argv[1]); "
+        "print(json.dumps(m['_MODE_TO_AGENT']))"
+    )
+    script = str(PACKAGED_SCRIPTS / "appsec_api.py")
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", code, script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_given_a_cloud_command_when_its_cli_mode_is_looked_up_then_it_names_only_that_agent():
+    from threatlint import run_context  # noqa: PLC0415
+
+    modes = {name: COMMAND_MODE.get(name, name) for name in _cloud_commands()}
+    assert set(modes.values()) == set(run_context._MODE_TO_AGENT)
+    derived = {name: {run_context._MODE_TO_AGENT[mode]} for name, mode in modes.items()}
+    assert derived == CLOUD_COMMAND_AGENTS
+    for name, agents in derived.items():
+        assert _named_agents(COMMANDS / f"{name}.md") == agents, name
+
+
+def test_given_a_local_command_when_its_runner_mode_is_looked_up_then_it_reaches_its_twins_agent():
+    routes = _runner_routes()
+    for command, mode in LOCAL_COMMAND_MODES.items():
+        assert {routes[mode]} == CLOUD_COMMAND_AGENTS[command.removesuffix("-local")], command
+
+
+def test_given_every_command_when_its_agents_are_collected_then_each_is_registered():
+    registered = set(skills.skill_map())
+    named = set().union(*(_named_agents(path) for path in COMMANDS.glob("*.md")))
+    assert named and named <= registered
+    assert set(_runner_routes().values()) <= registered
+
+
+def _load_line(text):
+    """The skills of the command's one 'Load ...' sentence, in order; None without one."""
+    lines = [
+        line for line in text.split("\n") if line.startswith("Load ") and "`threatlint-" in line
+    ]
+    assert len(lines) <= 1, lines
+    return re.findall(r"`(threatlint-[a-z0-9-]+)`", lines[0].split(". ", 1)[0]) if lines else None
+
+
+def test_given_a_cloud_command_that_lists_skills_when_read_then_they_are_its_agents_in_order():
+    listing = {
+        name: _load_line((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
+        for name in _cloud_commands()
+    }
+    loading = {name for name, skill_ids in listing.items() if skill_ids is not None}
+    assert loading == {name.removesuffix("-local") for name in LOCAL_NO_SERVICE_COMMANDS}
+    for name in loading:
+        (agent,) = CLOUD_COMMAND_AGENTS[name]
+        assert listing[name] == skills.skill_map()[agent], name
+
+
+def _prefixes(text):
+    return set(re.findall(r"\b([A-Z][A-Z0-9]*)-NNN\b", text))
+
+
+def test_given_a_command_that_names_a_finding_prefix_when_read_then_it_is_its_agents_prefix():
+    routes = _runner_routes()
+    naming = set()
+    for path in sorted(COMMANDS.glob("*.md")):
+        found = _prefixes(path.read_text(encoding="utf-8"))
+        if not found:
+            continue
+        naming.add(path.stem)
+        if path.stem.endswith("-local"):
+            agent = routes[LOCAL_COMMAND_MODES[path.stem]]
+        else:
+            (agent,) = CLOUD_COMMAND_AGENTS[path.stem]
+        own = _prefixes((DATA / "agents" / f"{agent}.md").read_text(encoding="utf-8"))
+        assert own and found <= own, (path.stem, found, own)
+    specialists = {name.removesuffix("-local") for name in LOCAL_NO_SERVICE_COMMANDS}
+    assert naming == specialists | LOCAL_NO_SERVICE_COMMANDS
 
 
 def test_given_the_repository_attributes_when_read_then_text_files_are_checked_out_with_lf():

@@ -251,3 +251,37 @@ def test_repo_local_codex_entry_points_resolve_to_canonical_protocols():
     )
     # The repository copy opens with the ServiceNow text the Codex installer writes (MIR-04).
     assert installation._fp_workflow("codex") in fp_skill
+
+
+# In file-name order, as `threatlint list` prints them ("x-local.md" sorts before "x.md").
+COMMAND_STEMS = [
+    path.stem for path in sorted(installation._COMMANDS_SRC.iterdir()) if path.suffix == ".md"
+]
+
+
+def test_given_a_declined_install_when_it_prints_its_plan_then_it_counts_every_command_file(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(installation, "_confirm", lambda prompt: False)
+    args = argparse.Namespace(
+        local=True,
+        directory=str(tmp_path),
+        yes=False,
+        quiet=True,
+        lmstudio=False,
+        codex=False,
+        copilot=False,
+    )
+    assert installation.cmd_install(args) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert f"  Commands    : {len(COMMAND_STEMS)} files" in lines
+    assert len(COMMAND_STEMS) == 46
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_given_the_list_command_when_run_then_it_names_each_slash_command_once(capsys):
+    assert installation.cmd_list(argparse.Namespace()) == 0
+    output = capsys.readouterr().out
+    section = output.split("Slash commands", 1)[1].split("Scripts", 1)[0]
+    listed = [line.strip() for line in section.splitlines() if line.strip().startswith("/")]
+    assert listed == [f"/{stem}" for stem in COMMAND_STEMS]
