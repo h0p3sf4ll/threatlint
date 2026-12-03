@@ -23,6 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { superviseChild } = require('./child-lifecycle.cjs');
+const { isAbsoluteEntry } = require('./program-search.cjs');
 
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
 const STATUS_TIMEOUT_MS = 15_000;
@@ -76,10 +77,13 @@ function executable({ env = process.env, home = os.homedir() } = {}) {
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
-  // Absolute folders only: an empty or relative PATH entry ('.') names the working folder.
+  // Absolute folders only: an empty or relative PATH entry ('.') names the working folder, and on
+  // Windows a rooted one without a drive (\tools, and the two macOS folders above) names a folder
+  // on the drive of the run's working folder, the repository, where libuv would start what was
+  // found on this process's drive.
   return (
     dirs
-      .filter(dir => path.isAbsolute(dir))
+      .filter(dir => isAbsoluteEntry(dir, process.platform))
       .map(dir => path.join(dir, name))
       .find(file => {
         try {

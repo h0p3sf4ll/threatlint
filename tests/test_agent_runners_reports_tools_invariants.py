@@ -23,6 +23,12 @@ COMMAND_REFUSAL = "Error: command not permitted — use Read, Grep, or Glob for 
 OUTSIDE_REFUSAL = "Error: Access outside the selected repository is denied"
 
 
+def _as_started(argv: list[str]) -> list[str] | str:
+    """What subprocess.run receives for argv: on Windows the tools pass one command line with every
+    argument in double quotes (agent_tools._windows_command_line), elsewhere the list itself."""
+    return agent_tools._windows_command_line(argv) if os.name == "nt" else argv
+
+
 @pytest.fixture
 def repo(tmp_path):
     root = tmp_path / "repo"
@@ -264,7 +270,15 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     assert options["cwd"] == str(repo)
     assert options["timeout"] == 30
     assert options["capture_output"] is True
-    assert argv[:5] == ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+    hardened = agent_tools._validate_bash(str(repo), "git status")
+    assert hardened[:5] == [
+        "git",
+        "--no-pager",
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+    ]
+    assert argv == _as_started(hardened)
 
 
 def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inherited(
@@ -276,6 +290,79 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
     assert "env" not in calls[0][1]
     assert calls[0][1]["timeout"] == 30
     assert calls[0][1]["cwd"] == str(repo)
+
+
+def _command_of_length(length: int, letter: str) -> str:
+    """grep -e <pattern> -e <pattern> ... src/app.py, each pattern made of letter, so that the
+    command holds exactly length characters (code points). No word is longer than 50 characters:
+    Linux and macOS refuse a name of more than 255 bytes themselves, before any rule of the tool,
+    and a letter can take four bytes."""
+    head, tail, flag, chunk = "grep", " src/app.py", " -e ", 50
+    room = length - len(head) - len(tail)
+    unit = len(flag) + chunk
+    words = []
+    while room >= 2 * unit:
+        words.append(flag + letter * chunk)
+        room -= unit
+    first = (room - 2 * len(flag)) // 2
+    second = room - 2 * len(flag) - first
+    assert 0 < first <= chunk and 0 < second <= chunk, (length, room)
+    words += [flag + letter * first, flag + letter * second]
+    return head + "".join(words) + tail
+
+
+# ASCII, a letter outside ASCII, a CJK character, and one outside the Basic Multilingual Plane
+# (one character for the limit, two UTF-16 units).
+LONG_COMMAND_LETTERS = ["x", chr(0xE9), chr(0x4E2D), chr(0x1F600)]
+
+
+@pytest.mark.parametrize("letter", LONG_COMMAND_LETTERS)
+def test_given_a_command_of_8000_characters_when_bash_runs_then_it_starts(
+    repo, recorded_run, letter
+):
+    # The Workbench refuses a command longer than 8,000 characters (web/lib/tools.cjs tokenize).
+    calls = recorded_run(stdout="ok")
+    command = _command_of_length(8000, letter)
+    assert len(command) == 8000
+    assert agent_tools._tool_bash(str(repo), command) == "ok"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("letter", LONG_COMMAND_LETTERS)
+def test_given_a_command_of_8001_characters_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, letter
+):
+    # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
+    # judged inside the repository could reach it as a path outside; no word of a command of at
+    # most 8,000 characters is that long.
+    calls = recorded_run(stdout="ok")
+    command = _command_of_length(8001, letter)
+    assert len(command) == 8001
+    assert agent_tools._tool_bash(str(repo), command) == "Error: command not permitted"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        ("Bash", {"command": "cat src/app.py"}),
+        # Each of these reads standard input when it is given no file: it sees the end at once.
+        ("Bash", {"command": "cat"}),
+        ("Bash", {"command": "find ."}),
+        ("Bash", {"command": "grep token"}),
+        ("Bash", {"command": "git log"}),
+        ("Grep", {"pattern": "token"}),
+    ],
+)
+def test_given_a_bash_or_grep_tool_call_when_its_program_starts_then_standard_input_is_the_null_device(
+    repo, recorded_run, call
+):
+    calls = recorded_run(stdout="ok")
+    name, arguments = call
+    assert agent_tools._execute_tool(str(repo), name, arguments) == "ok"
+    [(argv, options)] = calls
+    assert options["stdin"] == subprocess.DEVNULL
+    assert options["capture_output"] is True
 
 
 def test_given_a_slow_command_when_bash_times_out_then_a_fixed_error_is_returned(
@@ -329,14 +416,16 @@ def test_given_model_supplied_grep_flags_when_grep_runs_then_only_a_case_flag_su
 ):
     calls = recorded_run()
     agent_tools._tool_grep(str(repo), "--include=x", "src", flags)
-    assert calls[0][0] == [
-        "grep",
-        expected,
-        "-e",
-        "--include=x",
-        "--",
-        str((repo / "src").resolve()),
-    ]
+    assert calls[0][0] == _as_started(
+        [
+            "grep",
+            expected,
+            "-e",
+            "--include=x",
+            "--",
+            str((repo / "src").resolve()),
+        ]
+    )
 
 
 def test_given_a_grep_path_outside_the_repository_when_grep_runs_then_it_is_denied_unexecuted(
@@ -392,6 +481,54 @@ def test_given_more_than_500_glob_matches_when_globbed_then_500_sorted_paths_ret
     assert len(lines) == 500
     assert lines[0] == os.path.join("many", "f0000.txt")
     assert lines[-1] == os.path.join("many", "f0499.txt")
+
+
+def test_given_12000_glob_matches_when_globbed_then_the_checks_stop_at_the_cap_and_the_output_is_unchanged(
+    repo, monkeypatch
+):
+    # 12,000 made-up matches three names below the root: glob answers them, and lstat and realpath
+    # answer for them without a file-system call, counting each call.
+    import stat as stat_module
+
+    names = [os.path.join("pkg", f"d{n // 1000:02d}", f"f{n:05d}.py") for n in range(12_000)]
+    matches = [os.path.join(str(repo), name) for name in reversed(names)]
+    folders = {os.path.normcase(os.path.join(str(repo), "pkg"))} | {
+        os.path.normcase(os.path.dirname(match)) for match in matches
+    }
+    files = {os.path.normcase(match) for match in matches}
+    # One early match leads outside the root: it is left out and the 501st takes its place.
+    escaping = os.path.normcase(os.path.join(str(repo), names[3]))
+    counted = {"lstat": 0, "realpath": 0}
+    real_realpath = os.path.realpath
+
+    def lstat(path, *args, **kwargs):
+        counted["lstat"] += 1
+        key = os.path.normcase(os.fspath(path))
+        if key in folders:
+            return SimpleNamespace(st_mode=stat_module.S_IFDIR | 0o755, st_reparse_tag=0)
+        if key in files:
+            return SimpleNamespace(st_mode=stat_module.S_IFREG | 0o644, st_reparse_tag=0)
+        raise FileNotFoundError(2, "made up", os.fspath(path))
+
+    def realpath(path, *args, **kwargs):
+        key = os.path.normcase(os.fspath(path))
+        if key not in files:
+            return real_realpath(path, *args, **kwargs)
+        counted["realpath"] += 1
+        return str(repo.parent / "outside.txt") if key == escaping else os.fspath(path)
+
+    monkeypatch.setattr(agent_tools._glob_module, "glob", lambda pattern, recursive: matches)
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    result = agent_tools._tool_glob(str(repo), "**/*.py")
+    monkeypatch.undo()
+    expected = sorted(names)
+    del expected[3]
+    assert result == "\n".join(expected[:500])
+    # Each match is looked at once per name below the root (three), and only until the cap; the
+    # pattern's own check adds at most one look per name of the pattern.
+    assert counted["realpath"] <= 501
+    assert counted["lstat"] <= 501 * 3 + 2
 
 
 def test_given_a_glob_pattern_outside_the_repository_when_globbed_then_it_is_denied(repo):

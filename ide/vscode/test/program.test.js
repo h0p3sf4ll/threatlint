@@ -66,6 +66,44 @@ describe('Feature: the VS Code extension starts its programs from PATH only', ()
     assert.equal(found, 'C:\\tools\\tl.com');
   });
 
+  it('Scenario: Given PATH with a drive-absolute folder in either separator style, a quoted one or a share when a bare name is resolved on Windows then the program there is found', () => {
+    for (const folder of ['C:\\tools', 'C:/tools', '"C:\\tools"', '\\\\srv\\tools']) {
+      const file = path.win32.join(folder.replace(/^"(.*)"$/, '$1'), 'tl.exe');
+      const found = resolveProgram('tl', {
+        env: { PATH: folder },
+        platform: 'win32',
+        exists: candidate => candidate === file,
+      });
+      assert.equal(found, file, folder);
+    }
+  });
+
+  it('Scenario: Given PATH with a drive-relative, a relative or a "." folder when a bare name is resolved on Windows then nothing is looked up there and nothing is found', () => {
+    for (const folder of ['C:tools', 'tools', '.']) {
+      const looked = [];
+      const found = resolveProgram('tl', {
+        env: { PATH: folder },
+        platform: 'win32',
+        exists: candidate => looked.push(candidate) > 0,
+      });
+      assert.equal(found, null, folder);
+      assert.deepEqual(looked, [], folder);
+    }
+  });
+
+  it('Scenario: Given PATH with a rooted folder that names no drive when a bare name is resolved on Windows then nothing is looked up there and nothing is found, because the started program would be read on the drive of the workspace folder', () => {
+    for (const folder of ['\\tools', '/tools', '\\', '"\\tools"']) {
+      const looked = [];
+      const found = resolveProgram('tl', {
+        env: { PATH: folder },
+        platform: 'win32',
+        exists: candidate => looked.push(candidate) > 0,
+      });
+      assert.equal(found, null, folder);
+      assert.deepEqual(looked, [], folder);
+    }
+  });
+
   it('Scenario: Given a configured path with a folder when resolved on Windows then it is used as it is', () => {
     for (const configured of ['C:\\Python\\Scripts\\threatlint.exe', '.\\bin\\threatlint.exe']) {
       assert.equal(
@@ -134,5 +172,103 @@ describe('Feature: the programs the extension starts keep the Windows search rul
     );
 
     assert.deepEqual(options, { cwd: 'C:\\work', windowsHide: true, env: { [RULE]: '1' } });
+  });
+});
+
+/**
+ * Python makes every PYTHONPATH entry absolute against the working folder of the process that
+ * reads it, so an empty or relative entry names the workspace folder for the threatlint CLI (a
+ * Python console script) the extension starts there.
+ */
+describe('Feature: the programs the extension starts and the host PYTHONPATH', () => {
+  it('Scenario: Given a Windows host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the copy keeps the absolute folder only and the host is unchanged', () => {
+    const host = { PATH: 'C:\\tools', PYTHONPATH: ';C:\\py;.' };
+    assert.equal(childEnv({ env: host, platform: 'win32' }).PYTHONPATH, 'C:\\py');
+    assert.equal(host.PYTHONPATH, ';C:\\py;.');
+  });
+
+  it('Scenario: Given a Windows host PythonPath spelt in another case with only relative entries when a child environment is made then the copy has no PYTHONPATH in any case', () => {
+    const env = childEnv({ env: { PATH: 'C:\\tools', PythonPath: '.;src' }, platform: 'win32' });
+    assert.deepEqual(env, { PATH: 'C:\\tools', NoDefaultCurrentDirectoryInExePath: '1' });
+  });
+
+  it('Scenario: Given a macOS or Linux host PYTHONPATH with an empty entry, an absolute folder and "." when a child environment is made then the child gets its own copy with the absolute folder only and the host is unchanged', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const host = { PATH: '/usr/bin', PYTHONPATH: ':/opt/py:.' };
+      assert.deepEqual(childEnv({ env: host, platform }), {
+        PATH: '/usr/bin',
+        PYTHONPATH: '/opt/py',
+      });
+      assert.equal(host.PYTHONPATH, ':/opt/py:.');
+      const options = { cwd: '/work' };
+      assert.deepEqual(childOptions(options, { env: host, platform }), {
+        cwd: '/work',
+        env: { PATH: '/usr/bin', PYTHONPATH: '/opt/py' },
+      });
+    }
+  });
+
+  it('Scenario: Given a macOS or Linux host PYTHONPATH with a backslash entry and a slash entry when a child environment is made then the backslash entry, a relative name there, is left out', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const env = childEnv({ env: { PYTHONPATH: '\\py:/py://srv/py' }, platform });
+      assert.equal(env.PYTHONPATH, '/py://srv/py');
+    }
+  });
+
+  it('Scenario: Given a Windows host PYTHONPATH with a drive-relative entry, both separator styles and a share when a child environment is made then only the drive-absolute entries and the share stay', () => {
+    const host = { PYTHONPATH: 'C:lib;C:/py;D:\\lib;\\\\srv\\py;src' };
+    assert.equal(
+      childEnv({ env: host, platform: 'win32' }).PYTHONPATH,
+      'C:/py;D:\\lib;\\\\srv\\py',
+    );
+  });
+
+  it('Scenario: Given a Windows host PYTHONPATH with rooted entries that name no drive when a child environment is made then they are left out, because Python reads them against the drive of the workspace folder', () => {
+    const host = { PYTHONPATH: '\\py;C:\\py;/py;\\;/' };
+    assert.equal(childEnv({ env: host, platform: 'win32' }).PYTHONPATH, 'C:\\py');
+    const none = childEnv({ env: { PYTHONPATH: '\\;\\py' }, platform: 'win32' });
+    assert.equal(Object.hasOwn(none, 'PYTHONPATH'), false);
+  });
+
+  it('Scenario: Given Linux and a caller env whose PYTHONPATH ends in an empty entry when child options are made then the child gets that env with the empty entry left out and the caller env is unchanged', () => {
+    const env = { PATH: '/usr/bin', PYTHONPATH: '/ws:' };
+    const options = { cwd: '/ws', env };
+    const made = childOptions(options, { env: { PATH: '/host/bin' }, platform: 'linux' });
+    assert.deepEqual(made, { cwd: '/ws', env: { PATH: '/usr/bin', PYTHONPATH: '/ws' } });
+    assert.deepEqual(options, { cwd: '/ws', env: { PATH: '/usr/bin', PYTHONPATH: '/ws:' } });
+    assert.equal(options.env, env);
+  });
+
+  it('Scenario: Given Windows and a caller env when child options are made then that env is kept, gains the search variable, and the host env is not used', () => {
+    const env = { PATH: 'C:\\tools', PYTHONPATH: '\\py;C:\\py', FOO: '1' };
+    const made = childOptions({ cwd: 'C:\\ws', env }, { env: { HOST: 'yes' }, platform: 'win32' });
+    assert.deepEqual(made, {
+      cwd: 'C:\\ws',
+      env: {
+        PATH: 'C:\\tools',
+        PYTHONPATH: 'C:\\py',
+        FOO: '1',
+        NoDefaultCurrentDirectoryInExePath: '1',
+      },
+    });
+    assert.deepEqual(env, { PATH: 'C:\\tools', PYTHONPATH: '\\py;C:\\py', FOO: '1' });
+  });
+
+  it('Scenario: Given a caller env with only relative PYTHONPATH entries when child options are made on this system then the child gets none and process.env is the same object with the same values', () => {
+    const host = process.env;
+    const before = { ...process.env };
+    const made = childOptions({ env: { PATH: '/made/up/bin', PYTHONPATH: '.' } });
+    assert.equal(Object.hasOwn(made.env, 'PYTHONPATH'), false);
+    assert.equal(made.env.PATH, '/made/up/bin');
+    assert.equal(process.env, host);
+    assert.deepEqual({ ...process.env }, before);
+  });
+
+  it('Scenario: Given a host PYTHONPATH of absolute folders only when a child environment is made then the child gets it unchanged', () => {
+    assert.equal(
+      childEnv({ env: { PYTHONPATH: 'C:\\py;D:\\lib' }, platform: 'win32' }).PYTHONPATH,
+      'C:\\py;D:\\lib',
+    );
+    assert.equal(childEnv({ env: { PYTHONPATH: '/opt/py' }, platform: 'linux' }), undefined);
   });
 });

@@ -1,18 +1,33 @@
 'use strict';
 
 /**
- * On Windows, a program started by its bare name ('git', 'py') is looked for in the working folder
- * before PATH, so a reviewed repository that holds its own git.exe would have that file run with
- * the user's rights. Loading this file first makes Windows search PATH only, by setting
- * NoDefaultCurrentDirectoryInExePath, which libuv, CreateProcess and cmd.exe all honour.
+ * What a program the Workbench starts may pick up from a working folder, settled once for the
+ * whole process. Every Node entry point requires this file before anything else, and the closed
+ * list in web/tests/program-search.test.cjs fails when one does not (docs/development.md, "Start
+ * programs from PATH only"). Loading it changes the process environment in two ways:
  *
- * The variable is set only on Windows and only when it is absent (Windows checks that it exists, so
- * a value the user set is kept); macOS and Linux never search the working folder unasked. Every
- * Node entry point requires this file before anything else, and the closed list in
- * web/tests/program-search.test.cjs fails when one does not (docs/development.md, "Start programs
- * from PATH only"). An environment written from nothing for a child loses the variable, so the
- * child's own children would search their working folder again: build it through withProgramSearch.
+ * - Windows only: a program started by its bare name ('git', 'py') is looked for in the working
+ *   folder before PATH, so a reviewed repository that holds its own git.exe would have that file
+ *   run with the user's rights. NoDefaultCurrentDirectoryInExePath, which libuv, CreateProcess and
+ *   cmd.exe all honour, makes Windows search PATH only. It is set only when absent (Windows checks
+ *   that it exists, so a value the user set is kept); macOS and Linux never search the working
+ *   folder unasked. An environment written from nothing for a child loses the variable, so the
+ *   child's own children would search their working folder again: build it through
+ *   withProgramSearch.
+ * - Every system: PYTHONPATH keeps only its absolute entries, and is removed when none is left.
+ *   Python makes every entry absolute against the working folder of the process that reads it, so
+ *   an empty entry (a leading, doubled or trailing separator, as setx leaves them) or a relative
+ *   one such as "." names that folder; on Windows an entry is absolute only with a drive letter
+ *   and a separator or as a share, since \py names a folder on the working folder's drive. Programs the Workbench starts by name (semgrep, aws, a
+ *   user's own tool) may be Python console scripts and inherit this environment, so one started
+ *   from a repository would import a sitecustomize.py or a package of its own name from there.
+ *   Nothing later in the process sets PYTHONPATH (web/tests/inherited-pythonpath.test.cjs reads
+ *   the sources for it), so every child, inherited or copied, gets the cleaned value. The
+ *   Workbench's own Python children still find the package: python-cli.cjs puts its absolute
+ *   folder first.
  */
+const path = require('node:path');
+
 const VARIABLE = 'NoDefaultCurrentDirectoryInExePath';
 
 /** Whether env names the variable in any case (Windows variable names are case-insensitive). */
@@ -27,7 +42,53 @@ function withProgramSearch(env, platform = process.platform) {
   return { ...env, [VARIABLE]: '1' };
 }
 
+/**
+ * Whether a PYTHONPATH or PATH entry names the same folder whatever the reading process's working
+ * folder. On Windows only a drive letter, a colon and a separator (C:\py, C:/py) or a share (two
+ * separators and a host name) does: Python reads a rooted entry without a drive (\py, /py, \)
+ * against the drive of its working folder and a drive-relative one (C:py) against that drive's
+ * own folder, and path.win32.isAbsolute calls the rooted ones absolute. The Workbench's own PATH
+ * searches use it too: libuv starts a program found under a rooted folder on the drive of the
+ * child's working folder, while the search looked on the Workbench's.
+ */
+function isAbsoluteEntry(entry, platform) {
+  if (platform !== 'win32') return path.posix.isAbsolute(entry);
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(entry);
+}
+
+/** The absolute entries of a PYTHONPATH value on platform, joined; '' when there are none. */
+function absolutePythonPath(value, platform = process.platform) {
+  const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
+  return String(value || '')
+    .split(delimiter)
+    .filter(entry => isAbsoluteEntry(entry, platform))
+    .join(delimiter);
+}
+
+/**
+ * Keeps only the absolute entries of PYTHONPATH in env, in place (in any case on Windows), and
+ * removes it when none is left; a value that is already absolute is not touched. Returns env.
+ */
+function keepAbsolutePythonPath(env, platform = process.platform) {
+  for (const name of Object.keys(env)) {
+    if (platform === 'win32' ? name.toUpperCase() !== 'PYTHONPATH' : name !== 'PYTHONPATH')
+      continue;
+    const kept = absolutePythonPath(env[name], platform);
+    if (kept === env[name]) continue;
+    if (kept) env[name] = kept;
+    else delete env[name];
+  }
+  return env;
+}
+
 if (process.platform === 'win32' && process.env[VARIABLE] === undefined)
   process.env[VARIABLE] = '1';
+keepAbsolutePythonPath(process.env);
 
-module.exports = { VARIABLE, withProgramSearch };
+module.exports = {
+  VARIABLE,
+  withProgramSearch,
+  absolutePythonPath,
+  keepAbsolutePythonPath,
+  isAbsoluteEntry,
+};

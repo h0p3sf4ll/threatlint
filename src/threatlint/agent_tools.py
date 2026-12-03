@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import glob as _glob_module
+import itertools
+import ntpath
 import os
 import re
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -80,6 +83,7 @@ _MAX_READ_BYTES = 2 * 1024 * 1024
 _MAX_READ_LINES = 2000
 _MAX_TOOL_OUTPUT = 8000
 _MAX_GLOB_RESULTS = 500
+_MAX_BASH_COMMAND = 8000
 _TOOL_TIMEOUT_S = 30
 _BASH_COMMANDS = frozenset({"find", "grep", "cat", "head", "tail", "wc", "ls", "cut"})
 _GIT_SUBCOMMANDS = frozenset(
@@ -144,13 +148,212 @@ _GIT_GREP_VALUE_LONG = (
     "after-context",
     "max-count",
 )
+_OUTSIDE = "Access outside the selected repository is denied"
+_WINDOWS = os.name == "nt"
+# Reserved DOS device names (any case, with any extension, trailing spaces or a stream): which of
+# them Win32 opens as the device, and in which folder, differs between Windows versions.
+_WINDOWS_DEVICES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {
+        port + digit
+        for port in ("COM", "LPT")
+        for digit in "0123456789" + chr(0xB9) + chr(0xB2) + chr(0xB3)
+    }
+)
+_WINDOWS_DEVICE_STEMS = frozenset(name[:3] for name in _WINDOWS_DEVICES)
+# Two leading separators of either kind (a share, \\?\ or \\.\), or \??\: Windows reaches the
+# network or a device as soon as anything opens such a word.
+_WINDOWS_REFUSED_START = re.compile(r"[\\/]{2}|[\\/]\?\?(?:[\\/]|$)")
+_WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
+
+
+def _is_windows_device(part: str) -> bool:
+    if part[:3].upper() not in _WINDOWS_DEVICE_STEMS:
+        return False
+    name = re.split(r"[.:]", part.rstrip(". "), maxsplit=1)[0]
+    return name.rstrip(" ").upper() in _WINDOWS_DEVICES
+
+
+def _names_windows_device(parts: list[str]) -> bool:
+    """Win32 opens a reserved device name only as the last name of a path ("src\\con\\x" is an
+    ordinary path): the last part as written, or the last name the word itself leaves once "." and
+    ".." are applied ("NUL\\." opens <root>\\NUL). A name removed by "..", and the root's own
+    names, never count (the Workbench's namesWindowsDevice)."""
+    names: list[str] = []
+    for part in parts:
+        if part == "..":
+            if names:
+                names.pop()
+        elif part not in ("", "."):
+            names.append(part)
+    return _is_windows_device(parts[-1]) or bool(names) and _is_windows_device(names[-1])
+
+
+def _windows_refused(word: str) -> bool:
+    """Whether a word names a share, a namespace or a device on its text (see _windows_reading)."""
+    if _WINDOWS_REFUSED_START.match(word):
+        return True
+    return _names_windows_device(
+        re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
+    )
+
+
+def _trimmed_windows_names(names: list[str], last_is_name: bool) -> list[str]:
+    """Win32's trimming of names (GetFullPathNameW): the last one loses every trailing dot and
+    space, any other one a single trailing dot; "." and ".." stay."""
+    trimmed = []
+    for index, name in enumerate(names):
+        if name not in (".", "..") and index == len(names) - 1 and last_is_name:
+            name = name.rstrip(". ")
+        elif name not in (".", "..") and name.endswith(".") and not name.endswith(".."):
+            name = name[:-1]
+        trimmed.append(name)
+    return trimmed
+
+
+def _located_windows_names(names: list[str]) -> list[str]:
+    """A colon and what follows it select a stream of the object named before it: that object is
+    the one every check looks at."""
+    return [located for located in (name.split(":", 1)[0] for name in names) if located]
+
+
+def _windows_reading(repo_root: str, word: str) -> str | None:
+    """How a Win32 program started in the root reads a path word, decided on its text alone and
+    before any file-system call, or None when the word is refused on its text: a share or a
+    namespace word reaches the network or a device when it is opened, and a reserved device name
+    opens the device.
+
+    Otherwise the absolute path GetFullPathNameW makes of the word: "." and ".." applied, then the
+    names trimmed and cut at a colon; a drive-relative word is read from the root on the root's
+    drive, and from that drive's own root on another, as the started program has no folder of its
+    own there (this process may have one, which Path.exists would use). The Workbench's
+    windowsReading (web/lib/tools.cjs) follows the same rule, and both are tested against every row
+    of tests/fixtures/windows-path-words.json.
+    """
+    if _windows_refused(word):
+        return None
+    drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
+    parts = re.split(r"[\\/]", word[len(drive) :])
+    anchored = len(parts) > 1 and parts[0] == ""
+    if anchored:
+        parts = parts[1:]
+    root_drive = repo_root[:2] if _WINDOWS_DRIVE.match(repo_root) else ""
+    if drive and (anchored or drive.upper() != root_drive.upper()):
+        base = drive + "\\"
+    elif anchored:
+        base = "".join(ntpath.splitroot(repo_root)[:2])
+    else:
+        base = repo_root
+    prefix = "".join(ntpath.splitroot(base)[:2])
+    names = [name for name in re.split(r"[\\/]", base[len(prefix) :]) if name]
+    for part in parts:
+        if part == "..":
+            if names:
+                names.pop()
+        elif part not in ("", ".", ".."):
+            names.append(part)
+    ends_in_name = not (len(parts) > 1 and parts[-1] == "")
+    return prefix + "\\".join(_located_windows_names(_trimmed_windows_names(names, ends_in_name)))
+
+
+def _path_operands(argument: str) -> list[str]:
+    """The words of an argument a program may open, as the Workbench's pathOperands reads them: a
+    value attached to an option (--name=value, or any tail of a short cluster) and the argument."""
+    if not argument.startswith("-"):
+        return [argument]
+    if argument.startswith("--"):
+        return [argument, argument.split("=", 1)[1]] if "=" in argument else [argument]
+    return [argument] + [argument[index:] for index in range(2, len(argument))]
+
+
+def _check_windows_words(arguments: list[str]) -> None:
+    """On Windows every word and attached value is read first, on its text alone: a share,
+    namespace or device word is refused before any file-system call could open it."""
+    for argument in arguments:
+        if any(_windows_refused(operand) for operand in _path_operands(argument) if operand):
+            raise ValueError(_OUTSIDE)
+
+
+def _windows_refused_path(repo_root: str, file_path: str) -> bool:
+    """_windows_refused for a path given to Read, Grep or Glob. A share path that names a place
+    inside the root on its text is the repository's own (a repository kept on a share), refused
+    only when the rest of it names a device."""
+    if not _windows_refused(file_path):
+        return False
+    root = ntpath.normpath(repo_root)
+    full = ntpath.normpath(ntpath.join(repo_root, file_path))
+    if full.lower() != root.lower() and not full.lower().startswith(
+        root.lower().rstrip("\\") + "\\"
+    ):
+        return True
+    return _windows_refused(full[len(root) :].lstrip("\\"))
+
+
+_WINDOWS_LINK_HOPS = 32
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+
+
+def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
+    """On Windows, whether the links on the way to an absolute path lead to a share, a namespace or
+    a device; a path inside the root is walked from the root, whose own folders the user chose. A repository can hold a link to \\\\host\\share, and Path.exists or Path.resolve
+    through it would open an SMB connection to that host before any check decided. So each part is
+    looked at with os.lstat, which never follows a link, and a link's or junction's target is read
+    with os.readlink and decided on its text (_windows_refused) before anything opens it; a target
+    in the namespace form of a drive path (\\\\?\\C:\\x) names that drive path. More than
+    _WINDOWS_LINK_HOPS links count as such a target. A part that cannot be looked at ends the walk,
+    as it ends every later check. The Workbench's linkReachesShare follows the same rule."""
+    root = ntpath.normpath(repo_root)
+    within = full.lower() == root.lower() or full.lower().startswith(
+        root.lower().rstrip("\\") + "\\"
+    )
+    current = root if within else "".join(ntpath.splitroot(full)[:2])
+    hops = 0
+    parts = [part for part in re.split(r"[\\/]", full[len(current) :]) if part]
+    while parts:
+        candidate = ntpath.join(current, parts.pop(0))
+        try:
+            status = os.lstat(candidate)
+            if not (
+                stat.S_ISLNK(status.st_mode)
+                or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
+            ):
+                current = candidate
+                continue
+            target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
+        except (OSError, ValueError):
+            return False
+        hops += 1
+        if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
+            return True
+        resolved = ntpath.normpath(ntpath.join(current, target))
+        current = "".join(ntpath.splitroot(resolved)[:2])
+        parts = [part for part in re.split(r"[\\/]", resolved[len(current) :]) if part] + parts
+    return False
+
+
+def _windows_path_reaches_share(repo_root: str, file_path: str) -> bool:
+    """_windows_link_reaches_share for a path given to Read, Grep or Glob, or a Glob match: walked
+    in the form a Win32 call opens ("lnk:x" is a stream of what lnk points at, and resolve()
+    follows lnk where os.lstat of "lnk:x" finds nothing), and as written when that differs."""
+    reading = _windows_reading(repo_root, file_path)
+    written = ntpath.normpath(ntpath.join(repo_root, file_path))
+    if reading is not None and _windows_link_reaches_share(repo_root, reading):
+        return True
+    return reading != written and _windows_link_reaches_share(repo_root, written)
 
 
 def _repository_path(repo_root: str, file_path: str) -> Path:
+    # On Windows a share, namespace or device path is refused on its text, and a path through a
+    # link that leads to one before resolve() could follow it.
+    if _WINDOWS and (
+        _windows_refused_path(repo_root, file_path)
+        or _windows_path_reaches_share(repo_root, file_path)
+    ):
+        raise ValueError(_OUTSIDE)
     root = Path(repo_root).resolve()
     candidate = (root / file_path).resolve()
     if not candidate.is_relative_to(root):
-        raise ValueError("Access outside the selected repository is denied")
+        raise ValueError(_OUTSIDE)
     return candidate
 
 
@@ -199,11 +402,27 @@ def _check_file_list_option(program: str, argument: str) -> None:
 def _check_bash_argument(repo_root: str, argument: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
+    # On Windows a word is looked up in the form the started program opens, never as written.
+    form = argument
+    if _WINDOWS and not argument.startswith("-"):
+        reading = _windows_reading(repo_root, argument)
+        # A link on the way that leads to a share is refused before exists() could follow it.
+        if reading is None or _windows_link_reaches_share(repo_root, reading):
+            raise ValueError(_OUTSIDE)
+        form = reading
+    elif _WINDOWS:
+        # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
+        # the program opens, and to the whole argument (an operand after "--"), as the
+        # Workbench's verifyCommandPaths walks them.
+        for operand in filter(None, _path_operands(argument)):
+            reading = _windows_reading(repo_root, operand)
+            if reading is None or _windows_link_reaches_share(repo_root, reading):
+                raise ValueError(_OUTSIDE)
     looks_like_path = (
-        "/" in argument or argument in {".", ".."} or (Path(repo_root) / argument).exists()
+        "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )
     if not argument.startswith("-") and looks_like_path:
-        _repository_path(repo_root, argument)
+        _repository_path(repo_root, form)
 
 
 def _takes_next_argument(argument: str) -> bool:
@@ -251,18 +470,61 @@ def _harden_git(args: list[str]) -> list[str]:
 
 def _validate_bash(repo_root: str, command: str) -> list[str]:
     """Return the argv to execute, or raise ValueError when the command is outside policy."""
+    # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
+    # judged inside the root could reach it as a path outside; no word of a command of at most
+    # 8,000 characters (len counts them as MSYS2 does) is that long. The Workbench's tokenize
+    # refuses the same commands.
+    if len(command) > _MAX_BASH_COMMAND:
+        raise ValueError("command not permitted")
     if any(character in command for character in _SHELL_SYNTAX):
         raise ValueError("command not permitted — shell syntax is not allowed")
     args = shlex.split(command)
     if not args:
         raise ValueError("command not permitted")
     _check_bash_command(args)
+    # The Windows find.exe (which CreateProcess finds in System32 before PATH) splits a quoted word
+    # at an embedded double quote and takes no backslash as an escape, so one such word could hand
+    # it a switch and a file outside the root. Windows forbids a double quote in a file name.
+    if _WINDOWS and args[0] == "find" and any('"' in argument for argument in args[1:]):
+        raise ValueError(_UNSAFE_OPTION)
+    if _WINDOWS:
+        _check_windows_words(args[1:])
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
         _check_bash_argument(repo_root, argument)
     _check_git_grep_pager(args)
     return _harden_git(args) if args[0] == "git" else args
+
+
+def _quote_windows_argument(argument: str) -> str:
+    """One argument of a Windows command line, always in double quotes: a backslash stays literal
+    except before a double quote, so those are doubled, and a double quote is written \\" (the
+    rules of CommandLineToArgvW and the C runtime)."""
+    argument = re.sub(r'(\\*)"', r'\1\1\\"', argument)
+    return '"' + re.sub(r"(\\+)$", r"\1\1", argument) + '"'
+
+
+def _windows_command_line(args: list[str]) -> str:
+    """The command line the tools give a Windows program: every argument quoted."""
+    return " ".join(_quote_windows_argument(argument) for argument in args)
+
+
+def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
+    """Every program the tools start, started the same way. On Windows a program reads its own
+    command line, and an MSYS2 or Cygwin build (Git for Windows' cat, grep, sort and the rest)
+    strips single quotes, expands braces, wildcards and a leading ~, and reads more arguments from
+    the file a word starting with @ names, in every word list2cmdline leaves without quotes
+    ("'..'/x" reads ../x). Inside double quotes it reads every character as written, as a native
+    program does, so every argument is quoted: the program reads the word the checks read. The
+    Workbench's startProgram (web/lib/tools.cjs) does the same. Elsewhere args is passed as it is.
+    Standard input is the null device on every system: no program the tools start reads it, and
+    one that reads it when given no file (cat, grep with a pattern only, the Windows find.exe that
+    takes "find ." as a search string) sees the end of input at once instead of waiting for the
+    timeout on an input that never comes (the Workbench ends its child's input pipe)."""
+    return subprocess.run(
+        _windows_command_line(args) if _WINDOWS else args, stdin=subprocess.DEVNULL, **options
+    )
 
 
 def _tool_bash(repo_root: str, command: str) -> str:
@@ -274,7 +536,7 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
     try:
-        result = subprocess.run(
+        result = _run_program(
             args,
             capture_output=True,
             env=env,
@@ -294,8 +556,12 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
     try:
         search = _repository_path(repo_root, path)
         safe_flags = "-rnEi" if "i" in flags else "-rnE"
-        result = subprocess.run(
-            ["grep", safe_flags, "-e", pattern, "--", str(search)],
+        # An MSYS2 grep reads a run of backslashes in a quoted word halved, so a path under a share
+        # root (\\server\share\repo) is given in its forward-slash form, which every Windows
+        # program reads as the same share; a path on a drive is given as resolve() writes it.
+        operand = search.as_posix() if _WINDOWS and str(search).startswith("\\\\") else str(search)
+        result = _run_program(
+            ["grep", safe_flags, "-e", pattern, "--", operand],
             capture_output=True,
             text=True,
             cwd=repo_root,
@@ -314,11 +580,16 @@ def _tool_glob(repo_root: str, pattern: str) -> str:
         return f"Error: {exc}"
     matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
     root = Path(repo_root).resolve()
-    rel = [
+    # On Windows a match through a link that leads to a share is left out before resolve() could
+    # follow it, as a match outside the root is. The matches are checked in order and only until
+    # the cap is reached, so the cost follows the lines returned, not the number of matches.
+    kept = (
         os.path.relpath(m, repo_root)
         for m in sorted(matches)
-        if Path(m).resolve().is_relative_to(root)
-    ][:_MAX_GLOB_RESULTS]
+        if not (_WINDOWS and _windows_path_reaches_share(repo_root, m))
+        and Path(m).resolve().is_relative_to(root)
+    )
+    rel = list(itertools.islice(kept, _MAX_GLOB_RESULTS))
     return "\n".join(rel) if rel else "(no matches)"
 
 

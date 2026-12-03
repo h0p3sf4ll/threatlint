@@ -8,6 +8,7 @@ const { PassThrough } = require('node:stream');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { startedArguments } = require('./helpers/windows-command-line.cjs');
 const claudeCode = require('../lib/claude-code.cjs');
 const codex = require('../lib/codex.cjs');
 
@@ -29,7 +30,7 @@ function loadToolsWithFakeExecFile() {
   const calls = [];
   delete require.cache[modulePath];
   childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args, options });
+    calls.push({ file, args: startedArguments(args, options), options });
     process.nextTick(() => callback(null, { stdout: 'fake-output\n', stderr: '' }));
   };
   try {
