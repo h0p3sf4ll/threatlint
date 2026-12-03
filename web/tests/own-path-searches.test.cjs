@@ -100,6 +100,61 @@ describe('Feature: the Workbench searches PATH for a program itself', () => {
   });
 });
 
+/**
+ * What python() answers for a PATH of `value`, with a fake file system in which only `file`
+ * exists and a fake keyring probe: { chosen } or { error }, and the files it probed.
+ */
+function pythonFor(t, value, file) {
+  const launcher = fresh('../lib/python-cli.cjs');
+  t.mock.method(fs, 'existsSync', candidate => candidate === file);
+  const probes = [];
+  t.mock.method(childProcess, 'spawnSync', candidate => {
+    probes.push(candidate);
+    return { status: 0, stdout: '0\n' };
+  });
+  const saved = { PATH: process.env.PATH, THREATLINT_PYTHON: process.env.THREATLINT_PYTHON };
+  process.env.PATH = value;
+  delete process.env.THREATLINT_PYTHON;
+  try {
+    return { chosen: launcher.python(), probes };
+  } catch (error) {
+    return { error, probes };
+  } finally {
+    process.env.PATH = saved.PATH;
+    if (saved.THREATLINT_PYTHON === undefined) delete process.env.THREATLINT_PYTHON;
+    else process.env.THREATLINT_PYTHON = saved.THREATLINT_PYTHON;
+    t.mock.restoreAll();
+  }
+}
+
+/**
+ * A PATH folder written in double quotes ("C:\Program Files\Python312"): some installers and hand
+ * edits write entries so, and cmd and libuv's own Windows search strip one pair of quotes.
+ */
+describe('Feature: python() and a PATH folder written in double quotes', () => {
+  const QUOTE = '"';
+  const bin = path.resolve('/made-up-threatlint-quoted-bin');
+  const name = WINDOWS ? 'python.exe' : 'python3';
+
+  it('Scenario: Defect, pinned as it is today: Given PATH with only a quoted absolute folder that holds python, when python() looks for an interpreter, then it says that no interpreter was found', t => {
+    const outcome = pythonFor(t, QUOTE + bin + QUOTE, path.join(bin, name));
+    assert.equal(outcome.chosen, undefined);
+    assertNotFound(outcome.error);
+  });
+
+  for (const [label, entry] of [
+    ['a quoted relative folder', `${QUOTE}.${QUOTE}`],
+    ['a quoted empty entry', QUOTE + QUOTE],
+    ['a lone quote', QUOTE],
+  ]) {
+    it(`Scenario: Given PATH with only ${label} and a python beside the process, when python() looks for an interpreter, then it probes nothing and says that no interpreter was found`, t => {
+      const outcome = pythonFor(t, entry, name);
+      assert.deepEqual(outcome.probes, []);
+      assertNotFound(outcome.error);
+    });
+  }
+});
+
 /** Runs work with PATH set to value and no THREATLINT_PYTHON, then puts both back. */
 async function withSearchPath(value, work) {
   const saved = { PATH: process.env.PATH, THREATLINT_PYTHON: process.env.THREATLINT_PYTHON };
