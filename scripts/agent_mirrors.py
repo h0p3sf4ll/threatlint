@@ -32,7 +32,10 @@ exception whose file is gone, a hand-maintained file that the generator would no
 a mirror, mirror folder or exception file that is a symbolic link or junction. Writing refuses,
 before it writes anything, every input the check reports as a link, so it never writes outside the
 repository or under src/threatlint/data or .claude/skills; it never deletes or renames a file, and
-writes LF bytes on every system. This is a repository tool, run offline with the standard library;
+writes LF bytes on every system. A canonical source (the registry, an agent, a command, a packaged
+script or a skill stub) that is a link, or lies in a linked folder, stops both the check and the
+writer with an error naming it, before its bytes are read, so no file from outside the checkout is
+ever copied into a mirror. This is a repository tool, run offline with the standard library;
 nothing ships it.
 """
 
@@ -154,11 +157,28 @@ class Agent:
     skills: tuple[str, ...]
 
 
-def _read(root: Path, relative: str) -> str:
-    data = (root / relative).read_bytes()
-    if b"\r" in data:
-        raise MirrorError(f"{relative} holds a carriage return; canonical text must use LF")
-    return data.decode("utf-8")
+@dataclass(frozen=True)
+class Sources:
+    """The checkout's canonical files, read only through real files and real folders.
+
+    `first_link` names the first component of a repository-relative path that is a link
+    (_link_finder); a source under a link stops the generator before its bytes are read, so a
+    committed link can never carry a file from outside the checkout into a mirror."""
+
+    root: Path
+    first_link: Callable[[str], str | None]
+
+    def read(self, relative: str) -> str:
+        link = self.first_link(relative)
+        if link is not None:
+            raise MirrorError(
+                f"{link} is a symbolic link or junction: a canonical source must be a real file "
+                "in real folders"
+            )
+        data = (self.root / relative).read_bytes()
+        if b"\r" in data:
+            raise MirrorError(f"{relative} holds a carriage return; canonical text must use LF")
+        return data.decode("utf-8")
 
 
 def split_frontmatter(name: str, raw: str) -> tuple[str, str]:
@@ -226,10 +246,9 @@ def render_copilot_agent(agent: Agent) -> str:
     )
 
 
-def load_agents(root: Path) -> list[Agent]:
-    registry = json.loads(_read(root, f"{DATA}/agent-skills.json"))
-    sources = sorted((root / DATA / "agents").glob("*.md"))
-    ids = [source.stem for source in sources]
+def load_agents(sources: Sources) -> list[Agent]:
+    registry = json.loads(sources.read(f"{DATA}/agent-skills.json"))
+    ids = [path.stem for path in sorted((sources.root / DATA / "agents").glob("*.md"))]
     if sorted(registry) != ids:
         raise MirrorError("agent-skills.json must name exactly the agents in data/agents")
     agents = []
@@ -242,48 +261,49 @@ def load_agents(root: Path) -> list[Agent]:
         ):
             raise MirrorError(f"agent-skills.json has an invalid skill list for {agent_id}")
         name = f"{DATA}/agents/{agent_id}.md"
-        raw = _read(root, name)
+        raw = sources.read(name)
         frontmatter, body = split_frontmatter(name, raw)
         agents.append(Agent(agent_id, raw, description_of(name, frontmatter), body, tuple(skills)))
     return agents
 
 
-def _copy_tree(root: Path, source: str, target: str, pattern: str) -> dict[str, str]:
+def _copy_tree(sources: Sources, source: str, target: str, pattern: str) -> dict[str, str]:
+    root = sources.root
     return {
-        f"{target}/{path.relative_to(root / source).as_posix()}": _read(
-            root, path.relative_to(root).as_posix()
+        f"{target}/{path.relative_to(root / source).as_posix()}": sources.read(
+            path.relative_to(root).as_posix()
         )
         for path in sorted((root / source).glob(pattern))
     }
 
 
-def _claude_agents(root: Path, agents: list[Agent]) -> dict[str, str]:
+def _claude_agents(sources: Sources, agents: list[Agent]) -> dict[str, str]:
     return {f".claude/agents/{agent.id}.md": agent.raw for agent in agents}
 
 
-def _claude_commands(root: Path, agents: list[Agent]) -> dict[str, str]:
-    return _copy_tree(root, f"{DATA}/commands", ".claude/commands", "*.md")
+def _claude_commands(sources: Sources, agents: list[Agent]) -> dict[str, str]:
+    return _copy_tree(sources, f"{DATA}/commands", ".claude/commands", "*.md")
 
 
-def _stub_copies(target: str) -> Callable[[Path, list[Agent]], dict[str, str]]:
-    def produce(root: Path, agents: list[Agent]) -> dict[str, str]:
+def _stub_copies(target: str) -> Callable[[Sources, list[Agent]], dict[str, str]]:
+    def produce(sources: Sources, agents: list[Agent]) -> dict[str, str]:
         return {
-            f"{target}/{name}/SKILL.md": _read(root, f"{STUBS}/{name}/SKILL.md")
-            for name in _stub_names(root)
+            f"{target}/{name}/SKILL.md": sources.read(f"{STUBS}/{name}/SKILL.md")
+            for name in _stub_names(sources.root)
         }
 
     return produce
 
 
-def _codex_agents(root: Path, agents: list[Agent]) -> dict[str, str]:
+def _codex_agents(sources: Sources, agents: list[Agent]) -> dict[str, str]:
     return {f".codex/agents/{agent.id}.toml": render_codex_toml(agent) for agent in agents}
 
 
-def _codex_skills(root: Path, agents: list[Agent]) -> dict[str, str]:
+def _codex_skills(sources: Sources, agents: list[Agent]) -> dict[str, str]:
     return {f".codex/skills/{agent.id}/SKILL.md": render_codex_skill(agent) for agent in agents}
 
 
-def _copilot_agents(root: Path, agents: list[Agent]) -> dict[str, str]:
+def _copilot_agents(sources: Sources, agents: list[Agent]) -> dict[str, str]:
     rendered = {}
     for agent in agents:
         path = f".github/agents/{agent.id}.agent.md"
@@ -298,9 +318,11 @@ def _copilot_agents(root: Path, agents: list[Agent]) -> dict[str, str]:
     return rendered
 
 
-def _script_copies(target: str, names: tuple[str, ...]) -> Callable[..., dict[str, str]]:
-    def produce(root: Path, agents: list[Agent]) -> dict[str, str]:
-        packaged = {path.name for path in (root / DATA / "scripts").glob("*.py")}
+def _script_copies(
+    target: str, names: tuple[str, ...]
+) -> Callable[[Sources, list[Agent]], dict[str, str]]:
+    def produce(sources: Sources, agents: list[Agent]) -> dict[str, str]:
+        packaged = {path.name for path in (sources.root / DATA / "scripts").glob("*.py")}
         listed = set(GITHUB_SCRIPT_MIRRORS) | set(CLAUDE_SCRIPT_MIRRORS)
         if packaged != listed:
             unclassified = ", ".join(sorted(packaged ^ listed))
@@ -308,7 +330,7 @@ def _script_copies(target: str, names: tuple[str, ...]) -> Callable[..., dict[st
                 f"packaged scripts and the script mirror lists disagree: {unclassified}; list "
                 "each packaged script in GITHUB_SCRIPT_MIRRORS or CLAUDE_SCRIPT_MIRRORS"
             )
-        return {f"{target}/{name}": _read(root, f"{DATA}/scripts/{name}") for name in names}
+        return {f"{target}/{name}": sources.read(f"{DATA}/scripts/{name}") for name in names}
 
     return produce
 
@@ -317,7 +339,7 @@ def _script_copies(target: str, names: tuple[str, ...]) -> Callable[..., dict[st
 class Rule:
     name: str
     pattern: str
-    produce: Callable[[Path, list[Agent]], dict[str, str]]
+    produce: Callable[[Sources, list[Agent]], dict[str, str]]
 
 
 MIRRORS: tuple[Rule, ...] = (
@@ -353,12 +375,16 @@ def _stub_names(root: Path) -> list[str]:
     return sorted(packaged & stubs)
 
 
-def rendered_files(root: Path) -> dict[str, bytes]:
-    """Every file the rules render, hand-maintained ones included, as LF bytes."""
-    agents = load_agents(root)
+def rendered_files(
+    root: Path, first_link: Callable[[str], str | None] | None = None
+) -> dict[str, bytes]:
+    """Every file the rules render, hand-maintained ones included, as LF bytes. Every source is
+    read through `first_link` (default: a new _link_finder), so a linked source stops it."""
+    sources = Sources(root, first_link or _link_finder(root))
+    agents = load_agents(sources)
     rendered: dict[str, str] = {}
     for rule in MIRRORS:
-        rendered |= rule.produce(root, agents)
+        rendered |= rule.produce(sources, agents)
     for path in rendered:
         if path.startswith((f"{DATA}/", f"{STUBS}/")) or ".." in path.split("/"):
             raise MirrorError(f"a rule targets canonical or outside text: {path}")

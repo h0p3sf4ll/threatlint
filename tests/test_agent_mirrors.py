@@ -694,6 +694,55 @@ def test_given_a_stray_link_matching_a_mirror_pattern_when_checked_then_it_is_un
     ]
 
 
+SOURCE_LINKED = (
+    "{} is a symbolic link or junction: a canonical source must be a real file in real folders"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "link"),
+    [
+        # a new canonical command that points at a file outside the checkout
+        ("src/threatlint/data/commands/zz-notes.md", "src/threatlint/data/commands/zz-notes.md"),
+        ("src/threatlint/data/commands/fp-review.md", "src/threatlint/data/commands/fp-review.md"),
+        ("src/threatlint/data/scripts/md_to_pdf.py", "src/threatlint/data/scripts/md_to_pdf.py"),
+        (
+            ".claude/skills/threatlint-auth-security/SKILL.md",
+            ".claude/skills/threatlint-auth-security/SKILL.md",
+        ),
+        ("src/threatlint/data/agents/appsec-fp-reviewer.md", "src/threatlint/data/agents"),
+    ],
+    ids=["new-command", "command", "script", "skill-stub", "agents-folder"],
+)
+def test_given_a_canonical_source_linked_outside_the_checkout_when_checked_or_written_then_both_stop_naming_it_and_nothing_changes(
+    mirrors, repo, symlink, capsys, source, link
+):
+    outside = repo.parent / "outside"
+    outside.mkdir()
+    if link == source:
+        secret = outside / Path(source).name
+        secret.write_bytes(
+            (repo / source).read_bytes() if (repo / source).exists() else b"outside secret\n"
+        )
+        (repo / source).unlink(missing_ok=True)
+        symlink(repo / source, secret)
+    else:
+        moved = outside / Path(link).name
+        shutil.move(repo / link, moved)
+        symlink(repo / link, moved, target_is_directory=True)
+    before = snapshot(repo.parent)
+
+    with pytest.raises(mirrors.MirrorError) as checked:
+        mirrors.check(repo)
+    with pytest.raises(mirrors.MirrorError) as written:
+        mirrors.write(repo)
+    assert str(checked.value) == str(written.value) == SOURCE_LINKED.format(link)
+    assert mirrors.main(["--check"], root=repo) == 1
+    assert link in capsys.readouterr().err
+    assert snapshot(repo.parent) == before
+    assert not (repo / ".claude/commands/zz-notes.md").exists()
+
+
 @pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
 def test_given_a_mirror_folder_that_is_a_junction_outside_when_written_then_it_refuses(
     mirrors, repo
