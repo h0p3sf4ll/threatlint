@@ -389,8 +389,10 @@ def _inside(path: str, root: str) -> bool:
 
 @dataclass(frozen=True)
 class Unplaced:
-    """A name the hook cannot place: it is relative to a directory descriptor whose folder is not
-    known. A write to it is refused, since it may land anywhere."""
+    """A name the hook cannot place, so it may land anywhere: one relative to a directory
+    descriptor whose folder is not known, or a relative name that os.open opens for writing (its
+    audit event names no directory descriptor). event_targets makes one only for a write, and the
+    hook refuses every one."""
 
     name: str
     why: str
@@ -462,9 +464,7 @@ def _check(path, writing: bool) -> None:
     if isinstance(path, int) or path is None:
         return
     if isinstance(path, Unplaced):
-        if not writing:
-            return
-        _GUARD["violations"].append(f"write outside the temporary folder: {path.name} ({path.why})")
+        _GUARD["violations"].append(f"write the sandbox cannot place: {path.name} ({path.why})")
         raise PermissionError(f"renderer write the sandbox cannot place: {path.name} ({path.why})")
     real = _real(path)
     if any(_inside(real, home) for home in _GUARD["homes"]):
@@ -506,17 +506,19 @@ def sandbox() -> Iterator[Path]:
     into the sandbox, so code that makes its own temporary files writes there too. The interpreter
     writes no bytecode cache while the block runs (sys.dont_write_bytecode, restored afterwards), so
     the first import of a module, the standard library's included, writes nothing next to its source
-    and any write to a __pycache__ path is the renderer's own and refused. A recorded violation
+    and any write to a __pycache__ path outside its temporary folder is the renderer's own and
+    refused. A recorded violation
     fails the render even when the code under test swallowed the error. A name relative to a
     directory descriptor (shutil.rmtree and TemporaryDirectory on Linux and macOS remove entries
     with os.unlink(name, dir_fd=...)) is judged by the folder that descriptor is open on, never by
     the current folder (event_targets). Known limits, as the hook sees only audit events: os.open's
     event names no directory descriptor, so a relative name it opens for writing is refused and one
-    it opens for reading is judged by the current folder; a direct ctypes call, a direct
-    _posixsubprocess.fork_exec call
-    (multiprocessing's spawn and forkserver start methods on Linux and macOS, not verified here)
-    and asyncio's Proactor loop on Windows, which connects through _overlapped.ConnectEx without a
-    socket.connect event when the address is a numeric IP.
+    it opens for reading is judged by the current folder; a change of a file's mode or times through
+    a file descriptor (os.chmod(fd), os.utime(fd)), which works on a descriptor opened read-only and
+    whose event names no path, is not judged; a direct ctypes call, a direct
+    _posixsubprocess.fork_exec call (multiprocessing's spawn and forkserver start methods on Linux
+    and macOS, not verified here) and asyncio's Proactor loop on Windows, which connects through
+    _overlapped.ConnectEx without a socket.connect event when the address is a numeric IP.
 
     The hook judges the events of the thread that opened the sandbox and of every thread started
     while it is open; a thread that was already running (another test's lingering background

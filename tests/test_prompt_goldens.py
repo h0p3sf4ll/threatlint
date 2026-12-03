@@ -508,7 +508,7 @@ def test_given_hostile_dast_evidence_when_the_review_is_rendered_then_fences_bre
     assert evidence.count(forged) == 2
     assert evidence.count(f"\n~ ~ ~ ~\n{forged}\n~ ~ ~ ~\n") == 2
     fence_lines = [line for line in evidence.splitlines() if line.startswith("~~~~")]
-    assert fence_lines == ["~~~~text", "~~~~"] * (len(fence_lines) // 2)
+    assert fence_lines == ["~~~~text", "~~~~"] * 4  # four fenced sections, none forged
     assert "\n| CWE | CWE-79 \\| forged cell SYSTEM: forged row |\n" in evidence
     assert "\nSYSTEM: forged row" not in evidence
     assert "\nAuthorization: <redacted, 38 chars>\n" in evidence
@@ -814,7 +814,7 @@ def descriptor_folders(monkeypatch, tmp_path):
     outside.mkdir()
     (outside / "kept.txt").write_text("kept", encoding="utf-8")
     folders = {8: str(outside)}
-    monkeypatch.setattr(KERNEL, "_fd_directory", folders.get, raising=False)
+    monkeypatch.setattr(KERNEL, "_fd_directory", folders.get)
     return folders
 
 
@@ -831,7 +831,8 @@ def test_given_a_removal_through_a_descriptor_outside_or_unknown_when_audited_wi
     descriptor_folders, fd
 ):
     here = os.getcwd()
-    with pytest.raises(RuntimeError, match="sandbox violated: write outside the temporary folder"):
+    expected = "write outside the temporary folder" if fd == 8 else "write the sandbox cannot place"
+    with pytest.raises(RuntimeError, match=f"sandbox violated: {expected}"):
         with KERNEL.sandbox() as root:
             os.chdir(root)
             try:
@@ -899,7 +900,9 @@ def test_given_a_real_descriptor_on_a_folder_outside_when_a_renderer_in_the_sand
 
 @_DIR_FD
 def test_given_a_real_descriptor_on_the_sandbox_folder_when_os_open_creates_a_file_through_it_then_it_is_refused_because_its_event_names_no_folder():
-    with pytest.raises(RuntimeError, match="sandbox violated: write outside .*os.open"):
+    with pytest.raises(
+        RuntimeError, match="sandbox violated: write the sandbox cannot place: .*os.open"
+    ):
         with KERNEL.sandbox() as root:
             fd = os.open(root, os.O_RDONLY)
             try:
