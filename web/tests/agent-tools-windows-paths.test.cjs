@@ -978,6 +978,13 @@ describe('Feature: on Windows a device name stays refused as a file to open', ()
     // checked as before, as on main.
     "grep -rn '/dev/null' src",
     "rg -n 'D:/data' src",
+    // rg --files (and --type-list) reads no pattern: every operand is a path, so a word shaped like
+    // a share is a share to list, wherever the option stands.
+    "rg '//server.invalid/share' --files",
+    String.raw`rg '\\server.invalid\share' --files`,
+    "rg -n '//server.invalid/share' src --files",
+    "rg --files '//server.invalid/share'",
+    "rg '//server.invalid/share' --type-list",
   ];
 
   it(

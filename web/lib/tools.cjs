@@ -418,7 +418,8 @@ function deviceTested(program, arg, word) {
 /**
  * The index in `args` of the word grep or rg reads as its pattern, which it never opens: the first
  * word that is not an option or an option's value, when no -e, --regexp, -f or --file names the
- * patterns; -1 when there is none or when it cannot be told from the value letters PROGRAM_DENY
+ * patterns and, for rg, no --files or --type-list (anywhere before '--') says there is no pattern;
+ * -1 when there is none or when it cannot be told from the value letters PROGRAM_DENY
  * reads clusters with (a long option written without '=' before it may take the next word).
  * agent_tools.py _grep_pattern_index reads grep the same way.
  */
@@ -435,6 +436,9 @@ function patternIndex(program, args) {
     } else if (arg === '--') ended = true;
     else if (arg.startsWith('--')) {
       if (abbreviates(arg, '--regexp') || abbreviates(arg, '--file')) return -1;
+      // rg --files lists every operand as a path, and --type-list reads none: no pattern then.
+      if (program === 'rg' && (abbreviates(arg, '--files') || abbreviates(arg, '--type-list')))
+        return -1;
       if (!arg.includes('=') && candidate < 0) return -1;
     } else {
       for (let at = 1; at < arg.length; at += 1) {
