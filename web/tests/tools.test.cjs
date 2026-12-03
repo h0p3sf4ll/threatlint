@@ -599,6 +599,33 @@ function submoduleDiffRepo(scratch) {
   return root;
 }
 
+/**
+ * A partial clone made by hand: HEAD's commit and tree are there, its blob is not, and the promisor
+ * remote's upload-pack program is a marker script.
+ */
+function partialClone(scratch, extraConfiguration = '') {
+  const server = path.join(scratch.folder, 'server');
+  scratch.git(scratch.folder, 'init', '-q', '-b', 'main', server);
+  const root = path.join(scratch.folder, 'partial');
+  scratch.git(scratch.folder, 'init', '-q', '-b', 'main', root);
+  const content = Buffer.from('alpha one\n');
+  const blob = crypto
+    .createHash('sha1')
+    .update(Buffer.concat([Buffer.from(`blob ${content.length}\0`), content]))
+    .digest();
+  const gitDir = path.join(root, '.git');
+  const tree = scratch.loose(gitDir, 'tree', Buffer.concat([Buffer.from('100644 a.txt\0'), blob]));
+  const commit = commitObject(scratch, root, tree, [], 'one');
+  scratch.write(path.join(gitDir, 'refs', 'heads', 'main'), `${commit}\n`);
+  scratch.append(
+    path.join(gitDir, 'config'),
+    '[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n' +
+      `[remote "origin"]\n\turl = ${Scratch.text(server)}\n\tpromisor = true\n` +
+      `\tuploadpack = ${scratch.marker('uploadpack')}\n${extraConfiguration}`,
+  );
+  return root;
+}
+
 /** A superproject whose submodule's .git file names a repository outside the folder. */
 function submoduleOfAnotherRepository(scratch, setting) {
   const outside = path.join(scratch.folder, 'outside-repo');
@@ -747,6 +774,16 @@ const CASES = [
       return { root, command: 'git status --porcelain', acted: prints('outside-file-name') };
     },
   },
+  {
+    id: 'a partial clone whose promisor remote names an upload-pack program, with git show of a missing blob',
+    variables: ['GIT_NO_LAZY_FETCH', 'GIT_ALLOW_PROTOCOL'],
+    sinceEach: { GIT_NO_LAZY_FETCH: [2, 45] },
+    build: scratch => ({
+      root: partialClone(scratch),
+      command: 'git show HEAD:a.txt',
+      acted: startsMarker('uploadpack'),
+    }),
+  },
 ];
 
 describe('Feature: the git the tools start runs no program and reads no outside file that the reviewed repository names', () => {
@@ -779,6 +816,8 @@ describe('Feature: the git the tools start runs no program and reads no outside 
         assert.equal(await acted(others, variables), false, `${row} alone stops it`);
       }
       for (const variable of variables) {
+        // The git version a variable needs to stop the case alone, where it is newer.
+        if (below(version, testCase.sinceEach?.[variable] ?? [0, 0])) continue;
         const others = variables.filter(other => other !== variable);
         assert.equal(await acted(rows, others), false, `${variable} alone stops it`);
       }

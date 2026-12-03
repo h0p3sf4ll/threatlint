@@ -516,7 +516,10 @@ _GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
     # its own configuration could name a work tree outside it.
     ("safe.bareRepository", "explicit"),
 )
-_GIT_TABLE_VARIABLES: dict[str, str] = {}
+# No transport: git never fetches a missing object from a promisor remote (whose upload-pack
+# program the repository names), and no protocol is allowed if anything else tries. Each stops a
+# lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
+_GIT_TABLE_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
 def _git_environment(env: dict[str, str]) -> dict[str, str]:

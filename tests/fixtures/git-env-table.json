@@ -18,5 +18,5 @@
     ["core.attributesFile", ""],
     ["safe.bareRepository", "explicit"]
   ],
-  "environment": {}
+  "environment": { "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none" }
 }

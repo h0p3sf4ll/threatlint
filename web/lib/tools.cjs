@@ -616,7 +616,10 @@ const GIT_CONFIG_TABLE = Object.freeze([
   // own configuration could name a work tree outside it.
   ['safe.bareRepository', 'explicit'],
 ]);
-const GIT_TABLE_VARIABLES = Object.freeze({});
+// No transport: git never fetches a missing object from a promisor remote (whose upload-pack
+// program the repository names), and no protocol is allowed if anything else tries. Each stops a
+// lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
+const GIT_TABLE_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
 
 /** The environment every git the tools start gets: env and the git table. */
 function gitEnvironment(env) {

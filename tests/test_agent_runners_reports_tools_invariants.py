@@ -1000,7 +1000,8 @@ class _Case:
     variables: tuple[str, ...] = ()
     since: tuple[int, int] = (2, 31)
     windows_only: str = ""
-    notes: list[str] = field(default_factory=list)
+    # The git version a row or variable needs to stop the case alone, where it is newer.
+    since_each: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 def _hook_in_git_directory(scratch: _Scratch):
@@ -1209,6 +1210,31 @@ def _bare_repository_as_the_folder(command: str):
     return build
 
 
+def _partial_clone(scratch: _Scratch, extra_configuration: str = "") -> Path:
+    """A partial clone made by hand: HEAD's commit and tree are there, its blob is not, and the
+    promisor remote's upload-pack program is a marker script."""
+    server = scratch.folder / "server"
+    scratch.git(scratch.folder, "init", "-q", "-b", "main", str(server))
+    root = scratch.folder / "partial"
+    scratch.git(scratch.folder, "init", "-q", "-b", "main", str(root))
+    content = b"alpha one\n"
+    blob = hashlib.sha1(f"blob {len(content)}".encode() + b"\0" + content).hexdigest()
+    tree = scratch.loose(root / ".git", "tree", b"100644 a.txt\0" + bytes.fromhex(blob))
+    commit = _commit(scratch, root, tree, [], "one")
+    scratch.write(root / ".git" / "refs" / "heads" / "main", commit + "\n")
+    scratch.append(
+        root / ".git" / "config",
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n"
+        f'[remote "origin"]\n\turl = {scratch.text(server)}\n\tpromisor = true\n'
+        f"\tuploadpack = {scratch.marker('uploadpack')}\n{extra_configuration}",
+    )
+    return root
+
+
+def _lazy_fetch(scratch: _Scratch):
+    return _partial_clone(scratch), "git show HEAD:a.txt", _Evidence(marker="uploadpack")
+
+
 _CASES = [
     _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
     _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
@@ -1355,6 +1381,13 @@ _CASES = [
         rows=("safe.bareRepository",),
         since=(2, 38),
     ),
+    # A missing object makes git fetch it from the promisor remote, which starts its upload-pack.
+    _Case(
+        "lazy-fetch-from-a-promisor-remote",
+        _lazy_fetch,
+        variables=("GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"),
+        since_each={"GIT_NO_LAZY_FETCH": (2, 45)},
+    ),
 ]
 
 
@@ -1388,6 +1421,8 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
     for row in rows:
         assert not acted(rows - {row}, variables), f"{row} alone does not stop it"
     for variable in variables:
+        if _git_version() < case.since_each.get(variable, (0, 0)):
+            continue
         assert not acted(rows, variables - {variable}), f"{variable} alone does not stop it"
     assert not acted(set(), set()), "the whole table does not stop it"
 
