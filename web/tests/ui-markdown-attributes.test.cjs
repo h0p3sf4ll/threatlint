@@ -22,7 +22,6 @@ const assert = require('node:assert/strict');
 const { DetailEvent, FakeElement, createDocument, loadPublicScript } = require('./helpers/dom.cjs');
 const { parseCss } = require('./helpers/css-reader.cjs');
 const {
-  LEGACY_SANITIZE_CONFIG,
   parseMarkup,
   purifyAllowlists,
   purifyStandIn,
@@ -673,8 +672,9 @@ const KEPT_ATTRIBUTES = {
     ],
   'the language or direction of text: dir reorders a line as a bidi character in the text would, and hides nothing':
     ['dir', 'lang', 'translate'],
-  'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id or name the page uses':
-    ['id', 'name'],
+  'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id the page uses': [
+    'id',
+  ],
   'never requested and never shown: a citation, a date, a link relation (the kernel sets rel on a kept https link), an obsolete or XML attribute':
     ['cite', 'datetime', 'hreflang', 'pubdate', 'radiogroup', 'rel', 'rev', 'xmlns'],
   'on a link the kernel kept, which leaves the origin (where download is ignored) or is an in-page # link of the report':
@@ -965,14 +965,16 @@ const NAMED_ROWS = [
   ['a name that is a form property', '<a name="submit">x</a>', 'name', null],
   ['a name a form control of index.html uses', '<a name="provider">x</a>', 'name', 'provider'],
 ];
-// What each row keeps: SANITIZE_NAMED_PROPS prefixes every id and name with user-content-, before
-// the SANITIZE_DOM check, which the prefixed value then passes.
+// What each row keeps: SANITIZE_NAMED_PROPS prefixes every id with user-content-, before the
+// SANITIZE_DOM check, which the prefixed value then passes. No name is kept at all: on details a
+// name makes an exclusive group, where opening one section closes the others of that name. Before,
+// each name was kept prefixed (user-content-cookie and so on).
 const NAMED_KEPT = {
   'report-findings': 'user-content-report-findings',
   'detail-footer': 'user-content-detail-footer',
-  cookie: 'user-content-cookie',
-  submit: 'user-content-submit',
-  provider: 'user-content-provider',
+  cookie: null,
+  submit: null,
+  provider: null,
 };
 
 describe('Feature: an id or a name carried by untrusted Markdown never takes one the page uses', () => {
@@ -1718,7 +1720,7 @@ describe('Feature: honest Markdown renders byte for byte as the golden file reco
 });
 
 // ---------------------------------------------------------------------------------------------
-// The allow-list keeps what the deny-list kept
+// Every corpus
 // ---------------------------------------------------------------------------------------------
 
 /** Every Markdown text of the hostile tables, the rendering proof's rows and the honest cases. */
@@ -1748,20 +1750,6 @@ function everyCorpus() {
     ),
   ];
 }
-
-describe('Feature: the allow-list keeps exactly what the deny-list kept', () => {
-  it('Scenario: Given the deny-list configuration the kernel passed before (LEGACY_SANITIZE_CONFIG) and the allow-list it passes now, when every hostile table, every rendering proof row, every honest case and every tag and attribute of the html profile go through the vendored marked and the stand-in with each, then the sanitised markup is byte for byte the same (the real DOMPurify sends a forbidden and a not-allowed name down the same path, and render:proof compares it in Chromium)', () => {
-    const { render, DOMPurify } = markdownPage();
-    render('renderReportMarkdown', 'x');
-    const allowList = DOMPurify.calls[0].config;
-    const marked = realMarked();
-    const { sanitize } = purifyStandIn();
-    for (const text of everyCorpus()) {
-      const html = marked.parse(String(text), { gfm: true, breaks: false });
-      assert.equal(sanitize(html, allowList), sanitize(html, LEGACY_SANITIZE_CONFIG), text);
-    }
-  });
-});
 
 // ---------------------------------------------------------------------------------------------
 // What of the application reaches a details, summary, sup or sub of rendered Markdown
@@ -1969,7 +1957,7 @@ describe('Feature: in the fake DOM, nothing outside the kernel lists survives', 
       }
     });
 
-    it(`Scenario: Given every attribute DOMPurify knows (html, svg, mathMl and xml) plus aria-*, data-*, event handlers and style, each on a span and on a table cell, when ${entry} renders it, then it reaches the DOM only if ALLOWED_ATTR names it (class only as language-<word> on code, so never here; id and name prefixed user-content-), and the text stays`, () => {
+    it(`Scenario: Given every attribute DOMPurify knows (html, svg, mathMl and xml) plus aria-*, data-*, event handlers and style, each on a span and on a table cell, when ${entry} renders it, then it reaches the DOM only if ALLOWED_ATTR names it (class only as language-<word> on code, so never here; id prefixed user-content-), and the text stays`, () => {
       const { render, DOMPurify } = markdownPage();
       render(entry, 'x');
       const allowed = new Set(DOMPurify.calls[0].config.ALLOWED_ATTR);
@@ -1981,7 +1969,7 @@ describe('Feature: in the fake DOM, nothing outside the kernel lists survives', 
           const value = element.getAttribute(name);
           const expected = !allowed.has(name) || name === 'class' ? null : value;
           assert.equal(value, expected, `${tag} ${name}`);
-          if (name === 'id' || name === 'name') assert.equal(value, 'user-content-v', name);
+          if (name === 'id') assert.equal(value, 'user-content-v', name);
         }
         assert.equal(container.textContent.replace(/\s/g, ''), 'st', name);
       }

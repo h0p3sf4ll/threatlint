@@ -329,74 +329,6 @@ function purifyStandIn() {
 }
 
 /**
- * The deny-list configuration the kernel passed before it named an allow-list: the html profile
- * with FORBID_TAGS and FORBID_ATTR. Kept, frozen, for the scenario that shows the allow-list
- * renders every corpus exactly as this did.
- */
-const LEGACY_SANITIZE_CONFIG = Object.freeze({
-  USE_PROFILES: Object.freeze({ html: true }),
-  FORBID_TAGS: Object.freeze([
-    'img',
-    'style',
-    'form',
-    'input',
-    'button',
-    'iframe',
-    'object',
-    'audio',
-    'video',
-    'source',
-    'track',
-    'dialog',
-    'textarea',
-    'select',
-    'datalist',
-    'option',
-    'optgroup',
-    'details',
-    'summary',
-    'rp',
-    'canvas',
-    'meter',
-    'progress',
-    'template',
-    'marquee',
-    'font',
-    'small',
-    'sub',
-    'sup',
-    'nobr',
-    'ruby',
-    'rt',
-    'big',
-  ]),
-  FORBID_ATTR: Object.freeze([
-    'style',
-    'srcset',
-    'background',
-    'hidden',
-    'popover',
-    'popovertarget',
-    'popovertargetaction',
-    'open',
-    'for',
-    'headers',
-    'color',
-    'bgcolor',
-    'role',
-    'inert',
-    'tabindex',
-    'size',
-    'height',
-    'width',
-    'border',
-  ]),
-  ALLOW_ARIA_ATTR: false,
-  ALLOW_DATA_ATTR: false,
-  SANITIZE_NAMED_PROPS: true,
-});
-
-/**
  * The DOMPurify configuration web/public/ui-kernel.js passes for both Markdown entry points, as
  * the suites that pin it expect it (ui-kernel.test.cjs, ui-shell-invariants.test.cjs and
  * ui-shell-pages-invariants.test.cjs). It is written out here, not read from the kernel, so a
@@ -425,7 +357,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
     ...['disableremoteplayback', 'download', 'draggable', 'enctype', 'enterkeyhint'],
     ...['exportparts', 'face', 'high', 'hreflang', 'id', 'inputmode', 'integrity', 'ismap'],
     ...['kind', 'label', 'lang', 'list', 'loading', 'loop', 'low', 'max', 'maxlength'],
-    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'name', 'nonce'],
+    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'nonce'],
     ...['noshade', 'novalidate', 'nowrap', 'optimum', 'part', 'pattern', 'placeholder'],
     ...['playsinline', 'poster', 'preload', 'pubdate', 'radiogroup', 'readonly', 'rel'],
     ...['required', 'rev', 'reversed', 'rows', 'rowspan', 'spellcheck', 'scope', 'selected'],
@@ -440,7 +372,6 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
 module.exports = {
   CLOBBERING_NAMES,
   KERNEL_SANITIZE_CONFIG,
-  LEGACY_SANITIZE_CONFIG,
   NAMED_PROPS_PREFIX,
   parseMarkup,
   purifyAllowlists,

@@ -19,7 +19,8 @@
  *   in a new window without a referrer; every other link loses its href. DOMPurify keeps only
  *   the elements and attributes MARKDOWN_TAGS and MARKDOWN_ATTRIBUTES name. No element keeps a
  *   class except the language-<word> marked writes on the code of a fenced block, so untrusted
- *   text cannot borrow the stylesheets' classes, and every id and name starts user-content-.
+ *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
+ *   keeps a name.
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
@@ -120,8 +121,10 @@
   // style and srcset; for and headers, and every aria-* (ALLOW_ARIA_ATTR), which name an element
   // by its id as written, so a label for a page control would act on it when clicked; and every
   // data-* (ALLOW_DATA_ATTR), since the page's scripts select by [data-view], [data-go-view] and
-  // [data-tip]. A removed element's text stays, except a template's, an audio's and a video's,
-  // which DOMPurify drops with them and the browser never showed.
+  // [data-tip]; and name, which on details makes an exclusive group, where opening one closes the
+  // others of the same name, so text could fold another section away. A removed element's text
+  // stays, except a template's, an audio's and a video's, which DOMPurify drops with them and the
+  // browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
@@ -144,7 +147,7 @@
     ...['disableremoteplayback', 'download', 'draggable', 'enctype', 'enterkeyhint'],
     ...['exportparts', 'face', 'high', 'hreflang', 'id', 'inputmode', 'integrity', 'ismap'],
     ...['kind', 'label', 'lang', 'list', 'loading', 'loop', 'low', 'max', 'maxlength'],
-    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'name', 'nonce'],
+    ...['media', 'method', 'min', 'minlength', 'multiple', 'muted', 'nonce'],
     ...['noshade', 'novalidate', 'nowrap', 'optimum', 'part', 'pattern', 'placeholder'],
     ...['playsinline', 'poster', 'preload', 'pubdate', 'radiogroup', 'readonly', 'rel'],
     ...['required', 'rev', 'reversed', 'rows', 'rowspan', 'spellcheck', 'scope', 'selected'],
@@ -176,9 +179,8 @@
     // A fresh configuration object, with fresh lists, on every call: nothing DOMPurify keeps can
     // be shared. No USE_PROFILES: DOMPurify lets a profile override ALLOWED_TAGS and ALLOWED_ATTR.
     // Both ALLOW_* stay false, because DOMPurify checks them before the allow-list and defaults
-    // them to true. SANITIZE_NAMED_PROPS prefixes every id and name with user-content-, so
-    // untrusted text never takes an id the page's scripts look up, nor a name a document, form or
-    // window property answers to (marked itself writes neither).
+    // them to true. SANITIZE_NAMED_PROPS prefixes every id with user-content-, so untrusted text
+    // never takes an id the page's scripts look up (marked itself writes none).
     container.innerHTML = DOMPurify.sanitize(
       marked.parse(String(text), { gfm: true, breaks: false }),
       {

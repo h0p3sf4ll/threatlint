@@ -390,8 +390,9 @@ returns the parser's normalized href or `''`, and builds nothing.
   `[data-tip]`. Nesting cannot shrink text out of sight: a `code` inside a `code`
   keeps its parent's size, and `.markdown code`, `h5` and `h6` keep their
   ratio with an 8px floor, under every size honest Markdown has (the test
-  works the sizes out from `styles.css` with the CSS reader). Every `id`
-  and `name` starts
+  works the sizes out from `styles.css` with the CSS reader). No element
+  keeps a `name` (on `details` it makes an exclusive group, where opening
+  one section closes the others), and every `id` starts
   `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`), so none takes an id
   the page's scripts look up, and nothing names a page element by its id:
   `for` and `headers` are not on the list and `aria-*` is not allowed

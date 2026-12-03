@@ -1191,6 +1191,8 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       .toString();
     assert.doesNotMatch(asWritten, /SANITIZE_NAMED_PROPS: true/);
     assert.match(kernel.toString(), /SANITIZE_NAMED_PROPS: true,/);
+    assert.ok(asWritten.includes("const MARKDOWN_ATTRIBUTES = Object.freeze(['name', "));
+    assert.doesNotMatch(kernel.toString(), /'name',/);
     // The mutations that allow a name more: each adds exactly its names at the start of the
     // kernel's lists, changes no other byte, and throws on a kernel without the lists.
     const ALLOWING = {
