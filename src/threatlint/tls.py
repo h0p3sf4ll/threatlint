@@ -136,15 +136,22 @@ def child_pythonpath(value: str) -> str:
     On Windows an entry is absolute only with a drive letter and a separator or as a share: a
     rooted entry without a drive, such as /py, names a folder on the drive of the reader's
     working folder (os.path.isabs before Python 3.13 calls it absolute), so it counts as relative.
+    The working folder is read only when a relative entry is met; when it cannot be read (it was
+    deleted after this process started), the relative entries are left out and the absolute ones
+    kept, so a value of absolute entries never depends on it.
     An empty result is read by Python as unset.
     """
-    here = os.path.normcase(os.getcwd())
+    here = None
     kept = []
     for entry in value.split(os.pathsep):
         if not entry:
             continue
         if not os.path.isabs(entry) or (os.name == "nt" and not os.path.splitdrive(entry)[0]):
-            entry = os.path.abspath(entry)
+            try:
+                here = os.path.normcase(os.getcwd()) if here is None else here
+                entry = os.path.abspath(entry)
+            except OSError:
+                continue
             if os.path.normcase(entry) == here:
                 continue
         kept.append(entry)

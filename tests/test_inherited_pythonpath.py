@@ -235,6 +235,79 @@ def test_given_a_windows_entry_rooted_without_a_drive_when_both_copies_of_the_ru
         assert _rule_on(monkeypatch, fake, entry) == [expected, expected], (entry, cwd)
 
 
+def _fake_os_without_folder(flavour):
+    """An os module of the given flavour whose working folder cannot be read (it was deleted):
+    getcwd raises, and so does abspath of a relative entry, as posixpath.abspath does. It counts
+    the getcwd calls."""
+    module = ntpath if flavour == "nt" else posixpath
+    calls = []
+
+    def getcwd():
+        calls.append("getcwd")
+        raise FileNotFoundError(2, "No such file or directory")
+
+    def abspath(entry):
+        if module.isabs(entry) and (flavour != "nt" or module.splitdrive(entry)[0]):
+            return module.normpath(entry)
+        return module.normpath(module.join(getcwd(), entry))
+
+    path = types.SimpleNamespace(
+        isabs=module.isabs, splitdrive=module.splitdrive, normcase=module.normcase, abspath=abspath
+    )
+    fake = types.SimpleNamespace(name=flavour, pathsep=module.pathsep, getcwd=getcwd, path=path)
+    return fake, calls
+
+
+# flavour, PYTHONPATH, what each copy gives, and whether the working folder is read at all: only
+# when a relative entry (a rooted one without a drive counts on Windows) is met.
+_NO_FOLDER_ROWS = (
+    ("posix", "/opt/py:/srv/py", "/opt/py:/srv/py", False),
+    ("posix", "/opt/py::/srv/py:", "/opt/py:/srv/py", False),
+    ("posix", "/opt/py:src::.:../lib:/srv/py", "/opt/py:/srv/py", True),
+    ("posix", "src", "", True),
+    ("nt", "C:\\py;\\\\srv\\py", "C:\\py;\\\\srv\\py", False),
+    ("nt", "C:\\py;src;;\\py;R:lib;\\\\srv\\py", "C:\\py;\\\\srv\\py", True),
+)
+
+
+@pytest.mark.parametrize(("flavour", "value", "expected", "reads_folder"), _NO_FOLDER_ROWS)
+def test_given_a_working_folder_that_cannot_be_read_when_both_copies_of_the_rule_apply_then_the_relative_entries_are_left_out_and_the_absolute_ones_kept(
+    monkeypatch, flavour, value, expected, reads_folder
+):
+    fake, calls = _fake_os_without_folder(flavour)
+    assert _rule_on(monkeypatch, fake, value) == [expected, expected]
+    assert bool(calls) == reads_folder
+
+
+def test_given_pythonpath_set_and_a_working_folder_that_cannot_be_read_when_threatlint_is_imported_then_the_import_succeeds_with_the_absolute_entries_kept(
+    tmp_path,
+):
+    # A fresh interpreter whose os.getcwd raises, as it does once the folder was deleted (Linux and
+    # macOS; Windows cannot delete a folder in use), imports the package with a PYTHONPATH that
+    # holds an absolute, a relative and an empty entry.
+    probe = (
+        "import json, os\n"
+        "def gone():\n"
+        "    raise FileNotFoundError(2, 'No such file or directory')\n"
+        "os.getcwd = gone\n"
+        "import threatlint\n"
+        "print(json.dumps(os.environ['PYTHONPATH']))\n"
+    )
+    env = {name: value for name, value in os.environ.items() if name.upper() != "PYTHONPATH"}
+    env["PYTHONPATH"] = os.pathsep.join([str(SRC), "lib", ""])
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == str(SRC)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows only: a rooted entry needs a drive there")
 def test_given_windows_and_a_rooted_entry_when_tool_env_cleans_pythonpath_then_the_child_gets_it_on_this_process_drive():
     drive = os.path.splitdrive(os.getcwd())[0]
