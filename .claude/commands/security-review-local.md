@@ -11,9 +11,11 @@ Determine the base and head commits from `$ARGUMENTS`:
 
 - Empty / blank: the last commit. Set `base` to `HEAD~1` and `head` to `HEAD`. The runner reviews commit ranges only: run `git status --short` and, if it lists changes, tell the user that uncommitted changes are not part of this review.
 - Commit range (`base..head` or `abc123..def456`): use those SHAs directly.
-- Branch name (`main..feature/x`): resolve to SHAs with `git rev-parse`.
+- Branch name (`main..feature/x`): resolve to SHAs with `git rev-parse '<ref>'` and stop if that fails.
 - PR number (`42` or `#42`): fetch the diff with `gh pr view 42 --json baseRefOid,headRefOid` to get base and head SHAs.
 - Path (`-- src/api`): run `git log --oneline -1 -- '<path>'` (the path inside single quotes) to find the relevant commit, then use HEAD~1..HEAD as the range.
+
+Each SHA, ref and path taken from the argument, and the `<filename>` built from them, is passed as data: put it inside single quotes with each single quote in it written as `'\''`, never inside double quotes.
 
 ## Steps
 
@@ -29,7 +31,7 @@ If the command fails or returns an empty model list, stop and tell the user: "LM
 
 ### 2. Resolve base and head SHAs
 
-Use the routing rules above to determine `BASE_SHA` and `HEAD_SHA`.
+Use the routing rules above to determine `<base-sha>` and `<head-sha>`.
 
 ### 3. Run the security review
 
@@ -38,8 +40,8 @@ TIMESTAMP=$(date +%s)
 python3 ~/.claude/scripts/appsec_api.py \
   --mode pr-review \
   --provider lmstudio \
-  --base "$BASE_SHA" \
-  --head "$HEAD_SHA" \
+  --base '<base-sha>' \
+  --head '<head-sha>' \
   --output /tmp/cr_local_${TIMESTAMP}.md
 ```
 
@@ -65,7 +67,7 @@ Filename (prefix with `${REPO_NAME}-${BRANCH}-`):
 ```bash
 python3 ~/.claude/scripts/md_to_pdf.py \
   /tmp/cr_local_${TIMESTAMP}.md \
-  <repo-root>/<filename>.pdf
+  "${REPO_ROOT}/${REPO_NAME}-${BRANCH}-"'<filename>'.pdf
 rm /tmp/cr_local_${TIMESTAMP}.md
 ```
 

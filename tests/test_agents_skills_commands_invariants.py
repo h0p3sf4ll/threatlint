@@ -586,6 +586,112 @@ def test_given_the_review_commands_when_given_a_path_then_git_receives_it_single
     assert "-- $ARGUMENTS" not in cloud
 
 
+# Eight of the eleven older local commands save the report with a one-line call, under a name the
+# assistant builds in part from the argument: the call holds that name inside single quotes, outside
+# any double quotes, and the sentence after the block says it is data. The local review's save call
+# has the same shape, and the sentence after its routes says the same of every SHA, ref and path
+# taken from the argument and of the <filename> built from them (sign-off item CMD-01F).
+FILENAME_AS_DATA = (
+    "`<filename>` is passed as data: put it inside single quotes with each single quote in it "
+    "written as `'\\''`, never inside double quotes."
+)
+REVIEW_VALUES_AS_DATA = (
+    "Each SHA, ref and path taken from the argument, and the `<filename>` built from them, is "
+    "passed as data: put it inside single quotes with each single quote in it written as `'\\''`, "
+    "never inside double quotes."
+)
+_QUOTED_NAME_AT_ROOT = "\"${REPO_ROOT}/${REPO_NAME}-${BRANCH}-\"'<filename>'.pdf"
+_QUOTED_NAME_IN_CWD = "./${REPO_NAME}-${BRANCH}-'<filename>'.pdf"
+OLDER_LOCAL_SAVE_PATHS = {
+    "api-security-review-local": _QUOTED_NAME_AT_ROOT,
+    "attack-tree-local": _QUOTED_NAME_IN_CWD,
+    "auth-review-local": _QUOTED_NAME_AT_ROOT,
+    "cicd-audit-local": _QUOTED_NAME_AT_ROOT,
+    "dependency-audit-local": _QUOTED_NAME_AT_ROOT,
+    "iac-review-local": _QUOTED_NAME_AT_ROOT,
+    "red-team-local": _QUOTED_NAME_IN_CWD,
+    "secrets-scan-local": _QUOTED_NAME_AT_ROOT,
+}
+# Defect, pinned as it is today: these commands still build the saved file's path from text the
+# assistant fills in outside single quotes. The sentence above does not fit them as written: their
+# <filename> holds the repository and branch names that the block above keeps in shell variables,
+# or the path starts with a second placeholder (the sign-off item lists each line).
+KNOWN_UNQUOTED_SAVE_PATHS = frozenset(
+    {
+        "api-security-review",
+        "attack-tree",
+        "auth-review",
+        "cicd-audit",
+        "dependency-audit",
+        "iac-review",
+        "red-team",
+        "secrets-scan",
+        "security-review",
+        "threat-model",
+        "threat-model-deep",
+        "threat-model-deep-local",
+        "threat-model-local",
+    }
+)
+
+
+@pytest.mark.parametrize("command", sorted(OLDER_LOCAL_SAVE_PATHS))
+def test_given_an_older_local_command_when_it_saves_then_the_file_name_is_quoted_data(command):
+    text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
+    save = next(block for block in _fenced_blocks(text) if "md_to_pdf.py" in block)
+    calls = [line for line in save.split("\n") if "md_to_pdf.py" in line]
+    assert len(calls) == 1
+    assert calls[0].endswith(".md " + OLDER_LOCAL_SAVE_PATHS[command])
+    assert text.count("<filename>") == 2
+    assert text.split("\n").count(FILENAME_AS_DATA) == 1
+    assert text.index(save) < text.index(FILENAME_AS_DATA)
+
+
+def test_given_the_commands_when_scanned_then_only_the_known_ones_save_to_an_unquoted_name():
+    unquoted = {
+        path.stem
+        for path in COMMANDS.glob("*.md")
+        if "<filename>.pdf" in path.read_text(encoding="utf-8")
+    }
+    assert unquoted == KNOWN_UNQUOTED_SAVE_PATHS
+    assert KNOWN_UNQUOTED_SAVE_PATHS.isdisjoint(OLDER_LOCAL_SAVE_PATHS)
+
+
+def test_given_the_local_review_when_it_takes_a_ref_from_the_argument_then_it_is_quoted_data():
+    text = (COMMANDS / "security-review-local.md").read_text(encoding="utf-8")
+    lines = text.split("\n")
+    branch = (
+        "- Branch name (`main..feature/x`): resolve to SHAs with `git rev-parse '<ref>'` and stop "
+        "if that fails."
+    )
+    assert lines.count(branch) == 1
+    assert lines.count(REVIEW_VALUES_AS_DATA) == 1
+    assert text.index(branch) < text.index(REVIEW_VALUES_AS_DATA) < text.index("## Steps")
+
+
+# The local review's runner call and save call show the commits and the file name inside single
+# quotes, never inside double quotes: a call that showed them in double quotes would contradict the
+# sentence after the routes, and the call is the stronger cue.
+def test_given_the_local_review_when_it_runs_and_saves_then_no_value_is_shown_in_double_quotes():
+    text = (COMMANDS / "security-review-local.md").read_text(encoding="utf-8")
+    step = "Use the routing rules above to determine `<base-sha>` and `<head-sha>`."
+    assert text.split("\n").count(step) == 1
+    runner = next(block for block in _fenced_blocks(text) if "appsec_api.py" in block)
+    assert re.findall(r"--(?:base|head) [^\n]*", runner) == [
+        "--base '<base-sha>' \\",
+        "--head '<head-sha>' \\",
+    ]
+    assert text.index(REVIEW_VALUES_AS_DATA) < text.index(step) < text.index(runner)
+    save = next(block for block in _fenced_blocks(text) if "md_to_pdf.py" in block)
+    assert save.split("\n")[:3] == [
+        "python3 ~/.claude/scripts/md_to_pdf.py \\",
+        "  /tmp/cr_local_${TIMESTAMP}.md \\",
+        "  " + _QUOTED_NAME_AT_ROOT,
+    ]
+    assert "_SHA" not in text
+    assert "<repo-root>" not in text
+
+
 # The local review compares two commits, so with no argument it reviews the last commit and says
 # that uncommitted changes are left out (sign-off item CMD-02).
 def test_given_the_local_review_with_no_argument_when_read_then_it_names_the_last_commit():
