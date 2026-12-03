@@ -134,6 +134,14 @@ function windowsReading(root, word) {
 
 function safeResolvePath(repoPath, filePath) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) return null;
+  // On Windows a share, namespace or device path is refused on its text, before realpath could
+  // open it, unless it names a place inside the root (a repository kept on a share).
+  if (
+    process.platform === 'win32' &&
+    windowsReading(repoPath, filePath) === null &&
+    !inside(path.resolve(repoPath), path.resolve(repoPath, filePath))
+  )
+    return null;
   try {
     const root = fs.realpathSync(repoPath);
     const resolved = fs.realpathSync(path.resolve(root, filePath));

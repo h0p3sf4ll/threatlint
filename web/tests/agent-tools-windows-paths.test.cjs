@@ -377,6 +377,84 @@ describe('Feature: on Windows a word is checked in the form a Win32 program open
   );
 });
 
+describe('Feature: on Windows Read, Grep and evidence checks refuse a share path before any file-system call', () => {
+  const SHARES = [
+    String.raw`\\host.invalid\share\x`,
+    '//host.invalid/share/x',
+    String.raw`\\?\UNC\host.invalid\share\x`,
+    String.raw`\\.\pipe\x`,
+  ];
+
+  it(
+    'Scenario: Given a share path given to Read, to Grep or as evidence when the Workbench ' +
+      'checks it on Windows then it gets the usual refusal and no file-system call names it',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows reads these paths as shares; the text rows above run everywhere');
+        return;
+      }
+      const { repo } = fixture(t);
+      const { tools } = loadToolsWithFakeExecFile();
+      const { verifyEvidence } = require('../lib/review-evidence.cjs');
+      for (const share of SHARES) {
+        const { result, calls } = await withRecordedFileSystem(repo, async () => [
+          await tools.executeTool('Read', { file_path: share }, repo),
+          await tools.executeTool('Grep', { pattern: 'x', path: share }, repo),
+          verifyEvidence([{ path: share, line: 1, quote: 'x' }], repo)[0].verified,
+          tools.safeResolvePath(repo, share),
+        ]);
+        assert.deepEqual(
+          result,
+          [
+            'Error: file not found or access outside the repository denied',
+            'Error: search path is outside the repository',
+            false,
+            null,
+          ],
+          share,
+        );
+        assert.deepEqual(
+          calls.filter(p => path.resolve(p) !== repo),
+          [],
+          share,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a repository kept on a share when a path inside it is resolved then it ' +
+      'is not refused for naming that share',
+    t => {
+      if (!WINDOWS) {
+        t.skip('a share path exists only on Windows');
+        return;
+      }
+      const { tools } = loadToolsWithFakeExecFile();
+      const original = fs.realpathSync;
+      const seen = [];
+      fs.realpathSync = p => {
+        seen.push(String(p));
+        return String(p);
+      };
+      try {
+        const root = String.raw`\\server.invalid\share\repo`;
+        assert.equal(
+          tools.safeResolvePath(root, String.raw`\\server.invalid\share\repo\src\a.js`),
+          String.raw`\\server.invalid\share\repo\src\a.js`,
+        );
+        assert.equal(tools.safeResolvePath(root, 'src/a.js'), path.resolve(root, 'src/a.js'));
+      } finally {
+        fs.realpathSync = original;
+      }
+      // The made-up share is answered by the stub above: nothing is looked up.
+      assert.ok(
+        seen.every(p => p.toLowerCase().startsWith(String.raw`\\server.invalid\share\repo`)),
+      );
+    },
+  );
+});
+
 describe('Feature: on Linux and macOS the Windows path rules do not apply', () => {
   // A backslash, a colon, a trailing dot and the names NUL and CON are ordinary in a POSIX file
   // name, so each of these words is a name in the repository and the command runs.
