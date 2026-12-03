@@ -133,13 +133,16 @@
   // that acts only on an element not kept (alt, src, checked and disabled, which marked writes
   // only on img and input; those of the form controls, media, button, font, track, script, link
   // and area) or only in a shadow tree or an editable element, which a fragment can make
-  // neither. A removed element's text stays, except a template's, an audio's and a video's,
+  // neither; and bdo, whose one use is a bidi override that draws the characters of a run in
+  // reverse, so a path or a finding id reads backwards (dir, which sets the direction of a
+  // passage an honest right-to-left report needs, stays: it reverses no left-to-right run).
+  // A removed element's text stays, except a template's, an audio's and a video's,
   // which DOMPurify drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
     ...['ul'],
-    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'bdo', 'blink', 'body'],
+    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'blink', 'body'],
     ...['caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd', 'decorator'],
     ...['dfn', 'dir', 'div', 'dl', 'dt', 'element', 'figcaption', 'figure', 'head', 'hgroup'],
     ...['html', 'i', 'ins', 'kbd', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],

@@ -339,7 +339,7 @@ const KERNEL_SANITIZE_CONFIG = Object.freeze({
     ...['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     ...['hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr'],
     ...['ul'],
-    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'bdo', 'blink', 'body'],
+    ...['abbr', 'acronym', 'address', 'article', 'b', 'bdi', 'blink', 'body'],
     ...['caption', 'center', 'cite', 'col', 'colgroup', 'content', 'data', 'dd', 'decorator'],
     ...['dfn', 'dir', 'div', 'dl', 'dt', 'element', 'figcaption', 'figure', 'head', 'hgroup'],
     ...['html', 'i', 'ins', 'kbd', 'mark', 'menu', 'menuitem', 'picture', 'q', 's'],

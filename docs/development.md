@@ -439,7 +439,16 @@ returns the parser's normalized href or `''`, and builds nothing.
   assistive technology, as `role` would, and `nav` and `main` meet the bare
   rules of `styles.css`. Nor the form group (`fieldset`, `legend`, `label`,
   `output`), which outside a form renders nothing of its own but a
-  fieldset's frame. Their text stays.
+  fieldset's frame. Nor `area` and `map` (they work only through an `img`
+  usemap), nor `bdo`, whose one use is a bidi override that draws a path
+  or a finding id backwards; `dir`, which an honest right-to-left report
+  needs and which reverses no left-to-right run, stays. Their text stays.
+  No attribute stays that acts only on an element Markdown does not keep
+  (`alt`, `src`, the form, media and script attributes) or only in a shadow
+  tree or an editable element: 33 attributes remain, each reviewed in
+  `KEPT_ATTRIBUTES`. The elements a reader would see go (`ins`, `u`, `s`,
+  `mark`, `abbr`, `dl`, `caption` and the like) stay until the owner
+  decides.
 - Markdown that cannot be rendered is shown as plain text. When marked,
   DOMPurify or one of the kernel's own passes throws (`> ` written 6000
   times makes marked throw `RangeError: Maximum call stack size

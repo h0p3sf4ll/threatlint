@@ -400,7 +400,7 @@ const MARKED_TAGS = [
 ];
 const KEPT_UNWRITTEN_TAGS = {
   'shown as text in its line (a face, a size, a line or a mark)': [
-    ...['abbr', 'acronym', 'b', 'bdi', 'bdo', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
+    ...['abbr', 'acronym', 'b', 'bdi', 'blink', 'cite', 'data', 'dfn', 'i', 'ins'],
     ...['kbd', 'mark', 'q', 's', 'samp', 'span', 'strike'],
     ...['time', 'tt', 'u', 'var', 'wbr'],
   ],
@@ -647,7 +647,7 @@ const KEPT_ATTRIBUTES = {
       ...['cellpadding', 'cellspacing', 'clear', 'colspan', 'noshade', 'nowrap', 'reversed'],
       ...['rowspan', 'scope', 'span', 'summary', 'valign', 'value'],
     ],
-  'the language or direction of text: dir reorders a line as a bidi character in the text would, and hides nothing':
+  'the language or direction of text: dir sets the direction of a passage, which an honest right-to-left report needs, and reverses no left-to-right run (only bdo, which is not kept, overrides it); it hides nothing (for the owner to decide: see the package notes)':
     ['dir', 'lang', 'translate'],
   'named with the user-content- prefix (SANITIZE_NAMED_PROPS), so it takes no id the page uses': [
     'id',
@@ -1701,6 +1701,9 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
  *   their own (label's for and output's for were already refused).
  * - area and map work only through an img usemap, and img is not kept: they render nothing of
  *   their own, and an area's href is a link no reader can reach.
+ * - bdo's one use is a bidi override: it draws the characters of a run in reverse, so
+ *   src/app.js reads sj.ppa/crs. An honest right-to-left report needs dir, which stays on the
+ *   elements that keep it and reverses no left-to-right run; it needs no override.
  */
 const NARROWED_ROWS = [
   ['a header landmark', '<header>Report header</header>', 'header'],
@@ -1724,6 +1727,11 @@ const NARROWED_ROWS = [
     'map',
   ],
   ['an area', '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>', 'area'],
+  [
+    'a bidi override that would draw a path backwards',
+    '<p>Fix <bdo dir="rtl">src/app.js</bdo> first.</p>',
+    'bdo',
+  ],
 ];
 
 // Attributes left off for acting only on an element that is not kept (img and input, which alone
@@ -1750,6 +1758,17 @@ const NARROWED_ATTRIBUTE_ROWS = [
 
 describe('Feature: elements left off the allow-list for a named hazard or no rendering of their own', () => {
   for (const entry of ENTRIES) {
+    it(`Scenario: Given a right-to-left passage written with dir on a paragraph, a div and a span, when ${entry} renders it, then each keeps dir="rtl" and its text: only the override element bdo is gone`, () => {
+      const { render } = markdownPage();
+      const container = render(
+        entry,
+        '<div dir="rtl"><p dir="rtl">Passage <span dir="ltr">src/app.js</span> end.</p></div>',
+      );
+      for (const tag of ['div', 'p', 'span'])
+        assert.ok(container.querySelector(tag).getAttribute('dir'), tag);
+      assert.equal(container.querySelector('span').textContent, 'src/app.js');
+    });
+
     it(`Scenario: Given each attribute of NARROWED_ATTRIBUTE_ROWS, which acts only on an element not kept or in a shadow tree or editable element, when ${entry} renders it, then the attribute is gone and the element and its text stay`, () => {
       const { render } = markdownPage();
       for (const [given, markup, tag, attribute] of NARROWED_ATTRIBUTE_ROWS) {
