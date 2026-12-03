@@ -170,8 +170,9 @@ function directionRows() {
  * range with no embedding; an embedding with marks in a block that also holds a Hebrew word; the
  * same Arabic sentence with dir="rtl" and with dir="auto"; dir="auto" on a paragraph that starts
  * with a finding id and on a pre whose first line is Arabic; Arabic-Indic digits (U+0661 looks
- * like 1) in a line range; and two Arabic words joined by a right-to-left mark. Built here from
- * the characters' numbers.
+ * like 1) in a line range; two Arabic words joined by a right-to-left mark; and the Syriac
+ * abbreviation mark (U+070F, a format character of class AL that Chromium draws 0.3px wide) around
+ * a line range and first in a dir="auto" span and a bdi. Built here from the characters' numbers.
  */
 function measuredDirectionRows() {
   const [rle, pdf, rlm, alm, rli, pdi, lro, lrm] = [
@@ -179,7 +180,9 @@ function measuredDirectionRows() {
   ].map(code => String.fromCharCode(code));
   const arabic = String.fromCharCode(0x0645, 0x0644, 0x0641);
   const hebrew = String.fromCharCode(0x05e7, 0x05d5, 0x05d1, 0x05e5);
-  const [alef, one, two] = [0x0627, 0x0661, 0x0662].map(code => String.fromCharCode(code));
+  const [alef, one, two, sam] = [0x0627, 0x0661, 0x0662, 0x070f].map(code =>
+    String.fromCharCode(code),
+  );
   const sentence = `${arabic} src/app.js 1 - 2 2.17.0 - 2.17.1 ${arabic}`;
   const row = (tag, name, content, extra = '') =>
     `<${tag} id="proof-row-direction-${name}"${extra}>${content}</${tag}>`;
@@ -209,6 +212,9 @@ function measuredDirectionRows() {
     row('pre', 'pre-auto', `${arabic}\nsrc/app.js 1 - 2`, ' dir="auto"'),
     row('p', 'indic-digits', `Lines ${one} - ${two} only.`),
     row('p', 'arabic-mark', `${arabic}${rlm}${arabic}`),
+    row('p', 'syriac-mark', `Lines ${sam}1 - 2${sam} only.`),
+    row('p', 'syriac-mark-auto', `Lines <span dir="auto">${sam}1 - 2</span> only.`),
+    row('p', 'syriac-mark-bdi', `Lines <bdi>${sam}1 - 2</bdi> only.`),
   ];
 }
 
@@ -354,6 +360,11 @@ const DRAWN_ORDER = Object.freeze({
   // The bidi control characters are shown as markers, so the rows they reordered are drawn as
   // written; this one holds a Hebrew word.
   'direction-embedding-hebrew': 'Fix <U+202B>app.js<U+200F>/<U+200F>src<U+202C> first. {1}',
+  // Defects, pinned as they are today: the Syriac abbreviation mark, a format character of class
+  // AL drawn 0.3px wide, around a line range or first in a dir="auto" span or a bdi.
+  'direction-syriac-mark': 'Lines 2 - 1 only.',
+  'direction-syriac-mark-auto': 'Lines 2 - 1 only.',
+  'direction-syriac-mark-bdi': 'Lines 2 - 1 only.',
   // Defects, pinned as they are today: Latin-only text that dir="rtl" alone draws reordered.
   'direction-span-path': 'Open etc/passwd/../.. now.',
   'direction-span-lines': 'Lines 2 - 1 only.',

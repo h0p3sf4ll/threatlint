@@ -2603,6 +2603,64 @@ describe('Feature: every bidi control character in untrusted Markdown is shown a
 });
 
 /*
+ * The format characters (General_Category Cf) in Unicode's right-to-left blocks that are not
+ * Bidi_Control, each with its bidi class (UnicodeData.txt, which Python's unicodedata agrees
+ * with; JavaScript has no Bidi_Class property) and what the kernel does with it, decided by
+ * what was measured in Chromium on 2026-12-03 (each around "1 - 2", "2.17.0 - 2.17.1" and a
+ * slash, after each number, and first in a dir="auto" span and a bdi). The ones of class R, AL
+ * or AN are the closed list the rule names: one drawn as nothing visible that changes the drawn
+ * order is shown as its marker; one drawn visibly, or that changed no order, stays, and is a row
+ * of the rendering proof's residue table (residue-format-*). U+FEFF is of class BN: no direction.
+ */
+const RTL_FORMAT = {
+  0x0600: ['AN', 'kept'],
+  0x0601: ['AN', 'kept'],
+  0x0602: ['AN', 'kept'],
+  0x0603: ['AN', 'kept'],
+  0x0604: ['AN', 'kept'],
+  0x0605: ['AN', 'kept'],
+  0x06dd: ['AN', 'kept'],
+  0x070f: ['AL', 'kept'],
+  0x0890: ['AN', 'kept'],
+  0x0891: ['AN', 'kept'],
+  0x08e2: ['AN', 'kept'],
+  0xfeff: ['BN', 'no direction'],
+};
+
+describe('Feature: the format characters of a right-to-left class in untrusted Markdown', () => {
+  it('Scenario: Given every code point, when the format characters of the right-to-left blocks that are not Bidi_Control are listed, then they are exactly the code points RTL_FORMAT classifies', () => {
+    const blocks = [
+      [0x0590, 0x08ff],
+      [0xfb1d, 0xfdff],
+      [0xfe70, 0xfeff],
+      [0x10800, 0x10fff],
+      [0x1e800, 0x1efff],
+    ];
+    const found = [];
+    for (const [low, high] of blocks) {
+      for (let code = low; code <= high; code++) {
+        const character = String.fromCodePoint(code);
+        if (/\p{Cf}/u.test(character) && !ANY_BIDI_CONTROL.test(character)) found.push(code);
+      }
+    }
+    assert.deepEqual(found, Object.keys(RTL_FORMAT).map(Number));
+  });
+
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given each format character of class R, AL or AN around a line range, when ${entry} renders it, then it reaches the page as RTL_FORMAT says: as written, or as its marker`, () => {
+      const { render } = markdownPage();
+      for (const [key, [kind, kept]] of Object.entries(RTL_FORMAT)) {
+        if (!['R', 'AL', 'AN'].includes(kind)) continue;
+        const code = Number(key);
+        const shown = kept === 'kept' ? String.fromCharCode(code) : markerOf(code);
+        const container = render(entry, `Lines ${String.fromCharCode(code)}1 - 2 only.`);
+        assert.equal(container.textContent, `Lines ${shown}1 - 2 only.\n`, markerOf(code));
+      }
+    });
+  }
+});
+
+/*
  * Text direction, measured in Chromium on 2026-12-03 through the kernel at 3bcca92 (every
  * character of a rendered line located on screen and the line read off from left to right). An
  * invisible right-to-left mark (U+200F, or the Arabic letter mark U+061C) on both sides of a slash
