@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob as _glob_module
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -118,6 +119,19 @@ _BLOCKED_OPTIONS = frozenset({"-o", "-f", "-C", "-c"})
 _SYMLINK_FOLLOWING_OPTIONS = ("-follow", "--der")
 _SYMLINK_FOLLOWING_FLAGS = {"grep": "RS", "ls": "L"}
 _SAFE_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR"})
+# git grep -O / --open-files-in-pager runs a pager program: a short cluster holding O, or a long
+# form abbreviated to --op or longer (the Workbench's rule in web/lib/tools.cjs).
+_GIT_GREP_PAGER_OPTION = re.compile(r"^(?:-[^-]*O|--op)")
+# git grep options that read their value from the next argument, which may itself be "--".
+_GIT_GREP_VALUE_SHORT = "efABCm"
+_GIT_GREP_VALUE_LONG = (
+    "max-depth",
+    "threads",
+    "context",
+    "before-context",
+    "after-context",
+    "max-count",
+)
 
 
 def _repository_path(repo_root: str, file_path: str) -> Path:
@@ -173,6 +187,31 @@ def _check_bash_argument(repo_root: str, argument: str) -> None:
         _repository_path(repo_root, argument)
 
 
+def _takes_next_argument(argument: str) -> bool:
+    """Whether git grep could read the argument after this one as this option's value."""
+    if argument.startswith("--"):
+        name = argument[2:]
+        return (
+            bool(name) and "=" not in name and any(o.startswith(name) for o in _GIT_GREP_VALUE_LONG)
+        )
+    return len(argument) > 1 and argument.startswith("-") and argument[-1] in _GIT_GREP_VALUE_SHORT
+
+
+def _git_grep_options(rest: list[str]) -> list[str]:
+    """The arguments git grep may read as options: those before a "--" that is not a value."""
+    for index, argument in enumerate(rest):
+        if argument == "--" and not (index and _takes_next_argument(rest[index - 1])):
+            return rest[:index]
+    return rest
+
+
+def _check_git_grep_pager(args: list[str]) -> None:
+    if args[0] != "git" or args[1] != "grep":
+        return
+    if any(_GIT_GREP_PAGER_OPTION.match(argument) for argument in _git_grep_options(args[2:])):
+        raise ValueError("command not permitted — unsafe inspection option")
+
+
 def _harden_git(args: list[str]) -> list[str]:
     subcommand, *rest = args[1:]
     hardened = [
@@ -199,6 +238,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_bash_argument(repo_root, argument)
+    _check_git_grep_pager(args)
     return _harden_git(args) if args[0] == "git" else args
 
 
