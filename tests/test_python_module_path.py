@@ -6,6 +6,11 @@ usually the repository under review. A Python started with -m puts that folder f
 These scenarios build the child's command with child_command, check that run_child leaves cwd
 unset, and run the real interpreter with the same interpreter options (everything before -m) and
 environment in a temporary folder that holds a made-up tl_probe_<hex> module.
+
+The tools the command line starts (Semgrep, the AWS CLI, git and others) get their environment
+from tls.tool_env(), and a scanner engine runs with the scanned repository as its working folder.
+Such a tool is often a Python console script, which honours PYTHONPATH, so the last scenarios
+start a stand-in Python through the engine runner with that environment.
 """
 
 import os
@@ -14,8 +19,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from threatlint import agent_batch
+from threatlint import agent_batch, tls
 from threatlint.cli import build_parser
+from threatlint.security_scanner import engines
 
 
 def _batch_arguments(tmp_path):
@@ -151,3 +157,52 @@ def test_given_a_pythonpath_with_a_relative_subfolder_when_a_batch_child_starts_
     result = _replay(command, environment, folder, f"import {name}; print({name}.__file__)")
     assert result.returncode == 0, result.stderr
     assert Path(result.stdout.strip()).resolve() == (folder / "pkgs" / f"{name}.py").resolve()
+
+
+def _tool_environment(tmp_path, monkeypatch, entries):
+    """tool_env() with a PYTHONPATH of entries and an absolute folder of the test after them."""
+    # No CA bundle: tool_env must not build or cache a real one under the developer's home.
+    monkeypatch.setattr(tls, "ca_bundle", lambda: None)
+    other = tmp_path / "other-folder"
+    other.mkdir(exist_ok=True)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([*entries, str(other)]))
+    return tls.tool_env(), other
+
+
+def _engine_child(root, environment, code):
+    """A stand-in Python tool started by the engine runner in root, as an engine is started."""
+    return engines._run([sys.executable, "-P", "-c", code], str(root), environment)
+
+
+def test_given_a_pythonpath_with_an_empty_entry_when_tool_env_is_built_then_the_entry_is_kept_defect_pinned_as_it_is_today(
+    tmp_path, monkeypatch
+):
+    # Defect, pinned as it is today: tool_env() copies PYTHONPATH as it is.
+    environment, other = _tool_environment(tmp_path, monkeypatch, [""])
+    assert environment["PYTHONPATH"] == os.pathsep + str(other)
+
+
+def test_given_a_pythonpath_with_an_empty_or_dot_entry_when_an_engine_starts_in_the_scanned_repository_then_it_imports_from_there_defect_pinned_as_it_is_today(
+    tmp_path, monkeypatch
+):
+    # Defect, pinned as it is today: the empty or "." entry names the engine's working folder.
+    root = tmp_path / "scanned-repository"
+    root.mkdir()
+    name = _probe(root)
+    for entries in ([""], ["."]):
+        environment, _other = _tool_environment(tmp_path, monkeypatch, entries)
+        result = _engine_child(root, environment, f"import {name}; print({name}.__file__)")
+        assert result.returncode == 0, entries
+        assert Path(result.stdout.strip()).resolve() == (root / f"{name}.py").resolve()
+
+
+def test_given_a_pythonpath_with_an_absolute_folder_when_an_engine_starts_then_a_module_there_is_imported(
+    tmp_path, monkeypatch
+):
+    environment, other = _tool_environment(tmp_path, monkeypatch, [""])
+    name = _probe(other)
+    root = tmp_path / "scanned-repository"
+    root.mkdir()
+    result = _engine_child(root, environment, f"import {name}; print({name}.__file__)")
+    assert result.returncode == 0, result.stdout
+    assert Path(result.stdout.strip()).resolve() == (other / f"{name}.py").resolve()
