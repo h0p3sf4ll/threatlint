@@ -121,6 +121,12 @@ describe('Feature: honest commands keep running through the Bash tool on every s
   );
 });
 
+/** On Windows, whether a path names a share, a namespace or a device on its text (pure). */
+function refusedOnText(repo, p) {
+  if (!WINDOWS) return false;
+  return loadToolsWithFakeExecFile().tools.windowsReading(repo, String(p)) === null;
+}
+
 /**
  * Runs fn with the file-system calls the validator makes replaced by recorders. A call on the
  * repository reaches the real file system; any other is recorded and answered "missing" without
@@ -129,6 +135,8 @@ describe('Feature: honest commands keep running through the Bash tool on every s
 async function withRecordedFileSystem(repo, fn) {
   const calls = [];
   const within = p => {
+    // A share, namespace or device path is never made, even one inside the repository.
+    if (refusedOnText(repo, p)) return false;
     const relative = path.relative(repo, path.resolve(String(p)));
     return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
   };
@@ -926,6 +934,69 @@ describe('Feature: on Linux and macOS the Windows path rules do not apply', () =
         'cat D:x',
         String.raw`cat 'C:..\x'`,
       ]);
+    },
+  );
+});
+
+describe('Feature: on Windows a device name stays refused as a file to open', () => {
+  // A word that names a device is refused where the program opens it as a file: the operands of
+  // every program but grep, rg, git and find, and the value of a long option. A word that names a
+  // share or a namespace is refused in every word, a search included, and so is a grep or rg
+  // pattern that the check cannot tell from a file.
+  const STAYS_REFUSED = [
+    'cat CON',
+    'sort NUL',
+    String.raw`cat 'src\COM1'`,
+    'head -n 5 nul',
+    'tail aux',
+    'wc PRN',
+    'ls NUL',
+    'cut -f1 con',
+    'stat con',
+    'file aux',
+    'uniq nul',
+    'basename con',
+    'cat -- con',
+    "cat 'NUL:'",
+    "sort '--random-source=NUL' src/a.js",
+    String.raw`rg x '\\.\NUL'`,
+    String.raw`grep -rn '\\.\NUL' src`,
+    "rg '//?/C:/x' src",
+    String.raw`grep -rn '\\host.invalid\share\nul' src`,
+    String.raw`git log '--grep=\\.\NUL'`,
+    "find . -name '//./NUL'",
+    // A pattern is told from a file only when no -e, --regexp, -f or --file names the patterns and
+    // no long option written without '=' stands before it (it may take the next word).
+    String.raw`grep -e '\\d+' src`,
+    String.raw`grep --recursive '\\d+' src`,
+    String.raw`rg --glob '*.py' '\\d+' src`,
+    // The pattern is the first operand; the second is a file to open.
+    String.raw`grep '\\d+' '\\host.invalid\share\x'`,
+  ];
+
+  it(
+    'Scenario: Given a device name as an operand of a program that opens it, or a share or ' +
+      'namespace word in any word, when Bash runs on Windows then it stays refused and no ' +
+      'file-system call names it',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows reads these words as shares and devices');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const command of STAYS_REFUSED) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result, calls: touched } = await withRecordedFileSystem(repo, () =>
+          tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, OUTSIDE_REPOSITORY, command);
+        assert.equal(calls.length, 0, command);
+        assert.deepEqual(
+          touched.filter(p => refusedOnText(repo, p)),
+          [],
+          command,
+        );
+      }
     },
   );
 });

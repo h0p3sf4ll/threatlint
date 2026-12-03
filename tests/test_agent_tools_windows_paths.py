@@ -280,6 +280,9 @@ def recorded_file_system(monkeypatch, repo):
         # process's folder on that drive.
         if re.match(r"[A-Za-z]:(?![\\/])", os.fspath(path)):
             return False
+        # Nor is a share, namespace or device path, even one inside the repository.
+        if WINDOWS and agent_tools._windows_refused(os.fspath(path)):
+            return False
         full = os.path.normcase(ntpath.abspath(os.fspath(path)) if WINDOWS else os.fspath(path))
         return full == base or full.startswith(base + os.sep)
 
@@ -752,3 +755,45 @@ def test_given_the_same_words_when_bash_runs_on_posix_then_the_argument_list_is_
     agent_tools._tool_bash(str(repo), command)
     recorded_file_system.undo()
     assert recorded_file_system.started == [argv]
+
+
+# A word that names a device is refused where the program opens it as a file: the operands of a
+# program that opens every operand (cat, head, tail, wc, ls, cut). A word that names a share or a
+# namespace is refused in every word, a search included, and so is a grep pattern that the
+# validator cannot tell from a file.
+STAYS_REFUSED = [
+    "cat CON",
+    r"cat 'src\COM1'",
+    "head -n 5 nul",
+    "tail aux",
+    "wc PRN",
+    "ls NUL",
+    "cut -f1 con",
+    "cat -- con",
+    "cat 'NUL:'",
+    r"grep -rn x '\\.\NUL'",
+    r"grep -rn '\\.\NUL' src",
+    "grep -rn '//?/C:/x' src",
+    r"grep -rn '\\host.invalid\share\nul' src",
+    r"git log '--grep=\\.\NUL'",
+    "find . -name '//./NUL'",
+    # grep's pattern is told from a file only when no -e, --regexp, -f or --file names the patterns
+    # and no long option written without "=" stands before it (it may take the next word).
+    r"grep -e '\\d+' src",
+    r"grep --recursive '\\d+' src",
+    # The pattern is the first operand; the second is a file to open.
+    r"grep '\\d+' '\\host.invalid\share\x'",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows reads these words as shares and devices")
+@pytest.mark.parametrize("command", STAYS_REFUSED)
+def test_given_a_device_name_as_a_file_to_open_or_a_share_word_anywhere_when_bash_runs_on_windows_then_it_stays_refused(
+    repo, recorded_file_system, command
+):
+    recorded_file_system.install()
+    result = agent_tools._tool_bash(str(repo), command)
+    recorded_file_system.undo()
+    assert result == "Error: " + OUTSIDE_REFUSAL
+    assert recorded_file_system.started == []
+    assert [call for call in recorded_file_system.calls if agent_tools._windows_refused(call)] == []
