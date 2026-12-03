@@ -2904,6 +2904,44 @@ describe('Feature: right-to-left marks, embeddings and isolates are shown as mar
 });
 
 /*
+ * The dir values untrusted Markdown keeps, by element: every value as written today, whatever its
+ * letter case, an empty one, an attribute name in upper case (the parser writes it in lower
+ * case), dir inside dir, and dir on a bdi. A row is [given, Markdown, the elements with their dir
+ * values as elementsOf writes them].
+ */
+const DIR_VALUE_ROWS = [
+  ['dir="rtl"', '<p dir="rtl">x</p>', 'p[dir=rtl]'],
+  ['dir="RTL"', '<p dir="RTL">x</p>', 'p[dir=RTL]'],
+  ['dir="Rtl"', '<p dir="Rtl">x</p>', 'p[dir=Rtl]'],
+  ['dir="ltr"', '<p dir="ltr">x</p>', 'p[dir=ltr]'],
+  ['dir="auto"', '<p dir="auto">x</p>', 'p[dir=auto]'],
+  ['an empty dir', '<p dir="">x</p>', 'p[dir=]'],
+  ['an invalid value', '<p dir="x">x</p>', 'p[dir=x]'],
+  ['rtl with a space before it, which DOMPurify trims', '<p dir=" rtl">x</p>', 'p[dir=rtl]'],
+  ['an upper-case attribute name', '<p DIR="rtl">x</p>', 'p[dir=rtl]'],
+  [
+    'dir nested in dir',
+    '<div dir="rtl"><p dir="ltr">a <span dir="rtl">b</span> <span dir="auto">c</span></p></div>',
+    'div[dir=rtl] p[dir=ltr] span[dir=rtl] span[dir=auto]',
+  ],
+  ['dir on a bdi', 'Fix <bdi dir="rtl">x</bdi> first.', 'p bdi[dir=rtl]'],
+  ['dir on a table cell', '<table><tr><td dir="RTL">x</td></tr></table>', 'table tr td[dir=RTL]'],
+];
+
+describe('Feature: the dir values untrusted Markdown keeps', () => {
+  for (const entry of ENTRIES) {
+    it(`Scenario: Given dir written in each way DIR_VALUE_ROWS lists, when ${entry} renders it, then each element keeps the dir value the row says and its text`, () => {
+      const { render } = markdownPage();
+      for (const [given, markdown, elements] of DIR_VALUE_ROWS) {
+        const container = render(entry, markdown);
+        assert.equal(elementsOf(container), elements, given);
+        assert.match(container.textContent, /^(?:x|a b c|Fix x first\.)\n?$/, given);
+      }
+    });
+  }
+});
+
+/*
  * Honest right-to-left text: the rendering proof's honest-rtl-* rows (RTL_HONEST_ROWS in
  * helpers/render-proof/fixtures.cjs, where they are described), each written as raw HTML exactly
  * as the proof writes it without its id. HONEST_RTL_KEPT says, by row, the exact text the
