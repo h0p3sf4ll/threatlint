@@ -46,7 +46,10 @@ One-sentence summary.
 
 For each finding, map to applicable frameworks:
 
-#### Finding: [Finding ID or Description]
+#### [Finding ID or CC-NNN] — *Finding Title*
+
+**Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO (from source, or assessed here)
+**Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL (from source, or assessed here)
 
 | Framework | Control ID | Control Text | Status | Gap / Remediation |
 |-----------|-----------|--------------|--------|-------------------|

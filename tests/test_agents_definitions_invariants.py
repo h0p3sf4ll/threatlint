@@ -1191,6 +1191,23 @@ def test_given_the_threat_delta_role_and_ci_template_when_read_then_a_prior_find
     assert rating_lines(ci_block) == rating_lines(role_block)
 
 
+def test_given_the_compliance_role_and_ci_template_when_read_then_a_finding_has_one_heading_and_rating():
+    heading = "#### [Finding ID or CC-NNN] — *Finding Title*"
+    role_block = template_block("appsec-compliance-checker", heading, "| Framework |")
+    template = ci_template("COMPLIANCE_CHECK_TEMPLATE")
+    start = template.index(heading)
+    ci_block = template[start : template.index("| Framework |", start)]
+    assert len(rating_lines(role_block)) == 2
+    assert rating_lines(ci_block) == rating_lines(role_block)
+    assert "#### Finding:" not in template
+    report = "# Compliance Report: demo\n\n## TIER 2\n\n" + ci_block.replace(
+        heading, "#### [TM-003] — Missing MFA"
+    ).replace("CRITICAL / HIGH / MEDIUM / LOW / INFO", "HIGH").replace(
+        "CONFIRMED / PLAUSIBLE / THEORETICAL", "PLAUSIBLE"
+    )
+    assert gate_findings(report) == [("TM-003", "HIGH", "PLAUSIBLE")]
+
+
 def test_given_the_copilot_threat_delta_when_read_then_a_prior_finding_has_the_role_rating():
     copilot = (ROOT / ".github" / "agents" / "appsec-threat-delta.agent.md").read_text(
         encoding="utf-8"
