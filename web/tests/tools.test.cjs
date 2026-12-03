@@ -337,6 +337,7 @@ const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const zlib = require('node:zlib');
+const { gitEnvironment } = require('./helpers/test-git.cjs');
 
 const WINDOWS = process.platform === 'win32';
 
@@ -386,7 +387,11 @@ function loadToolsWithout(dropRows = [], dropVariables = []) {
 
 function gitVersion() {
   const found = /(\d+)\.(\d+)/.exec(
-    childProcess.execFileSync('git', ['--version'], { encoding: 'utf8', windowsHide: true }),
+    childProcess.execFileSync('git', ['--version'], {
+      encoding: 'utf8',
+      env: gitEnvironment(),
+      windowsHide: true,
+    }),
   );
   return found ? [Number(found[1]), Number(found[2])] : [0, 0];
 }
@@ -394,13 +399,41 @@ function gitVersion() {
 const below = ([major, minor], [needMajor, needMinor]) =>
   major < needMajor || (major === needMajor && minor < needMinor);
 
-/** A temporary folder with marker scripts, made-up outside files and scratch repositories. */
+/**
+ * A home folder of the scenario's own in process.env.HOME, restored after it. The tools pass HOME
+ * on to the git they start, which reads the ignore and attributes files under it when no row says
+ * otherwise; with the developer's own home a run would depend on the machine.
+ */
+function withScratchHome(t, top) {
+  const home = path.join(top, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const previous = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+  });
+  return home;
+}
+
+/**
+ * A temporary folder with marker scripts, made-up outside files and scratch repositories. Its own
+ * git (to build them) gets test-git's neutral environment, as the process guard would give it, so
+ * the file run on its own (without the preload) reads no system or global configuration and no
+ * inherited GIT_* variable, and a home folder of its own with no XDG_CONFIG_HOME, so no user ignore
+ * or attributes file under the developer's home shapes what it commits.
+ */
 class Scratch {
   constructor(folder) {
     this.folder = folder;
     fs.mkdirSync(path.join(folder, 'markers'), { recursive: true });
+    const home = path.join(folder, 'home');
+    fs.mkdirSync(home, { recursive: true });
+    const env = gitEnvironment();
+    delete env.XDG_CONFIG_HOME;
     this.env = {
-      ...process.env,
+      ...env,
+      HOME: home,
       GIT_AUTHOR_NAME: 'Scratch Author',
       GIT_AUTHOR_EMAIL: 'author@scratch.invalid',
       GIT_COMMITTER_NAME: 'Scratch Author',
@@ -818,6 +851,7 @@ describe('Feature: the git the tools start runs no program and reads no outside 
       t.after(() =>
         fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
       );
+      withScratchHome(t, top);
       let runs = 0;
       // A fresh scratch folder for every run: a run can change the repository.
       const acted = async (dropRows, dropVariables) => {
@@ -853,6 +887,7 @@ describe('Feature: the git the tools start runs no program and reads no outside 
     t.after(() =>
       fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
     );
+    withScratchHome(t, top);
     const scratch = new Scratch(top);
     const root = signedRepo(scratch, 'signed', 'openpgp');
     // A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
@@ -990,6 +1025,7 @@ describe('Feature: the git table changes no output of git in an honest repositor
       t.after(() =>
         fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
       );
+      withScratchHome(t, top);
       // One repository for each mode, the commands run in the same order in both (git status and
       // diff refresh the index, which a later command then reads).
       const outputs = [];
@@ -1017,6 +1053,7 @@ describe('Feature: the git table changes no output of git in an honest repositor
     t.after(() =>
       fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
     );
+    withScratchHome(t, top);
     const root = honestSuperproject(new Scratch(top));
     const without = await loadToolsWithout(ALL_ROWS, ALL_VARIABLES).executeTool(
       'Grep',
@@ -1039,6 +1076,7 @@ describe('Feature: the git table changes no output of git in an honest repositor
     t.after(() =>
       fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
     );
+    withScratchHome(t, top);
     const scratch = new Scratch(top);
     const root = honestFiltered(scratch);
     for (const name of scratch.markers()) fs.rmSync(path.join(top, 'markers', name));
