@@ -51,7 +51,6 @@ Red Hat's advisory. Use only these ranges for CONFIRMED findings.
 | CVE-2021-45105 recursive lookup DoS; CVE-2021-44832 JDBC Appender RCE (needs config write access) | `log4j-core` | up to before 2.3.1; 2.4 to before 2.12.3; 2.13.0 to before 2.17.0 | 2.3.1, 2.12.3, 2.17.0 | MEDIUM (5.9; 6.6) |
 | CVE-2022-22965 Spring4Shell, data-binding RCE | `org.springframework:spring-beans`, `spring-webmvc`, `spring-webflux` | 5.3.0 to 5.3.17; 5.2.19.RELEASE and earlier (older unsupported lines included) | 5.3.18, 5.2.20.RELEASE; Spring Boot 2.6.6 and 2.5.12 depend on 5.3.18 | CRITICAL |
 | CVE-2022-42889 Text4Shell, interpolation RCE | `org.apache.commons:commons-text` | 1.5 to before 1.10.0 | 1.10.0 | CRITICAL, CVSS 9.8 |
-
 | CVE-2026-114938 Java4Shell, HotSpot x86-64 Base64 decoder | JDK runtime (Oracle, OpenJDK builds, GraalVM) | 17.0.6 to before 17.0.21.1; 21 before 21.0.13.1; 25 before 25.0.5.1; 27 before 27.0.1.1; JDK 8 and 11 not affected | 17.0.21.1, 21.0.13.1, 25.0.5.1, 27.0.1.1 (partly verified: Oracle's page was unreachable) | HIGH (Oracle 8.1; Red Hat 9.8) |
 
 Recommended Log4j targets: 2.17.0 or later on Java 8+, 2.12.3 on Java 7, 2.3.1 on Java 6 (these

@@ -3323,10 +3323,10 @@
   },
   "appsec-xshell-detector": {
    "javascript": {
-    "sha256": "acbfe640a5cf483db8cdcf7d7170e2852d5502229b5ce4bf747d74607001d9e1"
+    "sha256": "b61a860b6716f13d3be979d07843e1f51f0403d72efda2173c9ab78ced9a0242"
    },
    "python": {
-    "sha256": "acbfe640a5cf483db8cdcf7d7170e2852d5502229b5ce4bf747d74607001d9e1"
+    "sha256": "b61a860b6716f13d3be979d07843e1f51f0403d72efda2173c9ab78ced9a0242"
    },
    "requirements": {
     "both": [

@@ -368,6 +368,21 @@ def test_given_the_xshell_detector_when_composed_then_lines_without_a_fix_stay_f
     assert "Never drop a finding or lower its severity because no patch exists." in prompt
 
 
+# The Java4Shell row is the last row of the *-4Shell table, under its header, with no blank line
+# that would cut it off as a headerless row (sign-off item CON-05).
+def test_given_the_xshell_skill_when_read_then_the_java4shell_row_closes_the_4shell_table():
+    path = DATA / "skills" / "threatlint-xshell-detection" / "SKILL.md"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    header = lines.index("| Advisory | Maven package | Affected | First fixed | Severity |")
+    end = header
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    table = lines[header:end]
+    assert table[-1].startswith("| CVE-2026-114938 Java4Shell, HotSpot x86-64 Base64 decoder |")
+    assert table[-2].startswith("| CVE-2022-42889 Text4Shell, interpolation RCE |")
+    assert lines[end] == ""
+
+
 @pytest.mark.parametrize("agent", AGENTS)
 def test_given_a_packaged_agent_when_its_frontmatter_is_read_then_it_runs_read_only_in_plan_mode(
     agent,
