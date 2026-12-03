@@ -129,7 +129,10 @@ def child_pythonpath(value: str) -> str:
     tool_env (a scanner engine, which runs in the scanned repository) that repository. -P cannot
     leave it out. An empty entry and a relative entry that resolves to this process's own working
     folder are left out; any other relative entry, such as src in a checkout, is made absolute
-    here as this process read it at start-up, and an absolute entry is kept as it is, in order.
+    against this process's working folder at the time of the call, and an absolute entry is kept
+    as it is, in order. That is the folder this process read the value against only while it has
+    not changed folder since it started: the package applies the rule at its first import, so a
+    host that uses it as a library imports threatlint before it changes folder.
     On Windows an entry is absolute only with a drive letter and a separator or as a share: a
     rooted entry without a drive, such as /py, names a folder on the drive of the reader's
     working folder (os.path.isabs before Python 3.13 calls it absolute), so it counts as relative.

@@ -331,9 +331,16 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   process itself has already read the variable, so a command line started
   inside a repository with an empty or relative entry has imported from it
   before this runs; the rewrite protects children whose working folder is
-  another one. `tls.child_pythonpath` (applied by `tls.tool_env`) is a copy
-  that `tests/test_inherited_pythonpath.py` keeps identical, because kernel
-  leaves cannot import each other. The same test holds the closed list of
+  another one. Relative entries are made absolute against the folder the
+  process is in at that first import, so a host that uses the package as a
+  library imports `threatlint` before it changes folder.
+  `tls.child_pythonpath` (applied by `tls.tool_env`) is an identical copy of
+  the rule: kernel leaves import only the standard library and `tls` is one
+  of them, so neither can import the other, and the package cannot import
+  `tls` at its first import without loading `ssl`.
+  `test_given_the_kernel_copy_of_child_pythonpath_when_its_syntax_tree_is_compared_with_tls_then_they_are_identical`
+  in `tests/test_inherited_pythonpath.py` fails when the two differ in any
+  way, docstring included. The same test file holds the closed list of
   Python sources that use the `PYTHONPATH` key and fails on a new one.
 - Python looks a program up with `find_program(name, shutil.which)` from
   the same module, never `shutil.which(name)` directly: `shutil.which`
