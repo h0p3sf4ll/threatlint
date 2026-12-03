@@ -17,9 +17,9 @@
 //
 // Renderers call production code with fakes at the model-call boundary (the provider override, the
 // stdin a CLI child receives, the Anthropic client's stream call). Every render runs inside a guard
-// that refuses and records any process start and any connection (see withGuard), whether the file is
-// run by npm test or as a command; the only files written are under a temporary folder the renderer
-// makes and removes.
+// that refuses and records each process start, connection and file-system write outside a temporary
+// folder the renderer makes and removes (see withGuard, which names what it does not cover), whether
+// the file is run by npm test or as a command.
 // Regenerating needs THREATLINT_UPDATE_PROMPT_GOLDENS=1 (not THREATLINT_UPDATE_GOLDEN, which the
 // requirement ledger uses); a golden never changes to make a test pass.
 //
