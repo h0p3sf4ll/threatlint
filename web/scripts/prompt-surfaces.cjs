@@ -489,6 +489,176 @@ async function renderReviewRun(kase) {
 /** The agents whose markers a review-run case may use: the agents it selects. */
 const reviewAgent = kase => REVIEW_CASES[kase].agentIds;
 
+// ── The Teams bot (teams-app/bot.js), captured at the Anthropic client's stream call ─────────────
+
+const TEAMS_DIR = path.join(ROOT, 'teams-app');
+const TEAMS_BOT = path.join(TEAMS_DIR, 'bot.js');
+const TEAMS_TARGET = 'Synthetic target: the login flow';
+let teamsBot = null;
+
+/**
+ * Load bot.js with fake framework modules (Bot Framework, restify, the Anthropic SDK) and a fake
+ * model policy: no listener, no credentials, no model. Other repository modules it requires load
+ * as they are, so a bot that composes through web/lib still renders here unchanged.
+ */
+function loadTeamsBot() {
+  if (teamsBot) return teamsBot;
+  const vm = require('node:vm');
+  const seen = { handler: null, streams: [] };
+  const fakes = {
+    restify: {
+      createServer: () => ({
+        use() {},
+        post() {},
+        listen() {
+          throw new Error('the Teams bot must not listen while rendering a golden');
+        },
+      }),
+      plugins: { bodyParser: () => () => {} },
+    },
+    botbuilder: {
+      BotFrameworkAdapter: class {},
+      TurnContext: { removeRecipientMention: activity => activity.text },
+      ActivityHandler: class {
+        onMessage(handler) {
+          seen.handler = handler;
+        }
+        onMembersAdded() {}
+      },
+    },
+    '@anthropic-ai/sdk': class {
+      constructor() {
+        this.messages = {
+          stream: async request => {
+            seen.streams.push(request);
+            return [];
+          },
+        };
+      }
+    },
+    '../web/lib/model-policy.cjs': { scanModel: () => 'policy-scan-model' },
+  };
+  const fakeRequire = id => {
+    if (Object.hasOwn(fakes, id)) return fakes[id];
+    if (id.startsWith('node:')) return require(id);
+    if (id.startsWith('.')) return require(path.resolve(TEAMS_DIR, id));
+    throw new Error(`unexpected require ${id}`);
+  };
+  const module = { exports: {} };
+  const params = 'exports, require, module, __filename, __dirname, process, console';
+  const source = fs.readFileSync(TEAMS_BOT, 'utf8');
+  const wrapper = vm.runInThisContext(`(function (${params}) {${source}\n})`, {
+    filename: TEAMS_BOT,
+  });
+  const env = { BOT_APP_ID: 'fake-app-id', BOT_APP_PASSWORD: 'fake-app-password' };
+  const quiet = { log() {}, error() {}, warn() {} };
+  wrapper(module.exports, fakeRequire, module, TEAMS_BOT, TEAMS_DIR, { env }, quiet);
+  teamsBot = seen;
+  return seen;
+}
+
+/** Send one Teams message and return the replies and the model request it made, if any. */
+async function teamsSay(text) {
+  const seen = loadTeamsBot();
+  const replies = [];
+  const before = seen.streams.length;
+  await seen.handler(
+    { activity: { text }, sendActivity: async reply => replies.push(reply) },
+    async () => {},
+  );
+  return { replies, requests: seen.streams.slice(before) };
+}
+
+/**
+ * The bot's commands, read from its own help reply. The help path sends its reply before its first
+ * await, so the list is read synchronously; a bot that stops doing so fails here, loudly.
+ */
+let teamsCommands = null;
+function teamsCases() {
+  if (!teamsCommands) {
+    const seen = loadTeamsBot();
+    const replies = [];
+    seen.handler(
+      { activity: { text: 'help' }, sendActivity: async reply => replies.push(reply) },
+      async () => {},
+    );
+    const commands = [...replies.join('\n').matchAll(/• `\/([a-z0-9-]+)`/g)].map(match => match[1]);
+    if (!commands.length) throw new Error('the Teams help reply listed no commands');
+    teamsCommands = [...commands, `${commands[0]}.target`];
+  }
+  return teamsCommands;
+}
+
+// The agent each rendered case ran, from the bot's own "Running **<agent>**" reply.
+const teamsAgents = new Map();
+function teamsAgent(kase) {
+  if (!teamsAgents.has(kase)) throw new Error(`render ${kase} before asking for its agent`);
+  return teamsAgents.get(kase);
+}
+
+async function renderTeams(kase) {
+  const [command, variant] = kase.split('.');
+  const { replies, requests } = await teamsSay(
+    variant ? `/${command} ${TEAMS_TARGET}` : `/${command}`,
+  );
+  if (requests.length !== 1) throw new Error(`${kase}: expected one model request`);
+  teamsAgents.set(kase, /^Running \*\*([a-z0-9-]+)\*\*/.exec(replies[0])[1]);
+  const { system, ...request } = requests[0];
+  return {
+    text: parts(['request', JSON.stringify(request, null, 2)], ['system', system]),
+    inputs: {},
+  };
+}
+
+// ── Scan-import triage (scan-import/model-triage.cjs), captured at the provider override ─────────
+
+const TRIAGE_FIXTURE = path.join(ROOT, 'web', 'tests', 'fixtures', 'scan-import', 'invicti.json');
+const TRIAGE_CASES = Object.freeze({
+  'no-workspace': {},
+  workspace: { workspace: { id: 'session-1', repoPath: SYNTHETIC_REPO } },
+});
+
+async function renderTriage(kase) {
+  const scan = require('../lib/scan-import.cjs');
+  const parsed = await scan.parseScanReport(fs.readFileSync(TRIAGE_FIXTURE));
+  const calls = [];
+  await withScratch(async emptyRepo => {
+    await scan.triage(parsed, {
+      settings: { provider: 'lmstudio', model: FAKE_MODEL },
+      emptyRepo,
+      filename: 'invicti.json',
+      override: async args => {
+        calls.push(args);
+        return '{"verdicts":[]}';
+      },
+      ...TRIAGE_CASES[kase],
+    });
+  });
+  return {
+    text: calls
+      .map((args, index) =>
+        parts(
+          [`call ${index + 1}`, JSON.stringify({ agentId: args.agentId, purpose: args.purpose })],
+          [`system ${index + 1}`, args.systemPrompt],
+          [`user ${index + 1}`, args.userMessage],
+        ),
+      )
+      .join(''),
+    inputs: {},
+  };
+}
+
+// Surfaces whose composition differs from the Workbench system prompt today. A golden is not an
+// approval: each row is a sign-off item for the owner.
+const KNOWN_DRIFTS = Object.freeze({
+  'js.teams': [
+    'Defect, pinned as it is today: the Teams bot composes its own prompt with no',
+    "'### Required skill:' headings, no Report Writing section and no Execution and Handoff",
+    "Contract, and its no-target message says 'Discover the repository scope automatically.'",
+    'although the bot has no repository inspection tools.',
+  ].join(' '),
+});
+
 // ── The surface table ────────────────────────────────────────────────────────────────────────────
 
 function register(...found) {
@@ -532,6 +702,20 @@ register(
     cases: () => Object.keys(REVIEW_CASES),
     render: renderReviewRun,
     agentOf: reviewAgent,
+  },
+  {
+    name: 'js.teams',
+    allowed: ['agent-body', 'skill-body'],
+    cases: teamsCases,
+    render: renderTeams,
+    agentOf: teamsAgent,
+  },
+  {
+    name: 'js.scan-import-triage',
+    allowed: ['system-prompt'],
+    cases: () => Object.keys(TRIAGE_CASES),
+    render: renderTriage,
+    agentOf: () => 'appsec-fp-reviewer',
   },
 );
 
@@ -582,6 +766,7 @@ module.exports = {
   KINDS,
   REPEAT_UNITS,
   SURFACES,
+  KNOWN_DRIFTS,
   parts,
   checkDataDir,
   canonicalValues,

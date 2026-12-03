@@ -299,3 +299,39 @@ describe('Feature: the JavaScript prompt goldens', () => {
     }
   });
 });
+
+describe('Feature: the Teams bot and scan-import goldens', () => {
+  it('Scenario: Given the known drifts when listed then each names a surface and is marked as a defect', () => {
+    for (const [name, note] of Object.entries(kernel.KNOWN_DRIFTS)) {
+      assert.ok(kernel.SURFACES.has(name), name);
+      assert.ok(note.startsWith('Defect, pinned as it is today:'), name);
+    }
+  });
+
+  it("Scenario: Given the Teams bot's own help reply when its commands are rendered then every agent runs exactly once", async () => {
+    const { SKILL_MAP } = require('../lib/agents.cjs');
+    const cases = kernel.SURFACES.get('js.teams').cases();
+    const agents = [];
+    for (const kase of cases.filter(item => !item.includes('.'))) {
+      await kernel.render('js.teams', kase);
+      agents.push(kernel.SURFACES.get('js.teams').agentOf(kase));
+    }
+    assert.deepEqual([...agents].sort(), Object.keys(SKILL_MAP).sort());
+  });
+
+  it('Scenario: Given a Teams command with and without a target when rendered then both user messages are pinned literally', () => {
+    const [plain, target] = ['threat-model', 'threat-model.target'].map(kase =>
+      fs.readFileSync(kernel.goldenPath('js.teams', kase), 'utf8'),
+    );
+    assert.ok(
+      plain.includes(
+        '"content": "Perform a complete analysis. Discover the repository scope automatically."',
+      ),
+    );
+    assert.ok(
+      target.includes(
+        '"content": "Analyze the following target: Synthetic target: the login flow"',
+      ),
+    );
+  });
+});

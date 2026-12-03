@@ -1,0 +1,24 @@
+=== request ===
+{
+  "model": "policy-scan-model",
+  "max_tokens": 8192,
+  "messages": [
+    {
+      "role": "user",
+      "content": "Analyze the following target: Synthetic target: the login flow"
+    }
+  ]
+}
+=== end request ===
+=== system ===
+<<tl:agent-body:appsec-threat-modeler>>
+
+## Required Skill Workflows
+<<tl:skill-body:threatlint-evidence-analysis>>
+
+<<tl:skill-body:threatlint-actionable-reporting>>
+
+<<tl:skill-body:threatlint-threat-modeling>>
+
+This Teams runner has no repository inspection tools. Analyze only evidence explicitly supplied in the conversation. Do not claim a repository was inspected or findings verified when source is unavailable; identify the evidence needed or recommend the desktop/CLI runner. No runtime or browser tools are available: do not collect captures, send requests, log in, automate SSO/MFA, or execute tests. Missing source/auth/runtime evidence is a limitation, not a verified result; proposed validation is NOT RUN.
+=== end system ===
