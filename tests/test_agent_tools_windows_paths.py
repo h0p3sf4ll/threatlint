@@ -435,7 +435,8 @@ def planted_share_link(monkeypatch, repo):
         return os.path.normcase(ntpath.normpath(ntpath.join(str(repo), os.fspath(path))))
 
     def through(path):
-        return full(path) == link or full(path).startswith(link + os.sep)
+        # A stream of the link ("lnk:x") is a stream of what it points at.
+        return full(path) == link or full(path).startswith((link + os.sep, link + ":"))
 
     def lstat(path, *args, **kwargs):
         if full(path) == link:
@@ -514,6 +515,25 @@ def test_given_a_planted_link_to_a_share_when_read_grep_or_glob_names_it_on_wind
     ]
     planted_share_link.undo()
     assert replies == ["Error: " + OUTSIDE_REFUSAL] * 4 + ["src"]
+    assert planted_share_link.started == []
+    assert planted_share_link.followed == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows follows a link to a share over SMB")
+@pytest.mark.parametrize("target", SHARE_TARGETS)
+@pytest.mark.parametrize("name", ["lnk:x", "lnk::$DATA", "lnk:x/y"])
+def test_given_a_stream_of_a_planted_link_to_a_share_when_read_grep_or_glob_names_it_on_windows_then_it_is_refused_and_nothing_follows_it(
+    planted_share_link, target, name, repo
+):
+    # Win32 opens a stream of what lnk points at: the walk looks at lnk, not at "lnk:x".
+    planted_share_link.install(target)
+    replies = [
+        agent_tools._tool_read(str(repo), name),
+        agent_tools._tool_grep(str(repo), "x", name),
+        agent_tools._tool_glob(str(repo), name),
+    ]
+    planted_share_link.undo()
+    assert replies == ["Error: " + OUTSIDE_REFUSAL] * 3
     assert planted_share_link.started == []
     assert planted_share_link.followed == []
 

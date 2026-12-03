@@ -329,14 +329,23 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     return False
 
 
+def _windows_path_reaches_share(repo_root: str, file_path: str) -> bool:
+    """_windows_link_reaches_share for a path given to Read, Grep or Glob, or a Glob match: walked
+    in the form a Win32 call opens ("lnk:x" is a stream of what lnk points at, and resolve()
+    follows lnk where os.lstat of "lnk:x" finds nothing), and as written when that differs."""
+    reading = _windows_reading(repo_root, file_path)
+    written = ntpath.normpath(ntpath.join(repo_root, file_path))
+    if reading is not None and _windows_link_reaches_share(repo_root, reading):
+        return True
+    return reading != written and _windows_link_reaches_share(repo_root, written)
+
+
 def _repository_path(repo_root: str, file_path: str) -> Path:
     # On Windows a share, namespace or device path is refused on its text, and a path through a
     # link that leads to one before resolve() could follow it.
     if _WINDOWS and (
         _windows_refused_path(repo_root, file_path)
-        or _windows_link_reaches_share(
-            repo_root, ntpath.normpath(ntpath.join(repo_root, file_path))
-        )
+        or _windows_path_reaches_share(repo_root, file_path)
     ):
         raise ValueError(_OUTSIDE)
     root = Path(repo_root).resolve()
@@ -545,7 +554,7 @@ def _tool_glob(repo_root: str, pattern: str) -> str:
     rel = [
         os.path.relpath(m, repo_root)
         for m in sorted(matches)
-        if not (_WINDOWS and _windows_link_reaches_share(repo_root, ntpath.normpath(m)))
+        if not (_WINDOWS and _windows_path_reaches_share(repo_root, m))
         and Path(m).resolve().is_relative_to(root)
     ][:_MAX_GLOB_RESULTS]
     return "\n".join(rel) if rel else "(no matches)"
