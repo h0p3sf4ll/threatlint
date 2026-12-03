@@ -30,7 +30,7 @@ It reports **every impacted version, including release lines that have no fix**.
 
 | Flaw | CVE | Component | Affected | Upgrade to | Severity |
 | --- | --- | --- | --- | --- | --- |
-| Log4Shell | CVE-2021-44228 (+ -45046, -45105, -44832) | `log4j-core` | 2.0-beta9 – 2.16.0 (2.3.1, 2.12.3 patched) | 2.17.0+ (Java 8) · 2.12.3 (Java 7) · 2.3.1 (Java 6) | Critical (10.0) |
+| Log4Shell | CVE-2021-44228 (+ -45046, -45105, -44832) | `log4j-core` | 2.0-beta9 – 2.16.0 (2.3.1, 2.12.3 patched) | 2.17.1+ (Java 8) · 2.12.4 (Java 7) · 2.3.2 (Java 6) | Critical (10.0) |
 | Spring4Shell | CVE-2022-22965 | Spring Framework (`spring-beans`, `-webmvc`, `-webflux`); Spring Boot | 5.3.0–5.3.17, 5.2.0–5.2.19; **5.1 and older impacted, no fix**; Boot < 2.5.12, 2.6.0–2.6.5 | 5.3.18 · 5.2.20 (Boot 2.6.6 · 2.5.12) | Critical |
 | Text4Shell | CVE-2022-42889 | `commons-text` | 1.5 – 1.9 | 1.10.0 | Critical (9.8) |
 | Java4Shell (2026) | CVE-2026-114938 | JDK (HotSpot) | 17.0.6+ < 17.0.21.1, 21 < 21.0.13.1, 25 < 25.0.5.1, 27 < 27.0.1.1; **non-LTS 18–20, 22–24, 26 impacted, no fix**; 8 and 11 not affected | 17.0.21.1 · 21.0.13.1 · 25.0.5.1 · 27.0.1.1 | High (8.1; Red Hat 9.8), AVX-512 VBMI CPUs only |

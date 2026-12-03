@@ -257,7 +257,7 @@ ADVISORIES += (
         impact="An attacker who controls a logged message or parameter can make the server load and run code from an LDAP server.",
         exposure="Any application that logs attacker-influenced data with log4j-core. log4j-api alone is not affected.",
         remediation=(
-            "Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6); these also "
+            "Upgrade log4j-core to 2.17.1 or later (Java 8+), 2.12.4 (Java 7) or 2.3.2 (Java 6); these also "
             "close CVE-2021-45046, CVE-2021-45105 and CVE-2021-44832. Hunt for JNDI lookup strings in logs."
         ),
         sources=_LOG4J_SOURCES,
@@ -279,7 +279,7 @@ ADVISORIES += (
         ),
         impact="With a non-default Pattern Layout using a Thread Context lookup, attacker-controlled MDC input can lead to code execution.",
         exposure="log4j-core with Pattern Layouts that use Context lookups (for example $${ctx:loginId}).",
-        remediation="Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6).",
+        remediation="Upgrade log4j-core to 2.17.1 or later (Java 8+), 2.12.4 (Java 7) or 2.3.2 (Java 6).",
         sources=_LOG4J_SOURCES,
         tags=("rce", "java"),
         family="4Shell",
@@ -299,7 +299,7 @@ ADVISORIES += (
         ),
         impact="Recursive Context lookups can crash the application; an attacker who can edit logging configuration can run code.",
         exposure="log4j-core with Context lookups in non-default layouts, or attacker write access to logging configuration.",
-        remediation="Upgrade log4j-core to 2.17.0 or later (Java 8+), 2.12.3 (Java 7) or 2.3.1 (Java 6).",
+        remediation="Upgrade log4j-core to 2.17.1 or later (Java 8+), 2.12.4 (Java 7) or 2.3.2 (Java 6).",
         sources=_LOG4J_SOURCES,
         tags=("dos", "java"),
         family="4Shell",

@@ -74,6 +74,20 @@ def test_given_the_role_and_the_skill_when_their_log4j_targets_are_read_then_the
     assert role_targets() == skill_targets()
 
 
+def test_given_the_log4j_advisories_when_their_advice_is_read_then_it_names_the_skill_targets():
+    java8, java7, java6 = skill_targets()
+    advice = (
+        f"Upgrade log4j-core to {java8} or later (Java 8+), {java7} (Java 7) or {java6} (Java 6)"
+    )
+    log4j = [item for item in advisories.ADVISORIES if advisories.LOG4J_CORE in item.packages]
+    assert [item.key for item in log4j] == [
+        "log4shell-rce",
+        "log4j-context-lookup-rce",
+        "log4j-followups",
+    ]
+    assert all(item.remediation.startswith(advice) for item in log4j)
+
+
 def test_given_the_4shell_catalogue_when_each_cve_row_is_read_then_it_has_the_detector_fixes():
     rows = catalogue_rows()
     assert len(rows) == 7, sorted(rows)
