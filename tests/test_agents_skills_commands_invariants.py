@@ -334,6 +334,16 @@ def test_given_the_chain_analyst_when_composed_then_only_evidenced_links_uplift_
     ) in command
 
 
+def test_given_the_threat_modeler_when_composed_then_only_evidenced_links_uplift_a_chain():
+    prompt = _prompt("appsec-threat-modeler")
+    assert (
+        "Combine them into a single finding and show the full attack chain; rate it above its "
+        "most severe component only when every link is CONFIRMED or PLAUSIBLE with cited "
+        "evidence; a THEORETICAL link keeps the component maximum."
+    ) in prompt
+    assert "Combine them into a single higher-severity finding" not in prompt
+
+
 def test_given_the_xshell_detector_when_composed_then_lines_without_a_fix_stay_findings():
     prompt = _prompt("appsec-xshell-detector")
     assert "Impacted lines with no fix are still findings." in prompt

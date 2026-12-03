@@ -3015,10 +3015,10 @@
   },
   "appsec-threat-modeler": {
    "javascript": {
-    "sha256": "2795edd7e3747bb7378a49abd0c6256efbe6a72462ee4b41bf04f6a39a11f404"
+    "sha256": "d5d1dd0c4aaddd304905d432e303c18f09a6c017f6ce19670b46f4f2be584f80"
    },
    "python": {
-    "sha256": "fb67744e9a6039fe18f59fd0482bf5efe7c611b9ce17f49b8667784381c8ca8a"
+    "sha256": "719cd09cb5dc763e72d5d4c2bd7e3600008fd92da8a3479235beda812dc1b6ae"
    },
    "requirements": {
     "both": [
@@ -3140,6 +3140,7 @@
      "Boundaries: Do not treat design intent as implemented controls; record unresolved assumptions.",
      "CONFIRMED requires a complete path supported by inspected code; PLAUSIBLE names the exact missing runtime assumption; THEORETICAL identifies unverified prerequisites.",
      "Chain findings only when each prerequisite and transition is supported by evidence.",
+     "Combine them into a single finding and show the full attack chain; rate it above its most severe component only when every link is CONFIRMED or PLAUSIBLE with cited evidence; a THEORETICAL link keeps the component maximum.",
      "Do not assert a vulnerability without quoting the evidence.",
      "Do not call a scanner label a reproduced vulnerability.",
      "Do not downgrade a finding because it \"requires internals knowledge.\"",
