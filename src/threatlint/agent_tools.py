@@ -505,8 +505,14 @@ def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
     the file a word starting with @ names, in every word list2cmdline leaves without quotes
     ("'..'/x" reads ../x). Inside double quotes it reads every character as written, as a native
     program does, so every argument is quoted: the program reads the word the checks read. The
-    Workbench's startProgram (web/lib/tools.cjs) does the same. Elsewhere args is passed as it is."""
-    return subprocess.run(_windows_command_line(args) if _WINDOWS else args, **options)
+    Workbench's startProgram (web/lib/tools.cjs) does the same. Elsewhere args is passed as it is.
+    Standard input is the null device on every system: no program the tools start reads it, and
+    one that reads it when given no file (cat, grep with a pattern only, the Windows find.exe that
+    takes "find ." as a search string) sees the end of input at once instead of waiting for the
+    timeout on an input that never comes (the Workbench ends its child's input pipe)."""
+    return subprocess.run(
+        _windows_command_line(args) if _WINDOWS else args, stdin=subprocess.DEVNULL, **options
+    )
 
 
 def _tool_bash(repo_root: str, command: str) -> str:

@@ -292,6 +292,29 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
     assert calls[0][1]["cwd"] == str(repo)
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        ("Bash", {"command": "cat src/app.py"}),
+        # Each of these reads standard input when it is given no file: it sees the end at once.
+        ("Bash", {"command": "cat"}),
+        ("Bash", {"command": "find ."}),
+        ("Bash", {"command": "grep token"}),
+        ("Bash", {"command": "git log"}),
+        ("Grep", {"pattern": "token"}),
+    ],
+)
+def test_given_a_bash_or_grep_tool_call_when_its_program_starts_then_standard_input_is_the_null_device(
+    repo, recorded_run, call
+):
+    calls = recorded_run(stdout="ok")
+    name, arguments = call
+    assert agent_tools._execute_tool(str(repo), name, arguments) == "ok"
+    [(argv, options)] = calls
+    assert options["stdin"] == subprocess.DEVNULL
+    assert options["capture_output"] is True
+
+
 def test_given_a_slow_command_when_bash_times_out_then_a_fixed_error_is_returned(
     repo, recorded_run
 ):
