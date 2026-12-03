@@ -95,9 +95,15 @@ const PROGRAM_DENY = {
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
-  // find -files0-from (findutils 4.9+) reads its starting points from a list file.
+  // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
+  // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too).
   find: rest =>
-    rest.some(arg => /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from)/.test(arg)),
+    rest.some(arg =>
+      /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg),
+    ),
+  // ls -L / --dereference reports what links point at (agent_tools.py _SYMLINK_FOLLOWING_FLAGS);
+  // -I, -T and -w take the rest of a cluster as their value.
+  ls: rest => rest.some(arg => clusterHas(arg, 'L', 'ITw') || arg.startsWith('--der')),
   // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
   // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
   // the rest of the cluster as their value, so "-to" sets the separator to o).
@@ -135,7 +141,15 @@ const PROGRAM_DENY = {
     );
   },
   rg: rest => rest.some(arg => /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg)),
-  grep: rest => rest.some(arg => /^-[^-]*R/.test(arg) || arg === '--dereference-recursive'),
+  // grep -R and every abbreviation of --dereference-recursive follow links, and so does BSD grep's
+  // -S (macOS); -e, -f, -m, -A, -B, -C, -d and -D take the rest of a cluster as their value.
+  grep: rest =>
+    rest.some(
+      arg =>
+        /^-[^-]*R/.test(arg) ||
+        clusterHas(arg, 'S', 'efmABCdD') ||
+        abbreviates(arg, '--dereference-recursive'),
+    ),
 };
 
 function tokenize(command) {

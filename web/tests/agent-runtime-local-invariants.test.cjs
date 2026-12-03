@@ -559,6 +559,55 @@ describe('Feature: a wildcard in a Bash operand is a literal name, checked like 
   );
 });
 
+describe('Feature: Bash never follows links while it walks a folder', () => {
+  // A walk that follows links reads or lists what a link inside the repository points at outside
+  // it; the path check sees only the starting folder. The command line refuses the same options.
+  it(
+    'Scenario: Given any spelling of a link-following option for grep, find or ls when Bash ' +
+      'runs then it is refused before any process starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'grep --deref -n secret .',
+        'grep --dere secret .',
+        'grep --dereference-rec secret .',
+        'grep -rS secret .',
+        'grep -Sr secret .',
+        'grep -nrS secret src',
+        'find src -follow -name x',
+        'find . -name x -follow',
+        'ls -RL .',
+        'ls -LR src',
+        'ls -lL src',
+        'ls --dereference -R .',
+        'ls --deref src',
+      ];
+      await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
+    },
+  );
+
+  it(
+    'Scenario: Given a walk that does not follow links, or an S that is a grep pattern, when ' +
+      'Bash runs then the program starts',
+    async t => {
+      const { repo } = fixture(t);
+      const commands = [
+        'grep -rn visible src',
+        'grep -eSELECT -rn src',
+        'grep -rn -e SELECT src',
+        'ls -la src',
+        'ls -R src',
+        'find src -name x',
+      ];
+      for (const command of commands) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
+        assert.equal(calls.length, 1, command);
+      }
+    },
+  );
+});
+
 describe('Feature: a link followed by ".." in a Bash operand is followed before the ".."', () => {
   // A POSIX kernel follows deep -> outside/sub before it applies the '..', so 'deep/../secret.txt'
   // opens outside/secret.txt, while the text alone reads as repo/secret.txt.
