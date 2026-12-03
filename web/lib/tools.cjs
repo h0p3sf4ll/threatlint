@@ -276,6 +276,31 @@ const PROGRAM_DENY = {
     ),
 };
 
+/**
+ * On Windows a repository can hold a link to \\host\share, and these options make the program open
+ * what each link it lists or finds points at, with no word naming the link for the checks to walk:
+ * ls stats a link's target for a type indicator (-F, --classify, --file-type, --indicator-style)
+ * and for a colour database that colours orphans; find follows each link for -xtype, the %Y of
+ * -printf, and the access tests -readable and -writable (-executable is refused on every system by
+ * PROGRAM_DENY's -exec). agent_tools.py _check_windows_link_targets refuses the same options.
+ */
+const WINDOWS_LINK_TARGET_DENY = {
+  ls: rest =>
+    rest.some(
+      arg =>
+        /^-[^-]*F/.test(arg) ||
+        ['--classify', '--file-type', '--indicator-style', '--color', '--colour'].some(option =>
+          abbreviates(arg, option),
+        ),
+    ),
+  find: rest =>
+    rest.some(
+      (arg, at) =>
+        /^-(?:xtype|readable|writable)$/.test(arg) ||
+        (arg === '-printf' && /%[-+ #0-9.]*Y/.test(rest[at + 1] ?? '')),
+    ),
+};
+
 function tokenize(command) {
   if (typeof command !== 'string' || command.length > 8000 || /[\r\n\0]/.test(command)) return null;
   try {
@@ -296,6 +321,7 @@ function parseReadCommand(command) {
   if (rest.some(arg => OUTPUT_OR_HOOK_FLAG.test(arg))) return null;
   if (program !== 'git' && !READ_COMMANDS.has(program)) return null;
   if (PROGRAM_DENY[program]?.(rest)) return null;
+  if (process.platform === 'win32' && WINDOWS_LINK_TARGET_DENY[program]?.(rest)) return null;
   return { program, args: rest };
 }
 

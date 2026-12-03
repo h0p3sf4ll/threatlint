@@ -22,6 +22,19 @@ const {
 } = require('./helpers/windows-command-line.cjs');
 
 const WINDOWS = process.platform === 'win32';
+const NOT_PERMITTED =
+  'Error: command not permitted; use one read-only command without shell operators';
+
+/** Runs action with process.platform reading as `platform`, then restores it. */
+function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
 
 /** A private copy of tools.cjs whose execFile is a recorder, so no command really runs. */
 function loadToolsWithFakeExecFile() {
@@ -785,6 +798,69 @@ describe('Feature: on Windows a link that leads to a share is refused before any
         return;
       }
       await assertRuns(made.repo, ['cat alias/a.js', 'sort alias', "cat 'alias/../src/a.js'"]);
+    },
+  );
+
+  // ls with a type indicator or colours stats what each link it lists points at, and find's
+  // -xtype, %Y and access tests (-readable, -writable) follow each link it finds: no word names
+  // the link, so the walk above never sees it. (-executable is refused on every system.)
+  const LINK_TARGET_COMMANDS = [
+    'ls -lF .',
+    'ls -F',
+    'ls -laF src',
+    'ls --classify',
+    'ls -l --file-type',
+    'ls --fi',
+    'ls --indicator-style=classify',
+    'ls --color=always',
+    'ls --colour',
+    'find . -xtype l',
+    "find . -printf '%Y %p'",
+    "find . -printf '%-3Y'",
+    'find . -readable',
+    'find . -writable',
+  ];
+
+  it(
+    'Scenario: Given a listing option that looks at what each link points at when parsed for ' +
+      'Windows then it is refused, and on Linux and macOS it is not, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      for (const command of LINK_TARGET_COMMANDS) {
+        assert.equal(
+          onPlatform('win32', () => tools.parseReadCommand(command)),
+          null,
+          command,
+        );
+        assert.notEqual(
+          onPlatform('linux', () => tools.parseReadCommand(command)),
+          null,
+          command,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a planted link to a share when ls or find would look at what it points at ' +
+      'on Windows then the command is refused and no program starts',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows follows a link to a share over SMB; POSIX has no such target');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const command of LINK_TARGET_COMMANDS) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        const { result, followed } = await withPlantedShareLink(
+          repo,
+          String.raw`\\host.invalid\share`,
+          () => tools.executeTool('Bash', { command }, repo),
+        );
+        assert.equal(result, NOT_PERMITTED, command);
+        assert.equal(calls.length, 0, command);
+        assert.deepEqual(followed, [], command);
+      }
     },
   );
 });
