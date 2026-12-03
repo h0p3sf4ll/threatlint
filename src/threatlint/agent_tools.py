@@ -83,6 +83,7 @@ _MAX_READ_BYTES = 2 * 1024 * 1024
 _MAX_READ_LINES = 2000
 _MAX_TOOL_OUTPUT = 8000
 _MAX_GLOB_RESULTS = 500
+_MAX_BASH_COMMAND = 8000
 _TOOL_TIMEOUT_S = 30
 _BASH_COMMANDS = frozenset({"find", "grep", "cat", "head", "tail", "wc", "ls", "cut"})
 _GIT_SUBCOMMANDS = frozenset(
@@ -469,6 +470,12 @@ def _harden_git(args: list[str]) -> list[str]:
 
 def _validate_bash(repo_root: str, command: str) -> list[str]:
     """Return the argv to execute, or raise ValueError when the command is outside policy."""
+    # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
+    # judged inside the root could reach it as a path outside; no word of a command of at most
+    # 8,000 characters (len counts them as MSYS2 does) is that long. The Workbench's tokenize
+    # refuses the same commands.
+    if len(command) > _MAX_BASH_COMMAND:
+        raise ValueError("command not permitted")
     if any(character in command for character in _SHELL_SYNTAX):
         raise ValueError("command not permitted — shell syntax is not allowed")
     args = shlex.split(command)

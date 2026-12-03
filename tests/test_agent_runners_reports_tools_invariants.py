@@ -292,6 +292,44 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
     assert calls[0][1]["cwd"] == str(repo)
 
 
+def _command_of_length(length: int, letter: str) -> str:
+    """grep <pattern> src/app.py, with the pattern made of letter so that the command holds exactly
+    length characters (code points)."""
+    head, tail = "grep ", " src/app.py"
+    return head + letter * (length - len(head) - len(tail)) + tail
+
+
+# ASCII, a letter outside ASCII, a CJK character, and one outside the Basic Multilingual Plane
+# (one character for the limit, two UTF-16 units).
+LONG_COMMAND_LETTERS = ["x", chr(0xE9), chr(0x4E2D), chr(0x1F600)]
+
+
+@pytest.mark.parametrize("letter", LONG_COMMAND_LETTERS)
+def test_given_a_command_of_8000_characters_when_bash_runs_then_it_starts(
+    repo, recorded_run, letter
+):
+    # The Workbench refuses a command longer than 8,000 characters (web/lib/tools.cjs tokenize).
+    calls = recorded_run(stdout="ok")
+    command = _command_of_length(8000, letter)
+    assert len(command) == 8000
+    assert agent_tools._tool_bash(str(repo), command) == "ok"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("letter", LONG_COMMAND_LETTERS)
+def test_given_a_command_of_8001_characters_when_bash_runs_then_it_is_refused_unexecuted(
+    repo, recorded_run, letter
+):
+    # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
+    # judged inside the repository could reach it as a path outside; no word of a command of at
+    # most 8,000 characters is that long.
+    calls = recorded_run(stdout="ok")
+    command = _command_of_length(8001, letter)
+    assert len(command) == 8001
+    assert agent_tools._tool_bash(str(repo), command) == "Error: command not permitted"
+    assert calls == []
+
+
 @pytest.mark.parametrize(
     "call",
     [
