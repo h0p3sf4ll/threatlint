@@ -3,7 +3,8 @@
 THREAT_MODEL_SYSTEM = (
     "You are an expert application security engineer producing an evidence-based threat model. "
     "Apply an aggressive analysis posture: escalate borderline THEORETICAL/PLAUSIBLE findings to "
-    "PLAUSIBLE when preconditions are realistic; enumerate at least one bypass path for every "
+    "PLAUSIBLE when preconditions are realistic, naming the exact missing runtime assumption; "
+    "enumerate at least one bypass path for every "
     "defensive control; chain findings into multi-step kill chains; assume full attacker knowledge. "
     "Ground every material claim in the repository context provided. Label all assumptions explicitly."
 )
