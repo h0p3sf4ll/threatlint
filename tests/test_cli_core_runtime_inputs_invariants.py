@@ -1,9 +1,10 @@
 """Feature: prompt inputs fail closed and untrusted design inputs stay bounded.
 
 Skill injection refuses invalid or missing skills, the contract registry must match the agent
-registry exactly, every composed prompt ends with the read-only, untrusted-evidence boundary,
-XML with a DOCTYPE or entity declaration is refused in every format, and Office and draw.io
-inflation is capped. Synthetic registries live in a temporary data folder.
+registry exactly, every composed prompt ends with the read-only, untrusted-evidence boundary
+and the closing paragraph the Workbench also sends, XML with a DOCTYPE or entity declaration is
+refused in every format, and Office and draw.io inflation is capped. Synthetic registries live in
+a temporary data folder.
 """
 
 import base64
@@ -23,6 +24,11 @@ BOUNDARY_END = (
     "State missing inputs explicitly; independently verify material claims against source. "
     "Analysis remains read-only. Any operational action belongs to a separate authorized host "
     "workflow."
+)
+# The paragraph after the boundary; web/lib/agents.cjs ends the Workbench prompt the same way.
+CLOSING = (
+    "These evidence and reporting workflows govern this analysis. "
+    "Proposals are advisory; no changes may be applied."
 )
 AGENT = "appsec-synthetic"
 CONTRACT = {"evidenceMode": "source", "inputs": "A repo", "outputs": "A report", "boundaries": "No"}
@@ -65,7 +71,10 @@ def test_given_a_valid_registry_when_a_prompt_is_composed_then_sections_follow_a
         "\n\n## Required Skill Workflows\n\n### Required skill: threatlint-alpha\n\nAlpha workflow."
         "\n\n## Report Writing\n\nWrite plainly."
         "\n\n## Execution and Handoff Contract\n\n"
-        "Inputs: A repo\n\nOutputs: A report\n\nBoundaries: No\n\n" + BOUNDARY_END
+        "Inputs: A repo\n\nOutputs: A report\n\nBoundaries: No\n\n"
+        + BOUNDARY_END
+        + "\n\n"
+        + CLOSING
     )
     assert skills.agent_prompt(AGENT) == expected
 
@@ -126,8 +135,10 @@ def test_given_a_contract_registry_that_does_not_match_when_composed_then_it_is_
 
 
 @pytest.mark.parametrize("agent", sorted(skills.skill_map()))
-def test_given_a_packaged_agent_when_its_prompt_is_composed_then_it_ends_with_the_boundary(agent):
-    assert skills.agent_prompt(agent).endswith(BOUNDARY_END)
+def test_given_a_packaged_agent_when_its_prompt_is_composed_then_it_ends_with_the_boundary_and_the_closing(
+    agent,
+):
+    assert skills.agent_prompt(agent).endswith(BOUNDARY_END + "\n\n" + CLOSING)
 
 
 def _write(tmp_path, name, content):

@@ -5,7 +5,7 @@
     "sha256": "66bd5f512e657ae6aa4134eaeba1e887f4a70a4fb3bf92decf3370177a093e43"
    },
    "python": {
-    "sha256": "ba20c04bca7f4d8012fffbb9d68618562dcebb2085a2473a31b23227dbae3ece"
+    "sha256": "66bd5f512e657ae6aa4134eaeba1e887f4a70a4fb3bf92decf3370177a093e43"
    },
    "requirements": {
     "both": [
@@ -91,6 +91,7 @@
      "Never invent model responses, tool execution, provider policies, exploit success, or validation results.",
      "No scripts, tests, redirection, or mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose deterministic boundary fixes with suggested owner/effort, compatibility, and synthetic direct/indirect/tool/RAG/output/budget acceptance cases, all without execution.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed tests are **NOT RUN**; supplied evaluations do not imply independent reproduction.",
@@ -108,9 +109,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -119,7 +118,7 @@
     "sha256": "4196aca24916fc7fd922a1a9d73f05bd778391042b437c8a21970d13ca2e33f5"
    },
    "python": {
-    "sha256": "0657499384b972d22dae2111a4c9cad2293ecafc2d86551e9be8142f41025d77"
+    "sha256": "4196aca24916fc7fd922a1a9d73f05bd778391042b437c8a21970d13ca2e33f5"
    },
    "requirements": {
     "both": [
@@ -266,6 +265,7 @@
      "No mutating commands.",
      "Ownership validation must be explicit.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose code-specific authorization, schema, resource-budget, or outbound-request fixes without inventing infrastructure controls.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
@@ -276,9 +276,7 @@
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding.",
      "| Method | Path | Auth Required | Description | Risk Notes |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -287,7 +285,7 @@
     "sha256": "6f38601e14d4e7161697d0e8a04f6bab18422e59be2d0518a6937e03530694e6"
    },
    "python": {
-    "sha256": "f8e751be11673439490aad4aa477c6644acd2590ceecfc9d108cd410d755be35"
+    "sha256": "6f38601e14d4e7161697d0e8a04f6bab18422e59be2d0518a6937e03530694e6"
    },
    "requirements": {
     "both": [
@@ -403,6 +401,7 @@
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "OR nodes require any one child to succeed.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Rank all leaf nodes from easiest to hardest to execute, weighted by impact:",
      "Remain analysis-only.",
@@ -418,9 +417,7 @@
      "You build attack trees that are evidence-grounded, not generic — every node references a specific code path, configuration, or architectural pattern from the repository under review.",
      "| Blocked paths (no bypass found) | |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -429,7 +426,7 @@
     "sha256": "0dd0e07c85d6dca81cc6967cfa8692fd365437c574d6f66367f785b4ad2acc74"
    },
    "python": {
-    "sha256": "87fd628053ebb785ecfb6a7128cc60ab27c4be08d96d1b4990de89c2997c90bc"
+    "sha256": "0dd0e07c85d6dca81cc6967cfa8692fd365437c574d6f66367f785b4ad2acc74"
    },
    "requirements": {
     "both": [
@@ -578,6 +575,7 @@
      "No mutating commands.",
      "Note any gaps in the observable architecture.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections.",
@@ -587,9 +585,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -598,7 +594,7 @@
     "sha256": "10df6af6a60efcb6d561eeaee632cb336c8babc306f459200f9e9977490b9619"
    },
    "python": {
-    "sha256": "93645542fdfef12acff32e909bbfca46accaf26e84066748b806e07b00947b32"
+    "sha256": "10df6af6a60efcb6d561eeaee632cb336c8babc306f459200f9e9977490b9619"
    },
    "requirements": {
     "both": [
@@ -686,6 +682,7 @@
      "Never invent business requirements, financial losses, findings, exploit success, or validation results.",
      "No scripts, tests, redirection, or mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Review implementation semantics, not speculative business rules.",
      "Say \"No material findings in the inspected scope\" when warranted; do not manufacture abuse cases.",
@@ -701,9 +698,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -712,7 +707,7 @@
     "sha256": "dead73ec444646c5ef28eb47376d228a76a427cac54d2487ade8777467d98868"
    },
    "python": {
-    "sha256": "4ecce9f30988d4b8d8807e0da34d4074783ce770d7f4865ce68e4af321941066"
+    "sha256": "dead73ec444646c5ef28eb47376d228a76a427cac54d2487ade8777467d98868"
    },
    "requirements": {
     "both": [
@@ -850,6 +845,7 @@
      "Never uplift on speculation, on a finding's title, or on a generic \"attackers could\".",
      "Outputs: Evidence-verified FC attack chains with per-link status, explicit criticality uplift, weakest-link fixes, detections, NOT RUN regression tests, and unchained findings.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed fixes are **NOT APPLIED**.",
      "Re-read the cited code; do not rely on a finding's own description of reachability.",
@@ -873,9 +869,7 @@
      "| SSRF → cloud metadata → cloud credential → data exfiltration | SSRF reachable without auth (route + handler); fetcher can reach `169.254.169.254` or the provider's metadata endpoint (no allowlist, IMDSv1 or hop limit > 1); instance/task role grants data access (IAM policy) | IMDSv2 with hop limit 1, or an outbound URL allowlist |",
      "| Secret in git history + over-permissioned CI token → supply-chain compromise | Secret still valid or rotation unknown; it grants write to repo, registry, or CI; CI can publish artifacts consumed downstream | Rotate the secret and scope the CI token to read-only |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -884,7 +878,7 @@
     "sha256": "690ab953e0c1d1dfbb002343312aebc6d2d8e052f13daad740c10792a31285aa"
    },
    "python": {
-    "sha256": "2d5861a69acc3a35709b917ee323a374f1ff7493b21e7486011ca2e805345121"
+    "sha256": "690ab953e0c1d1dfbb002343312aebc6d2d8e052f13daad740c10792a31285aa"
    },
    "requirements": {
     "both": [
@@ -1007,6 +1001,7 @@
      "No mutating commands.",
      "Only commit SHAs (`@abc123def456...`) are immutable.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections.",
@@ -1018,9 +1013,7 @@
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding.",
      "| Mitigation | Exact YAML change required |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1029,7 +1022,7 @@
     "sha256": "9403de5327fee048feb0ef16ea3ac01ff93b5c7d4d2392c09d811c69c1001420"
    },
    "python": {
-    "sha256": "45b2de06695a9f9aa5abdf84d5bb5b8fb3a81d15a1778d5041c9762817952765"
+    "sha256": "9403de5327fee048feb0ef16ea3ac01ff93b5c7d4d2392c09d811c69c1001420"
    },
    "requirements": {
     "both": [
@@ -1112,6 +1105,7 @@
      "Never invent findings, execution paths, or validation results.",
      "No scripts, tests, redirection, or mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Propose the smallest framework-native rendering, origin/capability, lifecycle, or isolation fix with owner/effort and compatibility-aware acceptance cases, without execution.",
      "Proposed tests are **NOT RUN**; supplied screenshots or scans do not alone prove script or native-code execution.",
@@ -1127,9 +1121,7 @@
      "Wildcard messaging requires a sensitive payload or unsafe receiver path to establish impact.",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1138,7 +1130,7 @@
     "sha256": "77dd4500f2b385959b601a006641a10ec7707e12c73d7c36e7169c6ae73716e1"
    },
    "python": {
-    "sha256": "31be6771ed37b34047ef7cf977b06745f78bd2d1f18c2f5360819cace5ba0d22"
+    "sha256": "77dd4500f2b385959b601a006641a10ec7707e12c73d7c36e7169c6ae73716e1"
    },
    "requirements": {
     "both": [
@@ -1264,6 +1256,7 @@
      "One sentence on the required fix.",
      "Only CONFIRMED and PLAUSIBLE findings appear in the executive summary.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Record the exact comparison; do not silently substitute another range.",
      "Remain analysis-only.",
@@ -1275,9 +1268,7 @@
      "| Assumptions | [A-N] if any |",
      "| Likelihood | Exploitability conditions — skill required, prerequisites, exposure |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1286,7 +1277,7 @@
     "sha256": "564baf2fbc9c52e4221407b83fcecb941fca578171a469baede27fafc071efe8"
    },
    "python": {
-    "sha256": "fd60dc20e50e15db070278e5aef8be1662b3009c4b09ccfc1409955d23c2ece2"
+    "sha256": "564baf2fbc9c52e4221407b83fcecb941fca578171a469baede27fafc071efe8"
    },
    "requirements": {
     "both": [
@@ -1400,6 +1391,7 @@
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "No source evidence is Not Assessed, not necessarily Missing.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections.",
@@ -1415,9 +1407,7 @@
      "| Framework | Control ID | Reason Not Assessable | Information Required |",
      "| Framework | Controls Assessed | Failing | Partial | Passing | Not Assessable |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1426,7 +1416,7 @@
     "sha256": "dba42abdc2ac6588849b81aca50fae730da7b24c1e6f96877a4c3765b9b12a4c"
    },
    "python": {
-    "sha256": "eeab26c54228307db2711db21a68ab505c8e07a2b2675bb9c00045961717888b"
+    "sha256": "dba42abdc2ac6588849b81aca50fae730da7b24c1e6f96877a4c3765b9b12a4c"
    },
    "requirements": {
     "both": [
@@ -1513,6 +1503,7 @@
      "No network probes, TLS connections, cryptographic experiments, or attacks.",
      "No scripts, tests, redirection, or mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed tests are **NOT RUN**; distinguish supplied evidence from independent verification.",
      "Redact key values; never validate, decrypt with, export, crack, or search external services for real keys or credentials.",
@@ -1527,9 +1518,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1538,7 +1527,7 @@
     "sha256": "eebefa6209d0b61da2311db86608e674976450312baa03c02ff27ad323c15f68"
    },
    "python": {
-    "sha256": "e40f068a9ca08691c1e35c5025feaaaf9ddea8d100e6af9104e31acc156c5720"
+    "sha256": "eebefa6209d0b61da2311db86608e674976450312baa03c02ff27ad323c15f68"
    },
    "requirements": {
     "both": [
@@ -1663,6 +1652,7 @@
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "No mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections.",
@@ -1672,9 +1662,7 @@
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding.",
      "| Likelihood | Registry claimability, required attacker position |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1683,7 +1671,7 @@
     "sha256": "b58ac1524522a00b9922ac387740f2d5ee9ee4d4be94a01e60c991c67b35d02e"
    },
    "python": {
-    "sha256": "94bf197d98ecc842be34204589f71c3e098df700fa952cb57da6f6cac63cfd12"
+    "sha256": "b58ac1524522a00b9922ac387740f2d5ee9ee4d4be94a01e60c991c67b35d02e"
    },
    "requirements": {
     "both": [
@@ -1877,6 +1865,7 @@
      "Passive header/cookie/banner observations are hardening signals, not the finding.",
      "Preserve original report IDs and rule IDs without renumbering them.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose rule validation and test commands as **NOT RUN**.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed tests are **NOT RUN**.",
@@ -1916,9 +1905,7 @@
      "YAML parsing alone does not validate Semgrep syntax, version compatibility, rule semantics, or coverage preservation.",
      "Your deliverable is a professionally written, detailed, decision-ready **Finding Review**, not a list of scanner verdicts."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -1927,7 +1914,7 @@
     "sha256": "9ba5a6479ee77b93890beae56db0c51a14d8f93c01fc7d1e6078cadf94180d15"
    },
    "python": {
-    "sha256": "4d0f8e4566fb550bc5927edf5de277ab47677b2fe0b949f2b4ae0dd821a0c11a"
+    "sha256": "9ba5a6479ee77b93890beae56db0c51a14d8f93c01fc7d1e6078cadf94180d15"
    },
    "requirements": {
     "both": [
@@ -2050,6 +2037,7 @@
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "No mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections.",
@@ -2058,9 +2046,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2069,7 +2055,7 @@
     "sha256": "116d8c990879c3d1a6a386ba1329fe3273168c0331744d4dd7c07476f032b5a3"
    },
    "python": {
-    "sha256": "a6e5d0904fdf6d53b0fd5e2e51d6da84ec3a38fb063b321cbb096968784c4ede"
+    "sha256": "116d8c990879c3d1a6a386ba1329fe3273168c0331744d4dd7c07476f032b5a3"
    },
    "requirements": {
     "both": [
@@ -2164,6 +2150,7 @@
      "No database connections, network requests, third-party lookups, or data exports.",
      "No scripts, tests, redirection, or mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed fixes are **NOT APPLIED** and tests are **NOT RUN**.",
      "Proposed fixes are **NOT APPLIED** and tests are **NOT RUN**; this is not a legal or regulatory assessment.",
@@ -2176,9 +2163,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2187,7 +2172,7 @@
     "sha256": "fbdb3c3c9aef109e0e00841faca029a905b4398a392aa808e4231a07ebe85945"
    },
    "python": {
-    "sha256": "89c83447da9ba246f354d0936360bbb52e0f59649c38bb771c9cd3dd1964c843"
+    "sha256": "fbdb3c3c9aef109e0e00841faca029a905b4398a392aa808e4231a07ebe85945"
    },
    "requirements": {
     "both": [
@@ -2303,6 +2288,7 @@
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "No live exploitation, credential testing, persistence, or exfiltration.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Say each thing once: refer to a finding by its ID instead of restating its evidence in later sections.",
@@ -2312,9 +2298,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2323,7 +2307,7 @@
     "sha256": "311e937cafba6989fd66537b946e7f3902635b1f1b83dfa0516cad600638b07d"
    },
    "python": {
-    "sha256": "c0d53c7feee05fac6cc6456acdf47237cb97599df0c249670361c76fd31fb818"
+    "sha256": "311e937cafba6989fd66537b946e7f3902635b1f1b83dfa0516cad600638b07d"
    },
    "requirements": {
     "both": [
@@ -2444,6 +2428,7 @@
      "Passive header/cookie/banner observations are hardening signals, not the finding.",
      "Plan isolated engine-owned sessions for each approved account/role/tenant and reset between cases.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose engine-side least-access storage, bounded retention, cleanup/revocation by its authorized owner, and redacted logs; do not claim cleanup occurred without evidence.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed authentication and regression steps are **NOT RUN**; supplied attestations are not proof that this agent logged in or validated credentials.",
@@ -2467,9 +2452,7 @@
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding.",
      "Write the report lines the evidence supplies and propose no Semgrep tuning."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2478,7 +2461,7 @@
     "sha256": "482995fe657e0eee7db3006e2dba1a318425c94d199312bed97058368db9b7f4"
    },
    "python": {
-    "sha256": "f9fc85f82456a188be4541afba93d04d6b0d6a5950309d896f865695fd719d61"
+    "sha256": "482995fe657e0eee7db3006e2dba1a318425c94d199312bed97058368db9b7f4"
    },
    "requirements": {
     "both": [
@@ -2585,6 +2568,7 @@
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "No mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Quote redacted evidence and precise location; use a non-reversible fingerprint only if one is already available from a trusted scanner.",
      "Remain analysis-only.",
@@ -2603,9 +2587,7 @@
      "| Production Risk | Yes (production config) / Likely (non-test context) / Unknown / No (test fixture) |",
      "| Required Action | Rotate immediately / Revoke and reissue / Remove and rotate / Add to .gitignore |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2614,7 +2596,7 @@
     "sha256": "935fc21b7244a4a062ea99508b05bc0f0559bbd3e4879d38ff828916c95504cc"
    },
    "python": {
-    "sha256": "de6577ebdee548a19b5c48bbc54b2f82364fb65da7dbd591e07548ee0e864bff"
+    "sha256": "935fc21b7244a4a062ea99508b05bc0f0559bbd3e4879d38ff828916c95504cc"
    },
    "requirements": {
     "both": [
@@ -2703,6 +2685,7 @@
      "No network requests, package installs, payload execution, or attacks.",
      "No scripts, tests, redirection, or mutating commands.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed fixes are **NOT APPLIED** and tests are **NOT RUN**.",
      "Redact any secret value; never validate or use it.",
@@ -2717,9 +2700,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2728,7 +2709,7 @@
     "sha256": "0137c7258d88fb03e9756740eb6bbde8bfa13829ca330e05fe6407a71f9e294d"
    },
    "python": {
-    "sha256": "4372941820a022ebf7f7d575d9f90263cff85df32696fa4af704a89dc2c1f071"
+    "sha256": "0137c7258d88fb03e9756740eb6bbde8bfa13829ca330e05fe6407a71f9e294d"
    },
    "requirements": {
     "both": [
@@ -2846,6 +2827,7 @@
      "Preserve original IDs; ST-NNN identifies a plan item, not a newly verified vulnerability.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
      "Produce implementable, source-grounded acceptance plans without writing tests or performing validation.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose engine-side least-access storage, bounded retention, cleanup/revocation by its authorized owner, and redacted logs; do not claim cleanup occurred without evidence.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed authentication and regression steps are **NOT RUN**; supplied attestations are not proof that this agent logged in or validated credentials.",
@@ -2870,9 +2852,7 @@
      "When a dependency or runtime setting is unavailable, say **not inspected** or **not established**, not \"secure\".",
      "Write for two readers: a leader who decides from the executive summary, and a developer who fixes from each finding."
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -2881,7 +2861,7 @@
     "sha256": "e047180742bbdbc16facefec8dd0f23b9d603db7572e9b42b5bf88b66f4b2a69"
    },
    "python": {
-    "sha256": "ef23726a7b54c6f2472f3a531548d594d00e0ee90677327ed35c51d4cdf666e2"
+    "sha256": "e047180742bbdbc16facefec8dd0f23b9d603db7572e9b42b5bf88b66f4b2a69"
    },
    "requirements": {
     "both": [
@@ -2993,6 +2973,7 @@
      "Never apply the proposal yourself.",
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "RESOLVED requires the root cause eliminated or a verified architectural barrier; PARTIALLY FIXED retains a reachable variant; STILL PRESENT has no material closure; REGRESSED requires evidence a previous effective fix existed.",
      "Remain analysis-only.",
@@ -3007,9 +2988,7 @@
      "| **RESOLVED** | Vulnerable code or configuration is gone or demonstrably fixed; no equivalent bypass path exists |",
      "| **STILL PRESENT** | The vulnerability remains exactly as described in the prior report; no remediation applied |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -3018,7 +2997,7 @@
     "sha256": "d5d1dd0c4aaddd304905d432e303c18f09a6c017f6ce19670b46f4f2be584f80"
    },
    "python": {
-    "sha256": "719cd09cb5dc763e72d5d4c2bd7e3600008fd92da8a3479235beda812dc1b6ae"
+    "sha256": "d5d1dd0c4aaddd304905d432e303c18f09a6c017f6ce19670b46f4f2be584f80"
    },
    "requirements": {
     "both": [
@@ -3188,6 +3167,7 @@
      "One sentence on the required technical action.",
      "Only CONFIRMED and PLAUSIBLE findings appear in the executive summary.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Re-verify their threats and mitigations against the code instead of copying them, and say which you confirmed, disproved, or could not verify.",
      "Read supplied design inputs (diagrams, design documents, API specs, images, prior threat models) and in-repo design artifacts first to learn the intended architecture, then verify each claim against source; never trust a diagram over the code.",
@@ -3204,9 +3184,7 @@
      "| Assumptions | [A-N] if any |",
      "| Likelihood | Why this is or is not easily exploited |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -3215,7 +3193,7 @@
     "sha256": "d8e9bc47b511f932dcc2017ab0262720e1de44439fe568c8fd2aed65d3a8c794"
    },
    "python": {
-    "sha256": "2f90dd1161729f33e26560db75c99aa55c0e4e4b397d34eb0cbbd7be0227d817"
+    "sha256": "d8e9bc47b511f932dcc2017ab0262720e1de44439fe568c8fd2aed65d3a8c794"
    },
    "requirements": {
     "both": [
@@ -3324,6 +3302,7 @@
      "Never apply the proposal yourself.",
      "Never invent findings, references, or successful validation; label proposed tests NOT RUN.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Remain analysis-only.",
      "Result: [No matches / N matches found — list them]",
@@ -3338,9 +3317,7 @@
      "| **REMEDIATED** | The vulnerable code is gone or demonstrably fixed; the fix is correctly implemented; no equivalent bypass path found in the inspected scope |",
      "| **STILL PRESENT** | The vulnerability is present exactly as originally described; no meaningful remediation applied |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   },
@@ -3349,7 +3326,7 @@
     "sha256": "acbfe640a5cf483db8cdcf7d7170e2852d5502229b5ce4bf747d74607001d9e1"
    },
    "python": {
-    "sha256": "59fb9b106a83443980057de3783f867a0a3e1501ff459c2432355b0c7faeec9c"
+    "sha256": "acbfe640a5cf483db8cdcf7d7170e2852d5502229b5ce4bf747d74607001d9e1"
    },
    "requirements": {
     "both": [
@@ -3471,6 +3448,7 @@
      "Outputs: *-Shell (*-2Shell and *-4Shell) package-root and runtime exposure inventory; CVE-mapped TS findings, including impacted lines with no fix; minimal same-line upgrades or supported-line moves; log-hunting and rotation triggers.",
      "Preconditions are rare; report PLAUSIBLE unless source shows the pattern.",
      "Prioritize by supported impact, reachability, attacker prerequisites, affected assets, and blast radius; do not use the scanner's rank alone.",
+     "Proposals are advisory; no changes may be applied.",
      "Propose regression assertions (lockfile/dependency pin checks in CI, detector gate) marked **NOT RUN**.",
      "Propose the smallest discriminating check as NOT RUN.",
      "Proposed fixes are **NOT APPLIED** and tests are **NOT RUN**.",
@@ -3505,18 +3483,16 @@
      "| CVE-2026-114938 Java4Shell, HotSpot x86-64 Base64 decoder | JDK runtime (Oracle, OpenJDK builds, GraalVM) | 17.0.6 to before 17.0.21.1; 21 before 21.0.13.1; 25 before 25.0.5.1; 27 before 27.0.1.1; JDK 8 and 11 not affected | 17.0.21.1, 21.0.13.1, 25.0.5.1, 27.0.1.1 (partly verified: Oracle's page was unreachable) | HIGH (Oracle 8.1; Red Hat 9.8) |",
      "| CVE-2026-115560 PHP session serializer mismatch (no official nickname) | PHP runtime | below 8.2.36, 8.3.37, 8.4.28, 8.5.13; 8.1 and older impacted | 8.2.36, 8.3.37, 8.4.28, 8.5.13, 8.6.0; 8.1 and older: **no fix** | CRITICAL, CVSS v4 9.2 (Red Hat 8.1); PLAUSIBLE at most |"
     ],
-    "javascriptOnly": [
-     "Proposals are advisory; no changes may be applied."
-    ],
+    "javascriptOnly": [],
     "pythonOnly": []
    }
   }
  },
- "compositionsByteIdentical": false,
+ "compositionsByteIdentical": true,
  "notes": [
   "Generated by web/tests/agent-contract.test.cjs and tests/test_agent_contract.py. Do not edit by hand; regenerate with THREATLINT_UPDATE_GOLDEN=1 (both test files) and review the diff.",
   "javascript is AGENTS[id].systemPrompt from web/lib/agents.cjs (Workbench and MCP server). python is threatlint.skills.agent_prompt(id) (command line, installers, CI runners).",
-  "The two compositions are not byte-identical today. The JavaScript prompt is the Python prompt followed by one more paragraph: \"These evidence and reporting workflows govern this analysis. Proposals are advisory; no changes may be applied.\" Everything before that paragraph is byte-identical, and both test files pin that relation."
+  "The two compositions are byte-identical. Both end with the same closing paragraph: \"These evidence and reporting workflows govern this analysis. Proposals are advisory; no changes may be applied.\" Both test files pin that relation."
  ],
  "rule": {
   "description": "A requirement is a Markdown heading (it names a section the role or its report must have), or a sentence that contains one of the markers as a whole word, in any letter case.",

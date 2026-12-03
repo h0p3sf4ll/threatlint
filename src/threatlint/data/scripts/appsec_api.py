@@ -135,6 +135,10 @@ def required_workflows(mode):
             "State missing inputs explicitly; independently verify material claims against source. "
             "Analysis remains read-only. Any operational action belongs to a separate authorized host workflow."
         )
+        bodies.append(
+            "These evidence and reporting workflows govern this analysis. "
+            "Proposals are advisory; no changes may be applied."
+        )
         return "\n\n".join(bodies)
     raise RuntimeError(
         "Required Threatlint skills are unavailable; install threatlint or include src/threatlint/data in the checkout"

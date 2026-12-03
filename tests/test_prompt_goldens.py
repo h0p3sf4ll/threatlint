@@ -322,6 +322,22 @@ def test_given_the_agent_prompt_goldens_when_read_then_the_composition_stays_lit
         assert CONTRACT_SENTENCE in golden
 
 
+@pytest.mark.parametrize("agent", sorted(KERNEL.skill_map()))
+def test_given_an_agent_when_python_composes_its_prompt_then_it_is_the_workbench_system_prompt_byte_for_byte(
+    agent,
+):
+    from threatlint.skills import agent_prompt
+
+    python = KERNEL.golden_path("py.agent-prompt", agent).read_text(encoding="utf-8")
+    workbench = KERNEL.golden_path("js.system-prompt", agent).read_text(encoding="utf-8")
+    values = KERNEL.canonical_values(agent, KERNEL._BODY_KINDS)
+
+    assert python == workbench
+    assert KERNEL.expand(_golden_part(workbench, "prompt"), values, KERNEL._BODY_KINDS) == (
+        agent_prompt(agent)
+    )
+
+
 def test_given_the_shared_marker_hashes_when_compared_then_the_fixture_matches_the_python_values():
     recorded = json.loads(KERNEL.MARKER_HASHES.read_text(encoding="utf-8"))
 

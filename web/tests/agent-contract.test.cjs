@@ -32,7 +32,7 @@ const { AGENTS } = require('../lib/agents.cjs');
 
 const GOLDEN = path.resolve(__dirname, '../../tests/fixtures/agent-ledger.json');
 const WORKFLOWS_HEADING = '\n\n## Required Skill Workflows\n\n';
-// The one paragraph the Workbench appends that threatlint.skills.agent_prompt does not.
+// The closing paragraph the Workbench appends; threatlint.skills.agent_prompt ends the same way.
 const WORKBENCH_CLOSING =
   '\n\nThese evidence and reporting workflows govern this analysis. ' +
   'Proposals are advisory; no changes may be applied.';
@@ -91,10 +91,9 @@ const NOTES = [
     'hand; regenerate with THREATLINT_UPDATE_GOLDEN=1 (both test files) and review the diff.',
   'javascript is AGENTS[id].systemPrompt from web/lib/agents.cjs (Workbench and MCP server). ' +
     'python is threatlint.skills.agent_prompt(id) (command line, installers, CI runners).',
-  'The two compositions are not byte-identical today. The JavaScript prompt is the Python prompt ' +
-    'followed by one more paragraph: "These evidence and reporting workflows govern this ' +
-    'analysis. Proposals are advisory; no changes may be applied." Everything before that ' +
-    'paragraph is byte-identical, and both test files pin that relation.',
+  'The two compositions are byte-identical. Both end with the same closing paragraph: "These ' +
+    'evidence and reporting workflows govern this analysis. Proposals are advisory; no changes ' +
+    'may be applied." Both test files pin that relation.',
 ];
 
 const WORD = '[A-Za-z0-9_]';
@@ -650,23 +649,26 @@ describe('Feature: no recorded requirement disappears from a composed agent prom
 
   it(
     'Scenario: Given the Workbench and the Python compositions, when they are compared, then they ' +
-      'differ only by the closing paragraph the Workbench appends',
+      'are byte-identical, closing paragraph included',
     { skip: REWRITTEN },
     () => {
       const closing = requirements(WORKBENCH_CLOSING);
       assert.deepEqual(closing, ['Proposals are advisory; no changes may be applied.']);
-      assert.equal(golden.compositionsByteIdentical, false, 'update NOTES: they match now');
+      assert.equal(golden.compositionsByteIdentical, true, 'update NOTES: they differ now');
       for (const id of IDS) {
         const entry = golden.agents[id];
         assert.ok(entry.python, `${id}: the Python half is missing. ${REGENERATE}`);
         assert.ok(prompts[id].endsWith(WORKBENCH_CLOSING), `${id}: the closing paragraph changed`);
-        const withoutClosing = prompts[id].slice(0, -WORKBENCH_CLOSING.length);
         assert.equal(
-          sha256(withoutClosing),
+          sha256(prompts[id]),
           entry.python.sha256,
           `${id}: the JavaScript and Python compositions drifted apart. ${REGENERATE}`,
         );
-        assert.deepEqual(entry.requirements.javascriptOnly, closing, id);
+        assert.ok(
+          closing.every(sentence => entry.requirements.both.includes(sentence)),
+          id,
+        );
+        assert.deepEqual(entry.requirements.javascriptOnly, [], id);
         assert.deepEqual(entry.requirements.pythonOnly, [], id);
       }
     },

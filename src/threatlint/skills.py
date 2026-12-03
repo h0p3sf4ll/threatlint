@@ -11,6 +11,11 @@ SKILLS = DATA / "skills"
 FINDINGS_EXTENSIONS = frozenset({".sarif", ".json", ".md", ".txt"})
 MAX_FINDINGS_BYTES = 5 * 1024 * 1024
 MAX_FINDINGS_CHARS = 100_000
+# The paragraph every composed prompt ends with; web/lib/agents.cjs appends the same text.
+CLOSING = (
+    "\n\nThese evidence and reporting workflows govern this analysis. "
+    "Proposals are advisory; no changes may be applied."
+)
 
 
 def skill_map() -> dict[str, list[str]]:
@@ -39,6 +44,7 @@ def agent_prompt(agent_id: str, agent_file: Path | None = None) -> str:
         markdown_body(source.read_text(encoding="utf-8"))
         + skill_context(agent_id)
         + contract_context(agent_id)
+        + CLOSING
     )
 
 

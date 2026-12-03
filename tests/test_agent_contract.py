@@ -33,7 +33,7 @@ UPDATE = os.environ.get("THREATLINT_UPDATE_GOLDEN") == "1"
 
 GOLDEN = Path(__file__).parent / "fixtures" / "agent-ledger.json"
 AGENTS = sorted(skill_map())
-# The one paragraph the Workbench appends that agent_prompt does not.
+# The closing paragraph the Workbench appends; agent_prompt ends with the same text.
 WORKBENCH_CLOSING = (
     "\n\nThese evidence and reporting workflows govern this analysis. "
     "Proposals are advisory; no changes may be applied."
@@ -437,17 +437,17 @@ def test_given_windows_line_endings_when_a_prompt_is_hashed_then_ledger_and_hash
         assert requirements(windows) == requirements(prompts[agent]), agent
 
 
-def test_given_both_compositions_when_compared_then_only_the_workbench_closing_paragraph_differs(
-    prompts, golden
-):
+def test_given_both_compositions_when_compared_then_they_are_byte_identical(prompts, golden):
     closing = requirements(WORKBENCH_CLOSING)
     assert closing == ["Proposals are advisory; no changes may be applied."]
-    assert golden["compositionsByteIdentical"] is False, "update the notes: the compositions match"
+    assert golden["compositionsByteIdentical"] is True, "update the notes: the compositions differ"
     for agent in AGENTS:
         entry = golden["agents"][agent]
         assert "javascript" in entry, f"{agent}: the JavaScript half is missing. {REGENERATE}"
-        assert sha256(prompts[agent] + WORKBENCH_CLOSING) == entry["javascript"]["sha256"], (
+        assert prompts[agent].endswith(WORKBENCH_CLOSING), agent
+        assert sha256(prompts[agent]) == entry["javascript"]["sha256"], (
             f"{agent}: the JavaScript and Python compositions drifted apart. {REGENERATE}"
         )
-        assert entry["requirements"]["javascriptOnly"] == closing, agent
+        assert set(closing) <= set(entry["requirements"]["both"]), agent
+        assert entry["requirements"]["javascriptOnly"] == [], agent
         assert entry["requirements"]["pythonOnly"] == [], agent
