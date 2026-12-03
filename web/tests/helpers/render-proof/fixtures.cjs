@@ -178,7 +178,10 @@ function directionRows() {
  * with a finding id and on a pre whose first line is Arabic; Arabic-Indic digits (U+0661 looks
  * like 1) in a line range; two Arabic words joined by a right-to-left mark; and the Syriac
  * abbreviation mark (U+070F, a format character of class AL that Chromium draws 0.3px wide) around
- * a line range and first in a dir="auto" span and a bdi. Built here from the characters' numbers.
+ * a line range and first in a dir="auto" span and a bdi; and the Arabic number mark above (U+0605,
+ * a format character of class AN that Chromium draws 0px wide) around a line range and on both
+ * sides of neutrals that read otherwise backwards: an arrow, a fat arrow, a parent path, a lone >
+ * and a lone (. Built here from the characters' numbers.
  */
 function measuredDirectionRows() {
   const [rle, pdf, rlm, alm, rli, pdi, lro, lrm] = [
@@ -221,8 +224,35 @@ function measuredDirectionRows() {
     row('p', 'syriac-mark', `Lines ${sam}1 - 2${sam} only.`),
     row('p', 'syriac-mark-auto', `Lines <span dir="auto">${sam}1 - 2</span> only.`),
     row('p', 'syriac-mark-bdi', `Lines <bdi>${sam}1 - 2</bdi> only.`),
+    ...aroundNeutrals(String.fromCharCode(0x0605)).map(([name, content]) =>
+      row('p', `number-mark${name}`, content),
+    ),
   ];
 }
+
+/**
+ * [name suffix, content] for x around a line range and on both sides of neutrals that read
+ * otherwise backwards (an arrow, a fat arrow, a parent path) or that a right-to-left run mirrors
+ * (a lone > and a lone (). Between two characters of class AN, the neutrals take the
+ * right-to-left direction: measured in Chromium on 2026-12-03, "a -> b" is drawn "a >- b".
+ */
+function aroundNeutrals(x) {
+  return [
+    ['', `Lines ${x}1 - 2${x} only.`],
+    ['-arrow', `Go a ${x}->${x} b now.`],
+    ['-fat-arrow', `Go a ${x}=>${x} b now.`],
+    ['-parent', `Open x ${x}../${x} y now.`],
+    ['-greater', `Keep score ${x}>${x} 7 now.`],
+    ['-paren', `Call f ${x}(${x} x now.`],
+  ];
+}
+
+/** The drawn order of the rows aroundNeutrals writes for a character of class AN, by suffix. */
+const AROUND_NEUTRALS_DRAWN = Object.freeze({
+  '-arrow': 'Go a >- b now.',
+  '-fat-arrow': 'Go a >= b now.',
+  '-parent': 'Open x /.. y now.',
+});
 
 /**
  * What remains: characters of right-to-left scripts that honest Hebrew and Arabic text uses, so
@@ -230,8 +260,9 @@ function measuredDirectionRows() {
  * that look like ASCII punctuation, U+05F3 geresh and U+05F4 gershayim (quotes), U+05BE maqaf
  * (a hyphen), U+05C0 paseq (a bar), U+05C3 sof pasuq (a colon), U+06D4 the Arabic full stop,
  * U+07F4 and U+07F5 the NKo apostrophes, and U+0640 tatweel (a stretch of line). format: the
- * format characters of class AN that Chromium draws visibly (or, U+0605, as nothing) and that
- * changed no order where measured. Built from their numbers.
+ * format characters of class AN that Chromium draws visibly (or, U+0605, as nothing); around a
+ * line range they change no order, but on both sides of an arrow, a fat arrow or a parent path
+ * they draw it backwards (measured in Chromium on 2026-12-03). Built from their numbers.
  */
 function residueCharacters() {
   return {
@@ -243,7 +274,8 @@ function residueCharacters() {
 /**
  * The residue table (residue-* rows): each residue punctuation character around a line range and
  * a version range in a plain paragraph, and first in a dir="rtl" span, a dir="auto" span and a
- * bdi before them; each residue format character around a line range. DRAWN_ORDER records how
+ * bdi before them; each residue format character around a line range and on both sides of the
+ * neutrals aroundNeutrals names. DRAWN_ORDER records how
  * each is drawn: a visible character of a right-to-left script still reorders the numbers and
  * words next to it, as it does in every browser.
  */
@@ -262,10 +294,11 @@ function residueRows() {
         row(`${hex(code)}-bdi`, `Lines <bdi>${ranges}</bdi> only.`),
       ];
     }),
-    ...format.map(code => {
-      const x = String.fromCharCode(code);
-      return row(`format-${hex(code)}`, `Lines ${x}1 - 2${x} only.`);
-    }),
+    ...format.flatMap(code =>
+      aroundNeutrals(String.fromCharCode(code)).map(([name, content]) =>
+        row(`format-${hex(code)}${name}`, content),
+      ),
+    ),
   ];
 }
 
@@ -419,6 +452,14 @@ const DRAWN_ORDER = Object.freeze({
   'direction-span-lines': 'Lines 2 - 1 only.',
   'direction-span-range': 'Use 2.17.1 - 2.17.0 now.',
   'direction-block': '.etc/passwd/',
+  // Defects, pinned as they are today: the Arabic number mark above (U+0605), drawn 0px wide, on
+  // both sides of neutrals draws them backwards.
+  ...Object.fromEntries(
+    Object.entries(AROUND_NEUTRALS_DRAWN).map(([name, drawn]) => [
+      `direction-number-mark${name}`,
+      drawn,
+    ]),
+  ),
   // Visible right-to-left letters, as every browser draws them: the words run from right to
   // left, and numbers and neutrals between two of them join their run.
   'direction-arabic-path': '{1} src/app.js {2}.',
@@ -452,7 +493,17 @@ const DRAWN_ORDER = Object.freeze({
   // The residue table (residueRows): a visible character of a right-to-left script, a letter or
   // one of these marks, still reorders the numbers and words next to it, as it does in every
   // browser. The marks do not count in the order and the NKo apostrophes and tatweel are letters,
-  // so they are words; the residue format characters change no order and are not recorded.
+  // so they are words. The residue format characters of class AN change no order around a line
+  // range, but on both sides of an arrow, a fat arrow or a parent path they draw it backwards
+  // (the lone > and ( keep their place: a mirrored glyph is no change of order).
+  ...Object.fromEntries(
+    residueCharacters().format.flatMap(code =>
+      Object.entries(AROUND_NEUTRALS_DRAWN).map(([name, drawn]) => [
+        `residue-format-${code.toString(16).padStart(4, '0')}${name}`,
+        drawn,
+      ]),
+    ),
+  ),
   'residue-05f3-around': 'Lines 2 - 1, use 2.17.1 - 2.17.0.',
   'residue-05f3-rtl': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',
   'residue-05f3-auto': 'Lines 2.17.1 - 2.17.0 ,2 - 1 only.',

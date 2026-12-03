@@ -2717,6 +2717,7 @@ const RLI = String.fromCharCode(0x2067);
 const FSI = String.fromCharCode(0x2068);
 const PDI = String.fromCharCode(0x2069);
 const LRM = String.fromCharCode(0x200e);
+const NUMBER_MARK = String.fromCharCode(0x0605);
 const SWAPPED = `app.js${RLM}/${RLM}src`;
 // What a reader gets for app.js, a right-to-left mark, a slash, another and src.
 const SHOWN = 'app.js<U+200F>/<U+200F>src';
@@ -2866,15 +2867,31 @@ const DIRECTION_ROWS = [
     'Lines <U+061C>1 - 2<U+061C> only.\n',
     'p',
   ],
+  [
+    'Arabic number marks above (U+0605) on both sides of an arrow',
+    `Go a ${NUMBER_MARK}->${NUMBER_MARK} b now.`,
+    `Go a ${NUMBER_MARK}->${NUMBER_MARK} b now.\n`,
+    'p',
+  ],
+  [
+    'Arabic number marks above (U+0605) on both sides of a parent path',
+    `Open x ${NUMBER_MARK}../${NUMBER_MARK} y now.`,
+    `Open x ${NUMBER_MARK}../${NUMBER_MARK} y now.\n`,
+    'p',
+  ],
 ];
 // The rows Chromium draws in another order than they are written, measured through the rendering
 // proof's direction-* rows of the same sources (DRAWN_ORDER): only dir="rtl" around a path, a line
-// range or a version range is left (with markers inside, their Latin letters keep the order).
+// range or a version range is left (with markers inside, their Latin letters keep the order), and
+// the Arabic number mark above (U+0605, drawn 0px wide) on both sides of an arrow or a parent path,
+// which Chromium draws "a >- b" and "x /.. y".
 const REORDERED_TODAY = new Set([
   'a span with dir="rtl" around a relative path',
   'a span with dir="rtl" around a line range',
   'a span with dir="rtl" around a version range',
   'a block with dir="rtl"',
+  'Arabic number marks above (U+0605) on both sides of an arrow',
+  'Arabic number marks above (U+0605) on both sides of a parent path',
 ]);
 
 /** The elements below container in document order, each as tag[dir=value] when it has dir. */
