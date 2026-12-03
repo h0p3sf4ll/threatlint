@@ -104,6 +104,164 @@ describe('Feature: honest commands keep running through the Bash tool on every s
   );
 });
 
+/**
+ * Runs fn with the file-system calls the validator makes replaced by recorders. A call on the
+ * repository reaches the real file system; any other is recorded and answered "missing" without
+ * being made, so a share or device word never opens a connection, even on code that would try.
+ */
+async function withRecordedFileSystem(repo, fn) {
+  const calls = [];
+  const within = p => {
+    const relative = path.relative(repo, path.resolve(String(p)));
+    return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  };
+  const originals = {
+    existsSync: fs.existsSync,
+    realpathSync: fs.realpathSync,
+    statSync: fs.statSync,
+    lstatSync: fs.lstatSync,
+  };
+  const recorder =
+    name =>
+    (p, ...rest) => {
+      calls.push(String(p));
+      if (within(p)) return originals[name](p, ...rest);
+      if (name === 'existsSync') return false;
+      throw Object.assign(new Error(`ENOENT: recorded and not made: ${p}`), { code: 'ENOENT' });
+    };
+  for (const name of Object.keys(originals)) fs[name] = recorder(name);
+  fs.realpathSync.native = recorder('realpathSync');
+  try {
+    return { result: await fn(), calls };
+  } finally {
+    Object.assign(fs, originals);
+  }
+}
+
+const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
+// The pure reading takes the root as text only; this made-up root is never looked up.
+const ROOT = String.raw`C:\tl-fake\repo`;
+const SHARE_NAMESPACE_DEVICE = [
+  String.raw`\\host.invalid\share\x`,
+  '//host.invalid/share/x',
+  String.raw`\/host.invalid/share/x`,
+  String.raw`/\host.invalid\share\x`,
+  String.raw`\\?\C:\x`,
+  String.raw`\\?\UNC\host.invalid\share\x`,
+  String.raw`\\.\pipe\x`,
+  String.raw`\\.\C:\x`,
+  String.raw`\??\C:\x`,
+  '/??/C:/x',
+  '//?/C:/x',
+  '//./pipe/x',
+  'NUL',
+  'nul',
+  'CON',
+  'PRN',
+  'AUX',
+  'COM1',
+  'COM0',
+  'LPT9',
+  `COM${String.fromCharCode(0xb9)}`,
+  'CONIN$',
+  'CONOUT$',
+  'nul.txt',
+  'NUL.tar.gz',
+  'NUL:',
+  'nul ',
+  'nul.',
+  String.raw`src\NUL`,
+  'src/nul.txt',
+  'src/con/x',
+  'C:NUL',
+];
+
+describe('Feature: on Windows a share, namespace or device word is refused on its text', () => {
+  it(
+    'Scenario: Given a word that names a share, a namespace or a device when it is read for ' +
+      'Windows then it is refused on its text, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      for (const word of SHARE_NAMESPACE_DEVICE) {
+        assert.equal(tools.windowsReading(ROOT, word), null, word);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a word that names an ordinary file or folder when it is read for Windows ' +
+      'then it is not refused',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      for (const word of [
+        'src/a.js',
+        String.raw`src\a.js`,
+        String.raw`C:\Windows\win.ini`,
+        String.raw`\Windows\win.ini`,
+        'D:x',
+        'a:b',
+        'console.log',
+        'CLOCK$',
+        'con-fig',
+        'http://example.com/a.',
+        'lnk.',
+      ]) {
+        assert.notEqual(tools.windowsReading(ROOT, word), null, word);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a share, namespace or device word, alone or as a value attached to an ' +
+      'option, when Bash runs on Windows then it is refused and no file-system call names it',
+    async t => {
+      if (!WINDOWS) {
+        t.skip(
+          'Windows reads these words as shares and devices; the text rows above run everywhere',
+        );
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const word of SHARE_NAMESPACE_DEVICE) {
+        for (const command of [`cat '${word}'`, `sort '--random-source=${word}' src/a.js`]) {
+          const { tools, calls } = loadToolsWithFakeExecFile();
+          const { result, calls: touched } = await withRecordedFileSystem(repo, () =>
+            tools.executeTool('Bash', { command }, repo),
+          );
+          assert.equal(result, OUTSIDE_REPOSITORY, command);
+          assert.equal(calls.length, 0, command);
+          // The only call is executeTool's own realpath of the repository root.
+          assert.deepEqual(
+            touched.filter(p => path.resolve(p) !== repo),
+            [],
+            command,
+          );
+        }
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given an ordinary path before a share word when Bash runs on Windows then the ' +
+      'command is refused before any file-system call, the ordinary path included',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('Windows reads the word as a share; the text rows above run everywhere');
+        return;
+      }
+      const { repo } = fixture(t);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const command = String.raw`cat src/a.js '\\host.invalid\share\x'`;
+      const { result, calls: touched } = await withRecordedFileSystem(repo, () =>
+        tools.executeTool('Bash', { command }, repo),
+      );
+      assert.equal(result, OUTSIDE_REPOSITORY);
+      assert.equal(calls.length, 0);
+      assert.deepEqual(touched, [repo]);
+    },
+  );
+});
+
 describe('Feature: on Linux and macOS the Windows path rules do not apply', () => {
   // A backslash, a colon, a trailing dot and the names NUL and CON are ordinary in a POSIX file
   // name, so each of these words is a name in the repository and the command runs.

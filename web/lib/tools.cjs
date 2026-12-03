@@ -51,6 +51,44 @@ function inside(root, candidate) {
   );
 }
 
+// Reserved DOS device names (any case, with any extension, trailing spaces or a stream): which of
+// them Win32 opens as the device, and in which folder, differs between Windows versions.
+const WINDOWS_DEVICES = new Set([
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
+  'CONIN$',
+  'CONOUT$',
+  ...['COM', 'LPT'].flatMap(port =>
+    [...'0123456789', ...String.fromCharCode(0xb9, 0xb2, 0xb3)].map(digit => port + digit),
+  ),
+]);
+// Two leading separators of either kind (a share, \\?\ or \\.\), or \??\: Windows reaches the
+// network or a device as soon as anything opens such a word.
+const WINDOWS_REFUSED_START = /^(?:[\\/]{2}|[\\/]\?\?(?:[\\/]|$))/;
+const WINDOWS_DRIVE = /^[A-Za-z]:/;
+
+const isWindowsDevice = part =>
+  WINDOWS_DEVICES.has(
+    part
+      .replace(/[. ]+$/, '')
+      .split(/[.:]/, 1)[0]
+      .replace(/ +$/, '')
+      .toUpperCase(),
+  );
+
+/**
+ * How a Win32 program started in `root` reads a path word, decided on its text alone and before
+ * any file-system call, or null when the word is refused on its text: a share or a namespace word
+ * reaches the network or a device when it is opened, and a reserved device name opens the device.
+ */
+function windowsReading(root, word) {
+  if (WINDOWS_REFUSED_START.test(word)) return null;
+  const parts = word.slice(WINDOWS_DRIVE.test(word) ? 2 : 0).split(/[\\/]/);
+  return parts.some(isWindowsDevice) ? null : word;
+}
+
 function safeResolvePath(repoPath, filePath) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) return null;
   try {
@@ -232,7 +270,12 @@ function pathOperands(arg) {
 function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
-  const candidates = args.flatMap(pathOperands).filter(arg => arg && looksLikePath(repoPath, arg));
+  const operands = args.flatMap(pathOperands).filter(Boolean);
+  // On Windows every word and attached value is read first, on its text alone: a share, namespace
+  // or device word is refused before any file-system call could open it.
+  if (process.platform === 'win32' && operands.some(arg => windowsReading(repoPath, arg) === null))
+    throw new Error('Command path is outside the repository');
+  const candidates = operands.filter(arg => looksLikePath(repoPath, arg));
   for (const arg of candidates) {
     const resolved = path.resolve(repoPath, arg);
     if (!inside(repoPath, resolved)) throw new Error('Command path is outside the repository');
@@ -480,4 +523,5 @@ module.exports = {
   walkFiles,
   walkFilesAsync,
   inside,
+  windowsReading,
 };
