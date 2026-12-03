@@ -1583,6 +1583,22 @@ describe('Feature: the self-test mutations change exactly what they claim', () =
       kernel.toString(),
       'keepDirectionMarks changes no other byte',
     );
+    assert.throws(
+      () => mutations.keepForcedDirection(new Map([['ui-kernel.js', Buffer.from('x')]])),
+      /anchor is gone from ui-kernel\.js/,
+    );
+    const pass = "element.setAttribute('dir', 'auto');";
+    const forced = mutations
+      .keepForcedDirection(new Map([['ui-kernel.js', kernel]]))
+      .get('ui-kernel.js')
+      .toString();
+    assert.ok(kernel.toString().includes(pass));
+    assert.ok(!forced.includes(pass));
+    assert.equal(
+      forced.replace('void element;', pass),
+      kernel.toString(),
+      'keepForcedDirection changes no other byte',
+    );
     const spaced = mutations.removeRenderedSpace(files);
     assert.match(spaced.get('index.html').toString(), /beforeit ships/);
     const formatted = new Map([

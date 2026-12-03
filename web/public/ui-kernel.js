@@ -22,7 +22,7 @@
  *   text cannot borrow the stylesheets' classes, every id starts user-content- and no element
  *   keeps a name. Every details is shown open. Every bidi control character (the twelve with
  *   the Unicode property Bidi_Control) is shown as a visible marker, such as <U+202E> or
- *   <U+061C>, in the text and titles.
+ *   <U+061C>, in the text and titles, and dir="rtl" in any letter case becomes dir="auto".
  *   No element lies more than MARKDOWN_DEPTH levels below the container: deeper structure becomes
  *   the text of the element at that level. Without marked or DOMPurify, or when either or one of
  *   the kernel's passes throws, the text is shown as text (a throw also writes one fixed
@@ -136,7 +136,7 @@
   //   a shadow tree or an editable element, which a fragment can make neither.
   // - bdo: its one use is a bidi override, which draws a path or a finding id backwards (the same
   //   override written as a character is shown as a marker: showDirectionMarks). dir stays,
-  //   though dir="rtl" can reorder a Latin-only path on screen (see showDirectionMarks).
+  //   and dir="rtl" becomes dir="auto" (see writeMarkdown).
   // A removed element's text stays, except a template's, an audio's and a video's, which DOMPurify
   // drops with them and the browser never showed.
   const MARKDOWN_TAGS = Object.freeze([
@@ -183,11 +183,11 @@
   // property. One format character more is marked: the Syriac abbreviation mark U+070F, of class
   // AL, which Chromium draws 0.3px wide while it draws "1 - 2" around it as "2 - 1". The other
   // format characters of a right-to-left class are drawn visibly or change no order, and stay
-  // (RTL_FORMAT in ui-markdown-attributes.test.cjs). dir="rtl" alone still draws "1 - 2" as
-  // "2 - 1" (pinned there in DIRECTION_ROWS). The patterns name the property and build U+070F
-  // from its number, so the source holds no invisible character; the one that tests has no g flag,
-  // since a global pattern carries lastIndex from one text node or title to the next. One read of
-  // textContent (native in the browser) spares the walk when no text holds one.
+  // (RTL_FORMAT in ui-markdown-attributes.test.cjs). dir="rtl" becomes auto in writeMarkdown.
+  // The patterns name the property and build U+070F from its number, so the source holds no
+  // invisible character; the one that tests has no g flag, since a global pattern carries
+  // lastIndex from one text node or title to the next. One read of textContent (native in the
+  // browser) spares the walk when no text holds one.
   const DIRECTION_CHARACTERS = `[\\p{Bidi_Control}${String.fromCharCode(0x070f)}]`;
   const DIRECTION_MARKS = new RegExp(DIRECTION_CHARACTERS, 'gu');
   const HAS_DIRECTION_MARK = new RegExp(DIRECTION_CHARACTERS, 'u');
@@ -262,6 +262,14 @@
     // write above and this pass; neither adds an element or a class.
     for (const element of container.querySelectorAll('[class]')) {
       if (!rendererClass(element)) element.removeAttribute('class');
+    }
+    // dir="rtl" draws Latin-only text right to left with no visible sign: measured in Chromium,
+    // "1 - 2" as "2 - 1" and "../../etc/passwd" as "etc/passwd/../..". In any letter case it
+    // becomes auto, so an element is drawn right to left only when its first strong character is
+    // right to left, as an honest right-to-left passage's is. Every other value stays as written:
+    // ltr, auto, an empty and an invalid value cannot draw Latin text right to left.
+    for (const element of container.querySelectorAll('[dir]')) {
+      if (/^rtl$/i.test(element.getAttribute('dir'))) element.setAttribute('dir', 'auto');
     }
     // Evidence links are not arbitrary filesystem/navigation capabilities. The literal prefix
     // keeps HTTPS:// and a leading control character refused; checkedHttpsUrl then refuses a
