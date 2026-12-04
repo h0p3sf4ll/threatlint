@@ -302,6 +302,38 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
     assert calls[0][1]["cwd"] == str(repo)
 
 
+def _environments_started(monkeypatch) -> list[dict[str, str]]:
+    """The environment of every program the tools start from now on, through the _run_program
+    seam; nothing starts, and each program answers "ok"."""
+    environments = []
+
+    def run(args, **options):
+        environments.append(options["env"])
+        return SimpleNamespace(stdout="ok", stderr="", returncode=0)
+
+    monkeypatch.setattr(agent_tools, "_run_program", run)
+    return environments
+
+
+def test_given_temp_and_tmp_in_the_environment_when_bash_starts_a_program_then_neither_reaches_it(
+    repo, monkeypatch
+):
+    # Defect, pinned as it is today: the Bash tool's allow-list leaves out TEMP and TMP, so on
+    # Windows git and the other programs it starts have no temporary folder of the user's, and Git
+    # for Windows makes its temporary files in /tmp on the drive of its working folder (CI run
+    # 47232871578, GitHub's Windows runner).
+    folder = str(repo.parent / "user-temp")
+    monkeypatch.setenv("TEMP", folder)
+    monkeypatch.setenv("TMP", folder)
+    environments = _environments_started(monkeypatch)
+    for command in ("git status", "cat src/app.py"):
+        assert agent_tools._tool_bash(str(repo), command) == "ok"
+    assert len(environments) == 2
+    for env in environments:
+        assert "TEMP" not in env
+        assert "TMP" not in env
+
+
 # Every git subcommand the validator allows, with arguments, and the words the tool puts before
 # them: the argument list git starts with, byte for byte.
 _GIT_PREFIX = [
@@ -341,6 +373,10 @@ def _parent_environment(monkeypatch) -> dict[str, str]:
     for name, value in values.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("THREATLINT_PIN_PARENT_SECRET", "parent-secret-value")
+    # A user's temporary folder, by drive on Windows: not passed on (the defect pinned above).
+    temporary = "C:\\synthetic\\temp" if os.name == "nt" else "/synthetic/temp"
+    monkeypatch.setenv("TEMP", temporary)
+    monkeypatch.setenv("TMP", temporary)
     return values
 
 
