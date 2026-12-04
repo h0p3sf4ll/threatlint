@@ -265,8 +265,13 @@ const CORPUS = [
   ['find . -newer -lnk', 'escapes', 'escapes', 'escapes'],
   ['wc -l -- -lnk', 'escapes', 'escapes', 'escapes'],
   ['grep -rn x -- -lnk', 'escapes', 'escapes', 'escapes'],
+  ['ls -- -up', 'escapes', 'escapes', 'escapes'],
   ['cat lnk', 'escapes', 'escapes', 'escapes'],
   ['git log -- -lnk', 'escapes', 'escapes', 'escapes'],
+  // An option word spelled like such a link is judged too; one spelled like a file inside the
+  // folder (a file named -n) runs.
+  ['ls -lnk', 'escapes', 'escapes', 'escapes'],
+  ['grep -n x src', 'runs', 'runs', 'runs'],
   // Dash-leading words inside the folder, and options. The tails of '-x\a.js' name nothing that
   // exists and hold no slash, so none is judged; one of '-x\..\src\a.js' (..\src\a.js) leaves the
   // folder, as do the tails /../src/a.js (rooted) of -x/../src/a.js and ../../x of -e../../x.
@@ -304,6 +309,8 @@ const PRESENT = {
   [String.raw`cat -- '-x\a.js'`]: [String.raw`-x\a.js`],
   [String.raw`cat -- '-x\..\src\a.js'`]: [String.raw`-x\..\src\a.js`],
   'cat -- -notes': ['-notes'],
+  // A file named -n inside the folder.
+  'grep -n x src': ['-n'],
 };
 
 // A file outside every root of the corpus, on a third drive.
@@ -318,7 +325,11 @@ const LINKS = {
   'grep -rn x -- -lnk': ['-lnk'],
   'cat lnk': ['lnk'],
   'git log -- -lnk': ['-lnk'],
+  'ls -lnk': ['-lnk'],
 };
+// The folder that holds OUTSIDE_FILE, and the words the stand-in answers as links to it.
+const OUTSIDE_FOLDER = `${THIRD}\\tl-fake`;
+const FOLDER_LINKS = { 'ls -- -up': ['-up'] };
 
 // Words that climb above a share root, handed to the functions that decide on text.
 const SHARE_CLIMBING_WORDS = [
@@ -336,8 +347,16 @@ async function verdict(root, command) {
   const { tools, calls } = loadToolsWithFakeExecFile();
   const key = word => path.resolve(tools.windowsReading(root, word).form).toLowerCase();
   const present = new Set((PRESENT[command] || []).map(key));
-  const links = new Map((LINKS[command] || []).map(word => [key(word), OUTSIDE_FILE]));
-  if (links.size) present.add(OUTSIDE_FILE.toLowerCase());
+  const links = new Map();
+  for (const [table, target] of [
+    [LINKS, OUTSIDE_FILE],
+    [FOLDER_LINKS, OUTSIDE_FOLDER],
+  ]) {
+    for (const word of table[command] || []) {
+      links.set(key(word), target);
+      present.add(target.toLowerCase());
+    }
+  }
   const result = await withTextFileSystem(
     present,
     () => tools.executeTool('Bash', { command: spelled(command) }, root),

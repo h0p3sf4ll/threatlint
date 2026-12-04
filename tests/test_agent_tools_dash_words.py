@@ -29,6 +29,7 @@ PRESENT = {
     ROOT + "/-x",
     ROOT + "/-x/app.py",
     ROOT + "/-notes",
+    ROOT + "/-n",
 }
 LINKS = {
     ROOT + "/-lnk": "/tl-fake/outside.txt",
@@ -50,6 +51,11 @@ CORPUS = [
     ("ls -- -up", "outside"),
     ("cat lnk", "outside"),
     ("cat ../outside.txt", "outside"),
+    # An option word spelled like such a link is tested as every word is, so it is refused too
+    # (an agent writes the option another way, ls -l -n -k); one spelled like a file inside the
+    # folder (a file named -n) is a path inside it and runs.
+    ("ls -lnk", "outside"),
+    ("grep -n x src", "runs"),
     # A dash-leading word that holds a slash is judged whole: one that climbs out is refused.
     ("cat -- -x/../../outside.txt", "outside"),
     ("grep -rn --regexp=../../../etc/passwd tests", "outside"),

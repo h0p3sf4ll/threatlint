@@ -418,7 +418,13 @@ CORPUS = [
     ("find . -newer -lnk", "outside", "outside"),
     ("wc -l -- -lnk", "outside", "outside"),
     ("grep -rn x -- -lnk", "outside", "outside"),
+    ("ls -- -up", "outside", "outside"),
     ("cat lnk", "outside", "outside"),
+    # An option word spelled like such a link is tested as every word is, so it is refused too
+    # (an agent writes the option another way, ls -l -n -k); one spelled like a file inside the
+    # folder (a file named -n) is a path inside it and runs.
+    ("ls -lnk", "outside", "outside"),
+    ("grep -n x src", "runs", "runs"),
     # Dash-leading words inside the folder, and options. A word with backslashes and no slash that
     # names nothing that exists is not judged: the program, which reads it as Win32 does, finds
     # nothing there either.
@@ -463,9 +469,13 @@ PRESENT = {
     "cat -- '-x\\app.py'": ["-x\\app.py"],
     "cat -- '-x\\..\\src\\app.py'": ["-x\\..\\src\\app.py"],
     "cat -- -notes": ["-notes"],
+    # A file named -n inside the folder.
+    "grep -n x src": ["-n"],
 }
-# A file outside every root of the corpus (a drive root's own drive is another one).
+# A file outside every root of the corpus (a drive root's own drive is another one), and the
+# folder that holds it.
 OUTSIDE_FILE = "C:\\tl-fake\\outside.txt"
+OUTSIDE_FOLDER = "C:\\tl-fake"
 # Words the stand-in answers as links to OUTSIDE_FILE, which exists.
 LINKS = {
     command: [word]
@@ -477,8 +487,11 @@ LINKS = {
         ("grep -rn x -- -lnk", "-lnk"),
         ("cat lnk", "lnk"),
         ("git log -- -lnk", "-lnk"),
+        ("ls -lnk", "-lnk"),
     ]
 }
+# Words the stand-in answers as links to OUTSIDE_FOLDER, which exists.
+FOLDER_LINKS = {"ls -- -up": ["-up"]}
 
 
 @pytest.fixture
@@ -613,16 +626,21 @@ def test_given_a_corpus_command_when_validated_at_an_ordinary_folder_and_at_a_dr
 
 
 def _answer_on_text(text_file_system, root: str, command: str) -> None:
-    """Makes the stand-in answer the command's PRESENT words and LINKS at root, and nothing else."""
+    """Makes the stand-in answer the command's PRESENT words, LINKS and FOLDER_LINKS at root, and
+    nothing else."""
     text_file_system.present.clear()
     text_file_system.links.clear()
     for word in PRESENT.get(command, []):
         text_file_system.present.add(text_file_system.key(agent_tools._windows_reading(root, word)))
-    for word in LINKS.get(command, []):
-        text_file_system.links[text_file_system.key(agent_tools._windows_reading(root, word))] = (
-            OUTSIDE_FILE
-        )
-        text_file_system.present.add(text_file_system.key(OUTSIDE_FILE))
+    for words, target in [
+        (LINKS.get(command, []), OUTSIDE_FILE),
+        (FOLDER_LINKS.get(command, []), OUTSIDE_FOLDER),
+    ]:
+        for word in words:
+            text_file_system.links[
+                text_file_system.key(agent_tools._windows_reading(root, word))
+            ] = target
+            text_file_system.present.add(text_file_system.key(target))
 
 
 ROOTED_WORDS = [
