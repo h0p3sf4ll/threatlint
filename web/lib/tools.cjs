@@ -465,10 +465,13 @@ function verifyCommandPaths(repoPath, program, args) {
     if (process.platform === 'win32' && program !== 'git' && windowsRootedWithoutDrive(operand))
       throw new Error('Command path is outside the repository');
     // Nor do they for a '..' above the drive or share root, which Win32 stops there and an MSYS2
-    // program climbs past to its installation and the other drives (git excepted).
+    // program climbs past to its installation and the other drives (git excepted). A word that
+    // names a drive is read as Win32 reads it by an MSYS2 program too, so neither it nor its walk
+    // (which drops the root's own drive) is judged here, as on the command line.
     if (
       process.platform === 'win32' &&
       program !== 'git' &&
+      !WINDOWS_DRIVE.test(operand) &&
       (windowsClimbsAboveVolume(repoPath, operand) || windowsClimbsAboveVolume(repoPath, walk))
     )
       throw new Error('Command path is outside the repository');

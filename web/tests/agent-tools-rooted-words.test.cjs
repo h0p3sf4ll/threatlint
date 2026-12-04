@@ -201,14 +201,12 @@ const CORPUS = [
   [String.raw`cat '..\..\..\..\tl-fake\repo\src\a.js'`, 'outside', 'outside', 'outside'],
   // A word that names a drive: an MSYS2 program never climbs past that drive's root through its
   // mount table (the measurement), so its '..' needs no more than the checks that read it as Win32
-  // does. Defect, pinned as it is today: the walk of such a word on the root's own drive keeps no
-  // drive, so the climbing rule judges it as a relative word and refuses it, where the command
-  // line runs it.
-  ['cat {drive}../c/x', 'outside', 'outside', 'outside'],
-  ['cat {drive}src/../../c/x', 'outside', 'outside', 'outside'],
-  ['cat {drive}..', 'outside', 'outside', 'outside'],
-  ['cat {other}../c/x', 'outside', 'outside', 'outside'],
-  ['cat {drive}../../../tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
+  // does, and the climbing rule leaves it and its walk alone, as on the command line.
+  ['cat {drive}../c/x', 'outside', 'runs', 'outside'],
+  ['cat {drive}src/../../c/x', 'outside', 'runs', 'outside'],
+  ['cat {drive}..', 'outside', 'runs', 'outside'],
+  ['cat {other}../c/x', 'outside', 'outside', 'runs'],
+  ['cat {drive}../../../tl-fake/repo/src/a.js', 'runs', 'runs', 'outside'],
   // git reads '..' the Win32 way, as the checks do (the measurement).
   ['git log -- ../c/x', 'outside', 'runs', 'runs'],
   ['git ls-files ..', 'outside', 'runs', 'runs'],
