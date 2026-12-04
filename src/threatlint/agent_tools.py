@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.python_path import child_pythonpath
 
 
 _TOOLS = [
@@ -593,12 +594,29 @@ def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
     )
 
 
+def _temporary_folder(environ) -> dict[str, str]:
+    """On Windows, TEMP and TMP from environ, each only in a form the PYTHONPATH rule keeps as it is
+    (kernel/python_path.py: a drive letter and a separator, or a share); empty, relative, rooted
+    without a drive or drive-relative, a value is left out. Without them Git for Windows makes its
+    temporary files (blob contents, signature payloads) in /tmp on the drive of its working folder,
+    which may not exist or may belong to another local user. Elsewhere nothing: git and sort take
+    /tmp there. The Workbench's programs get TEMP from Node, which adds it on Windows."""
+    if not _WINDOWS:
+        return {}
+    return {
+        key: value
+        for key in ("TEMP", "TMP")
+        if (value := environ.get(key, "")) and child_pythonpath(value) == value
+    }
+
+
 def _tool_bash(repo_root: str, command: str) -> str:
     try:
         args = _validate_bash(repo_root, command)
     except ValueError as exc:
         return f"Error: {exc}"
     env = {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
+    env.update(_temporary_folder(os.environ))
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
     if args[0] == "git":

@@ -269,8 +269,9 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     assert agent_tools._tool_bash(str(repo), "git status") == "ok"
     argv, options = calls[0]
     env = options["env"]
-    # On Windows the allow-list env also keeps the program-search variable (kernel/program_search.py).
-    windows = {"NoDefaultCurrentDirectoryInExePath"} if os.name == "nt" else set()
+    # On Windows the allow-list env also keeps the program-search variable (kernel/program_search.py)
+    # and the user's temporary folder.
+    windows = {"NoDefaultCurrentDirectoryInExePath", "TEMP", "TMP"} if os.name == "nt" else set()
     allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
     assert set(env) <= allowed | windows | set(_table_environment())
     assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
@@ -315,23 +316,58 @@ def _environments_started(monkeypatch) -> list[dict[str, str]]:
     return environments
 
 
-def test_given_temp_and_tmp_in_the_environment_when_bash_starts_a_program_then_neither_reaches_it(
-    repo, monkeypatch
-):
-    # Defect, pinned as it is today: the Bash tool's allow-list leaves out TEMP and TMP, so on
-    # Windows git and the other programs it starts have no temporary folder of the user's, and Git
-    # for Windows makes its temporary files in /tmp on the drive of its working folder (CI run
-    # 47232871578, GitHub's Windows runner).
-    folder = str(repo.parent / "user-temp")
-    monkeypatch.setenv("TEMP", folder)
-    monkeypatch.setenv("TMP", folder)
+def _temporary_folders_started(repo: Path, monkeypatch, temp: str, tmp: str) -> list[dict]:
+    """TEMP and TMP as each program the Bash tool starts (git, and cat) gets them."""
+    monkeypatch.setenv("TEMP", temp)
+    monkeypatch.setenv("TMP", tmp)
     environments = _environments_started(monkeypatch)
     for command in ("git status", "cat src/app.py"):
         assert agent_tools._tool_bash(str(repo), command) == "ok"
     assert len(environments) == 2
-    for env in environments:
-        assert "TEMP" not in env
-        assert "TMP" not in env
+    return [{key: env[key] for key in ("TEMP", "TMP") if key in env} for env in environments]
+
+
+def test_given_temp_and_tmp_naming_a_folder_when_bash_starts_a_program_then_windows_passes_both_on_and_other_systems_neither(
+    repo, monkeypatch
+):
+    # Without them Git for Windows makes its temporary files in /tmp on the drive of its working
+    # folder (CI run 47232871578, GitHub's Windows runner); git and sort on Linux and macOS take
+    # /tmp, as before.
+    folder = str(repo.parent / "user-temp")
+    expected = {"TEMP": folder, "TMP": folder} if os.name == "nt" else {}
+    assert _temporary_folders_started(repo, monkeypatch, folder, folder) == [expected] * 2
+
+
+# Values of TEMP and TMP: kept on Windows only in a form the PYTHONPATH rule
+# (kernel/python_path.py) keeps as it is, a drive letter and a separator or a share.
+_TEMPORARY_FOLDER_FORMS = [
+    ("C:\\Users\\someone\\AppData\\Local\\Temp", True),
+    ("C:/Users/someone/AppData/Local/Temp", True),
+    ("\\\\server\\share\\temp", True),
+    ("relative-temp", False),
+    ("..\\temp", False),
+    ("\\temp", False),
+    ("/tmp", False),
+    ("C:temp", False),
+    ("", False),
+]
+
+
+@pytest.mark.parametrize(("value", "well_formed"), _TEMPORARY_FOLDER_FORMS)
+def test_given_a_temporary_folder_value_when_bash_starts_a_program_then_windows_passes_it_on_only_by_drive_or_share(
+    repo, monkeypatch, value, well_formed
+):
+    kept = well_formed and os.name == "nt"
+    expected = {"TEMP": value, "TMP": value} if kept else {}
+    assert _temporary_folders_started(repo, monkeypatch, value, value) == [expected] * 2
+
+
+def test_given_a_well_formed_temp_and_a_relative_tmp_when_bash_starts_a_program_then_each_is_judged_alone(
+    repo, monkeypatch
+):
+    folder = str(repo.parent / "user-temp")
+    expected = {"TEMP": folder} if os.name == "nt" else {}
+    assert _temporary_folders_started(repo, monkeypatch, folder, "relative-tmp") == [expected] * 2
 
 
 # Every git subcommand the validator allows, with arguments, and the words the tool puts before
@@ -373,11 +409,13 @@ def _parent_environment(monkeypatch) -> dict[str, str]:
     for name, value in values.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("THREATLINT_PIN_PARENT_SECRET", "parent-secret-value")
-    # A user's temporary folder, by drive on Windows: not passed on (the defect pinned above).
-    temporary = "C:\\synthetic\\temp" if os.name == "nt" else "/synthetic/temp"
-    monkeypatch.setenv("TEMP", temporary)
-    monkeypatch.setenv("TMP", temporary)
+    # A user's temporary folder, by drive on Windows: passed on there only.
+    monkeypatch.setenv("TEMP", _SYNTHETIC_TEMPORARY)
+    monkeypatch.setenv("TMP", _SYNTHETIC_TEMPORARY)
     return values
+
+
+_SYNTHETIC_TEMPORARY = "C:\\synthetic\\temp" if os.name == "nt" else "/synthetic/temp"
 
 
 def _base_environment(values: dict[str, str]) -> dict[str, str]:
@@ -385,6 +423,7 @@ def _base_environment(values: dict[str, str]) -> dict[str, str]:
     env = {**values, "GIT_TERMINAL_PROMPT": "0"}
     if os.name == "nt":
         env["NoDefaultCurrentDirectoryInExePath"] = "1"
+        env["TEMP"] = env["TMP"] = _SYNTHETIC_TEMPORARY
     return env
 
 
@@ -1731,6 +1770,100 @@ def test_given_no_folder_for_gits_temporary_files_when_a_signature_program_is_em
     with pytest.raises(pytest.skip.Exception) as skipped:
         _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
     assert _NO_SIGNATURE_TEMPORARY_FILE.words in str(skipped.value)
+
+
+def _insist_on_the_temporary_folder(monkeypatch, folder: Path) -> None:
+    """TEMP and TMP name folder, and the tools start no program unless they hand it both: without
+    them Git for Windows would make its temporary files in /tmp on the drive of its working folder,
+    a folder this suite never has git write into."""
+    monkeypatch.setenv("TEMP", str(folder))
+    monkeypatch.setenv("TMP", str(folder))
+    run = agent_tools._run_program
+
+    def insisting(args, **options):
+        env = options.get("env") or {}
+        if (env.get("TEMP"), env.get("TMP")) != (str(folder), str(folder)):
+            pytest.fail(
+                "the tool hands the program no temporary folder of the user's: "
+                f"TEMP={env.get('TEMP')!r}, TMP={env.get('TMP')!r}"
+            )
+        return run(args, **options)
+
+    monkeypatch.setattr(agent_tools, "_run_program", insisting)
+
+
+def test_given_a_text_conversion_driver_when_bash_runs_git_blame_on_windows_then_gits_temporary_file_lands_in_the_users_temporary_folder(
+    tmp_path, monkeypatch
+):
+    """git hands a text-conversion driver the blob in a temporary file, and a made-up driver in the
+    scratch folder records the path it was given. This is the only way to see that path, and it is
+    a program the scratch repository's own configuration names: the full isolation closes that
+    route later, and this test is rewritten then."""
+    if os.name != "nt":
+        pytest.skip(
+            "on Linux and macOS the tools pass no temporary folder: git takes /tmp, as before"
+        )
+    scratch = _Scratch(tmp_path, monkeypatch)
+    root = scratch.repo("converted")
+    scratch.write(root / ".gitattributes", "d.txt diff=tlconv\n")
+    scratch.write(root / "d.txt", "delta one\n")
+    scratch.git(root, "add", "-A")
+    scratch.git(root, "commit", "-q", "-m", "converted")
+    # A changed work tree: git cannot hand the driver the work-tree file for HEAD's blob.
+    scratch.write(root / "d.txt", "delta two\n")
+    record = scratch.folder / "markers" / "converted"
+    driver = scratch.write(
+        scratch.folder / "bin" / "tlmark-converted",
+        f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{scratch.text(record)}"\n',
+    )
+    driver.chmod(0o755)
+    scratch.append(
+        root / ".git" / "config", f'[diff "tlconv"]\n\ttextconv = {scratch.text(driver)}\n'
+    )
+    temporary = tmp_path / "user-temp"
+    temporary.mkdir()
+    _insist_on_the_temporary_folder(monkeypatch, temporary)
+    started = _record_started(monkeypatch)
+    agent_tools._tool_bash(str(root), "git blame HEAD -- d.txt")
+    given = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
+    assert given, f"git did not start the driver: {_git_said(started)}"
+    # Git 2.50.1 gives <TMP>/git-blob-<random>/d.txt: anywhere below the folder counts.
+    folder = os.path.normcase(os.path.normpath(temporary))
+    for path in given:
+        written = os.path.normcase(os.path.normpath(path))
+        assert written.startswith(folder + os.sep), (
+            f"git's temporary file {path!r} is not below the user's temporary folder {folder!r}"
+        )
+
+
+# The control cases the closed list may excuse for want of a temporary folder.
+_EXCUSABLE_CASES = sorted(frozenset().union(*(reason.cases for reason in _CANNOT_ACT)))
+
+
+@pytest.mark.parametrize("case_id", _EXCUSABLE_CASES)
+def test_given_a_well_formed_temp_when_a_control_the_closed_list_may_excuse_runs_on_windows_then_it_acts(
+    tmp_path, monkeypatch, case_id
+):
+    if os.name != "nt":
+        pytest.skip("on Linux and macOS the tools pass no temporary folder: git takes /tmp")
+    case = next((case for case in _CASES if case.id == case_id), None)
+    if case is not None and _git_version() < case.since:
+        pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
+    temporary = tmp_path / "user-temp"
+    temporary.mkdir()
+    _insist_on_the_temporary_folder(monkeypatch, temporary)
+    try:
+        if case is None:
+            _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
+        else:
+            _prove_case(tmp_path, monkeypatch, case)
+    except pytest.skip.Exception as skipped:
+        pytest.fail(f"with TEMP and TMP naming a folder the control still cannot act: {skipped}")
+
+
+def test_given_the_cases_the_closed_list_may_excuse_then_they_are_the_thirteen_of_ci_run_47232871578():
+    assert len(_EXCUSABLE_CASES) == 13
+    assert _EMPTY_NAME_CASE in _EXCUSABLE_CASES
 
 
 # Honest repositories: what the table must not change. The commands every validator allows that
