@@ -677,6 +677,7 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
       ['add', '--all'],
       ['blame', 'a.txt'],
       ['cat-file', '--batch'],
+      ['check-ignore', '-v', 'x.log'],
       ['commit', '--no-verify', '-q', '-m', 'x'],
       ['config', 'core.autocrlf', 'false'],
       ['diff', '--raw', '--no-renames', '-z'],

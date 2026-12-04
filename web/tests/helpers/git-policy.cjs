@@ -218,10 +218,14 @@ function configWrites(rest) {
 // validator allows; the tools' suite runs them with real git to show that the tools' git table
 // changes no honest output. None has an option that starts a program the suite's configuration
 // names (rev-list --format, like log --format, asks gpg only for a signed commit's %G).
+// check-ignore (the Workbench validator allows it too) shows that the tools' own git directory
+// names .git/info/exclude and reads no ignore file the repository's configuration names; it starts
+// no program (its options: -q, -v, -n, -z, --stdin, --no-index, --verbose, --quiet).
 const GIT_SUBCOMMANDS = new Map([
   ['add', 'writes'],
   ['blame', 'reads'],
   ['cat-file', 'reads'],
+  ['check-ignore', 'reads'],
   ['commit', 'writes'],
   ['config', configWrites],
   ['diff', 'reads'],
