@@ -426,13 +426,13 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
   }
 
   it('Scenario: Given an index entry whose folder name starts with a byte-order mark and is a link leading outside when the Bash tool runs git grep then plain git prints the outside file and the tool refuses', async t => {
-    const { root, git } = scratchRepository(folder);
+    const { root } = scratchRepository(folder);
     const linked = `${String.fromCharCode(0xfeff)}l`;
     const outside = path.join(folder, 'outside-bom');
     write(path.join(outside, 'secret.txt'), `${TOKEN} outside\n`);
-    // The recorded blob does not hold the token: only the outside file read through the link does.
-    const id = git('hash-object', '-w', write(path.join(folder, 'blob.txt'), 'inside\n'));
-    git('update-index', '--add', '--cacheinfo', `100644,${id},${linked}/secret.txt`);
+    // The hand-made index records a made-up blob: only the outside file read through the link
+    // holds the token.
+    craftedIndex(root, ['a.txt', `${linked}/secret.txt`]);
     fs.symlinkSync(outside, path.join(root, linked), 'junction');
     const control = plainGit(folder, root, ['grep', '-n', TOKEN]);
     if (!control.includes(`${TOKEN} outside`))
