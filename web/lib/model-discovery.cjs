@@ -108,8 +108,10 @@ async function listConfiguredModels(input = {}, integrations = {}) {
         );
       return publicResult({ source: status.source, models: [] });
     }
+    // Load models for Copilot reads the GitHub CLI sign-in again, so a changed gh account is picked up.
     const credential = await (integrations.resolveKey || catalog.resolveKey)(provider, input.key, {
       region: input.bedrockRegion,
+      ...(provider === 'copilot' ? { refreshCli: true } : {}),
     });
     secrets.push(credential.key);
     if (provider === 'daybreak' && !credential.key) {

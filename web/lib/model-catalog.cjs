@@ -104,10 +104,25 @@ async function ghToken(run = execFileAsync) {
   }
 }
 
-// The first GitHub CLI token gh printed, kept for the life of the process so providerRequest can stay
-// synchronous. Once set it is never read again from gh: a gh auth switch, login or refresh takes effect
-// only after a restart. An environment token still takes precedence over it.
+const GH_SOURCE = 'GitHub CLI (gh auth token)';
+
+// The last GitHub CLI token gh printed, kept in this process so providerRequest can stay synchronous: a run
+// uses it and never starts gh. It is kept until the next Load models for Copilot (resolveKey with
+// refreshCli), which reads gh again, so a gh auth switch, login, logout or refresh takes effect then; a
+// failed read drops it. A session key or an environment token still takes precedence over it.
 let cachedGhToken = '';
+// The gh read in flight, if any: requests that arrive while it runs share its answer.
+let ghRead = null;
+
+function readGhToken(run) {
+  if (!ghRead)
+    ghRead = ghToken(run)
+      .then(token => (cachedGhToken = token))
+      .finally(() => {
+        ghRead = null;
+      });
+  return ghRead;
+}
 
 /** Keys known without running a process: session, environment, ~/.claude/settings.json, and the cached gh token. */
 function configuredKey(
@@ -164,21 +179,25 @@ function configuredKey(
   if (provider === 'copilot') {
     for (const name of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'])
       if (env[name]) return { key: env[name], source: name };
-    if (cachedGhToken) return { key: cachedGhToken, source: 'GitHub CLI (gh auth token)' };
+    if (cachedGhToken) return { key: cachedGhToken, source: GH_SOURCE };
   }
   return { key: '', source: null };
 }
 
-/** { key, source } for a provider; key is '' when nothing is configured. */
+/**
+ * { key, source } for a provider; key is '' when nothing is configured. refreshCli (Load models for Copilot)
+ * reads gh again instead of answering from the kept token.
+ */
 async function resolveKey(
   provider,
   sessionKey,
-  { env = process.env, home = os.homedir(), run, region } = {},
+  { env = process.env, home = os.homedir(), run, region, refreshCli = false } = {},
 ) {
   const known = configuredKey(provider, sessionKey, { env, home, region });
-  if (known.key || provider !== 'copilot') return known;
-  cachedGhToken = await ghToken(run);
-  return cachedGhToken ? { key: cachedGhToken, source: 'GitHub CLI (gh auth token)' } : known;
+  if (provider !== 'copilot') return known;
+  if (known.key && !(refreshCli && known.source === GH_SOURCE)) return known;
+  const token = await readGhToken(run);
+  return token ? { key: token, source: GH_SOURCE } : { key: '', source: null };
 }
 
 /** Which providers have a credential outside the session, by source label, for the settings UI. */
