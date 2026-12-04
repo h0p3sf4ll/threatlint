@@ -104,7 +104,9 @@ async function ghToken(run = execFileAsync) {
   }
 }
 
-// Last GitHub CLI token seen; refreshed whenever Copilot models are listed so providerRequest can stay synchronous.
+// The first GitHub CLI token gh printed, kept for the life of the process so providerRequest can stay
+// synchronous. Once set it is never read again from gh: a gh auth switch, login or refresh takes effect
+// only after a restart. An environment token still takes precedence over it.
 let cachedGhToken = '';
 
 /** Keys known without running a process: session, environment, ~/.claude/settings.json, and the cached gh token. */
