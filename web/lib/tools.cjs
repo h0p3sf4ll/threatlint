@@ -538,24 +538,17 @@ function startProgram(program, args, options) {
 /**
  * The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
  * git the tools start gets this constant table of settings through GIT_CONFIG_COUNT,
- * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a file
- * outside it for these keys, and the argument list stays as it is (an environment pair wins over
- * every configuration file). The full isolation replaces it row by row: the rows that kept git from
- * starting a program (hooks, signature programs, a redone merge's driver, a child git in a
- * submodule, core.unsetenvvars) are gone, since git reads no configuration and no hook of the
+ * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, and the argument list stays as it is (an
+ * environment pair wins over every configuration file). The full isolation replaces it row by row:
+ * the rows that kept git from starting a program (hooks, signature programs, a redone merge's
+ * driver, a child git in a submodule, core.unsetenvvars) and from reading a file outside the folder
+ * (an order file, a mailmap, an ignore and an attributes file) are gone, since git reads no
+ * configuration and no hook of the
  * repository's own .git (the tool's own git directory, gitLocation; the Grep tool's empty git
  * directory). tests/fixtures/git-env-table.json holds the same table, and agent_tools.py
  * _git_environment gives the same one. Git older than 2.31 ignores the pairs.
  */
 const GIT_CONFIG_TABLE = Object.freeze([
-  // No file outside the repository is read for these: an order file (the null device, since an
-  // empty value makes git fail; Git for Windows opens the exact text /dev/null as its null device),
-  // a mailmap, an ignore file and an attributes file (empty: none). The user's own ignore and
-  // attributes files under HOME are not read either.
-  ['diff.orderFile', '/dev/null'],
-  ['mailmap.file', ''],
-  ['core.excludesFile', ''],
-  ['core.attributesFile', ''],
   // A folder shaped like a git directory is not taken as a repository unless git is told so: its
   // own configuration could name a work tree outside it.
   ['safe.bareRepository', 'explicit'],

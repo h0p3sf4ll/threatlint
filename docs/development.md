@@ -416,11 +416,14 @@ isolation replaces it.
   local user. The Workbench gets `TEMP` from Node, which adds it on Windows
   to an environment that lacks it; on Linux and macOS both runtimes leave
   git and `sort` to take `/tmp`.
-- The rows: no outside file (`diff.orderFile`, `mailmap.file`,
-  `core.excludesFile`, `core.attributesFile`) and no folder shaped like a
-  git directory (`safe.bareRepository=explicit`). The rows that kept git
-  from starting a program are gone, replaced by the tool's own git directory
-  (below), which git reads instead of the repository's `.git`: no hook
+- The row: no folder shaped like a git directory
+  (`safe.bareRepository=explicit`). The rows that kept git from starting a
+  program or reading a file outside the folder are gone, replaced by the
+  tool's own git directory (below), which git reads instead of the
+  repository's `.git`: no outside file (`diff.orderFile`, `mailmap.file`,
+  `core.excludesFile`, `core.attributesFile`; the user's own ignore and
+  attributes files under `HOME` are read again, as git reads them for any
+  repository), no hook
   (`core.hooksPath`), no signature program (`gpg.program`,
   `gpg.openpgp.program`, `gpg.x509.program`, `gpg.ssh.program`: the tool's
   configuration names a program that cannot exist), git's own output
@@ -429,11 +432,9 @@ isolation replaces it.
   `submodule.recurse`) and on Windows no variable taken from a child git
   (`core.unsetenvvars`). `tests/test_inspection_git_isolation.py` proves each
   of those vectors closed through the tool.
-- `diff.orderFile` is `/dev/null`, since an empty value makes git fail: the
-  null device on Linux and macOS, and on Windows the exact text Git for
-  Windows opens as its null device.
-- Each row has a test with real git in a scratch repository and a made-up
-  outside file: without the row git acts, with it not. Honest repositories
+- The row has a test with real git in a scratch repository and a made-up
+  outside work tree: without the row git acts, with it not. Honest
+  repositories
   (history, a submodule, Git LFS-style filter settings) answer the same with
   and without the table.
 - What the table alone does not close, each measured on Git for Windows

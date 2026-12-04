@@ -728,7 +728,8 @@ ROWS = [
         CLOSED,
         since=(2, 36),
     ),
-    # (c) settings that name an outside file: closed by the table.
+    # (c) settings that name an outside file: closed by the tool's own git directory, whose
+    # configuration names none of these files.
     Row(
         "mailmap.file",
         outside_file(

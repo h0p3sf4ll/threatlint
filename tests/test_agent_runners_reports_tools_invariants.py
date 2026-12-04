@@ -1107,26 +1107,6 @@ def _commit(scratch: _Scratch, root: Path, tree: str, parents: list[str], messag
     return scratch.loose(root / ".git", "commit", body.encode())
 
 
-def _outside_file_case(section: str, name: str, outside: str, command: str, evidence: _Evidence):
-    """A repository whose configuration names a made-up file outside it, in the scratch folder."""
-
-    def build(scratch: _Scratch):
-        root = scratch.repo("files")
-        # Work-tree changes for diff, and an untracked file for status.
-        scratch.write(root / "a.txt", "alpha two\n")
-        scratch.write(root / "b.txt", "beta two\n")
-        scratch.write(root / "probe-untracked.txt", "untracked\n")
-        target = scratch.write(scratch.folder / "outside" / f"{name}-file", outside)
-        if outside == "":
-            target.unlink()
-        scratch.append(
-            root / ".git" / "config", f"[{section}]\n\t{name} = {scratch.text(target)}\n"
-        )
-        return root, command, evidence
-
-    return build
-
-
 def _bare_repository_as_the_folder(command: str):
     def build(scratch: _Scratch):
         """The reviewed folder is itself shaped like a git directory (HEAD, objects, refs, config),
@@ -1170,72 +1150,11 @@ def _lazy_fetch(scratch: _Scratch):
 
 # The table rows that kept git from starting a program (core.hooksPath, the four signature
 # programs, log.showSignature, format.pretty, log.diffMerges, diff.submodule,
-# status.submoduleSummary, submodule.recurse, core.unsetenvvars) are gone: git reads no
-# configuration and no hook of the repository's own .git (the tool's own git directory), and
-# tests/test_inspection_git_isolation.py proves each of those vectors closed through the tool.
+# status.submoduleSummary, submodule.recurse, core.unsetenvvars) and from reading a file outside
+# the folder (diff.orderFile, mailmap.file, core.excludesFile, core.attributesFile) are gone: git
+# reads no configuration and no hook of the repository's own .git (the tool's own git directory),
+# and tests/test_inspection_git_isolation.py proves each of those vectors closed through the tool.
 _CASES = [
-    # The outside order file puts b.txt first: git read it.
-    _Case(
-        "diff.orderFile-outside",
-        _outside_file_case(
-            "diff",
-            "orderFile",
-            "b.txt\na.txt\n",
-            "git diff --name-only",
-            _Evidence(prints="b.txt\na.txt"),
-        ),
-        rows=("diff.orderFile",),
-    ),
-    # A missing outside order file: git fails with a sentence that holds its path.
-    _Case(
-        "diff.orderFile-missing",
-        _outside_file_case(
-            "diff", "orderFile", "", "git diff --name-only", _Evidence(prints="orderFile-file")
-        ),
-        rows=("diff.orderFile",),
-    ),
-    _Case(
-        "mailmap.file-outside-log",
-        _outside_file_case(
-            "mailmap",
-            "file",
-            "Leaked Outside Name <author@scratch.invalid>\n",
-            "git log -1",
-            _Evidence(prints="Leaked Outside Name"),
-        ),
-        rows=("mailmap.file",),
-    ),
-    _Case(
-        "mailmap.file-outside-shortlog",
-        _outside_file_case(
-            "mailmap",
-            "file",
-            "Leaked Outside Name <author@scratch.invalid>\n",
-            "git shortlog -s HEAD",
-            _Evidence(prints="Leaked Outside Name"),
-        ),
-        rows=("mailmap.file",),
-    ),
-    # The outside ignore file hides the untracked file from git status: git read it.
-    _Case(
-        "core.excludesFile-outside",
-        _outside_file_case(
-            "core",
-            "excludesFile",
-            "probe-untracked.txt\n",
-            "git status --porcelain",
-            _Evidence(hides="probe-untracked.txt"),
-        ),
-        rows=("core.excludesFile",),
-    ),
-    # The outside attributes file makes text files binary for git diff: git read it.
-    _Case(
-        "core.attributesFile-outside",
-        _outside_file_case(
-            "core", "attributesFile", "*.txt -diff\n", "git diff", _Evidence(prints="Binary files")
-        ),
-        rows=("core.attributesFile",),
-    ),
     # git lists the files of the outside work tree.
     _Case(
         "safe.bareRepository-status",

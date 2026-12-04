@@ -547,10 +547,9 @@ class Scratch {
   }
 }
 
-// What shows that git acted: a marker it started, text it printed, or text it left out.
+// What shows that git acted: a marker it started, or text it printed.
 const startsMarker = name => scratch => scratch.markers().includes(name);
 const prints = text => (_scratch, output) => output.includes(text);
-const hides = text => (_scratch, output) => !output.includes(text);
 
 /** A commit object written by hand (no hook, editor or signing program can run). */
 function commitObject(scratch, root, tree, parents, message) {
@@ -558,28 +557,6 @@ function commitObject(scratch, root, tree, parents, message) {
   const lines = [`tree ${tree}`, ...parents.map(parent => `parent ${parent}`)];
   const body = [...lines, `author ${who}`, `committer ${who}`, '', message, ''].join('\n');
   return scratch.loose(path.join(root, '.git'), 'commit', Buffer.from(body));
-}
-
-/** A repository whose configuration names a made-up file outside it, in the scratch folder. */
-function outsideFileCase(id, [section, name], outside, command, acted, row) {
-  return {
-    id,
-    rows: [row],
-    build: scratch => {
-      const root = scratch.repo('files');
-      // Work-tree changes for diff, and an untracked file for status.
-      scratch.write(path.join(root, 'a.txt'), 'alpha two\n');
-      scratch.write(path.join(root, 'b.txt'), 'beta two\n');
-      scratch.write(path.join(root, 'probe-untracked.txt'), 'untracked\n');
-      const target = path.join(scratch.folder, 'outside', `${name}-file`);
-      if (outside !== null) scratch.write(target, outside);
-      scratch.append(
-        path.join(root, '.git', 'config'),
-        `[${section}]\n\t${name} = ${Scratch.text(target)}\n`,
-      );
-      return { root, command, acted };
-    },
-  };
 }
 
 /**
@@ -610,46 +587,6 @@ function partialClone(scratch, extraConfiguration = '') {
 }
 
 const CASES = [
-  outsideFileCase(
-    'diff.orderFile naming an outside file that puts b.txt first, with git diff --name-only',
-    ['diff', 'orderFile'],
-    'b.txt\na.txt\n',
-    'git diff --name-only',
-    prints('b.txt\na.txt'),
-    'diff.orderFile',
-  ),
-  outsideFileCase(
-    'diff.orderFile naming a missing outside file, whose path git prints when it fails',
-    ['diff', 'orderFile'],
-    null,
-    'git diff --name-only',
-    prints('orderFile-file'),
-    'diff.orderFile',
-  ),
-  outsideFileCase(
-    'mailmap.file naming an outside mailmap, with git log -1',
-    ['mailmap', 'file'],
-    'Leaked Outside Name <author@scratch.invalid>\n',
-    'git log -1',
-    prints('Leaked Outside Name'),
-    'mailmap.file',
-  ),
-  outsideFileCase(
-    'core.excludesFile naming an outside ignore file, with git status --porcelain',
-    ['core', 'excludesFile'],
-    'probe-untracked.txt\n',
-    'git status --porcelain',
-    hides('probe-untracked.txt'),
-    'core.excludesFile',
-  ),
-  outsideFileCase(
-    'core.attributesFile naming an outside attributes file, with git diff',
-    ['core', 'attributesFile'],
-    '*.txt -diff\n',
-    'git diff',
-    prints('Binary files'),
-    'core.attributesFile',
-  ),
   {
     id: 'a folder shaped like a git directory whose configuration names an outside work tree, with git status',
     rows: ['safe.bareRepository'],
