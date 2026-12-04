@@ -390,6 +390,17 @@ function withoutRows(env, dropRows, dropVariables) {
   return rest;
 }
 
+/**
+ * The interim table proven on its own: the tool's own git directory (the full isolation) is turned
+ * off in this private copy through its seam (gitShadowFor), so git reads the scratch repository's
+ * .git as it did before the isolation and each row is seen stopping its vector alone. What the
+ * isolation itself closes is proven by agent-tools-git-isolation-wiring.test.cjs.
+ */
+function tableAlone(tools) {
+  tools.gitShadowFor = async () => null;
+  return tools;
+}
+
 /** A private copy of tools.cjs that starts real git, with the named rows and variables taken out. */
 function loadToolsWithout(dropRows = [], dropVariables = []) {
   const modulePath = require.resolve('../lib/tools.cjs');
@@ -886,7 +897,7 @@ describe('Feature: the git the tools start runs no program and reads no outside 
       const acted = async (dropRows, dropVariables) => {
         const scratch = new Scratch(path.join(top, `run${runs++}`));
         const built = testCase.build(scratch);
-        const tools = loadToolsWithout(dropRows, dropVariables);
+        const tools = tableAlone(loadToolsWithout(dropRows, dropVariables));
         const output = await tools.executeTool('Bash', { command: built.command }, built.root);
         return built.acted(scratch, output);
       };
@@ -945,7 +956,7 @@ describe('Feature: the git the tools start runs no program and reads no outside 
       childProcessModule.execFile = wrapper;
       let tools;
       try {
-        tools = require(modulePath);
+        tools = tableAlone(require(modulePath));
       } finally {
         childProcessModule.execFile = real;
         delete require.cache[modulePath];
@@ -1098,23 +1109,29 @@ describe('Feature: the git table changes no output of git in an honest repositor
     assert.match(withTable, /a\.txt:1:alpha one/);
   });
 
-  it('Scenario: Given Git LFS-style settings when the Bash tool runs git status then the repository filter still runs with the table', async t => {
-    // The table names no filter driver: a repository's own filters still run (the full isolation,
-    // not this table, stops them; docs/development.md lists it among what the table does not close).
-    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
-    t.after(() =>
-      fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
-    );
-    withScratchHome(t, top);
-    const scratch = new Scratch(top);
-    const root = honestFiltered(scratch);
-    for (const name of scratch.markers()) fs.rmSync(path.join(top, 'markers', name));
-    const output = await loadToolsWithout().executeTool(
-      'Bash',
-      { command: 'git status --porcelain' },
-      root,
-    );
-    assert.equal(output, ' M a.txt\n?? new.txt\n');
-    assert.deepEqual(scratch.markers(), ['filter']);
-  });
+  for (const [label, load, markers] of [
+    // The table names no filter driver: with it alone a repository's own filters still run.
+    [
+      'the repository filter still runs with the table alone',
+      () => tableAlone(loadToolsWithout()),
+      ['filter'],
+    ],
+    // The tool's own git directory defines no filter driver, so the attribute names none: git
+    // hashes the file as it is (the made-up filter passes its input through: the same answer).
+    ["the tool's own git directory runs no filter", () => loadToolsWithout(), []],
+  ]) {
+    it(`Scenario: Given Git LFS-style settings when the Bash tool runs git status then ${label}`, async t => {
+      const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
+      t.after(() =>
+        fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+      );
+      withScratchHome(t, top);
+      const scratch = new Scratch(top);
+      const root = honestFiltered(scratch);
+      for (const name of scratch.markers()) fs.rmSync(path.join(top, 'markers', name));
+      const output = await load().executeTool('Bash', { command: 'git status --porcelain' }, root);
+      assert.equal(output, ' M a.txt\n?? new.txt\n');
+      assert.deepEqual(scratch.markers(), markers);
+    });
+  }
 });

@@ -1,0 +1,350 @@
+'use strict';
+
+/**
+ * Feature: the Workbench's Bash tool starts git with the tool's own git directory.
+ *
+ * For a folder that holds a .git the tool builds a small git directory of its own
+ * (web/lib/git-shadow.cjs) and starts git with GIT_DIR naming it and GIT_WORK_TREE naming the
+ * folder; the argument list does not change. A folder the builder cannot serve gets the existing
+ * 'Tool error: Command path is outside the repository' and no git starts. Every spelling of the
+ * tool's own folder in git's answer, a failure's 'Command failed' text included, is written .git.
+ * In the hosted Workbench the folder lives in the profile's own temporary folder (decision 8 of
+ * 2026-12-03). Rows with a recorder stand-in for execFile start nothing; rows with real git run
+ * only in scratch repositories in the test's own temporary folder, under the process guard, each
+ * with a positive control that plain git acts there.
+ */
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { gitEnvironment } = require('./helpers/test-git.cjs');
+const { profileEnvironment } = require('../lib/profile-workers.cjs');
+
+const OUTSIDE = 'Tool error: Command path is outside the repository';
+
+/**
+ * A private copy of tools.cjs (so a builder of its own) whose execFile records each start and
+ * answers with answer(file, args, options), by default "ok".
+ */
+function loadTools(answer = () => [null, { stdout: 'ok\n', stderr: '' }]) {
+  const modulePath = require.resolve('../lib/tools.cjs');
+  const original = childProcess.execFile;
+  const calls = [];
+  delete require.cache[modulePath];
+  childProcess.execFile = (file, args, options, callback) => {
+    calls.push({ file, args, options });
+    process.nextTick(() => callback(...answer(file, args, options)));
+  };
+  try {
+    return { tools: require(modulePath), calls };
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+}
+
+/** A private copy of tools.cjs that starts real git. */
+function loadRealTools() {
+  const modulePath = require.resolve('../lib/tools.cjs');
+  delete require.cache[modulePath];
+  try {
+    return require(modulePath);
+  } finally {
+    delete require.cache[modulePath];
+  }
+}
+
+function write(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+/** A repository written by hand: HEAD, one ref, an empty object store (no git starts). */
+function handMadeRepository(base, name = 'repo') {
+  const root = path.join(base, name);
+  write(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  write(path.join(root, '.git', 'refs', 'heads', 'main'), `${'a'.repeat(40)}\n`);
+  fs.mkdirSync(path.join(root, '.git', 'objects'), { recursive: true });
+  write(path.join(root, 'a.txt'), 'alpha\n');
+  return fs.realpathSync(root);
+}
+
+const insideFolder = (file, folder) => {
+  const relative = path.relative(folder, file);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+};
+
+/** process.env's temporary-folder variables set to folder for one scenario. */
+function withTemporaryFolder(t, folder) {
+  const saved = Object.fromEntries(
+    ['TMPDIR', 'TEMP', 'TMP'].map(name => [name, process.env[name]]),
+  );
+  for (const name of Object.keys(saved)) process.env[name] = folder;
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+}
+
+let folder;
+beforeEach(() => {
+  folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-wiring-')));
+});
+afterEach(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 20 }));
+
+describe('Feature: the Bash tool starts git with the tool own git directory', () => {
+  it('Scenario: Given a folder with a git folder when the Bash tool starts git then GIT_DIR names the tool own directory outside the folder and the arguments are unchanged', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(path.join(folder, 'plain'));
+    const plain = fs.realpathSync(path.join(folder, 'plain'));
+    const { tools, calls } = loadTools();
+    assert.equal(await tools.executeTool('Bash', { command: 'git status' }, root), 'ok\n');
+    await tools.executeTool('Bash', { command: 'git status' }, plain);
+    const [served, unserved] = calls;
+    assert.deepEqual(served.args, unserved.args);
+    const { GIT_DIR: gitDir, GIT_WORK_TREE: workTree } = served.options.env;
+    assert.equal(workTree, root);
+    assert.ok(!gitDir.includes('\\') && fs.existsSync(gitDir), gitDir);
+    assert.ok(!insideFolder(fs.realpathSync(gitDir), root), gitDir);
+    assert.ok(fs.existsSync(path.join(gitDir, 'objects', 'info', 'alternates')));
+    assert.equal(unserved.options.env.GIT_DIR, undefined);
+  });
+
+  const unservable = {
+    'a .git file that names another repository': () => {
+      handMadeRepository(folder, 'elsewhere');
+      write(path.join(folder, 'forged', '.git'), 'gitdir: ../elsewhere/.git\n');
+      return fs.realpathSync(path.join(folder, 'forged'));
+    },
+    'alternates that name a store': () => {
+      const root = handMadeRepository(folder);
+      write(path.join(root, '.git', 'objects', 'info', 'alternates'), `${folder}/store\n`);
+      return root;
+    },
+  };
+  for (const [shape, build] of Object.entries(unservable)) {
+    it(`Scenario: Given ${shape} when the Bash tool runs git then the outside refusal answers and nothing starts`, async () => {
+      const root = build();
+      const { tools, calls } = loadTools();
+      assert.equal(await tools.executeTool('Bash', { command: 'git log -1' }, root), OUTSIDE);
+      assert.equal(calls.length, 0);
+    });
+  }
+
+  it('Scenario: Given a temporary folder the builder cannot write in when the Bash tool runs git then the outside refusal answers and nothing starts', async t => {
+    const root = handMadeRepository(folder);
+    withTemporaryFolder(t, path.join(folder, 'missing-temporary-folder'));
+    const { tools, calls } = loadTools();
+    assert.equal(await tools.executeTool('Bash', { command: 'git log -1' }, root), OUTSIDE);
+    assert.equal(calls.length, 0);
+  });
+
+  it('Scenario: Given a program that is not git when the Bash tool starts it then no git directory is asked for', async () => {
+    const root = handMadeRepository(folder);
+    const { tools, calls } = loadTools();
+    tools.gitShadowFor = () => assert.fail('asked for a git directory');
+    assert.equal(await tools.executeTool('Bash', { command: 'cat a.txt' }, root), 'ok\n');
+    assert.equal(calls[0].options.env.GIT_DIR, undefined);
+  });
+
+  it('Scenario: Given git answers or fails with the tool own directory in its text when the Bash tool returns it then every spelling reads .git', async () => {
+    const root = handMadeRepository(folder);
+    const spelled = gitDir =>
+      `${gitDir}/info/exclude\n${gitDir.split('/').join('\\')}\\hooks\n${gitDir.split('/').join(path.sep)}${path.sep}x\n`;
+    const answered = loadTools((file, args, options) => [
+      null,
+      { stdout: spelled(options.env.GIT_DIR), stderr: '' },
+    ]);
+    const expected = `.git/info/exclude\n.git\\hooks\n.git${path.sep}x\n`;
+    assert.equal(
+      await answered.tools.executeTool('Bash', { command: 'git status' }, root),
+      expected,
+    );
+    const failed = loadTools((file, args, options) => [
+      Object.assign(
+        new Error(`Command failed: git status\nfatal: ${spelled(options.env.GIT_DIR)}`),
+        {
+          code: 128,
+        },
+      ),
+    ]);
+    const reply = await failed.tools.executeTool('Bash', { command: 'git status' }, root);
+    assert.equal(reply, `Tool error: Command failed: git status\nfatal: ${expected}`);
+  });
+});
+
+describe('Feature: in the hosted Workbench the tool own git directory lives in the profile temporary folder', () => {
+  it('Scenario: Given the profile worker environment when the Bash tool runs git in a clone then the git directory is in the profile temporary folder, writable and outside the clone', async t => {
+    const profile = path.join(folder, 'profile');
+    const env = profileEnvironment(profile, { PATH: process.env.PATH });
+    fs.mkdirSync(env.TMPDIR, { recursive: true });
+    assert.equal(env.TEMP, env.TMPDIR);
+    withTemporaryFolder(t, env.TMPDIR);
+    // A clone, as the profile keeps them: a folder of its own in the same temporary folder.
+    const clone = handMadeRepository(
+      fs.mkdtempSync(path.join(env.TMPDIR, 'threatlint-repo-')),
+      'repo',
+    );
+    const { tools, calls } = loadTools();
+    assert.equal(await tools.executeTool('Bash', { command: 'git status' }, clone), 'ok\n');
+    const gitDir = fs.realpathSync(calls[0].options.env.GIT_DIR);
+    assert.ok(insideFolder(gitDir, fs.realpathSync(env.TMPDIR)), gitDir);
+    assert.ok(!insideFolder(gitDir, clone), gitDir);
+    fs.accessSync(gitDir, fs.constants.W_OK);
+    // A repository that holds the temporary folder (the profile itself) is refused.
+    const whole = handMadeRepository(folder, 'profile');
+    assert.equal(await tools.executeTool('Bash', { command: 'git status' }, whole), OUTSIDE);
+    assert.equal(calls.length, 1);
+  });
+});
+
+/** A scratch repository with two committed files, built by the test's own neutral git. */
+function scratchRepository(top, name = 'repo') {
+  const root = path.join(top, name);
+  fs.mkdirSync(root, { recursive: true });
+  const env = { ...gitEnvironment(), HOME: path.join(top, 'home') };
+  delete env.XDG_CONFIG_HOME;
+  const git = (...args) =>
+    childProcess
+      .execFileSync('git', args, { cwd: root, env, encoding: 'utf8', windowsHide: true })
+      .trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'core.autocrlf', 'false');
+  write(path.join(root, 'a.txt'), 'alpha one\n');
+  write(path.join(root, 'b.txt'), 'beta one\n');
+  git('add', '-A');
+  git('commit', '-q', '--no-verify', '-m', 'base');
+  return { root: fs.realpathSync(root), git };
+}
+
+/** What plain git prints in root (the positive control), with the test's neutral environment. */
+function plainGit(top, root, args) {
+  const env = { ...gitEnvironment(), HOME: path.join(top, 'home') };
+  delete env.XDG_CONFIG_HOME;
+  const result = childProcess.spawnSync('git', args, {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  return `${result.stdout}${result.stderr}`;
+}
+
+const TOKEN = 'OUTSIDE-TOKEN-5c2e';
+const VECTORS = [
+  {
+    id: 'mailmap.file naming an outside mailmap',
+    build(top, root) {
+      const mailmap = write(
+        path.join(top, 'outside', 'mailmap'),
+        `${TOKEN} <threatlint-test@example.invalid>\n`,
+      );
+      fs.appendFileSync(
+        path.join(root, '.git', 'config'),
+        `[mailmap]\n\tfile = ${mailmap.split(path.sep).join('/')}\n`,
+      );
+      return 'git log -1';
+    },
+    acted: output => output.includes(TOKEN),
+  },
+  {
+    id: 'core.excludesFile naming an outside ignore file, through check-ignore -v',
+    build(top, root) {
+      const ignore = write(path.join(top, 'outside', 'ignore'), `probe-${TOKEN}.txt\n`);
+      fs.appendFileSync(
+        path.join(root, '.git', 'config'),
+        `[core]\n\texcludesFile = ${ignore.split(path.sep).join('/')}\n`,
+      );
+      write(path.join(root, `probe-${TOKEN}.txt`), 'probe\n');
+      return `git check-ignore -v probe-${TOKEN}.txt`;
+    },
+    acted: output => output.includes('outside/ignore'),
+  },
+  {
+    id: 'diff.orderFile naming an outside order file',
+    build(top, root) {
+      const order = write(path.join(top, 'outside', 'order'), 'b.txt\na.txt\n');
+      fs.appendFileSync(
+        path.join(root, '.git', 'config'),
+        `[diff]\n\torderFile = ${order.split(path.sep).join('/')}\n`,
+      );
+      write(path.join(root, 'a.txt'), 'alpha two\n');
+      write(path.join(root, 'b.txt'), 'beta two\n');
+      return 'git diff --name-only';
+    },
+    acted: output => output.startsWith('b.txt\na.txt'),
+  },
+  {
+    id: 'a configuration git cannot parse',
+    build(top, root) {
+      fs.writeFileSync(path.join(root, '.git', 'config'), 'this is not a configuration file\n');
+      return "git log -1 '--format=%s'";
+    },
+    acted: output => output.includes('bad config line 1'),
+  },
+  {
+    id: 'core.worktree naming an outside folder',
+    build(top, root) {
+      const outside = path.join(top, 'outside-tree');
+      write(path.join(outside, `${TOKEN}.txt`), 'outside\n');
+      fs.appendFileSync(
+        path.join(root, '.git', 'config'),
+        `[core]\n\tworktree = ${outside.split(path.sep).join('/')}\n`,
+      );
+      return 'git status --porcelain';
+    },
+    acted: output => output.includes(TOKEN),
+  },
+];
+
+describe("Feature: the git the Bash tool starts reads nothing the reviewed repository's own .git names", () => {
+  for (const vector of VECTORS) {
+    it(`Scenario: Given ${vector.id} when the Bash tool runs git then plain git acts and the tool's git does not`, async t => {
+      const top = folder;
+      const { root } = scratchRepository(top);
+      const command = vector.build(top, root);
+      const words = command
+        .split(' ')
+        .slice(1)
+        .map(word => word.replace(/^'|'$/g, ''));
+      const control = plainGit(top, root, words);
+      if (!vector.acted(control)) return t.skip(`plain git does not act on this git: ${control}`);
+      const output = await loadRealTools().executeTool('Bash', { command }, root);
+      assert.equal(vector.acted(output), false, output);
+    });
+  }
+
+  it("Scenario: Given an ignored file listed in info/exclude when the Bash tool runs git check-ignore -v then git names .git/info/exclude, as it does for the repository's own", async () => {
+    const { root } = scratchRepository(folder);
+    write(path.join(root, '.git', 'info', 'exclude'), '*.log\n');
+    write(path.join(root, 'x.log'), 'log\n');
+    const output = await loadRealTools().executeTool(
+      'Bash',
+      { command: 'git check-ignore -v x.log' },
+      root,
+    );
+    assert.equal(output, plainGit(folder, root, ['check-ignore', '-v', 'x.log']));
+    assert.equal(output, '.git/info/exclude:1:*.log\tx.log\n');
+  });
+
+  it('Scenario: Given info/grafts as a link to an outside file when the Bash tool runs git log then the outside text is not read', async t => {
+    const { root } = scratchRepository(folder);
+    const target = write(path.join(folder, 'outside', 'grafts'), `${TOKEN}\n`);
+    try {
+      fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
+      fs.symlinkSync(target, path.join(root, '.git', 'info', 'grafts'), 'file');
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'ENOSYS'].includes(error.code))
+        return t.skip('symbolic links are unavailable on this system');
+      throw error;
+    }
+    const control = plainGit(folder, root, ['log', '-1']);
+    if (!control.includes(TOKEN)) return t.skip(`plain git does not read it here: ${control}`);
+    const output = await loadRealTools().executeTool('Bash', { command: 'git log -1' }, root);
+    assert.ok(!output.includes(TOKEN), output);
+  });
+});

@@ -691,6 +691,53 @@ function gitArguments(args) {
   ];
 }
 
+/*
+ * The full git isolation (docs/development.md, "The tool's own git directory"): git started for a
+ * folder that holds a .git gets GIT_DIR naming a small git directory the tool builds for it
+ * (git-shadow.cjs: the repository's objects through one alternates line, checked copies of its
+ * refs, index and a few plain files, a configuration of the tool's own) and GIT_WORK_TREE naming
+ * the folder, so git reads no configuration, hook, attribute driver or link of the repository's own
+ * .git. A folder the builder cannot serve gets the outside refusal and no git starts. The interim
+ * table (gitEnvironment) stays beside it until the isolation replaces it.
+ */
+let shadowBuilder = null;
+
+/**
+ * The process's builder, made at the first git call (git-shadow.cjs loads on first use). Its base
+ * is a folder of its own in os.tmpdir(), which in the hosted Workbench is the profile's own
+ * temporary folder (profile-worker.cjs sets TMPDIR, TEMP and TMP before anything starts); the
+ * builder checks that it is writable, and each call that the root and the base lie outside each
+ * other.
+ */
+function shadowBuilderOfProcess() {
+  if (shadowBuilder === null) shadowBuilder = require('./git-shadow.cjs').createShadowBuilder();
+  return shadowBuilder;
+}
+
+/**
+ * The tool's own git directory for root ({ gitDir, workTree, generation, env }), or null when the
+ * folder holds no .git; throws the outside refusal when the builder cannot serve it (or cannot
+ * write its git directory).
+ */
+async function gitShadowFor(root) {
+  try {
+    return await shadowBuilderOfProcess().shadowFor(root);
+  } catch {
+    throw new Error('Command path is outside the repository');
+  }
+}
+
+/**
+ * git's answer with the tool's own git directory written as .git, as git writes a repository's own:
+ * a reply, a failure's 'Command failed' text included, never holds the tool's temporary folder.
+ */
+function withoutGeneration(text, shadow) {
+  const spellings = [
+    ...new Set([shadow.gitDir, shadow.generation, shadow.gitDir.split('/').join('\\')]),
+  ].sort((left, right) => right.length - left.length);
+  return spellings.reduce((result, spelling) => result.split(spelling).join('.git'), text);
+}
+
 async function bashTool(root, input) {
   const parsed = parseReadCommand(input.command || input.cmd);
   if (!parsed)
@@ -706,14 +753,22 @@ async function bashTool(root, input) {
     GIT_CONFIG_GLOBAL: osNull(),
     RG_CONFIG_PATH: '',
   });
-  const { stdout, stderr } = await startProgram(parsed.program, args, {
-    cwd: root,
-    env: parsed.program === 'git' ? gitEnvironment(env) : env,
-    timeout: 30_000,
-    maxBuffer: 2 * 1024 * 1024,
-    windowsHide: true,
-  });
-  return (stdout + stderr).slice(0, OUTPUT_LIMIT);
+  const shadow = parsed.program === 'git' ? await module.exports.gitShadowFor(root) : null;
+  const hide = text => (shadow ? withoutGeneration(text, shadow) : text);
+  let output;
+  try {
+    output = await startProgram(parsed.program, args, {
+      cwd: root,
+      env: parsed.program === 'git' ? gitEnvironment({ ...env, ...shadow?.env }) : env,
+      timeout: 30_000,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    });
+  } catch (error) {
+    if (shadow && typeof error?.message === 'string') error.message = hide(error.message);
+    throw error;
+  }
+  return hide(output.stdout + output.stderr).slice(0, OUTPUT_LIMIT);
 }
 
 const TOOLS = { Read: readTool, Glob: globTool, Grep: grepTool, Bash: bashTool };
@@ -734,6 +789,7 @@ function osNull() {
 
 module.exports = {
   executeTool,
+  gitShadowFor,
   isCommandSafe,
   parseReadCommand,
   safeResolvePath,

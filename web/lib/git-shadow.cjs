@@ -941,14 +941,24 @@ function createShadowBuilder({ base: parent = null, user = [] } = {}) {
   const generations = new Map();
   const removeBase = () => {
     if (base !== null) fs.rmSync(base, { recursive: true, force: true });
+    LIVE_BASES.delete(removeBase);
   };
 
+  // The base is made in parent, or in os.tmpdir() at the first build (in the hosted Workbench the
+  // profile's own temporary folder), and must be writable: a build writes every generation there.
   function baseFolder() {
     if (base === null) {
-      base = fs.realpathSync(
+      const made = fs.realpathSync(
         fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-')),
       );
-      process.once('exit', removeBase);
+      try {
+        fs.accessSync(made, fs.constants.W_OK);
+      } catch (error) {
+        fs.rmSync(made, { recursive: true, force: true });
+        throw error;
+      }
+      base = made;
+      removeAtExit(removeBase);
     }
     return base;
   }
@@ -1005,11 +1015,24 @@ function createShadowBuilder({ base: parent = null, user = [] } = {}) {
     },
     close() {
       removeBase();
-      process.removeListener('exit', removeBase);
       base = null;
       generations.clear();
     },
   };
+}
+
+// The removal of every live builder's base, run by one exit listener of the module (a process that
+// loads several copies of the tools, as the tests do, adds no listener per builder).
+const LIVE_BASES = new Set();
+let exitHooked = false;
+function removeAtExit(remove) {
+  if (!exitHooked) {
+    exitHooked = true;
+    process.once('exit', () => {
+      for (const each of [...LIVE_BASES]) each();
+    });
+  }
+  LIVE_BASES.add(remove);
 }
 
 module.exports = {

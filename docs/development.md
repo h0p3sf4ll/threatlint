@@ -487,18 +487,31 @@ closed values. git then starts with `GIT_DIR` naming that folder and
 change. So git reads no configuration, hook, attribute driver, merge driver,
 `info/grafts`, rebase state or link of the repository's own `.git`.
 
-- Wired: the command line's Bash tool (`_git_shadow_for` in
-  `src/threatlint/agent_tools.py`). The interim table above stays beside it
-  until the isolation replaces it.
+- Wired: the Bash tools of the command line (`_git_shadow_for` in
+  `src/threatlint/agent_tools.py`) and of the Workbench (`gitShadowFor` in
+  `web/lib/tools.cjs`). The interim table above stays beside them until the
+  isolation replaces it.
 - A folder the builder cannot serve (a `.git` link, a `.git` file other than
   an honest linked worktree's, a link at `HEAD`, the index, `packed-refs`,
   `refs` or the object store's folders, alternates that name a store, an
   unknown format) gets the outside refusal
-  (`Error: Access outside the selected repository is denied`) and no git
-  starts; so does a folder whose git directory the builder cannot write.
-- Every spelling of the tool's folder in git's answer is written `.git`, as
-  git writes a repository's own: `git rev-parse --git-common-dir` prints
-  `.git`, `--git-path info/exclude` prints `.git/info/exclude`.
+  (`Error: Access outside the selected repository is denied` in the command
+  line, `Tool error: Command path is outside the repository` in the
+  Workbench) and no git starts; so does a folder whose git directory the
+  builder cannot write, and a repository that holds the builder's own
+  temporary folder.
+- Where the folder lives: a base folder of the builder's own in the system's
+  temporary folder, made at the first git call and removed at exit. In the
+  hosted Workbench that is the profile's own temporary folder (the profile
+  worker sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where
+  the clones also live, each in a folder of its own: the builder checks that
+  its base is writable and that each reviewed folder and the base lie outside
+  each other.
+- Every spelling of the tool's folder in git's answer (the Workbench's
+  `Command failed` text included) is written `.git`, as git writes a
+  repository's own: `git rev-parse --git-common-dir` prints `.git`,
+  `--git-path info/exclude` prints `.git/info/exclude`, and the Workbench's
+  `git check-ignore -v` prints `.git/info/exclude:<line>:`.
 - What changes for an honest repository: whatever its own configuration
   shaped is gone (filter and text-conversion drivers do not run, pretty
   aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
