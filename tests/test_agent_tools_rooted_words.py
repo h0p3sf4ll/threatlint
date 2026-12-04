@@ -389,6 +389,35 @@ CORPUS = [
     ("head -n 1 -- -n/../../c/x", "outside", "outside"),
     ("cat -- -x/app.py", "runs", "runs"),
     ("git log -- -x/../../c/x", "runs", "runs"),
+    # Defect, pinned as it is today: a word that starts with "-" is judged only when it holds a
+    # slash, so one that climbs with backslashes to a file that exists (an MSYS2 program reads it
+    # as Win32 does, and -x need not exist), and one without a separator that is a link to a file
+    # outside the folder, are never judged, after "--" or before it, and the program opens the file.
+    ("cat -- '-x\\..\\..\\outside.txt'", "runs", "runs"),
+    ("head -n 1 -- '-nope\\..\\..\\outside.txt'", "runs", "runs"),
+    ("grep -rn x -- '-x\\..\\..\\..\\Windows\\win.ini'", "runs", "runs"),
+    ("cat '-x\\..\\..\\outside.txt'", "runs", "runs"),
+    ("cat -- -lnk", "runs", "runs"),
+    ("ls -- -lnk", "runs", "runs"),
+    ("find . -newer -lnk", "runs", "runs"),
+    ("wc -l -- -lnk", "runs", "runs"),
+    ("grep -rn x -- -lnk", "runs", "runs"),
+    # The same link without the dash is judged, as every word that names something that exists.
+    ("cat lnk", "outside", "outside"),
+    # Dash-leading words that name nothing that exists or a place inside the folder, and options.
+    ("cat -- '-x\\..\\..\\..\\Windows\\nothing.ini'", "runs", "runs"),
+    ("cat -- '-x\\app.py'", "runs", "runs"),
+    ("cat -- '-x\\..\\src\\app.py'", "runs", "runs"),
+    ("cat -- -notes", "runs", "runs"),
+    ("cat -- -x/../src/app.py", "runs", "runs"),
+    ("grep -rnF '-e..\\..\\..\\x' src", "runs", "runs"),
+    ("grep -e../../x src", "runs", "runs"),
+    ("ls -la src", "runs", "runs"),
+    ("grep -rn -i -e TODO -- src", "runs", "runs"),
+    ("git log -- -lnk", "runs", "runs"),
+    # An option whose whole word holds a slash is judged whole: its attached value climbs out.
+    ("grep -rn --regexp=../../../etc/passwd tests", "outside", "outside"),
+    ("grep -rnF -e/../../ src", "outside", "outside"),
     # git reads ".." the Win32 way, as the checks do (the measurement above).
     ("git log -- ../c/x", "outside", "runs"),
     ("git ls-files ..", "outside", "runs"),
@@ -404,30 +433,85 @@ PRESENT = {
     ],
     # A drive's root exists.
     "cat Q:..": ["Q:.."],
+    # The file a dash-leading word climbs to with backslashes exists (outside the folder), and
+    # so do the files inside it; the others name nothing.
+    "cat -- '-x\\..\\..\\outside.txt'": ["-x\\..\\..\\outside.txt"],
+    "head -n 1 -- '-nope\\..\\..\\outside.txt'": ["-nope\\..\\..\\outside.txt"],
+    "grep -rn x -- '-x\\..\\..\\..\\Windows\\win.ini'": ["-x\\..\\..\\..\\Windows\\win.ini"],
+    "cat '-x\\..\\..\\outside.txt'": ["-x\\..\\..\\outside.txt"],
+    "cat -- '-x\\app.py'": ["-x\\app.py"],
+    "cat -- '-x\\..\\src\\app.py'": ["-x\\..\\src\\app.py"],
+    "cat -- -notes": ["-notes"],
+}
+# A file outside every root of the corpus (a drive root's own drive is another one).
+OUTSIDE_FILE = "C:\\tl-fake\\outside.txt"
+# Words the stand-in answers as links to OUTSIDE_FILE, which exists.
+LINKS = {
+    command: [word]
+    for command, word in [
+        ("cat -- -lnk", "-lnk"),
+        ("ls -- -lnk", "-lnk"),
+        ("find . -newer -lnk", "-lnk"),
+        ("wc -l -- -lnk", "-lnk"),
+        ("grep -rn x -- -lnk", "-lnk"),
+        ("cat lnk", "lnk"),
+        ("git log -- -lnk", "-lnk"),
+    ]
 }
 
 
 @pytest.fixture
 def text_file_system(monkeypatch):
     """Every file-system call the validator makes, answered on the text alone and never made:
-    os.stat and os.lstat find a regular file only at a path in .present (normalized), and nothing
-    elsewhere; os.path.realpath gives the normalized text; os.readlink and subprocess.run fail the
-    test. So a root given as text (a drive root included) is never looked up."""
+    os.stat finds a regular file only at a path in .present (normalized), after following the
+    stand-in links in .links (a normalized path mapped to an absolute target), and nothing
+    elsewhere; os.lstat reports such a link as a link and os.readlink gives its target;
+    os.path.realpath gives the normalized text with the links followed; os.readlink of anything
+    else and subprocess.run fail the test. So a root given as text (a drive root included) is never
+    looked up."""
     import ntpath
     import stat as stat_module
 
     present: set[str] = set()
+    links: dict[str, str] = {}
     # Every path a stand-in was asked about, as given: the real call it stands for never runs.
     asked: list[str] = []
 
     def key(path) -> str:
         return ntpath.normcase(ntpath.normpath(os.fspath(path)))
 
+    def realpath(path, *args, **kwargs) -> str:
+        current = ntpath.normpath(os.fspath(path))
+        for _ in range(agent_tools._WINDOWS_LINK_HOPS):
+            folded = key(current)
+            link = next(
+                (name for name in links if folded == name or folded.startswith(name + "\\")),
+                None,
+            )
+            if link is None:
+                return current
+            current = ntpath.normpath(links[link] + current[len(link) :])
+        pytest.fail("the stand-in links loop")
+
+    def regular():
+        return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
     def stat(path, *args, **kwargs):
         asked.append(os.fspath(path))
-        if key(path) in present:
-            return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        if key(realpath(path)) in present:
+            return regular()
         raise FileNotFoundError(2, "answered on text", os.fspath(path))
+
+    def lstat(path, *args, **kwargs):
+        if key(path) in links:
+            asked.append(os.fspath(path))
+            return os.stat_result((stat_module.S_IFLNK | 0o777, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        return stat(path)
+
+    def readlink(path, *args, **kwargs) -> str:
+        if key(path) not in links:
+            pytest.fail("readlink")
+        return links[key(path)]
 
     def exists(path) -> bool:
         try:
@@ -437,14 +521,14 @@ def text_file_system(monkeypatch):
         return True
 
     monkeypatch.setattr(os, "stat", stat)
-    monkeypatch.setattr(os, "lstat", stat)
+    monkeypatch.setattr(os, "lstat", lstat)
     # A newer pathlib asks os.path.exists (on Windows a C function that never calls os.stat).
     for name in ("exists", "lexists", "isfile", "isdir"):
         monkeypatch.setattr(os.path, name, exists)
-    monkeypatch.setattr(os.path, "realpath", lambda path, *a, **k: ntpath.normpath(os.fspath(path)))
-    monkeypatch.setattr(os, "readlink", lambda *a, **k: pytest.fail("readlink"))
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    monkeypatch.setattr(os, "readlink", readlink)
     monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
-    return SimpleNamespace(present=present, key=key, asked=asked)
+    return SimpleNamespace(present=present, links=links, key=key, asked=asked)
 
 
 def _verdict(root: str, command: str) -> str:
@@ -473,12 +557,21 @@ def test_given_a_corpus_command_when_validated_at_an_ordinary_folder_and_at_a_dr
     text_file_system, command, ordinary, drive
 ):
     for root, expected in [(ORDINARY_ROOT, ordinary)] + [(d, drive) for d in DRIVE_ROOTS]:
-        text_file_system.present.clear()
-        for word in PRESENT.get(command, []):
-            text_file_system.present.add(
-                text_file_system.key(agent_tools._windows_reading(root, word))
-            )
+        _answer_on_text(text_file_system, root, command)
         assert _verdict(root, command) == expected, (root, command)
+
+
+def _answer_on_text(text_file_system, root: str, command: str) -> None:
+    """Makes the stand-in answer the command's PRESENT words and LINKS at root, and nothing else."""
+    text_file_system.present.clear()
+    text_file_system.links.clear()
+    for word in PRESENT.get(command, []):
+        text_file_system.present.add(text_file_system.key(agent_tools._windows_reading(root, word)))
+    for word in LINKS.get(command, []):
+        text_file_system.links[text_file_system.key(agent_tools._windows_reading(root, word))] = (
+            OUTSIDE_FILE
+        )
+        text_file_system.present.add(text_file_system.key(OUTSIDE_FILE))
 
 
 ROOTED_WORDS = [

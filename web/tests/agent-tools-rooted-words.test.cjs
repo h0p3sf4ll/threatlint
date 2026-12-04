@@ -40,22 +40,36 @@ function loadToolsWithFakeExecFile() {
 
 /**
  * Runs fn with every file-system call the tools make answered on the text alone and never made:
- * existsSync is true only for a path in `present` (compared resolved and in lower case), stat and
- * lstat find nothing, realpath gives the resolved text and readlink fails the test.
+ * existsSync is true only for a path in `present` (compared resolved and in lower case) once the
+ * stand-in links in `links` (such a key mapped to an absolute target) are followed, lstat finds
+ * such a link and nothing else, stat finds nothing, realpath gives the resolved text with the links
+ * followed, and readlink gives a link's target and fails the test for anything else.
  */
-async function withTextFileSystem(present, fn) {
+async function withTextFileSystem(present, fn, links = new Map()) {
   const names = ['existsSync', 'realpathSync', 'statSync', 'lstatSync', 'readlinkSync'];
   const originals = Object.fromEntries(names.map(name => [name, fs[name]]));
   const key = p => path.resolve(String(p)).toLowerCase();
   const missing = p => {
     throw Object.assign(new Error(`ENOENT: answered on text: ${p}`), { code: 'ENOENT' });
   };
-  fs.existsSync = p => present.has(key(p));
-  fs.realpathSync = p => path.resolve(String(p));
+  const realpath = p => {
+    let current = path.resolve(String(p));
+    for (let hops = 0; hops <= 32; hops += 1) {
+      const folded = current.toLowerCase();
+      const link = [...links.keys()].find(
+        name => folded === name || folded.startsWith(`${name}${path.sep}`),
+      );
+      if (link === undefined) return current;
+      current = path.resolve(links.get(link) + current.slice(link.length));
+    }
+    return assert.fail('the stand-in links loop');
+  };
+  fs.existsSync = p => present.has(key(realpath(p)));
+  fs.realpathSync = realpath;
   fs.realpathSync.native = fs.realpathSync;
   fs.statSync = missing;
-  fs.lstatSync = missing;
-  fs.readlinkSync = p => assert.fail(`readlink ${p}`);
+  fs.lstatSync = p => (links.has(key(p)) ? { isSymbolicLink: () => true } : missing(p));
+  fs.readlinkSync = p => (links.has(key(p)) ? links.get(key(p)) : assert.fail(`readlink ${p}`));
   try {
     return await fn();
   } finally {
@@ -215,6 +229,35 @@ const CORPUS = [
   ['head -n 1 -- -n/../../c/x', 'outside', 'outside', 'outside'],
   // A tail of this cluster is the rooted word /a.js, refused by the rule above.
   ['cat -- -x/a.js', 'outside', 'outside', 'outside'],
+  // A dash-leading word that climbs with backslashes: a tail of its cluster (..\..\outside.txt)
+  // climbs, after '--' or before it, whether or not the file it names exists.
+  [String.raw`cat -- '-x\..\..\outside.txt'`, 'outside', 'outside', 'outside'],
+  [String.raw`head -n 1 -- '-nope\..\..\outside.txt'`, 'outside', 'outside', 'outside'],
+  [String.raw`grep -rn x -- '-x\..\..\..\Windows\win.ini'`, 'outside', 'outside', 'outside'],
+  [String.raw`cat '-x\..\..\outside.txt'`, 'outside', 'outside', 'outside'],
+  [String.raw`cat -- '-x\..\..\..\Windows\nothing.ini'`, 'outside', 'outside', 'outside'],
+  [String.raw`grep -rnF '-e..\..\..\x' src`, 'outside', 'outside', 'outside'],
+  // A dash-leading word without a separator that is a link out of the folder exists, so it is
+  // judged, and the walk that follows links finds where it leads, as for the word without the dash.
+  ['cat -- -lnk', 'escapes', 'escapes', 'escapes'],
+  ['ls -- -lnk', 'escapes', 'escapes', 'escapes'],
+  ['find . -newer -lnk', 'escapes', 'escapes', 'escapes'],
+  ['wc -l -- -lnk', 'escapes', 'escapes', 'escapes'],
+  ['grep -rn x -- -lnk', 'escapes', 'escapes', 'escapes'],
+  ['cat lnk', 'escapes', 'escapes', 'escapes'],
+  ['git log -- -lnk', 'escapes', 'escapes', 'escapes'],
+  // Dash-leading words inside the folder, and options. The tails of '-x\a.js' name nothing that
+  // exists and hold no slash, so none is judged; one of '-x\..\src\a.js' (..\src\a.js) leaves the
+  // folder, as do the tails /../src/a.js (rooted) of -x/../src/a.js and ../../x of -e../../x.
+  [String.raw`cat -- '-x\a.js'`, 'runs', 'runs', 'runs'],
+  [String.raw`cat -- '-x\..\src\a.js'`, 'outside', 'outside', 'outside'],
+  ['cat -- -notes', 'runs', 'runs', 'runs'],
+  ['cat -- -x/../src/a.js', 'outside', 'outside', 'outside'],
+  ['grep -e../../x src', 'outside', 'outside', 'outside'],
+  ['ls -la src', 'runs', 'runs', 'runs'],
+  ['grep -rn -i -e TODO -- src', 'runs', 'runs', 'runs'],
+  ['grep -rn --regexp=../../../etc/passwd tests', 'outside', 'outside', 'outside'],
+  ['grep -rnF -e/../../ src', 'outside', 'outside', 'outside'],
   // git reads '..' the Win32 way, as the checks do (the measurement).
   ['git log -- ../c/x', 'outside', 'runs', 'runs'],
   ['git ls-files ..', 'outside', 'runs', 'runs'],
@@ -228,6 +271,31 @@ const PRESENT = {
   [String.raw`cat '\tl-fake\repo\src\a.js'`]: [String.raw`\tl-fake\repo\src\a.js`],
   // A drive's root exists.
   'cat {drive}..': [`${DRIVE}..`],
+  // The file a dash-leading word climbs to with backslashes exists (outside the folder), and so do
+  // the files inside it; the others name nothing.
+  [String.raw`cat -- '-x\..\..\outside.txt'`]: [String.raw`-x\..\..\outside.txt`],
+  [String.raw`head -n 1 -- '-nope\..\..\outside.txt'`]: [String.raw`-nope\..\..\outside.txt`],
+  [String.raw`grep -rn x -- '-x\..\..\..\Windows\win.ini'`]: [
+    String.raw`-x\..\..\..\Windows\win.ini`,
+  ],
+  [String.raw`cat '-x\..\..\outside.txt'`]: [String.raw`-x\..\..\outside.txt`],
+  [String.raw`cat -- '-x\a.js'`]: [String.raw`-x\a.js`],
+  [String.raw`cat -- '-x\..\src\a.js'`]: [String.raw`-x\..\src\a.js`],
+  'cat -- -notes': ['-notes'],
+};
+
+// A file outside every root of the corpus, on a third drive.
+const THIRD = ['T:', 'U:', 'V:'].find(drive => drive !== DRIVE && drive !== OTHER);
+const OUTSIDE_FILE = `${THIRD}\\tl-fake\\outside.txt`;
+// Words the stand-in answers as links to OUTSIDE_FILE, which exists.
+const LINKS = {
+  'cat -- -lnk': ['-lnk'],
+  'ls -- -lnk': ['-lnk'],
+  'find . -newer -lnk': ['-lnk'],
+  'wc -l -- -lnk': ['-lnk'],
+  'grep -rn x -- -lnk': ['-lnk'],
+  'cat lnk': ['lnk'],
+  'git log -- -lnk': ['-lnk'],
 };
 
 // Words that climb above a share root, handed to the functions that decide on text.
@@ -244,13 +312,14 @@ const spelled = command => command.replace('{drive}', DRIVE).replace('{other}', 
 
 async function verdict(root, command) {
   const { tools, calls } = loadToolsWithFakeExecFile();
-  const present = new Set(
-    (PRESENT[command] || []).map(word =>
-      path.resolve(tools.windowsReading(root, word).form).toLowerCase(),
-    ),
-  );
-  const result = await withTextFileSystem(present, () =>
-    tools.executeTool('Bash', { command: spelled(command) }, root),
+  const key = word => path.resolve(tools.windowsReading(root, word).form).toLowerCase();
+  const present = new Set((PRESENT[command] || []).map(key));
+  const links = new Map((LINKS[command] || []).map(word => [key(word), OUTSIDE_FILE]));
+  if (links.size) present.add(OUTSIDE_FILE.toLowerCase());
+  const result = await withTextFileSystem(
+    present,
+    () => tools.executeTool('Bash', { command: spelled(command) }, root),
+    links,
   );
   assert.ok(VERDICTS.has(result), `${command}: ${result}`);
   assert.equal(calls.length, VERDICTS.get(result) === 'runs' ? 1 : 0, command);
