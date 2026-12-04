@@ -1,10 +1,9 @@
 ---
-name: "Threat Model Report"
+name: threat-model-report
 description: "Generate a standardized, decision-ready AppSec threat model report for source code, a feature, service, architecture, or relevant configuration. Produces a two-tier report: executive summary with risk posture and top actions, plus a full technical threat register with STRIDE/OWASP/CWE mapping, attack chains, confidence levels, and a prioritized remediation roadmap."
+disable-model-invocation: true
 argument-hint: "Source code, feature, service, repository area, or architecture to analyze"
-agent: "AppSec Threat Modeler"
 ---
-
 Create a team-ready application security threat model report for the code, configuration, or architecture supplied in this chat. Treat the supplied target as the review scope and inspect directly relevant local context when needed. If no usable target is supplied, autonomously discover the repository, select an evidence-supported scope, and explain the selection before writing the report.
 
 ## Report Requirements

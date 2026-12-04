@@ -1,10 +1,9 @@
 ---
-name: "Discover Application Threat Model"
+name: discover-application-threat-model
 description: "Autonomously discover an unfamiliar repository's application architecture, select an evidence-supported security scope, and produce a two-tier AppSec threat model: executive summary with risk posture and top actions, plus a full technical threat register with attack chains, STRIDE/OWASP/CWE mapping, confidence levels, and a prioritized remediation roadmap."
+disable-model-invocation: true
 argument-hint: "Optional focus, risk area, or path; leave blank to discover the application"
-agent: "AppSec Threat Modeler"
 ---
-
 Start an initial threat model without assuming the user knows the application or can name a target. Autonomously inspect the repository, select an evidence-supported scope, and produce a two-tier report.
 
 ## Discovery Instructions
