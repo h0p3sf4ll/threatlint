@@ -611,15 +611,21 @@ function headOk(data, objectFormat, reftable) {
 
 // --- classification ----------------------------------------------------------------------------
 
+/**
+ * 'alternates' when objects/info/alternates names a store, judged as git judges each line: git
+ * trims nothing, so a line that is not exactly empty and does not start with '#' names a store (a
+ * line of a space, a tab, a carriage return, U+00A0, U+3000 or U+FEFF names the store
+ * objects/<those bytes>, whose own alternates git reads in turn). Read byte for byte (latin1).
+ */
 function alternatesProblem(objects) {
   const file = path.join(objects, 'info', 'alternates');
   if (lstatOrNull(file) === null) return '';
   const data = readPlain(file, METADATA_CAP);
   if (data === null) return 'alternates';
   return data
-    .toString('utf8')
+    .toString('latin1')
     .split('\n')
-    .some(line => line.trim() && !line.startsWith('#'))
+    .some(line => line !== '' && !line.startsWith('#'))
     ? 'alternates'
     : '';
 }

@@ -465,6 +465,28 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.equal(output, OUTSIDE);
   });
 
+  it("Scenario: Given an alternates line of a no-break space whose store names a sibling's when the Bash tool runs git show then plain git prints the sibling's blob and the tool refuses", async t => {
+    const sibling = scratchRepository(folder, 'sibling');
+    write(path.join(sibling.root, 'private.txt'), `${TOKEN} private\n`);
+    sibling.git('add', '-A');
+    sibling.git('commit', '-q', '--no-verify', '-m', 'private');
+    const blob = sibling.git('rev-parse', 'HEAD:private.txt');
+    const { root } = scratchRepository(folder, 'hostile');
+    const objects = path.join(root, '.git', 'objects');
+    const space = String.fromCharCode(0xa0);
+    // git trims nothing: the line names the store objects/<no-break space>, whose own alternates
+    // names the sibling's store.
+    write(path.join(objects, 'info', 'alternates'), `${space}\n`);
+    write(
+      path.join(objects, space, 'info', 'alternates'),
+      `${path.join(sibling.root, '.git', 'objects').split(path.sep).join('/')}\n`,
+    );
+    const control = plainGit(folder, root, ['show', blob]);
+    if (!control.includes(TOKEN)) return t.skip(`plain git does not reach it here: ${control}`);
+    const output = await loadRealTools().executeTool('Bash', { command: `git show ${blob}` }, root);
+    assert.equal(output, OUTSIDE);
+  });
+
   // git describe --dirty is proven in the command line suite: the process guard here allows only
   // the subcommands the suite needs, and describe is not one of them.
   for (const [command, words] of [

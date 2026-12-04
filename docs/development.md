@@ -533,8 +533,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   symlinked folder there, and nothing is refused.
 - A folder the builder cannot serve (a `.git` link, a `.git` file other than
   an honest linked worktree's, a link at `HEAD`, the index, `packed-refs`,
-  `refs` or the object store's folders, alternates that name a store, an
-  unknown format) gets the outside refusal
+  `refs` or the object store's folders, alternates that name a store, judged
+  as git reads them: git trims no line, so every line that is not exactly
+  empty and does not start with `#` names one, a line of a space, a tab or
+  U+00A0 included; an unknown format) gets the outside refusal
   (`Error: Access outside the selected repository is denied` in the command
   line, `Tool error: Command path is outside the repository` in the
   Workbench) and no git starts; so does a folder whose git directory the

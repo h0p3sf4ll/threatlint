@@ -405,6 +405,20 @@ def fanout_link(scratch: Scratch):
     return root, f"git show {blob}", Evidence(prints=TOKEN)
 
 
+def alternates_line_of_whitespace(scratch: Scratch):
+    """objects/info/alternates holds one line of a no-break space: git trims nothing and takes it
+    as the store objects/<that character>, whose own alternates names a sibling's store."""
+    sibling, blob = sibling_with_secret(scratch)
+    root = scratch.repo("hostile")
+    objects = root / ".git" / "objects"
+    scratch.write(objects / "info" / "alternates", chr(0xA0) + "\n")
+    scratch.write(
+        objects / chr(0xA0) / "info" / "alternates",
+        scratch.text(sibling / ".git" / "objects") + "\n",
+    )
+    return root, f"git show {blob}", Evidence(prints=TOKEN)
+
+
 def pack_link(scratch: Scratch):
     sibling, blob = sibling_with_secret(scratch)
     scratch.git(sibling, "repack", "-a", "-d", "-q")
@@ -908,6 +922,9 @@ ROWS = [
     # which serves no object store holding a link (no git starts).
     Row("fan-out-folder-link", fanout_link, CLOSED),
     Row("pack-file-link", pack_link, CLOSED),
+    # An alternates line made only of whitespace: closed by the builder, which judges each line as
+    # git does (one that is not empty and does not start with '#' names a store).
+    Row("alternates-line-of-whitespace", alternates_line_of_whitespace, CLOSED),
     # (h) a folder without a .git of its own: closed by GIT_DIR=.git, so git searches no parent.
     Row("folder-inside-a-repository", folder_inside_repository, CLOSED),
     Row("enclosing-repository-filter", enclosing_filter, CLOSED),

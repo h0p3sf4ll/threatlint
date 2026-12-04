@@ -600,6 +600,10 @@ def head_ok(data: bytes | None, object_format: str, reftable: bool) -> bool:
 
 
 def _alternates_problem(objects: str) -> str:
+    """'alternates' when objects/info/alternates names a store, judged as git judges each line:
+    git trims nothing, so a line that is not exactly empty and does not start with '#' names a
+    store (a line of a space, a tab, a carriage return, U+00A0, U+3000 or U+FEFF names the store
+    objects/<those bytes>, whose own alternates git reads in turn)."""
     path = os.path.join(objects, "info", "alternates")
     info = lstat_or_none(path)
     if info is None:
@@ -607,8 +611,8 @@ def _alternates_problem(objects: str) -> str:
     data = read_plain(path, METADATA_CAP)
     if data is None:
         return "alternates"
-    lines = data.decode("utf-8", "replace").split("\n")
-    return "alternates" if any(line.strip() and not line.startswith("#") for line in lines) else ""
+    lines = data.split(b"\n")
+    return "alternates" if any(line and not line.startswith(b"#") for line in lines) else ""
 
 
 def _optional_regular(path: str) -> bool:

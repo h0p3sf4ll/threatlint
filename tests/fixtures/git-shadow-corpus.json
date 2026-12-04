@@ -1163,6 +1163,90 @@
       "reason": ""
     },
     {
+      "id": "alternates-line-of-a-no-break-space",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# git takes every other line as a store\n\u00a0\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
+      "id": "alternates-line-of-an-ideographic-space",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# git takes every other line as a store\n\u3000\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
+      "id": "alternates-line-of-a-byte-order-mark",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# git takes every other line as a store\n\ufeff\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
+      "id": "alternates-line-of-a-tab",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# git takes every other line as a store\n\t\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
+      "id": "alternates-line-of-a-space",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# git takes every other line as a store\n \n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
+      "id": "alternates-line-of-a-carriage-return",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# git takes every other line as a store\n\r\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
       "id": "config-is-a-folder",
       "files": {
         ".git/HEAD": "ref: refs/heads/main\n",
