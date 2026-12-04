@@ -56,6 +56,8 @@ LOG_TAIL = 256 * 1024
 REFTABLE_CAP = 512 * 1024 * 1024
 LINK_HOPS = 40
 KEPT_GENERATIONS = 3
+GIT_TIMEOUT = 30
+LISTING_CAP = 256 * 1024 * 1024
 PSEUDO_REFS = ("ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 # Refs git keeps per worktree: a linked worktree's own, in its admin folder.
 PER_WORKTREE = ("refs/bisect/", "refs/worktree/", "refs/rewritten/")
@@ -903,6 +905,125 @@ def fingerprint(classification: Classification, user: tuple[tuple[str, str], ...
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 
+# --- the index listing -----------------------------------------------------------------------
+
+
+def _git_env(generation: str) -> dict[str, str]:
+    """The environment of the builder's own git: the generation alone, no system or global
+    configuration, no transport (git's whole configuration is the generation's own)."""
+    from threatlint.kernel.program_search import with_program_search
+
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
+    env.update(
+        GIT_DIR=generation,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_NO_LAZY_FETCH="1",
+        GIT_ALLOW_PROTOCOL="none",
+        GIT_TERMINAL_PROMPT="0",
+        LANG="C",
+    )
+    return with_program_search(env)
+
+
+def _run_git(generation: str, args: list[str], stdin: bytes | None = None) -> bytes | None:
+    """git started for the generation alone (its working folder is the generation, so git can reach
+    nothing else), with the given input or none, a timeout and an output cap; its output, or None
+    when it cannot start, times out, fails or answers more than the cap."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as answer:
+        given.write(stdin or b"")
+        given.seek(0)
+        try:
+            done = subprocess.run(
+                ["git", "--no-optional-locks", *args],
+                cwd=generation,
+                env=_git_env(generation),
+                stdin=given if stdin is not None else subprocess.DEVNULL,
+                stdout=answer,
+                stderr=subprocess.DEVNULL,
+                timeout=GIT_TIMEOUT,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if done.returncode != 0 or answer.tell() > LISTING_CAP:
+            return None
+        answer.seek(0)
+        return answer.read()
+
+
+def list_index(generation: str) -> bytes | None:
+    """git ls-files -s -z of the generation's copy of the index, or None when git cannot list it."""
+    return _run_git(generation, ["ls-files", "-s", "-z"])
+
+
+def parse_listing(data: bytes) -> list[tuple[str, str]] | None:
+    """(mode, name) of every entry of git ls-files -s -z output, or None when a record is not in
+    git's form (mode, object id and stage, a tab, the name)."""
+    entries = []
+    for record in data.split(b"\0"):
+        if not record:
+            continue
+        head, tab, raw = record.partition(b"\t")
+        fields = head.split(b" ")
+        if not tab or len(fields) != 3 or not fields[0].isdigit():
+            return None
+        try:
+            name = raw.decode("utf-8") if _WINDOWS else os.fsdecode(raw)
+        except UnicodeDecodeError:
+            return None
+        entries.append((fields[0].decode("ascii"), name))
+    return entries
+
+
+def index_name_refused(name: str) -> bool:
+    """An index name git could open outside the folder or read differently: empty, absolute, an
+    empty, '.' or '..' part; on Windows a backslash, a colon or a part that is a device word."""
+    parts = name.split("/")
+    if not name or name.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        return True
+    return _WINDOWS and (
+        "\\" in name or ":" in name or any(_is_windows_device(part) for part in parts)
+    )
+
+
+def index_problem(root: str, names: list[str]) -> str:
+    """Why the index's names are not served, or '': a refused name ('index-name'), or a folder on
+    the way to a name that is a link leading outside the root ('index-link'). Every folder is
+    looked at once, parents first, each link resolved by walk_links."""
+    if any(index_name_refused(name) for name in names):
+        return "index-name"
+    folders = sorted(
+        {
+            "/".join(parts[:depth])
+            for parts in (n.split("/") for n in names)
+            for depth in range(1, len(parts))
+        },
+        key=lambda folder: (folder.count("/"), folder),
+    )
+    real: dict[str, str | None] = {"": root}
+    for folder in folders:
+        parent, _, last = folder.rpartition("/")
+        base = real.get(parent)
+        if base is None:
+            real[folder] = None
+            continue
+        try:
+            walked, found = walk_links(base, last)
+        except NotServed:
+            return "index-link"
+        if not found:
+            real[folder] = None
+        elif not _inside(walked, root):
+            return "index-link"
+        else:
+            real[folder] = walked
+    return ""
+
+
 # --- generations -----------------------------------------------------------------------------
 
 
@@ -927,12 +1048,20 @@ def _inside(path: str, folder: str) -> bool:
 class ShadowBuilder:
     """One generation per fingerprint of each root under a base folder of the builder's own, made
     on first use outside every reviewed folder and removed at exit; a lock per root, so the four
-    tool calls a model may run at once build a root's generation once."""
+    tool calls a model may run at once build a root's generation once. list_index lists the
+    generation's copy of the index (git ls-files -s -z through the generation alone); a test may
+    give its own."""
 
-    def __init__(self, base: str | None = None, user: tuple[tuple[str, str], ...] = ()):
+    def __init__(
+        self,
+        base: str | None = None,
+        user: tuple[tuple[str, str], ...] = (),
+        list_index=list_index,
+    ):
         self._parent = base
         self._base: str | None = None
         self._user = tuple(user)
+        self._list_index = list_index
         self._lock = threading.Lock()
         self._roots: dict[str, threading.Lock] = {}
         self._generations: dict[str, list[tuple[str, str]]] = {}
@@ -980,6 +1109,7 @@ class ShadowBuilder:
             os.makedirs(generation)
             try:
                 build_generation(root, classification, generation, self._user)
+                self._check_index(root, generation)
             except BaseException:
                 shutil.rmtree(generation, ignore_errors=True)
                 raise
@@ -988,6 +1118,20 @@ class ShadowBuilder:
                 shutil.rmtree(old, ignore_errors=True)
             del known[:-KEPT_GENERATIONS]
             return Shadow(generation.replace("\\", "/"), root, generation)
+
+    def _check_index(self, root: str, generation: str) -> list[tuple[str, str]]:
+        """The entries of the generation's copy of the index, every name checked (index_problem);
+        raises NotServed when git cannot list it or a name is refused. No index: no entries."""
+        if not os.path.isfile(os.path.join(generation, "index")):
+            return []
+        data = self._list_index(generation)
+        entries = None if data is None else parse_listing(data)
+        if entries is None:
+            raise NotServed("index-listing")
+        problem = index_problem(root, [name for _mode, name in entries])
+        if problem:
+            raise NotServed(problem)
+        return entries
 
     def close(self) -> None:
         with self._lock:

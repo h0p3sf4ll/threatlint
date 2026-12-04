@@ -759,9 +759,10 @@ ROWS = [
         linked_git_file("rebase-merge/head-name", f"{TOKEN}\n", "git status", rebase_state),
         CLOSED,
     ),
-    # (e) a crafted index entry that leaves the folder: open.
-    Row("crafted-index-diff", crafted_index("git diff"), OPEN),
-    Row("crafted-index-grep", crafted_index(f"git grep -n {TOKEN}"), OPEN),
+    # (e) a crafted index entry that leaves the folder: closed by the builder, which checks every
+    # name of its copy of the index (no git starts).
+    Row("crafted-index-diff", crafted_index("git diff"), CLOSED),
+    Row("crafted-index-grep", crafted_index(f"git grep -n {TOKEN}"), CLOSED),
     # (f) a submodule's own filter, when git looks into the submodule: open.
     Row("submodule-describe-dirty", submodule_filter("git describe --dirty --always"), OPEN),
     Row("submodule-status", submodule_filter("git status"), OPEN),

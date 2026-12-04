@@ -277,9 +277,26 @@ print(round((built - started) * 1000, 2), round((reused - built) * 1000, 2))
 """
 
 
+def _bench_index(entries: int = 40_000) -> bytes:
+    """A version-2 index of entries names in 200 folders (src/dNNN/fNNNNN.txt), zero stat data and
+    one made-up object id, sorted as git sorts them."""
+    import hashlib
+    import struct
+
+    head = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes(20)
+    parts = [b"DIRC" + struct.pack(">II", 2, entries)]
+    for n in range(entries):
+        name = f"src/d{n // 200:03}/f{n:05}.txt".encode()
+        entry = head + struct.pack(">H", len(name)) + name
+        parts.append(entry + bytes(8 - len(entry) % 8))
+    body = b"".join(parts)
+    return body + hashlib.sha1(body).digest()
+
+
 def _shadow_repository(home: str) -> tuple[Path, dict]:
-    """A repository written by hand in the private home (the builder starts no git): 10,000 packed refs,
-    500 loose branches and 500 loose tags, a 4 MiB index and a 2 MiB logs/HEAD."""
+    """A repository written by hand in the private home: 10,000 packed refs, 500 loose branches and
+    500 loose tags, an index of 40,000 entries in 200 folders (the builder lists it with one git
+    ls-files, the only git it starts) and a 2 MiB logs/HEAD."""
     root = Path(home) / "git-shadow-repo"
     git = root / ".git"
     if not git.exists():
@@ -296,11 +313,17 @@ def _shadow_repository(home: str) -> tuple[Path, dict]:
         for n in range(500):
             (git / "refs" / "heads" / f"topic-{n:03}").write_bytes(f"{n + 2:040x}\n".encode())
             (git / "refs" / "tags" / f"v{n:03}").write_bytes(f"{n + 600:040x}\n".encode())
-        (git / "index").write_bytes(b"DIRC" + bytes(4 * 1024 * 1024))
+        (git / "index").write_bytes(_bench_index())
         line = f"{0:040x} {1:040x} Bench <bench@example.invalid> 1767225600 +0000\tcommit\n"
         (git / "logs").mkdir()
         (git / "logs" / "HEAD").write_bytes(line.encode() * (2 * 1024 * 1024 // len(line)))
-    return root, {"packedRefs": 10_000, "looseRefs": 1001, "indexBytes": 4 * 1024 * 1024 + 4}
+    index = (git / "index").stat().st_size
+    return root, {
+        "packedRefs": 10_000,
+        "looseRefs": 1001,
+        "indexEntries": 40_000,
+        "indexBytes": index,
+    }
 
 
 def _git_shadow(field: int, name: str) -> Callable[[int, str], dict]:
@@ -381,7 +404,8 @@ BENCHES: tuple[Bench, ...] = (
         "git-shadow-build",
         "ms",
         "The git isolation's builder: a first build of the tool's own git directory for a generated "
-        "repository (10,000 packed and 1,001 loose refs, a 4 MiB index), in one process",
+        "repository (10,000 packed and 1,001 loose refs, an index of 40,000 entries that git lists "
+        "once), in one process",
         _git_shadow(0, "git-shadow-build"),
     ),
     Bench(

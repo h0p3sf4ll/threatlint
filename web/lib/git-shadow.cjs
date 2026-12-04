@@ -39,6 +39,8 @@ const LOG_TAIL = 256 * 1024;
 const REFTABLE_CAP = 512 * 1024 * 1024;
 const LINK_HOPS = 40;
 const KEPT_GENERATIONS = 3;
+const GIT_TIMEOUT_MS = 30_000;
+const LISTING_CAP = 256 * 1024 * 1024;
 const PSEUDO_REFS = ['ORIG_HEAD', 'FETCH_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
 // Refs git keeps per worktree: a linked worktree's own, in its admin folder.
 const PER_WORKTREE = ['refs/bisect/', 'refs/worktree/', 'refs/rewritten/'];
@@ -926,6 +928,155 @@ function fingerprint(classification, user = []) {
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
+// --- the index listing -------------------------------------------------------------------------
+
+/**
+ * The environment of the builder's own git: the generation alone, no system or global
+ * configuration, no transport (git's whole configuration is the generation's own).
+ */
+function gitEnv(generation) {
+  const { withProgramSearch } = require('./program-search.cjs');
+  const env = {};
+  for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR'])
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  return withProgramSearch({
+    ...env,
+    GIT_DIR: generation,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' : '/dev/null',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: 'none',
+    GIT_TERMINAL_PROMPT: '0',
+    LANG: 'C',
+  });
+}
+
+/**
+ * git started for the generation alone (its working folder is the generation, so git can reach
+ * nothing else), with the given input or a closed one, a timeout and an output cap; resolves to
+ * its output, or null when it cannot start, times out, fails or answers more than the cap.
+ */
+function runGit(generation, args, input = null) {
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = require('node:child_process').execFile(
+        'git',
+        ['--no-optional-locks', ...args],
+        {
+          cwd: generation,
+          env: gitEnv(generation),
+          encoding: 'buffer',
+          maxBuffer: LISTING_CAP,
+          timeout: GIT_TIMEOUT_MS,
+          windowsHide: true,
+        },
+        (error, stdout) => resolve(error ? null : stdout),
+      );
+    } catch {
+      resolve(null);
+      return;
+    }
+    child.stdin?.on('error', () => {});
+    if (input === null) child.stdin?.destroy();
+    else child.stdin?.end(input);
+  });
+}
+
+/** git ls-files -s -z of the generation's copy of the index, or null when git cannot list it. */
+const listIndex = generation => runGit(generation, ['ls-files', '-s', '-z']);
+
+/**
+ * [mode, name] of every entry of git ls-files -s -z output, or null when a record is not in git's
+ * form (mode, object id and stage, a tab, the name) or a name is not UTF-8.
+ */
+function parseListing(data) {
+  const entries = [];
+  let start = 0;
+  while (start < data.length) {
+    let end = data.indexOf(0, start);
+    if (end === -1) end = data.length;
+    const record = data.subarray(start, end);
+    start = end + 1;
+    if (!record.length) continue;
+    const tab = record.indexOf(0x09);
+    const fields = tab === -1 ? [] : record.subarray(0, tab).toString('latin1').split(' ');
+    if (fields.length !== 3 || !/^[0-9]+$/.test(fields[0])) return null;
+    const name = decodeStrict(record.subarray(tab + 1));
+    if (name === null) return null;
+    entries.push([fields[0], name]);
+  }
+  return entries;
+}
+
+/**
+ * An index name git could open outside the folder or read differently: empty, absolute, an empty,
+ * '.' or '..' part; on Windows a backslash, a colon or a part that is a device word.
+ */
+function indexNameRefused(name) {
+  const parts = name.split('/');
+  if (!name || name.startsWith('/') || parts.some(part => ['', '.', '..'].includes(part)))
+    return true;
+  return WINDOWS && (/[\\:]/.test(name) || parts.some(isWindowsDevice));
+}
+
+/**
+ * Why the index's names are not served, or '': a refused name ('index-name'), or a folder on the
+ * way to a name that is a link leading outside the root ('index-link'). Every folder is looked at
+ * once, parents first, each link resolved by walkLinks.
+ */
+function indexProblem(root, names) {
+  if (names.some(indexNameRefused)) return 'index-name';
+  const folders = new Set();
+  for (const name of names) {
+    const parts = name.split('/');
+    for (let depth = 1; depth < parts.length; depth++) folders.add(parts.slice(0, depth).join('/'));
+  }
+  const depthOf = folder => folder.split('/').length;
+  const ordered = [...folders].sort((left, right) =>
+    depthOf(left) !== depthOf(right)
+      ? depthOf(left) - depthOf(right)
+      : Buffer.compare(Buffer.from(left), Buffer.from(right)),
+  );
+  const real = new Map([['', root]]);
+  for (const folder of ordered) {
+    const cut = folder.lastIndexOf('/');
+    const base = real.get(cut === -1 ? '' : folder.slice(0, cut));
+    if (base === null || base === undefined) {
+      real.set(folder, null);
+      continue;
+    }
+    let walked;
+    try {
+      walked = walkLinks(base, folder.slice(cut + 1));
+    } catch (error) {
+      if (error instanceof NotServed) return 'index-link';
+      throw error;
+    }
+    if (!walked.found) real.set(folder, null);
+    else if (!inside(walked.path, root)) return 'index-link';
+    else real.set(folder, walked.path);
+  }
+  return '';
+}
+
+/**
+ * The entries of the generation's copy of the index, every name checked (indexProblem); throws
+ * NotServed when git cannot list it or a name is refused. No index: no entries.
+ */
+async function checkIndex(root, generation, list) {
+  if (!fs.existsSync(path.join(generation, 'index'))) return [];
+  const data = await list(generation);
+  const entries = data === null ? null : parseListing(data);
+  if (entries === null) throw new NotServed('index-listing');
+  const problem = indexProblem(
+    root,
+    entries.map(([, name]) => name),
+  );
+  if (problem) throw new NotServed(problem);
+  return entries;
+}
+
 // --- generations -------------------------------------------------------------------------------
 
 /**
@@ -935,7 +1086,7 @@ function fingerprint(classification, user = []) {
  * shadowFor resolves to { gitDir, workTree, generation, env } for a served folder, null for one
  * without git data, and rejects with NotServed otherwise.
  */
-function createShadowBuilder({ base: parent = null, user = [] } = {}) {
+function createShadowBuilder({ base: parent = null, user = [], listIndex: list = listIndex } = {}) {
   let base = null;
   const queues = new Map();
   const generations = new Map();
@@ -968,7 +1119,7 @@ function createShadowBuilder({ base: parent = null, user = [] } = {}) {
     return { gitDir, workTree: root, generation, env: { GIT_DIR: gitDir, GIT_WORK_TREE: root } };
   };
 
-  function build(root) {
+  async function build(root) {
     const classification = classify(root);
     if (classification.kind === 'no-git-data') return null;
     if (classification.kind !== 'served') throw new NotServed(classification.reason);
@@ -988,6 +1139,7 @@ function createShadowBuilder({ base: parent = null, user = [] } = {}) {
     fs.mkdirSync(generation);
     try {
       module.exports.buildGeneration(root, classification, generation, user);
+      await checkIndex(root, generation, list);
     } catch (error) {
       fs.rmSync(generation, { recursive: true, force: true });
       throw error;
@@ -1052,4 +1204,8 @@ module.exports = {
   fingerprint,
   createShadowBuilder,
   inside,
+  indexNameRefused,
+  parseListing,
+  indexProblem,
+  listIndex,
 };

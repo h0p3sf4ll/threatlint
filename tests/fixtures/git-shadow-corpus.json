@@ -3,7 +3,8 @@
     "The cases both runtimes' git builders must meet byte for byte: src/threatlint/git_shadow.py (tests/test_git_shadow.py) and web/lib/git-shadow.cjs (web/tests/git-shadow.test.cjs). Neither suite starts git for these rows.",
     "reader: a configuration text (and a config.worktree text) read by the strict reader, the settings it keeps, and the configuration text the builder writes for them into the generation folder named by 'generation', with the user's own line endings given by 'user'.",
     "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device.",
-    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo')."
+    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo').",
+    "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs."
   ],
   "generation": "/shadow-base/0123456789ab-0123456789abcdef",
   "reader": [
@@ -1177,6 +1178,77 @@
       "links": [],
       "kind": "not-served",
       "reason": "gitfile-not-linked-worktree"
+    }
+  ],
+  "indexNames": [
+    {
+      "name": "a.txt",
+      "refused": false
+    },
+    {
+      "name": "src/app/main.py",
+      "refused": false
+    },
+    {
+      "name": "weird name with spaces.txt",
+      "refused": false
+    },
+    {
+      "name": "../x",
+      "refused": true
+    },
+    {
+      "name": "src/../../x",
+      "refused": true
+    },
+    {
+      "name": "/etc/passwd",
+      "refused": true
+    },
+    {
+      "name": "",
+      "refused": true
+    },
+    {
+      "name": "a//b",
+      "refused": true
+    },
+    {
+      "name": "./a",
+      "refused": true
+    },
+    {
+      "name": "a/.",
+      "refused": true
+    },
+    {
+      "name": "a/",
+      "refused": true
+    },
+    {
+      "name": "a\\..\\..\\x",
+      "refused": false,
+      "windows": true
+    },
+    {
+      "name": "C:/x",
+      "refused": false,
+      "windows": true
+    },
+    {
+      "name": "src/con/x.txt",
+      "refused": false,
+      "windows": true
+    },
+    {
+      "name": "src/aux.txt",
+      "refused": false,
+      "windows": true
+    },
+    {
+      "name": "name:stream",
+      "refused": false,
+      "windows": true
     }
   ]
 }

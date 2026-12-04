@@ -500,6 +500,14 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   Workbench) and no git starts; so does a folder whose git directory the
   builder cannot write, and a repository that holds the builder's own
   temporary folder.
+- The index's names: at each build the builder lists its copy of the index
+  once with `git ls-files -s -z` (git started for the generation alone, with
+  closed input, a 30-second limit and a 256 MiB cap on its answer) and does
+  not serve a folder whose index names a path that is empty or absolute,
+  has an empty, `.` or `..` part, on Windows holds a backslash, a colon or a
+  device word, or lies below a folder link (a junction or symbolic link) that
+  leads outside the folder, nor one whose index git cannot list: such a name
+  would make `git diff` or `git grep` read a file outside the folder.
 - A folder without a `.git` of its own starts git with `GIT_DIR=.git` (the
   working folder is the reviewed folder), so git searches neither the parent
   folders nor the folder itself as a bare repository: every command that

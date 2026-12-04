@@ -10,8 +10,10 @@ what starts; rows with real git run only in scratch repositories in each test's 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -249,6 +251,78 @@ def test_given_a_repository_whose_configuration_names_an_outside_work_tree_when_
     write(root / "inside-new.txt", "new\n")
     reply = agent_tools._tool_bash(str(root), "git status --porcelain")
     assert reply == "?? inside-new.txt\n"
+
+
+def crafted_index(root: Path, names: list[str]) -> None:
+    """A version-2 index written by hand whose entries name names (zero stat data, one blob)."""
+    oid = bytes.fromhex("8baef1b4abc478178b004d62031cf7fe6db6f903")
+    body = b"DIRC" + struct.pack(">II", 2, len(names))
+    for name in sorted(names, key=lambda item: item.encode()):
+        encoded = name.encode()
+        entry = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + oid
+        entry += struct.pack(">H", min(len(encoded), 0xFFF)) + encoded
+        body += entry + b"\0" * (8 - (len(entry) % 8))
+    (root / ".git" / "index").write_bytes(body + hashlib.sha1(body).digest())
+
+
+def link_folder(link: Path, target: Path) -> None:
+    """A link to a folder: a junction on Windows (no privilege needed), a symlink elsewhere."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@needs_git
+@pytest.mark.parametrize("name", ["../outside/x", "/etc/passwd", "a//b"])
+def test_given_an_index_name_that_leaves_the_folder_when_bash_runs_git_then_the_outside_refusal_answers(
+    tmp_path, monkeypatch, name
+):
+    root = committed(tmp_path, monkeypatch)
+    crafted_index(root, ["a.txt", name])
+    assert agent_tools._tool_bash(str(root), "git diff") == REFUSAL
+
+
+@needs_git
+def test_given_an_index_git_cannot_list_when_bash_runs_git_then_the_outside_refusal_answers(
+    tmp_path, monkeypatch
+):
+    root = committed(tmp_path, monkeypatch)
+    (root / ".git" / "index").write_bytes(b"DIRC-not-an-index")
+    assert agent_tools._tool_bash(str(root), "git log -1 --format=%s") == REFUSAL
+
+
+@needs_git
+def test_given_an_index_entry_below_a_folder_link_that_leads_outside_when_bash_runs_git_then_the_outside_refusal_answers(
+    tmp_path, monkeypatch
+):
+    root = committed(tmp_path, monkeypatch)
+    env = scratch_env(tmp_path)
+    write(root / "linked" / "x.txt", "inside\n")
+    git(root, env, "add", "-A")
+    git(root, env, "commit", "-q", "-m", "linked")
+    shutil.rmtree(root / "linked")
+    outside = tmp_path / "outside"
+    write(outside / "x.txt", "OUTSIDE-TOKEN-91d4\n")
+    link_folder(root / "linked", outside)
+    assert agent_tools._tool_bash(str(root), "git diff") == REFUSAL
+
+
+@needs_git
+def test_given_an_index_entry_below_a_folder_link_that_stays_inside_when_bash_runs_git_then_git_answers(
+    tmp_path, monkeypatch
+):
+    root = committed(tmp_path, monkeypatch)
+    env = scratch_env(tmp_path)
+    write(root / "linked" / "x.txt", "inside\n")
+    git(root, env, "add", "-A")
+    git(root, env, "commit", "-q", "-m", "linked")
+    write(root / "real" / "x.txt", "inside\n")
+    shutil.rmtree(root / "linked")
+    link_folder(root / "linked", root / "real")
+    assert agent_tools._tool_bash(str(root), "git log -1 --format=%s") == "linked\n"
 
 
 @needs_git

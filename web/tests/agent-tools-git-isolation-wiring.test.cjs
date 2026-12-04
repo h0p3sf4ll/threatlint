@@ -236,6 +236,29 @@ function plainGit(top, root, args) {
 }
 
 const TOKEN = 'OUTSIDE-TOKEN-5c2e';
+
+/** A version-2 index written by hand whose entries name names (zero stat data, one blob). */
+function craftedIndex(root, names) {
+  const crypto = require('node:crypto');
+  const entries = [...names]
+    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
+    .map(name => {
+      const head = Buffer.alloc(40);
+      head.writeUInt32BE(0o100644, 24);
+      const encoded = Buffer.from(name);
+      const flags = Buffer.alloc(2);
+      flags.writeUInt16BE(Math.min(encoded.length, 0xfff));
+      const entry = Buffer.concat([head, Buffer.alloc(20, 0x8b), flags, encoded]);
+      return Buffer.concat([entry, Buffer.alloc(8 - (entry.length % 8))]);
+    });
+  const header = Buffer.alloc(12);
+  header.write('DIRC', 0, 'latin1');
+  header.writeUInt32BE(2, 4);
+  header.writeUInt32BE(names.length, 8);
+  const body = Buffer.concat([header, ...entries]);
+  const digest = crypto.createHash('sha1').update(body).digest();
+  fs.writeFileSync(path.join(root, '.git', 'index'), Buffer.concat([body, digest]));
+}
 const VECTORS = [
   {
     id: 'mailmap.file naming an outside mailmap',
@@ -363,6 +386,44 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.match(output, /^Tool error: Command failed: /);
     assert.doesNotMatch(output, /not a git repository/);
   });
+
+  for (const name of ['../outside/x', '/etc/passwd', 'a//b']) {
+    it(`Scenario: Given the index name ${name} when the Bash tool runs git then the outside refusal answers`, async () => {
+      const { root } = scratchRepository(folder);
+      craftedIndex(root, ['a.txt', name]);
+      const output = await loadRealTools().executeTool('Bash', { command: 'git diff' }, root);
+      assert.equal(output, OUTSIDE);
+    });
+  }
+
+  it('Scenario: Given an index git cannot list when the Bash tool runs git then the outside refusal answers', async () => {
+    const { root } = scratchRepository(folder);
+    fs.writeFileSync(path.join(root, '.git', 'index'), 'DIRC-not-an-index');
+    const output = await loadRealTools().executeTool('Bash', { command: 'git log -1' }, root);
+    assert.equal(output, OUTSIDE);
+  });
+
+  for (const [where, leadsOutside] of [
+    ['outside the folder', true],
+    ['inside the folder', false],
+  ]) {
+    it(`Scenario: Given an index entry below a folder link that leads ${where} when the Bash tool runs git then ${leadsOutside ? 'the outside refusal answers' : 'git answers'}`, async () => {
+      const { root, git } = scratchRepository(folder);
+      write(path.join(root, 'linked', 'x.txt'), 'inside\n');
+      git('add', '-A');
+      git('commit', '-q', '--no-verify', '-m', 'linked');
+      fs.rmSync(path.join(root, 'linked'), { recursive: true });
+      const target = leadsOutside ? path.join(folder, 'outside') : path.join(root, 'real');
+      write(path.join(target, 'x.txt'), `${TOKEN}\n`);
+      fs.symlinkSync(target, path.join(root, 'linked'), 'junction');
+      const output = await loadRealTools().executeTool(
+        'Bash',
+        { command: "git log -1 '--format=%s'" },
+        root,
+      );
+      assert.equal(output, leadsOutside ? OUTSIDE : 'linked\n');
+    });
+  }
 
   it('Scenario: Given info/grafts as a link to an outside file when the Bash tool runs git log then the outside text is not read', async t => {
     const { root } = scratchRepository(folder);

@@ -28,6 +28,14 @@ CORPUS = json.loads(
 )
 WINDOWS = os.name == "nt"
 SHA1 = "a" * 40
+
+
+def NO_ENTRIES(generation: str) -> bytes:
+    """The listing of an index without entries: the hand-made repositories hold a made-up
+    index git cannot read, and these rows start no program."""
+    return b""
+
+
 OLD = 1_000_000_000
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
@@ -58,6 +66,29 @@ def test_given_packed_and_loose_refs_when_the_builder_packs_them_then_the_file_i
     text, symbolic = git_shadow.packed_refs(packed, loose, case["objectFormat"])
     assert text.decode() == case["packedRefs"]
     assert {name: data.decode() for name, data in symbolic.items()} == case["symbolic"]
+
+
+@pytest.mark.parametrize("case", CORPUS["indexNames"], ids=lambda case: repr(case["name"]))
+def test_given_an_index_name_when_the_index_is_copied_then_the_corpus_decides_whether_it_is_refused(
+    case,
+):
+    expected = case.get("windows", case["refused"]) if WINDOWS else case["refused"]
+    assert git_shadow.index_name_refused(case["name"]) is expected
+
+
+def test_given_git_ls_files_output_when_it_is_parsed_then_each_entry_gives_its_mode_and_name():
+    data = (
+        b"100644 " + b"a" * 40 + b" 0\ta.txt\0"
+        b"160000 " + b"b" * 40 + b" 0\tsub\0"
+        b"100755 " + b"c" * 40 + b" 0\tdir/with\ttab\0"
+    )
+    assert git_shadow.parse_listing(data) == [
+        ("100644", "a.txt"),
+        ("160000", "sub"),
+        ("100755", "dir/with\ttab"),
+    ]
+    assert git_shadow.parse_listing(b"not a record\0") is None
+    assert git_shadow.parse_listing(b"") == []
 
 
 @pytest.mark.parametrize("case", CORPUS["heads"], ids=lambda case: repr(case["text"]))
@@ -203,7 +234,9 @@ def hand_made_repository(base: Path) -> Path:
 
 @pytest.fixture
 def builder(tmp_path):
-    made = git_shadow.ShadowBuilder(base=str(tmp_path / "shadow-parent-holder"))
+    made = git_shadow.ShadowBuilder(
+        base=str(tmp_path / "shadow-parent-holder"), list_index=NO_ENTRIES
+    )
     (tmp_path / "shadow-parent-holder").mkdir()
     yield made
     made.close()
@@ -325,7 +358,7 @@ def test_given_a_folder_without_git_data_or_not_served_when_asked_then_none_or_t
 
 def test_given_a_base_inside_the_reviewed_folder_when_asked_then_it_is_not_served(tmp_path):
     root = hand_made_repository(tmp_path)
-    inside = git_shadow.ShadowBuilder(base=str(root))
+    inside = git_shadow.ShadowBuilder(base=str(root), list_index=NO_ENTRIES)
     try:
         with pytest.raises(git_shadow.NotServed) as refused:
             inside.shadow_for(str(root))
@@ -341,7 +374,7 @@ def test_given_a_folder_without_git_data_that_holds_the_base_when_asked_then_it_
     # used, so where the base lies does not matter.
     root = tmp_path / "plain"
     (root / "tmp").mkdir(parents=True)
-    inside = git_shadow.ShadowBuilder(base=str(root / "tmp"))
+    inside = git_shadow.ShadowBuilder(base=str(root / "tmp"), list_index=NO_ENTRIES)
     try:
         assert inside.shadow_for(os.path.realpath(root)) is None
     finally:
@@ -452,7 +485,7 @@ def test_given_a_build_that_fails_when_asked_again_then_no_half_built_generation
 
 def test_given_a_builder_when_it_closes_then_its_base_is_removed(tmp_path):
     root = hand_made_repository(tmp_path)
-    made = git_shadow.ShadowBuilder()
+    made = git_shadow.ShadowBuilder(list_index=NO_ENTRIES)
     shadow = made.shadow_for(str(root))
     base = made.base
     assert Path(shadow.generation).is_relative_to(base)
@@ -464,7 +497,7 @@ def test_given_the_users_line_endings_when_a_generation_is_built_then_they_come_
     tmp_path,
 ):
     root = hand_made_repository(tmp_path)
-    made = git_shadow.ShadowBuilder(user=(("core.autocrlf", "true"),))
+    made = git_shadow.ShadowBuilder(user=(("core.autocrlf", "true"),), list_index=NO_ENTRIES)
     try:
         config = Path(made.shadow_for(str(root)).generation, "config").read_text("utf-8")
     finally:

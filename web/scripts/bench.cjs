@@ -216,9 +216,32 @@ const MCP_FIRST_POST = probe({
 });
 
 /**
- * A repository written by hand in the private home for the git isolation's builder (it starts no
- * git): 10,000 packed refs, 500 loose branches and 500 loose tags, a 4 MiB index and a 2 MiB
- * logs/HEAD; the same repository as scripts/bench.py _shadow_repository.
+ * A version-2 index of `entries` names in 200 folders (src/dNNN/fNNNNN.txt), zero stat data and one
+ * made-up object id, sorted as git sorts them; the same bytes as scripts/bench.py _bench_index.
+ */
+function benchIndex(entries = 40_000) {
+  const head = Buffer.alloc(60);
+  head.writeUInt32BE(0o100644, 24);
+  const parts = [Buffer.from('DIRC'), Buffer.alloc(8)];
+  parts[1].writeUInt32BE(2, 0);
+  parts[1].writeUInt32BE(entries, 4);
+  for (let n = 0; n < entries; n++) {
+    const folder = String(Math.floor(n / 200)).padStart(3, '0');
+    const name = Buffer.from(`src/d${folder}/f${String(n).padStart(5, '0')}.txt`);
+    const length = Buffer.alloc(2);
+    length.writeUInt16BE(name.length);
+    const entry = Buffer.concat([head, length, name]);
+    parts.push(entry, Buffer.alloc(8 - (entry.length % 8)));
+  }
+  const body = Buffer.concat(parts);
+  return Buffer.concat([body, require('node:crypto').createHash('sha1').update(body).digest()]);
+}
+
+/**
+ * A repository written by hand in the private home for the git isolation's builder: 10,000 packed
+ * refs, 500 loose branches and 500 loose tags, an index of 40,000 entries in 200 folders (the builder
+ * lists it with one git ls-files, the only git it starts) and a 2 MiB logs/HEAD; the same repository
+ * as scripts/bench.py _shadow_repository.
  */
 function shadowRepository(home) {
   const root = path.join(home, 'git-shadow-repo');
@@ -245,10 +268,7 @@ function shadowRepository(home) {
     fs.writeFileSync(path.join(git, 'refs', 'heads', `topic-${number}`), `${hex(n + 2)}\n`);
     fs.writeFileSync(path.join(git, 'refs', 'tags', `v${number}`), `${hex(n + 600)}\n`);
   }
-  fs.writeFileSync(
-    path.join(git, 'index'),
-    Buffer.concat([Buffer.from('DIRC'), Buffer.alloc(4 * 1024 * 1024)]),
-  );
+  fs.writeFileSync(path.join(git, 'index'), benchIndex());
   const line = `${hex(0)} ${hex(1)} Bench <bench@example.invalid> 1767225600 +0000\tcommit\n`;
   fs.writeFileSync(
     path.join(git, 'logs', 'HEAD'),
@@ -322,7 +342,7 @@ const BENCHES = Object.freeze([
   ...require('./bench-hot-paths.cjs').hotPathBenches(summarize),
   shadowBench(
     'git-shadow-build',
-    "The git isolation's builder: a first build of the tool's own git directory for a generated repository (10,000 packed and 1,001 loose refs, a 4 MiB index), in a fresh process",
+    "The git isolation's builder: a first build of the tool's own git directory for a generated repository (10,000 packed and 1,001 loose refs, an index of 40,000 entries that git lists once), in a fresh process",
     false,
   ),
   shadowBench(

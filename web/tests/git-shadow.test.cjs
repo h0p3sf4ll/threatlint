@@ -22,6 +22,9 @@ const CORPUS = JSON.parse(
 const WINDOWS = process.platform === 'win32';
 const SHA1 = 'a'.repeat(40);
 const OLD = new Date(1_000_000_000_000);
+// The listing of an index without entries: the hand-made repositories hold a made-up index git
+// cannot read, and these rows start no program.
+const NO_ENTRIES = async () => Buffer.alloc(0);
 
 let folder;
 beforeEach(() => {
@@ -101,6 +104,34 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
       );
     });
   }
+
+  it('Scenario: Given every index name of the corpus when the index is copied then the corpus decides whether it is refused', () => {
+    for (const { name, refused, windows } of CORPUS.indexNames)
+      assert.equal(
+        shadow.indexNameRefused(name),
+        WINDOWS && windows !== undefined ? windows : refused,
+        JSON.stringify(name),
+      );
+  });
+
+  it('Scenario: Given git ls-files output when it is parsed then each entry gives its mode and name', () => {
+    const nul = String.fromCharCode(0);
+    const data = Buffer.from(
+      [
+        `100644 ${'a'.repeat(40)} 0\ta.txt`,
+        `160000 ${'b'.repeat(40)} 0\tsub`,
+        `100755 ${'c'.repeat(40)} 0\tdir/with\ttab`,
+        '',
+      ].join(nul),
+    );
+    assert.deepEqual(shadow.parseListing(data), [
+      ['100644', 'a.txt'],
+      ['160000', 'sub'],
+      ['100755', 'dir/with\ttab'],
+    ]);
+    assert.equal(shadow.parseListing(Buffer.from(`not a record${nul}`)), null);
+    assert.deepEqual(shadow.parseListing(Buffer.alloc(0)), []);
+  });
 
   it('Scenario: Given every HEAD text of the corpus when it is checked then only a ref or an object id is served', () => {
     for (const { text, objectFormat, reftable, ok } of CORPUS.heads)
@@ -280,7 +311,10 @@ describe('Feature: generations of the tool own git directory', () => {
   let builder;
   beforeEach(() => {
     fs.mkdirSync(path.join(folder, 'shadow-parent'));
-    builder = shadow.createShadowBuilder({ base: path.join(folder, 'shadow-parent') });
+    builder = shadow.createShadowBuilder({
+      base: path.join(folder, 'shadow-parent'),
+      listIndex: NO_ENTRIES,
+    });
   });
   afterEach(() => builder.close());
 
@@ -401,7 +435,7 @@ describe('Feature: generations of the tool own git directory', () => {
 
   it('Scenario: Given a base inside the reviewed folder when asked then it is not served', async () => {
     const root = handMadeRepository(folder);
-    const insideRoot = shadow.createShadowBuilder({ base: root });
+    const insideRoot = shadow.createShadowBuilder({ base: root, listIndex: NO_ENTRIES });
     try {
       await assert.rejects(insideRoot.shadowFor(root), { reason: 'shadow-inside-root' });
     } finally {
@@ -414,7 +448,10 @@ describe('Feature: generations of the tool own git directory', () => {
     // used, so where the base lies does not matter.
     const root = path.join(folder, 'plain');
     fs.mkdirSync(path.join(root, 'tmp'), { recursive: true });
-    const insideRoot = shadow.createShadowBuilder({ base: path.join(root, 'tmp') });
+    const insideRoot = shadow.createShadowBuilder({
+      base: path.join(root, 'tmp'),
+      listIndex: NO_ENTRIES,
+    });
     try {
       assert.equal(await insideRoot.shadowFor(root), null);
     } finally {
@@ -495,6 +532,7 @@ describe('Feature: generations of the tool own git directory', () => {
     const withUser = shadow.createShadowBuilder({
       base: path.join(folder, 'shadow-parent'),
       user: [['core.autocrlf', 'true']],
+      listIndex: NO_ENTRIES,
     });
     try {
       const made = await withUser.shadowFor(root);
