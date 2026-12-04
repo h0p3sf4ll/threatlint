@@ -1430,6 +1430,36 @@ def _git_said(started: list[subprocess.CompletedProcess]) -> str:
     return f"git exited with status {result.returncode}; its error output begins: {first!r}"
 
 
+def _assert_the_tool_carries_and_git_reads(folder: Path, monkeypatch, case: _Case) -> None:
+    """What proves a case's rows and variables without its control, on every machine: the
+    environment the tool builds for git carries each pair with the table's value, and git reads
+    each row back from that environment."""
+    env = agent_tools._git_environment({})
+    pairs = {
+        env[f"GIT_CONFIG_KEY_{index}"]: env[f"GIT_CONFIG_VALUE_{index}"]
+        for index in range(int(env["GIT_CONFIG_COUNT"]))
+    }
+    table = dict(_FULL_TABLE)
+    scratch = _Scratch(folder, monkeypatch)
+    for row in case.rows:
+        assert pairs[row] == table[row], f"the tool's environment for git does not carry {row}"
+        result = subprocess.run(
+            ["git", "config", "--get", row],
+            cwd=folder,
+            env=agent_tools._git_environment(scratch.env),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert (result.returncode, result.stdout) == (0, f"{table[row]}\n"), (
+            f"git does not read {row} from the tool's environment: {result.stderr!r}"
+        )
+    for variable in case.variables:
+        assert env[variable] == _FULL_VARIABLES[variable], (
+            f"the tool's environment for git does not carry {variable}"
+        )
+
+
 @pytest.mark.parametrize("case", _CASES, ids=lambda case: case.id)
 def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_starts_git_then_each_table_row_for_it_stops_it(
     tmp_path, monkeypatch, case
@@ -1438,6 +1468,8 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
         pytest.skip(case.windows_only)
     if _git_version() < case.since:
         pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
+    (tmp_path / "pairs").mkdir()
+    _assert_the_tool_carries_and_git_reads(tmp_path / "pairs", monkeypatch, case)
     started = _record_started(monkeypatch)
     runs = []
 
