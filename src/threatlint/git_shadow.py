@@ -32,7 +32,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import threading
 from dataclasses import dataclass, field
@@ -556,26 +555,34 @@ def packed_refs(
 
 def read_loose_refs(refs_dir: str, prefix: str = "refs") -> dict[str, bytes]:
     """Every regular file under a refs folder, by ref name; a link or a special file anywhere in it
-    means the folder is not served. Names are checked later (packed_refs)."""
+    means the folder is not served. Names are checked later (packed_refs). One folder at a time
+    from a stack, never by recursion: a refs folder can be nested deeper than Python's recursion
+    limit."""
     found: dict[str, bytes] = {}
     if lstat_or_none(refs_dir) is None:
         return found
     if not plain_dir(refs_dir):
         raise NotServed("refs")
-    with os.scandir(refs_dir) as entries:
-        for entry in sorted(entries, key=lambda item: item.name):
+    pending = [(refs_dir, prefix)]
+    while pending:
+        folder, folder_name = pending.pop()
+        below = []
+        with os.scandir(folder) as entries:
+            listed = sorted(entries, key=lambda item: item.name)
+        for entry in listed:
             info = os.lstat(entry.path)
-            name = f"{prefix}/{entry.name}"
+            name = f"{folder_name}/{entry.name}"
             if is_link(info):
                 raise NotServed("refs")
             if stat.S_ISDIR(info.st_mode):
-                found.update(read_loose_refs(entry.path, name))
+                below.append((entry.path, name))
             elif stat.S_ISREG(info.st_mode):
                 data = read_plain(entry.path, REF_CAP)
                 if data is not None:
                     found[name] = data
             else:
                 raise NotServed("refs")
+        pending.extend(reversed(below))
     return found
 
 
@@ -743,8 +750,73 @@ def _settings(git_dir: str, common: str) -> dict:
 # --- the generation --------------------------------------------------------------------------
 
 
+def _make_folders(folder: str) -> None:
+    """os.makedirs(folder, exist_ok=True) without its recursion (one call per missing parent): a
+    symbolic ref can be nested deeper than Python's recursion limit."""
+    missing = []
+    while not os.path.isdir(folder):
+        missing.append(folder)
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    for each in reversed(missing):
+        try:
+            os.mkdir(each)
+        except FileExistsError:
+            if not os.path.isdir(each):
+                raise
+
+
+def remove_tree(path: str) -> None:
+    """shutil.rmtree(path, ignore_errors=True) without recursion: every folder and file under path,
+    deepest first, links removed as links and never followed, errors ignored. Python 3.12's
+    shutil.rmtree recurses once per folder level, and a generation can hold a symbolic ref nested
+    deeper than the recursion limit."""
+    info = lstat_or_none(path)
+    if info is None:
+        return
+    if is_link(info) or not stat.S_ISDIR(info.st_mode):
+        _remove_entry(path, info)
+        return
+    folders, pending = [], [path]
+    while pending:
+        folder = pending.pop()
+        folders.append(folder)
+        try:
+            with os.scandir(folder) as entries:
+                listed = list(entries)
+        except OSError:
+            continue
+        for entry in listed:
+            try:
+                found = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(found.st_mode) and not is_link(found):
+                pending.append(entry.path)
+            else:
+                _remove_entry(entry.path, found)
+    for folder in reversed(folders):
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+
+
+def _remove_entry(path: str, info: os.stat_result) -> None:
+    """A file or a link removed (a junction or a folder symbolic link on Windows with rmdir)."""
+    try:
+        if _WINDOWS and stat.S_ISDIR(info.st_mode):
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def _write(path: str, data: bytes) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _make_folders(os.path.dirname(path))
     with open(path, "wb") as handle:
         handle.write(data)
 
@@ -878,15 +950,25 @@ def _stat_key(path: str) -> list | None:
 
 
 def _folder_times(folder: str, into: list) -> None:
-    info = lstat_or_none(folder)
-    if info is None or is_link(info) or not stat.S_ISDIR(info.st_mode):
-        into.append([folder, None])
-        return
-    into.append([folder, info.st_mtime_ns])
-    with os.scandir(folder) as entries:
-        for entry in sorted(entries, key=lambda item: item.name):
-            if entry.is_dir(follow_symlinks=False):
-                _folder_times(entry.path, into)
+    """[folder, its time] for folder and every folder under it, parents first and siblings in name
+    order (a link, a junction or a missing folder gives None and is not listed). One folder at a
+    time from a stack, never by recursion: a refs folder can be nested deeper than Python's
+    recursion limit."""
+    pending = [folder]
+    while pending:
+        current = pending.pop()
+        info = lstat_or_none(current)
+        if info is None or is_link(info) or not stat.S_ISDIR(info.st_mode):
+            into.append([current, None])
+            continue
+        into.append([current, info.st_mtime_ns])
+        with os.scandir(current) as entries:
+            below = [
+                entry.path
+                for entry in sorted(entries, key=lambda item: item.name)
+                if entry.is_dir(follow_symlinks=False)
+            ]
+        pending.extend(reversed(below))
 
 
 def fingerprint(classification: Classification, user: tuple[tuple[str, str], ...] = ()) -> str:
@@ -1218,7 +1300,7 @@ class ShadowBuilder:
 
                 made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
                 self._base = os.path.realpath(made)
-                atexit.register(shutil.rmtree, self._base, True)
+                atexit.register(remove_tree, self._base)
             return self._base
 
     def _root_lock(self, root: str) -> threading.Lock:
@@ -1251,7 +1333,7 @@ class ShadowBuilder:
             label = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:12]
             generation = os.path.join(base, f"{label}-{print_[:16]}")
             # A folder left by a build that failed is never reused: only a finished build is known.
-            shutil.rmtree(generation, ignore_errors=True)
+            remove_tree(generation)
             os.makedirs(generation)
             try:
                 build_generation(root, classification, generation, self._user)
@@ -1259,11 +1341,11 @@ class ShadowBuilder:
                 source = os.path.join(classification.git_dir, "index")
                 self._skip_submodules(generation, source, entries)
             except BaseException:
-                shutil.rmtree(generation, ignore_errors=True)
+                remove_tree(generation)
                 raise
             known.append((print_, generation))
             for _old_print, old in known[:-KEPT_GENERATIONS]:
-                shutil.rmtree(old, ignore_errors=True)
+                remove_tree(old)
             del known[:-KEPT_GENERATIONS]
             return Shadow(generation.replace("\\", "/"), root, generation)
 
@@ -1306,7 +1388,7 @@ class ShadowBuilder:
     def close(self) -> None:
         with self._lock:
             if self._base is not None:
-                shutil.rmtree(self._base, ignore_errors=True)
+                remove_tree(self._base)
                 self._base = None
             self._generations.clear()
             self._folder_links.clear()

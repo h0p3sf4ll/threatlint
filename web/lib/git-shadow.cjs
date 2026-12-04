@@ -547,26 +547,34 @@ function packedRefs(packed, loose, objectFormat) {
 
 /**
  * Every regular file under a refs folder, by ref name; a link or a special file anywhere in it means
- * the folder is not served. Names are checked later (packedRefs).
+ * the folder is not served. Names are checked later (packedRefs). One folder at a time from a
+ * stack, never by recursion, as git_shadow.py reads it: a refs folder can be nested very deep.
  */
 function readLooseRefs(refsDir, prefix = 'refs') {
   const found = {};
   if (lstatOrNull(refsDir) === null) return found;
   if (!plainDir(refsDir)) throw new NotServed('refs');
-  // The entry types come with the listing (a junction is a link there too), so each ref file costs
-  // one open, fstat, read and close: Node's file calls are slow on Windows.
-  const entries = fs
-    .readdirSync(refsDir, { withFileTypes: true })
-    .sort((left, right) => (left.name < right.name ? -1 : Number(left.name > right.name)));
-  for (const entry of entries) {
-    const file = path.join(refsDir, entry.name);
-    const refname = `${prefix}/${entry.name}`;
-    if (entry.isSymbolicLink()) throw new NotServed('refs');
-    if (entry.isDirectory()) Object.assign(found, readLooseRefs(file, refname));
-    else if (entry.isFile()) {
-      const data = readSmall(file, REF_CAP);
-      if (data !== null) found[refname] = data;
-    } else throw new NotServed('refs');
+  const pending = [[refsDir, prefix]];
+  while (pending.length) {
+    const [folder, folderName] = pending.pop();
+    const below = [];
+    // The entry types come with the listing (a junction is a link there too), so each ref file
+    // costs one open, fstat, read and close: Node's file calls are slow on Windows.
+    const entries = fs
+      .readdirSync(folder, { withFileTypes: true })
+      .sort((left, right) => (left.name < right.name ? -1 : Number(left.name > right.name)));
+    for (const entry of entries) {
+      const file = path.join(folder, entry.name);
+      const refname = `${folderName}/${entry.name}`;
+      if (entry.isSymbolicLink()) throw new NotServed('refs');
+      if (entry.isDirectory()) below.push([file, refname]);
+      else if (entry.isFile()) {
+        const data = readSmall(file, REF_CAP);
+        if (data !== null) found[refname] = data;
+      } else throw new NotServed('refs');
+    }
+    // One push per folder: a spread of a very long list would pass too many arguments.
+    for (let at = below.length - 1; at >= 0; at -= 1) pending.push(below[at]);
   }
   return found;
 }
@@ -885,17 +893,29 @@ function statKey(file) {
   return [info.size, info.mtimeNs, info.ino, info.mode].map(String);
 }
 
+/**
+ * [folder, its time] for folder and every folder under it, parents first and siblings in name order
+ * (a link or a missing folder gives null and is not listed). One folder at a time from a stack,
+ * never by recursion, as git_shadow.py _folder_times walks it.
+ */
 function folderTimes(folder, into) {
-  const info = lstatOrNull(folder);
-  if (info === null || isLink(info) || !info.isDirectory()) {
-    into.push([folder, null]);
-    return;
+  const pending = [folder];
+  while (pending.length) {
+    const current = pending.pop();
+    const info = lstatOrNull(current);
+    if (info === null || isLink(info) || !info.isDirectory()) {
+      into.push([current, null]);
+      continue;
+    }
+    into.push([current, String(fs.lstatSync(current, { bigint: true }).mtimeNs)]);
+    const below = fs
+      .readdirSync(current, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))
+      .filter(entry => entry.isDirectory())
+      .map(entry => path.join(current, entry.name));
+    // One push per folder: a spread of a very long list would pass too many arguments.
+    for (let at = below.length - 1; at >= 0; at -= 1) pending.push(below[at]);
   }
-  into.push([folder, String(fs.lstatSync(folder, { bigint: true }).mtimeNs)]);
-  for (const entry of fs
-    .readdirSync(folder, { withFileTypes: true })
-    .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name))))
-    if (entry.isDirectory()) folderTimes(path.join(folder, entry.name), into);
 }
 
 /**

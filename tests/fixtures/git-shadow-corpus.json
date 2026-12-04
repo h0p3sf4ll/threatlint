@@ -3,7 +3,7 @@
     "The cases both runtimes' git builders must meet byte for byte: src/threatlint/git_shadow.py (tests/test_git_shadow.py) and web/lib/git-shadow.cjs (web/tests/git-shadow.test.cjs). Neither suite starts git for these rows.",
     "reader: a configuration text (and a config.worktree text) read by the strict reader, the settings it keeps, and the configuration text the builder writes for them into the generation folder named by 'generation', with the user's own line endings given by 'user'.",
     "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device.",
-    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo').",
+    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo'). A shape may hold 'deep': files under a chain of folders, written at '<under>/<part>/<part>/.../<name>' with 'levels' folders named 'part' (a refs folder nested deeper than a recursion limit; a system that cannot make so long a path skips the row). A shape with 'built' true is also built into a generation (the index listed by a stand-in).",
     "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs.",
     "markedListings: git ls-files -t -s -z output of the tool's copy after git update-index --skip-worktree for count submodule entries, and whether every submodule entry is marked (tag S) and count of them: git prints 'Ignoring path' for a name its verify_path rejects, leaves it unmarked and still exits 0.",
     "listings: git ls-files -s -z output as hexadecimal bytes and the [mode, name] entries both parsers read from it, or null when the folder is not served: a record not in git's form, or a name that is not UTF-8 (one rule on every system: a name decoded with loss could not be looked up on disk).",
@@ -1296,6 +1296,29 @@
       "links": [],
       "kind": "not-served",
       "reason": "format-version"
+    },
+    {
+      "id": "refs-nested-deeper-than-a-recursion-limit",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "deep": {
+        "under": ".git/refs/heads",
+        "part": "d",
+        "levels": 1100,
+        "files": {
+          "deep-oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+          "deep-symbolic": "ref: refs/heads/main\n"
+        }
+      },
+      "links": [],
+      "kind": "served",
+      "reason": "",
+      "built": true
     }
   ],
   "indexNames": [

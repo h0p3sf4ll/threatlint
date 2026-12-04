@@ -196,7 +196,38 @@ def build_shape(base: Path, shape: dict) -> Path:
         if kind == "dir":
             target_path.mkdir(parents=True, exist_ok=True)
         make_link(link, target_path, kind)
+    if "deep" in shape:
+        deep = shape["deep"]
+        folder = root / deep["under"]
+        try:
+            for _ in range(deep["levels"]):
+                folder = folder / deep["part"]
+                folder.mkdir()
+            for name, text in deep["files"].items():
+                (folder / name).write_bytes(text.encode())
+        except OSError as error:
+            remove_deep(root)
+            pytest.skip(f"this system cannot make so long a path ({error.__class__.__name__})")
     return root
+
+
+def remove_deep(folder: Path) -> None:
+    """Everything under folder removed deepest first, one folder at a time (no recursion: a folder
+    chain deeper than a recursion limit), links removed as links."""
+    folders, pending = [], [folder]
+    while pending:
+        current = pending.pop()
+        folders.append(current)
+        for entry in os.scandir(current):
+            info = entry.stat(follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode) and not git_shadow.is_link(info):
+                pending.append(Path(entry.path))
+            elif WINDOWS and stat.S_ISDIR(info.st_mode):
+                os.rmdir(entry.path)
+            else:
+                os.unlink(entry.path)
+    for current in reversed(folders):
+        os.rmdir(current)
 
 
 @pytest.mark.parametrize("shape", CORPUS["shapes"], ids=lambda shape: shape["id"])
@@ -204,8 +235,20 @@ def test_given_a_folder_shape_when_it_is_classified_then_kind_and_reason_are_the
     tmp_path, shape
 ):
     root = build_shape(tmp_path, shape)
-    found = git_shadow.classify(os.path.realpath(root))
-    assert (found.kind, found.reason) == (shape["kind"], shape["reason"])
+    try:
+        found = git_shadow.classify(os.path.realpath(root))
+        assert (found.kind, found.reason) == (shape["kind"], shape["reason"])
+        if shape.get("built"):
+            (tmp_path / "base").mkdir()
+            builder = git_shadow.ShadowBuilder(base=str(tmp_path / "base"), list_index=NO_ENTRIES)
+            try:
+                assert builder.shadow_for(os.path.realpath(root)) is not None
+            finally:
+                builder.close()
+                assert not (tmp_path / "base").exists() or not any((tmp_path / "base").iterdir())
+    finally:
+        if "deep" in shape:
+            remove_deep(root)
 
 
 def test_given_an_admin_folder_inside_the_root_whose_commondir_leads_outside_when_classified_then_it_is_not_served(

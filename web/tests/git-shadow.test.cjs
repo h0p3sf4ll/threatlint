@@ -70,6 +70,18 @@ function buildShape(base, shape) {
     if (kind === 'dir') fs.mkdirSync(destination, { recursive: true });
     if (!makeLink(link, destination, kind)) return false;
   }
+  if (shape.deep) {
+    const { under, part, levels, files } = shape.deep;
+    const deepest = path.join(root, ...under.split('/'), ...Array(levels).fill(part));
+    try {
+      fs.mkdirSync(deepest, { recursive: true });
+      for (const [name, text] of Object.entries(files))
+        fs.writeFileSync(path.join(deepest, name), text);
+    } catch (error) {
+      if (['ENAMETOOLONG', 'ENOENT'].includes(error.code)) return null;
+      throw error;
+    }
+  }
   return root;
 }
 
@@ -227,11 +239,24 @@ describe('Feature: the allow-list of the strict reader, held to the shared corpu
 
 describe('Feature: the classification of a reviewed folder by lstat alone, held to the shared corpus', () => {
   for (const shape of CORPUS.shapes) {
-    it(`Scenario: Given the folder shape "${shape.id}" when it is classified then kind and reason are the corpus`, t => {
+    it(`Scenario: Given the folder shape "${shape.id}" when it is classified then kind and reason are the corpus`, async t => {
       const root = buildShape(folder, shape);
+      if (root === null) return t.skip('this system cannot make so long a path');
       if (!root) return t.skip('symbolic links are unavailable on this system');
       const found = shadow.classify(fs.realpathSync(root));
       assert.deepEqual([found.kind, found.reason], [shape.kind, shape.reason]);
+      if (shape.built) {
+        fs.mkdirSync(path.join(folder, 'base'));
+        const builder = shadow.createShadowBuilder({
+          base: path.join(folder, 'base'),
+          listIndex: NO_ENTRIES,
+        });
+        try {
+          assert.notEqual(await builder.shadowFor(fs.realpathSync(root)), null);
+        } finally {
+          builder.close();
+        }
+      }
     });
   }
 
