@@ -1272,3 +1272,56 @@ def test_given_a_symlinked_folder_leading_outside_on_posix_when_bash_runs_git_th
     assert TOKEN not in said, said
     assert TOKEN not in output, output
     assert not output.startswith("Error: Access outside"), output
+
+
+def commit_graph_chain_outside(scratch: Scratch) -> tuple[Path, Path, Path]:
+    """A repository whose objects/info/commit-graphs/commit-graph-chain holds one line: a sibling
+    graph's hash followed by a climb to that sibling's own graph file (git joins the whole line to
+    graph-<line>.graph). The folder graph-<hash> exists, as a POSIX system needs it on the way.
+    Returns the repository, the chain file and the sibling's graph file it names."""
+    sibling = scratch.repo("sibling")
+    scratch.write(sibling / "s.txt", f"{TOKEN} graph\n")
+    scratch.git(sibling, "add", "-A")
+    scratch.git(sibling, "commit", "-q", "-m", "sibling")
+    scratch.git(sibling, "commit-graph", "write", "--reachable", "--split")
+    graphs = sibling / ".git" / "objects" / "info" / "commit-graphs"
+    graph = (graphs / "commit-graph-chain").read_text(encoding="ascii").split()[0]
+    root = scratch.repo("hostile")
+    # A commit the sibling's graph does not hold (the two repositories' first commits are equal).
+    scratch.write(root / "h.txt", "hostile only\n")
+    scratch.git(root, "add", "-A")
+    scratch.git(root, "commit", "-q", "-m", "hostile")
+    hostile_graphs = root / ".git" / "objects" / "info" / "commit-graphs"
+    (hostile_graphs / f"graph-{graph}").mkdir(parents=True)
+    line = f"{graph}/../../../../../../sibling/.git/objects/info/commit-graphs/graph-{graph}"
+    chain = scratch.write(hostile_graphs / "commit-graph-chain", line + "\n")
+    return root, chain, graphs / f"graph-{graph}.graph"
+
+
+@pytest.mark.parametrize("command", ["git log --format=%H%x20%P", "git rev-list --count HEAD"])
+def test_given_a_commit_graph_chain_naming_another_stores_graph_when_the_bash_tool_runs_git_then_its_reply_is_the_one_without_the_chain(
+    tmp_path, monkeypatch, command
+):
+    """The tool's git reads no commit-graph (core.commitGraph=false), so a chain line that names
+    another store's graph, which git builds into a path with any '..' kept, never reaches git,
+    whatever a git version does with it. The control: plain git opens the outside graph (git 2.50.1
+    answers quietly while it exists and warns 'unable to find all commit-graph files' once it is
+    gone). The tool answers the same in the three states: the outside graph there, gone, no chain."""
+    scratch = Scratch(tmp_path, monkeypatch)
+    root, chain, outside_graph = commit_graph_chain_outside(scratch)
+    argv = ["git", *command.split()[1:]]
+
+    def plain() -> tuple[bytes, bytes]:
+        done = scratch.run(root, argv)
+        return done.stdout, done.stderr
+
+    plain_there, tool_there = plain(), agent_tools._tool_bash(str(root), command)
+    outside_graph.rename(outside_graph.with_name("moved.graph"))
+    plain_gone, tool_gone = plain(), agent_tools._tool_bash(str(root), command)
+    chain.unlink()
+    tool_without = agent_tools._tool_bash(str(root), command)
+    if plain_there == plain_gone:
+        pytest.skip("plain git does not open the graph the chain line names on this git")
+    assert not tool_without.startswith("Error"), tool_without
+    assert tool_there == tool_without
+    assert tool_gone == tool_without

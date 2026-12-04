@@ -590,6 +590,38 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.ok(!output.includes(TOKEN), output);
   });
 
+  // git joins a commit-graph chain line to graph-<line>.graph with any '..' kept. The graph it names
+  // here is a file beside the folder (not a graph: the suite's guard permits no commit-graph write),
+  // so plain git opens it and answers otherwise than when it is gone. The tool's git reads no
+  // commit-graph (core.commitGraph=false): it answers the same in the three states.
+  for (const command of ['git log --format=%H%x20%P', 'git rev-list --count HEAD']) {
+    it(`Scenario: Given a commit-graph chain naming a file beside the folder when the Bash tool runs ${command} then plain git opens it and the tool answers as without the chain`, async t => {
+      const { root } = scratchRepository(folder, 'hostile');
+      const graph = 'ab'.repeat(20);
+      const outside = path.join(folder, 'outside-graph', `graph-${graph}.graph`);
+      write(outside, `CGPH${TOKEN} not a graph\n`.repeat(8));
+      const graphs = path.join(root, '.git', 'objects', 'info', 'commit-graphs');
+      fs.mkdirSync(path.join(graphs, `graph-${graph}`), { recursive: true });
+      const chain = path.join(graphs, 'commit-graph-chain');
+      write(chain, `${graph}/../../../../../../outside-graph/graph-${graph}\n`);
+      const words = command.split(' ').slice(1);
+      const tools = loadRealTools();
+      const run = () => tools.executeTool('Bash', { command }, root);
+      const plainThere = plainGit(folder, root, words);
+      const toolThere = await run();
+      fs.renameSync(outside, `${outside}.moved`);
+      const plainGone = plainGit(folder, root, words);
+      const toolGone = await run();
+      fs.rmSync(chain);
+      const toolWithout = await run();
+      if (plainThere === plainGone)
+        return t.skip(`plain git does not open the file the chain names here: ${plainThere}`);
+      assert.ok(!toolWithout.startsWith('Tool error'), toolWithout);
+      assert.equal(toolThere, toolWithout);
+      assert.equal(toolGone, toolWithout);
+    });
+  }
+
   it("Scenario: Given an alternates line of a no-break space whose store names a sibling's when the Bash tool runs git show then plain git prints the sibling's blob and the tool refuses", async t => {
     const sibling = scratchRepository(folder, 'sibling');
     write(path.join(sibling.root, 'private.txt'), `${TOKEN} private\n`);

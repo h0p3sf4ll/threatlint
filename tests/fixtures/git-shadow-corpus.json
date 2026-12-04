@@ -50,7 +50,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "git-init-on-windows",
@@ -70,7 +70,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tsymlinks = false\n\tignorecase = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tsymlinks = false\n\tignorecase = true\n"
     },
     {
       "id": "case-of-sections-and-keys",
@@ -91,7 +91,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tignorecase = true\n\tautocrlf = input\n\teol = lf\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tignorecase = true\n\tautocrlf = input\n\teol = lf\n"
     },
     {
       "id": "repeated-keys-last-wins",
@@ -110,7 +110,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tautocrlf = false\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tautocrlf = false\n"
     },
     {
       "id": "valueless-and-empty",
@@ -130,7 +130,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = true\n\tsymlinks = false\n\tautocrlf = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = true\n\tsymlinks = false\n\tautocrlf = true\n"
     },
     {
       "id": "a-bad-word-unsets-the-key",
@@ -146,7 +146,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "quoting-and-comments",
@@ -166,7 +166,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tsymlinks = true\n\tautocrlf = input\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tsymlinks = true\n\tautocrlf = input\n"
     },
     {
       "id": "keys-outside-the-allow-list",
@@ -182,7 +182,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "include-lines-are-never-followed",
@@ -200,7 +200,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n"
     },
     {
       "id": "a-continued-line-and-what-follows-it",
@@ -218,7 +218,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tsymlinks = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tsymlinks = true\n"
     },
     {
       "id": "a-header-with-an-entry-on-its-line",
@@ -236,7 +236,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tignorecase = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tignorecase = true\n"
     },
     {
       "id": "legacy-subsection-syntax",
@@ -252,7 +252,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "remotes-and-branches",
@@ -285,7 +285,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tfetch = +refs/tags/*:refs/tags/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch \"feature/one\"]\n\tremote = .\n\tmerge = refs/heads/main\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tfetch = +refs/tags/*:refs/tags/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch \"feature/one\"]\n\tremote = .\n\tmerge = refs/heads/main\n"
     },
     {
       "id": "hostile-remote-and-branch-names",
@@ -301,7 +301,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "format-version-and-extensions",
@@ -322,7 +322,7 @@
           }
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[extensions]\n\tobjectformat = sha256\n\trefstorage = reftable\n"
+      "text": "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[extensions]\n\tobjectformat = sha256\n\trefstorage = reftable\n"
     },
     {
       "id": "precompose-unicode-and-precious-objects",
@@ -342,7 +342,7 @@
           }
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tprecomposeunicode = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tprecomposeunicode = true\n"
     },
     {
       "id": "an-unknown-extension",
@@ -361,7 +361,7 @@
           }
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "a-format-version-above-one",
@@ -377,7 +377,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "config-worktree-core-values-win",
@@ -399,7 +399,7 @@
           }
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = true\n\tsparsecheckout = true\n\tsparsecheckoutcone = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = true\n\tsparsecheckout = true\n\tsparsecheckoutcone = true\n"
     },
     {
       "id": "crlf-line-endings",
@@ -418,7 +418,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\teol = crlf\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\teol = crlf\n"
     },
     {
       "id": "the-users-line-endings-before-the-repositorys",
@@ -445,7 +445,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tautocrlf = true\n\teol = lf\n[core]\n\tautocrlf = false\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tautocrlf = true\n\teol = lf\n[core]\n\tautocrlf = false\n"
     },
     {
       "id": "a-format-version-of-superscript-two",
@@ -461,7 +461,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "a-format-version-of-arabic-indic-digit-two",
@@ -477,7 +477,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
     },
     {
       "id": "core-longpaths-a-closed-boolean",
@@ -495,7 +495,7 @@
           "extensions": {}
         }
       },
-      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tlongpaths = true\n"
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n\tcommitgraph = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tlongpaths = true\n"
     }
   ],
   "refnames": [

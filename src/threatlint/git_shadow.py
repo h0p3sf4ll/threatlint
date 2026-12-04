@@ -453,6 +453,9 @@ def config_text(settings: dict, generation: str, user: tuple[tuple[str, str], ..
         # git reads no multi-pack-index (nor its incremental chain or its bitmap): its pack names
         # are joined to <store>/pack/ with any '..' kept, so one could name another store's pack.
         "\tmultipackindex = false",
+        # Nor a commit-graph: a chain line is joined to graph-<line>.graph with any '..' kept,
+        # so one could name another store's graph (git 2.50.1 opens it).
+        "\tcommitgraph = false",
         "[gpg]",
         f"\tprogram = {program}",
         '[gpg "ssh"]',

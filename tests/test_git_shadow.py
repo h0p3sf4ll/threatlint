@@ -928,6 +928,10 @@ SHAPES = {
         git(root, "repack", "-a", "-d", "-q"),
         git(root, "multi-pack-index", "write"),
     ),
+    # Nor a commit-graph (core.commitGraph=false): the history answers through the objects.
+    "with-a-split-commit-graph": lambda git, root: git(
+        root, "commit-graph", "write", "--reachable", "--split", "--changed-paths"
+    ),
 }
 
 
