@@ -129,6 +129,26 @@ def test_given_a_builder_that_cannot_write_its_directory_when_bash_runs_git_then
     assert started == []
 
 
+def test_given_a_folder_without_git_data_that_holds_the_tools_temporary_folder_when_bash_runs_git_then_git_starts(
+    tmp_path, started, monkeypatch
+):
+    from threatlint import git_shadow
+
+    # A home folder or a drive's root reviewed whole holds the temporary folder of the builder.
+    root = tmp_path / "home"
+    (root / "temp").mkdir(parents=True)
+    monkeypatch.setattr(
+        agent_tools, "_shadow_builder", git_shadow.ShadowBuilder(base=str(root / "temp"))
+    )
+    assert agent_tools._tool_bash(str(root), "git status") == "ok"
+    assert "GIT_DIR" not in started[0][1]["env"]
+    # A repository that holds it is still refused: the generation would be one of its files.
+    hand_made_repository(tmp_path, "home")
+    started.clear()
+    assert agent_tools._tool_bash(str(root), "git status") == REFUSAL
+    assert started == []
+
+
 def test_given_a_program_that_is_not_git_when_bash_starts_it_then_no_git_directory_is_built(
     tmp_path, started, monkeypatch
 ):

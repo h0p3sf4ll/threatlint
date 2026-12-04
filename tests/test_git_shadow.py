@@ -334,6 +334,20 @@ def test_given_a_base_inside_the_reviewed_folder_when_asked_then_it_is_not_serve
         inside.close()
 
 
+def test_given_a_folder_without_git_data_that_holds_the_base_when_asked_then_it_has_no_git_data(
+    tmp_path,
+):
+    # A drive's root or a home folder holds the temporary folder: with no .git no generation is
+    # used, so where the base lies does not matter.
+    root = tmp_path / "plain"
+    (root / "tmp").mkdir(parents=True)
+    inside = git_shadow.ShadowBuilder(base=str(root / "tmp"))
+    try:
+        assert inside.shadow_for(os.path.realpath(root)) is None
+    finally:
+        inside.close()
+
+
 def age(root: Path) -> None:
     """Every folder and file of the repository gets an old time, so a change shows."""
     for path in [root, *root.rglob("*")]:

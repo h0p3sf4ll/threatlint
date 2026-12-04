@@ -959,11 +959,12 @@ function createShadowBuilder({ base: parent = null, user = [] } = {}) {
   };
 
   function build(root) {
-    const folder = baseFolder();
-    if (inside(folder, root) || inside(root, folder)) throw new NotServed('shadow-inside-root');
     const classification = classify(root);
     if (classification.kind === 'no-git-data') return null;
     if (classification.kind !== 'served') throw new NotServed(classification.reason);
+    // A generation inside the work tree would be one of its files; a root inside the base is ours.
+    const folder = baseFolder();
+    if (inside(folder, root) || inside(root, folder)) throw new NotServed('shadow-inside-root');
     const print = fingerprint(classification, user);
     const key = normcase(root);
     if (!generations.has(key)) generations.set(key, []);

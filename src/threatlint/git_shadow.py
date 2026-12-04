@@ -956,15 +956,17 @@ class ShadowBuilder:
     def shadow_for(self, root: str) -> Shadow | None:
         """The generation for root (its real path), None when it holds no git data; raises
         NotServed with the reason otherwise."""
-        base = self.base
-        if _inside(base, root) or _inside(root, base):
-            raise NotServed("shadow-inside-root")
         with self._root_lock(root):
             classification = classify(root)
             if classification.kind == "no-git-data":
                 return None
             if classification.kind != "served":
                 raise NotServed(classification.reason)
+            # A generation inside the work tree would be one of its files; a root inside the base
+            # is the builder's own.
+            base = self.base
+            if _inside(base, root) or _inside(root, base):
+                raise NotServed("shadow-inside-root")
             print_ = fingerprint(classification, self._user)
             key = os.path.normcase(root)
             known = self._generations.setdefault(key, [])

@@ -409,6 +409,19 @@ describe('Feature: generations of the tool own git directory', () => {
     }
   });
 
+  it('Scenario: Given a folder without git data that holds the base when asked then it has no git data', async () => {
+    // A drive's root or a home folder holds the temporary folder: with no .git no generation is
+    // used, so where the base lies does not matter.
+    const root = path.join(folder, 'plain');
+    fs.mkdirSync(path.join(root, 'tmp'), { recursive: true });
+    const insideRoot = shadow.createShadowBuilder({ base: path.join(root, 'tmp') });
+    try {
+      assert.equal(await insideRoot.shadowFor(root), null);
+    } finally {
+      insideRoot.close();
+    }
+  });
+
   for (const [change, apply] of Object.entries(CHANGES)) {
     it(`Scenario: Given the change "${change}" when the fingerprint is taken again then it differs`, () => {
       const root = handMadeRepository(folder);
