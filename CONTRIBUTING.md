@@ -164,6 +164,15 @@ A new agent touches each place below, in the order a newcomer meets them. The te
 11. Its cases in the prompt goldens and both halves of the requirement ledger, regenerated after the owner's sign-off (see "Change what a model is told").
 12. The MCP tool reference, which lists the agents: `npm --prefix web run docs:mcp:check` fails until you run `npm --prefix web run docs:mcp` and commit `docs/mcp-tools.md`.
 
+## Change how the review tools start git
+
+The Bash and Grep tools of both runtimes never let git read a reviewed folder's own `.git`: git starts with `GIT_DIR` naming a git directory the tool built (`src/threatlint/git_shadow.py`, `web/lib/git-shadow.cjs`), `.git` for a folder without one, or an empty folder for the Workbench's Grep tool, and its environment comes from one builder per runtime (`_git_environment` in `src/threatlint/agent_tools.py`, `gitEnvironment` in `web/lib/tools.cjs`), which adds only `GIT_NO_LAZY_FETCH` and `GIT_ALLOW_PROTOCOL`. docs/development.md ("The git environment of the review tools", "The tool's own git directory") says what the builder copies and why.
+
+1. Start git only through `_run_program` (command line) or `startProgram` (Workbench) with an environment from that builder. `tests/test_agent_tools_git_invariants.py` and `web/tests/agent-tools-git-invariants.test.cjs` hold a closed list of the places that start a program and fail on a new one, and on a git without the tool's `GIT_DIR`.
+2. A configuration key the builder takes from the repository goes into the strict reader of both builders, into `allowList` of `tests/fixtures/git-shadow-corpus.json` and into a reader row there; both suites fail otherwise. It needs closed values (a word list, never a path, a program or free text) and the owner's eye before it merges.
+3. An option that would undo the isolation (one that starts a child git, names a git directory or prints the tool's own) is refused by name in both validators, with the existing option sentence, and gets a row in `tests/fixtures/git-isolation-validator-rows.json`; a vector with real git goes into `tests/test_inspection_git_isolation.py` with its positive control. No row there may stay open.
+4. A folder inside a larger repository is not served (decision 1 of the git isolation): a review of one folder of a monorepo gets no git history, blame or status through the tools. Serving it would let the model read the whole enclosing repository; that is the owner's decision, not a code change.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.

@@ -437,9 +437,13 @@ starts with, which the Workbench echoes when a command fails, is main's.
   tool's configuration defines no driver an attribute could assign.
 - Options the model passes outrank any configuration, so the validators
   refuse the ones that would undo the isolation: `--submodule` in every
-  value and `--recurse-submodules` by every abbreviation, `--help`, and
-  `git rev-parse --show-superproject-working-tree` and `--absolute-git-dir`.
-  Both validators judge the files `git blame` opens (`--contents`,
+  value and `--recurse-submodules` by every abbreviation, `--help`,
+  `git rev-parse --show-superproject-working-tree` and `--absolute-git-dir`,
+  and signature requests (decision 2: `--show-signature` by any word that
+  starts `--show-sig`, and a `--pretty=` or `--format=` value with a `%G`
+  placeholder), each with the existing option sentence. The per-program
+  option tables, when they land, take these refusals over by name. Both
+  validators judge the files `git blame` opens (`--contents`,
   `--ignore-revs-file` and `-S`, attached with `=`, attached to `-S` or as
   the next word) for containment as a path operand is judged, so
   `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused in
@@ -458,6 +462,41 @@ closed values. git then starts with `GIT_DIR` naming that folder and
 `GIT_WORK_TREE` naming the reviewed folder, and the argument list does not
 change. So git reads no configuration, hook, attribute driver, merge driver,
 `info/grafts`, rebase state or link of the repository's own `.git`.
+
+- What the builder copies, each only as a regular file (never through a
+  link) and bounded: `HEAD`; the refs, as one `packed-refs` file (the packed
+  refs overlaid by the loose ones, only names that pass git's ref-name rules)
+  and the symbolic refs as loose files, or a reftable repository's tables;
+  the index and its split-index files, keeping their times; `ORIG_HEAD`,
+  `FETCH_HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD` and `REVERT_HEAD`;
+  `shallow`; `info/exclude`; and the last 256 KiB of `logs/HEAD`. The
+  objects are not copied: one alternates line names the repository's own
+  store. Nothing else of `.git` reaches the copy: no configuration file, no
+  hook, no `info/grafts`, no rebase or bisect state, no other reflog.
+- The allow-list: the builder's own strict reader (never git's parser, no
+  includes) takes from `config` and, with the `worktreeConfig` extension,
+  `config.worktree` only `core.filemode`, `core.symlinks`, `core.ignorecase`,
+  `core.precomposeunicode`, `core.sparseCheckout`, `core.sparseCheckoutCone`,
+  `core.autocrlf` and `core.eol`, each only as one of its closed values,
+  `core.repositoryFormatVersion` and the extensions it knows
+  (`objectFormat`, `refStorage`, `worktreeConfig`, `partialClone`,
+  `preciousObjects`; any other extension or a format version above 1 is not
+  served), and the tracking keys `remote.<name>.fetch`,
+  `branch.<name>.remote` and `branch.<name>.merge` in fixed forms. The
+  configuration the builder writes holds these, a signature program that
+  cannot exist and nothing else. `tests/fixtures/git-shadow-corpus.json`
+  lists the allow-list (`allowList`), and both suites fail when a builder's
+  list differs from it or a key has no reader row. A new key needs closed
+  values (a word list, never a path, a program or free text), a corpus row
+  and the owner's eye before it merges: a key the reader takes is a key the
+  reviewed repository controls.
+- The invariants, in both suites (`tests/test_agent_tools_git_invariants.py`,
+  `web/tests/agent-tools-git-invariants.test.cjs`): every git a tool starts
+  carries a `GIT_DIR` the tool set (the generation, `.git` for a folder
+  without one, the Grep tool's empty folder) with the environment of the one
+  builder (`_git_environment`, `gitEnvironment`), and the places in the tools'
+  sources that start a program are a closed list with reasons. Starting git
+  anywhere else, or without that builder, fails them.
 
 - Wired: the Bash tools of the command line (`_git_shadow_for` in
   `src/threatlint/agent_tools.py`) and of the Workbench (`gitShadowFor` in
