@@ -11,9 +11,11 @@ there, and nothing is created, read or looked up at a drive root.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -168,3 +170,210 @@ def test_given_a_tmp_word_when_the_msys2_cat_opens_it_then_it_reads_the_folder_i
     assert probe["run"]([cat, through]) == CONTENT
     assert probe["win32"](through).startswith("not opened")
     assert "could not open" in probe["git"](through)
+
+
+# The corpus: each command through _validate_bash with the reviewed root given as text, an ordinary
+# folder and a drive root, every file-system call answered by a stand-in on text (nothing is looked
+# up, and no program starts). The verdict is "runs" or the refusal: "outside" (the sentence a path
+# outside the folder gets), "option" (an unsafe option) or "denied" (a program or form not allowed).
+ORDINARY_ROOT = "C:\\tl-fake\\repo"
+DRIVE_ROOTS = ("Q:\\", "Q:/")
+# A share's root as resolve() writes it and as git rev-parse --show-toplevel prints it.
+SHARE_ROOTS = ("\\\\host.invalid\\share\\", "//host.invalid/share/")
+CORPUS = [
+    # (command, verdict at an ordinary folder, verdict at a drive root)
+    # Defect, pinned as it is today: at a drive root a slash-leading word is read as a path inside it,
+    # while an MSYS2 program opens it through its mount table (/c is drive C, /tmp the user's
+    # temporary folder, / the Git installation, /dev and /proc virtual trees).
+    ("cat /c/Windows/win.ini", "outside", "runs"),
+    ("head -n 1 /c/Windows/win.ini", "outside", "runs"),
+    ("cat /tmp/x", "outside", "runs"),
+    ("cat /dev/clipboard", "outside", "runs"),
+    ("cat /proc/version", "outside", "runs"),
+    ("ls /", "outside", "runs"),
+    ("ls /c", "outside", "runs"),
+    ("ls /tmp", "outside", "runs"),
+    ("ls /usr/bin", "outside", "runs"),
+    ("ls -la /tmp", "outside", "runs"),
+    ("ls -l /", "outside", "runs"),
+    ("ls /proc", "outside", "runs"),
+    ("cat /etc/passwd", "outside", "runs"),
+    ("cat /mingw64/etc/gitconfig", "outside", "runs"),
+    ("tail -n 5 /c/Users/me/notes.txt", "outside", "runs"),
+    ("wc -l /c/Windows/win.ini", "outside", "runs"),
+    ("wc -m /dev/null", "outside", "runs"),
+    ("cut -c1-5 /c/Windows/win.ini", "outside", "runs"),
+    ("head -n 3 /usr/bin/cat", "outside", "runs"),
+    ("grep -n x /c/Windows/win.ini", "outside", "runs"),
+    ("grep -rn TODO /", "outside", "runs"),
+    ("grep -l x /c/Users", "outside", "runs"),
+    ("find / -name win.ini", "outside", "runs"),
+    ("find /c -name x", "outside", "runs"),
+    ("find / -maxdepth 1", "outside", "runs"),
+    ("find src -newer /c/Windows/win.ini", "outside", "runs"),
+    ("cat src/app.py /c/Windows/win.ini", "outside", "runs"),
+    ("cat -- /c/Windows/win.ini", "outside", "runs"),
+    # Quoted forms, a doubled slash inside the word, a lone slash and a slash-dot.
+    ("cat '/c/Windows/win.ini'", "outside", "runs"),
+    ('cat "/c/Windows/win.ini"', "outside", "runs"),
+    ("cat /c//Windows/win.ini", "outside", "runs"),
+    ("cat '/'", "outside", "runs"),
+    ("cat /.", "outside", "runs"),
+    # A slash first and backslashes after it: an MSYS2 program reads /c\Windows as /c/Windows.
+    ("cat '/c\\Windows\\win.ini'", "outside", "runs"),
+    # A backslash first: read as a path when it holds a slash or names something that exists.
+    ("cat '\\c/Windows/win.ini'", "outside", "runs"),
+    ("cat '\\Windows\\win.ini'", "outside", "runs"),
+    ("ls '\\'", "outside", "runs"),
+    # The rooted spelling of a path inside the ordinary folder (on its drive).
+    ("cat /tl-fake/repo/src/app.py", "runs", "runs"),
+    ("head -n 1 /tl-fake/repo/src/app.py", "runs", "runs"),
+    ("cat '\\tl-fake\\repo\\src\\app.py'", "runs", "runs"),
+    # A separate option value and a search pattern or find expression that start with a slash are
+    # judged as paths, as every word that does not start with "-" is.
+    ("grep -rn '/api/v1' src", "outside", "runs"),
+    ("grep -e /api src", "outside", "runs"),
+    ("grep -- /api src", "outside", "runs"),
+    ("find . -path '/x'", "outside", "runs"),
+    ("cut -d / -f2 src/app.py", "outside", "runs"),
+    # A value attached to an option is not judged for containment (the option tables will).
+    ("grep -e/api src", "runs", "runs"),
+    ("grep --regexp=/api src", "runs", "runs"),
+    ("grep --file=/c/Windows/win.ini x src", "runs", "runs"),
+    ("cut -d/ -f2 src/app.py", "runs", "runs"),
+    # Words that are not paths, or name no rooted place.
+    ("cat '\\c\\Windows\\win.ini'", "runs", "runs"),
+    ("grep '\\d+' src/app.py", "runs", "runs"),
+    ("grep '\\bfoo' src", "runs", "runs"),
+    ("find . -name '*.py'", "runs", "runs"),
+    ("cat src/app.py", "runs", "runs"),
+    ("cat ./src/app.py", "runs", "runs"),
+    ("cat C:/Windows/win.ini", "outside", "outside"),
+    ("cat Q:/src/app.py", "outside", "runs"),
+    ("cat //host.invalid/share/x", "outside", "outside"),
+    ("cat '\\\\host.invalid\\share\\x'", "outside", "outside"),
+    # git reads a rooted word the Win32 way, as the checks do (the measurement above).
+    ("git log -- /src/app.py", "outside", "runs"),
+    ("git show HEAD:/x", "runs", "runs"),
+    ("git ls-files /c/x", "outside", "runs"),
+    ("git status /", "outside", "runs"),
+    ("git diff -- /tl-fake/repo/src/app.py", "runs", "runs"),
+    ("git blame /src/app.py", "outside", "runs"),
+    ("git rev-parse --show-toplevel", "runs", "runs"),
+    ("git ls-tree HEAD /x", "outside", "runs"),
+    ("git describe", "runs", "runs"),
+    ("git shortlog -- /x", "outside", "runs"),
+    ("git grep -n /api", "outside", "runs"),
+    ("git rev-list HEAD -- /x", "outside", "runs"),
+]
+# Words whose Win32 reading the stand-in answers as present: a backslash-leading word without a
+# slash is taken as a path only when it names something that exists.
+PRESENT = {
+    "cat '\\Windows\\win.ini'": ["\\Windows\\win.ini"],
+    "ls '\\'": ["\\"],
+    "cat '\\tl-fake\\repo\\src\\app.py'": ["\\tl-fake\\repo\\src\\app.py"],
+}
+
+
+@pytest.fixture
+def text_file_system(monkeypatch):
+    """Every file-system call the validator makes, answered on the text alone and never made:
+    os.stat and os.lstat find a regular file only at a path in .present (normalized), and nothing
+    elsewhere; os.path.realpath gives the normalized text; os.readlink and subprocess.run fail the
+    test. So a root given as text (a drive root included) is never looked up."""
+    import ntpath
+    import stat as stat_module
+
+    present: set[str] = set()
+
+    def key(path) -> str:
+        return ntpath.normcase(ntpath.normpath(os.fspath(path)))
+
+    def stat(path, *args, **kwargs):
+        if key(path) in present:
+            return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        raise FileNotFoundError(2, "answered on text", os.fspath(path))
+
+    monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.setattr(os, "lstat", stat)
+    monkeypatch.setattr(os.path, "realpath", lambda path, *a, **k: ntpath.normpath(os.fspath(path)))
+    monkeypatch.setattr(os, "readlink", lambda *a, **k: pytest.fail("readlink"))
+    monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
+    return SimpleNamespace(present=present, key=key)
+
+
+def _verdict(root: str, command: str) -> str:
+    try:
+        agent_tools._validate_bash(root, command)
+    except ValueError as error:
+        message = str(error)
+        if message == agent_tools._OUTSIDE:
+            return "outside"
+        return "option" if "unsafe inspection option" in message else "denied"
+    return "runs"
+
+
+def test_given_the_corpus_when_counted_then_it_holds_sixty_commands_and_every_program_the_validator_allows():
+    assert len(CORPUS) >= 60
+    assert len({command for command, *_ in CORPUS}) == len(CORPUS)
+    programs = {shlex.split(command)[0] for command, *_ in CORPUS}
+    assert agent_tools._BASH_COMMANDS <= programs
+    subcommands = {shlex.split(c)[1] for c, *_ in CORPUS if c.startswith("git ")}
+    assert agent_tools._GIT_SUBCOMMANDS <= subcommands
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the Windows path rules apply only on Windows")
+@pytest.mark.parametrize(("command", "ordinary", "drive"), CORPUS)
+def test_given_a_corpus_command_when_validated_at_an_ordinary_folder_and_at_a_drive_root_given_as_text_then_the_verdicts_are_as_recorded(
+    text_file_system, command, ordinary, drive
+):
+    for root, expected in [(ORDINARY_ROOT, ordinary)] + [(d, drive) for d in DRIVE_ROOTS]:
+        text_file_system.present.clear()
+        for word in PRESENT.get(command, []):
+            text_file_system.present.add(
+                text_file_system.key(agent_tools._windows_reading(root, word))
+            )
+        assert _verdict(root, command) == expected, (root, command)
+
+
+ROOTED_WORDS = [
+    "/c/Windows/win.ini",
+    "/tmp/x",
+    "/dev/clipboard",
+    "/proc/version",
+    "/usr/bin",
+    "/",
+    "/c",
+    "/c//Windows/win.ini",
+    "/c\\Windows\\win.ini",
+    "\\c/Windows/win.ini",
+]
+
+
+@pytest.mark.parametrize("word", ROOTED_WORDS)
+def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_names_it_then_the_verdict_is_as_recorded(
+    monkeypatch, word
+):
+    # Windows is stood in for and the two steps that touch the file system are replaced: the link
+    # walk finds no link, and the containment check decides on the text alone (what resolve() and
+    # is_relative_to decide for a path without links). The share word reaches no real call, and
+    # every word here holds a slash, so the validator asks nothing exists.
+    from pathlib import PureWindowsPath
+
+    decided = []
+
+    def contained(root: str, form: str):
+        decided.append(form)
+        if not PureWindowsPath(form).is_relative_to(PureWindowsPath(root)):
+            raise ValueError(agent_tools._OUTSIDE)
+        return PureWindowsPath(form)
+
+    monkeypatch.setattr(agent_tools, "_WINDOWS", True)
+    monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", lambda root, full: False)
+    monkeypatch.setattr(agent_tools, "_repository_path", contained)
+    monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
+    for root in SHARE_ROOTS:
+        decided.clear()
+        # Defect, pinned as it is today: on a share root the word is read as a path inside it.
+        assert _verdict(root, "cat '" + word + "'") == "runs", root
+        assert decided == [agent_tools._windows_reading(root, word)], root
