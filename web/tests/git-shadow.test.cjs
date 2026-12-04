@@ -526,6 +526,18 @@ describe('Feature: generations of the tool own git directory', () => {
     assert.deepEqual(fs.readFileSync(path.join(again.generation, 'index')), before);
   });
 
+  it('Scenario: Given an unchanged generation with an index of more than 3 MiB when asked again then no file of it is read whole', async t => {
+    const root = handMadeRepository(folder);
+    largeIndex(root);
+    const first = await builder.shadowFor(root);
+    const read = fs.readFileSync;
+    t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+      assert.ok(!shadow.inside(path.resolve(String(file)), first.generation), String(file));
+      return read(file, ...rest);
+    });
+    assert.deepEqual(await builder.shadowFor(root), first);
+  });
+
   it('Scenario: Given an unchanged generation with an index of more than 3 MiB when asked again then it is handed out without a build', async t => {
     const root = handMadeRepository(folder);
     largeIndex(root);

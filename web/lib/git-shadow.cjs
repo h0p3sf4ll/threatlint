@@ -1285,6 +1285,30 @@ function linkLeadsOutside(root, folder, name) {
 
 // --- generations -------------------------------------------------------------------------------
 
+const DIGEST_CHUNK = 1024 * 1024;
+
+/**
+ * A file's size and SHA-256, read in chunks of 1 MiB (as git_shadow.py reads it), so a generation's
+ * copy of a large index is never held whole in memory; throws when the file cannot be read.
+ */
+function fileDigest(file) {
+  const digest = crypto.createHash('sha256');
+  const chunk = Buffer.allocUnsafe(DIGEST_CHUNK);
+  const descriptor = fs.openSync(file, 'r');
+  let size = 0;
+  try {
+    for (;;) {
+      const read = fs.readSync(descriptor, chunk, 0, DIGEST_CHUNK, null);
+      if (read === 0) break;
+      digest.update(chunk.subarray(0, read));
+      size += read;
+    }
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return [size, digest.digest('hex')];
+}
+
 /**
  * Every folder and file of a generation, each file with its size and SHA-256, or null when anything
  * there is a link or neither a folder nor a regular file (or cannot be read). The builder records
@@ -1309,8 +1333,7 @@ function generationManifest(generation) {
           folders.push(name);
           pending.push(name);
         } else if (entry.isFile()) {
-          const data = fs.readFileSync(path.join(generation, name));
-          files[name] = [data.length, crypto.createHash('sha256').update(data).digest('hex')];
+          files[name] = fileDigest(path.join(generation, name));
         } else return null;
       }
     }
