@@ -506,6 +506,34 @@ describe('Feature: generations of the tool own git directory', () => {
     assert.deepEqual(await builder.shadowFor(root), first);
   });
 
+  // An index of a few MiB: the record of each file covers all of it, past the first MiB.
+  const largeIndex = root => {
+    const index = path.join(root, '.git', 'index');
+    fs.writeFileSync(index, Buffer.alloc(3 * 1024 * 1024 + 17, 0x61));
+    fs.utimesSync(index, OLD, OLD);
+  };
+
+  it('Scenario: Given a generation whose index of more than 3 MiB is changed in its last byte when asked again then it is built again as it was', async () => {
+    const root = handMadeRepository(folder);
+    largeIndex(root);
+    const first = await builder.shadowFor(root);
+    const index = path.join(first.generation, 'index');
+    const before = fs.readFileSync(index);
+    const descriptor = fs.openSync(index, 'r+');
+    fs.writeSync(descriptor, Buffer.from('b'), 0, 1, before.length - 1);
+    fs.closeSync(descriptor);
+    const again = await builder.shadowFor(root);
+    assert.deepEqual(fs.readFileSync(path.join(again.generation, 'index')), before);
+  });
+
+  it('Scenario: Given an unchanged generation with an index of more than 3 MiB when asked again then it is handed out without a build', async t => {
+    const root = handMadeRepository(folder);
+    largeIndex(root);
+    const first = await builder.shadowFor(root);
+    t.mock.method(shadow, 'buildGeneration', () => assert.fail('built'));
+    assert.deepEqual(await builder.shadowFor(root), first);
+  });
+
   const parentOf = () => path.join(folder, 'protected-parent');
   const protectedBuilder = protect => {
     fs.mkdirSync(parentOf(), { recursive: true });
