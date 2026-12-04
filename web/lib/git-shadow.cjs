@@ -22,6 +22,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { windowsReading, windowsDriveRelative } = require('./windows-paths.cjs');
 
 const WINDOWS = process.platform === 'win32';
 const METADATA_CAP = 4096;
@@ -142,14 +143,13 @@ function readGitMetadata(file) {
 
 /**
  * A path a metadata file or a link holds, refused on its text before any lookup: a control
- * character anywhere; on Windows a share, namespace or device word or a drive-relative word (the
- * rules tools.cjs applies to every word of the Bash tool).
+ * character anywhere; on Windows a share, namespace or device word or a drive-relative word
+ * (windows-paths.cjs, the rules tools.cjs applies to every word of the Bash tool).
  */
 function textRefused(text) {
   if (!text || CONTROL.test(text)) return true;
   if (!WINDOWS) return false;
-  const { windowsReading } = require('./tools.cjs');
-  return windowsReading('C:\\', text) === null || /^[A-Za-z]:(?![\\/])/.test(text);
+  return windowsReading('C:\\', text) === null || windowsDriveRelative(text);
 }
 
 /**

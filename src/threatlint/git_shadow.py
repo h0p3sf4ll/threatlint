@@ -32,6 +32,8 @@ import stat
 import threading
 from dataclasses import dataclass, field
 
+from threatlint.kernel.windows_paths import _windows_drive_relative, _windows_refused
+
 _WINDOWS = os.name == "nt"
 _READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 METADATA_CAP = 4096
@@ -178,14 +180,12 @@ def read_git_metadata(path: str) -> str:
 def _text_refused(text: str) -> bool:
     """A path a metadata file or a link holds, refused on its text before any lookup: a control
     character anywhere; on Windows a share, namespace or device word or a drive-relative word
-    (agent_tools' rules, which the Bash tool applies to every word)."""
+    (kernel/windows_paths.py, the rules the Bash tool applies to every word)."""
     if not text or _CONTROL.search(text):
         return True
     if not _WINDOWS:
         return False
-    from threatlint import agent_tools
-
-    return agent_tools._windows_refused(text) or agent_tools._windows_drive_relative(text)
+    return _windows_refused(text) or _windows_drive_relative(text)
 
 
 def walk_links(base: str, text: str) -> tuple[str, bool]:
