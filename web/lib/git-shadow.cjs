@@ -1001,9 +1001,10 @@ function runGit(generation, args, input = null) {
       resolve(null);
       return;
     }
-    child.stdin?.on('error', () => {});
-    if (input === null) child.stdin?.destroy();
-    else child.stdin?.end(input);
+    // execFile always gives the child an input pipe.
+    child.stdin.on('error', () => {});
+    if (input === null) child.stdin.destroy();
+    else child.stdin.end(input);
   });
 }
 
