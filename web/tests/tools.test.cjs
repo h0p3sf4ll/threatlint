@@ -321,6 +321,35 @@ describe('Feature: every git the tools start keeps its argument list and its env
       }
     },
   );
+
+  it(
+    'Scenario: Given the environment the Bash tool gives git when a child starts with it on ' +
+      'Windows then the child sees the parent TEMP, which Node adds (the command line passes TEMP ' +
+      'and TMP itself since CI run 47232871578 on the Windows runner)',
+    {
+      skip: process.platform !== 'win32' && 'Node adds TEMP to a given environment on Windows only',
+    },
+    async t => {
+      withParentEnvironment(t);
+      const { tools, calls } = loadToolsWithRecorder();
+      await tools.executeTool('Bash', { command: 'git status' }, directory);
+      assert.equal(calls.length, 1);
+      const { env } = calls[0].options;
+      // The tools name no temporary folder: Git for Windows finds one only because Node adds it.
+      assert.deepEqual(
+        Object.keys(env).filter(name => ['TEMP', 'TMP', 'TMPDIR'].includes(name.toUpperCase())),
+        [],
+      );
+      assert.ok(process.env.TEMP, 'this process has a TEMP');
+      // A node child (the process guard allows node) stands in for git and prints what it got.
+      const seen = childProcess.execFileSync(
+        process.execPath,
+        ['-e', 'process.stdout.write(process.env.TEMP || "")'],
+        { env, encoding: 'utf8', windowsHide: true },
+      );
+      assert.equal(seen, process.env.TEMP);
+    },
+  );
 });
 
 /*
