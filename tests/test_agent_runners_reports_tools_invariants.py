@@ -273,9 +273,12 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     # and the user's temporary folder.
     windows = {"NoDefaultCurrentDirectoryInExePath", "TEMP", "TMP"} if os.name == "nt" else set()
     allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
-    assert set(env) <= allowed | windows | set(_table_environment())
+    assert set(env) <= allowed | windows | set(_table_environment()) | set(_NO_USER_CONFIGURATION)
     assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    # git reads no system or global configuration, whatever the parent's GIT_CONFIG_GLOBAL says.
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert env["LANG"] == "C.UTF-8"
     assert "synthetic-anthropic" not in env.values()
     assert options["cwd"] == str(repo)
@@ -427,6 +430,11 @@ def _base_environment(values: dict[str, str]) -> dict[str, str]:
     return env
 
 
+# What every git of the Bash tool also gets: no system or global configuration (with no line-ending
+# keys of the user's own, which tests/conftest.py makes sure of).
+_NO_USER_CONFIGURATION = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+
 def _table_environment() -> dict[str, str]:
     """What the git table adds to a git's environment (tests/fixtures/git-env-table.json)."""
     env = {"GIT_CONFIG_COUNT": str(len(_GIT_TABLE["config"]))}
@@ -463,7 +471,11 @@ def test_given_an_allowed_git_command_when_bash_starts_git_then_its_environment_
     calls = recorded_run(stdout="ok")
     agent_tools._tool_bash(str(repo), command)
     [(_argv, options)] = calls
-    assert options["env"] == {**_base_environment(values), **_table_environment()}
+    assert options["env"] == {
+        **_base_environment(values),
+        **_table_environment(),
+        **_NO_USER_CONFIGURATION,
+    }
 
 
 @pytest.mark.parametrize("command", ["cat src/app.py", "grep -rn token src", "ls src"])

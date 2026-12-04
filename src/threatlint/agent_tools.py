@@ -10,6 +10,7 @@ import re
 import shlex
 import stat
 import subprocess
+import threading
 from pathlib import Path
 
 from threatlint.kernel.program_search import with_program_search
@@ -593,6 +594,124 @@ def _git_environment(env: dict[str, str]) -> dict[str, str]:
     return {**env, **table, **_GIT_TABLE_VARIABLES}
 
 
+# The Bash tool's git reads no system or global configuration, as the Workbench's bashTool gives its
+# git: a user's own configuration can define drivers that the reviewed folder's .gitattributes
+# assigns (filter.lfs of Git for Windows, a text-conversion driver), which would then run.
+#
+# Decision 3 of the git isolation (the owner, 2026-12-03): on Windows the two keys a checkout's line
+# endings depend on, core.autocrlf and core.eol, are taken from the user's own system and global
+# configuration, read once per process and kept only as one of their closed values, so a checkout
+# made with the Git for Windows installer's core.autocrlf=true does not show every stat-dirty text
+# file as modified. They reach the tool's git through a configuration file of the tool's own that
+# GIT_CONFIG_GLOBAL names, so the reviewed repository's own value still wins over them, as it did.
+# Without either key GIT_CONFIG_GLOBAL is the null device.
+_LINE_ENDING_VALUES = {
+    "core.autocrlf": {
+        **dict.fromkeys(("true", "yes", "on", "1"), "true"),
+        **dict.fromkeys(("false", "no", "off", "0"), "false"),
+        "input": "input",
+    },
+    "core.eol": {"lf": "lf", "crlf": "crlf", "native": "native"},
+}
+# The variables that say where the user's own configuration lives (Git for Windows also finds the
+# home folder from USERPROFILE, HOMEDRIVE and HOMEPATH, and a configuration in PROGRAMDATA).
+_USER_CONFIGURATION_VARIABLES = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "XDG_CONFIG_HOME",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "WINDIR",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
+)
+_USER_CONFIGURATION_CAP = 64 * 1024
+_READS_USER_LINE_ENDINGS = _WINDOWS
+_GIT_GLOBAL_LOCK = threading.Lock()
+# The file GIT_CONFIG_GLOBAL names for every git of this process, decided at the first git call.
+_git_global: str | None = None
+
+
+def _read_user_line_endings(environ) -> tuple[tuple[str, str], ...]:
+    """core.autocrlf and core.eol as the user's system and global configuration set them, each only
+    as one of its closed values, the global one winning.
+
+    git reads no repository's configuration for it: GIT_DIR names an empty folder of the tool's own,
+    which git takes as no repository at all (so it neither searches the working folder's parents nor
+    reads a .git), and only values git reports in the system and global scopes are taken. A git that
+    cannot be started, times out or answers too much leaves both keys unset."""
+    import tempfile
+
+    env = {key: environ[key] for key in _USER_CONFIGURATION_VARIABLES if key in environ}
+    env.update(_temporary_folder(environ))
+    env.update({"GIT_TERMINAL_PROMPT": "0", **_GIT_TABLE_VARIABLES})
+    pattern = r"^core\.(autocrlf|eol)$"
+    with tempfile.TemporaryDirectory(prefix="threatlint-git-") as empty:
+        env["GIT_DIR"] = empty
+        try:
+            result = subprocess.run(
+                ["git", "config", "-z", "--show-scope", "--get-regexp", pattern],
+                cwd=empty,
+                env=with_program_search(env),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=_TOOL_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ()
+    if result.returncode != 0 or len(result.stdout) > _USER_CONFIGURATION_CAP:
+        return ()
+    found: dict[str, str] = {}
+    fields = result.stdout.decode("utf-8", "replace").split("\0")
+    for scope, entry in zip(fields[0::2], fields[1::2], strict=False):
+        key, separator, value = entry.partition("\n")
+        key = key.lower()
+        if scope not in ("system", "global") or key not in _LINE_ENDING_VALUES:
+            continue
+        # A key without a value is git's true, which only core.autocrlf takes.
+        word = value.strip().lower() if separator else "true"
+        if word in _LINE_ENDING_VALUES[key]:
+            found[key] = _LINE_ENDING_VALUES[key][word]
+        else:
+            found.pop(key, None)
+    return tuple((key, found[key]) for key in _LINE_ENDING_VALUES if key in found)
+
+
+def _user_line_endings() -> tuple[tuple[str, str], ...]:
+    """The user's own line-ending keys for the tool's git: read on Windows only (decision 3)."""
+    return _read_user_line_endings(os.environ) if _READS_USER_LINE_ENDINGS else ()
+
+
+def _write_user_line_endings(values: tuple[tuple[str, str], ...]) -> str:
+    """A configuration file of the tool's own that holds values, in a folder removed at exit."""
+    import atexit
+    import shutil
+    import tempfile
+
+    folder = tempfile.mkdtemp(prefix="threatlint-git-")
+    atexit.register(shutil.rmtree, folder, True)
+    path = os.path.join(folder, "config")
+    lines = "".join(f"\t{key.partition('.')[2]} = {value}\n" for key, value in values)
+    with open(path, "w", encoding="ascii", newline="\n") as handle:
+        handle.write(f"[core]\n{lines}")
+    return path
+
+
+def _git_global_configuration() -> str:
+    """What GIT_CONFIG_GLOBAL names for the tool's git, decided once per process."""
+    global _git_global
+    with _GIT_GLOBAL_LOCK:
+        if _git_global is None:
+            values = _user_line_endings()
+            _git_global = _write_user_line_endings(values) if values else os.devnull
+        return _git_global
+
+
 def _validate_bash(repo_root: str, command: str) -> list[str]:
     """Return the argv to execute, or raise ValueError when the command is outside policy."""
     # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
@@ -678,7 +797,9 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
     if args[0] == "git":
-        env = _git_environment(env)
+        env = _git_environment(
+            {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": _git_global_configuration()}
+        )
     try:
         result = _run_program(
             args,

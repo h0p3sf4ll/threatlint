@@ -385,6 +385,20 @@ isolation replaces it.
   Grep tool starts `grep`). Programs that are not git keep their
   environment. `tests/fixtures/git-env-table.json` holds the table, and both
   suites compare their runtime with it.
+- The configuration git reads: both runtimes' Bash tools start git with
+  `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` naming the null device, so
+  a driver the user's own configuration defines (Git for Windows'
+  `filter.lfs`, a text-conversion driver) never runs for a file the reviewed
+  folder's `.gitattributes` assigns to it. On Windows the command line reads
+  `core.autocrlf` and `core.eol` once per process from the user's own system
+  and global configuration and keeps only their closed values (`true`,
+  `false`, `input`; `lf`, `crlf`, `native`). That git gets `GIT_DIR` naming an
+  empty folder of the tool's own, so it reads no repository's configuration.
+  The values reach the tool's git in a file of the tool's own that
+  `GIT_CONFIG_GLOBAL` names, so a checkout made with the installer's
+  `core.autocrlf=true` does not show every text file as modified, and a
+  repository's own value still wins (`_user_line_endings` in
+  `src/threatlint/agent_tools.py`). The Workbench does not read them.
 - The temporary folder: on Windows the command line's Bash tool gives every
   program it starts the user's own `TEMP` and `TMP`, each only when it names
   a folder by drive letter or share (the `PYTHONPATH` rule of
