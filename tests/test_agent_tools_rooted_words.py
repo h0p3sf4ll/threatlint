@@ -380,13 +380,13 @@ CORPUS = [
     ("cat Q:src/../../c/x", "outside", "runs"),
     ("cat Q:..", "outside", "runs"),
     ("cat C:../../../tl-fake/repo/src/app.py", "runs", "outside"),
-    # After "--" a word that starts with "-" is an operand the program opens. Defect, pinned as it
-    # is today: the check judges no word that starts with "-", so these climb out of the folder at
-    # every root (the MSYS2 cat applies each ".." to its own path of the folder).
-    ("cat -- -x/../../c/Windows/win.ini", "runs", "runs"),
-    ("cat -- -x/../../../Windows/win.ini", "runs", "runs"),
-    ("grep -rn x -- -x/../../c/Users", "runs", "runs"),
-    ("head -n 1 -- -n/../../c/x", "runs", "runs"),
+    # After "--" a word that starts with "-" is an operand the program opens, so one that holds a
+    # slash is judged whole (as the Workbench's pathOperands does): one that climbs out of the
+    # folder is refused at every root. git confines its own pathspecs.
+    ("cat -- -x/../../c/Windows/win.ini", "outside", "outside"),
+    ("cat -- -x/../../../Windows/win.ini", "outside", "outside"),
+    ("grep -rn x -- -x/../../c/Users", "outside", "outside"),
+    ("head -n 1 -- -n/../../c/x", "outside", "outside"),
     ("cat -- -x/app.py", "runs", "runs"),
     ("git log -- -x/../../c/x", "runs", "runs"),
     # git reads ".." the Win32 way, as the checks do (the measurement above).
@@ -600,8 +600,9 @@ def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_nam
         # git reads the word as the check does, so its verdict is the containment check's.
         assert _verdict(root, "git log -- '" + word + "'") == "runs", root
         assert share_validator.decided == [agent_tools._windows_reading(root, word)], root
-        # Each share path the validator asked about went to the stand-in, never to the real call.
-        assert share_validator.asked() == {"log", "--"}, root
+        # Each share path the validator asked about went to the stand-in, never to the real call
+        # (a word that starts with "-", such as "--", is never looked up).
+        assert share_validator.asked() == {"log"}, root
 
 
 CLIMBING_WORDS = ["../c/Windows/win.ini", "src/../../c/x", "..", "../tmp/x", "../dev/clipboard"]
@@ -629,10 +630,14 @@ def test_given_a_dash_leading_operand_that_climbs_above_a_share_root_given_as_te
 ):
     for root in SHARE_ROOTS:
         share_validator.clear()
-        # Defect, pinned as it is today: no word that starts with "-" is judged as a path.
-        assert _verdict(root, "cat -- -x/../../c/Windows/win.ini") == "runs", root
+        # The whole word is judged: the climbing rule refuses it before the containment check.
+        assert _verdict(root, "cat -- -x/../../c/Windows/win.ini") == "outside", root
         assert share_validator.decided == [], root
-        assert share_validator.asked() <= {"--"}, root
+        assert share_validator.asked() == set(), root
+        # One that stays inside the share goes to the containment check, on its text.
+        assert _verdict(root, "cat -- -x/app.py") == "runs", root
+        assert share_validator.decided == [agent_tools._windows_reading(root, "-x/app.py")], root
+        assert share_validator.asked() == set(), root
 
 
 def test_given_a_folder_named_like_an_option_when_a_word_after_an_end_of_options_marker_climbs_through_it_out_of_the_root_then_the_verdict_is_as_recorded_on_every_system(
@@ -643,9 +648,10 @@ def test_given_a_folder_named_like_an_option_when_a_word_after_an_end_of_options
     (repo / "-x").mkdir(parents=True)
     (repo / "-x" / "app.py").write_text("inside\n", encoding="ascii")
     (tmp_path / "tl-outside-5c1e.txt").write_text("outside\n", encoding="ascii")
-    # Defect, pinned as it is today: cat opens -x/../../tl-outside-5c1e.txt, a file outside the
-    # root, and the check judges no word that starts with "-".
-    assert agent_tools._validate_bash(str(repo), "cat -- -x/../../tl-outside-5c1e.txt")
+    # cat opens -x/../../tl-outside-5c1e.txt, a file outside the root: the whole word is judged.
+    with pytest.raises(ValueError) as refused:
+        agent_tools._validate_bash(str(repo), "cat -- -x/../../tl-outside-5c1e.txt")
+    assert str(refused.value) == agent_tools._OUTSIDE
     assert agent_tools._validate_bash(str(repo), "cat -- -x/app.py")
     assert agent_tools._validate_bash(str(repo), "grep -e/api -- -x/app.py")
     assert agent_tools._validate_bash(str(repo), "cut -d/ -f2 -- -x/app.py")

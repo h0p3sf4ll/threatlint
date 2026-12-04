@@ -449,19 +449,32 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
             reading = _windows_reading(repo_root, operand)
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
+    if argument.startswith("-"):
+        # After "--" a word that starts with "-" is an operand the program opens (cat -- -x/../x),
+        # so one that holds a slash is judged whole, as the Workbench's pathOperands judges it.
+        # git confines its own pathspecs to the repository.
+        if program != "git" and "/" in argument:
+            whole = _windows_reading(repo_root, argument) if _WINDOWS else argument
+            _check_path_word(repo_root, argument, whole or argument, program)
+        return
     looks_like_path = (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )
-    if not argument.startswith("-") and looks_like_path:
-        # The check and the program must read a word the same way, and for a rooted word without a
-        # drive they do not on Windows, so it is never a path inside the root (git excepted).
-        if _WINDOWS and program != "git" and _windows_rooted_without_drive(argument):
-            raise ValueError(_OUTSIDE)
-        # Nor do they for a ".." above the drive or share root, which Win32 stops there and an MSYS2
-        # program climbs past to its installation and the other drives (git excepted).
-        if _WINDOWS and program != "git" and _windows_climbs_above_volume(repo_root, argument):
-            raise ValueError(_OUTSIDE)
-        _repository_path(repo_root, form)
+    if looks_like_path:
+        _check_path_word(repo_root, argument, form, program)
+
+
+def _check_path_word(repo_root: str, argument: str, form: str, program: str) -> None:
+    """Refuse a word judged as a path, read by the started program as form, outside the root."""
+    # The check and the program must read a word the same way, and for a rooted word without a
+    # drive they do not on Windows, so it is never a path inside the root (git excepted).
+    if _WINDOWS and program != "git" and _windows_rooted_without_drive(argument):
+        raise ValueError(_OUTSIDE)
+    # Nor do they for a ".." above the drive or share root, which Win32 stops there and an MSYS2
+    # program climbs past to its installation and the other drives (git excepted).
+    if _WINDOWS and program != "git" and _windows_climbs_above_volume(repo_root, argument):
+        raise ValueError(_OUTSIDE)
+    _repository_path(repo_root, form)
 
 
 def _takes_next_argument(argument: str) -> bool:
