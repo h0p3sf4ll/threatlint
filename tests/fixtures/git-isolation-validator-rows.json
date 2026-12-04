@@ -36,44 +36,44 @@
     {
       "id": "show-submodule-diff",
       "command": "git show --submodule=diff",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: git starts a child git inside the submodule, which runs the submodule's own external diff (tests/test_inspection_git_isolation.py, submodule-diff-option-show); the refusedNow list of the plan refuses --submodule in every value."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would start a child git inside the submodule, which runs the submodule's own external diff (tests/test_inspection_git_isolation.py, submodule-diff-option-show); --submodule is refused in every value, and git takes no abbreviation of it (pinned there)."
     },
     {
       "id": "show-submodule",
       "command": "git show --submodule",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: --submodule alone means log, which opens the submodule's repository; the same refusal."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: --submodule alone means log, which opens the submodule's repository."
     },
     {
       "id": "log-p-submodule-log",
       "command": "git log -p -1 --submodule=log",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: the same refusal."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same refusal of --submodule."
     },
     {
       "id": "grep-recurse-submodules",
       "command": "git grep --recurse-submodules -n alpha",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: on main git searches a submodule whose .git names another repository; the tool's own git directory names no submodule URL, so git prints nothing from it, and the refusedNow list keeps the refusal in front of that."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the tool's own git directory names no submodule URL, so git would print nothing from a submodule (recurse-submodules-option-into-another-repository), and the refusal stays in front of that."
     },
     {
       "id": "grep-recurse-submodules-abbreviated",
       "command": "git grep --recurse -n alpha",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: git grep reads its options with git's option parser, which takes any unique abbreviation, so --recurse is --recurse-submodules."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git grep takes any unique abbreviation of --recurse-submodules, so every prefix down to --rec is refused."
     },
     {
       "id": "ls-files-recurse-submodules",
       "command": "git ls-files --recurse-submodules",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: the same as git grep --recurse-submodules."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same as git grep --recurse-submodules."
     },
     {
       "id": "log-show-signature",

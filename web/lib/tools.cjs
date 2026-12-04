@@ -91,9 +91,13 @@ const OUTPUT_OR_HOOK_FLAG =
 // over by name): --help makes git start git help, which opens a browser or man; rev-parse
 // --show-superproject-working-tree starts a git in the parent folder without the tool's git
 // directory and prints an enclosing repository's path; rev-parse --absolute-git-dir prints the
-// tool's own git directory. agent_tools.py _GIT_REFUSED_WORDS refuses the same words.
+// tool's own git directory. agent_tools.py _GIT_REFUSED_WORDS refuses the same words. --submodule in
+// every value (git log, show and diff) starts a child git inside a submodule, which runs that
+// submodule's own diff drivers whatever the tool's configuration says; git's diff option parser
+// takes no abbreviation of it (tests/test_inspection_git_isolation.py pins that). --recurse-submodules
+// is refused in PROGRAM_DENY by every abbreviation (agent_tools.py _git_option_refused).
 const GIT_UNSAFE_FLAG =
-  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate)|-[cC]$|--(?:help|show-superproject-working-tree|absolute-git-dir)$)/;
+  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate|submodule)|-[cC]$|--(?:help|show-superproject-working-tree|absolute-git-dir)$)/;
 
 // Whether arg spells the long option, whole or as an abbreviation GNU getopt accepts (down to the
 // first letter), with or without an attached '=value'.
@@ -119,9 +123,14 @@ function clusterHas(arg, refused, valued) {
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
+  // --recurse-submodules (git grep, git ls-files) searches a submodule; git's option parser takes any
+  // unique abbreviation of it, so every prefix down to --rec counts.
   git: rest =>
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
+    rest.some(
+      arg => abbreviates(arg, '--recurse-submodules') && arg.split('=', 1)[0].length >= 5,
+    ) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
   // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too). On Windows the

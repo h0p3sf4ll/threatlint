@@ -804,12 +804,13 @@ ROWS = [
     ),
     # The option the model passes instead of the configuration: --submodule=diff starts a child
     # git inside the submodule, which runs the submodule's own external diff whatever the
-    # configuration of the tool's own git directory says. Open.
-    Row("submodule-diff-option-show", submodule_external_diff("git show --submodule=diff"), OPEN),
+    # configuration of the tool's own git directory says. Closed by the validator, which refuses
+    # --submodule in every value; no git starts.
+    Row("submodule-diff-option-show", submodule_external_diff("git show --submodule=diff"), CLOSED),
     Row(
         "submodule-diff-option-log-p",
         submodule_external_diff("git log -p -1 --submodule=diff"),
-        OPEN,
+        CLOSED,
     ),
     # --recurse-submodules: closed by the tool's own git directory, which names no submodule URL,
     # so git takes no submodule as active and searches none.

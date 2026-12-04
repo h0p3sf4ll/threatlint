@@ -527,11 +527,29 @@ def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
 # tool's own git directory (--git-dir is refused already). The Workbench's GIT_UNSAFE_FLAG
 # (web/lib/tools.cjs) refuses the same words.
 _GIT_REFUSED_WORDS = frozenset({"--help", "--show-superproject-working-tree", "--absolute-git-dir"})
+# Submodules, refused by name too: --submodule in every value (git log, show and diff) starts a
+# child git inside a submodule, which runs that submodule's own diff drivers whatever the tool's
+# configuration says (git's diff option parser takes no abbreviation of it, which
+# tests/test_inspection_git_isolation.py pins); --recurse-submodules (git grep, git ls-files)
+# searches a submodule, and git's option parser takes any unique abbreviation of it, so every prefix
+# down to --rec counts.
+_GIT_SUBMODULE_OPTION = "--submodule"
+_GIT_RECURSE_OPTION = "--recurse-submodules"
+
+
+def _git_option_refused(argument: str) -> bool:
+    """Whether a word after git's subcommand is one of the options refused by name."""
+    name = argument.split("=", 1)[0]
+    return (
+        argument in _GIT_REFUSED_WORDS
+        or argument.startswith(_GIT_SUBMODULE_OPTION)
+        or (len(name) >= len("--rec") and _GIT_RECURSE_OPTION.startswith(name))
+    )
 
 
 def _check_git_options(args: list[str]) -> None:
-    """Refuse the git options refused by name (_GIT_REFUSED_WORDS)."""
-    if args[0] == "git" and any(argument in _GIT_REFUSED_WORDS for argument in args[2:]):
+    """Refuse the git options refused by name (_git_option_refused)."""
+    if args[0] == "git" and any(_git_option_refused(argument) for argument in args[2:]):
         raise ValueError(_UNSAFE_OPTION)
 
 
