@@ -433,6 +433,33 @@ describe('Feature: generations of the tool own git directory', () => {
     await assert.rejects(builder.shadowFor(root), { name: 'NotServed', reason: 'format-version' });
   });
 
+  for (const [where, kind] of [
+    ['objects/ab', 'dir'],
+    ['objects/pack/pack-1.pack', 'file'],
+    ['objects/ab/cdef', 'file'],
+    ['objects/info/commit-graphs', 'dir'],
+  ]) {
+    it(`Scenario: Given a link at ${where} when a generation is built then the folder is not served`, async t => {
+      const root = handMadeRepository(folder);
+      const sibling = path.join(folder, 'sibling-store');
+      fs.mkdirSync(path.join(sibling, 'ab'), { recursive: true });
+      fs.writeFileSync(path.join(sibling, 'blob'), 'sibling object\n');
+      const place = path.join(root, '.git', ...where.split('/'));
+      fs.mkdirSync(path.dirname(place), { recursive: true });
+      const target = kind === 'dir' ? path.join(sibling, 'ab') : path.join(sibling, 'blob');
+      if (!makeLink(place, target, kind)) return t.skip('symbolic links are unavailable here');
+      await assert.rejects(builder.shadowFor(root), { name: 'NotServed', reason: 'objects' });
+    });
+  }
+
+  it('Scenario: Given plain folders and files in the object store when a generation is built then it is served', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(path.join(root, '.git', 'objects', 'ab'));
+    fs.writeFileSync(path.join(root, '.git', 'objects', 'ab', 'cdef'), 'x');
+    fs.writeFileSync(path.join(root, '.git', 'objects', 'pack', 'pack-1.pack'), 'PACK');
+    assert.notEqual(await builder.shadowFor(root), null);
+  });
+
   it('Scenario: Given a base inside the reviewed folder when asked then it is not served', async () => {
     const root = handMadeRepository(folder);
     const insideRoot = shadow.createShadowBuilder({ base: root, listIndex: NO_ENTRIES });

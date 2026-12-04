@@ -343,6 +343,40 @@ def test_given_a_folder_link_inside_refs_when_a_generation_is_built_then_the_fol
     assert refused.value.reason == "refs"
 
 
+@pytest.mark.parametrize(
+    ("where", "kind"),
+    [
+        ("objects/ab", "dir"),
+        ("objects/pack/pack-1.pack", "file"),
+        ("objects/ab/cdef", "file"),
+        ("objects/info/commit-graphs", "dir"),
+    ],
+)
+def test_given_a_link_anywhere_in_the_object_store_when_a_generation_is_built_then_the_folder_is_not_served(
+    tmp_path, builder, where, kind
+):
+    root = hand_made_repository(tmp_path)
+    sibling = tmp_path / "sibling-store"
+    (sibling / "ab").mkdir(parents=True)
+    (sibling / "blob").write_bytes(b"sibling object\n")
+    place = root / ".git" / where
+    place.parent.mkdir(parents=True, exist_ok=True)
+    make_link(place, sibling / "ab" if kind == "dir" else sibling / "blob", kind)
+    with pytest.raises(git_shadow.NotServed) as refused:
+        builder.shadow_for(str(root))
+    assert refused.value.reason == "objects"
+
+
+def test_given_plain_folders_and_files_in_the_object_store_when_a_generation_is_built_then_it_is_served(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    (root / ".git" / "objects" / "ab").mkdir()
+    (root / ".git" / "objects" / "ab" / "cdef").write_bytes(b"x")
+    (root / ".git" / "objects" / "pack" / "pack-1.pack").write_bytes(b"PACK")
+    assert builder.shadow_for(str(root)) is not None
+
+
 def test_given_a_folder_without_git_data_or_not_served_when_asked_then_none_or_the_reason(
     tmp_path, builder
 ):

@@ -508,6 +508,12 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   device word, or lies below a folder link (a junction or symbolic link) that
   leads outside the folder, nor one whose index git cannot list: such a name
   would make `git diff` or `git grep` read a file outside the folder.
+- The object store: at each build one walk of the repository's `objects`
+  folder that follows nothing; a link or junction anywhere in it (a fan-out
+  folder, `info`, `pack`, a pack, index or loose object file) or anything
+  that is neither a plain folder nor a regular file means the folder is not
+  served, since git would read another store's objects through it. A link
+  made after a build is not seen until the next one.
 - A folder without a `.git` of its own starts git with `GIT_DIR=.git` (the
   working folder is the reviewed folder), so git searches neither the parent
   folders nor the folder itself as a bare repository: every command that

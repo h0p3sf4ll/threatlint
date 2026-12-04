@@ -905,6 +905,27 @@ def fingerprint(classification: Classification, user: tuple[tuple[str, str], ...
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 
+# --- the object store ------------------------------------------------------------------------
+
+
+def objects_problem(common: str) -> str:
+    """'objects' when anything in the repository's object store is a link (a junction included) or
+    neither a plain folder nor a regular file, else '': git follows a link there to another store's
+    objects. One walk that follows nothing, each entry's type taken from its folder's listing."""
+    pending = [os.path.join(common, "objects")]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if is_link(info):
+                    return "objects"
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+                elif not stat.S_ISREG(info.st_mode):
+                    return "objects"
+    return ""
+
+
 # --- the index listing -----------------------------------------------------------------------
 
 
@@ -1102,6 +1123,9 @@ class ShadowBuilder:
             for made_print, generation in known:
                 if made_print == print_ and os.path.isdir(generation):
                     return Shadow(generation.replace("\\", "/"), root, generation)
+            problem = objects_problem(classification.common_dir)
+            if problem:
+                raise NotServed(problem)
             label = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:12]
             generation = os.path.join(base, f"{label}-{print_[:16]}")
             # A folder left by a build that failed is never reused: only a finished build is known.

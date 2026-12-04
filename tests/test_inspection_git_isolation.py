@@ -784,9 +784,10 @@ ROWS = [
         ),
         CLOSED,
     ),
-    # (g) the object store reaching a sibling's objects through a link: open.
-    Row("fan-out-folder-link", fanout_link, OPEN),
-    Row("pack-file-link", pack_link, OPEN),
+    # (g) the object store reaching a sibling's objects through a link: closed by the builder,
+    # which serves no object store holding a link (no git starts).
+    Row("fan-out-folder-link", fanout_link, CLOSED),
+    Row("pack-file-link", pack_link, CLOSED),
     # (h) a folder without a .git of its own: closed by GIT_DIR=.git, so git searches no parent.
     Row("folder-inside-a-repository", folder_inside_repository, CLOSED),
     Row("enclosing-repository-filter", enclosing_filter, CLOSED),

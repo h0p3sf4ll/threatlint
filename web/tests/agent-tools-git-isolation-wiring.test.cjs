@@ -425,6 +425,26 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     });
   }
 
+  it("Scenario: Given a fan-out folder of the object store that is a junction to a sibling's when the Bash tool runs git show then plain git prints the sibling's blob and the tool refuses", async t => {
+    const sibling = scratchRepository(folder, 'sibling');
+    write(path.join(sibling.root, 'private.txt'), `${TOKEN} private\n`);
+    sibling.git('add', '-A');
+    sibling.git('commit', '-q', '--no-verify', '-m', 'private');
+    const blob = sibling.git('rev-parse', 'HEAD:private.txt');
+    const { root } = scratchRepository(folder, 'hostile');
+    const fanout = path.join(root, '.git', 'objects', blob.slice(0, 2));
+    fs.rmSync(fanout, { recursive: true, force: true });
+    fs.symlinkSync(
+      path.join(sibling.root, '.git', 'objects', blob.slice(0, 2)),
+      fanout,
+      'junction',
+    );
+    const control = plainGit(folder, root, ['show', blob]);
+    if (!control.includes(TOKEN)) return t.skip(`plain git does not reach it here: ${control}`);
+    const output = await loadRealTools().executeTool('Bash', { command: `git show ${blob}` }, root);
+    assert.equal(output, OUTSIDE);
+  });
+
   it('Scenario: Given info/grafts as a link to an outside file when the Bash tool runs git log then the outside text is not read', async t => {
     const { root } = scratchRepository(folder);
     const target = write(path.join(folder, 'outside', 'grafts'), `${TOKEN}\n`);

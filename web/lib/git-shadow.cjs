@@ -928,6 +928,26 @@ function fingerprint(classification, user = []) {
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
+// --- the object store --------------------------------------------------------------------------
+
+/**
+ * 'objects' when anything in the repository's object store is a link (a junction included) or
+ * neither a plain folder nor a regular file, else '': git follows a link there to another store's
+ * objects. One walk that follows nothing, each entry's type taken from its folder's listing.
+ */
+function objectsProblem(common) {
+  const pending = [path.join(common, 'objects')];
+  while (pending.length) {
+    const folder = pending.pop();
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) return 'objects';
+      if (entry.isDirectory()) pending.push(path.join(folder, entry.name));
+      else if (!entry.isFile()) return 'objects';
+    }
+  }
+  return '';
+}
+
 // --- the index listing -------------------------------------------------------------------------
 
 /**
@@ -1132,6 +1152,8 @@ function createShadowBuilder({ base: parent = null, user = [], listIndex: list =
     const known = generations.get(key);
     const made = known.find(([seen, generation]) => seen === print && fs.existsSync(generation));
     if (made) return shadow(made[1], root);
+    const problem = objectsProblem(classification.commonDir);
+    if (problem) throw new NotServed(problem);
     const label = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
     const generation = path.join(folder, `${label}-${print.slice(0, 16)}`);
     // A folder left by a build that failed is never reused: only a finished build is known.
