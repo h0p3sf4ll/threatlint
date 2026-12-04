@@ -175,6 +175,33 @@ const CORPUS = [
   ['git grep -n /api', 'outside', 'runs', 'escapes'],
   ['git rev-list HEAD -- /x', 'outside', 'runs', 'escapes'],
   ['git check-ignore /x', 'outside', 'runs', 'escapes'],
+  // A relative word whose '..' goes above the drive root: the checks stop each '..' there, as Win32
+  // does (path.resolve, and openedPath through path.dirname of a drive root), while an MSYS2
+  // program climbs to / (its installation) and goes on from there (../c/x is C:\x, ../tmp the
+  // user's temporary folder).
+  // Defect, pinned as it is today: at either drive root each of these is a path inside it.
+  ['cat ../c/Windows/win.ini', 'outside', 'runs', 'runs'],
+  ['cat src/../../c/Users/me/.ssh/id_rsa', 'outside', 'runs', 'runs'],
+  ['ls ..', 'outside', 'runs', 'runs'],
+  ['find .. -name x', 'outside', 'runs', 'runs'],
+  ['cat ../tmp/x', 'outside', 'runs', 'runs'],
+  ['cat ../dev/clipboard', 'outside', 'runs', 'runs'],
+  ['head -n 1 ../../../c/Windows/win.ini', 'outside', 'runs', 'runs'],
+  ['grep -rn x ../c/Users', 'outside', 'runs', 'runs'],
+  ['cat ..//c/Windows/win.ini', 'outside', 'runs', 'runs'],
+  ["cat '../c/Windows/win.ini'", 'outside', 'runs', 'runs'],
+  ['wc -l ./../c/Windows/win.ini', 'outside', 'runs', 'runs'],
+  ['grep --file=../c/Windows/win.ini x src', 'outside', 'runs', 'runs'],
+  [String.raw`cat '..\c\Windows\win.ini'`, 'outside', 'runs', 'runs'],
+  // A tail of this cluster is the rooted word /c/x, refused already by the rule above.
+  ['grep -e../c/x src', 'outside', 'outside', 'outside'],
+  // Defect, pinned as it is today: climbing above the drive and coming back down to the folder is
+  // a path inside it on Win32's reading, at an ordinary folder too.
+  ['cat ../../../../tl-fake/repo/src/a.js', 'runs', 'runs', 'runs'],
+  [String.raw`cat '..\..\..\..\tl-fake\repo\src\a.js'`, 'runs', 'runs', 'runs'],
+  // git reads '..' the Win32 way, as the checks do (the measurement).
+  ['git log -- ../c/x', 'outside', 'runs', 'runs'],
+  ['git ls-files ..', 'outside', 'runs', 'runs'],
 ];
 
 // Words whose Win32 reading the stand-in answers as present: a backslash-leading word without a
@@ -184,6 +211,16 @@ const PRESENT = {
   [String.raw`ls '\'`]: ['\\'],
   [String.raw`cat '\tl-fake\repo\src\a.js'`]: [String.raw`\tl-fake\repo\src\a.js`],
 };
+
+// Words that climb above a share root, handed to the functions that decide on text.
+const SHARE_CLIMBING_WORDS = [
+  '../c/Windows/win.ini',
+  'src/../../c/x',
+  '..',
+  '../tmp/x',
+  '../dev/clipboard',
+  String.raw`..\c\x`,
+];
 
 const spelled = command => command.replace('{drive}', DRIVE).replace('{other}', OTHER);
 
@@ -283,6 +320,31 @@ describe('Feature: on Windows the Bash tool reads a rooted word at any reviewed 
           // before the rule); the rule, which verifyCommandPaths asks first, refuses it.
           assert.ok(tools.inside(path.resolve(root), path.resolve(root, form)), `${root} ${word}`);
           assert.equal(tools.windowsRootedWithoutDrive(word), true, `${root} ${word}`);
+        }
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a word that climbs above a share root given as text when the deciding ' +
+      'functions read it then the word lands inside the share on its text',
+    t => {
+      if (!WINDOWS) {
+        t.skip('inside() compares Windows paths only on Windows');
+        return;
+      }
+      // As above, the share root goes only to the functions that decide on text: windowsReading,
+      // path.resolve from an absolute root, and inside.
+      const { tools } = loadToolsWithFakeExecFile();
+      for (const root of ['\\\\host.invalid\\share\\', '//host.invalid/share/']) {
+        for (const word of SHARE_CLIMBING_WORDS) {
+          const { form, walk } = tools.windowsReading(root, word);
+          const base = path.resolve(root);
+          // Defect, pinned as it is today: '..' stops at the share's root, so the form and the
+          // walk land inside it, where an MSYS2 program climbs above the share (to another share
+          // of the same host, believed, not run).
+          assert.ok(tools.inside(base, path.resolve(base, form)), `${root} ${word}`);
+          assert.ok(tools.inside(base, path.resolve(base, walk)), `${root} ${word}`);
         }
       }
     },
