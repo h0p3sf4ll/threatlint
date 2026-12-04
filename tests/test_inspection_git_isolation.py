@@ -351,6 +351,9 @@ def submodule_filter(command: str, name: str = "sub"):
         could hold it."""
         root = scratch.repo("super")
         sub = root / name
+        # On a volume that makes 8.3 short names, .git already answers to git~1, and mkdir fails.
+        if sub.exists():
+            pytest.skip(f"the folder {name!r} is another name of an existing folder here")
         sub.mkdir()
         if not sub.is_dir() or (root / ".git").samefile(sub):
             pytest.skip(f"the folder {name!r} is another name of an existing folder here")
