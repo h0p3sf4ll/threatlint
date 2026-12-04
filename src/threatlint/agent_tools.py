@@ -414,15 +414,24 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
         form = _windows_reading(repo_root, argument) or argument
-    # git confines its own pathspecs to the repository, and its options are never judged.
-    if program == "git" and argument.startswith("-"):
+    # A git word that starts with "-" and holds a separator is judged as a whole relative path, as
+    # the Workbench's verifyCommandPaths judges it, for every subcommand: git blame reads the
+    # work-tree copy of a path operand HEAD's tree holds, and the system follows a link in a
+    # leading folder of it (git blame -- -d/secret.txt, with -d a link to a folder outside). One
+    # without a separator is an option, or a name git reads as a link and not as what it points
+    # at, and is not judged.
+    separated = "/" in argument or (_WINDOWS and "\\" in argument)
+    if program == "git" and argument.startswith("-") and not separated:
         return
     # Every other word, one that starts with "-" included (after "--" it is an operand the program
     # opens, cat -- -lnk), is judged as a path by the same test: it holds a slash, is "." or "..",
     # or names something that exists, a link included. The value attached to an option is not
     # judged here (the per-program option tables will judge it).
     looks_like_path = (
-        "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
+        "/" in argument
+        or (program == "git" and separated)
+        or argument in {".", ".."}
+        or (Path(repo_root) / form).exists()
     )
     if looks_like_path:
         _check_path_word(repo_root, argument, form, program)

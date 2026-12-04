@@ -548,6 +548,21 @@ def blame_option(option: str):
     return build
 
 
+def blame_dash_operand(scratch: Scratch):
+    """A path HEAD's tree holds below a folder -d, gone from the index, with -d now a link to a
+    folder outside: git blame reads the work-tree copy of a path HEAD holds, and the system
+    follows the link in its leading folder (weakness A by a fourth route)."""
+    root = scratch.repo("blame-dash")
+    scratch.write(root / "-d" / "secret.txt", "inside decoy\n")
+    scratch.git(root, "add", "-A")
+    scratch.git(root, "commit", "-q", "-m", "dash folder")
+    scratch.git(root, "rm", "-q", "--cached", "--", "-d/secret.txt")
+    shutil.rmtree(root / "-d")
+    target = scratch.outside("secret.txt", f"{TOKEN} outside line\n").parent
+    link_folder(root / "-d", target)
+    return root, "git blame -- -d/secret.txt", Evidence(prints=TOKEN)
+
+
 # --- vectors the interim table closed first, closed by the tool's own git directory ---------------
 
 _SIGNATURES = {
@@ -935,6 +950,9 @@ ROWS = [
     Row(
         "blame-contents-after-author-short-option", blame_option("--author -S --contents="), CLOSED
     ),
+    # A dash-leading path operand below a folder link leading outside: closed by the validator,
+    # which judges a dash-leading git word that holds a separator as a whole relative path.
+    Row("blame-dash-operand-through-a-folder-link", blame_dash_operand, CLOSED),
     # (k) Windows: an untracked junction leading outside: closed by the refusal of git status, git
     # ls-files and git grep in a folder that holds one (decision 7); no git starts.
     *(

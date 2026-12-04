@@ -642,9 +642,17 @@ Workbench also judges every attached value and every tail of a short option
 cluster, after `--` too, so it refuses some words the command line runs
 (`cat -- -x/app.py`, a file under a folder named `-x`);
 `tests/fixtures/bash-word-runtime-differences.json` lists each such row and
-its reason. git reads a rooted or climbing word the Win32 way and confines
-its own pathspecs, so it keeps its verdicts, and the command line judges no
-other option of git; `tests/test_agent_tools_rooted_words.py` measures each
+its reason. git reads a rooted or climbing word the Win32 way, so it keeps
+its verdicts. A git word that starts with `-` and holds a separator (`/`, and
+on Windows `\`) is judged in the command line as a whole relative path, for
+every subcommand, as the Workbench judges it (read the Win32 way, its links
+walked, refused outside the folder): `git blame` reads the work-tree copy of
+a path operand that `HEAD` holds, and the system follows a link in a leading
+folder of it, so `git blame -- -d/secret.txt` with `-d` a link to a folder
+outside printed that outside file. A dash-leading git word without a
+separator (an option, or `git log -- -lnk`, whose last part git reads as a
+link) is not judged, and the command line judges no other option of git;
+`tests/test_agent_tools_rooted_words.py` measures each
 program on Windows, and both suites run a corpus through each validator with
 the root given as text (`tests/test_agent_tools_dash_words.py` runs the
 command line's Linux and macOS path on every system).
