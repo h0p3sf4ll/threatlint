@@ -523,6 +523,8 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     it(`Scenario: Given a dirty submodule named git~1 when the Bash tool runs ${command} then plain git looks into it and the outside refusal answers`, async t => {
       const { root, git } = scratchRepository(folder, 'super');
       const sub = path.join(root, 'git~1');
+      // On a volume that makes 8.3 short names, .git already answers to git~1, and mkdir fails.
+      if (fs.existsSync(sub)) return t.skip('git~1 is another name of .git here');
       fs.mkdirSync(sub);
       if (fs.statSync(sub).ino === fs.statSync(path.join(root, '.git')).ino)
         return t.skip('git~1 is another name of .git here');
