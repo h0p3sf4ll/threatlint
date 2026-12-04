@@ -795,12 +795,15 @@ function buildGeneration(root, classification, generation, user = []) {
   for (const name of PSEUDO_REFS)
     copyBounded(path.join(gitDir, name), path.join(generation, name), PSEUDO_REF_CAP);
   copyBounded(path.join(common, 'shallow'), path.join(generation, 'shallow'), SHALLOW_CAP);
-  copyBounded(
-    path.join(common, 'info', 'exclude'),
-    path.join(generation, 'info', 'exclude'),
-    EXCLUDE_CAP,
-  );
-  logTail(path.join(gitDir, 'logs', 'HEAD'), path.join(generation, 'logs', 'HEAD'));
+  // A file in a folder that is a link (a junction included) is absent, as a link at the file is.
+  if (plainDir(path.join(common, 'info')))
+    copyBounded(
+      path.join(common, 'info', 'exclude'),
+      path.join(generation, 'info', 'exclude'),
+      EXCLUDE_CAP,
+    );
+  if (plainDir(path.join(gitDir, 'logs')))
+    logTail(path.join(gitDir, 'logs', 'HEAD'), path.join(generation, 'logs', 'HEAD'));
 }
 
 // --- the fingerprint ---------------------------------------------------------------------------

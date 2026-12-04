@@ -287,6 +287,27 @@ describe('Feature: generations of the tool own git directory', () => {
     });
   }
 
+  for (const [where, name] of [
+    ['logs', 'HEAD'],
+    ['info', 'exclude'],
+  ]) {
+    it(`Scenario: Given the folder ${where} of ${where}/${name} as a link when a generation is built then the file is absent`, async t => {
+      const root = handMadeRepository(folder);
+      const outside = path.join(folder, 'outside-folder');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, name), 'OUTSIDE-TOKEN\n');
+      fs.rmSync(path.join(root, '.git', where), { recursive: true });
+      if (!makeLink(path.join(root, '.git', where), outside, 'dir'))
+        return t.skip('symbolic links are unavailable on this system');
+      const made = await builder.shadowFor(root);
+      assert.ok(!fs.existsSync(path.join(made.generation, where, name)));
+      for (const file of filesUnder(made.generation))
+        assert.ok(
+          !fs.readFileSync(path.join(made.generation, file), 'utf8').includes('OUTSIDE-TOKEN'),
+        );
+    });
+  }
+
   it('Scenario: Given a link inside refs when a generation is built then the folder is not served', async t => {
     const root = handMadeRepository(folder);
     fs.writeFileSync(path.join(folder, 'outside-ref'), `${SHA1}\n`);

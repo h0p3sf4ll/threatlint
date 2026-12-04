@@ -236,6 +236,25 @@ def test_given_an_optional_file_that_is_a_link_when_a_generation_is_built_then_i
     )
 
 
+@pytest.mark.parametrize("folder, name", [("logs", "HEAD"), ("info", "exclude")])
+def test_given_the_folder_of_an_optional_file_as_a_link_when_a_generation_is_built_then_the_file_is_absent(
+    tmp_path, builder, folder, name
+):
+    root = hand_made_repository(tmp_path)
+    outside = tmp_path / "outside-folder"
+    outside.mkdir()
+    (outside / name).write_text("OUTSIDE-TOKEN\n", encoding="utf-8")
+    shutil.rmtree(root / ".git" / folder)
+    make_link(root / ".git" / folder, outside, "dir")
+    generation = Path(builder.shadow_for(str(root)).generation)
+    assert not (generation / folder / name).exists()
+    assert all(
+        b"OUTSIDE-TOKEN" not in path.read_bytes()
+        for path in generation.rglob("*")
+        if path.is_file()
+    )
+
+
 def test_given_a_link_inside_refs_when_a_generation_is_built_then_the_folder_is_not_served(
     tmp_path, builder
 ):

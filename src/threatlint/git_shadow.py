@@ -773,12 +773,15 @@ def build_generation(
     for name in PSEUDO_REFS:
         _copy_bounded(os.path.join(git_dir, name), os.path.join(generation, name), PSEUDO_REF_CAP)
     _copy_bounded(os.path.join(common, "shallow"), os.path.join(generation, "shallow"), SHALLOW_CAP)
-    _copy_bounded(
-        os.path.join(common, "info", "exclude"),
-        os.path.join(generation, "info", "exclude"),
-        EXCLUDE_CAP,
-    )
-    _log_tail(os.path.join(git_dir, "logs", "HEAD"), os.path.join(generation, "logs", "HEAD"))
+    # A file in a folder that is a link (a junction included) is absent, as a link at the file is.
+    if plain_dir(os.path.join(common, "info")):
+        _copy_bounded(
+            os.path.join(common, "info", "exclude"),
+            os.path.join(generation, "info", "exclude"),
+            EXCLUDE_CAP,
+        )
+    if plain_dir(os.path.join(git_dir, "logs")):
+        _log_tail(os.path.join(git_dir, "logs", "HEAD"), os.path.join(generation, "logs", "HEAD"))
 
 
 def _copy_reftable(source: str, target: str) -> None:
