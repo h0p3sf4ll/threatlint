@@ -823,6 +823,13 @@ ROWS = [
     Row("blame-contents-outside", blame_option("--contents="), CLOSED),
     Row("blame-ignore-revs-file-outside", blame_option("--ignore-revs-file="), CLOSED),
     Row("blame-S-outside", blame_option("-S"), CLOSED),
+    # A revision option takes the '--' after it as its value, so git still reads the file option.
+    Row("blame-contents-after-author-separator", blame_option("--author -- --contents="), CLOSED),
+    Row(
+        "blame-ignore-revs-file-after-since-separator",
+        blame_option("--since -- --ignore-revs-file="),
+        CLOSED,
+    ),
     # (k) Windows: an untracked junction leading outside: open.
     *(
         Row(f"junction-{name}", junction_outside(command), OPEN, "nt", why=JUNCTION_REASON)

@@ -50,6 +50,15 @@ REFUSED = [
     "git blame -wS {outside} a.txt",
     "git blame --contents=../outside.txt a.txt",
     "git blame -S../outside.txt a.txt",
+    # A revision option takes the next word as its value, and that word may be '--': git keeps
+    # reading options after it, so a file option there is still an option.
+    *(
+        f"git blame {taker} -- {option}{{outside}} a.txt"
+        for taker in ("--author", "--since", "--committer", "--grep")
+        for option in ("--contents=", "--ignore-revs-file=", "-S")
+    ),
+    "git blame --author -- --contents {outside} a.txt",
+    "git blame a.txt -- --contents={outside}",
 ]
 
 

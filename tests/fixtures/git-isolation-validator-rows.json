@@ -53,6 +53,13 @@
       "python": "refused",
       "workbench": "refused",
       "reason": "Refused in both runtimes: git would repeat a line of the outside file it cannot read as graft data."
+    },
+    {
+      "id": "blame-contents-after-a-separator-value",
+      "command": "git blame --author -- --contents={outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: --author takes the '--' as its value, so git still reads --contents as an option and would print the outside file."
     }
   ]
 }

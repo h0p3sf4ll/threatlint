@@ -470,15 +470,16 @@ def _git_blame_file_values(rest: list[str]) -> list[str]:
     """The values git blame opens as files: those of --contents and --ignore-revs-file (by any
     abbreviation git takes for them alone) and of -S, attached with '=', attached to -S in a short
     cluster, or as the next word. A letter that takes the rest of a cluster as its value (-L, -C,
-    -M) ends the cluster, as git's option parser reads it."""
+    -M) ends the cluster, as git's option parser reads it. No '--' ends the scan: a revision
+    option such as --author takes a following '--' as its value and git keeps reading options, so
+    every word is judged, as the Workbench judges every word (a file literally named like such an
+    option, after a real '--', is refused when its value leads outside)."""
     values: list[str] = []
     expect = False
     for argument in rest:
         if expect:
             values.append(argument)
             expect = False
-        elif argument == "--":
-            break
         elif argument.startswith("--"):
             name, equals, value = argument.partition("=")
             if any(
