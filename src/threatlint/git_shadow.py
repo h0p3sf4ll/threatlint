@@ -1379,6 +1379,8 @@ class ShadowBuilder:
     ):
         self._parent = base
         self._base: str | None = None
+        # The base's identity at its making (lstat of the path mkdtemp returned).
+        self._identity: os.stat_result | None = None
         self._user = tuple(user)
         self._list_index = list_index
         self._mark_skip_worktree = mark_skip_worktree
@@ -1393,39 +1395,54 @@ class ShadowBuilder:
 
     @property
     def base(self) -> str:
+        """The builder's base folder, made at the first use; before every build and every
+        hand-out it must still be the folder made then (check_base), or NotServed is raised."""
         with self._lock:
             if self._base is None:
                 import atexit
                 import tempfile
 
-                made = os.path.realpath(
-                    tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
-                )
-                if not self._mkdtemp_owner_only:
-                    self._protect(made)
-                self._base = made
+                made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
+                self._base, self._identity = self._made_base(made)
                 atexit.register(remove_tree, self._base)
+            self._check_base()
             return self._base
 
-    def _protect(self, made: str) -> None:
-        """The owner-only access list for a base mkdtemp did not make owner-only, given before
-        anything is written in it; the base is used only when it is still the folder mkdtemp made
-        (the same file number, not a link) and still empty, since another account that TEMP lets
-        write could swap or fill it before the grant. Raises (and removes it) otherwise."""
+    def _made_base(self, made: str) -> tuple[str, os.stat_result]:
+        """The real path of the folder mkdtemp made and its identity, taken from the path mkdtemp
+        returned before anything follows a link: a folder swapped for a link (a junction) after
+        mkdtemp is refused, not followed. On Windows a base mkdtemp did not make owner-only gets
+        the owner-only access list before anything is written in it, and is used only when it is
+        still the same folder and still empty, since another account that TEMP lets write could
+        swap or fill it before the grant. Raises (and removes it) otherwise."""
         try:
             identity = os.lstat(made)
-            self._protect_folder(made)
+            if is_link(identity) or not stat.S_ISDIR(identity.st_mode):
+                raise NotServed("base")
+            if not self._mkdtemp_owner_only:
+                self._protect_folder(made)
             after = os.lstat(made)
-            if (
-                is_link(after)
-                or not stat.S_ISDIR(after.st_mode)
-                or not _same_file(identity, after)
-                or os.listdir(made)
-            ):
+            if not self._same_base(identity, after) or os.listdir(made):
+                raise NotServed("base")
+            real = os.path.realpath(made)
+            if not self._same_base(identity, os.lstat(real)):
                 raise NotServed("base")
         except BaseException:
             remove_tree(made)
             raise
+        return real, identity
+
+    @staticmethod
+    def _same_base(identity: os.stat_result, now: os.stat_result) -> bool:
+        return not is_link(now) and stat.S_ISDIR(now.st_mode) and _same_file(identity, now)
+
+    def _check_base(self) -> None:
+        """The base is still the folder made at the first use (the same file number, not a link):
+        another account that may rename entries of its parent (TEMP on Windows grants some that
+        right) could put a folder of its own in its place. Raises NotServed, never rebuilds."""
+        info = lstat_or_none(self._base)
+        if info is None or not self._same_base(self._identity, info):
+            raise NotServed("base")
 
     def _root_lock(self, root: str) -> threading.Lock:
         with self._lock:

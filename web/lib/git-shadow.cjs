@@ -1406,37 +1406,49 @@ function createShadowBuilder({
 
   // The base is made in parent, or in os.tmpdir() at the first build (in the hosted Workbench the
   // profile's own temporary folder), and must be writable: a build writes every generation there.
-  // On Windows it gets the owner-only access list before anything is written in it, and is used
-  // only when it is still the folder mkdtemp made (the same file number, not a link) and still
-  // empty: another account that TEMP lets write could swap or fill it before the grant.
+  // Its identity is taken from the path mkdtemp returned, before anything follows a link, so a
+  // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it
+  // gets the owner-only access list before anything is written in it, and is used only when it is
+  // still the folder mkdtemp made (the same file number, not a link) and still empty: another
+  // account that TEMP lets write could swap or fill it before the grant. Before every build and
+  // every hand-out it must still be that folder (checkBase), or NotServed is thrown.
+  let identity = null;
+  const sameBase = now => !now.isSymbolicLink() && now.isDirectory() && sameFile(identity, now);
+  function checkBase() {
+    let now = null;
+    try {
+      now = fs.lstatSync(base, { bigint: true });
+    } catch {
+      now = null;
+    }
+    // Another account that may rename entries of the base's parent (TEMP on Windows grants some
+    // that right) could put a folder of its own in its place: refused, never built into.
+    if (now === null || !sameBase(now)) throw new NotServed('base');
+  }
   function baseFolder() {
     if (base === null) {
-      // The native real path is the spelling git prints of a folder (its canonical letter case and
-      // long names), so the tools' replacement of the generation in git's answer finds it.
-      const made = fs.realpathSync.native(
-        fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-')),
-      );
+      const made = fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-'));
+      let real;
       try {
-        const identity = fs.lstatSync(made, { bigint: true });
+        identity = fs.lstatSync(made, { bigint: true });
+        if (identity.isSymbolicLink() || !identity.isDirectory()) throw new NotServed('base');
         fs.accessSync(made, fs.constants.W_OK);
-        if (windows) {
-          protect(made);
-          const after = fs.lstatSync(made, { bigint: true });
-          if (
-            after.isSymbolicLink() ||
-            !after.isDirectory() ||
-            !sameFile(identity, after) ||
-            fs.readdirSync(made).length
-          )
-            throw new NotServed('base');
-        }
+        if (windows) protect(made);
+        if (!sameBase(fs.lstatSync(made, { bigint: true })) || fs.readdirSync(made).length)
+          throw new NotServed('base');
+        // The native real path is the spelling git prints of a folder (its canonical letter case
+        // and long names), so the tools' replacement of the generation in git's answer finds it.
+        real = fs.realpathSync.native(made);
+        if (!sameBase(fs.lstatSync(real, { bigint: true }))) throw new NotServed('base');
       } catch (error) {
+        identity = null;
         fs.rmSync(made, { recursive: true, force: true });
         throw error;
       }
-      base = made;
+      base = real;
       removeAtExit(removeBase);
     }
+    checkBase();
     return base;
   }
 
@@ -1518,6 +1530,7 @@ function createShadowBuilder({
     close() {
       removeBase();
       base = null;
+      identity = null;
       generations.clear();
       folderLinks.clear();
     },

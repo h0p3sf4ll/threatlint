@@ -717,6 +717,92 @@ def test_given_the_grant_failing_or_the_base_changed_before_it_when_the_base_is_
         made.close()
 
 
+def link_folder(link: Path, target: Path) -> None:
+    """A link to a folder: a junction on Windows (no privilege needed), a symlink elsewhere."""
+    if WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("owner_only", [True, False], ids=["owner-only", "granted"])
+def test_given_the_folder_mkdtemp_made_swapped_for_a_link_before_the_builder_looked_when_the_base_is_made_then_it_is_refused_and_nothing_is_written_through_it(
+    tmp_path, monkeypatch, owner_only
+):
+    """The identity of the base is taken from the path mkdtemp returned, before anything follows a
+    link: a junction put in its place (to a folder another account owns) is refused."""
+    root = hand_made_repository(tmp_path)
+    (tmp_path / "parent").mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("kept", encoding="ascii")
+
+    def swapped(prefix=None, dir=None):
+        made = Path(dir, f"{prefix}swapped")
+        link_folder(made, elsewhere)
+        return str(made)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", swapped)
+    made = git_shadow.ShadowBuilder(
+        base=str(tmp_path / "parent"),
+        list_index=NO_ENTRIES,
+        protect_folder=lambda base: None,
+        mkdtemp_owner_only=owner_only,
+    )
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.shadow_for(str(root))
+        assert [entry.name for entry in elsewhere.iterdir()] == ["keep.txt"]
+    finally:
+        made.close()
+
+
+def test_given_the_base_replaced_by_another_folder_after_a_build_when_asked_again_then_the_outside_refusal_answers_and_nothing_is_built_there(
+    tmp_path, builder, monkeypatch
+):
+    """Before every hand-out and every build the base must still be the folder made at the first
+    use (its file number, not a link): a folder put in its place is refused, never built into."""
+    root = hand_made_repository(tmp_path)
+    builder.shadow_for(str(root))
+    base = builder.base
+    other = tmp_path / "another-folder"
+    other.mkdir()
+    real_lstat = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if os.path.normcase(os.fspath(path)) == os.path.normcase(base):
+            return real_lstat(other)
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    with pytest.raises(git_shadow.NotServed):
+        builder.shadow_for(str(root))
+    age(root)
+    replace_file(root / ".git" / "refs" / "heads" / "changed", SHA1 + "\n")
+    with pytest.raises(git_shadow.NotServed):
+        builder.shadow_for(str(root))
+    assert list(other.iterdir()) == []
+
+
+def test_given_the_base_renamed_and_a_folder_made_in_its_place_when_asked_again_then_the_outside_refusal_answers_and_the_new_folder_stays_empty(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    builder.shadow_for(str(root))
+    base = builder._base
+    os.rename(base, base + "-moved")
+    os.mkdir(base)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            builder.shadow_for(str(root))
+        assert os.listdir(base) == []
+    finally:
+        os.rmdir(base)
+        os.rename(base + "-moved", base)
+
+
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):

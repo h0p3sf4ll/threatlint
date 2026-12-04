@@ -26,6 +26,7 @@ const OLD = new Date(1_000_000_000_000);
 // The listing of an index without entries: the hand-made repositories hold a made-up index git
 // cannot read, and these rows start no program.
 const NO_ENTRIES = async () => Buffer.alloc(0);
+const normcaseOf = file => (WINDOWS ? path.resolve(file).toLowerCase() : path.resolve(file));
 
 let folder;
 beforeEach(() => {
@@ -607,6 +608,64 @@ describe('Feature: generations of the tool own git directory', () => {
       assert.notEqual(await made.shadowFor(root), null);
     } finally {
       made.close();
+    }
+  });
+
+  for (const windows of [true, false])
+    it(`Scenario: Given the folder mkdtemp made swapped for a link before the builder looked (${windows ? 'Windows' : 'Linux or macOS'}) when the base is made then it is refused and nothing is written through it`, async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const elsewhere = path.join(folder, 'elsewhere');
+      fs.mkdirSync(elsewhere);
+      fs.writeFileSync(path.join(elsewhere, 'keep.txt'), 'kept');
+      t.mock.method(fs, 'mkdtempSync', prefix => {
+        const made = `${prefix}swapped`;
+        makeLink(made, elsewhere, 'dir');
+        return made;
+      });
+      const made = shadow.createShadowBuilder({
+        base: parentOf(),
+        listIndex: NO_ENTRIES,
+        protectFolder: () => {},
+        windows,
+      });
+      try {
+        await assert.rejects(made.shadowFor(root), shadow.NotServed);
+        assert.deepEqual(fs.readdirSync(elsewhere), ['keep.txt']);
+      } finally {
+        made.close();
+      }
+    });
+
+  it('Scenario: Given the base replaced by another folder after a build when asked again then the outside refusal answers and nothing is built there', async t => {
+    const root = handMadeRepository(folder);
+    await builder.shadowFor(root);
+    const base = builder.base;
+    const other = path.join(folder, 'another-folder');
+    fs.mkdirSync(other);
+    const lstat = fs.lstatSync;
+    t.mock.method(fs, 'lstatSync', (file, ...rest) =>
+      lstat(normcaseOf(String(file)) === normcaseOf(base) ? other : file, ...rest),
+    );
+    await assert.rejects(builder.shadowFor(root), shadow.NotServed);
+    age(root);
+    replaceFile(path.join(root, '.git', 'refs', 'heads', 'changed'), `${SHA1}\n`);
+    await assert.rejects(builder.shadowFor(root), shadow.NotServed);
+    assert.deepEqual(fs.readdirSync(other), []);
+  });
+
+  it('Scenario: Given the base renamed and a folder made in its place when asked again then the outside refusal answers and the new folder stays empty', async () => {
+    const root = handMadeRepository(folder);
+    await builder.shadowFor(root);
+    const base = builder.base;
+    fs.renameSync(base, `${base}-moved`);
+    fs.mkdirSync(base);
+    try {
+      await assert.rejects(builder.shadowFor(root), shadow.NotServed);
+      assert.deepEqual(fs.readdirSync(base), []);
+    } finally {
+      fs.rmdirSync(base);
+      fs.renameSync(`${base}-moved`, base);
     }
   });
 
