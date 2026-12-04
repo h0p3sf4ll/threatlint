@@ -980,6 +980,12 @@ def test_given_a_hostile_git_directory_when_the_bash_tool_runs_git_then_whether_
     )
 
 
+def test_given_every_vector_of_the_isolation_then_none_is_pinned_open():
+    """The coverage row of plan step 14: every vector ends in 'nothing starts' or 'refused', so no
+    known gap of this package is left open. A new open row needs the owner's decision."""
+    assert [row.id for row in ROWS if row.today is OPEN] == []
+
+
 VALIDATOR_ROWS = json.loads(
     (Path(__file__).parent / "fixtures" / "git-isolation-validator-rows.json").read_text(
         encoding="utf-8"
