@@ -63,7 +63,10 @@
  * started by its bare name. Exactly that call is allowed without permit(): icacls by its bare name,
  * started directly (never in a shell string), with the folder and the five words of OWNER_ONLY_GRANT
  * and nothing else, the folder an absolute path inside the run's temporary folder. It changes that
- * one folder's access list (no /T) and starts nothing; any other icacls call is refused.
+ * one folder's access list (no /T) and starts nothing. The builder then reads that list back with a
+ * second call, also allowed: icacls by its bare name, started directly, with the folder, '/save' and
+ * the file 'access-list' directly in that folder (no /T), which writes that one folder's access
+ * list as SDDL into that file and changes nothing. Any other icacls call is refused.
  *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
@@ -216,16 +219,28 @@ const OWNER_ONLY_GRANT = Object.freeze([
   '*S-1-3-4:(OI)(CI)F',
 ]);
 
+// The file git-shadow.cjs readAccessList saves the base's access list into, directly in the base.
+const ACCESS_LIST_FILE = 'access-list';
+
+/** True for icacls's read-back form: the folder, '/save' and folder/access-list, nothing else. */
+function isReadBack(args) {
+  if (args.length !== 3 || args[1] !== '/save' || typeof args[2] !== 'string') return false;
+  if (!isAbsoluteEntry(args[2])) return false;
+  return path.resolve(args[2]) === path.resolve(String(args[0]), ACCESS_LIST_FILE);
+}
+
 /**
- * Why an icacls call is not the builder's owner-only grant (see the header), or null. file is what
- * the call starts, args its arguments.
+ * Why an icacls call is not the builder's owner-only grant or its read-back (see the header), or
+ * null. file is what the call starts, args its arguments.
  */
 function icaclsProblem(file, args) {
   const refused =
     "icacls other than the git builder's owner-only grant on a folder in the run's temporary folder";
-  if (String(file).toLowerCase() !== 'icacls' || args.length !== OWNER_ONLY_GRANT.length + 1)
-    return refused;
-  if (OWNER_ONLY_GRANT.some((word, index) => args[index + 1] !== word)) return refused;
+  if (String(file).toLowerCase() !== 'icacls') return refused;
+  const grant =
+    args.length === OWNER_ONLY_GRANT.length + 1 &&
+    OWNER_ONLY_GRANT.every((word, index) => args[index + 1] === word);
+  if (!grant && !isReadBack(args)) return refused;
   const folder = args[0];
   if (!isAbsoluteEntry(folder)) return refused;
   const real = realLocation(folder);

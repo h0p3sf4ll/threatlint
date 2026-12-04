@@ -603,7 +603,7 @@ describe('Feature: the guard never allows a tree kill, and hands out the process
 });
 
 describe("Feature: icacls only as the git builder's owner-only grant on a folder in the run's temporary folder", () => {
-  it('Scenario: Given the exact grant on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+  it('Scenario: Given the exact grant or its read-back on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
     const grant = [
       '/inheritance:r',
       '/grant:r',
@@ -627,13 +627,23 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       "out.relative = judge('icacls', ['made', ...grant]);",
       "out.absoluteFile = judge(path.join(made, 'icacls.exe'), [made, ...grant]);",
       "out.shell = judge(['icacls', made, ...grant].join(' '), [], true);",
+      // The read-back: the folder's own access list saved into folder/access-list, nothing else.
+      "const saved = path.join(made, 'access-list');",
+      "out.readBack = judge('icacls', [made, '/save', saved]);",
+      "out.saveElsewhere = judge('icacls', [made, '/save', path.join(os.tmpdir(), 'access-list')]);",
+      "out.saveOtherName = judge('icacls', [made, '/save', path.join(made, 'other')]);",
+      "out.saveRelative = judge('icacls', [made, '/save', 'access-list']);",
+      "out.saveTree = judge('icacls', [made, '/save', saved, '/T']);",
+      "out.restore = judge('icacls', [made, '/restore', saved]);",
+      "out.saveOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/save', path.join(path.resolve(__dirname, '..', '..'), 'access-list')]);",
       'fs.rmSync(made, { recursive: true, force: true });',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    const { exact, upper, shell, ...others } = run.result;
+    const { exact, upper, shell, readBack, ...others } = run.result;
     assert.deepEqual(exact, []);
     assert.deepEqual(upper, []);
+    assert.deepEqual(readBack, []);
     for (const [name, refused] of Object.entries(others))
       assert.deepEqual(refused, ['icacls'], name);
     // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.
