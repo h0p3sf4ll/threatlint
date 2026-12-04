@@ -225,8 +225,8 @@ async function withScratch(work, { remove = FS_ORIGINAL.rmSync } = {}) {
 // fetch end in; http and https requests; dns lookups; globalThis.fetch) is refused, loopback
 // included, and recorded. So is each file-system write whose path, after links are resolved, is not
 // inside a folder withScratch made for the render (FS_WRITES: writes, appends, opens for writing,
-// write streams, folders made or removed, renames, copies, links, removals, truncation and mode or
-// time changes, in fs and fs.promises). A recorded refusal fails the render even when the code under
+// write streams, folders made or removed, renames, copies, links, removals, truncation, and mode and
+// time changes through chmod and utimes, in fs and fs.promises). A recorded refusal fails the render even when the code under
 // test caught it, so a fake that a move or rename leaves unapplied fails here instead of starting the
 // real Semgrep or Codex CLI or writing into the home folder. The wrappers are installed once, when
 // this file loads, and call the original whenever no render runs, so a module a render loads keeps
@@ -241,7 +241,11 @@ async function withScratch(work, { remove = FS_ORIGINAL.rmSync } = {}) {
 // function (the asynchronous child_process ones still end in the prototype); a write through a file
 // descriptor opened before the render; work that does not carry the render's async context, such
 // as a callback of an event emitter, stream or socket made before the render and fired after it;
-// and a worker thread (worker_threads), whose own copies of these modules are not wrapped.
+// a worker thread (worker_threads), whose own copies of these modules are not wrapped; and the ways
+// out the gate review of phase 7 reproduced: fs.lutimes, fs.chown and fs.lchown (with their Sync
+// and promises forms), which FS_WRITES does not list; a datagram (dgram) send with the caller's own
+// lookup function, which never reaches dns.lookup; and process.binding('spawn_sync'), Node's
+// internal process start, which bypasses child_process and starts a real process.
 
 const GUARD = { renders: new (require('node:async_hooks').AsyncLocalStorage)(), roots: new Set() };
 

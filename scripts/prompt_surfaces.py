@@ -527,7 +527,12 @@ def sandbox() -> Iterator[Path]:
     whose event names no path, is not judged; a direct ctypes call, a direct
     _posixsubprocess.fork_exec call (multiprocessing's spawn and forkserver start methods on Linux
     and macOS, not verified here) and asyncio's Proactor loop on Windows, which connects through
-    _overlapped.ConnectEx without a socket.connect event when the address is a numeric IP.
+    _overlapped.ConnectEx without a socket.connect event when the address is a numeric IP. Calls whose
+    audit events are in none of the tables above are not judged either; the gate review of phase 7
+    reproduced three: sqlite3.connect, which creates its database file wherever it is told;
+    _winapi.CreateJunction on Windows, which creates a junction outside the folder; and socket.bind
+    with the listen that follows it, which opens a listening socket (loopback included) without a
+    connect event.
 
     The hook judges the events of the thread that opened the sandbox and of every thread started
     while it is open; a thread that was already running (another test's lingering background
