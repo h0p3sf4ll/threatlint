@@ -99,6 +99,9 @@ CORE_BOOLEANS = (
     "precomposeunicode",
     "sparsecheckout",
     "sparsecheckoutcone",
+    # Git for Windows: without it a path of 260 characters or more is 'Filename too long' and git
+    # status calls a modified tree clean.
+    "longpaths",
 )
 CORE_WORDS = {"autocrlf": ("true", "false", "input"), "eol": ("lf", "crlf", "native")}
 CORE_ORDER = (*CORE_BOOLEANS, "autocrlf", "eol")

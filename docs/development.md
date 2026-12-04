@@ -493,7 +493,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   includes) takes from `config` and, with the `worktreeConfig` extension,
   `config.worktree` only `core.filemode`, `core.symlinks`, `core.ignorecase`,
   `core.precomposeunicode`, `core.sparseCheckout`, `core.sparseCheckoutCone`,
-  `core.autocrlf` and `core.eol`, each only as one of its closed values,
+  `core.longpaths` (Git for Windows: without it a work-tree path of 260
+  characters or more is `Filename too long` and `git status` calls a modified
+  tree clean), `core.autocrlf` and `core.eol`, each only as one of its closed
+  values,
   `core.repositoryFormatVersion` and the extensions it knows
   (`objectFormat`, `refStorage`, `worktreeConfig`, `partialClone`,
   `preciousObjects`; any other extension or a format version above 1 is not

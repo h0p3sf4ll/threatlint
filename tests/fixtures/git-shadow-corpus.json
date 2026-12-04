@@ -18,6 +18,7 @@
       "precomposeunicode",
       "sparsecheckout",
       "sparsecheckoutcone",
+      "longpaths",
       "autocrlf",
       "eol"
     ],
@@ -477,6 +478,24 @@
         }
       },
       "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "core-longpaths-a-closed-boolean",
+      "config": "[core]\n\tlongpaths = true\n\tlongPaths = maybe\n\tLongPaths = Yes\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "longpaths": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n\tmultipackindex = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tlongpaths = true\n"
     }
   ],
   "refnames": [
