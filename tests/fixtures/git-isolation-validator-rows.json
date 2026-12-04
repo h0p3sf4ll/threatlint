@@ -60,6 +60,13 @@
       "python": "refused",
       "workbench": "refused",
       "reason": "Refused in both runtimes: --author takes the '--' as its value, so git still reads --contents as an option and would print the outside file."
+    },
+    {
+      "id": "blame-contents-after-a-short-option-value",
+      "command": "git blame --author -S --contents={outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: --author takes '-S' as its value, so git reads --contents as an option and would print the outside file."
     }
   ]
 }

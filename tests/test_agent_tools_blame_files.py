@@ -59,6 +59,12 @@ REFUSED = [
     ),
     "git blame --author -- --contents {outside} a.txt",
     "git blame a.txt -- --contents={outside}",
+    # The same revision option takes a file option's own name as its value, so the word after
+    # that name is still read as an option by git and must not be taken as the file value.
+    "git blame --author -S --contents={outside} a.txt",
+    "git blame --author --contents --contents={outside} a.txt",
+    "git blame --since --ignore-revs-file -S{outside} a.txt",
+    "git blame --grep -S --ignore-revs-file={outside} a.txt",
 ]
 
 

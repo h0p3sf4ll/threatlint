@@ -473,14 +473,16 @@ def _git_blame_file_values(rest: list[str]) -> list[str]:
     -M) ends the cluster, as git's option parser reads it. No '--' ends the scan: a revision
     option such as --author takes a following '--' as its value and git keeps reading options, so
     every word is judged, as the Workbench judges every word (a file literally named like such an
-    option, after a real '--', is refused when its value leads outside)."""
+    option, after a real '--', is refused when its value leads outside). A word taken as the next
+    value is still read as an option too: a revision option such as --author takes the next word
+    whatever it is, so 'git blame --author -S --contents=<file>' reads --contents as an option."""
     values: list[str] = []
     expect = False
     for argument in rest:
         if expect:
             values.append(argument)
             expect = False
-        elif argument.startswith("--"):
+        if argument.startswith("--"):
             name, equals, value = argument.partition("=")
             if any(
                 name.startswith(shortest) and option.startswith(name)

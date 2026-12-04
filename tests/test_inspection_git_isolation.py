@@ -842,6 +842,11 @@ ROWS = [
         blame_option("--since -- --ignore-revs-file="),
         CLOSED,
     ),
+    # The revision option takes a file option's own name ('-S') as its value: git still reads the
+    # word after it as an option.
+    Row(
+        "blame-contents-after-author-short-option", blame_option("--author -S --contents="), CLOSED
+    ),
     # (k) Windows: an untracked junction leading outside: open.
     *(
         Row(f"junction-{name}", junction_outside(command), OPEN, "nt", why=JUNCTION_REASON)
