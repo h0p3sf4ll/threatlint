@@ -280,6 +280,20 @@ describe('Feature: generations of the tool own git directory', () => {
     await assert.rejects(builder.shadowFor(root), { name: 'NotServed', reason: 'refs' });
   });
 
+  it('Scenario: Given a folder link inside refs when a generation is built then the folder is not served', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(path.join(folder, 'outside-refs'));
+    fs.writeFileSync(path.join(folder, 'outside-refs', 'x'), `${SHA1}\n`);
+    assert.ok(
+      makeLink(
+        path.join(root, '.git', 'refs', 'heads', 'linked'),
+        path.join(folder, 'outside-refs'),
+        'dir',
+      ),
+    );
+    await assert.rejects(builder.shadowFor(root), { name: 'NotServed', reason: 'refs' });
+  });
+
   it('Scenario: Given a folder without git data or not served when asked then null or the reason', async () => {
     fs.mkdirSync(path.join(folder, 'plain'));
     assert.equal(await builder.shadowFor(path.join(folder, 'plain')), null);

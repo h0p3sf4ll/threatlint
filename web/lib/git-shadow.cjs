@@ -486,7 +486,11 @@ function packedRefs(packed, loose, objectFormat) {
     values.set(name, value);
   }
   const lines = ['# pack-refs with: sorted '];
-  for (const name of [...values.keys()].sort(byBytes)) {
+  const sorted = [...values.keys()]
+    .map(name => [Buffer.from(name), name])
+    .sort(([left], [right]) => Buffer.compare(left, right))
+    .map(([, name]) => name);
+  for (const name of sorted) {
     lines.push(`${values.get(name)} ${name}`);
     if (peeled.has(name)) lines.push(`^${peeled.get(name)}`);
   }
@@ -504,18 +508,39 @@ function readLooseRefs(refsDir, prefix = 'refs') {
   const found = {};
   if (lstatOrNull(refsDir) === null) return found;
   if (!plainDir(refsDir)) throw new NotServed('refs');
-  for (const name of fs.readdirSync(refsDir).sort()) {
-    const file = path.join(refsDir, name);
-    const info = fs.lstatSync(file);
-    const refname = `${prefix}/${name}`;
-    if (isLink(info)) throw new NotServed('refs');
-    if (info.isDirectory()) Object.assign(found, readLooseRefs(file, refname));
-    else if (info.isFile()) {
-      const data = readPlain(file, REF_CAP);
+  // The entry types come with the listing (a junction is a link there too), so each ref file costs
+  // one open, fstat, read and close: Node's file calls are slow on Windows.
+  const entries = fs
+    .readdirSync(refsDir, { withFileTypes: true })
+    .sort((left, right) => (left.name < right.name ? -1 : Number(left.name > right.name)));
+  for (const entry of entries) {
+    const file = path.join(refsDir, entry.name);
+    const refname = `${prefix}/${entry.name}`;
+    if (entry.isSymbolicLink()) throw new NotServed('refs');
+    if (entry.isDirectory()) Object.assign(found, readLooseRefs(file, refname));
+    else if (entry.isFile()) {
+      const data = readSmall(file, REF_CAP);
       if (data !== null) found[refname] = data;
     } else throw new NotServed('refs');
   }
   return found;
+}
+
+/**
+ * A small file read once (open, fstat, read, close), or null when the opened file is not a regular
+ * file or holds more than cap bytes.
+ */
+function readSmall(file, cap) {
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const info = fs.fstatSync(descriptor);
+    if (!info.isFile() || info.size > cap) return null;
+    const buffer = Buffer.allocUnsafe(cap + 1);
+    const length = fs.readSync(descriptor, buffer, 0, cap + 1, 0);
+    return length > cap ? null : Buffer.from(buffer.subarray(0, length));
+  } finally {
+    fs.closeSync(descriptor);
+  }
 }
 
 /**

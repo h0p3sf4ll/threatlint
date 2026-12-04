@@ -227,6 +227,18 @@ def test_given_a_link_inside_refs_when_a_generation_is_built_then_the_folder_is_
     assert refused.value.reason == "refs"
 
 
+def test_given_a_folder_link_inside_refs_when_a_generation_is_built_then_the_folder_is_not_served(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    (tmp_path / "outside-refs").mkdir()
+    (tmp_path / "outside-refs" / "x").write_text(SHA1 + "\n", encoding="utf-8")
+    make_link(root / ".git" / "refs" / "heads" / "linked", tmp_path / "outside-refs", "dir")
+    with pytest.raises(git_shadow.NotServed) as refused:
+        builder.shadow_for(str(root))
+    assert refused.value.reason == "refs"
+
+
 def test_given_a_folder_without_git_data_or_not_served_when_asked_then_none_or_the_reason(
     tmp_path, builder
 ):
