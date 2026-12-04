@@ -451,6 +451,23 @@ isolation replaces it.
   `GIT_NO_LAZY_FETCH` 2.45 (`GIT_ALLOW_PROTOCOL=none` stops a lazy fetch on
   older git alone).
 
+## Rooted words in the review tools on Windows
+
+The Bash tools of both runtimes read a path word on Windows the way a Win32
+program does, so a word with one leading slash or backslash and no drive
+(`/c/x`, `\x`) lands on the reviewed root's drive, and inside the root when
+the root is a drive's or a share's root; a program built on the MSYS2
+runtime (Git for Windows' `cat`, `grep`, `sort` and the rest) opens a
+slash-leading word through its mount table instead (`/c/x` is `C:\x`,
+`/tmp` the user's temporary folder, `/` the Git installation). The check and
+the program must read a word the same way, so such a word is never taken as
+a path inside the root, at any root: it gets the refusal an outside path
+gets, and an agent writes the relative path or the path with its drive
+letter. git reads it the Win32 way and keeps its verdicts;
+`tests/test_agent_tools_rooted_words.py` measures each program on Windows,
+and both suites run a corpus through each validator with the root given as
+text.
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).
