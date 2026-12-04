@@ -72,14 +72,15 @@ def test_given_a_folder_with_a_git_folder_when_bash_starts_git_then_git_dir_name
     assert argv == agent_tools._validate_bash(str(root), "git status")
 
 
-def test_given_a_folder_without_git_data_when_bash_starts_git_then_no_git_directory_is_named(
+def test_given_a_folder_without_git_data_when_bash_starts_git_then_git_dir_is_dot_git_and_no_work_tree_is_named(
     tmp_path, started
 ):
     root = tmp_path / "plain"
     write(root / "a.txt", "alpha\n")
     agent_tools._tool_bash(str(root), "git status")
     [(_argv, options)] = started
-    assert "GIT_DIR" not in options["env"] and "GIT_WORK_TREE" not in options["env"]
+    assert options["env"]["GIT_DIR"] == ".git" and "GIT_WORK_TREE" not in options["env"]
+    assert options["cwd"] == str(root)
 
 
 def forged_gitfile(base: Path) -> Path:
@@ -141,7 +142,7 @@ def test_given_a_folder_without_git_data_that_holds_the_tools_temporary_folder_w
         agent_tools, "_shadow_builder", git_shadow.ShadowBuilder(base=str(root / "temp"))
     )
     assert agent_tools._tool_bash(str(root), "git status") == "ok"
-    assert "GIT_DIR" not in started[0][1]["env"]
+    assert started[0][1]["env"]["GIT_DIR"] == ".git"
     # A repository that holds it is still refused: the generation would be one of its files.
     hand_made_repository(tmp_path, "home")
     started.clear()
@@ -248,3 +249,27 @@ def test_given_a_repository_whose_configuration_names_an_outside_work_tree_when_
     write(root / "inside-new.txt", "new\n")
     reply = agent_tools._tool_bash(str(root), "git status --porcelain")
     assert reply == "?? inside-new.txt\n"
+
+
+@needs_git
+def test_given_a_folder_without_git_data_when_bash_runs_git_diff_of_two_files_then_git_prints_their_diff(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", scratch_env(tmp_path)["HOME"])
+    root = tmp_path / "plain"
+    write(root / "a.txt", "alpha\n")
+    write(root / "b.txt", "beta\n")
+    reply = agent_tools._tool_bash(str(root), "git diff a.txt b.txt")
+    assert "-alpha\n+beta\n" in reply
+
+
+@needs_git
+def test_given_a_folder_without_git_data_when_bash_runs_git_then_git_names_the_missing_dot_git_and_searches_nothing(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "plain"
+    write(root / "a.txt", "alpha\n")
+    monkeypatch.setenv("HOME", scratch_env(tmp_path)["HOME"])
+    assert agent_tools._tool_bash(str(root), "git log -1") == (
+        "fatal: not a git repository: '.git'\n"
+    )

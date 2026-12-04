@@ -728,6 +728,15 @@ def _git_shadow_for(repo_root: str):
         raise ValueError(_OUTSIDE) from refused
 
 
+def _git_location(repo_root: str) -> tuple[dict[str, str], object]:
+    """What git's environment gains for the folder, and the tool's own git directory (or None):
+    GIT_DIR and GIT_WORK_TREE for a folder that holds a .git; GIT_DIR=.git for one that does not
+    (the working folder is the root), so git searches neither the parents nor the folder itself as
+    a bare repository and finds none. Raises ValueError with the outside refusal otherwise."""
+    shadow = _git_shadow_for(repo_root)
+    return (shadow.env if shadow is not None else {"GIT_DIR": ".git"}), shadow
+
+
 def _without_generation(text: str, shadow) -> str:
     """git's answer with the tool's own git directory written as .git, as git writes a repository's
     own: a reply never holds the tool's temporary folder."""
@@ -825,10 +834,9 @@ def _tool_bash(repo_root: str, command: str) -> str:
     shadow = None
     if args[0] == "git":
         try:
-            shadow = _git_shadow_for(repo_root)
+            located, shadow = _git_location(repo_root)
         except ValueError as exc:
             return f"Error: {exc}"
-        located = shadow.env if shadow is not None else {}
         env = _git_environment(
             {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, **located}
         )

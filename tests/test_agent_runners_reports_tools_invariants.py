@@ -273,7 +273,11 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     # and the user's temporary folder.
     windows = {"NoDefaultCurrentDirectoryInExePath", "TEMP", "TMP"} if os.name == "nt" else set()
     allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
-    assert set(env) <= allowed | windows | set(_table_environment()) | set(_NO_USER_CONFIGURATION)
+    assert set(env) <= (
+        allowed | windows | set(_table_environment()) | set(_NO_USER_CONFIGURATION) | {"GIT_DIR"}
+    )
+    # The folder holds no .git: the tool's own GIT_DIR=.git, never the parent's.
+    assert env["GIT_DIR"] == ".git"
     assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     # git reads no system or global configuration, whatever the parent's GIT_CONFIG_GLOBAL says.
@@ -433,6 +437,9 @@ def _base_environment(values: dict[str, str]) -> dict[str, str]:
 # What every git of the Bash tool also gets: no system or global configuration (with no line-ending
 # keys of the user's own, which tests/conftest.py makes sure of).
 _NO_USER_CONFIGURATION = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+# What a git started in a folder without .git also gets (the full isolation, step 6): git searches
+# neither the parents nor the folder itself as a bare repository.
+_NO_GIT_DATA = {"GIT_DIR": ".git"}
 
 
 def _table_environment() -> dict[str, str]:
@@ -475,6 +482,7 @@ def test_given_an_allowed_git_command_when_bash_starts_git_then_its_environment_
         **_base_environment(values),
         **_table_environment(),
         **_NO_USER_CONFIGURATION,
+        **_NO_GIT_DATA,
     }
 
 
@@ -1625,11 +1633,12 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
 
 
 def _table_alone(monkeypatch) -> None:
-    """The interim table proven on its own: the tool's own git directory (the full isolation) is
-    turned off through its seam, so git reads the scratch repository's .git as it did before the
-    isolation and each row is seen stopping its vector alone. What the isolation itself closes is
-    proven by tests/test_inspection_git_isolation.py."""
-    monkeypatch.setattr(agent_tools, "_git_shadow_for", lambda repo_root: None)
+    """The interim table proven on its own: the full isolation (the tool's own git directory, and
+    GIT_DIR=.git for a folder without one) is turned off through its seam, so git finds and reads
+    the scratch repository's .git as it did before the isolation and each row is seen stopping its
+    vector alone. What the isolation itself closes is proven by
+    tests/test_inspection_git_isolation.py."""
+    monkeypatch.setattr(agent_tools, "_git_location", lambda repo_root: ({}, None))
 
 
 def _prove_case(tmp_path: Path, monkeypatch, case: _Case) -> None:

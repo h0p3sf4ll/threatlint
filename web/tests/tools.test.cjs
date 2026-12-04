@@ -259,7 +259,12 @@ describe('Feature: every git the tools start keeps its argument list and its env
       assert.equal(calls.length, 1);
       assert.equal(calls[0].file, 'git');
       assert.deepEqual(calls[0].args, [...GIT_PREFIX, ...words]);
-      assert.deepEqual(calls[0].options.env, { ...bashEnvironment(HOME), ...tableEnvironment() });
+      // The folder holds no .git: GIT_DIR=.git, so git searches no parent (the full isolation).
+      assert.deepEqual(calls[0].options.env, {
+        ...bashEnvironment(HOME),
+        GIT_DIR: '.git',
+        ...tableEnvironment(),
+      });
     });
   }
 
@@ -391,13 +396,14 @@ function withoutRows(env, dropRows, dropVariables) {
 }
 
 /**
- * The interim table proven on its own: the tool's own git directory (the full isolation) is turned
- * off in this private copy through its seam (gitShadowFor), so git reads the scratch repository's
- * .git as it did before the isolation and each row is seen stopping its vector alone. What the
- * isolation itself closes is proven by agent-tools-git-isolation-wiring.test.cjs.
+ * The interim table proven on its own: the full isolation (the tool's own git directory, and
+ * GIT_DIR=.git for a folder without one) is turned off in this private copy through its seam
+ * (gitLocation), so git finds and reads the scratch repository's .git as it did before the
+ * isolation and each row is seen stopping its vector alone. What the isolation itself closes is
+ * proven by agent-tools-git-isolation-wiring.test.cjs.
  */
 function tableAlone(tools) {
-  tools.gitShadowFor = async () => null;
+  tools.gitLocation = async () => ({ env: {}, shadow: null });
   return tools;
 }
 

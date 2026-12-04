@@ -500,6 +500,15 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   Workbench) and no git starts; so does a folder whose git directory the
   builder cannot write, and a repository that holds the builder's own
   temporary folder.
+- A folder without a `.git` of its own starts git with `GIT_DIR=.git` (the
+  working folder is the reviewed folder), so git searches neither the parent
+  folders nor the folder itself as a bare repository: every command that
+  needs a repository answers `fatal: not a git repository: '.git'` (before,
+  `fatal: not a git repository (or any of the parent directories): .git`),
+  and `git diff <file> <file>` still compares two files. So a review of one
+  folder of a larger repository (a monorepo's package) gets no git history,
+  blame or status through the tools: the enclosing repository is outside the
+  selected folder. Select the repository's root to review with git.
 - Where the folder lives: a base folder of the builder's own in the system's
   temporary folder, made at the first git call and removed at exit. In the
   hosted Workbench that is the profile's own temporary folder (the profile

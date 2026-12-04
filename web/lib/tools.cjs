@@ -728,6 +728,17 @@ async function gitShadowFor(root) {
 }
 
 /**
+ * What git's environment gains for root, and the tool's own git directory (or null): GIT_DIR and
+ * GIT_WORK_TREE for a folder that holds a .git; GIT_DIR=.git for one that does not (the working
+ * folder is the root), so git searches neither the parents nor the folder itself as a bare
+ * repository and finds none. Throws the outside refusal otherwise.
+ */
+async function gitLocation(root) {
+  const shadow = await module.exports.gitShadowFor(root);
+  return { env: shadow ? shadow.env : { GIT_DIR: '.git' }, shadow };
+}
+
+/**
  * git's answer with the tool's own git directory written as .git, as git writes a repository's own:
  * a reply, a failure's 'Command failed' text included, never holds the tool's temporary folder.
  */
@@ -753,13 +764,14 @@ async function bashTool(root, input) {
     GIT_CONFIG_GLOBAL: osNull(),
     RG_CONFIG_PATH: '',
   });
-  const shadow = parsed.program === 'git' ? await module.exports.gitShadowFor(root) : null;
+  const { env: located, shadow } =
+    parsed.program === 'git' ? await module.exports.gitLocation(root) : { env: {}, shadow: null };
   const hide = text => (shadow ? withoutGeneration(text, shadow) : text);
   let output;
   try {
     output = await startProgram(parsed.program, args, {
       cwd: root,
-      env: parsed.program === 'git' ? gitEnvironment({ ...env, ...shadow?.env }) : env,
+      env: parsed.program === 'git' ? gitEnvironment({ ...env, ...located }) : env,
       timeout: 30_000,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
@@ -789,6 +801,7 @@ function osNull() {
 
 module.exports = {
   executeTool,
+  gitLocation,
   gitShadowFor,
   isCommandSafe,
   parseReadCommand,

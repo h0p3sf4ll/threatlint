@@ -816,6 +816,7 @@ describe('Feature: tool child processes get a minimal environment', () => {
         [
           'GIT_CONFIG_GLOBAL',
           'GIT_CONFIG_NOSYSTEM',
+          'GIT_DIR',
           'GIT_TERMINAL_PROMPT',
           'HOME',
           'LANG',
@@ -825,6 +826,8 @@ describe('Feature: tool child processes get a minimal environment', () => {
           ...GIT_TABLE_NAMES,
         ].sort(),
       );
+      // The folder holds no .git: git searches no parent (the full isolation, step 6).
+      assert.equal(env.GIT_DIR, '.git');
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
       assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
       assert.equal(env.GIT_TERMINAL_PROMPT, '0');

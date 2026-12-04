@@ -786,10 +786,10 @@ ROWS = [
     # (g) the object store reaching a sibling's objects through a link: open.
     Row("fan-out-folder-link", fanout_link, OPEN),
     Row("pack-file-link", pack_link, OPEN),
-    # (h) a folder without a .git of its own.
-    Row("folder-inside-a-repository", folder_inside_repository, OPEN),
-    Row("enclosing-repository-filter", enclosing_filter, OPEN),
-    Row("parent-name-holds-the-list-separator", separator_parent, OPEN),
+    # (h) a folder without a .git of its own: closed by GIT_DIR=.git, so git searches no parent.
+    Row("folder-inside-a-repository", folder_inside_repository, CLOSED),
+    Row("enclosing-repository-filter", enclosing_filter, CLOSED),
+    Row("parent-name-holds-the-list-separator", separator_parent, CLOSED),
     Row("folder-holding-head-and-commondir", head_and_commondir, CLOSED),
     # Closed by the builder, which serves only the layout git worktree add writes: no git starts.
     Row("forged-worktree-admin-commondir-outside", forged_worktree_admin, CLOSED),

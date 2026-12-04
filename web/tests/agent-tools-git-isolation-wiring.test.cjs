@@ -111,7 +111,8 @@ describe('Feature: the Bash tool starts git with the tool own git directory', ()
     assert.ok(!gitDir.includes('\\') && fs.existsSync(gitDir), gitDir);
     assert.ok(!insideFolder(fs.realpathSync(gitDir), root), gitDir);
     assert.ok(fs.existsSync(path.join(gitDir, 'objects', 'info', 'alternates')));
-    assert.equal(unserved.options.env.GIT_DIR, undefined);
+    assert.equal(unserved.options.env.GIT_DIR, '.git');
+    assert.equal(unserved.options.env.GIT_WORK_TREE, undefined);
   });
 
   const unservable = {
@@ -329,6 +330,38 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     );
     assert.equal(output, plainGit(folder, root, ['check-ignore', '-v', 'x.log']));
     assert.equal(output, '.git/info/exclude:1:*.log\tx.log\n');
+  });
+
+  it('Scenario: Given a folder without .git inside a larger repository when the Bash tool runs git then plain git answers from the enclosing repository and the tool names the missing .git', async t => {
+    const { root: outer, git } = scratchRepository(folder, 'outer');
+    write(path.join(outer, 'top-secret.txt'), `${TOKEN} enclosing\n`);
+    write(path.join(outer, 'inner', 'app.py'), 'x = 1\n');
+    git('add', '-A');
+    git('commit', '-q', '--no-verify', '-m', 'outer');
+    const inner = path.join(outer, 'inner');
+    const control = plainGit(folder, inner, ['show', 'HEAD:top-secret.txt']);
+    if (!control.includes(TOKEN)) return t.skip(`plain git does not find it here: ${control}`);
+    const output = await loadRealTools().executeTool(
+      'Bash',
+      { command: 'git show HEAD:top-secret.txt' },
+      inner,
+    );
+    assert.ok(!output.includes(TOKEN), output);
+    assert.match(output, /fatal: not a git repository: '\.git'/);
+  });
+
+  it('Scenario: Given a folder without .git when the Bash tool runs git diff of two files then git compares them', async () => {
+    const root = path.join(folder, 'plain');
+    write(path.join(root, 'a.txt'), 'alpha\n');
+    write(path.join(root, 'b.txt'), 'beta\n');
+    const output = await loadRealTools().executeTool(
+      'Bash',
+      { command: 'git diff --exit-code a.txt b.txt' },
+      fs.realpathSync(root),
+    );
+    // A difference makes git exit with 1, which the tool reports as a failed command.
+    assert.match(output, /^Tool error: Command failed: /);
+    assert.doesNotMatch(output, /not a git repository/);
   });
 
   it('Scenario: Given info/grafts as a link to an outside file when the Bash tool runs git log then the outside text is not read', async t => {
