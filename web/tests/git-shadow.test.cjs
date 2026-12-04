@@ -500,6 +500,42 @@ describe('Feature: generations of the tool own git directory', () => {
     });
   }
 
+  // The record is taken before any git starts, from the bytes the builder wrote; git reads the
+  // generation's configuration while it lists the index, so a change in that time is refused.
+  const FSMONITOR = '[core]\n\tfsmonitor = tlmark-fsmonitor\n';
+  it('Scenario: Given a file of the generation changed while git lists its index when the build ends then it is never handed out', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(path.join(folder, 'listing-parent'));
+    const made = shadow.createShadowBuilder({
+      base: path.join(folder, 'listing-parent'),
+      listIndex: async generation => {
+        fs.appendFileSync(path.join(generation, 'config'), FSMONITOR);
+        return Buffer.alloc(0);
+      },
+    });
+    try {
+      await assert.rejects(made.shadowFor(root), shadow.NotServed);
+      assert.deepEqual(fs.readdirSync(made.base), ['held']);
+    } finally {
+      made.close();
+    }
+  });
+
+  it("Scenario: Given a file changed between the builder's write and its record when the build ends then it is never handed out", async t => {
+    const root = handMadeRepository(folder);
+    const real = shadow.buildGeneration;
+    t.mock.method(shadow, 'buildGeneration', (...args) => {
+      real(...args);
+      fs.appendFileSync(path.join(args[2], 'config'), FSMONITOR);
+    });
+    await assert.rejects(builder.shadowFor(root), shadow.NotServed);
+    t.mock.restoreAll();
+    const again = await builder.shadowFor(root);
+    assert.ok(
+      !fs.readFileSync(path.join(again.generation, 'config'), 'utf8').includes('fsmonitor'),
+    );
+  });
+
   it('Scenario: Given an unchanged generation when asked again then it is handed out without a build', async t => {
     const root = handMadeRepository(folder);
     const first = await builder.shadowFor(root);

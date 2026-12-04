@@ -664,6 +664,70 @@ def test_given_a_generation_changed_after_its_build_when_asked_again_then_it_is_
     assert not Path(again.generation, "hooks").exists()
 
 
+def test_given_a_file_of_the_generation_changed_while_git_lists_its_index_when_the_build_ends_then_it_is_never_handed_out(
+    tmp_path,
+):
+    """The record is taken before any git starts, from the bytes the builder wrote; git reads the
+    generation's configuration while it lists the index, so a change in that time is refused."""
+    root = hand_made_repository(tmp_path)
+    (tmp_path / "parent").mkdir()
+
+    def tampering(generation: str) -> bytes:
+        append_bytes(Path(generation, "config"), b"[core]\n\tfsmonitor = tlmark-fsmonitor\n")
+        return b""
+
+    made = git_shadow.ShadowBuilder(base=str(tmp_path / "parent"), list_index=tampering)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.shadow_for(str(root))
+        assert [entry.name for entry in Path(made.base).iterdir()] == [git_shadow.HELD_NAME]
+    finally:
+        made.close()
+
+
+def test_given_a_file_changed_between_the_builders_write_and_its_record_when_the_build_ends_then_it_is_never_handed_out(
+    tmp_path, builder, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+    real = git_shadow.build_generation
+
+    def build_then_tamper(root, classification, generation, user=()):
+        real(root, classification, generation, user)
+        append_bytes(Path(generation, "config"), b"[core]\n\tfsmonitor = tlmark-fsmonitor\n")
+
+    monkeypatch.setattr(git_shadow, "build_generation", build_then_tamper)
+    with pytest.raises(git_shadow.NotServed):
+        builder.shadow_for(str(root))
+    monkeypatch.setattr(git_shadow, "build_generation", real)
+    config = Path(builder.shadow_for(str(root)).generation, "config").read_text("utf-8")
+    assert "fsmonitor" not in config
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "marked", "same"),
+    [
+        ({"index": [1, "a"]}, {"index": [1, "a"]}, False, True),
+        ({"index": [1, "a"]}, {"index": [2, "b"]}, False, False),
+        ({"index": [1, "a"]}, {"index": [2, "b"]}, True, True),
+        ({"index": [1, "a"]}, {"index": [2, "b"], "sharedindex.c": [3, "c"]}, True, True),
+        (
+            {"index": [1, "a"], "config": [1, "x"]},
+            {"index": [2, "b"], "config": [2, "y"]},
+            True,
+            False,
+        ),
+        ({"index": [1, "a"]}, {"index": [1, "a"], "info/attributes": [1, "z"]}, True, False),
+        ({"index": [1, "a"]}, {}, True, False),
+    ],
+)
+def test_given_a_record_before_git_and_one_after_when_compared_then_only_gits_own_index_writes_are_allowed(
+    before, after, marked, same
+):
+    built = {"folders": ["info"], "files": before}
+    assert git_shadow.unchanged_by_git(built, {"folders": ["info"], "files": after}, marked) is same
+    assert not git_shadow.unchanged_by_git(built, {"folders": ["hooks"], "files": before}, marked)
+
+
 def protected_builder(tmp_path: Path, protect) -> git_shadow.ShadowBuilder:
     (tmp_path / "protected-parent").mkdir(exist_ok=True)
     return git_shadow.ShadowBuilder(

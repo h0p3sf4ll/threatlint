@@ -836,10 +836,20 @@ def _remove_entry(path: str, info: os.stat_result) -> None:
         pass
 
 
+# What the builder wrote into the generation it is building in this thread: (generation, {name:
+# [size, SHA-256]}), recorded from the bytes it wrote, never read back (ShadowBuilder.shadow_for).
+_RECORDING = threading.local()
+
+
 def _write(path: str, data: bytes) -> None:
     _make_folders(os.path.dirname(path))
     with open(path, "wb") as handle:
         handle.write(data)
+    recording = getattr(_RECORDING, "files", None)
+    if recording is not None:
+        generation, files = recording
+        name = os.path.relpath(path, generation).replace(os.sep, "/")
+        files[name] = [len(data), hashlib.sha256(data).hexdigest()]
 
 
 def _copy_bounded(source: str, target: str, cap: int, *, keep_times: bool = False) -> bool:
@@ -1324,6 +1334,25 @@ def generation_manifest(generation: str) -> dict | None:
     return {"folders": sorted(folders), "files": dict(sorted(files.items()))}
 
 
+def _written_by_git(name: str) -> bool:
+    return name == "index" or name.startswith("sharedindex.")
+
+
+def unchanged_by_git(built: dict, now: dict, marked: bool) -> bool:
+    """Whether a generation's record now is the one taken before git started (built): the same
+    folders and files, except that where git marked the submodule entries (marked) it rewrote the
+    index, and with a split index its shared index files."""
+    if now["folders"] != built["folders"]:
+        return False
+    if not marked:
+        return now["files"] == built["files"]
+
+    def kept(files: dict) -> dict:
+        return {name: value for name, value in files.items() if not _written_by_git(name)}
+
+    return kept(now["files"]) == kept(built["files"]) and "index" in now["files"]
+
+
 # The owner-only access list of the base on Windows: no inherited entry, full control for SYSTEM,
 # the Administrators group and the folder's owner (OWNER RIGHTS), so no other local account (one
 # TEMP grants Modify, as a sandbox group does on some machines) can write the tool's own git
@@ -1507,12 +1536,23 @@ class ShadowBuilder:
             remove_tree(generation)
             os.makedirs(generation)
             try:
-                build_generation(root, classification, generation, self._user)
+                written: dict[str, list] = {}
+                _RECORDING.files = (generation, written)
+                try:
+                    build_generation(root, classification, generation, self._user)
+                finally:
+                    _RECORDING.files = None
+                # Before any git starts, the files on disk are exactly the bytes the builder wrote.
+                built = generation_manifest(generation)
+                if built is None or built["files"] != dict(sorted(written.items())):
+                    raise NotServed("generation")
                 entries = self._check_index(root, generation)
                 source = os.path.join(classification.git_dir, "index")
-                self._skip_submodules(generation, source, entries)
+                marked = self._skip_submodules(generation, source, entries)
+                # git read the generation's configuration while it listed (and marked) the index:
+                # a file changed meanwhile is never handed out.
                 manifest = generation_manifest(generation)
-                if manifest is None:
+                if manifest is None or not unchanged_by_git(built, manifest, marked):
                     raise NotServed("generation")
             except BaseException:
                 remove_tree(generation)
@@ -1548,18 +1588,19 @@ class ShadowBuilder:
             raise NotServed(problem)
         return entries
 
-    def _skip_submodules(self, generation: str, source: str, entries) -> None:
+    def _skip_submodules(self, generation: str, source: str, entries) -> bool:
         """Submodule entries (mode 160000) of the copy marked skip-worktree, so git opens no
         submodule to compare its work tree whatever .gitmodules or an option says; the copy keeps
-        the source index's times (the rule of build_generation's copy). Raises NotServed when git
-        cannot mark them."""
+        the source index's times (the rule of build_generation's copy). Whether git rewrote the
+        index; raises NotServed when git cannot mark them."""
         names = [name for mode, name in entries if mode == SUBMODULE_MODE]
         if not names:
-            return
+            return False
         if not self._mark_skip_worktree(generation, names):
             raise NotServed("index-submodules")
         info = os.lstat(source)
         os.utime(os.path.join(generation, "index"), ns=(info.st_atime_ns, info.st_mtime_ns))
+        return True
 
     def close(self) -> None:
         with self._lock:

@@ -780,9 +780,18 @@ function settingsOf(gitDir, common) {
 
 // --- the generation ----------------------------------------------------------------------------
 
+// What the builder writes into the generation it is building: { generation, files: { name: [size,
+// SHA-256] } }, recorded from the bytes it writes, never read back (createShadowBuilder's build).
+let recording = null;
+
 function write(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, data);
+  if (recording !== null) {
+    const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    const name = path.relative(recording.generation, file).split(path.sep).join('/');
+    recording.files[name] = [bytes.length, crypto.createHash('sha256').update(bytes).digest('hex')];
+  }
 }
 
 /**
@@ -1105,13 +1114,36 @@ function submodulesSkipped(listing, count) {
  */
 async function skipSubmodules(generation, source, entries, mark) {
   const names = entries.filter(([mode]) => mode === SUBMODULE_MODE).map(([, name]) => name);
-  if (!names.length) return;
+  if (!names.length) return false;
   if (!(await mark(generation, names))) throw new NotServed('index-submodules');
   const info = fs.lstatSync(source);
   fs.utimesSync(
     path.join(generation, 'index'),
     new Date(Math.floor(info.atimeMs)),
     new Date(Math.floor(info.mtimeMs)),
+  );
+  return true;
+}
+
+const writtenByGit = name => name === 'index' || name.startsWith('sharedindex.');
+
+/**
+ * Whether a generation's record now (generationManifest's text) is the one taken before git started
+ * (built): the same folders and files, except that where git marked the submodule entries (marked)
+ * it rewrote the index, and with a split index its shared index files. git_shadow.py
+ * unchanged_by_git is the same.
+ */
+function unchangedByGit(built, now, marked) {
+  if (now === null) return false;
+  if (!marked) return now === built;
+  const before = JSON.parse(built);
+  const after = JSON.parse(now);
+  const kept = files =>
+    JSON.stringify(Object.entries(files).filter(([name]) => !writtenByGit(name)));
+  return (
+    JSON.stringify(after.folders) === JSON.stringify(before.folders) &&
+    kept(after.files) === kept(before.files) &&
+    Object.hasOwn(after.files, 'index')
   );
 }
 
@@ -1501,12 +1533,27 @@ function createShadowBuilder({
     fs.mkdirSync(generation);
     let manifest;
     try {
-      module.exports.buildGeneration(root, classification, generation, user);
+      const written = {};
+      recording = { generation, files: written };
+      try {
+        module.exports.buildGeneration(root, classification, generation, user);
+      } finally {
+        recording = null;
+      }
+      // Before any git starts, the files on disk are exactly the bytes the builder wrote.
+      const built = generationManifest(generation);
+      const sorted = Object.fromEntries(
+        Object.entries(written).sort(([left], [right]) => byBytes(left, right)),
+      );
+      if (built === null || JSON.stringify(JSON.parse(built).files) !== JSON.stringify(sorted))
+        throw new NotServed('generation');
       const entries = await checkIndex(root, generation, list);
       const source = path.join(classification.gitDir, 'index');
-      await skipSubmodules(generation, source, entries, mark);
+      const marked = await skipSubmodules(generation, source, entries, mark);
+      // git read the generation's configuration while it listed (and marked) the index: a file
+      // changed meanwhile is never handed out.
       manifest = generationManifest(generation);
-      if (manifest === null) throw new NotServed('generation');
+      if (!unchangedByGit(built, manifest, marked)) throw new NotServed('generation');
     } catch (error) {
       fs.rmSync(generation, { recursive: true, force: true });
       throw error;
