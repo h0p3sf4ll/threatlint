@@ -128,7 +128,9 @@ const PROGRAM_DENY = {
   // Signature requests are refused (decision 2 of the git isolation, the owner, 2026-12-03):
   // --show-signature (any word that starts --show-sig) and a format (--pretty= or --format=) with a
   // %G placeholder, an optional +, - or space modifier included (agent_tools.py
-  // _git_option_refused).
+  // _git_option_refused). git log, show, shortlog and rev-list also take a format elsewhere
+  // (shortlog --group=format:..., or that value as the next word), so for them a %G placeholder in
+  // any word is refused (agent_tools.py _check_git_options).
   git: rest =>
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
@@ -139,6 +141,8 @@ const PROGRAM_DENY = {
       arg =>
         arg.startsWith('--show-sig') || (/^--(?:pretty|format)=/.test(arg) && /%[-+ ]?G/.test(arg)),
     ) ||
+    (['log', 'show', 'shortlog', 'rev-list'].includes(rest[0]) &&
+      rest.slice(1).some(arg => /%[-+ ]?G/.test(arg))) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
   // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too). On Windows the

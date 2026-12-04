@@ -97,6 +97,27 @@
       "reason": "Refused in both runtimes: a %G placeholder after a modifier is a signature request too (decision 2)."
     },
     {
+      "id": "shortlog-group-signature",
+      "command": "git shortlog -s '--group=format:%G?' HEAD",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git shortlog groups by a format, and a %G placeholder there is a signature request too (decision 2); the design round's case shortlog-group-format-G showed git asking the signature program for it."
+    },
+    {
+      "id": "shortlog-group-signature-separate-value",
+      "command": "git shortlog -s --group 'format:%G?' HEAD",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git's option parser also takes the value of --group as the next word, so a %G placeholder in any word of log, show, shortlog and rev-list is refused."
+    },
+    {
+      "id": "honest-shortlog-group-by-author-format",
+      "command": "git shortlog -s '--group=format:%an' HEAD",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: a shortlog grouping without a %G placeholder stays accepted."
+    },
+    {
       "id": "honest-no-show-signature",
       "command": "git log -1 --no-show-signature",
       "python": "accepted",

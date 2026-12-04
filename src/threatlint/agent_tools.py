@@ -538,10 +538,13 @@ _GIT_RECURSE_OPTION = "--recurse-submodules"
 # Signature requests are refused (decision 2 of the git isolation, the owner, 2026-12-03), not
 # answered from a signature program git cannot start: --show-signature (any word that starts
 # --show-sig) and a format (--pretty= or --format=, the only spellings git reads one from) with a %G
-# placeholder, an optional +, - or space modifier included.
+# placeholder, an optional +, - or space modifier included. git log, show, shortlog and rev-list
+# also take a format elsewhere (shortlog --group=format:..., or that value as the next word), so for
+# them a %G placeholder in any word is refused.
 _GIT_SIGNATURE_OPTION = "--show-sig"
 _GIT_FORMAT_OPTIONS = ("--pretty=", "--format=")
 _GIT_SIGNATURE_PLACEHOLDER = re.compile(r"%[-+ ]?G")
+_GIT_FORMAT_SUBCOMMANDS = frozenset({"log", "show", "shortlog", "rev-list"})
 
 
 def _git_option_refused(argument: str) -> bool:
@@ -559,8 +562,15 @@ def _git_option_refused(argument: str) -> bool:
 
 
 def _check_git_options(args: list[str]) -> None:
-    """Refuse the git options refused by name (_git_option_refused)."""
-    if args[0] == "git" and any(_git_option_refused(argument) for argument in args[2:]):
+    """Refuse the git options refused by name (_git_option_refused), and a signature placeholder
+    in any word of a subcommand that takes a format."""
+    if args[0] != "git":
+        return
+    if any(_git_option_refused(argument) for argument in args[2:]):
+        raise ValueError(_UNSAFE_OPTION)
+    if args[1] in _GIT_FORMAT_SUBCOMMANDS and any(
+        _GIT_SIGNATURE_PLACEHOLDER.search(argument) for argument in args[2:]
+    ):
         raise ValueError(_UNSAFE_OPTION)
 
 
