@@ -304,7 +304,15 @@ describe('Feature: every git the tools start keeps its argument list and its env
       '--',
       'src/example.js',
     ]);
-    assert.deepEqual(calls[0].options.env, { ...grepEnvironment(HOME), ...tableEnvironment() });
+    // GIT_DIR names an empty folder of the tool's own (plan step 12), GIT_WORK_TREE the folder.
+    const { GIT_DIR } = calls[0].options.env;
+    assert.deepEqual(fs.readdirSync(GIT_DIR), []);
+    assert.deepEqual(calls[0].options.env, {
+      ...grepEnvironment(HOME),
+      GIT_DIR,
+      GIT_WORK_TREE: fs.realpathSync(directory),
+      ...tableEnvironment(),
+    });
   });
 
   for (const command of ['cat src/example.js', 'rg visible src', 'ls src']) {

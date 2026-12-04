@@ -856,7 +856,9 @@ describe('Feature: tool child processes get a minimal environment', () => {
         [
           'GIT_CONFIG_GLOBAL',
           'GIT_CONFIG_NOSYSTEM',
+          'GIT_DIR',
           'GIT_TERMINAL_PROMPT',
+          'GIT_WORK_TREE',
           'HOME',
           'LANG',
           'PATH',
@@ -864,6 +866,9 @@ describe('Feature: tool child processes get a minimal environment', () => {
           ...GIT_TABLE_NAMES,
         ].sort(),
       );
+      // An empty git directory of the tool's own and the folder (plan step 12).
+      assert.deepEqual(fs.readdirSync(env.GIT_DIR), []);
+      assert.equal(env.GIT_WORK_TREE, fs.realpathSync(repo));
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
       assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
       assert.equal(env.GIT_TERMINAL_PROMPT, '0');

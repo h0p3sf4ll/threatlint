@@ -698,4 +698,36 @@ describe("Feature: the Grep tool's git", () => {
     const output = await loadRealTools().executeTool('Grep', { pattern: TOKEN }, root);
     assert.equal(output, `inside.txt:1:${TOKEN} inside\n`);
   });
+
+  it('Scenario: Given a .git/config git cannot parse when the Grep tool searches then plain git fails and the tool returns the matches', async () => {
+    const { root } = scratchRepository(folder);
+    fs.writeFileSync(path.join(root, '.git', 'config'), 'this is not a configuration file\n');
+    const control = plainGit(folder, root, ['grep', '--no-index', '-n', 'alpha', '--', 'a.txt']);
+    assert.match(control, /bad config line 1/);
+    const output = await loadRealTools().executeTool('Grep', { pattern: 'alpha' }, root);
+    assert.equal(output, 'a.txt:1:alpha one\n');
+  });
+
+  it('Scenario: Given a folder without .git inside a repository whose .git/config git cannot parse when the Grep tool searches then the tool returns the matches', async () => {
+    const { root } = scratchRepository(folder);
+    write(path.join(root, 'inner', 'x.txt'), 'alpha inner\n');
+    fs.writeFileSync(path.join(root, '.git', 'config'), 'this is not a configuration file\n');
+    const inner = fs.realpathSync(path.join(root, 'inner'));
+    const output = await loadRealTools().executeTool('Grep', { pattern: 'alpha' }, inner);
+    assert.equal(output, 'x.txt:1:alpha inner\n');
+  });
+
+  it('Scenario: Given two Grep calls in one process when git starts then GIT_DIR names one empty folder of the tool own, outside the folder, and GIT_WORK_TREE names the folder', async () => {
+    const { root } = scratchRepository(folder);
+    const { tools, calls } = loadTools();
+    await tools.executeTool('Grep', { pattern: 'alpha' }, root);
+    await tools.executeTool('Grep', { pattern: 'beta' }, root);
+    assert.equal(calls.length, 2);
+    const [first, second] = calls.map(({ options }) => options.env);
+    assert.equal(first.GIT_DIR, second.GIT_DIR);
+    assert.equal(first.GIT_WORK_TREE, root);
+    assert.ok(!first.GIT_DIR.includes('\\'), first.GIT_DIR);
+    assert.deepEqual(fs.readdirSync(first.GIT_DIR), []);
+    assert.ok(!insideFolder(path.resolve(first.GIT_DIR), root));
+  });
 });

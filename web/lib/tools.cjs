@@ -603,6 +603,24 @@ function gitEnvironment(env) {
   return { ...env, ...table, ...GIT_TABLE_VARIABLES };
 }
 
+/**
+ * The git directory the Grep tool's git starts with (plan step 12): an empty folder in the base of
+ * the process's builder of the tool's own git directories (git-shadow.cjs), made once per process,
+ * named with forward slashes. git takes an empty folder named by GIT_DIR as no repository, and git
+ * grep --no-index needs none, so it reads no configuration of the reviewed repository or of one
+ * that encloses the folder (before, it searched upwards for one) and answers in every folder shape,
+ * served or not. The builder removes its base at exit.
+ */
+let emptyGitDirectory = null;
+function emptyGitDir() {
+  if (emptyGitDirectory === null) {
+    const made = path.join(shadowBuilderOfProcess().base, 'empty-git-dir');
+    fs.mkdirSync(made, { recursive: true });
+    emptyGitDirectory = made.split(path.sep).join('/');
+  }
+  return emptyGitDirectory;
+}
+
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.
 // Run fixed-size batches one after another so output stays bounded and ordered.
 async function grepBatches(root, flags, pattern, files, index = 0, result = '') {
@@ -636,8 +654,8 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
-      env: gitEnvironment(
-        withProgramSearch({
+      env: gitEnvironment({
+        ...withProgramSearch({
           PATH: process.env.PATH,
           HOME: process.env.HOME,
           LANG: 'en_US.UTF-8',
@@ -645,7 +663,9 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
           GIT_CONFIG_GLOBAL: osNull(),
           GIT_TERMINAL_PROMPT: '0',
         }),
-      ),
+        GIT_DIR: emptyGitDir(),
+        GIT_WORK_TREE: root,
+      }),
     }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
