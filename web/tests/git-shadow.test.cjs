@@ -1,0 +1,392 @@
+'use strict';
+
+/**
+ * The git directory the review tools build for a reviewed folder (web/lib/git-shadow.cjs, not wired
+ * yet). The rows are driven by tests/fixtures/git-shadow-corpus.json, which the command line suite
+ * reads too (tests/test_git_shadow.py, where the rows with real git live), and by repositories
+ * written by hand in a temporary folder. No program starts.
+ */
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const shadow = require('../lib/git-shadow.cjs');
+
+const CORPUS = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-shadow-corpus.json'),
+    'utf8',
+  ),
+);
+const WINDOWS = process.platform === 'win32';
+const SHA1 = 'a'.repeat(40);
+const OLD = new Date(1_000_000_000_000);
+
+let folder;
+beforeEach(() => {
+  folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-test-')));
+});
+afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+/** A link to a folder (a junction on Windows) or to a file; false where the system cannot make one. */
+function makeLink(link, target, kind) {
+  try {
+    fs.symlinkSync(target, link, kind === 'dir' ? 'junction' : 'file');
+    return true;
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOSYS'].includes(error.code)) return false;
+    throw error;
+  }
+}
+
+/** The corpus tree under base; the reviewed folder is base/repo. False when a link cannot be made. */
+function buildShape(base, shape) {
+  const root = path.join(base, 'repo');
+  fs.mkdirSync(root);
+  const place = text =>
+    text
+      .replaceAll('{root}', root.split(path.sep).join('/'))
+      .replaceAll('{base}', base.split(path.sep).join('/'));
+  for (const [name, text] of Object.entries(shape.files)) {
+    const file = path.normalize(path.join(root, name));
+    if (name.endsWith('/')) fs.mkdirSync(file, { recursive: true });
+    else {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, place(text));
+    }
+  }
+  for (const [where, target, kind] of shape.links) {
+    const link = path.normalize(path.join(root, where));
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    const destination = path.normalize(place(target));
+    if (kind === 'dir') fs.mkdirSync(destination, { recursive: true });
+    if (!makeLink(link, destination, kind)) return false;
+  }
+  return root;
+}
+
+describe('Feature: the strict reader, the configuration text and the refs, held to the shared corpus', () => {
+  for (const testCase of CORPUS.reader) {
+    it(`Scenario: Given the configuration "${testCase.id}" when the strict reader reads it then the settings and the text are the corpus`, () => {
+      const settings = shadow.readSettings(testCase.config, testCase.worktree);
+      assert.deepEqual(settings, testCase.settings);
+      assert.equal(shadow.configText(settings, CORPUS.generation, testCase.user), testCase.text);
+    });
+  }
+
+  it('Scenario: Given every ref name of the corpus when it is checked then git rules decide', () => {
+    for (const { name, ok } of CORPUS.refnames)
+      assert.equal(shadow.refnameOk(name), ok, JSON.stringify(name));
+  });
+
+  for (const testCase of CORPUS.refs) {
+    it(`Scenario: Given the refs "${testCase.id}" when the builder packs them then the file is the corpus`, () => {
+      const loose = Object.fromEntries(
+        Object.entries(testCase.loose).map(([name, text]) => [name, Buffer.from(text)]),
+      );
+      const packed = testCase.packed === null ? null : Buffer.from(testCase.packed);
+      const { text, symbolic } = shadow.packedRefs(packed, loose, testCase.objectFormat);
+      assert.equal(text.toString(), testCase.packedRefs);
+      assert.deepEqual(
+        Object.fromEntries(Object.entries(symbolic).map(([name, data]) => [name, String(data)])),
+        testCase.symbolic,
+      );
+    });
+  }
+
+  it('Scenario: Given every HEAD text of the corpus when it is checked then only a ref or an object id is served', () => {
+    for (const { text, objectFormat, reftable, ok } of CORPUS.heads)
+      assert.equal(
+        shadow.headOk(Buffer.from(text), objectFormat, reftable),
+        ok,
+        JSON.stringify(text),
+      );
+  });
+
+  it('Scenario: Given a remote named __proto__ when the strict reader reads it then it is an ordinary name', () => {
+    const settings = shadow.readSettings(
+      '[remote "__proto__"]\n\tfetch = +refs/heads/*:refs/remotes/p/*\n',
+    );
+    assert.deepEqual(Object.keys(settings.remote), ['__proto__']);
+    assert.equal(Object.getPrototypeOf(settings.remote), Object.prototype);
+    assert.equal({}.fetch, undefined);
+  });
+});
+
+describe('Feature: the classification of a reviewed folder by lstat alone, held to the shared corpus', () => {
+  for (const shape of CORPUS.shapes) {
+    it(`Scenario: Given the folder shape "${shape.id}" when it is classified then kind and reason are the corpus`, t => {
+      const root = buildShape(folder, shape);
+      if (!root) return t.skip('symbolic links are unavailable on this system');
+      const found = shadow.classify(fs.realpathSync(root));
+      assert.deepEqual([found.kind, found.reason], [shape.kind, shape.reason]);
+    });
+  }
+
+  it('Scenario: Given a root path with a control character when classified then it is not served', () => {
+    const found = shadow.classify(path.join(path.sep, `x${String.fromCharCode(10)}y`));
+    assert.deepEqual([found.kind, found.reason], ['not-served', 'control-character']);
+  });
+});
+
+/** A repository written by hand: what git init and one commit leave, minus the objects. */
+function handMadeRepository(base) {
+  const root = path.join(base, 'repo');
+  const lines = Array.from(
+    { length: 9000 },
+    (_, n) => `${'0'.repeat(40)} ${SHA1} A <a@b> 1 +0000\tline ${n}\n`,
+  ).join('');
+  const files = {
+    '.git/HEAD': 'ref: refs/heads/main\n',
+    '.git/config':
+      '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n' +
+      '[remote "origin"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[core]\n\tpager = tlmark\n',
+    '.git/refs/heads/main': `${SHA1}\n`,
+    '.git/refs/tags/v1': `${'b'.repeat(40)}\n`,
+    '.git/packed-refs': `# pack-refs with: peeled \n${'c'.repeat(40)} refs/heads/old\n`,
+    '.git/index': 'DIRC-made-up-index',
+    '.git/info/exclude': '*.log\n',
+    '.git/shallow': `${'d'.repeat(40)}\n`,
+    '.git/ORIG_HEAD': `${SHA1}\n`,
+    '.git/hooks/post-index-change': '#!/bin/sh\n',
+    '.git/logs/HEAD': lines,
+    'a.txt': 'alpha\n',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+  fs.mkdirSync(path.join(root, '.git', 'objects', 'info'), { recursive: true });
+  fs.mkdirSync(path.join(root, '.git', 'objects', 'pack'));
+  return fs.realpathSync(root);
+}
+
+function filesUnder(top) {
+  return fs
+    .readdirSync(top, { recursive: true })
+    .map(String)
+    .filter(name => fs.statSync(path.join(top, name)).isFile())
+    .map(name => name.split(path.sep).join('/'))
+    .sort();
+}
+
+/** Every folder and file of the repository gets an old time, so a change shows. */
+function age(root) {
+  for (const name of ['', ...fs.readdirSync(root, { recursive: true }).map(String)])
+    fs.utimesSync(path.join(root, name), OLD, OLD);
+}
+
+/** Write a file the way git writes a ref: a lock file renamed over it. */
+function replaceFile(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.lock`, text);
+  fs.renameSync(`${file}.lock`, file);
+}
+
+const CHANGES = {
+  commit: root => {
+    replaceFile(path.join(root, '.git', 'refs', 'heads', 'main'), `${'e'.repeat(40)}\n`);
+    replaceFile(path.join(root, '.git', 'index'), 'DIRC-another-index');
+  },
+  'new-branch': root => replaceFile(path.join(root, '.git', 'refs', 'heads', 'topic'), `${SHA1}\n`),
+  'update-ref-in-a-new-folder': root =>
+    replaceFile(path.join(root, '.git', 'refs', 'notes', 'commits'), `${SHA1}\n`),
+  delete: root => fs.unlinkSync(path.join(root, '.git', 'refs', 'tags', 'v1')),
+  'pack-refs': root => {
+    replaceFile(path.join(root, '.git', 'packed-refs'), `${SHA1} refs/heads/main\n`);
+    fs.unlinkSync(path.join(root, '.git', 'refs', 'heads', 'main'));
+  },
+  checkout: root => replaceFile(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/old\n'),
+};
+
+describe('Feature: generations of the tool own git directory', () => {
+  let builder;
+  beforeEach(() => {
+    fs.mkdirSync(path.join(folder, 'shadow-parent'));
+    builder = shadow.createShadowBuilder({ base: path.join(folder, 'shadow-parent') });
+  });
+  afterEach(() => builder.close());
+
+  it('Scenario: Given a served folder when a generation is built then it holds the checked copies and nothing else', async () => {
+    const root = handMadeRepository(folder);
+    const made = await builder.shadowFor(root);
+    assert.equal(made.gitDir, made.generation.split(path.sep).join('/'));
+    assert.ok(!made.gitDir.includes('\\'));
+    assert.deepEqual(made.env, { GIT_DIR: made.gitDir, GIT_WORK_TREE: root });
+    assert.ok(!shadow.inside(made.generation, root));
+    assert.deepEqual(filesUnder(made.generation), [
+      'HEAD',
+      'ORIG_HEAD',
+      'config',
+      'index',
+      'info/exclude',
+      'logs/HEAD',
+      'objects/info/alternates',
+      'packed-refs',
+      'shallow',
+    ]);
+    const config = fs.readFileSync(path.join(made.generation, 'config'), 'utf8');
+    assert.ok(config.includes(`program = "${made.gitDir}/no-signature-program"`));
+    assert.ok(!config.includes('pager') && config.includes('filemode = false'));
+    assert.ok(config.includes('[remote "origin"]'));
+    assert.equal(
+      fs.readFileSync(path.join(made.generation, 'objects', 'info', 'alternates'), 'utf8'),
+      `${path.join(root, '.git', 'objects').split(path.sep).join('/')}\n`,
+    );
+    assert.equal(
+      fs.readFileSync(path.join(made.generation, 'packed-refs'), 'utf8'),
+      `# pack-refs with: sorted \n${SHA1} refs/heads/main\n${'c'.repeat(40)} refs/heads/old\n` +
+        `${'b'.repeat(40)} refs/tags/v1\n`,
+    );
+    const source = fs.statSync(path.join(root, '.git', 'index'));
+    const copy = fs.statSync(path.join(made.generation, 'index'));
+    assert.ok(copy.mtimeMs <= source.mtimeMs && source.mtimeMs - copy.mtimeMs < 1);
+    const tail = fs.readFileSync(path.join(made.generation, 'logs', 'HEAD'));
+    assert.ok(tail.length > 0 && tail.length <= shadow.LOG_TAIL);
+    assert.ok(
+      tail.toString().endsWith('line 8999\n') && tail.toString().startsWith('0'.repeat(40)),
+    );
+  });
+
+  for (const name of ['info/exclude', 'shallow', 'ORIG_HEAD', 'logs/HEAD']) {
+    it(`Scenario: Given ${name} as a link when a generation is built then it is absent`, async t => {
+      const root = handMadeRepository(folder);
+      const outside = path.join(folder, 'outside-file');
+      fs.writeFileSync(outside, 'OUTSIDE-TOKEN\n');
+      fs.unlinkSync(path.join(root, '.git', name));
+      if (!makeLink(path.join(root, '.git', name), outside, 'file'))
+        return t.skip('symbolic links are unavailable on this system');
+      const made = await builder.shadowFor(root);
+      assert.ok(!fs.existsSync(path.join(made.generation, name)));
+      for (const file of filesUnder(made.generation))
+        assert.ok(
+          !fs.readFileSync(path.join(made.generation, file), 'utf8').includes('OUTSIDE-TOKEN'),
+        );
+    });
+  }
+
+  it('Scenario: Given a link inside refs when a generation is built then the folder is not served', async t => {
+    const root = handMadeRepository(folder);
+    fs.writeFileSync(path.join(folder, 'outside-ref'), `${SHA1}\n`);
+    if (
+      !makeLink(
+        path.join(root, '.git', 'refs', 'heads', 'linked'),
+        path.join(folder, 'outside-ref'),
+        'file',
+      )
+    )
+      return t.skip('symbolic links are unavailable on this system');
+    await assert.rejects(builder.shadowFor(root), { name: 'NotServed', reason: 'refs' });
+  });
+
+  it('Scenario: Given a folder without git data or not served when asked then null or the reason', async () => {
+    fs.mkdirSync(path.join(folder, 'plain'));
+    assert.equal(await builder.shadowFor(path.join(folder, 'plain')), null);
+    const root = handMadeRepository(folder);
+    fs.writeFileSync(path.join(root, '.git', 'config'), '[core]\n\trepositoryformatversion = 2\n');
+    await assert.rejects(builder.shadowFor(root), { name: 'NotServed', reason: 'format-version' });
+  });
+
+  it('Scenario: Given a base inside the reviewed folder when asked then it is not served', async () => {
+    const root = handMadeRepository(folder);
+    const insideRoot = shadow.createShadowBuilder({ base: root });
+    try {
+      await assert.rejects(insideRoot.shadowFor(root), { reason: 'shadow-inside-root' });
+    } finally {
+      insideRoot.close();
+    }
+  });
+
+  for (const [change, apply] of Object.entries(CHANGES)) {
+    it(`Scenario: Given the change "${change}" when the fingerprint is taken again then it differs`, () => {
+      const root = handMadeRepository(folder);
+      age(root);
+      const before = shadow.fingerprint(shadow.classify(root));
+      assert.equal(shadow.fingerprint(shadow.classify(root)), before);
+      apply(root);
+      assert.notEqual(shadow.fingerprint(shadow.classify(root)), before);
+    });
+  }
+
+  it('Scenario: Given an unchanged repository when asked again then the generation is reused, and a change makes a new one', async () => {
+    const root = handMadeRepository(folder);
+    age(root);
+    const first = await builder.shadowFor(root);
+    assert.deepEqual(await builder.shadowFor(root), first);
+    const made = [first.generation];
+    for (let number = 0; number < 4; number++) {
+      age(root);
+      replaceFile(path.join(root, '.git', 'refs', 'heads', `b${number}`), `${SHA1}\n`);
+      made.push((await builder.shadowFor(root)).generation);
+    }
+    assert.equal(new Set(made).size, 5);
+    assert.deepEqual(
+      made.filter(generation => fs.existsSync(generation)),
+      made.slice(-shadow.KEPT_GENERATIONS),
+    );
+  });
+
+  it('Scenario: Given four calls at once for one root when they ask then one generation is built', async t => {
+    const root = handMadeRepository(folder);
+    let builds = 0;
+    const real = shadow.buildGeneration;
+    shadow.buildGeneration = (...args) => {
+      builds += 1;
+      return real(...args);
+    };
+    t.after(() => {
+      shadow.buildGeneration = real;
+    });
+    const answers = await Promise.all([1, 2, 3, 4].map(() => builder.shadowFor(root)));
+    assert.equal(builds, 1);
+    assert.equal(new Set(answers.map(answer => answer.generation)).size, 1);
+  });
+
+  it('Scenario: Given a build that fails when asked again then no half-built generation is used', async t => {
+    const root = handMadeRepository(folder);
+    const real = shadow.buildGeneration;
+    shadow.buildGeneration = (_root, _classification, generation) => {
+      fs.writeFileSync(path.join(generation, 'HEAD'), 'half\n');
+      throw new shadow.NotServed('index');
+    };
+    t.after(() => {
+      shadow.buildGeneration = real;
+    });
+    await assert.rejects(builder.shadowFor(root), { reason: 'index' });
+    assert.deepEqual(fs.readdirSync(builder.base), []);
+  });
+
+  it('Scenario: Given a builder when it closes then its base is removed', async () => {
+    const root = handMadeRepository(folder);
+    const made = await builder.shadowFor(root);
+    const { base } = builder;
+    assert.ok(made.generation.startsWith(base));
+    builder.close();
+    assert.ok(!fs.existsSync(base));
+  });
+
+  it('Scenario: Given the user line endings when a generation is built then they come before the repository values', async () => {
+    const root = handMadeRepository(folder);
+    const withUser = shadow.createShadowBuilder({
+      base: path.join(folder, 'shadow-parent'),
+      user: [['core.autocrlf', 'true']],
+    });
+    try {
+      const made = await withUser.shadowFor(root);
+      const config = fs.readFileSync(path.join(made.generation, 'config'), 'utf8');
+      assert.ok(config.indexOf('autocrlf = true') < config.indexOf('filemode = false'));
+    } finally {
+      withUser.close();
+    }
+  });
+
+  it(
+    'Scenario: Given a Windows path when the configuration names the generation then it is written with forward slashes',
+    { skip: !WINDOWS && 'only Windows paths hold backslashes' },
+    () => {
+      const text = shadow.configText(shadow.readSettings(''), 'C:\\base\\gen');
+      assert.ok(text.includes('program = "C:/base/gen/no-signature-program"'));
+    },
+  );
+});

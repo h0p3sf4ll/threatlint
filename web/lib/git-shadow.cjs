@@ -1,0 +1,939 @@
+'use strict';
+
+/**
+ * The git directory the review tools build for a reviewed folder (the full git isolation, step 3).
+ *
+ * A reviewed folder can bring its own .git, and git runs programs and reads files that its
+ * configuration, hooks and other files name. The builder makes a small git directory of the tool's
+ * own (a generation) for such a folder: git started with GIT_DIR naming it and GIT_WORK_TREE naming
+ * the folder reads the repository's objects (through one alternates line) and checked copies of its
+ * refs, index and a few plain files, and nothing else of the repository's .git: no configuration,
+ * hook, attribute driver or link. Not wired yet: no tool starts git with it.
+ *
+ * The same pieces as src/threatlint/git_shadow.py, both held to tests/fixtures/
+ * git-shadow-corpus.json: classify (by lstat alone), parseAllowed and readSettings (the strict
+ * reader, never git's parser), configText (the one configuration text), packedRefs (one packed-refs
+ * file and the symbolic refs), buildGeneration (bounded copies into an empty folder), fingerprint,
+ * and createShadowBuilder (one generation per fingerprint under a temporary base outside the
+ * folder, the builds of a root one after another behind one promise, removal at exit).
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const WINDOWS = process.platform === 'win32';
+const METADATA_CAP = 4096;
+const REF_CAP = 1024;
+const CONFIG_CAP = 1024 * 1024;
+const CONFIG_LINES = 200_000;
+const TRACKING_CAP = 2000;
+const INDEX_CAP = 1024 * 1024 * 1024;
+const PACKED_REFS_CAP = 512 * 1024 * 1024;
+const PSEUDO_REF_CAP = 1024 * 1024;
+const SHALLOW_CAP = 16 * 1024 * 1024;
+const EXCLUDE_CAP = 1024 * 1024;
+const LOG_TAIL = 256 * 1024;
+const REFTABLE_CAP = 512 * 1024 * 1024;
+const LINK_HOPS = 40;
+const KEPT_GENERATIONS = 3;
+const PSEUDO_REFS = ['ORIG_HEAD', 'FETCH_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
+// Refs git keeps per worktree: a linked worktree's own, in its admin folder.
+const PER_WORKTREE = ['refs/bisect/', 'refs/worktree/', 'refs/rewritten/'];
+const KNOWN_EXTENSIONS = [
+  'objectformat',
+  'refstorage',
+  'worktreeconfig',
+  'partialclone',
+  'preciousobjects',
+];
+const OBJECT_FORMATS = { sha1: 40, sha256: 64 };
+const REF_STORAGES = ['files', 'reftable'];
+const REFTABLE_HEAD = 'ref: refs/heads/.invalid\n';
+const REFTABLE_STUB = 'this repository uses the reftable format\n';
+const NO_SIGNATURE_PROGRAM = 'no-signature-program';
+
+// The strict reader: one key per line, a value that is one bare word or one quoted string without
+// escapes, an optional comment after it; anything else is not taken.
+const SECTION =
+  /^\s*\[\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:"((?:[^"\\]|\\["\\])*)"\s*)?\]\s*(?:[#;].*)?$/;
+const ENTRY = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:(=)\s*("[^"\\]*"|[^\s"#;\\]+)?)?\s*(?:[#;].*)?$/;
+const TRUE_WORDS = ['true', 'yes', 'on', '1'];
+const FALSE_WORDS = ['false', 'no', 'off', '0', ''];
+const CORE_BOOLEANS = [
+  'filemode',
+  'symlinks',
+  'ignorecase',
+  'precomposeunicode',
+  'sparsecheckout',
+  'sparsecheckoutcone',
+];
+const CORE_WORDS = { autocrlf: ['true', 'false', 'input'], eol: ['lf', 'crlf', 'native'] };
+const CORE_ORDER = [...CORE_BOOLEANS, 'autocrlf', 'eol'];
+const SAFE_NAME = /^[A-Za-z0-9._/-]+$/;
+const REF = /^refs\/[A-Za-z0-9._/-]+$/;
+const REFSPEC = /^\+?refs\/[A-Za-z0-9._/*-]+:refs\/[A-Za-z0-9._/*-]+$/;
+const HEX = /^[0-9a-f]+$/;
+const REFNAME_FORBIDDEN = /[\x00-\x20\x7f~^:?*[\\]/;
+const CONTROL = /[\x00-\x1f\x7f]/;
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+/** The builder cannot serve this folder; the tool answers with an existing refusal. */
+class NotServed extends Error {
+  constructor(reason) {
+    super(reason);
+    this.name = 'NotServed';
+    this.reason = reason;
+  }
+}
+
+// --- reading the file system without following anything ----------------------------------------
+
+function lstatOrNull(file) {
+  try {
+    return fs.lstatSync(file);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }
+}
+
+/** Node reports a Windows junction as a symbolic link too. */
+const isLink = info => info.isSymbolicLink();
+
+function plainDir(file) {
+  const info = lstatOrNull(file);
+  return info !== null && !isLink(info) && info.isDirectory();
+}
+
+/**
+ * A regular file's bytes, opened once without blocking, or null when it is missing, is not a
+ * regular file (a link included) or holds more than cap bytes.
+ */
+function readPlain(file, cap) {
+  const info = lstatOrNull(file);
+  if (info === null || isLink(info) || !info.isFile() || info.size > cap) return null;
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    if (!fs.fstatSync(descriptor).isFile()) return null;
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const buffer = Buffer.alloc(Math.min(cap + 1 - total, 1024 * 1024) || 1);
+      const length = fs.readSync(descriptor, buffer, 0, buffer.length, null);
+      if (!length) break;
+      chunks.push(buffer.subarray(0, length));
+      total += length;
+      if (total > cap) return null;
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+/** A small git metadata file (a gitfile, gitdir or commondir) as text; throws NotServed. */
+function readGitMetadata(file) {
+  const data = readPlain(file, METADATA_CAP);
+  if (data === null) throw new NotServed('gitfile-not-linked-worktree');
+  return data.toString('utf8').trim();
+}
+
+/**
+ * A path a metadata file or a link holds, refused on its text before any lookup: a control
+ * character anywhere; on Windows a share, namespace or device word or a drive-relative word (the
+ * rules tools.cjs applies to every word of the Bash tool).
+ */
+function textRefused(text) {
+  if (!text || CONTROL.test(text)) return true;
+  if (!WINDOWS) return false;
+  const { windowsReading } = require('./tools.cjs');
+  return windowsReading('C:\\', text) === null || /^[A-Za-z]:(?![\\/])/.test(text);
+}
+
+/**
+ * Where a path really leads, read from base: its parts one at a time, each link resolved before a
+ * following '..', a link's target refused on its text before it is followed. found says whether
+ * every part was found; throws NotServed for a refused target or too many links.
+ */
+function walkLinks(base, text) {
+  const separators = WINDOWS ? /[\\/]/ : /\//;
+  const anchor = path.parse(text).root;
+  let current = path.isAbsolute(text) ? path.parse(path.resolve(base, text)).root : base;
+  const pending = text
+    .slice(path.isAbsolute(text) ? anchor.length : 0)
+    .split(separators)
+    .reverse();
+  let hops = 0;
+  while (pending.length) {
+    const part = pending.pop();
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      current = path.dirname(current);
+      continue;
+    }
+    const candidate = current.replace(/[\\/]+$/, '') + path.sep + part;
+    const info = lstatOrNull(candidate);
+    if (info === null)
+      return {
+        path: path.normalize([candidate, ...pending.reverse()].join(path.sep)),
+        found: false,
+      };
+    if (!isLink(info)) {
+      current = candidate;
+      continue;
+    }
+    hops += 1;
+    const target = fs.readlinkSync(candidate).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+    if (hops > LINK_HOPS || textRefused(target)) throw new NotServed('gitfile-not-linked-worktree');
+    if (path.isAbsolute(target)) current = path.parse(path.resolve(current, target)).root;
+    const targetAnchor = path.isAbsolute(target) ? path.parse(target).root.length : 0;
+    pending.push(...target.slice(targetAnchor).split(separators).reverse());
+  }
+  return { path: path.normalize(current), found: true };
+}
+
+function walkedMetadataPath(base, text) {
+  if (textRefused(text)) throw new NotServed('gitfile-not-linked-worktree');
+  const walked = walkLinks(base, text);
+  if (!walked.found) throw new NotServed('gitfile-not-linked-worktree');
+  return walked.path;
+}
+
+const normcase = file => (WINDOWS ? path.normalize(file).toLowerCase() : path.normalize(file));
+const samePath = (left, right) => normcase(left) === normcase(right);
+
+function inside(file, folder) {
+  const [child, parent] = [normcase(file), normcase(folder)];
+  return child === parent || child.startsWith(parent.replace(/[\\/]+$/, '') + path.sep);
+}
+
+// --- the strict reader -------------------------------------------------------------------------
+
+const safeName = name =>
+  SAFE_NAME.test(name) &&
+  !name.includes('..') &&
+  !/^[/.-]/.test(name) &&
+  !name.endsWith('/') &&
+  !name.endsWith('.lock');
+
+const unquote = value =>
+  value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+
+const oddBackslashes = line => (line.length - line.replace(/\\+$/, '').length) % 2 === 1;
+
+/**
+ * The allow-listed settings of a configuration text, read strictly (never git's parser):
+ * { core, remote: { name: [refspec] }, branch: { name: { remote, merge } }, format: { version,
+ * extensions } }. A line not in the strict form is not taken, nor is a line continued from it;
+ * include lines are ordinary unknown keys.
+ */
+function parseAllowed(text) {
+  const core = {};
+  const remote = new Map();
+  const branch = new Map();
+  const extensions = new Map();
+  let section = null;
+  let sub = null;
+  let taken = 0;
+  let continued = false;
+  for (const raw of text.split('\n').slice(0, CONFIG_LINES)) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (continued) {
+      continued = oddBackslashes(line);
+      continue;
+    }
+    if (oddBackslashes(line)) {
+      continued = true;
+      continue;
+    }
+    const stripped = line.trim();
+    if (!stripped || '#;'.includes(stripped[0])) continue;
+    if (stripped.startsWith('[')) {
+      const header = SECTION.exec(line);
+      section = header ? header[1].toLowerCase() : null;
+      sub = header && header[2] !== undefined ? header[2].replace(/\\(.)/g, '$1') : null;
+      continue;
+    }
+    const entry = ENTRY.exec(line);
+    if (section === null || entry === null) continue;
+    const key = entry[1].toLowerCase();
+    const value = entry[2] === undefined ? null : unquote(entry[3] ?? '');
+    const tracking = section === 'remote' || section === 'branch';
+    if (section === 'core' && sub === null) takeCore(core, key, value);
+    else if (section === 'extensions' && sub === null)
+      extensions.set(key, value === null ? null : value.toLowerCase());
+    else if (tracking && sub && safeName(sub) && taken < TRACKING_CAP)
+      taken += takeTracking({ remote, branch }, section, sub, key, value);
+  }
+  return {
+    core,
+    remote: Object.fromEntries(remote),
+    branch: Object.fromEntries(branch),
+    format: { version: 0, extensions: Object.fromEntries(extensions) },
+  };
+}
+
+function takeCore(core, key, value) {
+  if (CORE_BOOLEANS.includes(key)) {
+    const word = value === null ? 'true' : value.toLowerCase();
+    if (TRUE_WORDS.includes(word)) core[key] = 'true';
+    else if (FALSE_WORDS.includes(word)) core[key] = 'false';
+    else delete core[key];
+  } else if (Object.hasOwn(CORE_WORDS, key)) {
+    let word = value === null ? 'true' : value.toLowerCase();
+    if (key === 'autocrlf' && TRUE_WORDS.includes(word)) word = 'true';
+    else if (key === 'autocrlf' && FALSE_WORDS.includes(word)) word = 'false';
+    if (CORE_WORDS[key].includes(word)) core[key] = word;
+    else delete core[key];
+  }
+}
+
+function takeTracking(found, section, sub, key, value) {
+  if (value === null) return 0;
+  if (section === 'remote' && key === 'fetch' && REFSPEC.test(value) && !value.includes('..')) {
+    if (!found.remote.has(sub)) found.remote.set(sub, []);
+    found.remote.get(sub).push(value);
+    return 1;
+  }
+  const keys = () => {
+    if (!found.branch.has(sub)) found.branch.set(sub, {});
+    return found.branch.get(sub);
+  };
+  if (section === 'branch' && key === 'remote' && (value === '.' || safeName(value))) {
+    keys().remote = value;
+    return 1;
+  }
+  if (section === 'branch' && key === 'merge' && REF.test(value) && !value.includes('..')) {
+    keys().merge = value;
+    return 1;
+  }
+  return 0;
+}
+
+/** core.repositoryformatversion as the strict reader sees it (0 when absent or not a number). */
+function formatVersion(text) {
+  let section = null;
+  let version = 0;
+  for (const raw of text.split('\n').slice(0, CONFIG_LINES)) {
+    const line = raw.replace(/\r$/, '');
+    if (line.trim().startsWith('[')) {
+      const header = SECTION.exec(line);
+      section = header && header[2] === undefined ? header[1].toLowerCase() : null;
+      continue;
+    }
+    const entry = ENTRY.exec(line);
+    if (section === 'core' && entry && entry[1].toLowerCase() === 'repositoryformatversion') {
+      const word = unquote(entry[3] ?? '');
+      if (/^[0-9]+$/.test(word)) version = Number(word);
+    }
+  }
+  return version;
+}
+
+/** The allow-listed settings of config, with config.worktree's core values over them. */
+function readSettings(text, worktreeText = null) {
+  const found = parseAllowed(text);
+  found.format.version = formatVersion(text);
+  if (worktreeText !== null) Object.assign(found.core, parseAllowed(worktreeText).core);
+  return found;
+}
+
+/** Why the configuration's format is not served, or ''. */
+function formatProblem(settings) {
+  const { version, extensions } = settings.format;
+  if (version > 1) return 'format-version';
+  if (Object.keys(extensions).some(name => !KNOWN_EXTENSIONS.includes(name))) return 'extension';
+  if (!Object.hasOwn(OBJECT_FORMATS, extensions.objectformat ?? 'sha1')) return 'extension';
+  if (!REF_STORAGES.includes(extensions.refstorage ?? 'files')) return 'extension';
+  return '';
+}
+
+// --- the configuration text --------------------------------------------------------------------
+
+const quoted = value => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+/** The one configuration text both runtimes write into a generation. */
+function configText(settings, generation, user = []) {
+  const { extensions } = settings.format;
+  const objectFormat = extensions.objectformat ?? 'sha1';
+  const refStorage = extensions.refstorage ?? 'files';
+  const version = objectFormat !== 'sha1' || refStorage !== 'files' ? 1 : 0;
+  const program = quoted(`${generation.split(path.sep).join('/')}/${NO_SIGNATURE_PROGRAM}`);
+  const lines = [
+    '[core]',
+    `\trepositoryformatversion = ${version}`,
+    '\tbare = false',
+    '\tlogallrefupdates = false',
+    '[gpg]',
+    `\tprogram = ${program}`,
+    '[gpg "ssh"]',
+    `\tprogram = ${program}`,
+    '[gpg "x509"]',
+    `\tprogram = ${program}`,
+  ];
+  if (user.length) {
+    lines.push('[core]');
+    for (const [key, value] of user)
+      lines.push(`\t${key.split('.').slice(1).join('.')} = ${value}`);
+  }
+  const { core } = settings;
+  if (CORE_ORDER.some(key => Object.hasOwn(core, key))) {
+    lines.push('[core]');
+    for (const key of CORE_ORDER)
+      if (Object.hasOwn(core, key)) lines.push(`\t${key} = ${core[key]}`);
+  }
+  if (version) {
+    lines.push('[extensions]');
+    if (objectFormat !== 'sha1') lines.push(`\tobjectformat = ${objectFormat}`);
+    if (refStorage !== 'files') lines.push(`\trefstorage = ${refStorage}`);
+  }
+  for (const [name, specs] of Object.entries(settings.remote)) {
+    lines.push(`[remote "${name}"]`);
+    for (const spec of specs) lines.push(`\tfetch = ${spec}`);
+  }
+  for (const [name, keys] of Object.entries(settings.branch))
+    if (keys.remote !== undefined && keys.merge !== undefined)
+      lines.push(`[branch "${name}"]`, `\tremote = ${keys.remote}`, `\tmerge = ${keys.merge}`);
+  return `${lines.join('\n')}\n`;
+}
+
+// --- refs --------------------------------------------------------------------------------------
+
+/** git's ref-name rules (check-ref-format) for a name under refs/. */
+function refnameOk(name) {
+  if (!name.startsWith('refs/') || name.endsWith('/') || name.endsWith('.') || name === '@')
+    return false;
+  if (name.includes('..') || name.includes('@{') || REFNAME_FORBIDDEN.test(name)) return false;
+  if (name.includes('\ufffd') || !name.isWellFormed()) return false;
+  return name.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
+const objectIdOk = (text, objectFormat) =>
+  text.length === OBJECT_FORMATS[objectFormat] && HEX.test(text);
+
+function decodeStrict(data) {
+  try {
+    return STRICT_UTF8.decode(data);
+  } catch {
+    return null;
+  }
+}
+
+/** ['oid', id] or ['symbolic', target] for a loose ref file's bytes, or null. */
+function refValue(data, objectFormat) {
+  const decoded = decodeStrict(data);
+  if (decoded === null) return null;
+  const text = decoded.trim();
+  if (text.startsWith('ref: ')) {
+    const target = text.slice(5).trim();
+    return refnameOk(target) ? ['symbolic', target] : null;
+  }
+  return objectIdOk(text, objectFormat) ? ['oid', text] : null;
+}
+
+const byBytes = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
+
+/**
+ * One packed-refs file (the packed refs overlaid by the loose ones, names sorted by bytes, peeled
+ * lines kept where the value is the packed one) and the symbolic refs, as loose files.
+ */
+function packedRefs(packed, loose, objectFormat) {
+  const values = new Map();
+  const peeled = new Map();
+  let last = null;
+  const text = packed ?? Buffer.alloc(0);
+  let start = 0;
+  while (start <= text.length) {
+    let end = text.indexOf(0x0a, start);
+    if (end === -1) end = text.length;
+    let line = text.subarray(start, end);
+    start = end + 1;
+    if (line.length && line[line.length - 1] === 0x0d) line = line.subarray(0, -1);
+    if (!line.length || line[0] === 0x23) continue;
+    const decoded = decodeStrict(line);
+    if (decoded === null) {
+      last = null;
+      continue;
+    }
+    if (decoded.startsWith('^')) {
+      if (last !== null && objectIdOk(decoded.slice(1), objectFormat))
+        peeled.set(last, decoded.slice(1));
+      continue;
+    }
+    const space = decoded.indexOf(' ');
+    const oid = space === -1 ? decoded : decoded.slice(0, space);
+    const name = space === -1 ? '' : decoded.slice(space + 1);
+    last = null;
+    if (objectIdOk(oid, objectFormat) && refnameOk(name)) {
+      values.set(name, oid);
+      last = name;
+    }
+  }
+  const symbolic = new Map();
+  for (const [name, data] of Object.entries(loose)) {
+    const found = refnameOk(name) ? refValue(data, objectFormat) : null;
+    if (found === null) continue;
+    const [kind, value] = found;
+    if (kind === 'symbolic') {
+      symbolic.set(name, Buffer.from(`ref: ${value}\n`));
+      values.delete(name);
+      peeled.delete(name);
+      continue;
+    }
+    if (values.get(name) !== value) peeled.delete(name);
+    values.set(name, value);
+  }
+  const lines = ['# pack-refs with: sorted '];
+  for (const name of [...values.keys()].sort(byBytes)) {
+    lines.push(`${values.get(name)} ${name}`);
+    if (peeled.has(name)) lines.push(`^${peeled.get(name)}`);
+  }
+  return {
+    text: Buffer.from(`${lines.join('\n')}\n`),
+    symbolic: Object.fromEntries([...symbolic].sort(([a], [b]) => byBytes(a, b))),
+  };
+}
+
+/**
+ * Every regular file under a refs folder, by ref name; a link or a special file anywhere in it means
+ * the folder is not served. Names are checked later (packedRefs).
+ */
+function readLooseRefs(refsDir, prefix = 'refs') {
+  const found = {};
+  if (lstatOrNull(refsDir) === null) return found;
+  if (!plainDir(refsDir)) throw new NotServed('refs');
+  for (const name of fs.readdirSync(refsDir).sort()) {
+    const file = path.join(refsDir, name);
+    const info = fs.lstatSync(file);
+    const refname = `${prefix}/${name}`;
+    if (isLink(info)) throw new NotServed('refs');
+    if (info.isDirectory()) Object.assign(found, readLooseRefs(file, refname));
+    else if (info.isFile()) {
+      const data = readPlain(file, REF_CAP);
+      if (data !== null) found[refname] = data;
+    } else throw new NotServed('refs');
+  }
+  return found;
+}
+
+/**
+ * HEAD names a ref under refs/ or holds an object id (a reftable repository's HEAD is git's fixed
+ * placeholder).
+ */
+function headOk(data, objectFormat, reftable) {
+  if (data === null) return false;
+  if (reftable) return data.toString('latin1') === REFTABLE_HEAD;
+  return refValue(data, objectFormat) !== null;
+}
+
+// --- classification ----------------------------------------------------------------------------
+
+function alternatesProblem(objects) {
+  const file = path.join(objects, 'info', 'alternates');
+  if (lstatOrNull(file) === null) return '';
+  const data = readPlain(file, METADATA_CAP);
+  if (data === null) return 'alternates';
+  return data
+    .toString('utf8')
+    .split('\n')
+    .some(line => line.trim() && !line.startsWith('#'))
+    ? 'alternates'
+    : '';
+}
+
+/** True when the path is missing or a regular file (not a link). */
+function optionalRegular(file) {
+  const info = lstatOrNull(file);
+  return info === null || (!isLink(info) && info.isFile());
+}
+
+const verdict = (kind, reason = '', more = {}) => ({
+  kind,
+  reason,
+  gitDir: '',
+  commonDir: '',
+  linked: false,
+  settings: null,
+  ...more,
+});
+
+/** What a folder is for the builder, by lstat alone; root is its real path. */
+function classify(root) {
+  try {
+    return classifyFolder(root);
+  } catch (error) {
+    if (error instanceof NotServed) return verdict('not-served', error.reason);
+    return verdict('not-served', 'unreadable');
+  }
+}
+
+function classifyFolder(root) {
+  if (CONTROL.test(root)) return verdict('not-served', 'control-character');
+  const dotGit = path.join(root, '.git');
+  const info = lstatOrNull(dotGit);
+  if (info === null) return verdict('no-git-data');
+  if (isLink(info)) return verdict('not-served', 'dot-git-link');
+  let gitDir;
+  let common;
+  let linked = false;
+  if (info.isDirectory()) {
+    gitDir = common = dotGit;
+    if (lstatOrNull(path.join(dotGit, 'commondir')) !== null)
+      return verdict('not-served', 'commondir-in-dot-git');
+  } else if (info.isFile()) {
+    [gitDir, common] = linkedWorktree(root, dotGit);
+    linked = true;
+  } else return verdict('not-served', 'dot-git-other');
+  if (CONTROL.test(gitDir) || CONTROL.test(common))
+    return verdict('not-served', 'control-character');
+  if (readPlain(path.join(gitDir, 'HEAD'), REF_CAP) === null) return verdict('not-served', 'head');
+  if (!optionalRegular(path.join(gitDir, 'index'))) return verdict('not-served', 'index');
+  if (!optionalRegular(path.join(common, 'packed-refs')))
+    return verdict('not-served', 'packed-refs');
+  const refs = lstatOrNull(path.join(common, 'refs'));
+  if (refs === null || isLink(refs) || !refs.isDirectory()) return verdict('not-served', 'refs');
+  if (
+    lstatOrNull(path.join(common, 'reftable')) !== null &&
+    !plainDir(path.join(common, 'reftable'))
+  )
+    return verdict('not-served', 'reftable');
+  const objects = path.join(common, 'objects');
+  if (!plainDir(objects)) return verdict('not-served', 'objects');
+  for (const entry of ['info', 'pack'])
+    if (lstatOrNull(path.join(objects, entry)) !== null && !plainDir(path.join(objects, entry)))
+      return verdict('not-served', 'objects');
+  const alternates = alternatesProblem(objects);
+  if (alternates) return verdict('not-served', alternates);
+  const settings = settingsOf(gitDir, common);
+  const problem = formatProblem(settings);
+  if (problem) return verdict('not-served', problem);
+  if (linked && settings.format.extensions.refstorage === 'reftable')
+    return verdict('not-served', 'reftable-worktree');
+  return verdict('served', '', { gitDir, commonDir: common, linked, settings });
+}
+
+/**
+ * The admin folder and the common folder of an honest linked worktree: the .git file names an admin
+ * folder whose gitdir file names this .git back and whose commondir names the common folder. Throws
+ * NotServed for any other gitfile (a submodule or --separate-git-dir checkout).
+ */
+function linkedWorktree(root, dotGit) {
+  const text = readGitMetadata(dotGit);
+  if (!text.startsWith('gitdir:')) throw new NotServed('gitfile-not-linked-worktree');
+  const admin = walkedMetadataPath(root, text.slice('gitdir:'.length).trim());
+  const back = walkedMetadataPath(admin, readGitMetadata(path.join(admin, 'gitdir')));
+  if (!samePath(back, dotGit)) throw new NotServed('gitfile-not-linked-worktree');
+  const common = walkedMetadataPath(admin, readGitMetadata(path.join(admin, 'commondir')));
+  if (!plainDir(admin) || !plainDir(common)) throw new NotServed('gitfile-not-linked-worktree');
+  return [admin, common];
+}
+
+function settingsOf(gitDir, common) {
+  const configPath = path.join(common, 'config');
+  if (!optionalRegular(configPath)) throw new NotServed('config');
+  const data = readPlain(configPath, CONFIG_CAP);
+  if (data === null && lstatOrNull(configPath) !== null) throw new NotServed('config');
+  const settings = readSettings((data ?? Buffer.alloc(0)).toString('utf8'));
+  const { extensions } = settings.format;
+  // git reads config.worktree only with the worktreeConfig extension set to true.
+  if (
+    Object.hasOwn(extensions, 'worktreeconfig') &&
+    TRUE_WORDS.includes(extensions.worktreeconfig || 'true')
+  ) {
+    const worktreePath = path.join(gitDir, 'config.worktree');
+    if (!optionalRegular(worktreePath)) throw new NotServed('config');
+    const worktree = readPlain(worktreePath, CONFIG_CAP);
+    if (worktree !== null)
+      Object.assign(settings.core, parseAllowed(worktree.toString('utf8')).core);
+  }
+  return settings;
+}
+
+// --- the generation ----------------------------------------------------------------------------
+
+function write(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data);
+}
+
+/**
+ * Copy a regular file of at most cap bytes; a link, a special file or a larger file is absent. With
+ * keepTimes the copy gets the source's times, never later than the source's (floored to the
+ * millisecond Node can set).
+ */
+function copyBounded(source, target, cap, keepTimes = false) {
+  const info = lstatOrNull(source);
+  if (info === null || isLink(info) || !info.isFile() || info.size > cap) return false;
+  const data = readPlain(source, cap);
+  if (data === null) return false;
+  write(target, data);
+  if (keepTimes)
+    fs.utimesSync(target, new Date(Math.floor(info.atimeMs)), new Date(Math.floor(info.mtimeMs)));
+  return true;
+}
+
+function logTail(source, target) {
+  const info = lstatOrNull(source);
+  if (info === null || isLink(info) || !info.isFile()) return;
+  const start = Math.max(0, info.size - LOG_TAIL);
+  const descriptor = fs.openSync(source, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  let data;
+  try {
+    const buffer = Buffer.alloc(Math.min(LOG_TAIL, info.size));
+    data = buffer.subarray(0, fs.readSync(descriptor, buffer, 0, buffer.length, start));
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  if (start) {
+    const newline = data.indexOf(0x0a);
+    data = newline === -1 ? Buffer.alloc(0) : data.subarray(newline + 1);
+  }
+  write(target, data);
+}
+
+/** The one alternates line: the absolute path of the repository's object store. */
+function alternatesLine(common) {
+  const file = path.resolve(common, 'objects').split(path.sep).join('/');
+  if (CONTROL.test(file) || file.startsWith('"')) throw new NotServed('control-character');
+  return Buffer.from(`${file}\n`, 'utf8');
+}
+
+function copyReftable(source, target) {
+  if (!plainDir(source)) throw new NotServed('reftable');
+  fs.mkdirSync(target, { recursive: true });
+  let total = 0;
+  for (const name of fs.readdirSync(source).sort()) {
+    const info = fs.lstatSync(path.join(source, name));
+    if (isLink(info) || !info.isFile()) throw new NotServed('reftable');
+    total += info.size;
+    if (
+      total > REFTABLE_CAP ||
+      !copyBounded(path.join(source, name), path.join(target, name), REFTABLE_CAP)
+    )
+      throw new NotServed('reftable');
+  }
+}
+
+/** Write the tool's git directory for a served folder into the empty folder generation. */
+function buildGeneration(root, classification, generation, user = []) {
+  const { gitDir, commonDir: common, settings, linked } = classification;
+  const { extensions } = settings.format;
+  const objectFormat = extensions.objectformat ?? 'sha1';
+  const reftable = (extensions.refstorage ?? 'files') === 'reftable';
+  const head = readPlain(path.join(gitDir, 'HEAD'), REF_CAP);
+  if (!headOk(head, objectFormat, reftable)) throw new NotServed('head');
+  for (const folder of ['objects/info', 'objects/pack', 'info', 'refs'])
+    fs.mkdirSync(path.join(generation, folder), { recursive: true });
+  write(path.join(generation, 'config'), configText(settings, generation, user));
+  write(path.join(generation, 'HEAD'), head);
+  write(path.join(generation, 'objects', 'info', 'alternates'), alternatesLine(common));
+  if (reftable) {
+    copyReftable(path.join(common, 'reftable'), path.join(generation, 'reftable'));
+    write(path.join(generation, 'refs', 'heads'), REFTABLE_STUB);
+  } else {
+    const packedPath = path.join(common, 'packed-refs');
+    const packed = readPlain(packedPath, PACKED_REFS_CAP);
+    if (packed === null && lstatOrNull(packedPath) !== null) throw new NotServed('packed-refs');
+    let loose = readLooseRefs(path.join(common, 'refs'));
+    if (linked) {
+      loose = Object.fromEntries(
+        Object.entries(loose).filter(([name]) => !PER_WORKTREE.some(p => name.startsWith(p))),
+      );
+      Object.assign(loose, readLooseRefs(path.join(gitDir, 'refs')));
+    }
+    const { text, symbolic } = packedRefs(packed, loose, objectFormat);
+    write(path.join(generation, 'packed-refs'), text);
+    for (const [name, data] of Object.entries(symbolic))
+      write(path.join(generation, ...name.split('/')), data);
+  }
+  const index = path.join(gitDir, 'index');
+  if (
+    lstatOrNull(index) !== null &&
+    !copyBounded(index, path.join(generation, 'index'), INDEX_CAP, true)
+  )
+    throw new NotServed('index');
+  for (const name of fs
+    .readdirSync(gitDir)
+    .filter(n => n.startsWith('sharedindex.'))
+    .sort())
+    copyBounded(path.join(gitDir, name), path.join(generation, name), INDEX_CAP, true);
+  for (const name of PSEUDO_REFS)
+    copyBounded(path.join(gitDir, name), path.join(generation, name), PSEUDO_REF_CAP);
+  copyBounded(path.join(common, 'shallow'), path.join(generation, 'shallow'), SHALLOW_CAP);
+  copyBounded(
+    path.join(common, 'info', 'exclude'),
+    path.join(generation, 'info', 'exclude'),
+    EXCLUDE_CAP,
+  );
+  logTail(path.join(gitDir, 'logs', 'HEAD'), path.join(generation, 'logs', 'HEAD'));
+}
+
+// --- the fingerprint ---------------------------------------------------------------------------
+
+function statKey(file) {
+  let info;
+  try {
+    info = fs.lstatSync(file, { bigint: true });
+  } catch {
+    return null;
+  }
+  return [info.size, info.mtimeNs, info.ino, info.mode].map(String);
+}
+
+function folderTimes(folder, into) {
+  const info = lstatOrNull(folder);
+  if (info === null || isLink(info) || !info.isDirectory()) {
+    into.push([folder, null]);
+    return;
+  }
+  into.push([folder, String(fs.lstatSync(folder, { bigint: true }).mtimeNs)]);
+  for (const entry of fs
+    .readdirSync(folder, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name))))
+    if (entry.isDirectory()) folderTimes(path.join(folder, entry.name), into);
+}
+
+/**
+ * A cheap fingerprint of everything a generation copies: HEAD's text, the times of every refs
+ * folder (git writes a ref by renaming a lock file into its folder) and the stat data of the files
+ * copied. A ref file overwritten in place by hand is missed.
+ */
+function fingerprint(classification, user = []) {
+  const { gitDir, commonDir: common, kind, linked } = classification;
+  const head = readPlain(path.join(gitDir, 'HEAD'), REF_CAP) ?? Buffer.alloc(0);
+  const parts = [kind, gitDir, common, head.toString('utf8'), user];
+  const files = [
+    ...['index', 'config.worktree', ...PSEUDO_REFS].map(name => path.join(gitDir, name)),
+    ...['packed-refs', 'config', 'shallow'].map(name => path.join(common, name)),
+    path.join(common, 'info', 'exclude'),
+    path.join(gitDir, 'logs', 'HEAD'),
+    path.join(common, 'objects', 'info', 'alternates'),
+    ...fs
+      .readdirSync(gitDir)
+      .filter(name => name.startsWith('sharedindex.'))
+      .sort()
+      .map(name => path.join(gitDir, name)),
+  ];
+  parts.push(files.map(file => [file, statKey(file)]));
+  const folders = [];
+  folderTimes(path.join(common, 'refs'), folders);
+  if (linked) folderTimes(path.join(gitDir, 'refs'), folders);
+  const reftable = path.join(common, 'reftable');
+  if (plainDir(reftable)) {
+    folderTimes(reftable, folders);
+    parts.push(
+      fs
+        .readdirSync(reftable)
+        .sort()
+        .map(name => [name, statKey(path.join(reftable, name))]),
+    );
+  }
+  parts.push(folders);
+  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+// --- generations -------------------------------------------------------------------------------
+
+/**
+ * One generation per fingerprint of each root under a base folder of the builder's own, made on
+ * first use outside every reviewed folder and removed at exit (or at close). The builds of one
+ * root run one after another behind one promise, so calls made at once build a generation once.
+ * shadowFor resolves to { gitDir, workTree, generation, env } for a served folder, null for one
+ * without git data, and rejects with NotServed otherwise.
+ */
+function createShadowBuilder({ base: parent = null, user = [] } = {}) {
+  let base = null;
+  const queues = new Map();
+  const generations = new Map();
+  const removeBase = () => {
+    if (base !== null) fs.rmSync(base, { recursive: true, force: true });
+  };
+
+  function baseFolder() {
+    if (base === null) {
+      base = fs.realpathSync(
+        fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-')),
+      );
+      process.once('exit', removeBase);
+    }
+    return base;
+  }
+
+  const shadow = (generation, root) => {
+    const gitDir = generation.split(path.sep).join('/');
+    return { gitDir, workTree: root, generation, env: { GIT_DIR: gitDir, GIT_WORK_TREE: root } };
+  };
+
+  function build(root) {
+    const folder = baseFolder();
+    if (inside(folder, root) || inside(root, folder)) throw new NotServed('shadow-inside-root');
+    const classification = classify(root);
+    if (classification.kind === 'no-git-data') return null;
+    if (classification.kind !== 'served') throw new NotServed(classification.reason);
+    const print = fingerprint(classification, user);
+    const key = normcase(root);
+    if (!generations.has(key)) generations.set(key, []);
+    const known = generations.get(key);
+    const made = known.find(([seen, generation]) => seen === print && fs.existsSync(generation));
+    if (made) return shadow(made[1], root);
+    const label = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
+    const generation = path.join(folder, `${label}-${print.slice(0, 16)}`);
+    // A folder left by a build that failed is never reused: only a finished build is known.
+    fs.rmSync(generation, { recursive: true, force: true });
+    fs.mkdirSync(generation);
+    try {
+      module.exports.buildGeneration(root, classification, generation, user);
+    } catch (error) {
+      fs.rmSync(generation, { recursive: true, force: true });
+      throw error;
+    }
+    known.push([print, generation]);
+    for (const [, old] of known.slice(0, -KEPT_GENERATIONS))
+      fs.rmSync(old, { recursive: true, force: true });
+    known.splice(0, Math.max(0, known.length - KEPT_GENERATIONS));
+    return shadow(generation, root);
+  }
+
+  return {
+    get base() {
+      return baseFolder();
+    },
+    shadowFor(root) {
+      const key = normcase(root);
+      const previous = queues.get(key) ?? Promise.resolve();
+      const next = previous.then(() => build(root));
+      queues.set(
+        key,
+        next.catch(() => {}),
+      );
+      return next;
+    },
+    close() {
+      removeBase();
+      process.removeListener('exit', removeBase);
+      base = null;
+      generations.clear();
+    },
+  };
+}
+
+module.exports = {
+  NotServed,
+  KEPT_GENERATIONS,
+  LOG_TAIL,
+  classify,
+  parseAllowed,
+  readSettings,
+  formatProblem,
+  configText,
+  refnameOk,
+  headOk,
+  packedRefs,
+  readLooseRefs,
+  buildGeneration,
+  fingerprint,
+  createShadowBuilder,
+  inside,
+};
