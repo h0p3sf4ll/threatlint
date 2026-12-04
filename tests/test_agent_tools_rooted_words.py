@@ -326,22 +326,22 @@ CORPUS = [
     # A relative word whose ".." goes above the drive root: the checks stop each ".." there, as
     # Win32 does, while an MSYS2 program climbs to / (its installation) and goes on from there
     # (../c/x is C:\x, ../tmp the user's temporary folder).
-    # Defect, pinned as it is today: at a drive root each of these is a path inside it.
-    ("cat ../c/Windows/win.ini", "outside", "runs"),
-    ("cat src/../../c/Users/me/.ssh/id_rsa", "outside", "runs"),
-    ("ls ..", "outside", "runs"),
-    ("find .. -name x", "outside", "runs"),
-    ("cat ../tmp/x", "outside", "runs"),
-    ("cat ../dev/clipboard", "outside", "runs"),
-    ("head -n 1 ../../../c/Windows/win.ini", "outside", "runs"),
-    ("grep -rn x ../c/Users", "outside", "runs"),
-    ("cat ..//c/Windows/win.ini", "outside", "runs"),
-    ("cat '../c/Windows/win.ini'", "outside", "runs"),
-    ("wc -l ./../c/Windows/win.ini", "outside", "runs"),
-    # Defect, pinned as it is today: climbing above the drive and coming back down to the folder
-    # is a path inside it on Win32's reading, at an ordinary folder too.
-    ("cat ../../../../tl-fake/repo/src/app.py", "runs", "runs"),
-    ("cat '..\\..\\..\\..\\tl-fake\\repo\\src\\app.py'", "runs", "runs"),
+    # So a non-git program's path word may not climb above the drive or share root, at any root.
+    ("cat ../c/Windows/win.ini", "outside", "outside"),
+    ("cat src/../../c/Users/me/.ssh/id_rsa", "outside", "outside"),
+    ("ls ..", "outside", "outside"),
+    ("find .. -name x", "outside", "outside"),
+    ("cat ../tmp/x", "outside", "outside"),
+    ("cat ../dev/clipboard", "outside", "outside"),
+    ("head -n 1 ../../../c/Windows/win.ini", "outside", "outside"),
+    ("grep -rn x ../c/Users", "outside", "outside"),
+    ("cat ..//c/Windows/win.ini", "outside", "outside"),
+    ("cat '../c/Windows/win.ini'", "outside", "outside"),
+    ("wc -l ./../c/Windows/win.ini", "outside", "outside"),
+    # Climbing above the drive and coming back down to the folder (inside it on Win32's reading)
+    # is refused at an ordinary folder too: an agent writes the relative path, src/app.py.
+    ("cat ../../../../tl-fake/repo/src/app.py", "outside", "outside"),
+    ("cat '..\\..\\..\\..\\tl-fake\\repo\\src\\app.py'", "outside", "outside"),
     # Not judged as a path: a backslash word without a slash that names nothing that exists, and
     # a value attached to an option (the option tables will judge it).
     ("cat '..\\c\\Windows\\win.ini'", "runs", "runs"),
@@ -473,6 +473,39 @@ def test_given_a_word_when_asked_whether_it_is_rooted_without_a_drive_then_only_
     assert agent_tools._windows_rooted_without_drive(word) is rooted
 
 
+@pytest.mark.parametrize(
+    ("root", "word", "climbs"),
+    [
+        ("Q:\\", "..", True),
+        ("Q:/", "../c/x", True),
+        ("Q:\\", "src/../../c/x", True),
+        ("Q:\\", "..\\c\\x", True),
+        ("Q:\\", "./../x", True),
+        ("Q:\\", "src/..", False),
+        ("Q:\\", "./src/../x", False),
+        ("Q:\\", "src/app.py", False),
+        ("Q:\\", "..x", False),
+        ("Q:\\", "...", False),
+        ("Q:\\", "/..", False),
+        ("Q:\\", "\\..", False),
+        ("Q:\\", "C:/../x", False),
+        ("Q:\\", "Q:..", False),
+        (ORDINARY_ROOT, "../../x", False),
+        (ORDINARY_ROOT, "../../../x", True),
+        (ORDINARY_ROOT, "..\\..\\..\\x", True),
+        (ORDINARY_ROOT, "src/../../../../x", True),
+        (SHARE_ROOTS[0], "..", True),
+        (SHARE_ROOTS[1], "../c/x", True),
+        (SHARE_ROOTS[0] + "repo", "../x", False),
+        (SHARE_ROOTS[1] + "repo", "../../x", True),
+    ],
+)
+def test_given_a_root_and_a_word_given_as_text_when_asked_whether_the_word_climbs_above_the_volume_then_only_a_dot_dot_past_the_drive_or_share_root_counts_on_every_system(
+    root, word, climbs
+):
+    assert agent_tools._windows_climbs_above_volume(root, word) is climbs
+
+
 @pytest.fixture
 def share_validator(text_file_system, monkeypatch):
     """_validate_bash with Windows stood in for and the two steps that touch the file system
@@ -538,8 +571,9 @@ def test_given_a_word_that_climbs_above_a_share_root_given_as_text_when_cat_and_
         # On its text the word stops at the share's root and lands inside it, where an MSYS2
         # program climbs above the share (to another share of the same host, believed, not run).
         assert PureWindowsPath(agent_tools._windows_reading(root, word)).is_relative_to(root)
-        # Defect, pinned as it is today: cat takes the word as a path inside the share.
-        assert _verdict(root, "cat " + word) == "runs", root
+        # The rule refuses it for cat before the containment check is asked.
+        assert _verdict(root, "cat " + word) == "outside", root
+        assert share_validator.decided == [], root
         # git reads ".." the Win32 way, as the check does, so its verdict is the containment check's.
         assert _verdict(root, "git log -- " + word) == "runs", root
         assert share_validator.asked() <= {"log", "--", ".."}, root

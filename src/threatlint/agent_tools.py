@@ -266,6 +266,27 @@ def _windows_rooted_without_drive(word: str) -> bool:
     return bool(re.match(r"[\\/](?![\\/])", word))
 
 
+def _windows_climbs_above_volume(repo_root: str, word: str) -> bool:
+    """Whether a relative word (no drive, not rooted) has a ".." that goes above the drive or share
+    root of the root's full path, walked part by part from there. The checks (_windows_reading) and
+    a Win32 program stop such a ".." at that root; a program built on the MSYS2 runtime applies it
+    to its own path of the folder, climbs to / (the Git installation) and goes on from there
+    (../c/x is C:\\x, another drive). The Workbench's windowsClimbsAboveVolume is the same."""
+    if _WINDOWS_DRIVE.match(word) or re.match(r"[\\/]", word):
+        return False
+    root = ntpath.normpath(repo_root)
+    prefix = "".join(ntpath.splitroot(root)[:2])
+    depth = len([name for name in re.split(r"[\\/]", root[len(prefix) :]) if name])
+    for part in re.split(r"[\\/]", word):
+        if part == "..":
+            if depth == 0:
+                return True
+            depth -= 1
+        elif part not in ("", "."):
+            depth += 1
+    return False
+
+
 def _path_operands(argument: str) -> list[str]:
     """The words of an argument a program may open, as the Workbench's pathOperands reads them: a
     value attached to an option (--name=value, or any tail of a short cluster) and the argument."""
@@ -435,6 +456,10 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         # The check and the program must read a word the same way, and for a rooted word without a
         # drive they do not on Windows, so it is never a path inside the root (git excepted).
         if _WINDOWS and program != "git" and _windows_rooted_without_drive(argument):
+            raise ValueError(_OUTSIDE)
+        # Nor do they for a ".." above the drive or share root, which Win32 stops there and an MSYS2
+        # program climbs past to its installation and the other drives (git excepted).
+        if _WINDOWS and program != "git" and _windows_climbs_above_volume(repo_root, argument):
             raise ValueError(_OUTSIDE)
         _repository_path(repo_root, form)
 
