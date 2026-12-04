@@ -33,6 +33,7 @@ import json
 import os
 import re
 import stat
+import sys
 import threading
 from dataclasses import dataclass, field
 
@@ -1320,12 +1321,49 @@ def generation_manifest(generation: str) -> dict | None:
     return {"folders": sorted(folders), "files": dict(sorted(files.items()))}
 
 
+# The owner-only access list of the base on Windows: no inherited entry, full control for SYSTEM,
+# the Administrators group and the folder's owner (OWNER RIGHTS), so no other local account (one
+# TEMP grants Modify, as a sandbox group does on some machines) can write the tool's own git
+# directory. tempfile.mkdtemp gives a folder exactly this list since Python 3.12.4 (CVE-2024-4030);
+# an older Python gets it from icacls. The Workbench's OWNER_ONLY_GRANT is the same, word for word.
+OWNER_ONLY_GRANT = (
+    "/inheritance:r",
+    "/grant:r",
+    "*S-1-5-18:(OI)(CI)F",
+    "*S-1-5-32-544:(OI)(CI)F",
+    "*S-1-3-4:(OI)(CI)F",
+)
+_MKDTEMP_OWNER_ONLY = not _WINDOWS or sys.version_info >= (3, 12, 4)
+
+
+def protect_folder(folder: str) -> None:
+    """Gives folder the owner-only access list with icacls, started by its bare name through the
+    program-search rule (never from a working folder), closed input, a time limit; raises when
+    icacls cannot start or fails. Windows with a Python older than 3.12.4 only."""
+    import subprocess
+
+    from threatlint.kernel.program_search import with_program_search
+
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
+    subprocess.run(
+        ["icacls", folder, *OWNER_ONLY_GRANT],
+        cwd=folder,
+        env=with_program_search(env),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=GIT_TIMEOUT,
+        check=True,
+    )
+
+
 class ShadowBuilder:
     """One generation per fingerprint of each root under a base folder of the builder's own, made
     on first use outside every reviewed folder and removed at exit; a lock per root, so the four
     tool calls a model may run at once build a root's generation once. list_index lists the
     generation's copy of the index (git ls-files -s -z through the generation alone); a test may
-    give its own."""
+    give its own. On Windows the base is owner-only (mkdtemp_owner_only: Python's own mkdtemp
+    makes it so; otherwise protect_folder gives it the list)."""
 
     def __init__(
         self,
@@ -1333,12 +1371,16 @@ class ShadowBuilder:
         user: tuple[tuple[str, str], ...] = (),
         list_index=list_index,
         mark_skip_worktree=mark_skip_worktree,
+        protect_folder=protect_folder,
+        mkdtemp_owner_only: bool = _MKDTEMP_OWNER_ONLY,
     ):
         self._parent = base
         self._base: str | None = None
         self._user = tuple(user)
         self._list_index = list_index
         self._mark_skip_worktree = mark_skip_worktree
+        self._protect_folder = protect_folder
+        self._mkdtemp_owner_only = mkdtemp_owner_only
         self._lock = threading.Lock()
         self._roots: dict[str, threading.Lock] = {}
         self._generations: dict[str, list[tuple[str, str]]] = {}
@@ -1353,10 +1395,34 @@ class ShadowBuilder:
                 import atexit
                 import tempfile
 
-                made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
-                self._base = os.path.realpath(made)
+                made = os.path.realpath(
+                    tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
+                )
+                if not self._mkdtemp_owner_only:
+                    self._protect(made)
+                self._base = made
                 atexit.register(remove_tree, self._base)
             return self._base
+
+    def _protect(self, made: str) -> None:
+        """The owner-only access list for a base mkdtemp did not make owner-only, given before
+        anything is written in it; the base is used only when it is still the folder mkdtemp made
+        (the same file number, not a link) and still empty, since another account that TEMP lets
+        write could swap or fill it before the grant. Raises (and removes it) otherwise."""
+        try:
+            identity = os.lstat(made)
+            self._protect_folder(made)
+            after = os.lstat(made)
+            if (
+                is_link(after)
+                or not stat.S_ISDIR(after.st_mode)
+                or not _same_file(identity, after)
+                or os.listdir(made)
+            ):
+                raise NotServed("base")
+        except BaseException:
+            remove_tree(made)
+            raise
 
     def _root_lock(self, root: str) -> threading.Lock:
         with self._lock:

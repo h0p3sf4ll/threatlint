@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
+import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -659,6 +662,107 @@ def test_given_a_generation_changed_after_its_build_when_asked_again_then_it_is_
     }
     assert rebuilt == files
     assert not Path(again.generation, "hooks").exists()
+
+
+def protected_builder(tmp_path: Path, protect) -> git_shadow.ShadowBuilder:
+    (tmp_path / "protected-parent").mkdir(exist_ok=True)
+    return git_shadow.ShadowBuilder(
+        base=str(tmp_path / "protected-parent"),
+        list_index=NO_ENTRIES,
+        protect_folder=protect,
+        mkdtemp_owner_only=False,
+    )
+
+
+def test_given_a_python_whose_mkdtemp_is_not_owner_only_when_the_base_is_made_then_it_gets_the_owner_only_list_once_before_anything_is_written(
+    tmp_path,
+):
+    root = hand_made_repository(tmp_path)
+    seen = []
+    made = protected_builder(tmp_path, lambda base: seen.append((base, os.listdir(base))))
+    try:
+        first = made.shadow_for(str(root))
+        made.shadow_for(str(root))
+        assert seen == [(made.base, [])]
+        assert git_shadow._inside(first.generation, made.base)
+    finally:
+        made.close()
+
+
+def _fail(base):
+    raise subprocess.CalledProcessError(1, ["icacls"])
+
+
+def _plant(base):
+    Path(base, "config").write_text("x", encoding="utf-8")
+
+
+def _swap(base):
+    os.rename(base, base + "-moved")
+    os.mkdir(base)
+
+
+@pytest.mark.parametrize("protect", [_fail, _plant, _swap], ids=["fails", "planted", "swapped"])
+def test_given_the_grant_failing_or_the_base_changed_before_it_when_the_base_is_made_then_no_generation_is_built_and_the_base_is_removed(
+    tmp_path, protect
+):
+    root = hand_made_repository(tmp_path)
+    made = protected_builder(tmp_path, protect)
+    try:
+        with pytest.raises((git_shadow.NotServed, subprocess.CalledProcessError)):
+            made.shadow_for(str(root))
+        left = [n for n in os.listdir(tmp_path / "protected-parent") if not n.endswith("-moved")]
+        assert left == []
+    finally:
+        made.close()
+
+
+def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
+    tmp_path,
+):
+    root = hand_made_repository(tmp_path)
+    (tmp_path / "parent").mkdir()
+    made = git_shadow.ShadowBuilder(
+        base=str(tmp_path / "parent"),
+        list_index=NO_ENTRIES,
+        protect_folder=lambda base: pytest.fail("protected"),
+        mkdtemp_owner_only=True,
+    )
+    try:
+        assert made.shadow_for(str(root)) is not None
+    finally:
+        made.close()
+
+
+def access_entries(folder: str) -> list[str]:
+    """The entries of a folder's access list as icacls prints them (read only), one per line."""
+    shown = subprocess.run(
+        ["icacls", folder], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
+    ).stdout
+    return [line.strip().rsplit(" ", 1)[-1] for line in shown.splitlines() if ":(" in line]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
+def test_given_a_folder_that_inherits_its_parents_list_when_the_grant_is_given_then_only_three_entries_are_left_none_inherited(
+    tmp_path,
+):
+    folder = tmp_path / "plain-folder"
+    folder.mkdir()
+    git_shadow.protect_folder(str(folder))
+    entries = access_entries(str(folder))
+    assert len(entries) == 3, entries
+    assert not any("(I)" in entry for entry in entries), entries
+    # Python's own mkdtemp gives the same list from 3.12.4 on, which the builder relies on there.
+    if sys.version_info >= (3, 12, 4):
+        made = tempfile.mkdtemp(dir=tmp_path)
+        assert sorted(access_entries(made)) == sorted(entries)
+
+
+def test_given_the_workbench_builder_when_its_grant_is_read_then_it_is_the_command_lines_word_for_word():
+    source = (Path(__file__).parents[1] / "web" / "lib" / "git-shadow.cjs").read_text("utf-8")
+    block = re.search(r"const OWNER_ONLY_GRANT = \[(.*?)\];", source, re.DOTALL)
+    assert block is not None
+    assert tuple(re.findall(r"'([^']*)'", block.group(1))) == git_shadow.OWNER_ONLY_GRANT
 
 
 def test_given_an_unchanged_generation_when_asked_again_then_it_is_handed_out_without_a_build(

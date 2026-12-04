@@ -506,6 +506,70 @@ describe('Feature: generations of the tool own git directory', () => {
     assert.deepEqual(await builder.shadowFor(root), first);
   });
 
+  const parentOf = () => path.join(folder, 'protected-parent');
+  const protectedBuilder = protect => {
+    fs.mkdirSync(parentOf(), { recursive: true });
+    return shadow.createShadowBuilder({
+      base: parentOf(),
+      listIndex: NO_ENTRIES,
+      protectFolder: protect,
+      windows: true,
+    });
+  };
+
+  it('Scenario: Given Windows when the base is made then it gets the owner-only access list once, before anything is written in it', async () => {
+    const root = handMadeRepository(folder);
+    const seen = [];
+    const made = protectedBuilder(base => seen.push([base, fs.readdirSync(base)]));
+    try {
+      const first = await made.shadowFor(root);
+      await made.shadowFor(root);
+      assert.deepEqual(seen, [[made.base, []]]);
+      assert.ok(shadow.inside(first.generation, made.base));
+    } finally {
+      made.close();
+    }
+  });
+
+  const failures = {
+    'the grant fails': () => {
+      throw new Error('icacls failed');
+    },
+    'a file is planted before the grant': base => fs.writeFileSync(path.join(base, 'config'), 'x'),
+    'the folder is swapped before the grant': base => {
+      fs.renameSync(base, `${base}-moved`);
+      fs.mkdirSync(base);
+    },
+  };
+  for (const [failure, protect] of Object.entries(failures))
+    it(`Scenario: Given Windows and ${failure} when the base is made then no generation is built and the base is removed`, async () => {
+      const root = handMadeRepository(folder);
+      const made = protectedBuilder(protect);
+      try {
+        await assert.rejects(made.shadowFor(root));
+        const left = fs.readdirSync(parentOf()).filter(name => !name.endsWith('-moved'));
+        assert.deepEqual(left, []);
+      } finally {
+        made.close();
+      }
+    });
+
+  it('Scenario: Given Linux or macOS when the base is made then no access list is set (mkdtemp makes it 0700)', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(parentOf(), { recursive: true });
+    const made = shadow.createShadowBuilder({
+      base: parentOf(),
+      listIndex: NO_ENTRIES,
+      protectFolder: () => assert.fail('protected'),
+      windows: false,
+    });
+    try {
+      assert.notEqual(await made.shadowFor(root), null);
+    } finally {
+      made.close();
+    }
+  });
+
   for (const name of ['info/exclude', 'shallow', 'ORIG_HEAD', 'logs/HEAD']) {
     it(`Scenario: Given ${name} as a link when a generation is built then it is absent`, async t => {
       const root = handMadeRepository(folder);

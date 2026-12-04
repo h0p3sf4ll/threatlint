@@ -28,6 +28,8 @@ const LIB = path.join(__dirname, '..', 'lib');
 const PROCESS_STARTS = {
   'tools.cjs startProgram': 'every program the Bash and Grep tools start',
   'git-shadow.cjs runGit': "the builder's own git; GIT_DIR names the generation",
+  'git-shadow.cjs protectFolder':
+    "icacls by its bare name on Windows, once per builder: the base folder's owner-only access list",
 };
 const STARTERS = new Set([
   'execFile',

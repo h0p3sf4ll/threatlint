@@ -612,7 +612,16 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   worker sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where
   the clones also live, each in a folder of its own: the builder checks that
   its base is writable and that each reviewed folder and the base lie outside
-  each other. Both builders record every folder and file of a generation
+  each other. On Windows no other local account may write the base: TEMP can
+  grant Modify to other accounts (a sandbox group did on the machine where
+  this was measured, and the user's `LOCALAPPDATA` grants full control to an
+  AppContainer capability), so the base gets an owner-only access list before
+  anything is written in it (no inherited entry; SYSTEM, Administrators and
+  the folder's owner): Python's own `tempfile.mkdtemp` makes it so from
+  3.12.4, an older Python and the Workbench run one `icacls` by its bare name
+  through the program-search rule, and the base is used only when it is
+  still the folder made and still empty. Linux and macOS make it `0700`.
+  Both builders record every folder and file of a generation
   they built, each file with its size and SHA-256, and compare that record
   before they hand the generation out again (before each git start): a
   generation changed since its build (a configuration, `info/attributes` or

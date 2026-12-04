@@ -1327,11 +1327,47 @@ function generationManifest(generation) {
  * shadowFor resolves to { gitDir, workTree, generation, env } for a served folder, null for one
  * without git data, and rejects with NotServed otherwise.
  */
+/*
+ * The owner-only access list the base gets on Windows, the one Python's tempfile.mkdtemp gives a
+ * folder since 3.12.4 (git_shadow.py OWNER_ONLY_GRANT): no inherited entry, full control for SYSTEM,
+ * the Administrators group and the folder's owner (OWNER RIGHTS), so no other local account (one
+ * TEMP grants Modify, as a sandbox group does on some machines) can write the tool's own git
+ * directory. The test guard allows exactly this icacls call (web/tests/helpers/no-child-process.cjs).
+ */
+const OWNER_ONLY_GRANT = [
+  '/inheritance:r',
+  '/grant:r',
+  '*S-1-5-18:(OI)(CI)F',
+  '*S-1-5-32-544:(OI)(CI)F',
+  '*S-1-3-4:(OI)(CI)F',
+];
+
+/**
+ * Gives folder the owner-only access list with icacls, started by its bare name through the
+ * program-search rule (never from a working folder), closed input, a time limit; throws when icacls
+ * cannot start or fails. Windows only (on Linux and macOS mkdtemp makes the folder 0700).
+ */
+function protectFolder(folder) {
+  const { withProgramSearch } = require('./program-search.cjs');
+  const env = {};
+  for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR'])
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  require('node:child_process').execFileSync('icacls', [folder, ...OWNER_ONLY_GRANT], {
+    cwd: folder,
+    env: withProgramSearch(env),
+    stdio: 'ignore',
+    timeout: GIT_TIMEOUT_MS,
+    windowsHide: true,
+  });
+}
+
 function createShadowBuilder({
   base: parent = null,
   user = [],
   listIndex: list = listIndex,
   markSkipWorktree: mark = markSkipWorktree,
+  protectFolder: protect = protectFolder,
+  windows = WINDOWS,
 } = {}) {
   let base = null;
   const queues = new Map();
@@ -1344,13 +1380,28 @@ function createShadowBuilder({
 
   // The base is made in parent, or in os.tmpdir() at the first build (in the hosted Workbench the
   // profile's own temporary folder), and must be writable: a build writes every generation there.
+  // On Windows it gets the owner-only access list before anything is written in it, and is used
+  // only when it is still the folder mkdtemp made (the same file number, not a link) and still
+  // empty: another account that TEMP lets write could swap or fill it before the grant.
   function baseFolder() {
     if (base === null) {
       const made = fs.realpathSync(
         fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-')),
       );
       try {
+        const identity = fs.lstatSync(made, { bigint: true });
         fs.accessSync(made, fs.constants.W_OK);
+        if (windows) {
+          protect(made);
+          const after = fs.lstatSync(made, { bigint: true });
+          if (
+            after.isSymbolicLink() ||
+            !after.isDirectory() ||
+            !sameFile(identity, after) ||
+            fs.readdirSync(made).length
+          )
+            throw new NotServed('base');
+        }
       } catch (error) {
         fs.rmSync(made, { recursive: true, force: true });
         throw error;
