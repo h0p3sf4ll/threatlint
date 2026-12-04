@@ -456,6 +456,38 @@ describe('Feature: the MCP list_models tool and the kept GitHub CLI token', () =
     assert.deepEqual(gh.runs, [['gh', 'auth', 'token']]);
     assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-one');
   });
+
+  it('Scenario: Given gh printed one token and now prints another when the MCP list_models tool lists Copilot models again, even with a refreshCli field in its input, then the kept token is sent and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    const listCopilot = mcpListModels(copilotIntegrations(catalog, gh, { sent }));
+    const loaded = { source: 'GitHub CLI (gh auth token)', models: MODELS };
+    assert.deepEqual(await listCopilot({ provider: 'copilot' }), loaded);
+    assert.deepEqual(await listCopilot({ provider: 'copilot' }), loaded);
+    assert.deepEqual(await listCopilot({ provider: 'copilot', refreshCli: true }), loaded);
+    assert.deepEqual(sent, [
+      'Bearer made-up-token-one',
+      'Bearer made-up-token-one',
+      'Bearer made-up-token-one',
+    ]);
+    assert.equal(gh.runs.length, 1);
+    assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-one');
+  });
+
+  it('Scenario: Given the MCP list_models tool kept a gh token when Load models for Copilot (POST /api/models) runs after the account changed then gh is run again and the new token is sent and kept', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    await mcpListModels(copilotIntegrations(catalog, gh, { sent }))({ provider: 'copilot' });
+    assert.deepEqual(await loadModels(catalog, gh, { sent }), {
+      source: 'GitHub CLI (gh auth token)',
+      models: MODELS,
+    });
+    assert.deepEqual(sent, ['Bearer made-up-token-one', 'Bearer made-up-token-two']);
+    assert.equal(gh.runs.length, 2);
+    assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-two');
+  });
 });
 
 describe('Model lists for the settings dropdown', () => {

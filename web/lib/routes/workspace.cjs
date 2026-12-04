@@ -272,9 +272,10 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   );
 
   // Models the configured (or session) credential can use, for the settings dropdown. POST keeps a typed key out of URLs and logs.
+  // This is the page's Load models, so for Copilot it reads the GitHub CLI token again (refreshCli).
   app.post(
     '/api/models',
-    handle(req => listConfiguredModels(req.body, integrations)),
+    handle(req => listConfiguredModels(req.body, integrations, { refreshCli: true })),
   );
   app.get(
     '/api/lmstudio/models',
