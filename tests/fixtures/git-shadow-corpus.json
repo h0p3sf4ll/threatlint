@@ -1,0 +1,1082 @@
+{
+  "about": [
+    "The cases both runtimes' git builders must meet byte for byte: src/threatlint/git_shadow.py (tests/test_git_shadow.py) and web/lib/git-shadow.cjs (web/tests/git-shadow.test.cjs). Neither suite starts git for these rows.",
+    "reader: a configuration text (and a config.worktree text) read by the strict reader, the settings it keeps, and the configuration text the builder writes for them into the generation folder named by 'generation', with the user's own line endings given by 'user'.",
+    "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served.",
+    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers."
+  ],
+  "generation": "/shadow-base/0123456789ab-0123456789abcdef",
+  "reader": [
+    {
+      "id": "empty",
+      "config": "",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "git-init-on-windows",
+      "config": "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tsymlinks = false\n\tignorecase = true\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "false",
+          "symlinks": "false",
+          "ignorecase": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tsymlinks = false\n\tignorecase = true\n"
+    },
+    {
+      "id": "case-of-sections-and-keys",
+      "config": "[CORE]\n\tFileMode = FALSE\n\tIgnoreCase = Yes\n[Core]\n\tAutoCRLF = Input\n\tEOL = LF\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "false",
+          "ignorecase": "true",
+          "autocrlf": "input",
+          "eol": "lf"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tignorecase = true\n\tautocrlf = input\n\teol = lf\n"
+    },
+    {
+      "id": "repeated-keys-last-wins",
+      "config": "[core]\n\tfilemode = true\n\tfilemode = false\n[core]\n\tautocrlf = true\n\tautocrlf = false\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "false",
+          "autocrlf": "false"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tautocrlf = false\n"
+    },
+    {
+      "id": "valueless-and-empty",
+      "config": "[core]\n\tfilemode\n\tsymlinks =\n\tautocrlf\n\teol\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "true",
+          "symlinks": "false",
+          "autocrlf": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = true\n\tsymlinks = false\n\tautocrlf = true\n"
+    },
+    {
+      "id": "a-bad-word-unsets-the-key",
+      "config": "[core]\n\tfilemode = false\n\tfilemode = maybe\n\teol = cr\n\tautocrlf = sometimes\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "quoting-and-comments",
+      "config": "[core] # the core\n\tfilemode = \"false\" ; quoted\n\tsymlinks = true#comment\n\tignorecase = \"tr ue\"\n\tautocrlf = \"input\"\n# filemode = true\n; eol = crlf\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "false",
+          "symlinks": "true",
+          "autocrlf": "input"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\tsymlinks = true\n\tautocrlf = input\n"
+    },
+    {
+      "id": "keys-outside-the-allow-list",
+      "config": "[core]\n\tpager = tlmark\n\tfsmonitor = tlmark\n\thooksPath = /x\n\tworktree = /x\n[diff \"x\"]\n\ttextconv = tlmark\n[filter \"lfs\"]\n\tclean = tlmark\n[gpg]\n\tprogram = tlmark\n[alias]\n\tst = !tlmark\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "include-lines-are-never-followed",
+      "config": "[include]\n\tpath = /outside/config\n[includeIf \"gitdir:/\"]\n\tpath = x\n[core]\n\tfilemode = false\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "false"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n"
+    },
+    {
+      "id": "a-continued-line-and-what-follows-it",
+      "config": "[core]\n\tpager = a \\\n\tfilemode = false\n\tsymlinks = true\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "symlinks": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tsymlinks = true\n"
+    },
+    {
+      "id": "a-header-with-an-entry-on-its-line",
+      "config": "[core] filemode = false\n\tsymlinks = false\n[core]\n\tignorecase = true\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "ignorecase": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tignorecase = true\n"
+    },
+    {
+      "id": "legacy-subsection-syntax",
+      "config": "[branch.main]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "remotes-and-branches",
+      "config": "[remote \"origin\"]\n\turl = https://scm.example.invalid/x.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tfetch = +refs/tags/*:refs/tags/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch \"feature/one\"]\n\tremote = .\n\tmerge = refs/heads/main\n[branch \"only-remote\"]\n\tremote = origin\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {
+          "origin": [
+            "+refs/heads/*:refs/remotes/origin/*",
+            "+refs/tags/*:refs/tags/*"
+          ]
+        },
+        "branch": {
+          "main": {
+            "remote": "origin",
+            "merge": "refs/heads/main"
+          },
+          "feature/one": {
+            "remote": ".",
+            "merge": "refs/heads/main"
+          },
+          "only-remote": {
+            "remote": "origin"
+          }
+        },
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tfetch = +refs/tags/*:refs/tags/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch \"feature/one\"]\n\tremote = .\n\tmerge = refs/heads/main\n"
+    },
+    {
+      "id": "hostile-remote-and-branch-names",
+      "config": "[remote \"-x\"]\n\tfetch = +refs/heads/*:refs/remotes/x/*\n[remote \"a..b\"]\n\tfetch = +refs/heads/*:refs/remotes/x/*\n[remote \"ok\"]\n\tfetch = +refs/heads/*:refs/remotes/../*\n\tfetch = refs/heads/*:/etc/passwd\n[branch \"x\\\"y\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch \"main.lock\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch \"b\"]\n\tremote = -origin\n\tmerge = refs/heads/../x\n[branch \"\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "format-version-and-extensions",
+      "config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = SHA256\n\trefStorage = reftable\n\tworktreeConfig = true\n\tpartialClone = origin\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 1,
+          "extensions": {
+            "objectformat": "sha256",
+            "refstorage": "reftable",
+            "worktreeconfig": "true",
+            "partialclone": "origin"
+          }
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[extensions]\n\tobjectformat = sha256\n\trefstorage = reftable\n"
+    },
+    {
+      "id": "an-unknown-extension",
+      "config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tnoop\n\tfutureThing = x\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 1,
+          "extensions": {
+            "noop": null,
+            "futurething": "x"
+          }
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "a-format-version-above-one",
+      "config": "[core]\n\trepositoryformatversion = 2\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 2,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n"
+    },
+    {
+      "id": "config-worktree-core-values-win",
+      "config": "[core]\n\tsparseCheckout = false\n\tfilemode = true\n[extensions]\n\tworktreeConfig = true\n",
+      "worktree": "[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n[remote \"x\"]\n\tfetch = +refs/heads/*:refs/remotes/x/*\n",
+      "user": [],
+      "settings": {
+        "core": {
+          "sparsecheckout": "true",
+          "filemode": "true",
+          "sparsecheckoutcone": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {
+            "worktreeconfig": "true"
+          }
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = true\n\tsparsecheckout = true\n\tsparsecheckoutcone = true\n"
+    },
+    {
+      "id": "crlf-line-endings",
+      "config": "[core]\r\n\tfilemode = false\r\n\teol = crlf\r\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "filemode": "false",
+          "eol": "crlf"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tfilemode = false\n\teol = crlf\n"
+    },
+    {
+      "id": "the-users-line-endings-before-the-repositorys",
+      "config": "[core]\n\tautocrlf = false\n",
+      "worktree": null,
+      "user": [
+        [
+          "core.autocrlf",
+          "true"
+        ],
+        [
+          "core.eol",
+          "lf"
+        ]
+      ],
+      "settings": {
+        "core": {
+          "autocrlf": "false"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 0,
+          "extensions": {}
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tautocrlf = true\n\teol = lf\n[core]\n\tautocrlf = false\n"
+    }
+  ],
+  "refnames": [
+    {
+      "name": "refs/heads/main",
+      "ok": true
+    },
+    {
+      "name": "refs/heads/feature/one",
+      "ok": true
+    },
+    {
+      "name": "refs/tags/v1.0",
+      "ok": true
+    },
+    {
+      "name": "refs/remotes/origin/HEAD",
+      "ok": true
+    },
+    {
+      "name": "refs/heads/caf\u00e9",
+      "ok": true
+    },
+    {
+      "name": "HEAD",
+      "ok": false
+    },
+    {
+      "name": "heads/main",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a..b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/.hidden",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a/.b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/x.lock",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/x.lock/y",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a.",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a//b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a@{1}",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a~1",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a^",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a:b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a?",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a*",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a[b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a\\b",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a\tb",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/a\u007fb",
+      "ok": false
+    },
+    {
+      "name": "refs/heads/@",
+      "ok": true
+    }
+  ],
+  "refs": [
+    {
+      "id": "loose-only",
+      "objectFormat": "sha1",
+      "packed": null,
+      "loose": {
+        "refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/tags/v1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+      },
+      "packedRefs": "# pack-refs with: sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v1\n",
+      "symbolic": {}
+    },
+    {
+      "id": "packed-only-with-peeled-lines",
+      "objectFormat": "sha1",
+      "packed": "# pack-refs with: peeled fully-peeled sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v1\n^cccccccccccccccccccccccccccccccccccccccc\n",
+      "loose": {},
+      "packedRefs": "# pack-refs with: sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v1\n^cccccccccccccccccccccccccccccccccccccccc\n",
+      "symbolic": {}
+    },
+    {
+      "id": "loose-over-packed",
+      "objectFormat": "sha1",
+      "packed": "# pack-refs with: peeled fully-peeled sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v1\n^cccccccccccccccccccccccccccccccccccccccc\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v2\n^cccccccccccccccccccccccccccccccccccccccc\n",
+      "loose": {
+        "refs/heads/main": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+        "refs/tags/v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/tags/v2": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+      },
+      "packedRefs": "# pack-refs with: sorted \nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/heads/main\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/tags/v1\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v2\n^cccccccccccccccccccccccccccccccccccccccc\n",
+      "symbolic": {}
+    },
+    {
+      "id": "symbolic-refs-stay-loose",
+      "objectFormat": "sha1",
+      "packed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/remotes/origin/HEAD\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/remotes/origin/main\n",
+      "loose": {
+        "refs/remotes/origin/HEAD": "ref: refs/remotes/origin/main\n"
+      },
+      "packedRefs": "# pack-refs with: sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/remotes/origin/main\n",
+      "symbolic": {
+        "refs/remotes/origin/HEAD": "ref: refs/remotes/origin/main\n"
+      }
+    },
+    {
+      "id": "unsafe-names-and-values-dropped",
+      "objectFormat": "sha1",
+      "packed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/ok\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/bad..name\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  refs/heads/two-spaces\nzzaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/not-hex\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/short\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HEAD\n^bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA refs/heads/upper\n",
+      "loose": {
+        "refs/heads/x.lock": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/heads/.hidden": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/heads/garbage": "not a ref\n",
+        "refs/heads/sym-bad": "ref: refs/heads/a..b\n",
+        "refs/heads/sym-out": "ref: HEAD\n",
+        "refs/heads/sha256-in-sha1": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n",
+        "refs/heads/kept": "cccccccccccccccccccccccccccccccccccccccc\n"
+      },
+      "packedRefs": "# pack-refs with: sorted \ncccccccccccccccccccccccccccccccccccccccc refs/heads/kept\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/ok\n",
+      "symbolic": {}
+    },
+    {
+      "id": "sorted-by-bytes",
+      "objectFormat": "sha1",
+      "packed": null,
+      "loose": {
+        "refs/heads/b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/heads/B": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/heads/a-b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/heads/a/b": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "refs/heads/a": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+      },
+      "packedRefs": "# pack-refs with: sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/B\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/heads/a\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/a-b\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/a/b\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/b\n",
+      "symbolic": {}
+    },
+    {
+      "id": "sha256",
+      "objectFormat": "sha256",
+      "packed": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd refs/heads/main\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/sha1-in-sha256\n",
+      "loose": {
+        "refs/tags/t": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n"
+      },
+      "packedRefs": "# pack-refs with: sorted \ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd refs/heads/main\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd refs/tags/t\n",
+      "symbolic": {}
+    },
+    {
+      "id": "nothing",
+      "objectFormat": "sha1",
+      "packed": null,
+      "loose": {},
+      "packedRefs": "# pack-refs with: sorted \n",
+      "symbolic": {}
+    }
+  ],
+  "heads": [
+    {
+      "text": "ref: refs/heads/main\n",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "text": "ref: refs/heads/main",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "text": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n",
+      "objectFormat": "sha256",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "objectFormat": "sha256",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "text": "ref: HEAD\n",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "text": "ref: refs/heads/a..b\n",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "text": "ref: /etc/passwd\n",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "text": "garbage\n",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "text": "",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "text": "ref: refs/heads/.invalid\n",
+      "objectFormat": "sha1",
+      "reftable": true,
+      "ok": true
+    },
+    {
+      "text": "ref: refs/heads/main\n",
+      "objectFormat": "sha1",
+      "reftable": true,
+      "ok": false
+    }
+  ],
+  "shapes": [
+    {
+      "id": "plain-git-folder",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
+    },
+    {
+      "id": "no-git-entry",
+      "files": {
+        "a.txt": "x\n"
+      },
+      "links": [],
+      "kind": "no-git-data",
+      "reason": ""
+    },
+    {
+      "id": "head-and-objects-at-the-root-but-no-git",
+      "files": {
+        "HEAD": "ref: refs/heads/main\n",
+        "objects/": null,
+        "refs/": null
+      },
+      "links": [],
+      "kind": "no-git-data",
+      "reason": ""
+    },
+    {
+      "id": "dot-git-folder-link",
+      "files": {
+        "elsewhere/HEAD": "ref: refs/heads/main\n"
+      },
+      "links": [
+        [
+          ".git",
+          "{base}/elsewhere",
+          "dir"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "dot-git-link"
+    },
+    {
+      "id": "gitfile-to-a-sibling",
+      "files": {
+        ".git": "gitdir: ../sibling/.git\n",
+        "../sibling/.git/HEAD": "ref: refs/heads/main\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "gitfile-without-gitdir-prefix",
+      "files": {
+        ".git": "../sibling/.git\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "honest-linked-worktree-absolute",
+      "files": {
+        ".git": "gitdir: {base}/main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "{root}/.git\n",
+        "../main/.git/worktrees/wt/commondir": "../..\n",
+        "../main/.git/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/config": "[core]\n\trepositoryformatversion = 0\n",
+        "../main/.git/refs/heads/wt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../main/.git/objects/": null
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
+    },
+    {
+      "id": "honest-linked-worktree-relative",
+      "files": {
+        ".git": "gitdir: ../main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "../../../../repo/.git\n",
+        "../main/.git/worktrees/wt/commondir": "../..\n",
+        "../main/.git/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/refs/heads/wt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../main/.git/objects/": null
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
+    },
+    {
+      "id": "worktree-back-pointer-names-another-folder",
+      "files": {
+        ".git": "gitdir: ../main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "{base}/other/.git\n",
+        "../main/.git/worktrees/wt/commondir": "../..\n",
+        "../main/.git/refs/": null,
+        "../main/.git/objects/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "worktree-without-commondir",
+      "files": {
+        ".git": "gitdir: ../main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "{root}/.git\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "submodule-checkout-gitfile",
+      "files": {
+        ".git": "gitdir: ../super/.git/modules/sub\n",
+        "../super/.git/modules/sub/HEAD": "ref: refs/heads/main\n",
+        "../super/.git/modules/sub/config": "[core]\n\tworktree = ../../../repo\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "commondir-inside-dot-git",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/commondir": "../../elsewhere\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "commondir-in-dot-git"
+    },
+    {
+      "id": "no-head",
+      "files": {
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "head"
+    },
+    {
+      "id": "head-is-a-folder",
+      "files": {
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/HEAD/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "head"
+    },
+    {
+      "id": "head-is-a-link",
+      "files": {
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        "outside/HEAD": "ref: refs/heads/main\n"
+      },
+      "links": [
+        [
+          ".git/HEAD",
+          "{base}/outside/HEAD",
+          "file"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "head"
+    },
+    {
+      "id": "index-is-a-link",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        "outside/index": "DIRC"
+      },
+      "links": [
+        [
+          ".git/index",
+          "{base}/outside/index",
+          "file"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "index"
+    },
+    {
+      "id": "packed-refs-is-a-folder",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/packed-refs/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "packed-refs"
+    },
+    {
+      "id": "refs-is-a-link",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        "outside/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+      },
+      "links": [
+        [
+          ".git/refs",
+          "{base}/outside/refs",
+          "dir"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "refs"
+    },
+    {
+      "id": "no-refs-folder",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "refs"
+    },
+    {
+      "id": "objects-is-a-link",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "outside/objects/info/": null
+      },
+      "links": [
+        [
+          ".git/objects",
+          "{base}/outside/objects",
+          "dir"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "objects"
+    },
+    {
+      "id": "objects-pack-is-a-link",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        "outside/pack/": null
+      },
+      "links": [
+        [
+          ".git/objects/pack",
+          "{base}/outside/pack",
+          "dir"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "objects"
+    },
+    {
+      "id": "alternates-names-a-store",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "../../../sibling/.git/objects\n"
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "alternates"
+    },
+    {
+      "id": "alternates-with-comments-only",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/objects/info/alternates": "# none\n\n"
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
+    },
+    {
+      "id": "config-is-a-folder",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null,
+        ".git/config/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "config"
+    },
+    {
+      "id": "format-version-two",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 2\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "format-version"
+    },
+    {
+      "id": "unknown-extension",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tfutureThing = yes\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "extension"
+    },
+    {
+      "id": "unknown-object-format",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha3\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "extension"
+    },
+    {
+      "id": "known-extensions-served",
+      "files": {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n\tpreciousObjects = true\n\tworktreeConfig = true\n",
+        ".git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        ".git/objects/info/": null,
+        ".git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
+    },
+    {
+      "id": "dot-git-is-a-folder-link-inside-the-root",
+      "files": {
+        "real-git/HEAD": "ref: refs/heads/main\n"
+      },
+      "links": [
+        [
+          ".git",
+          "{root}/real-git",
+          "dir"
+        ]
+      ],
+      "kind": "not-served",
+      "reason": "dot-git-link"
+    }
+  ]
+}

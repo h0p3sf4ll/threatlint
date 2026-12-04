@@ -1,0 +1,932 @@
+"""The git directory the review tools build for a reviewed folder (the full git isolation, step 3).
+
+A reviewed folder can bring its own .git, and git runs programs and reads files that its
+configuration, hooks and other files name. The builder makes a small git directory of the tool's
+own (a generation) for such a folder: git started with GIT_DIR naming it and GIT_WORK_TREE naming the
+folder reads the repository's objects (through one alternates line) and checked copies of its refs,
+index and a few plain files, and nothing else of the repository's .git: no configuration, hook,
+attribute driver or link. Not wired yet: no tool starts git with it (plan step 4 does).
+
+The pieces, each mirrored by web/lib/git-shadow.cjs and both held to tests/fixtures/
+git-shadow-corpus.json:
+
+- classify: what the folder is, by lstat alone (served, no git data, or not served and why);
+- parse_allowed: the strict reader of config and config.worktree, never git's parser, no includes,
+  an allow-list of keys with closed values;
+- config_text: the one configuration text both runtimes write;
+- packed_refs: one packed-refs file (packed refs overlaid by loose ones, only names that pass git's
+  ref-name rules) and the symbolic refs as loose files;
+- build_generation: the copies, bounded, into an empty folder;
+- ShadowBuilder: one generation per fingerprint under a temporary base outside the folder, a lock
+  per root, removal at exit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import threading
+from dataclasses import dataclass, field
+
+_WINDOWS = os.name == "nt"
+_READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+METADATA_CAP = 4096
+REF_CAP = 1024
+CONFIG_CAP = 1024 * 1024
+CONFIG_LINES = 200_000
+TRACKING_CAP = 2000
+INDEX_CAP = 1024 * 1024 * 1024
+PACKED_REFS_CAP = 512 * 1024 * 1024
+PSEUDO_REF_CAP = 1024 * 1024
+SHALLOW_CAP = 16 * 1024 * 1024
+EXCLUDE_CAP = 1024 * 1024
+LOG_TAIL = 256 * 1024
+REFTABLE_CAP = 512 * 1024 * 1024
+LINK_HOPS = 40
+KEPT_GENERATIONS = 3
+PSEUDO_REFS = ("ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+# Refs git keeps per worktree: a linked worktree's own, in its admin folder.
+PER_WORKTREE = ("refs/bisect/", "refs/worktree/", "refs/rewritten/")
+KNOWN_EXTENSIONS = (
+    "objectformat",
+    "refstorage",
+    "worktreeconfig",
+    "partialclone",
+    "preciousobjects",
+)
+OBJECT_FORMATS = {"sha1": 40, "sha256": 64}
+REF_STORAGES = ("files", "reftable")
+REFTABLE_HEAD = b"ref: refs/heads/.invalid\n"
+REFTABLE_STUB = b"this repository uses the reftable format\n"
+NO_SIGNATURE_PROGRAM = "no-signature-program"
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_NAME_SURROGATE = 0x20000000
+
+# The strict reader: one key per line, a value that is one bare word or one quoted string without
+# escapes, an optional comment after it; anything else is not taken.
+_SECTION = re.compile(
+    r'^\s*\[\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:"((?:[^"\\]|\\["\\])*)"\s*)?\]\s*(?:[#;].*)?$'
+)
+_ENTRY = re.compile(
+    r'^\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:(=)\s*("[^"\\]*"|[^\s"#;\\]+)?)?\s*(?:[#;].*)?$'
+)
+TRUE_WORDS = ("true", "yes", "on", "1")
+FALSE_WORDS = ("false", "no", "off", "0", "")
+CORE_BOOLEANS = (
+    "filemode",
+    "symlinks",
+    "ignorecase",
+    "precomposeunicode",
+    "sparsecheckout",
+    "sparsecheckoutcone",
+)
+CORE_WORDS = {"autocrlf": ("true", "false", "input"), "eol": ("lf", "crlf", "native")}
+CORE_ORDER = (*CORE_BOOLEANS, "autocrlf", "eol")
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
+_REF = re.compile(r"^refs/[A-Za-z0-9._/-]+$")
+_REFSPEC = re.compile(r"^\+?refs/[A-Za-z0-9._/*-]+:refs/[A-Za-z0-9._/*-]+$")
+_HEX = re.compile(r"^[0-9a-f]+$")
+_REFNAME_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class NotServed(Exception):
+    """The builder cannot serve this folder; the tool answers with an existing refusal."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Classification:
+    """What a folder is: 'served' (with where git data is read), 'no-git-data' or 'not-served'.
+
+    git_dir is where HEAD, the index, logs/HEAD and the pseudo refs are read; common_dir is where
+    the objects, refs, packed-refs, configuration, shallow and info/exclude are read (the same
+    folder unless the folder is a linked worktree)."""
+
+    kind: str
+    reason: str = ""
+    git_dir: str = ""
+    common_dir: str = ""
+    linked: bool = False
+    settings: dict = field(default_factory=dict, compare=False)
+
+
+# --- reading the file system without following anything ---------------------------------------
+
+
+def is_link(info: os.stat_result) -> bool:
+    """A symbolic link, or a Windows reparse point that names another place (a junction)."""
+    tag = getattr(info, "st_reparse_tag", 0)
+    return (
+        stat.S_ISLNK(info.st_mode)
+        or tag in (_IO_REPARSE_TAG_MOUNT_POINT, _IO_REPARSE_TAG_SYMLINK)
+        or bool(tag & _NAME_SURROGATE)
+    )
+
+
+def lstat_or_none(path: str) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def plain_dir(path: str) -> bool:
+    info = lstat_or_none(path)
+    return info is not None and not is_link(info) and stat.S_ISDIR(info.st_mode)
+
+
+def read_plain(path: str, cap: int) -> bytes | None:
+    """A regular file's bytes, opened once without blocking, or None when it is missing, is not
+    a regular file (a link included) or holds more than cap bytes."""
+    info = lstat_or_none(path)
+    if info is None or is_link(info) or not stat.S_ISREG(info.st_mode) or info.st_size > cap:
+        return None
+    descriptor = os.open(path, _READ_FLAGS)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        chunks, left = [], cap + 1
+        while left > 0:
+            chunk = os.read(descriptor, min(left, 1024 * 1024))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+    finally:
+        os.close(descriptor)
+    data = b"".join(chunks)
+    return None if len(data) > cap else data
+
+
+def read_git_metadata(path: str) -> str:
+    """A small git metadata file (a gitfile, gitdir or commondir) as text; raises NotServed."""
+    data = read_plain(path, METADATA_CAP)
+    if data is None:
+        raise NotServed("gitfile-not-linked-worktree")
+    return data.decode("utf-8", "replace").strip()
+
+
+def _text_refused(text: str) -> bool:
+    """A path a metadata file or a link holds, refused on its text before any lookup: a control
+    character anywhere; on Windows a share, namespace or device word or a drive-relative word
+    (agent_tools' rules, which the Bash tool applies to every word)."""
+    if not text or _CONTROL.search(text):
+        return True
+    if not _WINDOWS:
+        return False
+    from threatlint import agent_tools
+
+    return agent_tools._windows_refused(text) or agent_tools._windows_drive_relative(text)
+
+
+def walk_links(base: str, text: str) -> tuple[str, bool]:
+    """Where a path really leads, read from base: its parts one at a time, each link resolved
+    before a following '..', a link's target refused on its text before it is followed. The
+    second value says whether every part was found; raises NotServed for a refused target or too
+    many links."""
+    separators = r"[\\/]" if _WINDOWS else "/"
+    drive, rest = os.path.splitdrive(text) if _WINDOWS else ("", text)
+    if os.path.isabs(text) or (_WINDOWS and rest[:1] in ("\\", "/")):
+        current = (drive or os.path.splitdrive(base)[0]) + os.sep
+    else:
+        current, rest = base, text
+    pending = list(reversed(re.split(separators, rest)))
+    hops = 0
+    while pending:
+        part = pending.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = os.path.dirname(current)
+            continue
+        candidate = current.rstrip("\\/") + os.sep + part
+        info = lstat_or_none(candidate)
+        if info is None:
+            return os.path.normpath(os.path.join(candidate, *reversed(pending))), False
+        if not is_link(info):
+            current = candidate
+            continue
+        hops += 1
+        target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
+        if hops > LINK_HOPS or _text_refused(target):
+            raise NotServed("gitfile-not-linked-worktree")
+        target_drive, target_rest = os.path.splitdrive(target) if _WINDOWS else ("", target)
+        if os.path.isabs(target) or (_WINDOWS and target_rest[:1] in ("\\", "/")):
+            current = (target_drive or os.path.splitdrive(current)[0]) + os.sep
+        pending.extend(reversed(re.split(separators, target_rest)))
+    return os.path.normpath(current), True
+
+
+def walked_metadata_path(base: str, text: str) -> str:
+    if _text_refused(text):
+        raise NotServed("gitfile-not-linked-worktree")
+    walked, found = walk_links(base, text)
+    if not found:
+        raise NotServed("gitfile-not-linked-worktree")
+    return walked
+
+
+def _same_path(left: str, right: str) -> bool:
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
+# --- the strict reader -----------------------------------------------------------------------
+
+
+def safe_name(name: str) -> bool:
+    return (
+        bool(_SAFE_NAME.match(name))
+        and ".." not in name
+        and not name.startswith(("/", "-", "."))
+        and not name.endswith(("/", ".lock"))
+    )
+
+
+def _unquote(value: str) -> str:
+    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+
+
+def parse_allowed(text: str) -> dict:
+    """The allow-listed settings of a configuration text, read strictly (never git's parser).
+
+    {'core': {key: value}, 'remote': {name: [refspec]}, 'branch': {name: {'remote', 'merge'}},
+    'format': {'version': int, 'extensions': {name: value or None}}}. A line not in the strict form
+    is not taken, nor is a line continued from it; include lines are ordinary unknown keys."""
+    found: dict = {
+        "core": {},
+        "remote": {},
+        "branch": {},
+        "format": {"version": 0, "extensions": {}},
+    }
+    section = sub = None
+    taken = 0
+    continued = False
+    for raw in text.split("\n")[:CONFIG_LINES]:
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if continued:
+            continued = (len(line) - len(line.rstrip("\\"))) % 2 == 1
+            continue
+        if (len(line) - len(line.rstrip("\\"))) % 2 == 1:
+            continued = True
+            continue
+        stripped = line.strip()
+        if not stripped or stripped[0] in "#;":
+            continue
+        if stripped.startswith("["):
+            header = _SECTION.match(line)
+            section = header.group(1).lower() if header else None
+            quoted = header.group(2) if header else None
+            sub = None if quoted is None else re.sub(r"\\(.)", r"\1", quoted)
+            continue
+        entry = _ENTRY.match(line)
+        if section is None or entry is None:
+            continue
+        key = entry.group(1).lower()
+        value = None if entry.group(2) is None else _unquote(entry.group(3) or "")
+        if section == "core" and sub is None:
+            _take_core(found["core"], key, value)
+        elif section == "extensions" and sub is None:
+            found["format"]["extensions"][key] = None if value is None else value.lower()
+        elif section in ("remote", "branch") and sub and safe_name(sub) and taken < TRACKING_CAP:
+            taken += _take_tracking(found, section, sub, key, value)
+    return found
+
+
+def _take_core(core: dict, key: str, value: str | None) -> None:
+    if key == "repositoryformatversion":
+        return
+    if key in CORE_BOOLEANS:
+        word = "true" if value is None else value.lower()
+        if word in TRUE_WORDS:
+            core[key] = "true"
+        elif word in FALSE_WORDS:
+            core[key] = "false"
+        else:
+            core.pop(key, None)
+    elif key in CORE_WORDS:
+        word = "true" if value is None else value.lower()
+        if key == "autocrlf" and word in TRUE_WORDS:
+            word = "true"
+        elif key == "autocrlf" and word in FALSE_WORDS:
+            word = "false"
+        if word in CORE_WORDS[key]:
+            core[key] = word
+        else:
+            core.pop(key, None)
+
+
+def _take_tracking(found: dict, section: str, sub: str, key: str, value: str | None) -> int:
+    if value is None:
+        return 0
+    if section == "remote" and key == "fetch" and _REFSPEC.match(value) and ".." not in value:
+        found["remote"].setdefault(sub, []).append(value)
+        return 1
+    if section == "branch" and key == "remote" and (value == "." or safe_name(value)):
+        found["branch"].setdefault(sub, {})["remote"] = value
+        return 1
+    if section == "branch" and key == "merge" and _REF.match(value) and ".." not in value:
+        found["branch"].setdefault(sub, {})["merge"] = value
+        return 1
+    return 0
+
+
+def format_version(text: str) -> int:
+    """core.repositoryformatversion as the strict reader sees it (0 when absent or not a number)."""
+    section = None
+    version = 0
+    for raw in text.split("\n")[:CONFIG_LINES]:
+        line = raw.rstrip("\r")
+        if line.strip().startswith("["):
+            header = _SECTION.match(line)
+            section = header.group(1).lower() if header and header.group(2) is None else None
+            continue
+        entry = _ENTRY.match(line)
+        if section == "core" and entry and entry.group(1).lower() == "repositoryformatversion":
+            word = _unquote(entry.group(3) or "")
+            if word.isdigit():
+                version = int(word)
+    return version
+
+
+def read_settings(text: str, worktree_text: str | None = None) -> dict:
+    """The allow-listed settings of config, with config.worktree's core values over them."""
+    found = parse_allowed(text)
+    found["format"]["version"] = format_version(text)
+    if worktree_text is not None:
+        found["core"].update(parse_allowed(worktree_text)["core"])
+    return found
+
+
+def format_problem(settings: dict) -> str:
+    """Why the configuration's format is not served, or ''."""
+    version = settings["format"]["version"]
+    extensions = settings["format"]["extensions"]
+    if version > 1:
+        return "format-version"
+    if any(name not in KNOWN_EXTENSIONS for name in extensions):
+        return "extension"
+    if extensions.get("objectformat", "sha1") not in OBJECT_FORMATS:
+        return "extension"
+    if extensions.get("refstorage", "files") not in REF_STORAGES:
+        return "extension"
+    return ""
+
+
+# --- the configuration text ------------------------------------------------------------------
+
+
+def _quoted(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def config_text(settings: dict, generation: str, user: tuple[tuple[str, str], ...] = ()) -> str:
+    """The one configuration text both runtimes write into a generation."""
+    extensions = settings["format"]["extensions"]
+    object_format = extensions.get("objectformat", "sha1")
+    ref_storage = extensions.get("refstorage", "files")
+    version = 1 if (object_format != "sha1" or ref_storage != "files") else 0
+    program = _quoted(f"{generation.replace(os.sep, '/')}/{NO_SIGNATURE_PROGRAM}")
+    lines = [
+        "[core]",
+        f"\trepositoryformatversion = {version}",
+        "\tbare = false",
+        "\tlogallrefupdates = false",
+        "[gpg]",
+        f"\tprogram = {program}",
+        '[gpg "ssh"]',
+        f"\tprogram = {program}",
+        '[gpg "x509"]',
+        f"\tprogram = {program}",
+    ]
+    if user:
+        lines.append("[core]")
+        lines.extend(f"\t{key.partition('.')[2]} = {value}" for key, value in user)
+    core = settings["core"]
+    if any(key in core for key in CORE_ORDER):
+        lines.append("[core]")
+        lines.extend(f"\t{key} = {core[key]}" for key in CORE_ORDER if key in core)
+    if version:
+        lines.append("[extensions]")
+        if object_format != "sha1":
+            lines.append(f"\tobjectformat = {object_format}")
+        if ref_storage != "files":
+            lines.append(f"\trefstorage = {ref_storage}")
+    for name, specs in settings["remote"].items():
+        lines.append(f'[remote "{name}"]')
+        lines.extend(f"\tfetch = {spec}" for spec in specs)
+    for name, keys in settings["branch"].items():
+        if "remote" in keys and "merge" in keys:
+            lines.extend([f'[branch "{name}"]', f"\tremote = {keys['remote']}"])
+            lines.append(f"\tmerge = {keys['merge']}")
+    return "\n".join(lines) + "\n"
+
+
+# --- refs ------------------------------------------------------------------------------------
+
+
+def refname_ok(name: str) -> bool:
+    """git's ref-name rules (check-ref-format) for a name under refs/."""
+    if not name.startswith("refs/") or name.endswith(("/", ".")) or name == "@":
+        return False
+    if ".." in name or "@{" in name or _REFNAME_FORBIDDEN.search(name):
+        return False
+    if "\ufffd" in name or any(0xD800 <= ord(character) <= 0xDFFF for character in name):
+        return False
+    return all(
+        part and not part.startswith(".") and not part.endswith(".lock") for part in name.split("/")
+    )
+
+
+def object_id_ok(text: str, object_format: str) -> bool:
+    return len(text) == OBJECT_FORMATS[object_format] and bool(_HEX.match(text))
+
+
+def ref_value(data: bytes, object_format: str) -> tuple[str, str] | None:
+    """('oid', id) or ('symbolic', target) for a loose ref file's bytes, or None."""
+    try:
+        text = data.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return None
+    if text.startswith("ref: "):
+        target = text[5:].strip()
+        return ("symbolic", target) if refname_ok(target) else None
+    return ("oid", text) if object_id_ok(text, object_format) else None
+
+
+def packed_refs(
+    packed: bytes | None, loose: dict[str, bytes], object_format: str
+) -> tuple[bytes, dict[str, bytes]]:
+    """One packed-refs file (the packed refs overlaid by the loose ones, names sorted by bytes,
+    peeled lines kept where the value is the packed one) and the symbolic refs, as loose files."""
+    values: dict[str, str] = {}
+    peeled: dict[str, str] = {}
+    last = None
+    for raw in (packed or b"").split(b"\n"):
+        line = raw.rstrip(b"\r")
+        if not line or line.startswith(b"#"):
+            continue
+        try:
+            text = line.decode("utf-8")
+        except UnicodeDecodeError:
+            last = None
+            continue
+        if text.startswith("^"):
+            if last is not None and object_id_ok(text[1:], object_format):
+                peeled[last] = text[1:]
+            continue
+        oid, _, name = text.partition(" ")
+        last = None
+        if object_id_ok(oid, object_format) and refname_ok(name):
+            values[name] = oid
+            last = name
+    symbolic: dict[str, bytes] = {}
+    for name, data in loose.items():
+        found = ref_value(data, object_format) if refname_ok(name) else None
+        if found is None:
+            continue
+        kind, value = found
+        if kind == "symbolic":
+            symbolic[name] = f"ref: {value}\n".encode()
+            values.pop(name, None)
+            peeled.pop(name, None)
+            continue
+        if values.get(name) != value:
+            peeled.pop(name, None)
+        values[name] = value
+    lines = [b"# pack-refs with: sorted "]
+    for name in sorted(values, key=lambda key: key.encode("utf-8")):
+        lines.append(f"{values[name]} {name}".encode())
+        if name in peeled:
+            lines.append(f"^{peeled[name]}".encode())
+    return b"\n".join(lines) + b"\n", dict(sorted(symbolic.items()))
+
+
+def read_loose_refs(refs_dir: str, prefix: str = "refs") -> dict[str, bytes]:
+    """Every regular file under a refs folder, by ref name; a link or a special file anywhere in it
+    means the folder is not served. Names are checked later (packed_refs)."""
+    found: dict[str, bytes] = {}
+    if lstat_or_none(refs_dir) is None:
+        return found
+    if not plain_dir(refs_dir):
+        raise NotServed("refs")
+    with os.scandir(refs_dir) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            info = os.lstat(entry.path)
+            name = f"{prefix}/{entry.name}"
+            if is_link(info):
+                raise NotServed("refs")
+            if stat.S_ISDIR(info.st_mode):
+                found.update(read_loose_refs(entry.path, name))
+            elif stat.S_ISREG(info.st_mode):
+                data = read_plain(entry.path, REF_CAP)
+                if data is not None:
+                    found[name] = data
+            else:
+                raise NotServed("refs")
+    return found
+
+
+def head_ok(data: bytes | None, object_format: str, reftable: bool) -> bool:
+    """HEAD names a ref under refs/ or holds an object id (a reftable repository's HEAD is git's
+    fixed placeholder)."""
+    if data is None:
+        return False
+    if reftable:
+        return data == REFTABLE_HEAD
+    return ref_value(data, object_format) is not None
+
+
+# --- classification --------------------------------------------------------------------------
+
+
+def _alternates_problem(objects: str) -> str:
+    path = os.path.join(objects, "info", "alternates")
+    info = lstat_or_none(path)
+    if info is None:
+        return ""
+    data = read_plain(path, METADATA_CAP)
+    if data is None:
+        return "alternates"
+    lines = data.decode("utf-8", "replace").split("\n")
+    return "alternates" if any(line.strip() and not line.startswith("#") for line in lines) else ""
+
+
+def _optional_regular(path: str) -> bool:
+    """True when path is missing or a regular file (not a link)."""
+    info = lstat_or_none(path)
+    return info is None or (not is_link(info) and stat.S_ISREG(info.st_mode))
+
+
+def classify(root: str) -> Classification:
+    """What a folder is for the builder, by lstat alone; root is its real path."""
+    try:
+        return _classify(root)
+    except NotServed as refused:
+        return Classification("not-served", refused.reason)
+    except OSError:
+        return Classification("not-served", "unreadable")
+
+
+def _classify(root: str) -> Classification:
+    if _CONTROL.search(root):
+        return Classification("not-served", "control-character")
+    dot_git = os.path.join(root, ".git")
+    info = lstat_or_none(dot_git)
+    if info is None:
+        return Classification("no-git-data")
+    if is_link(info):
+        return Classification("not-served", "dot-git-link")
+    linked = False
+    if stat.S_ISDIR(info.st_mode):
+        git_dir = common = dot_git
+        if lstat_or_none(os.path.join(dot_git, "commondir")) is not None:
+            return Classification("not-served", "commondir-in-dot-git")
+    elif stat.S_ISREG(info.st_mode):
+        git_dir, common = _linked_worktree(root, dot_git)
+        linked = True
+    else:
+        return Classification("not-served", "dot-git-other")
+    for folder in {git_dir, common}:
+        if _CONTROL.search(folder):
+            return Classification("not-served", "control-character")
+    if read_plain(os.path.join(git_dir, "HEAD"), REF_CAP) is None:
+        return Classification("not-served", "head")
+    if not _optional_regular(os.path.join(git_dir, "index")):
+        return Classification("not-served", "index")
+    if not _optional_regular(os.path.join(common, "packed-refs")):
+        return Classification("not-served", "packed-refs")
+    refs = lstat_or_none(os.path.join(common, "refs"))
+    if refs is None or is_link(refs) or not stat.S_ISDIR(refs.st_mode):
+        return Classification("not-served", "refs")
+    reftable = lstat_or_none(os.path.join(common, "reftable"))
+    if reftable is not None and not plain_dir(os.path.join(common, "reftable")):
+        return Classification("not-served", "reftable")
+    objects = os.path.join(common, "objects")
+    if not plain_dir(objects):
+        return Classification("not-served", "objects")
+    for entry in ("info", "pack"):
+        if lstat_or_none(os.path.join(objects, entry)) and not plain_dir(
+            os.path.join(objects, entry)
+        ):
+            return Classification("not-served", "objects")
+    problem = _alternates_problem(objects)
+    if problem:
+        return Classification("not-served", problem)
+    settings = _settings(git_dir, common)
+    problem = format_problem(settings)
+    if problem:
+        return Classification("not-served", problem)
+    if linked and settings["format"]["extensions"].get("refstorage") == "reftable":
+        return Classification("not-served", "reftable-worktree")
+    return Classification("served", "", git_dir, common, linked, settings)
+
+
+def _linked_worktree(root: str, dot_git: str) -> tuple[str, str]:
+    """The admin folder and the common folder of an honest linked worktree: the .git file names an
+    admin folder whose gitdir file names this .git back and whose commondir names the common
+    folder. Raises NotServed for any other gitfile (a submodule or --separate-git-dir checkout)."""
+    text = read_git_metadata(dot_git)
+    if not text.startswith("gitdir:"):
+        raise NotServed("gitfile-not-linked-worktree")
+    admin = walked_metadata_path(root, text[len("gitdir:") :].strip())
+    back = walked_metadata_path(admin, read_git_metadata(os.path.join(admin, "gitdir")))
+    if not _same_path(back, dot_git):
+        raise NotServed("gitfile-not-linked-worktree")
+    common = walked_metadata_path(admin, read_git_metadata(os.path.join(admin, "commondir")))
+    if not plain_dir(admin) or not plain_dir(common):
+        raise NotServed("gitfile-not-linked-worktree")
+    return admin, common
+
+
+def _settings(git_dir: str, common: str) -> dict:
+    config_path = os.path.join(common, "config")
+    if not _optional_regular(config_path):
+        raise NotServed("config")
+    data = read_plain(config_path, CONFIG_CAP)
+    if data is None and lstat_or_none(config_path) is not None:
+        raise NotServed("config")
+    text = (data or b"").decode("utf-8", "replace")
+    settings = read_settings(text)
+    extensions = settings["format"]["extensions"]
+    # git reads config.worktree only with the worktreeConfig extension set to true.
+    if "worktreeconfig" in extensions and (extensions["worktreeconfig"] or "true") in TRUE_WORDS:
+        worktree_path = os.path.join(git_dir, "config.worktree")
+        if not _optional_regular(worktree_path):
+            raise NotServed("config")
+        worktree = read_plain(worktree_path, CONFIG_CAP)
+        if worktree is not None:
+            settings["core"].update(parse_allowed(worktree.decode("utf-8", "replace"))["core"])
+    return settings
+
+
+# --- the generation --------------------------------------------------------------------------
+
+
+def _write(path: str, data: bytes) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+def _copy_bounded(source: str, target: str, cap: int, *, keep_times: bool = False) -> bool:
+    """Copy a regular file of at most cap bytes; a link, a special file or a larger file is
+    absent. With keep_times the copy gets the source's times (never later than the source's)."""
+    info = lstat_or_none(source)
+    if info is None or is_link(info) or not stat.S_ISREG(info.st_mode) or info.st_size > cap:
+        return False
+    data = read_plain(source, cap)
+    if data is None:
+        return False
+    _write(target, data)
+    if keep_times:
+        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    return True
+
+
+def _log_tail(source: str, target: str) -> None:
+    info = lstat_or_none(source)
+    if info is None or is_link(info) or not stat.S_ISREG(info.st_mode):
+        return
+    descriptor = os.open(source, _READ_FLAGS)
+    try:
+        start = max(0, info.st_size - LOG_TAIL)
+        os.lseek(descriptor, start, os.SEEK_SET)
+        data = os.read(descriptor, LOG_TAIL)
+    finally:
+        os.close(descriptor)
+    if start:
+        data = data.partition(b"\n")[2]
+    _write(target, data)
+
+
+def alternates_line(common: str) -> bytes:
+    """The one alternates line: the absolute path of the repository's object store."""
+    path = os.path.abspath(os.path.join(common, "objects")).replace("\\", "/")
+    if _CONTROL.search(path) or path.startswith('"'):
+        raise NotServed("control-character")
+    return (path + "\n").encode("utf-8")
+
+
+def build_generation(
+    root: str,
+    classification: Classification,
+    generation: str,
+    user: tuple[tuple[str, str], ...] = (),
+) -> None:
+    """Write the tool's git directory for a served folder into the empty folder generation."""
+    git_dir, common = classification.git_dir, classification.common_dir
+    settings = classification.settings
+    extensions = settings["format"]["extensions"]
+    object_format = extensions.get("objectformat", "sha1")
+    reftable = extensions.get("refstorage", "files") == "reftable"
+    head = read_plain(os.path.join(git_dir, "HEAD"), REF_CAP)
+    if not head_ok(head, object_format, reftable):
+        raise NotServed("head")
+    for folder in ("objects/info", "objects/pack", "info", "refs"):
+        os.makedirs(os.path.join(generation, folder), exist_ok=True)
+    _write(os.path.join(generation, "config"), config_text(settings, generation, user).encode())
+    _write(os.path.join(generation, "HEAD"), head)
+    _write(os.path.join(generation, "objects", "info", "alternates"), alternates_line(common))
+    if reftable:
+        _copy_reftable(os.path.join(common, "reftable"), os.path.join(generation, "reftable"))
+        _write(os.path.join(generation, "refs", "heads"), REFTABLE_STUB)
+    else:
+        packed = read_plain(os.path.join(common, "packed-refs"), PACKED_REFS_CAP)
+        if packed is None and lstat_or_none(os.path.join(common, "packed-refs")) is not None:
+            raise NotServed("packed-refs")
+        loose = read_loose_refs(os.path.join(common, "refs"))
+        if classification.linked:
+            loose = {name: v for name, v in loose.items() if not name.startswith(PER_WORKTREE)}
+            loose.update(read_loose_refs(os.path.join(git_dir, "refs")))
+        text, symbolic = packed_refs(packed, loose, object_format)
+        _write(os.path.join(generation, "packed-refs"), text)
+        for name, data in symbolic.items():
+            _write(os.path.join(generation, *name.split("/")), data)
+    index = os.path.join(git_dir, "index")
+    if lstat_or_none(index) is not None and not _copy_bounded(
+        index, os.path.join(generation, "index"), INDEX_CAP, keep_times=True
+    ):
+        raise NotServed("index")
+    with os.scandir(git_dir) as entries:
+        shared = sorted(entry.name for entry in entries if entry.name.startswith("sharedindex."))
+    for name in shared:
+        _copy_bounded(
+            os.path.join(git_dir, name), os.path.join(generation, name), INDEX_CAP, keep_times=True
+        )
+    for name in PSEUDO_REFS:
+        _copy_bounded(os.path.join(git_dir, name), os.path.join(generation, name), PSEUDO_REF_CAP)
+    _copy_bounded(os.path.join(common, "shallow"), os.path.join(generation, "shallow"), SHALLOW_CAP)
+    _copy_bounded(
+        os.path.join(common, "info", "exclude"),
+        os.path.join(generation, "info", "exclude"),
+        EXCLUDE_CAP,
+    )
+    _log_tail(os.path.join(git_dir, "logs", "HEAD"), os.path.join(generation, "logs", "HEAD"))
+
+
+def _copy_reftable(source: str, target: str) -> None:
+    if not plain_dir(source):
+        raise NotServed("reftable")
+    os.makedirs(target, exist_ok=True)
+    total = 0
+    with os.scandir(source) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            info = entry.stat(follow_symlinks=False)
+            if is_link(info) or not stat.S_ISREG(info.st_mode):
+                raise NotServed("reftable")
+            total += info.st_size
+            if total > REFTABLE_CAP or not _copy_bounded(
+                entry.path, os.path.join(target, entry.name), REFTABLE_CAP
+            ):
+                raise NotServed("reftable")
+
+
+# --- the fingerprint -------------------------------------------------------------------------
+
+
+def _stat_key(path: str) -> list | None:
+    info = lstat_or_none(path)
+    return None if info is None else [info.st_size, info.st_mtime_ns, info.st_ino, info.st_mode]
+
+
+def _folder_times(folder: str, into: list) -> None:
+    info = lstat_or_none(folder)
+    if info is None or is_link(info) or not stat.S_ISDIR(info.st_mode):
+        into.append([folder, None])
+        return
+    into.append([folder, info.st_mtime_ns])
+    with os.scandir(folder) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            if entry.is_dir(follow_symlinks=False):
+                _folder_times(entry.path, into)
+
+
+def fingerprint(classification: Classification, user: tuple[tuple[str, str], ...] = ()) -> str:
+    """A cheap fingerprint of everything a generation copies: HEAD's text, the times of every
+    refs folder (git writes a ref by renaming a lock file into its folder) and the stat data of the
+    files copied. A ref file overwritten in place by hand is missed."""
+    git_dir, common = classification.git_dir, classification.common_dir
+    head = read_plain(os.path.join(git_dir, "HEAD"), REF_CAP) or b""
+    parts: list = [classification.kind, git_dir, common, head.decode("utf-8", "replace"), user]
+    files = [os.path.join(git_dir, name) for name in ("index", "config.worktree", *PSEUDO_REFS)]
+    files += [os.path.join(common, name) for name in ("packed-refs", "config", "shallow")]
+    files += [
+        os.path.join(common, "info", "exclude"),
+        os.path.join(git_dir, "logs", "HEAD"),
+        os.path.join(common, "objects", "info", "alternates"),
+    ]
+    with os.scandir(git_dir) as entries:
+        files += sorted(e.path for e in entries if e.name.startswith("sharedindex."))
+    parts.append([[path, _stat_key(path)] for path in files])
+    folders: list = []
+    _folder_times(os.path.join(common, "refs"), folders)
+    if classification.linked:
+        _folder_times(os.path.join(git_dir, "refs"), folders)
+    reftable = os.path.join(common, "reftable")
+    if plain_dir(reftable):
+        _folder_times(reftable, folders)
+        with os.scandir(reftable) as entries:
+            parts.append(sorted([e.name, _stat_key(e.path)] for e in entries))
+    parts.append(folders)
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
+
+
+# --- generations -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Shadow:
+    """What a tool adds to git's environment for a served folder."""
+
+    git_dir: str
+    work_tree: str
+    generation: str
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {"GIT_DIR": self.git_dir, "GIT_WORK_TREE": self.work_tree}
+
+
+def _inside(path: str, folder: str) -> bool:
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+class ShadowBuilder:
+    """One generation per fingerprint of each root under a base folder of the builder's own, made
+    on first use outside every reviewed folder and removed at exit; a lock per root, so the four
+    tool calls a model may run at once build a root's generation once."""
+
+    def __init__(self, base: str | None = None, user: tuple[tuple[str, str], ...] = ()):
+        self._parent = base
+        self._base: str | None = None
+        self._user = tuple(user)
+        self._lock = threading.Lock()
+        self._roots: dict[str, threading.Lock] = {}
+        self._generations: dict[str, list[tuple[str, str]]] = {}
+
+    @property
+    def base(self) -> str:
+        with self._lock:
+            if self._base is None:
+                import atexit
+                import tempfile
+
+                made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
+                self._base = os.path.realpath(made)
+                atexit.register(shutil.rmtree, self._base, True)
+            return self._base
+
+    def _root_lock(self, root: str) -> threading.Lock:
+        with self._lock:
+            return self._roots.setdefault(os.path.normcase(root), threading.Lock())
+
+    def shadow_for(self, root: str) -> Shadow | None:
+        """The generation for root (its real path), None when it holds no git data; raises
+        NotServed with the reason otherwise."""
+        base = self.base
+        if _inside(base, root) or _inside(root, base):
+            raise NotServed("shadow-inside-root")
+        with self._root_lock(root):
+            classification = classify(root)
+            if classification.kind == "no-git-data":
+                return None
+            if classification.kind != "served":
+                raise NotServed(classification.reason)
+            print_ = fingerprint(classification, self._user)
+            key = os.path.normcase(root)
+            known = self._generations.setdefault(key, [])
+            for made_print, generation in known:
+                if made_print == print_ and os.path.isdir(generation):
+                    return Shadow(generation.replace("\\", "/"), root, generation)
+            label = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+            generation = os.path.join(base, f"{label}-{print_[:16]}")
+            # A folder left by a build that failed is never reused: only a finished build is known.
+            shutil.rmtree(generation, ignore_errors=True)
+            os.makedirs(generation)
+            try:
+                build_generation(root, classification, generation, self._user)
+            except BaseException:
+                shutil.rmtree(generation, ignore_errors=True)
+                raise
+            known.append((print_, generation))
+            for _old_print, old in known[:-KEPT_GENERATIONS]:
+                shutil.rmtree(old, ignore_errors=True)
+            del known[:-KEPT_GENERATIONS]
+            return Shadow(generation.replace("\\", "/"), root, generation)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._base is not None:
+                shutil.rmtree(self._base, ignore_errors=True)
+                self._base = None
+            self._generations.clear()

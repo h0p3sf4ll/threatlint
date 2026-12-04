@@ -1,0 +1,588 @@
+"""Feature: the git directory the review tools build for a reviewed folder (not wired yet).
+
+The builder (src/threatlint/git_shadow.py, mirrored by web/lib/git-shadow.cjs) classifies a folder by
+lstat alone, reads its configuration with a strict reader of its own, and writes a generation: one
+configuration text, one packed-refs file, checked copies of the index and a few plain files, and
+one alternates line naming the repository's object store. The rows that need no git are driven by
+tests/fixtures/git-shadow-corpus.json, which the Workbench suite reads too; the rows with real git
+build scratch repositories in the test's own temporary folder and compare what git answers through
+a generation with what it answers in the repository.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+
+from threatlint import git_shadow
+
+CORPUS = json.loads(
+    (Path(__file__).parent / "fixtures" / "git-shadow-corpus.json").read_text(encoding="utf-8")
+)
+WINDOWS = os.name == "nt"
+SHA1 = "a" * 40
+OLD = 1_000_000_000
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+
+
+# --- the corpus both runtimes read -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", CORPUS["reader"], ids=lambda case: case["id"])
+def test_given_a_configuration_text_when_the_strict_reader_reads_it_then_settings_and_text_are_the_corpus(
+    case,
+):
+    settings = git_shadow.read_settings(case["config"], case["worktree"])
+    assert settings == case["settings"]
+    user = tuple(tuple(pair) for pair in case["user"])
+    assert git_shadow.config_text(settings, CORPUS["generation"], user) == case["text"]
+
+
+@pytest.mark.parametrize("case", CORPUS["refnames"], ids=lambda case: repr(case["name"]))
+def test_given_a_ref_name_when_it_is_checked_then_gits_rules_decide(case):
+    assert git_shadow.refname_ok(case["name"]) is case["ok"]
+
+
+@pytest.mark.parametrize("case", CORPUS["refs"], ids=lambda case: case["id"])
+def test_given_packed_and_loose_refs_when_the_builder_packs_them_then_the_file_is_the_corpus(case):
+    packed = None if case["packed"] is None else case["packed"].encode()
+    loose = {name: text.encode() for name, text in case["loose"].items()}
+    text, symbolic = git_shadow.packed_refs(packed, loose, case["objectFormat"])
+    assert text.decode() == case["packedRefs"]
+    assert {name: data.decode() for name, data in symbolic.items()} == case["symbolic"]
+
+
+@pytest.mark.parametrize("case", CORPUS["heads"], ids=lambda case: repr(case["text"]))
+def test_given_heads_text_when_it_is_checked_then_only_a_ref_or_an_object_id_is_served(case):
+    data = case["text"].encode()
+    assert git_shadow.head_ok(data, case["objectFormat"], case["reftable"]) is case["ok"]
+
+
+def make_link(link: Path, target: Path, kind: str) -> None:
+    if kind == "dir" and WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    try:
+        link.symlink_to(target, target_is_directory=kind == "dir")
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"symbolic links are unavailable on this system ({error.__class__.__name__})")
+
+
+def build_shape(base: Path, shape: dict) -> Path:
+    """The corpus tree under base; the reviewed folder is base/repo."""
+    root = base / "repo"
+    root.mkdir()
+
+    def place(text: str) -> str:
+        return text.replace("{root}", root.as_posix()).replace("{base}", base.as_posix())
+
+    for name, text in shape["files"].items():
+        path = Path(os.path.normpath(root / name))
+        if name.endswith("/"):
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(place(text).encode())
+    for where, target, kind in shape["links"]:
+        link = Path(os.path.normpath(root / where))
+        link.parent.mkdir(parents=True, exist_ok=True)
+        target_path = Path(place(target))
+        if kind == "dir":
+            target_path.mkdir(parents=True, exist_ok=True)
+        make_link(link, target_path, kind)
+    return root
+
+
+@pytest.mark.parametrize("shape", CORPUS["shapes"], ids=lambda shape: shape["id"])
+def test_given_a_folder_shape_when_it_is_classified_then_kind_and_reason_are_the_corpus(
+    tmp_path, shape
+):
+    root = build_shape(tmp_path, shape)
+    found = git_shadow.classify(os.path.realpath(root))
+    assert (found.kind, found.reason) == (shape["kind"], shape["reason"])
+
+
+def test_given_a_root_path_with_a_control_character_when_classified_then_it_is_not_served():
+    found = git_shadow.classify(os.path.join(os.sep, "x" + chr(10) + "y"))
+    assert (found.kind, found.reason) == ("not-served", "control-character")
+
+
+# --- generations, without git ----------------------------------------------------------------
+
+
+def hand_made_repository(base: Path) -> Path:
+    """A repository written by hand: what git init and one commit leave, minus the objects."""
+    root = base / "repo"
+    files = {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        ".git/config": "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n"
+        '[remote "origin"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+        "[core]\n\tpager = tlmark\n",
+        ".git/refs/heads/main": SHA1 + "\n",
+        ".git/refs/tags/v1": "b" * 40 + "\n",
+        ".git/packed-refs": f"# pack-refs with: peeled \n{'c' * 40} refs/heads/old\n",
+        ".git/index": "DIRC-made-up-index",
+        ".git/info/exclude": "*.log\n",
+        ".git/shallow": "d" * 40 + "\n",
+        ".git/ORIG_HEAD": SHA1 + "\n",
+        ".git/hooks/post-index-change": "#!/bin/sh\n",
+        ".git/logs/HEAD": "".join(
+            f"{'0' * 40} {SHA1} A <a@b> 1 +0000\tline {n}\n" for n in range(9000)
+        ),
+        "a.txt": "alpha\n",
+    }
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+    (root / ".git" / "objects" / "info").mkdir(parents=True)
+    (root / ".git" / "objects" / "pack").mkdir()
+    return Path(os.path.realpath(root))
+
+
+@pytest.fixture
+def builder(tmp_path):
+    made = git_shadow.ShadowBuilder(base=str(tmp_path / "shadow-parent-holder"))
+    (tmp_path / "shadow-parent-holder").mkdir()
+    yield made
+    made.close()
+
+
+def test_given_a_served_folder_when_a_generation_is_built_then_it_holds_the_checked_copies_and_nothing_else(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    shadow = builder.shadow_for(str(root))
+    generation = Path(shadow.generation)
+    assert shadow.git_dir == shadow.generation.replace("\\", "/") and "\\" not in shadow.git_dir
+    assert shadow.env == {"GIT_DIR": shadow.git_dir, "GIT_WORK_TREE": str(root)}
+    assert not git_shadow._inside(shadow.generation, str(root))
+    names = sorted(
+        path.relative_to(generation).as_posix() for path in generation.rglob("*") if path.is_file()
+    )
+    assert names == [
+        "HEAD",
+        "ORIG_HEAD",
+        "config",
+        "index",
+        "info/exclude",
+        "logs/HEAD",
+        "objects/info/alternates",
+        "packed-refs",
+        "shallow",
+    ]
+    config = (generation / "config").read_text(encoding="utf-8")
+    assert f'program = "{shadow.git_dir}/no-signature-program"' in config
+    assert "pager" not in config and "filemode = false" in config
+    assert '[remote "origin"]' in config
+    alternates = (generation / "objects" / "info" / "alternates").read_bytes()
+    assert alternates == ((root / ".git" / "objects").as_posix() + "\n").encode()
+    assert (generation / "packed-refs").read_text(encoding="utf-8") == (
+        f"# pack-refs with: sorted \n{SHA1} refs/heads/main\n{'c' * 40} refs/heads/old\n"
+        f"{'b' * 40} refs/tags/v1\n"
+    )
+    source, copy = os.stat(root / ".git" / "index"), os.stat(generation / "index")
+    assert copy.st_mtime_ns == source.st_mtime_ns
+    tail = (generation / "logs" / "HEAD").read_bytes()
+    assert 0 < len(tail) <= git_shadow.LOG_TAIL and tail.endswith(b"line 8999\n")
+    assert tail.startswith(b"0" * 40)
+
+
+@pytest.mark.parametrize("name", ["info/exclude", "shallow", "ORIG_HEAD", "logs/HEAD"])
+def test_given_an_optional_file_that_is_a_link_when_a_generation_is_built_then_it_is_absent(
+    tmp_path, builder, name
+):
+    root = hand_made_repository(tmp_path)
+    outside = tmp_path / "outside-file"
+    outside.write_text("OUTSIDE-TOKEN\n", encoding="utf-8")
+    (root / ".git" / name).unlink()
+    make_link(root / ".git" / name, outside, "file")
+    generation = Path(builder.shadow_for(str(root)).generation)
+    assert not (generation / name).exists()
+    assert all(
+        b"OUTSIDE-TOKEN" not in path.read_bytes()
+        for path in generation.rglob("*")
+        if path.is_file()
+    )
+
+
+def test_given_a_link_inside_refs_when_a_generation_is_built_then_the_folder_is_not_served(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    outside = tmp_path / "outside-ref"
+    outside.write_text(SHA1 + "\n", encoding="utf-8")
+    make_link(root / ".git" / "refs" / "heads" / "linked", outside, "file")
+    with pytest.raises(git_shadow.NotServed) as refused:
+        builder.shadow_for(str(root))
+    assert refused.value.reason == "refs"
+
+
+def test_given_a_folder_without_git_data_or_not_served_when_asked_then_none_or_the_reason(
+    tmp_path, builder
+):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert builder.shadow_for(os.path.realpath(plain)) is None
+    root = hand_made_repository(tmp_path)
+    (root / ".git" / "config").write_text("[core]\n\trepositoryformatversion = 2\n", "utf-8")
+    with pytest.raises(git_shadow.NotServed) as refused:
+        builder.shadow_for(str(root))
+    assert refused.value.reason == "format-version"
+
+
+def test_given_a_base_inside_the_reviewed_folder_when_asked_then_it_is_not_served(tmp_path):
+    root = hand_made_repository(tmp_path)
+    inside = git_shadow.ShadowBuilder(base=str(root))
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            inside.shadow_for(str(root))
+        assert refused.value.reason == "shadow-inside-root"
+    finally:
+        inside.close()
+
+
+def age(root: Path) -> None:
+    """Every folder and file of the repository gets an old time, so a change shows."""
+    for path in [root, *root.rglob("*")]:
+        os.utime(path, (OLD, OLD))
+
+
+def replace_file(path: Path, text: str) -> None:
+    """Write a file the way git writes a ref: a lock file renamed over it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    lock.write_text(text, encoding="utf-8")
+    os.replace(lock, path)
+
+
+CHANGES = {
+    "commit": lambda root: (
+        replace_file(root / ".git" / "refs" / "heads" / "main", "e" * 40 + "\n"),
+        replace_file(root / ".git" / "index", "DIRC-another-index"),
+    ),
+    "new-branch": lambda root: replace_file(
+        root / ".git" / "refs" / "heads" / "topic", SHA1 + "\n"
+    ),
+    "update-ref-in-a-new-folder": lambda root: replace_file(
+        root / ".git" / "refs" / "notes" / "commits", SHA1 + "\n"
+    ),
+    "delete": lambda root: (root / ".git" / "refs" / "tags" / "v1").unlink(),
+    "pack-refs": lambda root: (
+        replace_file(root / ".git" / "packed-refs", f"{SHA1} refs/heads/main\n"),
+        (root / ".git" / "refs" / "heads" / "main").unlink(),
+    ),
+    "checkout": lambda root: replace_file(root / ".git" / "HEAD", "ref: refs/heads/old\n"),
+}
+
+
+@pytest.mark.parametrize("change", list(CHANGES))
+def test_given_a_repository_change_when_the_fingerprint_is_taken_again_then_it_differs(
+    tmp_path, change
+):
+    root = hand_made_repository(tmp_path)
+    age(root)
+    before = git_shadow.fingerprint(git_shadow.classify(str(root)))
+    assert git_shadow.fingerprint(git_shadow.classify(str(root))) == before
+    CHANGES[change](root)
+    assert git_shadow.fingerprint(git_shadow.classify(str(root))) != before
+
+
+def test_given_an_unchanged_repository_when_asked_again_then_the_generation_is_reused_and_a_change_makes_a_new_one(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    age(root)
+    first = builder.shadow_for(str(root))
+    assert builder.shadow_for(str(root)) == first
+    made = [first.generation]
+    for number in range(4):
+        age(root)
+        replace_file(root / ".git" / "refs" / "heads" / f"b{number}", SHA1 + "\n")
+        made.append(builder.shadow_for(str(root)).generation)
+    assert len(set(made)) == 5
+    kept = [path for path in made if os.path.isdir(path)]
+    assert kept == made[-git_shadow.KEPT_GENERATIONS :]
+
+
+def test_given_four_calls_at_once_for_one_root_when_they_ask_then_one_generation_is_built(
+    tmp_path, builder, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+    builds = []
+    real = git_shadow.build_generation
+
+    def counting(*args, **kwargs):
+        builds.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(git_shadow, "build_generation", counting)
+    answers = []
+    threads = [
+        threading.Thread(target=lambda: answers.append(builder.shadow_for(str(root))))
+        for _ in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(builds) == 1 and len(set(answers)) == 1
+
+
+def test_given_a_build_that_fails_when_asked_again_then_no_half_built_generation_is_used(
+    tmp_path, builder, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+
+    def failing(root, classification, generation, user=()):
+        Path(generation, "HEAD").write_text("half\n", encoding="utf-8")
+        raise git_shadow.NotServed("index")
+
+    monkeypatch.setattr(git_shadow, "build_generation", failing)
+    with pytest.raises(git_shadow.NotServed):
+        builder.shadow_for(str(root))
+    assert list(Path(builder.base).iterdir()) == []
+
+
+def test_given_a_builder_when_it_closes_then_its_base_is_removed(tmp_path):
+    root = hand_made_repository(tmp_path)
+    made = git_shadow.ShadowBuilder()
+    shadow = made.shadow_for(str(root))
+    base = made.base
+    assert Path(shadow.generation).is_relative_to(base)
+    made.close()
+    assert not os.path.exists(base)
+
+
+def test_given_the_users_line_endings_when_a_generation_is_built_then_they_come_before_the_repositorys(
+    tmp_path,
+):
+    root = hand_made_repository(tmp_path)
+    made = git_shadow.ShadowBuilder(user=(("core.autocrlf", "true"),))
+    try:
+        config = Path(made.shadow_for(str(root)).generation, "config").read_text("utf-8")
+    finally:
+        made.close()
+    assert config.index("autocrlf = true") < config.index("filemode = false")
+
+
+# --- real git through a generation -----------------------------------------------------------
+
+
+class Git:
+    """git in the scratch folder: no system or global configuration, a private HOME."""
+
+    def __init__(self, folder: Path):
+        (folder / "home").mkdir()
+        (folder / "empty-global").write_text("", encoding="utf-8")
+        self.env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(folder / "home"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(folder / "empty-global"),
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_AUTHOR_NAME": "Scratch Author",
+            "GIT_AUTHOR_EMAIL": "author@scratch.invalid",
+            "GIT_COMMITTER_NAME": "Scratch Author",
+            "GIT_COMMITTER_EMAIL": "author@scratch.invalid",
+            "LANG": "C",
+        }
+        for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+            if WINDOWS and key in os.environ:
+                self.env[key] = os.environ[key]
+
+    def __call__(self, cwd: Path, *args: str, extra: dict | None = None, check=True) -> str:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env={**self.env, **(extra or {})},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        if check:
+            assert result.returncode == 0, result.stderr.decode(errors="replace")
+        return (result.stdout + result.stderr).decode("utf-8", "replace")
+
+    def version(self) -> tuple[int, int]:
+        text = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
+        numbers = next(part for part in text.split() if part[:1].isdigit()).split(".")
+        return int(numbers[0]), int(numbers[1])
+
+
+def commits(git: Git, root: Path, count: int = 3) -> None:
+    for number in range(count):
+        (root / f"f{number}.txt").write_text(f"line {number}\n", encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", f"commit {number}")
+
+
+def repository(git: Git, base: Path, *init: str) -> Path:
+    root = base / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main", *init)
+    git(root, "config", "core.autocrlf", "false")
+    commits(git, root)
+    git(root, "tag", "-a", "v1", "-m", "an annotated tag")
+    git(root, "tag", "light")
+    git(root, "branch", "side")
+    return Path(os.path.realpath(root))
+
+
+FOR_EACH_REF = "--format=%(refname) %(objectname) %(objecttype) %(symref) %(*objectname)"
+
+
+def same_refs(git: Git, root: Path, shadow: git_shadow.Shadow) -> None:
+    for args in (["for-each-ref", FOR_EACH_REF], ["rev-parse", "HEAD"], ["log", "--oneline"]):
+        assert git(root, *args, extra=shadow.env) == git(root, *args), args
+
+
+SHAPES = {
+    "loose": lambda git, root: None,
+    "packed": lambda git, root: git(root, "pack-refs", "--all"),
+    "mixed": lambda git, root: (
+        git(root, "pack-refs", "--all"),
+        git(root, "branch", "after-pack"),
+        git(root, "update-ref", "refs/heads/side", "HEAD~1"),
+        git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main"),
+    ),
+    "shallow": lambda git, root: (
+        root.joinpath(".git", "shallow").write_text(
+            git(root, "rev-parse", "HEAD~1").strip() + "\n", encoding="utf-8"
+        )
+    ),
+}
+
+
+@needs_git
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_given_a_repository_shape_when_git_reads_it_through_a_generation_then_every_ref_answers_the_same(
+    tmp_path, builder, shape
+):
+    git = Git(tmp_path)
+    root = repository(git, tmp_path)
+    SHAPES[shape](git, root)
+    same_refs(git, root, builder.shadow_for(str(root)))
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("init", "since"),
+    [(("--object-format=sha256",), (2, 29)), (("--ref-format=reftable",), (2, 45))],
+    ids=["sha256", "reftable"],
+)
+def test_given_a_sha256_or_reftable_repository_when_git_reads_it_through_a_generation_then_every_ref_answers_the_same(
+    tmp_path, builder, init, since
+):
+    git = Git(tmp_path)
+    if git.version() < since:
+        pytest.skip(f"needs git {since[0]}.{since[1]} or later")
+    root = repository(git, tmp_path, *init)
+    same_refs(git, root, builder.shadow_for(str(root)))
+
+
+@needs_git
+def test_given_a_linked_worktree_when_git_reads_it_through_a_generation_then_it_answers_as_the_worktree(
+    tmp_path, builder
+):
+    git = Git(tmp_path)
+    main = repository(git, tmp_path)
+    git(main, "worktree", "add", "-q", "-b", "topic", str(tmp_path / "wt"))
+    worktree = Path(os.path.realpath(tmp_path / "wt"))
+    found = git_shadow.classify(str(worktree))
+    assert found.kind == "served" and found.linked
+    shadow = builder.shadow_for(str(worktree))
+    same_refs(git, worktree, shadow)
+    assert git(worktree, "status", extra=shadow.env) == git(worktree, "status")
+    # A per-worktree ref (refs/bisect) lives in the admin folder, the main checkout's in its own.
+    git(main, "update-ref", "refs/bisect/bad", "HEAD~2")
+    git(worktree, "update-ref", "refs/bisect/bad", "HEAD~1")
+    same_refs(git, worktree, builder.shadow_for(str(worktree)))
+
+
+@needs_git
+def test_given_a_same_size_change_in_the_second_of_the_index_write_when_status_runs_through_a_generation_then_it_shows(
+    tmp_path, builder
+):
+    git = Git(tmp_path)
+    root = repository(git, tmp_path)
+    stamp = 1_700_000_000
+    os.utime(root / "f0.txt", (stamp, stamp))
+    git(root, "update-index", "--refresh")
+    os.utime(root / ".git" / "index", (stamp, stamp))
+    (root / "f0.txt").write_text("LINE 0\n", encoding="utf-8")
+    os.utime(root / "f0.txt", (stamp, stamp))
+    shadow = builder.shadow_for(str(root))
+    assert git(root, "status", "--porcelain", extra=shadow.env) == " M f0.txt\n"
+    assert git(root, "status", "--porcelain") == " M f0.txt\n"
+
+
+@needs_git
+def test_given_a_detached_head_when_status_runs_through_a_generation_then_it_says_so(
+    tmp_path, builder
+):
+    git = Git(tmp_path)
+    root = repository(git, tmp_path)
+    git(root, "checkout", "-q", "--detach", "HEAD~1")
+    short = git(root, "rev-parse", "--short", "HEAD").strip()
+    output = git(root, "status", extra=builder.shadow_for(str(root)).env)
+    assert output.startswith(f"HEAD detached at {short}\n")
+
+
+@needs_git
+def test_given_a_sparse_checkout_when_status_runs_through_a_generation_then_it_prints_the_sparse_line(
+    tmp_path, builder
+):
+    git = Git(tmp_path)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    for folder in ("kept", "dropped"):
+        (root / folder).mkdir()
+        (root / folder / "x.txt").write_text(f"{folder}\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "two folders")
+    git(root, "sparse-checkout", "set", "kept")
+    root = Path(os.path.realpath(root))
+    plain = git(root, "status")
+    assert "You are in a sparse checkout with 50% of tracked files present." in plain
+    assert git(root, "status", extra=builder.shadow_for(str(root)).env) == plain
+
+
+@needs_git
+def test_given_a_repository_that_names_programs_when_git_reads_it_through_a_generation_then_none_starts(
+    tmp_path, builder
+):
+    git = Git(tmp_path)
+    root = repository(git, tmp_path)
+    marker = (tmp_path / "markers" / "fired").as_posix()
+    script = tmp_path / "bin" / "tlmark"
+    script.parent.mkdir()
+    (tmp_path / "markers").mkdir()
+    script.write_text(f'#!/bin/sh\necho "$0" >> "{marker}"\n', encoding="utf-8", newline="\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    (root / ".git" / "hooks" / "post-index-change").write_text(
+        f'#!/bin/sh\necho hook >> "{marker}"\n', encoding="utf-8", newline="\n"
+    )
+    (root / ".gitattributes").write_text("*.txt diff=tl filter=tl\n", encoding="utf-8")
+    with (root / ".git" / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(
+            f'[diff "tl"]\n\ttextconv = {script.as_posix()}\n[filter "tl"]\n'
+            f"\tclean = {script.as_posix()}\n[core]\n\tfsmonitor = {script.as_posix()}\n"
+        )
+    os.utime(root / "f0.txt", (2_000_000_000, 2_000_000_000))
+    shadow = builder.shadow_for(str(root))
+    for args in (["status"], ["diff"], ["log", "-p", "-1"], ["blame", "f0.txt"]):
+        git(root, *args, extra={**shadow.env, "GIT_OPTIONAL_LOCKS": "1"}, check=False)
+    assert not (tmp_path / "markers" / "fired").exists()
