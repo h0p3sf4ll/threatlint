@@ -1284,6 +1284,42 @@ def _inside(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
+def generation_manifest(generation: str) -> dict | None:
+    """Every folder and file of a generation, each file with its size and SHA-256, or None when
+    anything there is a link or neither a folder nor a regular file (or cannot be read). The
+    builder records it after a build and compares it before it hands the generation out again
+    (before each git start), so a file another local principal wrote, changed or removed there
+    (a configuration, info/attributes, a hooks folder) makes a new build instead of reaching git.
+    One walk that follows nothing; the Workbench's generationManifest is the same."""
+    folders: list[str] = []
+    files: dict[str, list] = {}
+    pending = [""]
+    try:
+        while pending:
+            relative = pending.pop()
+            with os.scandir(os.path.join(generation, relative)) as entries:
+                listed = list(entries)
+            for entry in listed:
+                info = entry.stat(follow_symlinks=False)
+                name = f"{relative}/{entry.name}" if relative else entry.name
+                if is_link(info):
+                    return None
+                if stat.S_ISDIR(info.st_mode):
+                    folders.append(name)
+                    pending.append(name)
+                elif stat.S_ISREG(info.st_mode):
+                    digest = hashlib.sha256()
+                    with open(entry.path, "rb") as handle:
+                        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    files[name] = [info.st_size, digest.hexdigest()]
+                else:
+                    return None
+    except OSError:
+        return None
+    return {"folders": sorted(folders), "files": dict(sorted(files.items()))}
+
+
 class ShadowBuilder:
     """One generation per fingerprint of each root under a base folder of the builder's own, made
     on first use outside every reviewed folder and removed at exit; a lock per root, so the four
@@ -1306,6 +1342,8 @@ class ShadowBuilder:
         self._lock = threading.Lock()
         self._roots: dict[str, threading.Lock] = {}
         self._generations: dict[str, list[tuple[str, str]]] = {}
+        # What each generation held when it was built (generation_manifest).
+        self._manifests: dict[str, dict] = {}
         self._folder_links: dict[str, bool] = {}
 
     @property
@@ -1341,9 +1379,16 @@ class ShadowBuilder:
             print_ = fingerprint(classification, self._user)
             key = os.path.normcase(root)
             known = self._generations.setdefault(key, [])
-            for made_print, generation in known:
-                if made_print == print_ and os.path.isdir(generation):
+            for made_print, generation in list(known):
+                if made_print != print_:
+                    continue
+                recorded = self._manifests.get(generation)
+                if recorded is not None and generation_manifest(generation) == recorded:
                     return Shadow(generation.replace("\\", "/"), root, generation)
+                # Changed (or gone) since its build: never handed out again, built anew below.
+                known.remove((made_print, generation))
+                self._manifests.pop(generation, None)
+                remove_tree(generation)
             problem = objects_problem(classification.common_dir)
             if problem:
                 raise NotServed(problem)
@@ -1357,12 +1402,17 @@ class ShadowBuilder:
                 entries = self._check_index(root, generation)
                 source = os.path.join(classification.git_dir, "index")
                 self._skip_submodules(generation, source, entries)
+                manifest = generation_manifest(generation)
+                if manifest is None:
+                    raise NotServed("generation")
             except BaseException:
                 remove_tree(generation)
                 raise
             known.append((print_, generation))
+            self._manifests[generation] = manifest
             for _old_print, old in known[:-KEPT_GENERATIONS]:
                 remove_tree(old)
+                self._manifests.pop(old, None)
             del known[:-KEPT_GENERATIONS]
             return Shadow(generation.replace("\\", "/"), root, generation)
 
@@ -1408,4 +1458,5 @@ class ShadowBuilder:
                 remove_tree(self._base)
                 self._base = None
             self._generations.clear()
+            self._manifests.clear()
             self._folder_links.clear()

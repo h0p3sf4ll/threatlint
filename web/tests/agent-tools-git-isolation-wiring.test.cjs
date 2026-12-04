@@ -539,6 +539,18 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.equal(output, OUTSIDE);
   });
 
+  it('Scenario: Given the tool own git directory changed after its build when the Bash tool runs git again then git reads it as built', async () => {
+    const { root } = scratchRepository(folder);
+    const tools = loadRealTools();
+    const first = await tools.executeTool('Bash', { command: 'git log -1 --format=%s' }, root);
+    assert.equal(first, 'base\n');
+    const { generation } = await tools.gitShadowFor(root);
+    fs.appendFileSync(path.join(generation, 'config'), '[pretty]\n\tmine = format:TAMPERED-%h\n');
+    const reply = await tools.executeTool('Bash', { command: 'git log -1 --pretty=mine' }, root);
+    assert.ok(!reply.includes('TAMPERED'), reply);
+    assert.ok(reply.includes('invalid --pretty format: mine'), reply);
+  });
+
   it('Scenario: Given a multi-pack-index that names a pack beside the folder when the Bash tool runs git show then plain git prints the outside blob and the tool does not', async t => {
     const { blob, packName } = handPack(path.join(folder, 'outside-pack'), `${TOKEN} midx\n`);
     const { root } = scratchRepository(folder, 'hostile');

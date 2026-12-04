@@ -284,6 +284,23 @@ def test_given_a_repository_when_bash_runs_git_then_git_answers_from_it_and_name
 
 
 @needs_git
+def test_given_the_tools_own_git_directory_changed_after_its_build_when_bash_runs_git_again_then_git_reads_it_as_built(
+    tmp_path, monkeypatch
+):
+    """Another local principal that can write the tool's own git directory adds a pretty alias to
+    its configuration between two calls: the builder verifies what it wrote before git starts and
+    builds the generation again, so git never reads the alias."""
+    root = committed(tmp_path, monkeypatch)
+    assert agent_tools._tool_bash(str(root), "git log -1 --format=%s") == "base\n"
+    generation = Path(agent_tools._git_shadow_for(str(root)).generation)
+    with (generation / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("[pretty]\n\tmine = format:TAMPERED-%h\n")
+    reply = agent_tools._tool_bash(str(root), "git log -1 --pretty=mine")
+    assert "TAMPERED" not in reply, reply
+    assert "invalid --pretty format: mine" in reply, reply
+
+
+@needs_git
 def test_given_a_repository_whose_configuration_names_an_outside_work_tree_when_bash_runs_git_status_then_git_answers_from_the_reviewed_folder(
     tmp_path, monkeypatch
 ):

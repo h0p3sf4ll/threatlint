@@ -466,6 +466,46 @@ describe('Feature: generations of the tool own git directory', () => {
     );
   });
 
+  const contentsOf = generation =>
+    Object.fromEntries(
+      filesUnder(generation).map(name => [
+        name,
+        fs.readFileSync(path.join(generation, name), 'hex'),
+      ]),
+    );
+  const tampers = {
+    'config-appended': generation =>
+      fs.appendFileSync(path.join(generation, 'config'), '[pretty]\n\tmine = format:TAMPERED-%h\n'),
+    'same-size-head': generation => {
+      const head = path.join(generation, 'HEAD');
+      fs.writeFileSync(head, fs.readFileSync(head, 'utf8').replace('main', 'evil'));
+    },
+    'attributes-added': generation =>
+      fs.writeFileSync(path.join(generation, 'info', 'attributes'), '* diff=tampered\n'),
+    'hooks-folder-added': generation => fs.mkdirSync(path.join(generation, 'hooks')),
+    'config-worktree-added': generation =>
+      fs.writeFileSync(path.join(generation, 'config.worktree'), '[core]\n\tbare = true\n'),
+    'file-removed': generation => fs.rmSync(path.join(generation, 'packed-refs')),
+  };
+  for (const [tamper, apply] of Object.entries(tampers)) {
+    it(`Scenario: Given a generation changed after its build (${tamper}) when asked again then it is built again as it was`, async () => {
+      const root = handMadeRepository(folder);
+      const first = await builder.shadowFor(root);
+      const before = contentsOf(first.generation);
+      apply(first.generation);
+      const again = await builder.shadowFor(root);
+      assert.deepEqual(contentsOf(again.generation), before);
+      assert.ok(!fs.existsSync(path.join(again.generation, 'hooks')));
+    });
+  }
+
+  it('Scenario: Given an unchanged generation when asked again then it is handed out without a build', async t => {
+    const root = handMadeRepository(folder);
+    const first = await builder.shadowFor(root);
+    t.mock.method(shadow, 'buildGeneration', () => assert.fail('built'));
+    assert.deepEqual(await builder.shadowFor(root), first);
+  });
+
   for (const name of ['info/exclude', 'shallow', 'ORIG_HEAD', 'logs/HEAD']) {
     it(`Scenario: Given ${name} as a link when a generation is built then it is absent`, async t => {
       const root = handMadeRepository(folder);

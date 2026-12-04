@@ -612,7 +612,12 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   worker sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where
   the clones also live, each in a folder of its own: the builder checks that
   its base is writable and that each reviewed folder and the base lie outside
-  each other.
+  each other. Both builders record every folder and file of a generation
+  they built, each file with its size and SHA-256, and compare that record
+  before they hand the generation out again (before each git start): a
+  generation changed since its build (a configuration, `info/attributes` or
+  a hooks folder added by another local account that can write there) is
+  removed and built anew, and git never reads it.
 - Every spelling of the tool's folder in git's answer (the Workbench's
   `Command failed` text included) is written `.git`, as git writes a
   repository's own: `git rev-parse --git-common-dir` prints `.git`,

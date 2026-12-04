@@ -1283,6 +1283,44 @@ function linkLeadsOutside(root, folder, name) {
 // --- generations -------------------------------------------------------------------------------
 
 /**
+ * Every folder and file of a generation, each file with its size and SHA-256, or null when anything
+ * there is a link or neither a folder nor a regular file (or cannot be read). The builder records
+ * it after a build and compares it before it hands the generation out again (before each git
+ * start), so a file another local principal wrote, changed or removed there (a configuration,
+ * info/attributes, a hooks folder) makes a new build instead of reaching git. One walk that follows
+ * nothing; git_shadow.py generation_manifest is the same.
+ */
+function generationManifest(generation) {
+  const folders = [];
+  const files = {};
+  const pending = [''];
+  try {
+    while (pending.length) {
+      const relative = pending.pop();
+      for (const entry of fs.readdirSync(path.join(generation, relative), {
+        withFileTypes: true,
+      })) {
+        const name = relative ? `${relative}/${entry.name}` : entry.name;
+        if (entry.isSymbolicLink()) return null;
+        if (entry.isDirectory()) {
+          folders.push(name);
+          pending.push(name);
+        } else if (entry.isFile()) {
+          const data = fs.readFileSync(path.join(generation, name));
+          files[name] = [data.length, crypto.createHash('sha256').update(data).digest('hex')];
+        } else return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  const sortedFiles = Object.fromEntries(
+    Object.entries(files).sort(([left], [right]) => byBytes(left, right)),
+  );
+  return JSON.stringify({ folders: folders.sort(byBytes), files: sortedFiles });
+}
+
+/**
  * One generation per fingerprint of each root under a base folder of the builder's own, made on
  * first use outside every reviewed folder and removed at exit (or at close). The builds of one
  * root run one after another behind one promise, so calls made at once build a generation once.
@@ -1339,8 +1377,16 @@ function createShadowBuilder({
     const key = normcase(root);
     if (!generations.has(key)) generations.set(key, []);
     const known = generations.get(key);
-    const made = known.find(([seen, generation]) => seen === print && fs.existsSync(generation));
-    if (made) return shadow(made[1], root);
+    for (const [seen, made, manifest] of [...known]) {
+      if (seen !== print) continue;
+      if (generationManifest(made) === manifest) return shadow(made, root);
+      // Changed (or gone) since its build: never handed out again, built anew below.
+      known.splice(
+        known.findIndex(([, each]) => each === made),
+        1,
+      );
+      fs.rmSync(made, { recursive: true, force: true });
+    }
     const problem = objectsProblem(classification.commonDir);
     if (problem) throw new NotServed(problem);
     const label = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
@@ -1348,16 +1394,19 @@ function createShadowBuilder({
     // A folder left by a build that failed is never reused: only a finished build is known.
     fs.rmSync(generation, { recursive: true, force: true });
     fs.mkdirSync(generation);
+    let manifest;
     try {
       module.exports.buildGeneration(root, classification, generation, user);
       const entries = await checkIndex(root, generation, list);
       const source = path.join(classification.gitDir, 'index');
       await skipSubmodules(generation, source, entries, mark);
+      manifest = generationManifest(generation);
+      if (manifest === null) throw new NotServed('generation');
     } catch (error) {
       fs.rmSync(generation, { recursive: true, force: true });
       throw error;
     }
-    known.push([print, generation]);
+    known.push([print, generation, manifest]);
     for (const [, old] of known.slice(0, -KEPT_GENERATIONS))
       fs.rmSync(old, { recursive: true, force: true });
     known.splice(0, Math.max(0, known.length - KEPT_GENERATIONS));

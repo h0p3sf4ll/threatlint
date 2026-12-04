@@ -613,6 +613,63 @@ def test_given_an_unchanged_repository_when_asked_again_then_the_generation_is_r
     assert kept == made[-git_shadow.KEPT_GENERATIONS :]
 
 
+def append_bytes(path: Path, data: bytes) -> None:
+    with path.open("ab") as handle:
+        handle.write(data)
+
+
+TAMPERS = {
+    "config-appended": lambda generation: append_bytes(
+        Path(generation, "config"), b"[pretty]\n\tmine = format:TAMPERED-%h\n"
+    ),
+    "same-size-head": lambda generation: Path(generation, "HEAD").write_bytes(
+        Path(generation, "HEAD").read_bytes().replace(b"main", b"evil")
+    ),
+    "attributes-added": lambda generation: Path(generation, "info", "attributes").write_text(
+        "* diff=tampered\n"
+    ),
+    "hooks-folder-added": lambda generation: Path(generation, "hooks").mkdir(),
+    "config-worktree-added": lambda generation: Path(generation, "config.worktree").write_text(
+        "[core]\n\tbare = true\n"
+    ),
+    "file-removed": lambda generation: Path(generation, "packed-refs").unlink(),
+}
+
+
+@pytest.mark.parametrize("tamper", list(TAMPERS))
+def test_given_a_generation_changed_after_its_build_when_asked_again_then_it_is_built_again_as_it_was(
+    tmp_path, builder, tamper
+):
+    """Each file the builder wrote is recorded with its size and hash and verified before the
+    generation is handed out again (before each git start): another local principal that could
+    write there changes nothing git reads."""
+    root = hand_made_repository(tmp_path)
+    first = builder.shadow_for(str(root))
+    files = {
+        path.relative_to(first.generation).as_posix(): path.read_bytes()
+        for path in Path(first.generation).rglob("*")
+        if path.is_file()
+    }
+    TAMPERS[tamper](first.generation)
+    again = builder.shadow_for(str(root))
+    rebuilt = {
+        path.relative_to(again.generation).as_posix(): path.read_bytes()
+        for path in Path(again.generation).rglob("*")
+        if path.is_file()
+    }
+    assert rebuilt == files
+    assert not Path(again.generation, "hooks").exists()
+
+
+def test_given_an_unchanged_generation_when_asked_again_then_it_is_handed_out_without_a_build(
+    tmp_path, builder, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+    first = builder.shadow_for(str(root))
+    monkeypatch.setattr(git_shadow, "build_generation", lambda *a, **k: pytest.fail("built"))
+    assert builder.shadow_for(str(root)) == first
+
+
 def test_given_four_calls_at_once_for_one_root_when_they_ask_then_one_generation_is_built(
     tmp_path, builder, monkeypatch
 ):
