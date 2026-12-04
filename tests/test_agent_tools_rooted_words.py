@@ -380,6 +380,15 @@ CORPUS = [
     ("cat Q:src/../../c/x", "outside", "runs"),
     ("cat Q:..", "outside", "runs"),
     ("cat C:../../../tl-fake/repo/src/app.py", "runs", "outside"),
+    # After "--" a word that starts with "-" is an operand the program opens. Defect, pinned as it
+    # is today: the check judges no word that starts with "-", so these climb out of the folder at
+    # every root (the MSYS2 cat applies each ".." to its own path of the folder).
+    ("cat -- -x/../../c/Windows/win.ini", "runs", "runs"),
+    ("cat -- -x/../../../Windows/win.ini", "runs", "runs"),
+    ("grep -rn x -- -x/../../c/Users", "runs", "runs"),
+    ("head -n 1 -- -n/../../c/x", "runs", "runs"),
+    ("cat -- -x/app.py", "runs", "runs"),
+    ("git log -- -x/../../c/x", "runs", "runs"),
     # git reads ".." the Win32 way, as the checks do (the measurement above).
     ("git log -- ../c/x", "outside", "runs"),
     ("git ls-files ..", "outside", "runs"),
@@ -613,3 +622,30 @@ def test_given_a_word_that_climbs_above_a_share_root_given_as_text_when_cat_and_
         # git reads ".." the Win32 way, as the check does, so its verdict is the containment check's.
         assert _verdict(root, "git log -- " + word) == "runs", root
         assert share_validator.asked() <= {"log", "--", ".."}, root
+
+
+def test_given_a_dash_leading_operand_that_climbs_above_a_share_root_given_as_text_when_cat_names_it_after_an_end_of_options_marker_then_the_verdict_is_as_recorded(
+    share_validator,
+):
+    for root in SHARE_ROOTS:
+        share_validator.clear()
+        # Defect, pinned as it is today: no word that starts with "-" is judged as a path.
+        assert _verdict(root, "cat -- -x/../../c/Windows/win.ini") == "runs", root
+        assert share_validator.decided == [], root
+        assert share_validator.asked() <= {"--"}, root
+
+
+def test_given_a_folder_named_like_an_option_when_a_word_after_an_end_of_options_marker_climbs_through_it_out_of_the_root_then_the_verdict_is_as_recorded_on_every_system(
+    tmp_path,
+):
+    # Made-up names in the test's own folder: repo/-x exists, and the file beside repo is outside.
+    repo = tmp_path / "repo"
+    (repo / "-x").mkdir(parents=True)
+    (repo / "-x" / "app.py").write_text("inside\n", encoding="ascii")
+    (tmp_path / "tl-outside-5c1e.txt").write_text("outside\n", encoding="ascii")
+    # Defect, pinned as it is today: cat opens -x/../../tl-outside-5c1e.txt, a file outside the
+    # root, and the check judges no word that starts with "-".
+    assert agent_tools._validate_bash(str(repo), "cat -- -x/../../tl-outside-5c1e.txt")
+    assert agent_tools._validate_bash(str(repo), "cat -- -x/app.py")
+    assert agent_tools._validate_bash(str(repo), "grep -e/api -- -x/app.py")
+    assert agent_tools._validate_bash(str(repo), "cut -d/ -f2 -- -x/app.py")

@@ -207,6 +207,14 @@ const CORPUS = [
   ['cat {drive}..', 'outside', 'runs', 'outside'],
   ['cat {other}../c/x', 'outside', 'outside', 'runs'],
   ['cat {drive}../../../tl-fake/repo/src/a.js', 'runs', 'runs', 'outside'],
+  // After '--' a word that starts with '-' is an operand the program opens: pathOperands judges the
+  // whole argument too, so one that climbs out of the folder is refused at every root.
+  ['cat -- -x/../../c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['cat -- -x/../../../Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['grep -rn x -- -x/../../c/Users', 'outside', 'outside', 'outside'],
+  ['head -n 1 -- -n/../../c/x', 'outside', 'outside', 'outside'],
+  // A tail of this cluster is the rooted word /a.js, refused by the rule above.
+  ['cat -- -x/a.js', 'outside', 'outside', 'outside'],
   // git reads '..' the Win32 way, as the checks do (the measurement).
   ['git log -- ../c/x', 'outside', 'runs', 'runs'],
   ['git ls-files ..', 'outside', 'runs', 'runs'],
