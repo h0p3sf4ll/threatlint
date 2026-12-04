@@ -24,6 +24,8 @@ from threatlint.kernel.program_search import with_program_search
 
 WINDOWS = os.name == "nt"
 CONTENT = "tl-probe-content-5c1e"
+# The real calls, taken before any stand-in replaces them.
+_REAL_FILE_SYSTEM_CALLS = (os.stat, os.lstat, os.path.exists)
 
 
 def _msys2_program(name: str) -> str:
@@ -289,21 +291,34 @@ def text_file_system(monkeypatch):
     import stat as stat_module
 
     present: set[str] = set()
+    # Every path a stand-in was asked about, as given: the real call it stands for never runs.
+    asked: list[str] = []
 
     def key(path) -> str:
         return ntpath.normcase(ntpath.normpath(os.fspath(path)))
 
     def stat(path, *args, **kwargs):
+        asked.append(os.fspath(path))
         if key(path) in present:
             return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
         raise FileNotFoundError(2, "answered on text", os.fspath(path))
 
+    def exists(path) -> bool:
+        try:
+            stat(path)
+        except FileNotFoundError:
+            return False
+        return True
+
     monkeypatch.setattr(os, "stat", stat)
     monkeypatch.setattr(os, "lstat", stat)
+    # A newer pathlib asks os.path.exists (on Windows a C function that never calls os.stat).
+    for name in ("exists", "lexists", "isfile", "isdir"):
+        monkeypatch.setattr(os.path, name, exists)
     monkeypatch.setattr(os.path, "realpath", lambda path, *a, **k: ntpath.normpath(os.fspath(path)))
     monkeypatch.setattr(os, "readlink", lambda *a, **k: pytest.fail("readlink"))
     monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
-    return SimpleNamespace(present=present, key=key)
+    return SimpleNamespace(present=present, key=key, asked=asked)
 
 
 def _verdict(root: str, command: str) -> str:
@@ -379,12 +394,14 @@ def test_given_a_word_when_asked_whether_it_is_rooted_without_a_drive_then_only_
 
 @pytest.mark.parametrize("word", ROOTED_WORDS)
 def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_name_it_then_cat_is_refused_and_git_keeps_the_containment_verdict(
-    monkeypatch, word
+    text_file_system, monkeypatch, word
 ):
     # Windows is stood in for and the two steps that touch the file system are replaced: the link
     # walk finds no link, and the containment check decides on the text alone (what resolve() and
-    # is_relative_to decide for a path without links). The share word reaches no real call, and
-    # every word here holds a slash, so the validator asks nothing exists.
+    # is_relative_to decide for a path without links). The validator still asks whether a word
+    # without a slash exists under the root (git's "log" and "--"): text_file_system answers that
+    # on the text, so no share word reaches a real file-system call, which on Windows would look
+    # the made-up host up over the network.
     from pathlib import PureWindowsPath
 
     decided = []
@@ -398,9 +415,9 @@ def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_nam
     monkeypatch.setattr(agent_tools, "_WINDOWS", True)
     monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", lambda root, full: False)
     monkeypatch.setattr(agent_tools, "_repository_path", contained)
-    monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
     for root in SHARE_ROOTS:
         decided.clear()
+        text_file_system.asked.clear()
         # On its text the word lands inside the share (the reading before the rule took it so), and
         # the rule refuses it before the containment check is asked.
         assert PureWindowsPath(agent_tools._windows_reading(root, word)).is_relative_to(root)
@@ -410,3 +427,7 @@ def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_nam
         # git reads the word as the check does, so its verdict is the containment check's.
         assert _verdict(root, "git log -- '" + word + "'") == "runs", root
         assert decided == [agent_tools._windows_reading(root, word)], root
+        # Each share path the validator asked about went to the stand-in, never to the real call.
+        current = (os.stat, os.lstat, os.path.exists)
+        assert all(now is not real for now, real in zip(current, _REAL_FILE_SYSTEM_CALLS))
+        assert {PureWindowsPath(p).name for p in text_file_system.asked} == {"log", "--"}, root
