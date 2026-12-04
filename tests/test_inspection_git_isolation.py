@@ -763,10 +763,16 @@ ROWS = [
     # name of its copy of the index (no git starts).
     Row("crafted-index-diff", crafted_index("git diff"), CLOSED),
     Row("crafted-index-grep", crafted_index(f"git grep -n {TOKEN}"), CLOSED),
-    # (f) a submodule's own filter, when git looks into the submodule: open.
-    Row("submodule-describe-dirty", submodule_filter("git describe --dirty --always"), OPEN),
-    Row("submodule-status", submodule_filter("git status"), OPEN),
-    Row("submodule-status-ignore-sub-none", submodule_filter("git status --ignore-sub=none"), OPEN),
+    # (f) a submodule's own filter, when git looks into the submodule: closed by the tool's copy of
+    # the index, whose submodule entries are marked skip-worktree, so git opens no submodule.
+    Row("submodule-describe-dirty", submodule_filter("git describe --dirty --always"), CLOSED),
+    Row("submodule-status", submodule_filter("git status"), CLOSED),
+    Row(
+        "submodule-status-ignore-sub-none", submodule_filter("git status --ignore-sub=none"), CLOSED
+    ),
+    Row("submodule-status-porcelain", submodule_filter("git status --porcelain"), CLOSED),
+    Row("submodule-diff", submodule_filter("git diff"), CLOSED),
+    Row("submodule-diff-head", submodule_filter("git diff HEAD"), CLOSED),
     # Closed by the table's diff.submodule, status.submoduleSummary and submodule.recurse.
     Row("submodule-external-diff-show", submodule_external_diff("git show"), CLOSED),
     Row("submodule-external-diff-log-p", submodule_external_diff("git log -p -1"), CLOSED),

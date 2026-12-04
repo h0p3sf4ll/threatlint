@@ -445,6 +445,55 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.equal(output, OUTSIDE);
   });
 
+  // git describe --dirty is proven in the command line suite: the process guard here allows only
+  // the subcommands the suite needs, and describe is not one of them.
+  for (const [command, words] of [
+    ['git status --porcelain', ['status', '--porcelain']],
+    [
+      'git status --porcelain --ignore-submodules=none',
+      ['status', '--porcelain', '--ignore-submodules=none'],
+    ],
+    ['git diff', ['diff']],
+  ]) {
+    it(`Scenario: Given a submodule with a dirty work tree and a split index when the Bash tool runs ${command} then plain git looks into the submodule and the tool's git does not, and the repository's index files are unchanged`, async t => {
+      const { root, git } = scratchRepository(folder, 'super');
+      const sub = path.join(root, 'sub');
+      fs.mkdirSync(sub);
+      const subEnv = { ...gitEnvironment(), HOME: path.join(folder, 'home') };
+      const subGit = (...args) =>
+        childProcess
+          .execFileSync('git', args, { cwd: sub, env: subEnv, encoding: 'utf8', windowsHide: true })
+          .trim();
+      subGit('init', '-q', '-b', 'main');
+      write(path.join(sub, 's.txt'), 'sub one\n');
+      subGit('add', '-A');
+      subGit('commit', '-q', '--no-verify', '-m', 'sub');
+      const pointer = subGit('rev-parse', 'HEAD');
+      write(
+        path.join(root, '.gitmodules'),
+        '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n',
+      );
+      git('add', '.gitmodules');
+      git('update-index', '--add', '--cacheinfo', `160000,${pointer},sub`);
+      git('commit', '-q', '--no-verify', '-m', 'add sub');
+      git('update-index', '--split-index');
+      write(path.join(sub, 's.txt'), 'sub one\nsub dirty\n');
+      const indexFiles = () =>
+        fs
+          .readdirSync(path.join(root, '.git'))
+          .filter(name => name.includes('index'))
+          .sort()
+          .map(name => [name, fs.readFileSync(path.join(root, '.git', name)).toString('base64')]);
+      const before = indexFiles();
+      assert.ok(before.some(([name]) => name.startsWith('sharedindex.')));
+      const control = plainGit(folder, root, words);
+      if (!/sub|dirty/.test(control)) return t.skip(`plain git does not look into it: ${control}`);
+      const output = await loadRealTools().executeTool('Bash', { command }, root);
+      assert.doesNotMatch(output, /sub|dirty/);
+      assert.deepEqual(indexFiles(), before);
+    });
+  }
+
   it('Scenario: Given info/grafts as a link to an outside file when the Bash tool runs git log then the outside text is not read', async t => {
     const { root } = scratchRepository(folder);
     const target = write(path.join(folder, 'outside', 'grafts'), `${TOKEN}\n`);

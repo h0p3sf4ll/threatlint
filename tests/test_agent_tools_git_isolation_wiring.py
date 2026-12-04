@@ -325,6 +325,44 @@ def test_given_an_index_entry_below_a_folder_link_that_stays_inside_when_bash_ru
     assert agent_tools._tool_bash(str(root), "git log -1 --format=%s") == "linked\n"
 
 
+def superproject_with_split_index(tmp_path: Path, monkeypatch) -> Path:
+    """A repository with a split index and a submodule whose work tree is dirty."""
+    root = committed(tmp_path, monkeypatch)
+    env = scratch_env(tmp_path)
+    sub = root / "sub"
+    sub.mkdir()
+    git(sub, env, "init", "-q", "-b", "main")
+    write(sub / "s.txt", "sub one\n")
+    git(sub, env, "add", "-A")
+    git(sub, env, "commit", "-q", "-m", "sub")
+    pointer = git(sub, env, "rev-parse", "HEAD").strip()
+    write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n')
+    git(root, env, "add", ".gitmodules")
+    git(root, env, "update-index", "--add", "--cacheinfo", f"160000,{pointer},sub")
+    git(root, env, "commit", "-q", "-m", "add sub")
+    git(root, env, "update-index", "--split-index")
+    write(sub / "s.txt", "sub one\nsub dirty\n")
+    return root
+
+
+@needs_git
+def test_given_a_submodule_with_a_dirty_work_tree_when_bash_runs_git_status_then_git_opens_no_submodule_and_the_repositorys_index_files_are_unchanged(
+    tmp_path, monkeypatch
+):
+    root = superproject_with_split_index(tmp_path, monkeypatch)
+    before = {p.name: p.read_bytes() for p in (root / ".git").glob("*index*")}
+    assert any(name.startswith("sharedindex.") for name in before)
+    assert agent_tools._tool_bash(str(root), "git status --porcelain") == ""
+    assert agent_tools._tool_bash(str(root), "git diff") == ""
+    assert agent_tools._tool_bash(str(root), "git ls-files -v sub") == "S sub\n"
+    after = {p.name: p.read_bytes() for p in (root / ".git").glob("*index*")}
+    assert after == before
+    # The copy keeps the source index's times after git marked it.
+    shadow = agent_tools._git_shadow_for(str(root))
+    copied = os.stat(os.path.join(shadow.generation, "index")).st_mtime_ns
+    assert copied <= os.stat(root / ".git" / "index").st_mtime_ns
+
+
 @needs_git
 def test_given_a_folder_without_git_data_when_bash_runs_git_diff_of_two_files_then_git_prints_their_diff(
     tmp_path, monkeypatch

@@ -508,6 +508,18 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   device word, or lies below a folder link (a junction or symbolic link) that
   leads outside the folder, nor one whose index git cannot list: such a name
   would make `git diff` or `git grep` read a file outside the folder.
+- Submodules: when the listing shows submodule entries (mode `160000`), the
+  builder marks them skip-worktree in its copy of the index with one
+  `git update-index --skip-worktree -z --stdin` (again for the generation
+  alone, so the write reaches only the copy, which keeps the source index's
+  times). git then opens no submodule to compare its work tree, whatever
+  `.gitmodules` or an option such as `--ignore-submodules=none` says: no
+  child git runs the submodule's own filters. `git status` no longer lists a
+  submodule's new commits or modified content, `git diff` of the work tree
+  prints no `Subproject commit` lines, `git describe --dirty` adds no
+  `-dirty` for a submodule alone, and `git ls-files -v` prints `S` for a
+  submodule entry; committed pointer changes still show in `git log -p`,
+  `git show` and a diff of two revisions.
 - The object store: at each build one walk of the repository's `objects`
   folder that follows nothing; a link or junction anywhere in it (a fan-out
   folder, `info`, `pack`, a pack, index or loose object file) or anything

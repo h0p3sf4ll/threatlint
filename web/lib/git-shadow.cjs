@@ -41,6 +41,7 @@ const LINK_HOPS = 40;
 const KEPT_GENERATIONS = 3;
 const GIT_TIMEOUT_MS = 30_000;
 const LISTING_CAP = 256 * 1024 * 1024;
+const SUBMODULE_MODE = '160000';
 const PSEUDO_REFS = ['ORIG_HEAD', 'FETCH_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
 // Refs git keeps per worktree: a linked worktree's own, in its admin folder.
 const PER_WORKTREE = ['refs/bisect/', 'refs/worktree/', 'refs/rewritten/'];
@@ -1007,6 +1008,34 @@ function runGit(generation, args, input = null) {
 const listIndex = generation => runGit(generation, ['ls-files', '-s', '-z']);
 
 /**
+ * git update-index --skip-worktree for names in the generation's copy of the index (git sees the
+ * generation alone: its working folder is the generation and no work tree is named, so the write
+ * reaches only the copy); resolves to whether git did it.
+ */
+async function markSkipWorktree(generation, names) {
+  const given = Buffer.from(names.map(name => `${name}${String.fromCharCode(0)}`).join(''));
+  const args = ['update-index', '--skip-worktree', '-z', '--stdin'];
+  return (await runGit(generation, args, given)) !== null;
+}
+
+/**
+ * Submodule entries (mode 160000) of the copy marked skip-worktree, so git opens no submodule to
+ * compare its work tree whatever .gitmodules or an option says; the copy keeps the source index's
+ * times (the rule of buildGeneration's copy). Throws NotServed when git cannot mark them.
+ */
+async function skipSubmodules(generation, source, entries, mark) {
+  const names = entries.filter(([mode]) => mode === SUBMODULE_MODE).map(([, name]) => name);
+  if (!names.length) return;
+  if (!(await mark(generation, names))) throw new NotServed('index-submodules');
+  const info = fs.lstatSync(source);
+  fs.utimesSync(
+    path.join(generation, 'index'),
+    new Date(Math.floor(info.atimeMs)),
+    new Date(Math.floor(info.mtimeMs)),
+  );
+}
+
+/**
  * [mode, name] of every entry of git ls-files -s -z output, or null when a record is not in git's
  * form (mode, object id and stage, a tab, the name) or a name is not UTF-8.
  */
@@ -1106,7 +1135,12 @@ async function checkIndex(root, generation, list) {
  * shadowFor resolves to { gitDir, workTree, generation, env } for a served folder, null for one
  * without git data, and rejects with NotServed otherwise.
  */
-function createShadowBuilder({ base: parent = null, user = [], listIndex: list = listIndex } = {}) {
+function createShadowBuilder({
+  base: parent = null,
+  user = [],
+  listIndex: list = listIndex,
+  markSkipWorktree: mark = markSkipWorktree,
+} = {}) {
   let base = null;
   const queues = new Map();
   const generations = new Map();
@@ -1161,7 +1195,9 @@ function createShadowBuilder({ base: parent = null, user = [], listIndex: list =
     fs.mkdirSync(generation);
     try {
       module.exports.buildGeneration(root, classification, generation, user);
-      await checkIndex(root, generation, list);
+      const entries = await checkIndex(root, generation, list);
+      const source = path.join(classification.gitDir, 'index');
+      await skipSubmodules(generation, source, entries, mark);
     } catch (error) {
       fs.rmSync(generation, { recursive: true, force: true });
       throw error;
@@ -1230,4 +1266,5 @@ module.exports = {
   parseListing,
   indexProblem,
   listIndex,
+  markSkipWorktree,
 };

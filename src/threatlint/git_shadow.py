@@ -58,6 +58,7 @@ LINK_HOPS = 40
 KEPT_GENERATIONS = 3
 GIT_TIMEOUT = 30
 LISTING_CAP = 256 * 1024 * 1024
+SUBMODULE_MODE = "160000"
 PSEUDO_REFS = ("ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 # Refs git keeps per worktree: a linked worktree's own, in its admin folder.
 PER_WORKTREE = ("refs/bisect/", "refs/worktree/", "refs/rewritten/")
@@ -981,6 +982,17 @@ def list_index(generation: str) -> bytes | None:
     return _run_git(generation, ["ls-files", "-s", "-z"])
 
 
+def mark_skip_worktree(generation: str, names: list[str]) -> bool:
+    """git update-index --skip-worktree for names in the generation's copy of the index (git sees
+    the generation alone: its working folder is the generation and no work tree is named, so the
+    write reaches only the copy); whether git did it."""
+    given = b"".join(os.fsencode(name) + b"\0" for name in names)
+    return (
+        _run_git(generation, ["update-index", "--skip-worktree", "-z", "--stdin"], given)
+        is not None
+    )
+
+
 def parse_listing(data: bytes) -> list[tuple[str, str]] | None:
     """(mode, name) of every entry of git ls-files -s -z output, or None when a record is not in
     git's form (mode, object id and stage, a tab, the name)."""
@@ -1078,11 +1090,13 @@ class ShadowBuilder:
         base: str | None = None,
         user: tuple[tuple[str, str], ...] = (),
         list_index=list_index,
+        mark_skip_worktree=mark_skip_worktree,
     ):
         self._parent = base
         self._base: str | None = None
         self._user = tuple(user)
         self._list_index = list_index
+        self._mark_skip_worktree = mark_skip_worktree
         self._lock = threading.Lock()
         self._roots: dict[str, threading.Lock] = {}
         self._generations: dict[str, list[tuple[str, str]]] = {}
@@ -1133,7 +1147,9 @@ class ShadowBuilder:
             os.makedirs(generation)
             try:
                 build_generation(root, classification, generation, self._user)
-                self._check_index(root, generation)
+                entries = self._check_index(root, generation)
+                source = os.path.join(classification.git_dir, "index")
+                self._skip_submodules(generation, source, entries)
             except BaseException:
                 shutil.rmtree(generation, ignore_errors=True)
                 raise
@@ -1156,6 +1172,19 @@ class ShadowBuilder:
         if problem:
             raise NotServed(problem)
         return entries
+
+    def _skip_submodules(self, generation: str, source: str, entries) -> None:
+        """Submodule entries (mode 160000) of the copy marked skip-worktree, so git opens no
+        submodule to compare its work tree whatever .gitmodules or an option says; the copy keeps
+        the source index's times (the rule of build_generation's copy). Raises NotServed when git
+        cannot mark them."""
+        names = [name for mode, name in entries if mode == SUBMODULE_MODE]
+        if not names:
+            return
+        if not self._mark_skip_worktree(generation, names):
+            raise NotServed("index-submodules")
+        info = os.lstat(source)
+        os.utime(os.path.join(generation, "index"), ns=(info.st_atime_ns, info.st_mtime_ns))
 
     def close(self) -> None:
         with self._lock:
