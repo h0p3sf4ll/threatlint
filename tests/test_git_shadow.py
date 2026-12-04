@@ -1000,6 +1000,15 @@ def test_given_the_workbench_builder_when_its_grant_is_read_then_it_is_the_comma
     assert tuple(re.findall(r"'([^']*)'", block.group(1))) == git_shadow.OWNER_ONLY_GRANT
 
 
+def test_given_the_workbench_builder_when_its_owner_only_entries_are_read_then_they_are_the_command_lines_word_for_word():
+    from threatlint.kernel import file_owner
+
+    source = (Path(__file__).parents[1] / "web" / "lib" / "git-shadow.cjs").read_text("utf-8")
+    block = re.search(r"const OWNER_ONLY_ACES = \[(.*?)\];", source, re.DOTALL)
+    assert block is not None
+    assert tuple(re.findall(r"'([^']*)'", block.group(1))) == file_owner.OWNER_ONLY_ACES
+
+
 def test_given_an_unchanged_generation_when_asked_again_then_it_is_handed_out_without_a_build(
     tmp_path, builder, monkeypatch
 ):

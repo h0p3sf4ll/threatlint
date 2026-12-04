@@ -590,6 +590,8 @@ describe('Feature: generations of the tool own git directory', () => {
       base: parentOf(),
       listIndex: NO_ENTRIES,
       protectFolder: protect,
+      // The grant is a stand-in here, so its read-back is too (the scenarios below read it).
+      ownerOnly: () => true,
       windows: true,
     });
   };
@@ -631,6 +633,47 @@ describe('Feature: generations of the tool own git directory', () => {
       }
     });
 
+  // The base is read back after its making, never trusted from mkdtemp or the grant: here mkdtemp's
+  // stand-in makes a plain folder (on Windows one that inherits its parent's entries, read back with
+  // the real icacls /save; on Linux and macOS one open to others) and the grant does nothing.
+  it('Scenario: Given a base folder another principal may use when the base is made then it is refused and removed', async t => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(parentOf(), { recursive: true });
+    t.mock.method(fs, 'mkdtempSync', prefix => {
+      const made = `${prefix}plain`;
+      fs.mkdirSync(made);
+      if (!WINDOWS) fs.chmodSync(made, 0o755);
+      return made;
+    });
+    const made = shadow.createShadowBuilder({
+      base: parentOf(),
+      listIndex: NO_ENTRIES,
+      protectFolder: () => {},
+    });
+    try {
+      await assert.rejects(made.shadowFor(root), shadow.NotServed);
+      assert.deepEqual(fs.readdirSync(parentOf()), []);
+    } finally {
+      made.close();
+    }
+  });
+
+  it(
+    'Scenario: Given Windows when the base is made with the real grant then its access list read back is the owner-only one and it serves',
+    { skip: !WINDOWS && 'an access list of Windows' },
+    async () => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        const first = await made.shadowFor(root);
+        assert.ok(shadow.inside(first.generation, made.base));
+      } finally {
+        made.close();
+      }
+    },
+  );
+
   it('Scenario: Given Linux or macOS when the base is made then no access list is set (mkdtemp makes it 0700)', async () => {
     const root = handMadeRepository(folder);
     fs.mkdirSync(parentOf(), { recursive: true });
@@ -638,6 +681,7 @@ describe('Feature: generations of the tool own git directory', () => {
       base: parentOf(),
       listIndex: NO_ENTRIES,
       protectFolder: () => assert.fail('protected'),
+      ownerOnly: () => true,
       windows: false,
     });
     try {

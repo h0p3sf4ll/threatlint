@@ -625,12 +625,31 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   3.12.4, an older Python and the Workbench run one `icacls` by its bare name
   through the program-search rule, and the base is used only when it is
   still the folder made and still empty. Linux and macOS make it `0700`.
-  Both builders record every folder and file of a generation
-  they built, each file with its size and SHA-256, and compare that record
-  before they hand the generation out again (before each git start): a
-  generation changed since its build (a configuration, `info/attributes` or
-  a hooks folder added by another local account that can write there) is
-  removed and built anew, and git never reads it.
+  The list is then read back, not trusted from `mkdtemp` or `icacls`'s exit
+  code: the command line reads the base's owner SID (one of the process
+  token's) and its access list as SDDL through ctypes
+  (`src/threatlint/kernel/file_owner.py`), the Workbench reads the access
+  list with `icacls <base> /save <base>\access-list` (Node has no call for
+  either; it reads no owner); the list must be protected and hold exactly
+  SYSTEM, Administrators and OWNER RIGHTS with full control, and on Linux
+  and macOS the base must be the effective user's with no right for group
+  or other. The base's identity is taken from the path `mkdtemp` returned,
+  before anything follows a link, and before every build and every
+  hand-out the base must still be that folder (the same file number, not a
+  link), or the tools give the outside refusal; it is never rebuilt into a
+  replacement. Each builder holds the file `held` open in its base for its
+  life: Windows renames no folder that holds an open file, so neither the
+  base nor TEMP above it can be moved away and replaced while it lives.
+  Both builders record every folder and file of a generation from the bytes
+  they wrote (never read back), check before any git starts that the disk
+  holds exactly those, and check again after git has listed the index
+  (only git's own rewrite of the index for submodule entries may differ);
+  a generation that differs is never handed out. Before each later hand-out
+  (each git start) they compare the record again: a generation changed
+  since its build (a configuration, `info/attributes` or a hooks folder
+  added by another local account that can write there) is removed and
+  built anew, and git never reads it. The Workbench hashes each file in
+  chunks of 1 MiB.
 - Every spelling of the tool's folder in git's answer (the Workbench's
   `Command failed` text included) is written `.git`, as git writes a
   repository's own: `git rev-parse --git-common-dir` prints `.git`,

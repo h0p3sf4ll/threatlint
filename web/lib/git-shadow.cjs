@@ -1406,17 +1406,76 @@ const OWNER_ONLY_GRANT = [
  * cannot start or fails. Windows only (on Linux and macOS mkdtemp makes the folder 0700).
  */
 function protectFolder(folder) {
+  runIcacls(folder, [folder, ...OWNER_ONLY_GRANT]);
+}
+
+/** icacls by its bare name through the program-search rule, in folder, closed input, a time limit. */
+function runIcacls(folder, args) {
   const { withProgramSearch } = require('./program-search.cjs');
   const env = {};
   for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR'])
     if (process.env[key] !== undefined) env[key] = process.env[key];
-  require('node:child_process').execFileSync('icacls', [folder, ...OWNER_ONLY_GRANT], {
+  require('node:child_process').execFileSync('icacls', args, {
     cwd: folder,
     env: withProgramSearch(env),
     stdio: 'ignore',
     timeout: GIT_TIMEOUT_MS,
     windowsHide: true,
   });
+}
+
+// The entries of the owner-only access list, as SDDL, in sorted order; git_shadow.py's
+// file_owner.OWNER_ONLY_ACES is the same.
+const OWNER_ONLY_ACES = ['(A;OICI;FA;;;BA)', '(A;OICI;FA;;;OW)', '(A;OICI;FA;;;SY)'];
+// The file readAccessList has icacls save the list into, directly in the folder, then removes.
+const ACCESS_LIST_FILE = 'access-list';
+
+/**
+ * Whether an access list written as SDDL (D:P(...)...) is protected (no inherited entry) and holds
+ * exactly the owner-only entries, in any order (git_shadow.py's file_owner.owner_only_dacl).
+ */
+function ownerOnlyDacl(sddl) {
+  const match = /^D:([A-Z]*)((?:\([^()]*\))+)$/.exec(String(sddl).trim());
+  if (!match || !match[1].includes('P')) return false;
+  const entries = match[2].match(/\([^()]*\)/g).sort();
+  return JSON.stringify(entries) === JSON.stringify(OWNER_ONLY_ACES);
+}
+
+/**
+ * A folder's own access list as SDDL, read back with icacls /save (Node has no call that reads an
+ * access list): icacls writes the folder's name and its list, UTF-16, into ACCESS_LIST_FILE in the
+ * folder, which is removed again. Throws when icacls cannot start or fails. Windows only.
+ */
+function readAccessList(folder) {
+  const saved = path.join(folder, ACCESS_LIST_FILE);
+  try {
+    runIcacls(folder, [folder, '/save', saved]);
+    const lines = fs
+      .readFileSync(saved)
+      .toString('utf16le')
+      .split(String.fromCharCode(0xfeff))
+      .join('')
+      .split(/\r?\n/)
+      .filter(Boolean);
+    return lines.length === 2 ? lines[1] : '';
+  } finally {
+    fs.rmSync(saved, { force: true });
+  }
+}
+
+/**
+ * Whether the folder is nobody else's: on Windows its access list, read back, is exactly the
+ * owner-only one (not trusted from the grant's exit code: an entry another account left on a folder
+ * it swapped in before the grant survives icacls /grant:r); on Linux and macOS its owner is the
+ * effective user and neither group nor other has a right. The owner SID itself is not read on
+ * Windows (Node has no call for it; the command line reads it): a folder another account made is
+ * owned by it, which OWNER RIGHTS then grants, and this process can then write it only as an
+ * elevated Administrators member.
+ */
+function ownerOnlyFolder(folder, windows) {
+  if (windows) return ownerOnlyDacl(readAccessList(folder));
+  const info = fs.lstatSync(folder);
+  return info.isDirectory() && info.uid === process.geteuid() && (info.mode & 0o077) === 0;
 }
 
 // The file each builder holds open in its base for its life (no generation has this name).
@@ -1428,6 +1487,7 @@ function createShadowBuilder({
   listIndex: list = listIndex,
   markSkipWorktree: mark = markSkipWorktree,
   protectFolder: protect = protectFolder,
+  ownerOnly = folder => ownerOnlyFolder(folder, windows),
   windows = WINDOWS,
 } = {}) {
   let base = null;
@@ -1477,6 +1537,10 @@ function createShadowBuilder({
         if (windows) protect(made);
         if (!sameBase(fs.lstatSync(made, { bigint: true })) || fs.readdirSync(made).length)
           throw new NotServed('base');
+        // Read back, not trusted from mkdtemp or the grant's exit code (ownerOnlyFolder). After
+        // the emptiness check: the read-back's own file, removed again, may stay listed for a
+        // moment while another program (a virus scanner) still holds it.
+        if (!ownerOnly(made)) throw new NotServed('base');
         held = fs.openSync(path.join(made, HELD_NAME), 'wx');
         // Opened in the same folder: one swapped in before the open would have another number.
         if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
