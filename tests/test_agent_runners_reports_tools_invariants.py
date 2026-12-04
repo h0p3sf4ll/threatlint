@@ -1460,10 +1460,84 @@ def _assert_the_tool_carries_and_git_reads(folder: Path, monkeypatch, case: _Cas
         )
 
 
+@dataclass(frozen=True)
+class _CannotAct:
+    """A reason a hostile setting cannot act on a machine: the sentence git prints for it, why git
+    stops there, the system and git version it was seen on, and the cases it may excuse."""
+
+    words: str
+    why: str
+    seen: str
+    cases: frozenset[str]
+
+
+# The empty-name scenario's name in the list below.
+_EMPTY_NAME_CASE = "an-empty-signature-program-and-a-file-named-exe-on-path"
+_SIGNATURE_CASES = frozenset(
+    {
+        *(f"{key}-{form}" for key in _OPENPGP_ROWS for form in ("format", "show-signature")),
+        *(
+            f"gpg.{kind}.program-{form}"
+            for kind in ("x509", "ssh")
+            for form in ("format", "show-signature")
+        ),
+        "log.showSignature-in-configuration",
+        "format.pretty-in-configuration",
+        _EMPTY_NAME_CASE,
+    }
+)
+_NO_SIGNATURE_TEMPORARY_FILE = _CannotAct(
+    words="error: could not create temporary file: No such file or directory",
+    why=(
+        "git writes the signature to a temporary file before it looks for the signature program, "
+        "and the tools give git no TMP, TEMP or TMPDIR, so Git for Windows takes /tmp on the drive "
+        "of its working folder, which this machine does not have"
+    ),
+    seen=(
+        "Windows, GitHub's windows runner, git 2.56.1.windows.1, CI run 47232871578; Windows 11, "
+        "git 2.50.1.windows.1, with TMPDIR naming a missing folder"
+    ),
+    cases=_SIGNATURE_CASES,
+)
+_NO_EXTERNAL_DIFF_TEMPORARY_FILE = _CannotAct(
+    words="fatal: unable to create temp-file: No such file or directory",
+    why=(
+        "the child git in the submodule writes each side of the change to a temporary file before "
+        "it starts the external diff, in that same /tmp, which this machine does not have"
+    ),
+    seen=(
+        "Windows 11, git 2.50.1.windows.1, with TMPDIR naming a missing folder; expected on "
+        "GitHub's windows runner, git 2.56.1.windows.1, where CI run 47232871578 did not print it"
+    ),
+    cases=frozenset(
+        {"diff.submodule-in-configuration-show", "diff.submodule-in-configuration-log-p"}
+    ),
+)
+# The closed list: a control that does not act for any reason not listed here, or in a case its
+# reason does not name, fails, so a control that silently stops acting cannot turn the suite green.
+_CANNOT_ACT = (_NO_SIGNATURE_TEMPORARY_FILE, _NO_EXTERNAL_DIFF_TEMPORARY_FILE)
+
+
+def _cannot_act(case_id: str, said: str) -> _CannotAct | None:
+    """The listed reason git's error output gives for the case, or None."""
+    return next((r for r in _CANNOT_ACT if case_id in r.cases and r.words in said), None)
+
+
+def _skip_for(reason: _CannotAct, started: list[subprocess.CompletedProcess]) -> None:
+    pytest.skip(
+        f"without the rows git cannot act on this machine: it printed {reason.words!r}, because "
+        f"{reason.why} (seen on {reason.seen}; {_git_said(started)})"
+    )
+
+
 @pytest.mark.parametrize("case", _CASES, ids=lambda case: case.id)
 def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_starts_git_then_each_table_row_for_it_stops_it(
     tmp_path, monkeypatch, case
 ):
+    _prove_case(tmp_path, monkeypatch, case)
+
+
+def _prove_case(tmp_path: Path, monkeypatch, case: _Case) -> None:
     if case.windows_only and os.name != "nt":
         pytest.skip(case.windows_only)
     if _git_version() < case.since:
@@ -1489,9 +1563,13 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
         return evidence.acted(scratch, output)
 
     rows, variables = set(case.rows), set(case.variables)
-    assert acted(rows, variables), (
-        f"without the rows and variables of the case git does not act: {_git_said(started)}"
-    )
+    if not acted(rows, variables):
+        reason = _cannot_act(case.id, started[-1].stderr if started else "")
+        if reason is not None:
+            _skip_for(reason, started)
+        pytest.fail(
+            f"without the rows and variables of the case git does not act: {_git_said(started)}"
+        )
     for row in rows:
         assert not acted(rows - {row}, variables), f"{row} alone does not stop it"
     for variable in variables:
@@ -1514,6 +1592,10 @@ def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_w
         pytest.skip(
             "only Git for Windows looks for <name>.exe on PATH, so only there is '' not inert"
         )
+    _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
+
+
+def _prove_an_empty_name_is_not_inert(tmp_path: Path, monkeypatch) -> None:
     scratch = _Scratch(tmp_path, monkeypatch)
     root = _signed_repo(scratch, "signed", "openpgp")
     # A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
@@ -1530,12 +1612,89 @@ def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_w
 
     # An empty name: git finds .exe on PATH and tries to start it, so what it prints depends on it.
     unfound = outcome("", False)
+    reason = _cannot_act(_EMPTY_NAME_CASE, started[-1].stderr)
+    if reason is not None:
+        _skip_for(reason, started)
     assert outcome("", True) != unfound, (
         f"with an empty name git did not look for .exe on PATH: {_git_said(started)}"
     )
     # The table's value: nothing on PATH can change what git does.
     assert outcome("/dev/null/|", True) == outcome("/dev/null/|", False)
     assert "cannot spawn /dev/null/|" in outcome("/dev/null/|", True)
+
+
+def _without_a_temporary_folder(tmp_path: Path, monkeypatch) -> None:
+    """The tools' git as it is on a Windows runner without <drive>:/tmp, on any system: TMPDIR is
+    let through the tool's allow-list and names a folder that does not exist."""
+    monkeypatch.setattr(agent_tools, "_SAFE_ENV_KEYS", agent_tools._SAFE_ENV_KEYS | {"TMPDIR"})
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "no-temporary-folder"))
+
+
+def test_given_the_list_of_reasons_a_control_cannot_act_when_read_then_each_names_only_cases_that_exist():
+    known = {case.id for case in _CASES} | {_EMPTY_NAME_CASE}
+    for reason in _CANNOT_ACT:
+        assert reason.cases <= known, reason.cases - known
+
+
+@pytest.mark.parametrize(
+    ("case_id", "reason"),
+    [
+        ("gpg.program-format", _NO_SIGNATURE_TEMPORARY_FILE),
+        ("gpg.ssh.program-show-signature", _NO_SIGNATURE_TEMPORARY_FILE),
+        ("format.pretty-in-configuration", _NO_SIGNATURE_TEMPORARY_FILE),
+        ("diff.submodule-in-configuration-show", _NO_EXTERNAL_DIFF_TEMPORARY_FILE),
+    ],
+)
+def test_given_no_folder_for_gits_temporary_files_when_a_listed_control_runs_then_the_case_is_skipped_with_gits_sentence(
+    tmp_path, monkeypatch, case_id, reason
+):
+    case = next(case for case in _CASES if case.id == case_id)
+    if _git_version() < case.since:
+        pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
+    _without_a_temporary_folder(tmp_path, monkeypatch)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        _prove_case(tmp_path, monkeypatch, case)
+    assert reason.words in str(skipped.value)
+    assert "git exited with status" in str(skipped.value)
+
+
+def test_given_no_folder_for_gits_temporary_files_when_a_control_the_reason_does_not_name_runs_then_the_case_fails(
+    tmp_path, monkeypatch
+):
+    if _git_version() < (2, 31):
+        pytest.skip("git older than 2.31 ignores the table")
+    case = _Case(
+        "a-signature-case-no-reason-names",
+        _signature_case("openpgp", "gpg", "git log --format=%G?"),
+        rows=_OPENPGP_ROWS,
+    )
+    _without_a_temporary_folder(tmp_path, monkeypatch)
+    with pytest.raises(pytest.fail.Exception, match="could not create temporary file"):
+        _prove_case(tmp_path, monkeypatch, case)
+
+
+def test_given_a_control_that_never_acts_when_its_case_runs_then_the_case_fails_with_gits_exit_status(
+    tmp_path, monkeypatch
+):
+    if _git_version() < (2, 31):
+        pytest.skip("git older than 2.31 ignores the table")
+    case = _Case(
+        "a-control-that-never-acts",
+        lambda scratch: (scratch.repo("plain"), "git log -1", _Evidence(marker="never")),
+    )
+    with pytest.raises(pytest.fail.Exception, match="git exited with status 0"):
+        _prove_case(tmp_path, monkeypatch, case)
+
+
+def test_given_no_folder_for_gits_temporary_files_when_a_signature_program_is_empty_then_the_windows_scenario_is_skipped_with_gits_sentence(
+    tmp_path, monkeypatch
+):
+    if os.name != "nt":
+        pytest.skip("the empty-name scenario runs on Windows only")
+    _without_a_temporary_folder(tmp_path, monkeypatch)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
+    assert _NO_SIGNATURE_TEMPORARY_FILE.words in str(skipped.value)
 
 
 # Honest repositories: what the table must not change. The commands every validator allows that
