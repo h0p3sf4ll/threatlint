@@ -1,4 +1,4 @@
-"""Feature: the git directory the review tools build for a reviewed folder (not wired yet).
+"""Feature: the git directory the review tools build for a reviewed folder.
 
 The builder (src/threatlint/git_shadow.py, mirrored by web/lib/git-shadow.cjs) classifies a folder by
 lstat alone, reads its configuration with a strict reader of its own, and writes a generation: one

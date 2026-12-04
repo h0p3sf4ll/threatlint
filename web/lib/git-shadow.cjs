@@ -8,7 +8,10 @@
  * own (a generation) for such a folder: git started with GIT_DIR naming it and GIT_WORK_TREE naming
  * the folder reads the repository's objects (through one alternates line) and checked copies of its
  * refs, index and a few plain files, and nothing else of the repository's .git: no configuration,
- * hook, attribute driver or link. Not wired yet: no tool starts git with it.
+ * hook, attribute driver or link. The Workbench's Bash tool starts git with it (tools.cjs
+ * gitLocation). The builder itself starts git twice at most, for the generation alone: git
+ * ls-files to check the names of its copy of the index, and git update-index to mark submodule
+ * entries skip-worktree in that copy.
  *
  * The same pieces as src/threatlint/git_shadow.py, both held to tests/fixtures/
  * git-shadow-corpus.json: classify (by lstat alone), parseAllowed and readSettings (the strict

@@ -5,7 +5,10 @@ configuration, hooks and other files name. The builder makes a small git directo
 own (a generation) for such a folder: git started with GIT_DIR naming it and GIT_WORK_TREE naming the
 folder reads the repository's objects (through one alternates line) and checked copies of its refs,
 index and a few plain files, and nothing else of the repository's .git: no configuration, hook,
-attribute driver or link. Not wired yet: no tool starts git with it (plan step 4 does).
+attribute driver or link. The command line's Bash tool starts git with it
+(agent_tools._git_location). The builder itself starts git twice at most, for the generation
+alone: git ls-files to check the names of its copy of the index, and git update-index to mark
+submodule entries skip-worktree in that copy.
 
 The pieces, each mirrored by web/lib/git-shadow.cjs and both held to tests/fixtures/
 git-shadow-corpus.json:

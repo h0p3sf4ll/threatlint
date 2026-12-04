@@ -1,10 +1,11 @@
 'use strict';
 
 /**
- * The git directory the review tools build for a reviewed folder (web/lib/git-shadow.cjs, not wired
- * yet). The rows are driven by tests/fixtures/git-shadow-corpus.json, which the command line suite
- * reads too (tests/test_git_shadow.py, where the rows with real git live), and by repositories
- * written by hand in a temporary folder. No program starts.
+ * The git directory the review tools build for a reviewed folder (web/lib/git-shadow.cjs). The rows
+ * are driven by tests/fixtures/git-shadow-corpus.json, which the command line suite reads too
+ * (tests/test_git_shadow.py, where the rows with real git live), and by repositories written by
+ * hand in a temporary folder. No program starts: the builders here list and mark the index through
+ * stand-ins (NO_ENTRIES); agent-tools-git-isolation-wiring.test.cjs runs them with real git.
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
