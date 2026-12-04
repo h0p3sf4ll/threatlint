@@ -16,9 +16,18 @@ const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
 // On Windows every environment written for a child keeps the variable that stops a program
 // being started from its working folder (lib/program-search.cjs).
 const PROGRAM_SEARCH = process.platform === 'win32' ? ['NoDefaultCurrentDirectoryInExePath'] : [];
-// The two network variables every git the tools start gets (the interim table of settings
-// given through GIT_CONFIG_COUNT is gone).
-const GIT_NETWORK_NAMES = ['GIT_ALLOW_PROTOCOL', 'GIT_NO_LAZY_FETCH'];
+// The two network variables every git the tools start gets, and the two configuration pairs left of
+// the interim table of settings given through GIT_CONFIG_COUNT (no ignore or attributes file of the
+// user's own).
+const GIT_BUILDER_NAMES = [
+  'GIT_ALLOW_PROTOCOL',
+  'GIT_NO_LAZY_FETCH',
+  'GIT_CONFIG_COUNT',
+  'GIT_CONFIG_KEY_0',
+  'GIT_CONFIG_VALUE_0',
+  'GIT_CONFIG_KEY_1',
+  'GIT_CONFIG_VALUE_1',
+];
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 const NOT_PERMITTED =
   'Error: command not permitted; use one read-only command without shell operators';
@@ -810,7 +819,7 @@ describe('Feature: tool child processes get a minimal environment', () => {
           'PATH',
           'RG_CONFIG_PATH',
           ...PROGRAM_SEARCH,
-          ...GIT_NETWORK_NAMES,
+          ...GIT_BUILDER_NAMES,
         ].sort(),
       );
       // The folder holds no .git: git searches no parent (the full isolation, step 6).
@@ -850,7 +859,7 @@ describe('Feature: tool child processes get a minimal environment', () => {
           'LANG',
           'PATH',
           ...PROGRAM_SEARCH,
-          ...GIT_NETWORK_NAMES,
+          ...GIT_BUILDER_NAMES,
         ].sort(),
       );
       // An empty git directory of the tool's own and the folder (plan step 12).

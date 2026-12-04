@@ -6,8 +6,9 @@
  * The full git isolation holds three invariants (plan step 14): every git the Bash and Grep tools
  * start carries a GIT_DIR the tool set (the tool's own generation for a folder with a .git, '.git'
  * for a folder without one, an empty folder of the tool's own for the Grep tool) with the
- * environment of the one builder (tools.cjs gitEnvironment: the two network variables, no
- * configuration pair); the builder's own git names the generation; and no other place in the tools'
+ * environment of the one builder (tools.cjs gitEnvironment: the two network variables and only the
+ * two configuration pairs that leave the user's own ignore and attributes files unread); the
+ * builder's own git names the generation; and no other place in the tools'
  * sources starts a program. Mutation rows show that each check fails when the code it guards is
  * broken: GIT_DIR taken away, or a second place that starts git. A private copy of tools.cjs whose
  * execFile is a recorder stands in for every process, so no program starts.
@@ -113,7 +114,16 @@ function checkGitStarts(calls, gitDirs) {
     assert.ok(gitDirs(env.GIT_DIR), `GIT_DIR ${env.GIT_DIR} is not the tool's`);
     assert.equal(env.GIT_NO_LAZY_FETCH, '1');
     assert.equal(env.GIT_ALLOW_PROTOCOL, 'none');
-    assert.ok(!('GIT_CONFIG_COUNT' in env), 'a configuration pair is in the environment');
+    const pairs = Object.entries(env).filter(([name]) =>
+      /^GIT_CONFIG_(COUNT|KEY_|VALUE_)/.test(name),
+    );
+    assert.deepEqual(Object.fromEntries(pairs), {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'core.excludesFile',
+      GIT_CONFIG_VALUE_0: '',
+      GIT_CONFIG_KEY_1: 'core.attributesFile',
+      GIT_CONFIG_VALUE_1: '',
+    });
   }
 }
 

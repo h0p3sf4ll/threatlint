@@ -377,8 +377,12 @@ git never fetches a missing object from a promisor remote, whose upload-pack
 program the repository names, and no protocol is allowed if anything else
 tries (each stops a lazy fetch alone; git older than 2.45 knows only
 `GIT_ALLOW_PROTOCOL`). The tool's own git directory names no remote, so the
-two variables are a constant second layer under it. The argument list each git
-starts with, which the Workbench echoes when a command fails, is main's.
+two variables are a constant second layer under it. It also gets two settings
+through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<i>` and `GIT_CONFIG_VALUE_<i>`:
+`core.excludesFile` and `core.attributesFile`, both empty (no file), the two
+rows of the interim table the tool's own git directory does not replace
+(below). The argument list each git starts with, which the Workbench echoes
+when a command fails, is main's.
 
 - Where it lives: `gitEnvironment` in `web/lib/tools.cjs` (the Bash tool's
   git and the Grep tool's `git grep --no-index`) and `_git_environment` in
@@ -416,7 +420,8 @@ starts with, which the Workbench echoes when a command fails, is main's.
   local user. The Workbench gets `TEMP` from Node, which adds it on Windows
   to an environment that lacks it; on Linux and macOS both runtimes leave
   git and `sort` to take `/tmp`.
-- The interim table is gone. Before the tool's own git directory, every git
+- The interim table is gone but for two rows. Before the tool's own git
+  directory, every git
   the tools started got 17 settings through `GIT_CONFIG_COUNT`,
   `GIT_CONFIG_KEY_<i>` and `GIT_CONFIG_VALUE_<i>`: no hook
   (`core.hooksPath`), no signature program (`gpg.program`,
@@ -431,10 +436,19 @@ starts with, which the Workbench echoes when a command fails, is main's.
   with `GIT_DIR=.git`, so git takes no folder as a repository by searching),
   so each row only repeated git's defaults, and they were removed group by
   group, with every vector of `tests/test_inspection_git_isolation.py`
-  proven still closed without them. One thing the empty ignore and
-  attributes values also did is undone: git reads the user's own ignore and
-  attributes files under `HOME` again, as it does for any repository; the
-  tool's configuration defines no driver an attribute could assign.
+  proven still closed without them. Two rows stay: `core.excludesFile` and
+  `core.attributesFile`, empty. With either key unset git reads the user's
+  own ignore or attributes file under `HOME` (`~/.config/git/ignore` and
+  `attributes`, or under `$XDG_CONFIG_HOME`) for every repository, and the
+  Workbench's Grep tool reads the attributes file outside one, which the
+  tool's own git directory does not prevent: an ignore file hid untracked
+  files from `git status` and `git ls-files`, `git check-ignore -v` printed
+  that outside file's path and matching line to the model, and an
+  attributes file made text files binary (`Binary files ... differ`, and
+  the Grep tool's `-I` skipped them). The user-file rows of
+  `tests/test_inspection_git_isolation.py` and
+  `web/tests/agent-tools-git-isolation-wiring.test.cjs` prove each, with a
+  scratch `HOME`, plain git reading the file and the tool's git not.
 - Options the model passes outrank any configuration, so the validators
   refuse the ones that would undo the isolation: `--submodule` in every
   value and `--recurse-submodules` by every abbreviation, `--help`,
@@ -496,7 +510,8 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   `web/tests/agent-tools-git-invariants.test.cjs`): every git a tool starts
   carries a `GIT_DIR` the tool set (the generation, `.git` for a folder
   without one, the Grep tool's empty folder) with the environment of the one
-  builder (`_git_environment`, `gitEnvironment`), and the places in the tools'
+  builder (`_git_environment`, `gitEnvironment`: the two network variables
+  and only the two configuration pairs above), and the places in the tools'
   sources that start a program are a closed list with reasons. Starting git
   anywhere else, or without that builder, fails them.
 

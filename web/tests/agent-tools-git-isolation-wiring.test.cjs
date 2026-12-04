@@ -683,6 +683,82 @@ describe('Feature: a folder that holds a link to another folder', () => {
   }
 });
 
+/**
+ * process.env.HOME (which the tools pass to git) set to top/home for one scenario, the home of the
+ * positive control (plainGit), with the user's own ignore or attributes file written there.
+ */
+function withUserFile(t, top, name, text) {
+  const home = path.join(top, 'home');
+  write(path.join(home, '.config', 'git', name), text);
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => {
+    if (saved === undefined) delete process.env.HOME;
+    else process.env.HOME = saved;
+  });
+}
+
+const USER_FILE_VECTORS = [
+  {
+    id: 'the user own ignore file, through check-ignore -v',
+    name: 'ignore',
+    text: 'probe-untracked.txt\n',
+    command: 'git check-ignore -v probe-untracked.txt',
+    acted: output => output.includes('.config/git/ignore'),
+  },
+  {
+    id: 'the user own ignore file, through status',
+    name: 'ignore',
+    text: 'probe-untracked.txt\n',
+    command: 'git status --porcelain',
+    acted: output => !output.includes('probe-untracked.txt'),
+  },
+  {
+    id: 'the user own attributes file, through diff',
+    name: 'attributes',
+    text: '*.txt -diff\n',
+    command: 'git diff',
+    acted: output => output.includes('Binary files'),
+  },
+];
+
+describe("Feature: the git the tools start reads neither of the user's own ignore and attributes files", () => {
+  // The two rows of the interim table that stay (core.excludesFile and core.attributesFile empty,
+  // tools.cjs gitEnvironment): the tool's own git directory does not replace them, since its
+  // configuration leaves both keys unset and git then reads HOME/.config/git/ignore and attributes.
+  for (const vector of USER_FILE_VECTORS) {
+    it(`Scenario: Given ${vector.id} when the Bash tool runs git then plain git reads it and the tool's git does not`, async t => {
+      const { root } = scratchRepository(folder);
+      write(path.join(root, 'a.txt'), 'alpha two\n');
+      write(path.join(root, 'probe-untracked.txt'), 'untracked\n');
+      withUserFile(t, folder, vector.name, vector.text);
+      const control = plainGit(folder, root, vector.command.split(' ').slice(1));
+      if (!vector.acted(control))
+        return t.skip(`plain git does not read it on this git: ${control}`);
+      const output = await loadRealTools().executeTool('Bash', { command: vector.command }, root);
+      assert.equal(vector.acted(output), false, output);
+    });
+  }
+
+  it("Scenario: Given the user own attributes file marks text files binary when the Grep tool searches then plain git skips the file and the tool's git returns the match", async t => {
+    const { root } = scratchRepository(folder);
+    withUserFile(t, folder, 'attributes', '*.txt -diff\n');
+    const control = plainGit(folder, root, [
+      'grep',
+      '--no-index',
+      '-I',
+      '-n',
+      'alpha',
+      '--',
+      'a.txt',
+    ]);
+    if (control.includes('alpha one'))
+      return t.skip(`plain git does not read it on this git: ${control}`);
+    const output = await loadRealTools().executeTool('Grep', { pattern: 'alpha' }, root);
+    assert.equal(output, 'a.txt:1:alpha one\n');
+  });
+});
+
 describe("Feature: the Grep tool's git", () => {
   it('Scenario: Given a folder with a junction and a directory symbolic link leading outside when the Grep tool searches then only the files inside are searched', async t => {
     const { root } = scratchRepository(folder);

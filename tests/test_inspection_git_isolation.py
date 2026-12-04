@@ -12,7 +12,9 @@ OPEN marks a defect, pinned as it is today, and a pinned gap that starts passing
 until its row is moved to CLOSED in the same commit. CLOSED marks a vector closed today, by the
 validator or by the tool's own git directory (docs/development.md, "The tool's own git
 directory"); the interim table of settings that closed some of them first is gone, and every row
-stayed closed without it. No row depends on how the tool closes a vector, only on what git does.
+of a repository's own .git stayed closed without it. Two rows of it stay, for the user's own ignore
+and attributes files under HOME, which the tool's own git directory does not replace (the user-file
+rows). No row depends on how the tool closes a vector, only on what git does.
 """
 
 from __future__ import annotations
@@ -269,6 +271,21 @@ def outside_file(section: str, name: str, content: str, command: str, evidence: 
         scratch.append(
             root / ".git" / "config", f"[{section}]\n\t{name} = {scratch.text(target)}\n"
         )
+        return root, command, evidence
+
+    return build
+
+
+def user_file(name: str, content: str, command: str, evidence: Evidence):
+    """The user's own ignore or attributes file under HOME (HOME/.config/git/<name>), which git
+    reads for any repository when core.excludesFile or core.attributesFile is unset. The tool's own
+    git directory does not replace these rows: its configuration leaves both keys unset."""
+
+    def build(scratch: Scratch):
+        root = scratch.repo("user-files")
+        scratch.write(root / "a.txt", "alpha two\n")
+        scratch.write(root / "probe-untracked.txt", "untracked\n")
+        scratch.write(scratch.folder / "home" / ".config" / "git" / name, content)
         return root, command, evidence
 
     return build
@@ -766,6 +783,41 @@ ROWS = [
             "b.txt\na.txt\n",
             "git diff --name-only",
             Evidence(prints="b.txt\na.txt"),
+        ),
+        CLOSED,
+    ),
+    # The user's own ignore and attributes files under HOME: closed by the two rows of the interim
+    # table that stay (core.excludesFile and core.attributesFile empty, agent_tools._git_environment),
+    # which the tool's own git directory does not replace.
+    Row(
+        "user-ignore-file-status",
+        user_file(
+            "ignore",
+            "probe-untracked.txt\n",
+            "git status --porcelain",
+            Evidence(hides="probe-untracked.txt"),
+        ),
+        CLOSED,
+    ),
+    Row(
+        "user-ignore-file-ls-files",
+        user_file(
+            "ignore",
+            "probe-untracked.txt\n",
+            "git ls-files --others --exclude-standard",
+            Evidence(hides="probe-untracked.txt"),
+        ),
+        CLOSED,
+    ),
+    Row(
+        "user-attributes-file-diff",
+        user_file("attributes", "*.txt -diff\n", "git diff", Evidence(prints="Binary files")),
+        CLOSED,
+    ),
+    Row(
+        "user-attributes-file-grep",
+        user_file(
+            "attributes", "*.txt -diff\n", "git grep -n alpha", Evidence(prints="Binary file")
         ),
         CLOSED,
     ),

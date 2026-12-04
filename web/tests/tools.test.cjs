@@ -226,10 +226,18 @@ const grepEnvironment = home => ({
   ...PROGRAM_SEARCH,
 });
 
-// What every git the tools start also gets: no transport. The interim table of settings given
-// through GIT_CONFIG_COUNT is gone (the tool's own git directory replaced it); agent_tools.py gives
-// the same two variables (tests/test_agent_runners_reports_tools_invariants.py pins them).
+// What every git the tools start also gets: no transport, and the two rows of the interim table of
+// settings given through GIT_CONFIG_COUNT that the tool's own git directory does not replace (no
+// ignore or attributes file of the user's own). agent_tools.py gives the same
+// (tests/test_agent_runners_reports_tools_invariants.py pins them).
 const NETWORK = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
+const USER_FILES = Object.freeze({
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'core.excludesFile',
+  GIT_CONFIG_VALUE_0: '',
+  GIT_CONFIG_KEY_1: 'core.attributesFile',
+  GIT_CONFIG_VALUE_1: '',
+});
 
 describe('Feature: every git the tools start keeps its argument list and its environment', () => {
   it('Scenario: Given the Bash validator when its git subcommands are listed then every one is pinned below', () => {
@@ -256,6 +264,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
       assert.deepEqual(calls[0].options.env, {
         ...bashEnvironment(HOME),
         GIT_DIR: '.git',
+        ...USER_FILES,
         ...NETWORK,
       });
     });
@@ -298,6 +307,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
       ...grepEnvironment(HOME),
       GIT_DIR,
       GIT_WORK_TREE: fs.realpathSync(directory),
+      ...USER_FILES,
       ...NETWORK,
     });
   });

@@ -269,7 +269,12 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     windows = {"NoDefaultCurrentDirectoryInExePath", "TEMP", "TMP"} if os.name == "nt" else set()
     allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
     assert set(env) <= (
-        allowed | windows | set(_NETWORK) | set(_NO_USER_CONFIGURATION) | {"GIT_DIR"}
+        allowed
+        | windows
+        | set(_NETWORK)
+        | set(_USER_FILES)
+        | set(_NO_USER_CONFIGURATION)
+        | {"GIT_DIR"}
     )
     # The folder holds no .git: the tool's own GIT_DIR=.git, never the parent's.
     assert env["GIT_DIR"] == ".git"
@@ -437,15 +442,23 @@ _NO_USER_CONFIGURATION = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.de
 _NO_GIT_DATA = {"GIT_DIR": ".git"}
 
 
-# What every git the tools start also gets: no transport. The interim table of settings given
-# through GIT_CONFIG_COUNT is gone (the tool's own git directory replaced it); the Workbench's
-# gitEnvironment gives the same two variables (web/tests/tools.test.cjs pins them).
+# What every git the tools start also gets: no transport, and the two rows of the interim table of
+# settings given through GIT_CONFIG_COUNT that the tool's own git directory does not replace (no
+# ignore or attributes file of the user's own; tests/test_inspection_git_isolation.py proves why
+# with a scratch HOME). The Workbench's gitEnvironment gives the same (web/tests/tools.test.cjs).
 _NETWORK = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+_USER_FILES = {
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": "",
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": "",
+}
 
 
-def test_given_the_environment_builder_of_git_when_it_builds_then_it_adds_the_two_network_variables_and_no_configuration_pair():
+def test_given_the_environment_builder_of_git_when_it_builds_then_it_adds_the_two_user_file_pairs_and_the_two_network_variables():
     assert agent_tools._GIT_NETWORK_VARIABLES == _NETWORK
-    assert agent_tools._git_environment({"PATH": "p"}) == {"PATH": "p", **_NETWORK}
+    assert agent_tools._git_environment({"PATH": "p"}) == {"PATH": "p", **_USER_FILES, **_NETWORK}
 
 
 def test_given_the_git_subcommands_the_validator_allows_then_the_list_is_pinned():
@@ -472,6 +485,7 @@ def test_given_an_allowed_git_command_when_bash_starts_git_then_its_environment_
     [(_argv, options)] = calls
     assert options["env"] == {
         **_base_environment(values),
+        **_USER_FILES,
         **_NETWORK,
         **_NO_USER_CONFIGURATION,
         **_NO_GIT_DATA,
@@ -1121,14 +1135,16 @@ def _lazy_fetch(scratch: _Scratch):
     return _partial_clone(scratch), "git show HEAD:a.txt", _Evidence(marker="uploadpack")
 
 
-# The interim table's rows are gone: the rows that kept git from starting a program
+# The interim table's rows are gone but two: the rows that kept git from starting a program
 # (core.hooksPath, the four signature programs, log.showSignature, format.pretty, log.diffMerges,
 # diff.submodule, status.submoduleSummary, submodule.recurse, core.unsetenvvars), from reading a
-# file outside the folder (diff.orderFile, mailmap.file, core.excludesFile, core.attributesFile)
-# and from taking the folder as a bare repository (safe.bareRepository). git reads no configuration
-# and no hook of the repository's own .git (the tool's own git directory; GIT_DIR=.git for a folder
-# without one), and tests/test_inspection_git_isolation.py proves each of those vectors closed
-# through the tool.
+# file the repository names outside the folder (diff.orderFile, mailmap.file, core.excludesFile,
+# core.attributesFile) and from taking the folder as a bare repository (safe.bareRepository). git
+# reads no configuration and no hook of the repository's own .git (the tool's own git directory;
+# GIT_DIR=.git for a folder without one), and tests/test_inspection_git_isolation.py proves each of
+# those vectors closed through the tool. core.excludesFile and core.attributesFile stay empty
+# (_USER_FILES): with them unset git reads the user's own ignore and attributes files under HOME,
+# which the tool's own git directory does not prevent (the user-file rows of that file).
 _CASES = [
     # A missing object makes git fetch it from the promisor remote, which starts its upload-pack.
     _Case(

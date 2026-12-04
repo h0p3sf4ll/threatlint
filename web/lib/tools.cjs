@@ -552,16 +552,42 @@ function startProgram(program, args, options) {
  * review tools"). No transport: git never fetches a missing object from a promisor remote (whose
  * upload-pack program the repository names), and no protocol is allowed if anything else tries.
  * Each stops a lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL. The tool's own
- * git directory names no remote, so these are a constant second layer under it. They are all that
- * is left of the interim table of settings given through GIT_CONFIG_COUNT, which the tool's own git
- * directory replaced: git reads no configuration and no hook of the repository's own .git.
- * agent_tools.py _git_environment gives the same two.
+ * git directory names no remote, so these are a constant second layer under it. agent_tools.py
+ * _git_environment gives the same two.
  */
 const GIT_NETWORK_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
 
-/** The environment every git the tools start gets: env and the two network variables. */
+/*
+ * The two rows of the interim table of settings given through GIT_CONFIG_COUNT that stay: an empty
+ * ignore and attributes file (none). The tool's own git directory replaced every other row, since
+ * git reads no configuration and no hook of the repository's own .git; it does not replace these.
+ * With both keys unset git reads the user's own HOME/.config/git/ignore and attributes (or
+ * $XDG_CONFIG_HOME/git/...) for every repository and for the Grep tool's search outside one: an
+ * ignore file hides untracked files and git check-ignore -v prints its path and lines, an attributes
+ * file makes text files binary (the Grep tool's -I then skips them). An environment pair wins over
+ * every configuration file, the tool's own included. Git older than 2.31 ignores the pairs.
+ * agent_tools.py _git_environment gives the same.
+ */
+const GIT_USER_FILE_SETTINGS = Object.freeze([
+  ['core.excludesFile', ''],
+  ['core.attributesFile', ''],
+]);
+const GIT_USER_FILE_PAIRS = Object.freeze({
+  GIT_CONFIG_COUNT: String(GIT_USER_FILE_SETTINGS.length),
+  ...Object.fromEntries(
+    GIT_USER_FILE_SETTINGS.flatMap(([key, value], index) => [
+      [`GIT_CONFIG_KEY_${index}`, key],
+      [`GIT_CONFIG_VALUE_${index}`, value],
+    ]),
+  ),
+});
+
+/**
+ * The environment every git the tools start gets: env, the two configuration pairs that leave the
+ * user's own ignore and attributes files unread, and the two network variables.
+ */
 function gitEnvironment(env) {
-  return { ...env, ...GIT_NETWORK_VARIABLES };
+  return { ...env, ...GIT_USER_FILE_PAIRS, ...GIT_NETWORK_VARIABLES };
 }
 
 /**
@@ -693,7 +719,8 @@ function gitArguments(args) {
  * refs, index and a few plain files, a configuration of the tool's own) and GIT_WORK_TREE naming
  * the folder, so git reads no configuration, hook, attribute driver or link of the repository's own
  * .git. A folder the builder cannot serve gets the outside refusal and no git starts. The interim
- * table of settings it replaced is gone (gitEnvironment).
+ * table of settings it replaced is gone but for the two rows about the user's own ignore and
+ * attributes files, which it does not replace (gitEnvironment).
  */
 let shadowBuilder = null;
 

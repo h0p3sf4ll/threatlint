@@ -596,16 +596,36 @@ def _harden_git(args: list[str]) -> list[str]:
 # review tools"). No transport: git never fetches a missing object from a promisor remote (whose
 # upload-pack program the repository names), and no protocol is allowed if anything else tries.
 # Each stops a lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL. The tool's own
-# git directory names no remote, so these are a constant second layer under it. They are all that
-# is left of the interim table of settings given through GIT_CONFIG_COUNT, which the tool's own git
-# directory replaced: git reads no configuration and no hook of the repository's own .git. The
-# Workbench's gitEnvironment (web/lib/tools.cjs) gives the same two.
+# git directory names no remote, so these are a constant second layer under it. The Workbench's
+# gitEnvironment (web/lib/tools.cjs) gives the same two.
 _GIT_NETWORK_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+
+# The two rows of the interim table of settings given through GIT_CONFIG_COUNT that stay: an empty
+# ignore and attributes file (none). The tool's own git directory replaced every other row, since git
+# reads no configuration and no hook of the repository's own .git; it does not replace these. With
+# both keys unset git reads the user's own HOME/.config/git/ignore and attributes (or
+# $XDG_CONFIG_HOME/git/...) for every repository and for the Grep tool's search outside one: an
+# ignore file hides untracked files and git check-ignore -v prints its path and lines, an attributes
+# file makes text files binary. An environment pair wins over every configuration file, the tool's
+# own included. Git older than 2.31 ignores the pairs. The Workbench's gitEnvironment gives the same.
+_GIT_USER_FILE_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("core.excludesFile", ""),
+    ("core.attributesFile", ""),
+)
+_GIT_USER_FILE_PAIRS: dict[str, str] = {
+    "GIT_CONFIG_COUNT": str(len(_GIT_USER_FILE_SETTINGS)),
+    **{
+        f"GIT_CONFIG_{part}_{index}": text
+        for index, setting in enumerate(_GIT_USER_FILE_SETTINGS)
+        for part, text in zip(("KEY", "VALUE"), setting, strict=True)
+    },
+}
 
 
 def _git_environment(env: dict[str, str]) -> dict[str, str]:
-    """The environment every git the tools start gets: env and the two network variables."""
-    return {**env, **_GIT_NETWORK_VARIABLES}
+    """The environment every git the tools start gets: env, the two configuration pairs that leave
+    the user's own ignore and attributes files unread, and the two network variables."""
+    return {**env, **_GIT_USER_FILE_PAIRS, **_GIT_NETWORK_VARIABLES}
 
 
 # The Bash tool's git reads no system or global configuration, as the Workbench's bashTool gives its
@@ -709,7 +729,8 @@ def _user_line_endings() -> tuple[tuple[str, str], ...]:
 # copies of its refs, index and a few plain files, a configuration of the tool's own) and
 # GIT_WORK_TREE naming the folder, so git reads no configuration, hook, attribute driver or link
 # of the repository's own .git. A folder the builder cannot serve gets the outside refusal and no
-# git starts. The interim table of settings it replaced is gone (_git_environment).
+# git starts. The interim table of settings it replaced is gone but for the two rows about the
+# user's own ignore and attributes files, which it does not replace (_git_environment).
 
 
 def _shadow_builder_of_process():

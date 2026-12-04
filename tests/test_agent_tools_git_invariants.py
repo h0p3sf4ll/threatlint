@@ -144,7 +144,17 @@ def check_git_starts(starts: list[dict], built: list[dict], git_dirs: set[str]) 
         env = options["env"]
         assert any(env is made for made in built), "the environment is not the builder's"
         assert env.get("GIT_DIR") in git_dirs, f"GIT_DIR {env.get('GIT_DIR')!r} is not the tool's"
-        assert "GIT_CONFIG_COUNT" not in env
+        # Only the two configuration pairs that leave the user's own ignore and attributes files
+        # unread, which the tool's own git directory does not replace.
+        assert {name: value for name, value in env.items() if name.startswith("GIT_CONFIG_")} == {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "core.excludesFile",
+            "GIT_CONFIG_VALUE_0": "",
+            "GIT_CONFIG_KEY_1": "core.attributesFile",
+            "GIT_CONFIG_VALUE_1": "",
+        }
         assert {env.get("GIT_NO_LAZY_FETCH"), env.get("GIT_ALLOW_PROTOCOL")} == {"1", "none"}
 
 
