@@ -150,6 +150,11 @@ _GIT_GREP_VALUE_LONG = (
     "after-context",
     "max-count",
 )
+# git blame options whose value is a file git opens: the shortest spelling git reads as each (a
+# shorter one is ambiguous, --ignore-rev is another option) and the whole name; -S takes one too.
+_GIT_BLAME_FILE_OPTIONS = (("--con", "--contents"), ("--ignore-revs", "--ignore-revs-file"))
+# Short blame options that take the rest of a cluster as their value.
+_GIT_BLAME_VALUE_LETTERS = "LCM"
 _OUTSIDE = "Access outside the selected repository is denied"
 _WINDOWS = os.name == "nt"
 # Reserved DOS device names (any case, with any extension, trailing spaces or a stream): which of
@@ -510,6 +515,57 @@ def _check_git_grep_pager(args: list[str]) -> None:
         raise ValueError("command not permitted — unsafe inspection option")
 
 
+def _git_blame_file_values(rest: list[str]) -> list[str]:
+    """The values git blame opens as files: those of --contents and --ignore-revs-file (by any
+    abbreviation git takes for them alone) and of -S, attached with '=', attached to -S in a short
+    cluster, or as the next word. A letter that takes the rest of a cluster as its value (-L, -C,
+    -M) ends the cluster, as git's option parser reads it."""
+    values: list[str] = []
+    expect = False
+    for argument in rest:
+        if expect:
+            values.append(argument)
+            expect = False
+        elif argument == "--":
+            break
+        elif argument.startswith("--"):
+            name, equals, value = argument.partition("=")
+            if any(
+                name.startswith(shortest) and option.startswith(name)
+                for shortest, option in _GIT_BLAME_FILE_OPTIONS
+            ):
+                if equals:
+                    values.append(value)
+                else:
+                    expect = True
+        elif argument.startswith("-"):
+            for index, letter in enumerate(argument[1:], start=2):
+                if letter == "S":
+                    if argument[index:]:
+                        values.append(argument[index:])
+                    else:
+                        expect = True
+                    break
+                if letter in _GIT_BLAME_VALUE_LETTERS:
+                    break
+    return [value for value in values if value]
+
+
+def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
+    """A file git blame opens is judged for containment exactly as a path operand is (the
+    Workbench's verifyCommandPaths judges every value attached to an option)."""
+    if args[0] != "git" or args[1] != "blame":
+        return
+    for value in _git_blame_file_values(args[2:]):
+        form = value
+        if _WINDOWS:
+            reading = _windows_reading(repo_root, value)
+            if reading is None or _windows_link_reaches_share(repo_root, reading):
+                raise ValueError(_OUTSIDE)
+            form = reading
+        _check_path_word(repo_root, value, form, "git")
+
+
 def _harden_git(args: list[str]) -> list[str]:
     subcommand, *rest = args[1:]
     hardened = [
@@ -738,6 +794,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
         _check_file_list_option(args[0], argument)
         _check_bash_argument(repo_root, argument, args[0])
     _check_git_grep_pager(args)
+    _check_git_blame_files(repo_root, args)
     return _harden_git(args) if args[0] == "git" else args
 
 

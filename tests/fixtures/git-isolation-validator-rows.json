@@ -36,23 +36,23 @@
     {
       "id": "blame-contents-outside",
       "command": "git blame --contents={outside} a.txt",
-      "python": "accepted",
+      "python": "refused",
       "workbench": "refused",
-      "reason": "Defect in the command line, pinned as it is today: it judges no path attached to a git option, so git blame prints the outside file as the work-tree version; the Workbench judges every attached value."
+      "reason": "Refused in both runtimes: git blame would print the outside file as the work-tree version, and both validators judge the file it opens as a path operand."
     },
     {
       "id": "blame-ignore-revs-file-outside",
       "command": "git blame --ignore-revs-file={outside} a.txt",
-      "python": "accepted",
+      "python": "refused",
       "workbench": "refused",
-      "reason": "Defect in the command line, pinned as it is today: git repeats the first line of the outside file it cannot read as an object name."
+      "reason": "Refused in both runtimes: git would repeat the first line of the outside file it cannot read as an object name."
     },
     {
       "id": "blame-S-outside",
       "command": "git blame -S{outside} a.txt",
-      "python": "accepted",
+      "python": "refused",
       "workbench": "refused",
-      "reason": "Defect in the command line, pinned as it is today: git repeats a line of the outside file it cannot read as graft data."
+      "reason": "Refused in both runtimes: git would repeat a line of the outside file it cannot read as graft data."
     }
   ]
 }

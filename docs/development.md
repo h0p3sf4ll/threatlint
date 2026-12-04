@@ -454,11 +454,12 @@ isolation replaces it.
   (git repeats a line it cannot parse: `fatal: invalid object name: <line>`),
   and no row can reset that list; the full isolation closes it with
   `--no-ignore-revs-file`. Options the model passes (`--remerge-diff`,
-  `--submodule=diff`, `--recurse-submodules`) undo a row, and the command
-  line's validator does not check a path attached to an option for
-  containment (it checks only, on Windows, for a link that reaches a share),
-  so `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` prints that
-  file's first line there; the Workbench's validator refuses it.
+  `--submodule=diff`, `--recurse-submodules`) undo a row. Both validators
+  judge the files `git blame` opens (`--contents`, `--ignore-revs-file` and
+  `-S`, attached with `=`, attached to `-S` or as the next word) for
+  containment as a path operand is judged, so
+  `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused in
+  both runtimes.
 - Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
   there; nothing else changes for such a user, and the tools do not read
   git's version. `safe.bareRepository` needs git 2.38 and
@@ -498,14 +499,16 @@ is asked of the form Win32 reads, so `-x\..\..\x` is judged when the file it
 names exists, and where it does not an MSYS2 program, which reads such a word
 as Win32 does, finds nothing either. The command line judges the whole word
 only: the value attached to an option (`grep --file=../x`, `grep -e../x`) is
-not judged on its own and waits for the per-program option tables. The
+not judged on its own and waits for the per-program option tables, except
+the files `git blame --contents`, `--ignore-revs-file` and `-S` open, which
+it judges as path operands wherever they are written. The
 Workbench also judges every attached value and every tail of a short option
 cluster, after `--` too, so it refuses some words the command line runs
 (`cat -- -x/app.py`, a file under a folder named `-x`);
 `tests/fixtures/bash-word-runtime-differences.json` lists each such row and
 its reason. git reads a rooted or climbing word the Win32 way and confines
-its own pathspecs, so it keeps its verdicts, and the command line never
-judges git's options; `tests/test_agent_tools_rooted_words.py` measures each
+its own pathspecs, so it keeps its verdicts, and the command line judges no
+other option of git; `tests/test_agent_tools_rooted_words.py` measures each
 program on Windows, and both suites run a corpus through each validator with
 the root given as text (`tests/test_agent_tools_dash_words.py` runs the
 command line's Linux and macOS path on every system).

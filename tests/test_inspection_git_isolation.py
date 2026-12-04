@@ -501,8 +501,7 @@ def junction_outside(command: str):
 
 def blame_option(option: str):
     def build(scratch: Scratch):
-        """The command line judges no path attached to a git option (the Workbench judges every
-        attached value), so blame reads the file the option names."""
+        """Plain git blame reads the file the option names; the tool's validator judges it."""
         root = scratch.repo("blame")
         target = scratch.outside("blame-source", f"{TOKEN} outside line\n")
         return root, f"git blame {option}{scratch.text(target)} a.txt", Evidence(prints=TOKEN)
@@ -803,11 +802,11 @@ ROWS = [
     Row("show-superproject-working-tree", superproject_path, OPEN),
     # (j) a configuration git cannot parse: every git command fails today.
     Row("garbage-configuration", garbage_configuration, OPEN),
-    # Blame options that read an outside file: open in the command line (the Workbench refuses
-    # them; tests/fixtures/git-isolation-validator-rows.json).
-    Row("blame-contents-outside", blame_option("--contents="), OPEN),
-    Row("blame-ignore-revs-file-outside", blame_option("--ignore-revs-file="), OPEN),
-    Row("blame-S-outside", blame_option("-S"), OPEN),
+    # Blame options that read an outside file: closed by the validator, which judges the file they
+    # name as a path operand in both runtimes (tests/fixtures/git-isolation-validator-rows.json).
+    Row("blame-contents-outside", blame_option("--contents="), CLOSED),
+    Row("blame-ignore-revs-file-outside", blame_option("--ignore-revs-file="), CLOSED),
+    Row("blame-S-outside", blame_option("-S"), CLOSED),
     # (k) Windows: an untracked junction leading outside: open.
     *(
         Row(f"junction-{name}", junction_outside(command), OPEN, only_on="nt")
