@@ -38,8 +38,11 @@ _SLASH_LINE = re.compile(r"^(\s*)/")
 # GitLab draws an HTML character reference as the character, so an "@" written as one (&#64; &#x40; &commat;, with
 # or without leading zeros, a numeric one also without its semicolon) counts as an "@", and a reference after an "@"
 # may spell the name (@&#97;lice). A numeric reference that runs on into more digits is another character.
+# Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of a name's
+# first character counts too: GitLab user and group paths may start with "_" (@\_alice is drawn @_alice). The other
+# three posters keep the same rule.
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_&])"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_&]|\\_)"
 )
 
 
@@ -53,7 +56,8 @@ def neutralize(markdown: str) -> str:
     Outside code fences a leading slash is backslash-escaped (renders as "/"). Inside fences it gets a zero-width space
     instead, so code stays readable. Either way no line starts with "/", even if GitLab's own fence detection disagrees
     with ours. For the same reason every "@" gets a zero-width space, in fences too, also an "@" written as an HTML
-    character reference or followed by one (&#64;name, @&#97;lice).
+    character reference or followed by one (&#64;name, @&#97;lice), and an "@" before a backslash-escaped underscore,
+    which Markdown draws as "@_name".
     """
     lines, fenced = [], False
     for line in markdown.split("\n"):

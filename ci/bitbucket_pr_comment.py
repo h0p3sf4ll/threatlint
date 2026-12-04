@@ -31,16 +31,19 @@ SECRET_VARIABLES = (
 # Bitbucket draws an HTML character reference as the character, so an "@" written as one (&#64; &#x40; &commat;, with
 # or without leading zeros, a numeric one also without its semicolon) counts as an "@", and a reference after an "@"
 # may spell the name or the id (@&#97;lice, @&#123;id}). A numeric reference that runs on into more digits is another
-# character.
+# character. Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of
+# a name's or id's first character counts too: Bitbucket names may start with "_" and an account id starts with "{"
+# (@\_alice is drawn @_alice, @\{id} is drawn @{id}). The other three posters keep the same rule.
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{&])"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{&]|\\[_{])"
 )
 
 
 def neutralize(markdown: str) -> str:
     """Stop report text from notifying anyone: every "@" gets a zero-width space (@name, @{id}).
 
-    An "@" written as an HTML character reference, or followed by one, gets it too (&#64;name, @&#97;lice).
+    An "@" written as an HTML character reference, or followed by one, gets it too (&#64;name, @&#97;lice), and so
+    does an "@" before a backslash-escaped underscore or brace, which Markdown draws as "@_name" or "@{id}".
     Code fences get it too, so a fence the report fakes or leaves open cannot shield a mention.
     """
     return _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)

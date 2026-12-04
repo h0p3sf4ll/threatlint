@@ -470,10 +470,36 @@ ENTITY_MENTION_IDS = [
 # References that do not decode to an at-sign before a name: none of them may change.
 NOT_A_MENTION = "R&amp;D &lt;b&gt; &#169; &#641; &#x40a; &#64; alone, mail&#64;"
 
+# Markdown drops the backslash of an escaped punctuation character, so "@\_alice" is drawn as
+# "@_alice". The four posters share one rule: an at-sign before a backslash escape of a name's
+# first character gets the same zero-width space. GitHub names start with a letter or digit, which
+# no escape can produce, so these rows pin the shared rule; GitLab and Bitbucket names may start
+# with "_" (tests/test_ci_runner_scripts_python_invariants.py has their rows).
+ESCAPE_MENTIONS = [
+    ("@\\_alice", "@" + ZERO_WIDTH_SPACE + "\\_alice"),
+    ("&#64;\\_alice", "&#64;" + ZERO_WIDTH_SPACE + "\\_alice"),
+]
+ESCAPE_MENTION_IDS = ["escaped-underscore", "reference-before-escaped-underscore"]
+# A backslash that stays visible (an escaped backslash, or one before a letter) starts no name.
+NOT_AN_ESCAPED_MENTION = "@\\\\_alice @\\alice"
+
+# The characters CommonMark lets a backslash escape, and the character references it decodes.
+_RENDERED = re.compile(
+    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]+;?|#[xX][0-9A-Fa-f]+;?|[A-Za-z][A-Za-z0-9]*;)"
+)
+
+
+def _rendered(text):
+    """Text as Markdown draws it: escapes and character references decoded in one pass."""
+    return _RENDERED.sub(
+        lambda match: match.group(1) if match.group(1) is not None else html.unescape(match[0]),
+        text,
+    )
+
 
 def _mentions(text):
-    """The at-signs before a name in text, after HTML character references are decoded."""
-    return re.findall(r"@(?=[A-Za-z0-9_])", html.unescape(text))
+    """The at-signs before a name in text, as Markdown draws it."""
+    return re.findall(r"@(?=[A-Za-z0-9_])", _rendered(text))
 
 
 def _filed_issue(monkeypatch, title, body):
@@ -510,8 +536,11 @@ def _filed_issue(monkeypatch, title, body):
         ),
         ("mail user@host", "mail user@" + ZERO_WIDTH_SPACE + "host"),
     ]
-    + ENTITY_MENTIONS,
-    ids=["at-name", "at-team", "code-span", "code-block", "address"] + ENTITY_MENTION_IDS,
+    + ENTITY_MENTIONS
+    + ESCAPE_MENTIONS,
+    ids=["at-name", "at-team", "code-span", "code-block", "address"]
+    + ENTITY_MENTION_IDS
+    + ESCAPE_MENTION_IDS,
 )
 def test_given_a_finding_with_a_mention_when_its_issue_is_filed_then_no_mention_survives(
     monkeypatch, text, defused
@@ -534,6 +563,19 @@ def test_given_html_references_that_spell_no_mention_when_an_issue_is_filed_then
     assert title == f"[HIGH] CR-001: {NOT_A_MENTION}"
     assert body.endswith(f"\n\n---\n\nEvidence: {NOT_A_MENTION}\n")
     assert ZERO_WIDTH_SPACE not in title + body
+
+
+def test_given_a_backslash_that_starts_no_name_when_an_issue_is_filed_then_the_text_is_unchanged(
+    monkeypatch,
+):
+    title, body = _filed_issue(
+        monkeypatch, NOT_AN_ESCAPED_MENTION, f"Evidence: {NOT_AN_ESCAPED_MENTION}\n"
+    )
+
+    assert title == f"[HIGH] CR-001: {NOT_AN_ESCAPED_MENTION}"
+    assert body.endswith(f"\n\n---\n\nEvidence: {NOT_AN_ESCAPED_MENTION}\n")
+    assert ZERO_WIDTH_SPACE not in title + body
+    assert _mentions(title + body) == []
 
 
 def test_given_a_finding_without_a_mention_when_its_issue_is_filed_then_the_text_is_unchanged(
@@ -574,8 +616,9 @@ def test_given_a_finding_with_a_link_when_its_issue_is_filed_then_the_link_stays
         ("flagged by @alice", "flagged by @" + ZERO_WIDTH_SPACE + "alice"),
         ("owned by `@acme/security`", "owned by `@" + ZERO_WIDTH_SPACE + "acme/security`"),
     ]
-    + ENTITY_MENTIONS,
-    ids=["at-name", "at-team-in-code-span"] + ENTITY_MENTION_IDS,
+    + ENTITY_MENTIONS
+    + ESCAPE_MENTIONS,
+    ids=["at-name", "at-team-in-code-span"] + ENTITY_MENTION_IDS + ESCAPE_MENTION_IDS,
 )
 def test_given_a_top_issue_with_a_mention_when_the_pr_summary_is_built_then_no_mention_survives(
     text, defused
@@ -596,6 +639,16 @@ def test_given_html_references_that_spell_no_mention_when_the_pr_summary_is_buil
     comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
 
     assert f"- **[CR-001]** Leak {NOT_A_MENTION}" in comment.split("\n")
+    assert ZERO_WIDTH_SPACE not in comment
+
+
+def test_given_a_backslash_that_starts_no_name_when_the_pr_summary_is_built_then_it_is_unchanged():
+    module = load_script("post_pr_comment")
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {NOT_AN_ESCAPED_MENTION}\n"
+
+    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
+
+    assert f"- **[CR-001]** Leak {NOT_AN_ESCAPED_MENTION}" in comment.split("\n")
     assert ZERO_WIDTH_SPACE not in comment
 
 

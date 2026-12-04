@@ -1265,6 +1265,92 @@ def test_given_an_at_sign_reference_before_an_account_id_when_bitbucket_builds_t
     assert re.search(r"@(?=[A-Za-z0-9_{])", html.unescape(body)) is None
 
 
+# Markdown drops the backslash of an escaped punctuation character, so "@\_victim" is drawn as
+# "@_victim". GitLab user and group paths and Bitbucket names may start with "_", and a Bitbucket
+# account id starts with "{", so an at-sign before a backslash escape of such a first character
+# gets the same zero-width space. The rule is the one the GitHub posters share
+# (tests/test_ci_github_workflows_appsec_invariants.py). Each row is (text in the report, text
+# posted).
+_ESCAPED_MENTIONS = [
+    ("@\\_victim", "@" + _ZWSP + "\\_victim"),
+    ("&#64;\\_victim", "&#64;" + _ZWSP + "\\_victim"),
+    ("`@\\_inline`", "`@" + _ZWSP + "\\_inline`"),
+]
+_ESCAPED_MENTION_IDS = [
+    "escaped-underscore",
+    "reference-before-escaped-underscore",
+    "escaped-underscore-in-code-span",
+]
+# A backslash that stays visible (an escaped backslash, or one before a letter) starts no name.
+_NOT_AN_ESCAPED_MENTION = "@\\\\_victim @\\victim"
+_RENDERED = re.compile(
+    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]+;?|#[xX][0-9A-Fa-f]+;?|[A-Za-z][A-Za-z0-9]*;)"
+)
+
+
+def _rendered(text):
+    """Text as Markdown draws it: escapes and character references decoded in one pass."""
+    return _RENDERED.sub(
+        lambda match: match.group(1) if match.group(1) is not None else html.unescape(match[0]),
+        text,
+    )
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("text,defused", _ESCAPED_MENTIONS, ids=_ESCAPED_MENTION_IDS)
+def test_given_an_at_sign_before_an_escaped_name_character_when_the_body_is_built_then_it_is_defused(
+    monkeypatch, poster, text, defused
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\nLeak cc {text}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\nLeak cc {defused}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_{])", _rendered(body)) is None
+
+
+def test_given_an_at_sign_before_an_escaped_account_id_when_bitbucket_builds_the_body_then_it_is_defused(
+    monkeypatch,
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module("bitbucket_pr_comment")
+    report = "Leak cc @\\{557058:abc} &#64;\\{557058:def}\n"
+
+    body = module.body_for(report, "appsec-code-reviewer", "", {})
+
+    assert f"Leak cc @{_ZWSP}\\{{557058:abc}} &#64;{_ZWSP}\\{{557058:def}}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_{])", _rendered(body)) is None
+
+
+def test_given_an_escaped_brace_after_an_at_sign_when_gitlab_builds_the_body_then_it_is_unchanged(
+    monkeypatch,
+):
+    """GitLab names never start with "{", so "@\\{id}" (drawn "@{id}") notifies no one there."""
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module("gitlab_mr_comment")
+
+    body = module.body_for("# Review\n\nLeak cc @\\{557058:abc}\n", "appsec-code-reviewer", "", {})
+
+    assert "\nLeak cc @\\{557058:abc}\n" in body
+    assert _ZWSP not in body
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+def test_given_a_backslash_that_starts_no_name_when_the_body_is_built_then_it_is_unchanged(
+    monkeypatch, poster
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(
+        f"# Review\n\n{_NOT_AN_ESCAPED_MENTION}\n", "appsec-code-reviewer", "", {}
+    )
+
+    assert f"\n{_NOT_AN_ESCAPED_MENTION}\n" in body
+    assert _ZWSP not in body
+
+
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
 def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then_they_are_unchanged(
     monkeypatch, poster
