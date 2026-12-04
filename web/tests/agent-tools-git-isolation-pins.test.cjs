@@ -54,7 +54,7 @@ describe('Feature: the git commands the full git isolation names, as the Workben
       assert.ok(['accepted', 'refused'].includes(row.python), row.id);
       assert.ok(['accepted', 'refused'].includes(row.workbench), row.id);
       if (row.python === 'accepted' || row.workbench === 'accepted')
-        assert.match(row.reason, /^Defect(, pinned| in the)/, row.id);
+        assert.match(row.reason, /^(?:Defect(, pinned| in the)|Honest work:)/, row.id);
     }
   });
 

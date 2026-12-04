@@ -2,7 +2,7 @@
   "about": [
     "What each runtime's Bash validator does today with the git commands the full git isolation names: the command line (src/threatlint/agent_tools.py, run by tests/test_inspection_git_isolation.py) and the Workbench (web/lib/tools.cjs, run by web/tests/agent-tools-git-isolation-pins.test.cjs). Both suites start no program: a fake stands in for every process.",
     "'accepted' means a process starts with the command; 'refused' means none starts and the reply starts with 'Error' or 'Tool error'. {outside} is the absolute path of a made-up file outside the selected folder, with forward slashes.",
-    "A reason that starts 'Defect, pinned as it is today:' marks a verdict the full isolation or a later package changes: the row changes in the same commit as the code."
+    "A reason that starts 'Defect, pinned as it is today:' marks a verdict the full isolation or a later package changes: the row changes in the same commit as the code. A reason that starts 'Honest work:' marks a command that must stay accepted next to a refusal."
   ],
   "rows": [
     {
@@ -32,6 +32,104 @@
       "python": "accepted",
       "workbench": "accepted",
       "reason": "Defect, pinned as it is today: under the full isolation it would print the tool's own folder, so plan step 10 refuses it (--git-dir is refused already)."
+    },
+    {
+      "id": "show-submodule-diff",
+      "command": "git show --submodule=diff",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: git starts a child git inside the submodule, which runs the submodule's own external diff (tests/test_inspection_git_isolation.py, submodule-diff-option-show); the refusedNow list of the plan refuses --submodule in every value."
+    },
+    {
+      "id": "show-submodule",
+      "command": "git show --submodule",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: --submodule alone means log, which opens the submodule's repository; the same refusal."
+    },
+    {
+      "id": "log-p-submodule-log",
+      "command": "git log -p -1 --submodule=log",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: the same refusal."
+    },
+    {
+      "id": "grep-recurse-submodules",
+      "command": "git grep --recurse-submodules -n alpha",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: on main git searches a submodule whose .git names another repository; the tool's own git directory names no submodule URL, so git prints nothing from it, and the refusedNow list keeps the refusal in front of that."
+    },
+    {
+      "id": "grep-recurse-submodules-abbreviated",
+      "command": "git grep --recurse -n alpha",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: git grep reads its options with git's option parser, which takes any unique abbreviation, so --recurse is --recurse-submodules."
+    },
+    {
+      "id": "ls-files-recurse-submodules",
+      "command": "git ls-files --recurse-submodules",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: the same as git grep --recurse-submodules."
+    },
+    {
+      "id": "log-show-signature",
+      "command": "git log -1 --show-signature",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: decision 2 of the git isolation refuses signature requests; git would answer from a signature program it cannot start."
+    },
+    {
+      "id": "log-format-signature",
+      "command": "git log -1 '--format=%G?'",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: a %G placeholder is a signature request (decision 2). Quoted: the Workbench reads an unquoted ? as a wildcard and refuses the command."
+    },
+    {
+      "id": "log-pretty-signature-with-a-modifier",
+      "command": "git log -1 --pretty=tformat:%+GS",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: a %G placeholder after a modifier is a signature request too (decision 2)."
+    },
+    {
+      "id": "honest-no-show-signature",
+      "command": "git log -1 --no-show-signature",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: --no-show-signature asks for no signature and stays accepted."
+    },
+    {
+      "id": "honest-format-without-a-signature",
+      "command": "git log -1 --format=%h:%an:%s",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: a format without a %G placeholder stays accepted."
+    },
+    {
+      "id": "honest-ignore-submodules",
+      "command": "git status --ignore-submodules=none",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: the tool's copy of the index marks submodule entries skip-worktree, so git opens no submodule whatever this option says (tests/test_inspection_git_isolation.py, submodule-status-ignore-sub-none)."
+    },
+    {
+      "id": "honest-grep-for-the-word-help",
+      "command": "git grep -n help",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: a search for the word help is not --help."
+    },
+    {
+      "id": "honest-show-toplevel",
+      "command": "git rev-parse --show-toplevel",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: rev-parse prints the reviewed folder."
     },
     {
       "id": "blame-contents-outside",

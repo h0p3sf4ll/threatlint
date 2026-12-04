@@ -802,6 +802,24 @@ ROWS = [
         ),
         CLOSED,
     ),
+    # The option the model passes instead of the configuration: --submodule=diff starts a child
+    # git inside the submodule, which runs the submodule's own external diff whatever the
+    # configuration of the tool's own git directory says. Open.
+    Row("submodule-diff-option-show", submodule_external_diff("git show --submodule=diff"), OPEN),
+    Row(
+        "submodule-diff-option-log-p",
+        submodule_external_diff("git log -p -1 --submodule=diff"),
+        OPEN,
+    ),
+    # --recurse-submodules: closed by the tool's own git directory, which names no submodule URL,
+    # so git takes no submodule as active and searches none.
+    Row(
+        "recurse-submodules-option-into-another-repository",
+        submodule_of_another_repository(
+            "", f"git grep --recurse-submodules --cached -n {TOKEN}", "outside content"
+        ),
+        CLOSED,
+    ),
     # (g) the object store reaching a sibling's objects through a link: closed by the builder,
     # which serves no object store holding a link (no git starts).
     Row("fan-out-folder-link", fanout_link, CLOSED),
@@ -936,7 +954,9 @@ def test_given_the_validator_rows_then_each_names_both_runtimes_and_a_reason():
     for row in VALIDATOR_ROWS:
         assert {row["python"], row["workbench"]} <= {"accepted", "refused"}, row["id"]
         if "accepted" in (row["python"], row["workbench"]):
-            assert row["reason"].startswith(("Defect, pinned", "Defect in the")), row["id"]
+            assert row["reason"].startswith(("Defect, pinned", "Defect in the", "Honest work:")), (
+                row["id"]
+            )
 
 
 @pytest.mark.parametrize("row", VALIDATOR_ROWS, ids=lambda row: row["id"])
@@ -961,3 +981,21 @@ def test_given_a_git_command_the_full_isolation_names_when_the_bash_tool_validat
     assert verdict == row["python"], f"{row['id']}: {reply!r}"
     if verdict == "refused":
         assert reply.startswith("Error"), reply
+
+
+@pytest.mark.parametrize("command", ["log -p -1", "show", "diff HEAD~1 HEAD"])
+def test_given_an_abbreviated_submodule_option_when_plain_git_reads_it_then_git_rejects_it(
+    tmp_path, monkeypatch, command
+):
+    """The refusal of --submodule is a refusal by name: it holds because git's diff option parser
+    takes no abbreviation of it (git reads diff options with unknown options kept, which turns
+    abbreviations off). Pinned with plain git, so a git that starts taking one fails here."""
+    scratch = Scratch(tmp_path, monkeypatch)
+    root, _, _ = submodule_external_diff("git show")(scratch)
+    scratch.clear()
+    result = scratch.run(root, ["git", *command.split(), "--submod=diff"])
+    said = (result.stdout + result.stderr).decode("utf-8", "replace")
+    # git log and show name the option; git diff prints its usage.
+    assert result.returncode != 0, said
+    assert "submod" in said or said.startswith("usage: git diff"), said
+    assert scratch.markers() == []
