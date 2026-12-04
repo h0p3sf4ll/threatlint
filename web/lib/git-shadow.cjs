@@ -17,8 +17,10 @@
  * git-shadow-corpus.json: classify (by lstat alone), parseAllowed and readSettings (the strict
  * reader, never git's parser), configText (the one configuration text), packedRefs (one packed-refs
  * file and the symbolic refs), buildGeneration (bounded copies into an empty folder), fingerprint,
- * and createShadowBuilder (one generation per fingerprint under a temporary base outside the
- * folder, the builds of a root one after another behind one promise, removal at exit).
+ * outsideFolderLink (whether the work tree holds a link to a folder outside it: on Windows git
+ * status, git ls-files and git grep walk through a junction), and createShadowBuilder (one
+ * generation per fingerprint under a temporary base outside the folder, the builds of a root one
+ * after another behind one promise, removal at exit).
  */
 
 const crypto = require('node:crypto');
@@ -1192,6 +1194,53 @@ async function checkIndex(root, generation, list) {
   return entries;
 }
 
+// --- folder links in the work tree -------------------------------------------------------------
+
+/**
+ * Whether the folder (its real path) holds a link to a folder outside it: a junction or a symbolic
+ * link anywhere in the work tree, every .git skipped. One walk that follows nothing, one listing per
+ * folder, each entry's type taken from its folder's listing; a folder that cannot be listed is
+ * passed over. git on Windows walks through a junction when it lists or searches untracked files
+ * (decision 7 of the git isolation). git_shadow.py outside_folder_link is the same.
+ */
+async function outsideFolderLink(root) {
+  const pending = [root];
+  while (pending.length) {
+    const folder = pending.pop();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(folder, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name === '.git') continue;
+      if (entry.isSymbolicLink()) {
+        if (linkLeadsOutside(root, folder, entry.name)) return true;
+      } else if (entry.isDirectory()) pending.push(path.join(folder, entry.name));
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether the link folder/name leads to a folder outside root, every link on the way resolved by
+ * walkLinks; a target refused on its text, too many links or a link that cannot be read counts as
+ * leading outside, a link that leads nowhere or to a file does not.
+ */
+function linkLeadsOutside(root, folder, name) {
+  let walked;
+  let info;
+  try {
+    walked = walkLinks(folder, name);
+    if (!walked.found) return false;
+    info = lstatOrNull(walked.path);
+  } catch {
+    return true;
+  }
+  return info !== null && info.isDirectory() && !inside(walked.path, root);
+}
+
 // --- generations -------------------------------------------------------------------------------
 
 /**
@@ -1210,6 +1259,7 @@ function createShadowBuilder({
   let base = null;
   const queues = new Map();
   const generations = new Map();
+  const folderLinks = new Map();
   const removeBase = () => {
     if (base !== null) fs.rmSync(base, { recursive: true, force: true });
     LIVE_BASES.delete(removeBase);
@@ -1289,10 +1339,20 @@ function createShadowBuilder({
       );
       return next;
     },
+    /**
+     * Whether root (its real path) holds a link to a folder outside it (outsideFolderLink), walked
+     * once per root in this process: a link made after that walk is not seen.
+     */
+    linksOutside(root) {
+      const key = normcase(root);
+      if (!folderLinks.has(key)) folderLinks.set(key, outsideFolderLink(root));
+      return folderLinks.get(key);
+    },
     close() {
       removeBase();
       base = null;
       generations.clear();
+      folderLinks.clear();
     },
   };
 }
@@ -1326,6 +1386,7 @@ module.exports = {
   readLooseRefs,
   buildGeneration,
   fingerprint,
+  outsideFolderLink,
   createShadowBuilder,
   inside,
   indexNameRefused,

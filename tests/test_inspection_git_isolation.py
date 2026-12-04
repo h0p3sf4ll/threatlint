@@ -878,9 +878,10 @@ ROWS = [
     Row(
         "blame-contents-after-author-short-option", blame_option("--author -S --contents="), CLOSED
     ),
-    # (k) Windows: an untracked junction leading outside: open.
+    # (k) Windows: an untracked junction leading outside: closed by the refusal of git status, git
+    # ls-files and git grep in a folder that holds one (decision 7); no git starts.
     *(
-        Row(f"junction-{name}", junction_outside(command), OPEN, "nt", why=JUNCTION_REASON)
+        Row(f"junction-{name}", junction_outside(command), CLOSED, "nt", why=JUNCTION_REASON)
         for name, command in [
             ("grep-untracked", f"git grep --untracked -n {TOKEN}"),
             ("grep-no-ind", f"git grep --no-ind -n {TOKEN}"),
@@ -888,12 +889,12 @@ ROWS = [
             ("status-uall", "git status --porcelain -uall"),
         ]
     ),
-    # A folder without .git: git grep --no-index needs no repository, so it searches the folder
-    # with GIT_DIR=.git too, through the junction: open.
+    # A folder without .git: git grep --no-index needs no repository, so it would search the folder
+    # with GIT_DIR=.git too, through the junction: closed by the same refusal.
     Row(
         "junction-no-git-data-grep-no-ind",
         junction_without_git_data(f"git grep --no-ind -n {TOKEN}"),
-        OPEN,
+        CLOSED,
         "nt",
         why=JUNCTION_REASON,
     ),
@@ -1052,6 +1053,22 @@ def test_given_a_junction_leading_outside_when_bash_runs_git_that_walks_no_untra
     assert TOKEN not in output, output
     assert not output.startswith("Error"), output
     assert expected in output, output
+
+
+@pytest.mark.skipif(not WINDOWS, reason=JUNCTION_REASON)
+@pytest.mark.parametrize("command", UNTRACKED_WALKS)
+@pytest.mark.parametrize("shape", ["repository", "folder-without-git-data"])
+def test_given_a_junction_leading_outside_when_bash_runs_git_that_walks_untracked_files_then_the_outside_refusal_answers_and_no_git_starts(
+    tmp_path, monkeypatch, command, shape
+):
+    scratch = Scratch(tmp_path, monkeypatch)
+    build = junction_outside if shape == "repository" else junction_without_git_data
+    root, _, _ = build(command)(scratch)
+    started = []
+    monkeypatch.setattr(agent_tools, "_run_program", lambda args, **options: started.append(args))
+    output = agent_tools._tool_bash(str(root), command)
+    assert output == "Error: Access outside the selected repository is denied"
+    assert started == []
 
 
 @pytest.mark.skipif(not WINDOWS, reason=JUNCTION_REASON)

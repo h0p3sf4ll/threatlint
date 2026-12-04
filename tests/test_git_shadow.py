@@ -856,3 +856,91 @@ def test_given_an_honest_submodule_entry_when_a_generation_is_built_then_the_cop
     finally:
         made.close()
     assert listed == "S sub\n"
+
+
+# --- folder links in the work tree (decision 7) ----------------------------------------------
+
+
+def folder_with_links(base: Path, *links: tuple[str, str]) -> Path:
+    """A real folder root (with a file and a sub-folder) beside a folder outside; each link is
+    (where in root, what it names: 'outside', 'inside', 'missing', 'file' or another link's
+    place in root)."""
+    root = base / "root"
+    (root / "src" / "deep").mkdir(parents=True)
+    (root / "src" / "a.txt").write_text("a\n", encoding="utf-8")
+    (base / "outside").mkdir()
+    targets = {
+        "outside": base / "outside",
+        "inside": root / "src",
+        "missing": base / "missing",
+        "file": root / "src" / "a.txt",
+    }
+    for place, target in links:
+        (root / place).parent.mkdir(parents=True, exist_ok=True)
+        named = targets.get(target, root / target)
+        # A junction needs its target when it is made: the folder goes once the link exists.
+        if target == "missing":
+            named.mkdir()
+        make_link(root / place, named, "file" if target == "file" else "dir")
+        if target == "missing":
+            named.rmdir()
+    return Path(os.path.realpath(root))
+
+
+@pytest.mark.parametrize(
+    ("links", "leads_outside"),
+    [
+        ((), False),
+        ((("linked", "outside"),), True),
+        ((("src/deep/linked", "outside"),), True),
+        ((("linked", "inside"),), False),
+        ((("linked", "missing"),), False),
+        ((("first", "outside"), ("second", "first")), True),
+        ((("second", "inside"), ("third", "second")), False),
+        (((".git/linked", "outside"),), False),
+        ((("src/.git/linked", "outside"),), False),
+    ],
+    ids=[
+        "no-link",
+        "junction-outside",
+        "deep-junction-outside",
+        "junction-inside",
+        "junction-to-nothing",
+        "chain-leading-outside",
+        "chain-staying-inside",
+        "link-in-dot-git",
+        "link-in-a-nested-dot-git",
+    ],
+)
+def test_given_folder_links_when_the_work_tree_is_walked_then_only_one_leading_outside_counts(
+    tmp_path, links, leads_outside
+):
+    root = folder_with_links(tmp_path, *links)
+    assert git_shadow.outside_folder_link(str(root)) is leads_outside
+
+
+def test_given_a_link_to_a_file_outside_when_the_work_tree_is_walked_then_it_does_not_count(
+    tmp_path,
+):
+    """git lists a link to a file as one entry and reads no file through it."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "outside.txt").write_text("x\n", encoding="utf-8")
+    make_link(root / "linked.txt", tmp_path / "outside.txt", "file")
+    assert git_shadow.outside_folder_link(os.path.realpath(root)) is False
+
+
+def test_given_a_folder_walked_once_when_a_link_is_added_then_the_builder_keeps_its_answer(
+    tmp_path,
+):
+    """The plan's residual: a link made after the first walk of a root is not seen in that
+    process."""
+    root = folder_with_links(tmp_path)
+    made = git_shadow.ShadowBuilder(base=str(tmp_path))
+    try:
+        assert made.links_outside(str(root)) is False
+        make_link(root / "linked", tmp_path / "outside", "dir")
+        assert git_shadow.outside_folder_link(str(root)) is True
+        assert made.links_outside(str(root)) is False
+    finally:
+        made.close()

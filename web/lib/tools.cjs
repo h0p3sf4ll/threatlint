@@ -752,6 +752,26 @@ async function gitLocation(root) {
   return { env: shadow ? shadow.env : { GIT_DIR: '.git' }, shadow };
 }
 
+/*
+ * Decision 7 of the git isolation (the owner, 2026-12-03): git on Windows walks through a junction
+ * when it lists or searches untracked files, so in a folder that holds a link to a folder outside it
+ * (git-shadow.cjs outsideFolderLink, walked once per folder in this process) git status, git
+ * ls-files and git grep get the outside refusal; every other subcommand runs. git on Linux and macOS
+ * takes a symbolic link to a folder as one entry and does not walk it. agent_tools.py refuses the
+ * same.
+ */
+const UNTRACKED_WALKERS = new Set(['status', 'ls-files', 'grep']);
+const REFUSES_LINKED_FOLDERS = process.platform === 'win32';
+
+/** Whether git's subcommand would walk a folder link of root that leads outside it. */
+async function walksALinkOutside(root, subcommand) {
+  return (
+    REFUSES_LINKED_FOLDERS &&
+    UNTRACKED_WALKERS.has(subcommand) &&
+    shadowBuilderOfProcess().linksOutside(root)
+  );
+}
+
 /**
  * git's answer with the tool's own git directory written as .git, as git writes a repository's own:
  * a reply, a failure's 'Command failed' text included, never holds the tool's temporary folder.
@@ -780,6 +800,8 @@ async function bashTool(root, input) {
   });
   const { env: located, shadow } =
     parsed.program === 'git' ? await module.exports.gitLocation(root) : { env: {}, shadow: null };
+  if (parsed.program === 'git' && (await walksALinkOutside(root, parsed.args[0])))
+    throw new Error('Command path is outside the repository');
   const hide = text => (shadow ? withoutGeneration(text, shadow) : text);
   let output;
   try {

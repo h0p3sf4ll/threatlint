@@ -607,7 +607,7 @@ function linkOutside(top, root) {
 describe('Feature: a folder that holds a link to another folder', () => {
   for (const command of UNTRACKED_WALKS) {
     it(
-      `Scenario: Given a junction leading outside when the Bash tool runs ${command} then plain git walks it and the tool's git does too`,
+      `Scenario: Given a junction leading outside when the Bash tool runs ${command} then plain git walks it and the outside refusal answers`,
       { skip: process.platform !== 'win32' && JUNCTION_REASON },
       async t => {
         const { root } = scratchRepository(folder);
@@ -615,10 +615,24 @@ describe('Feature: a folder that holds a link to another folder', () => {
         const control = plainGit(folder, root, command.split(' ').slice(1));
         if (!control.includes(NAME)) return t.skip(`plain git does not walk it here: ${control}`);
         const output = await loadRealTools().executeTool('Bash', { command }, root);
-        assert.ok(output.includes(NAME), output);
+        assert.equal(output, OUTSIDE);
       },
     );
   }
+
+  it(
+    'Scenario: Given a folder with a junction leading outside when the Bash tool runs git status then no git starts for it',
+    { skip: process.platform !== 'win32' && JUNCTION_REASON },
+    async () => {
+      const root = path.join(folder, 'plain');
+      write(path.join(root, 'a.txt'), 'alpha one\n');
+      linkOutside(folder, root);
+      const { tools, calls } = loadTools();
+      for (const command of UNTRACKED_WALKS)
+        assert.equal(await tools.executeTool('Bash', { command }, fs.realpathSync(root)), OUTSIDE);
+      assert.deepEqual(calls, []);
+    },
+  );
 
   for (const [command, expected] of [
     ["git log -1 '--format=%s'", 'base\n'],

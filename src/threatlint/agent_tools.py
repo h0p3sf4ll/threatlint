@@ -773,6 +773,24 @@ def _git_location(repo_root: str) -> tuple[dict[str, str], object]:
     return (shadow.env if shadow is not None else {"GIT_DIR": ".git"}), shadow
 
 
+# Decision 7 of the git isolation (the owner, 2026-12-03): git on Windows walks through a junction
+# when it lists or searches untracked files, so in a folder that holds a link to a folder outside it
+# (git_shadow.outside_folder_link, walked once per folder in this process) git status, git ls-files
+# and git grep get the outside refusal; every other subcommand runs. git on Linux and macOS takes a
+# symbolic link to a folder as one entry and does not walk it. The Workbench refuses the same.
+_UNTRACKED_WALKERS = frozenset({"status", "ls-files", "grep"})
+_REFUSES_LINKED_FOLDERS = _WINDOWS
+
+
+def _walks_a_link_outside(repo_root: str, subcommand: str) -> bool:
+    """Whether git's subcommand would walk a folder link of the root that leads outside it."""
+    return (
+        _REFUSES_LINKED_FOLDERS
+        and subcommand in _UNTRACKED_WALKERS
+        and _shadow_builder_of_process().links_outside(os.path.realpath(repo_root))
+    )
+
+
 def _without_generation(text: str, shadow) -> str:
     """git's answer with the tool's own git directory written as .git, as git writes a repository's
     own: a reply never holds the tool's temporary folder."""
@@ -874,6 +892,9 @@ def _tool_bash(repo_root: str, command: str) -> str:
             located, shadow = _git_location(repo_root)
         except ValueError as exc:
             return f"Error: {exc}"
+        # The command passed the validator, so its second word is git's subcommand.
+        if _walks_a_link_outside(repo_root, shlex.split(command)[1]):
+            return f"Error: {_OUTSIDE}"
         env = _git_environment(
             {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, **located}
         )

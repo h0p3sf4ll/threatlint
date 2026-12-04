@@ -7,15 +7,20 @@ const path = require('node:path');
 const { isCommandSafe, safeResolvePath, executeTool } = require('../lib/tools.cjs');
 const { startedArguments } = require('./helpers/windows-command-line.cjs');
 
-let directory, outside;
+// linkless is directory without the link to an outside folder: on Windows git status, git ls-files
+// and git grep are refused in a folder that holds one (decision 7 of the git isolation).
+let directory, outside, linkless;
 before(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tool-tests-'));
   outside = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-outside-'));
-  fs.mkdirSync(path.join(directory, 'src'));
-  fs.writeFileSync(
-    path.join(directory, 'src/example.js'),
-    'const name = "visible";\nmodule.exports = name;\n',
-  );
+  linkless = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tool-tests-linkless-'));
+  for (const folder of [directory, linkless]) {
+    fs.mkdirSync(path.join(folder, 'src'));
+    fs.writeFileSync(
+      path.join(folder, 'src/example.js'),
+      'const name = "visible";\nmodule.exports = name;\n',
+    );
+  }
   fs.writeFileSync(path.join(directory, 'src/example[1].js'), 'literal-path-target\n');
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside-secret');
   fs.symlinkSync(outside, path.join(directory, 'escape'));
@@ -23,6 +28,7 @@ before(() => {
 after(() => {
   fs.rmSync(directory, { recursive: true, force: true });
   fs.rmSync(outside, { recursive: true, force: true });
+  fs.rmSync(linkless, { recursive: true, force: true });
 });
 
 describe('Actual read-only command parser', () => {
@@ -255,7 +261,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
     it(`Scenario: Given "${command}" when the Bash tool starts git then the argument list and the environment are pinned`, async t => {
       const { HOME } = withParentEnvironment(t);
       const { tools, calls } = loadToolsWithRecorder();
-      assert.equal(await tools.executeTool('Bash', { command }, directory), 'ok\n');
+      assert.equal(await tools.executeTool('Bash', { command }, linkless), 'ok\n');
       assert.equal(calls.length, 1);
       assert.equal(calls[0].file, 'git');
       assert.deepEqual(calls[0].args, [...GIT_PREFIX, ...words]);
@@ -337,7 +343,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
     async t => {
       withParentEnvironment(t);
       const { tools, calls } = loadToolsWithRecorder();
-      await tools.executeTool('Bash', { command: 'git status' }, directory);
+      await tools.executeTool('Bash', { command: 'git status' }, linkless);
       assert.equal(calls.length, 1);
       const { env } = calls[0].options;
       // The tools name no temporary folder: Git for Windows finds one only because Node adds it.

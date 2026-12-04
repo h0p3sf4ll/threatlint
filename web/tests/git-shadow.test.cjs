@@ -619,3 +619,86 @@ describe('Feature: generations of the tool own git directory', () => {
     },
   );
 });
+
+/**
+ * A real folder root (with a file and a sub-folder) beside a folder outside; each link is [where
+ * in root, what it names: 'outside', 'inside', 'missing', 'file' or another link's place in root].
+ * Null where the system cannot make a link.
+ */
+function folderWithLinks(base, ...links) {
+  const root = path.join(base, 'root');
+  fs.mkdirSync(path.join(root, 'src', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'a.txt'), 'a\n');
+  fs.mkdirSync(path.join(base, 'outside'));
+  const targets = {
+    outside: path.join(base, 'outside'),
+    inside: path.join(root, 'src'),
+    missing: path.join(base, 'missing'),
+    file: path.join(root, 'src', 'a.txt'),
+  };
+  for (const [place, target] of links) {
+    fs.mkdirSync(path.dirname(path.join(root, place)), { recursive: true });
+    const named = targets[target] ?? path.join(root, target);
+    // A junction needs its target when it is made: the folder goes once the link exists.
+    if (target === 'missing') fs.mkdirSync(named);
+    if (!makeLink(path.join(root, place), named, target === 'file' ? 'file' : 'dir')) return null;
+    if (target === 'missing') fs.rmdirSync(named);
+  }
+  return fs.realpathSync(root);
+}
+
+describe('Feature: folder links in the work tree (decision 7)', () => {
+  for (const [id, links, leadsOutside] of [
+    ['no link', [], false],
+    ['a junction leading outside', [['linked', 'outside']], true],
+    ['a deep junction leading outside', [['src/deep/linked', 'outside']], true],
+    ['a junction staying inside', [['linked', 'inside']], false],
+    ['a junction to nothing', [['linked', 'missing']], false],
+    [
+      'a chain leading outside',
+      [
+        ['first', 'outside'],
+        ['second', 'first'],
+      ],
+      true,
+    ],
+    [
+      'a chain staying inside',
+      [
+        ['second', 'inside'],
+        ['third', 'second'],
+      ],
+      false,
+    ],
+    ['a link in .git', [['.git/linked', 'outside']], false],
+    ['a link in a nested .git', [['src/.git/linked', 'outside']], false],
+  ]) {
+    it(`Scenario: Given ${id} when the work tree is walked then only a link leading outside counts`, async t => {
+      const root = folderWithLinks(folder, ...links);
+      if (root === null) return t.skip('links are unavailable on this system');
+      assert.equal(await shadow.outsideFolderLink(root), leadsOutside);
+    });
+  }
+
+  it('Scenario: Given a link to a file outside when the work tree is walked then it does not count', async t => {
+    const root = path.join(folder, 'root');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(folder, 'outside.txt'), 'x\n');
+    if (!makeLink(path.join(root, 'linked.txt'), path.join(folder, 'outside.txt'), 'file'))
+      return t.skip('symbolic links to files are unavailable on this system');
+    assert.equal(await shadow.outsideFolderLink(fs.realpathSync(root)), false);
+  });
+
+  it('Scenario: Given a folder walked once when a link is added then the builder keeps its answer', async () => {
+    const root = folderWithLinks(folder);
+    const made = shadow.createShadowBuilder({ base: folder, listIndex: NO_ENTRIES });
+    try {
+      assert.equal(await made.linksOutside(root), false);
+      makeLink(path.join(root, 'linked'), path.join(folder, 'outside'), 'dir');
+      assert.equal(await shadow.outsideFolderLink(root), true);
+      assert.equal(await made.linksOutside(root), false);
+    } finally {
+      made.close();
+    }
+  });
+});

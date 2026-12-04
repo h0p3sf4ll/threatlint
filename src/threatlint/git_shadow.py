@@ -20,6 +20,8 @@ git-shadow-corpus.json:
 - packed_refs: one packed-refs file (packed refs overlaid by loose ones, only names that pass git's
   ref-name rules) and the symbolic refs as loose files;
 - build_generation: the copies, bounded, into an empty folder;
+- outside_folder_link: whether the work tree holds a link to a folder outside it (Windows: git
+  status, git ls-files and git grep walk through a junction);
 - ShadowBuilder: one generation per fingerprint under a temporary base outside the folder, a lock
   per root, removal at exit.
 """
@@ -930,6 +932,52 @@ def objects_problem(common: str) -> str:
     return ""
 
 
+# --- folder links in the work tree -----------------------------------------------------------
+
+
+def outside_folder_link(root: str) -> bool:
+    """Whether the folder (its real path) holds a link to a folder outside it: a junction or a
+    symbolic link anywhere in the work tree, every .git skipped. One walk that follows nothing, one
+    listing per folder, each entry's type taken from its folder's listing; a folder that cannot be
+    listed is passed over. git on Windows walks through a junction when it lists or searches
+    untracked files (decision 7 of the git isolation)."""
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        try:
+            listing = os.scandir(folder)
+        except OSError:
+            continue
+        with listing as entries:
+            for entry in entries:
+                if entry.name == ".git":
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_link(info):
+                    if _link_leads_outside(root, folder, entry.name):
+                        return True
+                elif stat.S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+    return False
+
+
+def _link_leads_outside(root: str, folder: str, name: str) -> bool:
+    """Whether the link folder/name leads to a folder outside root, every link on the way resolved
+    by walk_links; a target refused on its text, too many links or a link that cannot be read
+    counts as leading outside, a link that leads nowhere or to a file does not."""
+    try:
+        walked, found = walk_links(folder, name)
+    except (NotServed, OSError, ValueError):
+        return True
+    if not found:
+        return False
+    info = lstat_or_none(walked)
+    return info is not None and stat.S_ISDIR(info.st_mode) and not _inside(walked, root)
+
+
 # --- the index listing -----------------------------------------------------------------------
 
 
@@ -1151,6 +1199,7 @@ class ShadowBuilder:
         self._lock = threading.Lock()
         self._roots: dict[str, threading.Lock] = {}
         self._generations: dict[str, list[tuple[str, str]]] = {}
+        self._folder_links: dict[str, bool] = {}
 
     @property
     def base(self) -> str:
@@ -1210,6 +1259,15 @@ class ShadowBuilder:
             del known[:-KEPT_GENERATIONS]
             return Shadow(generation.replace("\\", "/"), root, generation)
 
+    def links_outside(self, root: str) -> bool:
+        """Whether root (its real path) holds a link to a folder outside it (outside_folder_link),
+        walked once per root in this process: a link made after that walk is not seen."""
+        key = os.path.normcase(root)
+        with self._root_lock(root):
+            if key not in self._folder_links:
+                self._folder_links[key] = outside_folder_link(root)
+            return self._folder_links[key]
+
     def _check_index(self, root: str, generation: str) -> list[tuple[str, str]]:
         """The entries of the generation's copy of the index, every name checked (index_problem);
         raises NotServed when git cannot list it or a name is refused. No index: no entries."""
@@ -1243,3 +1301,4 @@ class ShadowBuilder:
                 shutil.rmtree(self._base, ignore_errors=True)
                 self._base = None
             self._generations.clear()
+            self._folder_links.clear()
