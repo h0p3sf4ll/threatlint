@@ -640,6 +640,24 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   encoding; on Windows in any letter case. `git rev-parse --path-format`,
   which prints git's own canonical or relative spelling, is refused in both
   validators with the option sentence.
+- The command line's `run` command chooses the folder its review tools are
+  confined to without git (`_review_root` in `src/threatlint/cli.py`): the
+  working folder when it holds a `.git` entry, else the nearest folder above
+  it that holds one (found by lstat, as the builder's classification looks),
+  else the working folder. Before, `git rev-parse --show-toplevel` chose it
+  with the reviewed repository's own configuration, so a `core.worktree` in
+  `.git/config` made Read, Grep, Glob and Bash reach an enclosing folder, a
+  sibling repository or any absolute path. A user at the top level of an
+  honest repository gets the same folder as before, spelled as git spelled it
+  (the real path, with forward slashes on Windows). A user in a folder below
+  it gets the repository's top level, as before, except: a `core.worktree`,
+  `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CEILING_DIRECTORIES` or
+  `GIT_DISCOVERY_ACROSS_FILESYSTEM` no longer moves it; where git refused
+  the repository or was missing (`detected dubious ownership`, a broken
+  `.git`, a `.git` file that names no repository), the folder was the
+  working folder and is now the one that holds the `.git` entry (the tools
+  then refuse git there when the builder cannot serve it); and a bare
+  repository holds no `.git` entry, so the search goes on above it.
 - What changes for an honest repository: whatever its own configuration
   shaped is gone (filter and text-conversion drivers do not run, pretty
   aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a

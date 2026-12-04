@@ -225,7 +225,7 @@ def test_cli_routes_agent_to_signed_in_codex(
     monkeypatch, tmp_path, extra, expected_model, expected_blue
 ):
     monkeypatch.setattr(codex_cli, "login_status", lambda: codex_cli.LoginStatus(True, True))
-    monkeypatch.setattr(cli, "_git_output", lambda *args: str(tmp_path))
+    monkeypatch.setattr(cli, "_review_root", lambda *args: str(tmp_path))
     seen = []
     monkeypatch.setattr(
         codex_cli, "run_agent", lambda *args, **kwargs: seen.append((args, kwargs)) or "# Report\n"

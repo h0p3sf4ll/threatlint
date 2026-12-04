@@ -40,7 +40,7 @@ from .installation import (
     cmd_list as cmd_list,
     cmd_uninstall as cmd_uninstall,
 )
-from .report_output import _git_output, _report_basename, _save_report
+from .report_output import _report_basename, _save_report
 from .run_context import (
     _MODE_TO_AGENT,
     _OPENAI_DEFAULT_MODEL as _OPENAI_DEFAULT_MODEL,
@@ -149,6 +149,24 @@ def _run_flag_error(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _review_root() -> str:
+    """The folder the review tools (Read, Grep, Glob, Bash) are confined to: the working folder
+    when it holds a .git entry, else the nearest folder above it that holds one (found by lstat,
+    as the git builder's classification looks: a folder, a gitfile or a link), else the working
+    folder as it is. Never git's own answer: git rev-parse --show-toplevel reads the reviewed
+    repository's configuration, whose core.worktree chose any folder (an enclosing folder, a
+    sibling repository). The real path, with forward slashes on Windows as git writes it, so an
+    honest repository gets the folder git named before, from its top level or below it."""
+    here = Path.cwd()
+    current = os.path.realpath(here)
+    while not os.path.lexists(os.path.join(current, ".git")):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return str(here)
+        current = parent
+    return current.replace(os.sep, "/") if os.name == "nt" else current
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """Run an AppSec analysis via a local or cloud LLM."""
     inherited_key = os.environ.pop("_THREATLINT_BATCH_API_KEY", "")
@@ -203,7 +221,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             api_key=api_key,
         )
 
-    repo_root = _git_output("rev-parse", "--show-toplevel") or str(Path.cwd())
+    repo_root = _review_root()
     try:
         avits = _load_requested_avits(args, mode)
         user_msg = _build_run_message(args, repo_root, avits)
