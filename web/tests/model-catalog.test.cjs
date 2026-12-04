@@ -10,8 +10,10 @@ const {
   listModels,
   COPILOT_HEADERS,
 } = require('../lib/model-catalog.cjs');
+const discovery = require('../lib/model-discovery.cjs');
 const { providerRequest } = require('../lib/pipeline.cjs');
 const { openAiTurn } = require('../lib/providers.cjs');
+const guard = require('./helpers/no-child-process.cjs');
 
 const json = body => ({ ok: true, status: 200, json: async () => body });
 function home(settings) {
@@ -158,6 +160,136 @@ describe('Feature: the GitHub CLI token for Copilot is read once per process', (
     assert.deepEqual(await catalog.resolveKey('copilot', '', options), none);
     assert.deepEqual(await catalog.resolveKey('copilot', '', options), none);
     assert.equal(runs.length, 2);
+  });
+});
+
+/** A made-up gh: each `gh auth token` answers the next entry (a token, '' for none, or an Error to throw). */
+function standInGh(printed) {
+  const runs = [];
+  const run = async (file, args) => {
+    runs.push([file, ...args]);
+    const answer = printed[Math.min(runs.length, printed.length) - 1];
+    if (answer instanceof Error) throw answer;
+    return { stdout: answer ? `${answer}\n` : '' };
+  };
+  return { runs, run };
+}
+
+/**
+ * Load models for Copilot (what POST /api/models runs) against a catalog copy, a stand-in gh and a faked
+ * fetch that records the Authorization header it was sent.
+ */
+function loadModels(catalog, gh, { key, env = {}, sent = [], answer } = {}) {
+  return discovery.listConfiguredModels(
+    { provider: 'copilot', ...(key === undefined ? {} : { key }) },
+    {
+      resolveKey: (provider, sessionKey, options) =>
+        catalog.resolveKey(provider, sessionKey, { ...options, env, home: home(), run: gh.run }),
+      fetchImpl: async (_url, options) => {
+        sent.push(options.headers.Authorization);
+        return answer || json({ data: [{ id: 'made-up-model', name: 'Made-up model' }] });
+      },
+    },
+  );
+}
+
+const GH_HINT =
+  'Run `gh auth login` (GitHub CLI) with an account that has Copilot, set GH_TOKEN, or enter a token here.';
+const MODELS = [{ id: 'made-up-model', name: 'Made-up model' }];
+
+/** Runs fn with the Copilot token variables removed from process.env, as a run reads process.env. */
+function withoutTokenEnv(fn) {
+  const names = ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'];
+  const saved = names.map(name => [name, process.env[name]]);
+  for (const name of names) delete process.env[name];
+  try {
+    return fn();
+  } finally {
+    for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
+  }
+}
+
+describe('Feature: Load models for Copilot with the GitHub CLI sign-in', () => {
+  it('Scenario: Given gh printed one token and now prints another when Copilot models are loaded again then the first token is still sent and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    const loaded = { source: 'GitHub CLI (gh auth token)', models: MODELS };
+    assert.deepEqual(await loadModels(catalog, gh, { sent }), loaded);
+    assert.deepEqual(await loadModels(catalog, gh, { sent }), loaded);
+    assert.deepEqual(sent, ['Bearer made-up-token-one', 'Bearer made-up-token-one']);
+    assert.deepEqual(gh.runs, [['gh', 'auth', 'token']]);
+  });
+
+  for (const [what, answer] of [
+    ['gh prints no token', ''],
+    ['gh is not found', Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })],
+  ]) {
+    it(`Scenario: Given ${what} when Copilot models are loaded then it answers 401 with the GitHub CLI hint and asks the provider nothing`, async () => {
+      const catalog = freshCatalog();
+      const gh = standInGh([answer]);
+      const sent = [];
+      await assert.rejects(loadModels(catalog, gh, { sent }), error => {
+        assert.equal(error.status, 401);
+        assert.equal(error.message, GH_HINT);
+        return true;
+      });
+      assert.deepEqual(sent, []);
+      assert.equal(gh.runs.length, 1);
+      assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, '');
+    });
+  }
+
+  it('Scenario: Given gh printed a token earlier when Copilot models are loaded with a session key or an environment token then that key is sent and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    await loadModels(catalog, gh, { sent });
+    assert.deepEqual(await loadModels(catalog, gh, { sent, key: ' made-up-session-key ' }), {
+      source: 'session',
+      models: MODELS,
+    });
+    assert.deepEqual(
+      await loadModels(catalog, gh, { sent, env: { GH_TOKEN: 'made-up-env-token' } }),
+      { source: 'GH_TOKEN', models: MODELS },
+    );
+    assert.deepEqual(sent, [
+      'Bearer made-up-token-one',
+      'Bearer made-up-session-key',
+      'Bearer made-up-env-token',
+    ]);
+    assert.equal(gh.runs.length, 1);
+  });
+
+  it('Scenario: Given the provider refuses the gh token when Copilot models are loaded then the error names the HTTP status and never the token', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one']);
+    await assert.rejects(
+      loadModels(catalog, gh, { answer: { ok: false, status: 401, json: async () => ({}) } }),
+      error => {
+        assert.equal(error.status, 502);
+        assert.equal(
+          error.message,
+          'The provider refused to list models (HTTP 401). Check the key or token.',
+        );
+        assert.doesNotMatch(`${error.message} ${error.stack}`, /made-up-token/);
+        return true;
+      },
+    );
+  });
+
+  it('Scenario: Given gh printed a token when a Copilot run is set up then the run uses the kept token and starts no process', async () => {
+    const gh = standInGh(['made-up-run-token']);
+    // The run reads the catalog the pipeline loaded, so this resolves through that shared copy.
+    const kept = await resolveKey('copilot', '', { env: {}, home: home(), run: gh.run });
+    assert.ok(kept.key);
+    const started = guard.calls.length;
+    const settings = withoutTokenEnv(() =>
+      providerRequest({ provider: 'copilot', model: 'made-up-model' }),
+    );
+    assert.equal(settings.key, kept.key);
+    assert.equal(guard.calls.length, started);
+    assert.ok(gh.runs.length <= 1);
   });
 });
 
