@@ -10,7 +10,9 @@ const {
   listModels,
   COPILOT_HEADERS,
 } = require('../lib/model-catalog.cjs');
-const discovery = require('../lib/model-discovery.cjs');
+const { registerWorkspaceRoutes } = require('../lib/routes/workspace.cjs');
+const { registerProviderTools } = require('../lib/mcp-provider-tools.cjs');
+const { z } = require('zod');
 const { providerRequest } = require('../lib/pipeline.cjs');
 const { openAiTurn } = require('../lib/providers.cjs');
 const guard = require('./helpers/no-child-process.cjs');
@@ -195,21 +197,55 @@ function standInGh(printed) {
 }
 
 /**
- * Load models for Copilot (what POST /api/models runs) against a catalog copy, a stand-in gh and a faked
+ * The integrations the model listing gets: the catalog copy's resolveKey with a stand-in gh and a faked
  * fetch that records the Authorization header it was sent.
  */
-function loadModels(catalog, gh, { key, env = {}, sent = [], answer } = {}) {
-  return discovery.listConfiguredModels(
-    { provider: 'copilot', ...(key === undefined ? {} : { key }) },
+function copilotIntegrations(catalog, gh, { env = {}, sent = [], answer } = {}) {
+  return {
+    resolveKey: (provider, sessionKey, options) =>
+      catalog.resolveKey(provider, sessionKey, { ...options, env, home: home(), run: gh.run }),
+    fetchImpl: async (_url, options) => {
+      sent.push(options.headers.Authorization);
+      return answer || json({ data: [{ id: 'made-up-model', name: 'Made-up model' }] });
+    },
+  };
+}
+
+/**
+ * Load models for Copilot through the registered POST /api/models handler. It resolves to the response
+ * body, or rejects with an error that carries the response status, its error text and the body.
+ */
+async function loadModels(catalog, gh, { key, ...rest } = {}) {
+  const routes = new Map();
+  const app = {
+    get() {},
+    delete() {},
+    post(route, handler) {
+      routes.set(route, handler);
+    },
+  };
+  registerWorkspaceRoutes(app, {
+    store: { sessions: new Map() },
+    reports: {},
+    integrations: copilotIntegrations(catalog, gh, rest),
+  });
+  let status;
+  let body;
+  await routes.get('/api/models')(
+    { body: { provider: 'copilot', ...(key === undefined ? {} : { key }) } },
     {
-      resolveKey: (provider, sessionKey, options) =>
-        catalog.resolveKey(provider, sessionKey, { ...options, env, home: home(), run: gh.run }),
-      fetchImpl: async (_url, options) => {
-        sent.push(options.headers.Authorization);
-        return answer || json({ data: [{ id: 'made-up-model', name: 'Made-up model' }] });
+      headersSent: false,
+      status(code) {
+        status = code;
+        return this;
+      },
+      json(payload) {
+        body = payload;
       },
     },
   );
+  if (status === 200) return body;
+  throw Object.assign(new Error(body.error), { status, body });
 }
 
 const GH_HINT =
@@ -289,7 +325,10 @@ describe('Feature: Load models for Copilot with the GitHub CLI sign-in', () => {
       await assert.rejects(loadModels(catalog, gh, { sent }), error => {
         assert.equal(error.status, 401);
         assert.equal(error.message, GH_HINT);
-        assert.doesNotMatch(`${error.message} ${error.stack}`, /made-up-token/);
+        assert.doesNotMatch(
+          `${error.message} ${error.stack} ${JSON.stringify(error.body)}`,
+          /made-up-token/,
+        );
         return true;
       });
       assert.deepEqual(sent, ['Bearer made-up-token-one']);
@@ -352,7 +391,10 @@ describe('Feature: Load models for Copilot with the GitHub CLI sign-in', () => {
           error.message,
           'The provider refused to list models (HTTP 401). Check the key or token.',
         );
-        assert.doesNotMatch(`${error.message} ${error.stack}`, /made-up-token/);
+        assert.doesNotMatch(
+          `${error.message} ${error.stack} ${JSON.stringify(error.body)}`,
+          /made-up-token/,
+        );
         return true;
       },
     );
@@ -386,6 +428,33 @@ describe('Feature: Load models for Copilot with the GitHub CLI sign-in', () => {
     assert.equal(settings.key, 'made-up-token-new');
     assert.equal(guard.calls.length, started);
     assert.equal(gh.runs.length, 2);
+  });
+});
+
+/** The action the MCP list_models tool runs, registered with the given integrations. */
+function mcpListModels(integrations) {
+  const actions = new Map();
+  registerProviderTools({
+    z,
+    integrations,
+    tool: (name, _description, _schema, action) => actions.set(name, action),
+  });
+  return actions.get('list_models');
+}
+
+describe('Feature: the MCP list_models tool and the kept GitHub CLI token', () => {
+  it('Scenario: Given no GitHub CLI token is kept when the MCP list_models tool lists Copilot models then gh is run once and its token is sent and kept', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one']);
+    const sent = [];
+    const listCopilot = mcpListModels(copilotIntegrations(catalog, gh, { sent }));
+    assert.deepEqual(await listCopilot({ provider: 'copilot' }), {
+      source: 'GitHub CLI (gh auth token)',
+      models: MODELS,
+    });
+    assert.deepEqual(sent, ['Bearer made-up-token-one']);
+    assert.deepEqual(gh.runs, [['gh', 'auth', 'token']]);
+    assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-one');
   });
 });
 
