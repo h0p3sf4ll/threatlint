@@ -402,6 +402,14 @@ function linkReachesShare(root, arg) {
 const windowsRootedWithoutDrive = word => /^[\\/](?![\\/])/.test(word);
 
 /**
+ * Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32 program
+ * reads it from its working folder on that drive, which the checks can only assume, and an MSYS2
+ * program reads it another way again (it finds nothing where Win32 finds a file). agent_tools.py
+ * _windows_drive_relative is the same.
+ */
+const windowsDriveRelative = word => /^[A-Za-z]:(?![\\/])/.test(word);
+
+/**
  * Whether a relative word (no drive, not rooted) has a '..' that goes above the drive or share root
  * of the root's full path, walked part by part from there. The checks (windowsReading, path.resolve,
  * openedPath) and a Win32 program stop such a '..' at that root; a program built on the MSYS2
@@ -432,6 +440,11 @@ function pathOperands(arg) {
 }
 
 function verifyCommandPaths(repoPath, program, args) {
+  // Nobody writes a drive-relative word honestly, and the checks and the programs do not read it
+  // alike, so on Windows one given to a program other than git is refused whole at every root,
+  // before anything looks it up; one with a separator after the colon (Q:/x) is judged below.
+  if (process.platform === 'win32' && program !== 'git' && args.some(windowsDriveRelative))
+    throw new Error('Command path is outside the repository');
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
   const operands = args.flatMap(pathOperands).filter(Boolean);
@@ -465,13 +478,12 @@ function verifyCommandPaths(repoPath, program, args) {
     if (process.platform === 'win32' && program !== 'git' && windowsRootedWithoutDrive(operand))
       throw new Error('Command path is outside the repository');
     // Nor do they for a '..' above the drive or share root, which Win32 stops there and an MSYS2
-    // program climbs past to its installation and the other drives (git excepted). A word that
-    // names a drive is read as Win32 reads it by an MSYS2 program too, so neither it nor its walk
-    // (which drops the root's own drive) is judged here, as on the command line.
+    // program climbs past to its installation and the other drives (git excepted). It is asked of
+    // the walk too, which drops the root's own drive from a drive-relative value attached to an
+    // option (--file=Q:../x at Q:\ walks ..\x); a whole drive-relative word was refused above.
     if (
       process.platform === 'win32' &&
       program !== 'git' &&
-      !WINDOWS_DRIVE.test(operand) &&
       (windowsClimbsAboveVolume(repoPath, operand) || windowsClimbsAboveVolume(repoPath, walk))
     )
       throw new Error('Command path is outside the repository');

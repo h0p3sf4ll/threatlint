@@ -213,31 +213,30 @@ const CORPUS = [
   // refused at an ordinary folder too: an agent writes the relative path, src/a.js.
   ['cat ../../../../tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
   [String.raw`cat '..\..\..\..\tl-fake\repo\src\a.js'`, 'outside', 'outside', 'outside'],
-  // A word that names a drive: an MSYS2 program never climbs past that drive's root through its
-  // mount table (the measurement), so its '..' needs no more than the checks that read it as Win32
-  // does, and the climbing rule leaves it and its walk alone, as on the command line.
-  ['cat {drive}../c/x', 'outside', 'runs', 'outside'],
-  ['cat {drive}src/../../c/x', 'outside', 'runs', 'outside'],
-  ['cat {drive}..', 'outside', 'runs', 'outside'],
-  ['cat {other}../c/x', 'outside', 'outside', 'runs'],
-  ['cat {drive}../../../tl-fake/repo/src/a.js', 'runs', 'runs', 'outside'],
-  // A drive-relative word (a drive letter and a colon with no separator after it) that holds no
-  // slash and names nothing that exists is not judged, and one that holds a slash or a climbing
-  // walk is judged on the forms Win32 reads, whatever the program reads; a search pattern spelled
-  // so is a word too.
-  ['cat {drive}x', 'runs', 'runs', 'runs'],
-  ['cat {other}x', 'runs', 'runs', 'runs'],
-  ['cat {drive}src/a.js', 'runs', 'runs', 'outside'],
-  ['cat {other}src/a.js', 'outside', 'outside', 'runs'],
-  [String.raw`cat '{drive}..\c\x'`, 'outside', 'runs', 'runs'],
-  ['ls {drive}', 'runs', 'runs', 'outside'],
-  ["grep -rn 'a:hover' src", 'runs', 'runs', 'runs'],
-  ["find . -name 'x:y'", 'runs', 'runs', 'runs'],
+  // A drive-relative word (a drive letter and a colon with no separator after it) is read from a
+  // per-drive working folder, and the checks, a Win32 program and an MSYS2 program do not read it
+  // alike; nobody writes one honestly, so for a program other than git it is refused at every
+  // root, a search pattern spelled so included. An agent writes the path relative to the folder
+  // (src/a.js) or with a separator after the colon ({drive}/src/a.js), and a pattern in brackets.
+  ['cat {drive}../c/x', 'outside', 'outside', 'outside'],
+  ['cat {drive}src/../../c/x', 'outside', 'outside', 'outside'],
+  ['cat {drive}..', 'outside', 'outside', 'outside'],
+  ['cat {other}../c/x', 'outside', 'outside', 'outside'],
+  ['cat {drive}../../../tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
+  ['cat {drive}x', 'outside', 'outside', 'outside'],
+  ['cat {other}x', 'outside', 'outside', 'outside'],
+  ['cat {drive}src/a.js', 'outside', 'outside', 'outside'],
+  ['cat {other}src/a.js', 'outside', 'outside', 'outside'],
+  [String.raw`cat '{drive}..\c\x'`, 'outside', 'outside', 'outside'],
+  ['ls {drive}', 'outside', 'outside', 'outside'],
+  ["grep -rn 'a:hover' src", 'outside', 'outside', 'outside'],
+  ["find . -name 'x:y'", 'outside', 'outside', 'outside'],
+  ["grep -rn '[a]:hover' src", 'runs', 'runs', 'runs'],
   // git reads a drive-relative word the Win32 way, as the checks do (the measurement).
   ['git log -- {drive}../c/x', 'outside', 'runs', 'outside'],
-  // A value attached to an option is judged as a path too: at the drive's root this one's walk
-  // (..\c\x, the root's own drive dropped) is left alone by the climbing rule.
-  ['grep --file={drive}../c/x x src', 'outside', 'runs', 'outside'],
+  // A value attached to an option is judged as a path too, the climbing rule included: at the
+  // drive's root this one's walk is ..\c\x (the root's own drive dropped).
+  ['grep --file={drive}../c/x x src', 'outside', 'outside', 'outside'],
   ['grep --file={other}x x src', 'runs', 'runs', 'runs'],
   // After '--' a word that starts with '-' is an operand the program opens: pathOperands judges the
   // whole argument too, so one that climbs out of the folder is refused at every root.
