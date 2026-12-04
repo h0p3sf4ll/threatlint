@@ -156,15 +156,44 @@ def _review_root() -> str:
     folder as it is. Never git's own answer: git rev-parse --show-toplevel reads the reviewed
     repository's configuration, whose core.worktree chose any folder (an enclosing folder, a
     sibling repository). The real path, with forward slashes on Windows as git writes it, so an
-    honest repository gets the folder git named before, from its top level or below it."""
+    honest repository gets the folder git named before, from its top level or below it.
+
+    A folder above the working folder is taken only as git's own discovery would trust it, else
+    the root is the working folder (as when git refused the repository): its .git entry is owned
+    by the current user (git's safe.directory rule; any account may create C:\\.git or /tmp/.git,
+    CVE-2022-24765), it is not the root of a file system, a volume or a share, and the climb does
+    not go up into a folder GIT_CEILING_DIRECTORIES names (compared as text, never looked up)."""
+    from .kernel import file_owner
+
     here = Path.cwd()
     current = os.path.realpath(here)
-    while not os.path.lexists(os.path.join(current, ".git")):
-        parent = os.path.dirname(current)
-        if parent == current:
+    ceilings = _ceiling_keys(os.environ.get("GIT_CEILING_DIRECTORIES", ""))
+    folder = current
+    while not os.path.lexists(os.path.join(folder, ".git")):
+        parent = os.path.dirname(folder)
+        if parent == folder or _text_key(parent) in ceilings:
             return str(here)
-        current = parent
-    return current.replace(os.sep, "/") if os.name == "nt" else current
+        folder = parent
+    if folder != current and (
+        os.path.dirname(folder) == folder
+        or not file_owner.owned_by_current_user(os.path.join(folder, ".git"))
+    ):
+        return str(here)
+    return folder.replace(os.sep, "/") if os.name == "nt" else folder
+
+
+def _text_key(folder: str) -> str:
+    """A folder as text for comparison: normalised, without a trailing separator, and on Windows in
+    one letter case with backslashes. Nothing is looked up."""
+    return os.path.normcase(os.path.normpath(folder)).rstrip("\\/") or os.sep
+
+
+def _ceiling_keys(value: str) -> frozenset[str]:
+    """The absolute folders of GIT_CEILING_DIRECTORIES (os.pathsep-separated; git ignores an empty
+    or relative entry), as text keys."""
+    return frozenset(
+        _text_key(entry) for entry in value.split(os.pathsep) if entry and os.path.isabs(entry)
+    )
 
 
 def cmd_run(args: argparse.Namespace) -> int:

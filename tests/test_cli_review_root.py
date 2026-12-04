@@ -6,7 +6,11 @@ read (an enclosing folder, a sibling repository, any absolute path). The folder 
 without git: the working folder when it holds a .git entry, else the nearest folder above it that
 holds one (by lstat, as the git builder's classification looks), else the working folder as it
 is. A user at a repository's top level, or in a folder below it, gets the folder git named before
-for an honest repository. No model runs: a recorder stands in for the model call.
+for an honest repository. A folder above the working folder is taken only as git's own discovery
+would trust it: its .git entry is the current user's own (git's safe.directory rule: any account
+may create C:\\.git or /tmp/.git), it is not the root of a file system or volume, and the climb
+does not enter a folder GIT_CEILING_DIRECTORIES names; otherwise the root is the working folder, as
+when git refused such a repository. No model runs: a recorder stands in for the model call.
 """
 
 from __future__ import annotations
@@ -138,3 +142,98 @@ def test_given_a_folder_with_no_git_entry_above_it_when_run_starts_there_then_th
         lambda path: real_lexists(path) if os.path.realpath(path).startswith(inside) else False,
     )
     assert run_from(plain) == str(Path.cwd())
+
+
+@pytest.fixture
+def owners(monkeypatch):
+    """The owner check answers from a set of .git entries another account owns (as text)."""
+    from threatlint.kernel import file_owner
+
+    foreign: set[str] = set()
+    real = file_owner.owned_by_current_user
+
+    def owned(path: str) -> bool:
+        if os.path.normcase(os.path.realpath(path)) in foreign:
+            return False
+        return real(path)
+
+    monkeypatch.setattr(file_owner, "owned_by_current_user", owned)
+    return lambda path: foreign.add(os.path.normcase(os.path.realpath(path)))
+
+
+def test_given_a_git_entry_above_the_working_folder_owned_by_another_account_when_run_starts_there_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, owners
+):
+    outer = tmp_path / "planted"
+    (outer / ".git").mkdir(parents=True)
+    work = outer / "Downloads" / "proj"
+    work.mkdir(parents=True)
+    owners(outer / ".git")
+    assert run_from(work) == str(work)
+    # The working folder itself holding one is the folder the user named: taken whoever owns it.
+    owners(work / ".git")
+    (work / ".git").mkdir()
+    assert run_from(work) == as_git_writes(work)
+
+
+@pytest.mark.skipif(WINDOWS, reason="on Windows the owner is a SID, read by the same function")
+def test_given_a_git_entry_above_the_working_folder_whose_owner_is_another_user_id_when_run_starts_there_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, monkeypatch
+):
+    outer = tmp_path / "planted"
+    (outer / ".git").mkdir(parents=True)
+    work = outer / "proj"
+    work.mkdir()
+    assert run_from(work) == as_git_writes(outer)
+    monkeypatch.setattr(os, "geteuid", lambda: os.lstat(outer / ".git").st_uid + 1)
+    assert run_from(work) == str(work)
+
+
+def test_given_a_git_entry_at_the_root_of_the_file_system_when_run_starts_below_it_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, monkeypatch
+):
+    """C:\\.git (or /.git) is answered as present, on text, and as the user's own: a volume's or
+    file system's root is never the review root of a folder below it."""
+    from threatlint.kernel import file_owner
+
+    work = tmp_path / "plain"
+    work.mkdir()
+    real = os.path.realpath(work)
+    top = Path(real).anchor
+    planted = os.path.normcase(os.path.join(top, ".git"))
+    real_lexists = os.path.lexists
+    inside = os.path.realpath(tmp_path)
+
+    def lexists(path) -> bool:
+        if os.path.normcase(os.fspath(path)) == planted:
+            return True
+        return real_lexists(path) if os.path.realpath(path).startswith(inside) else False
+
+    monkeypatch.setattr(os.path, "lexists", lexists)
+    monkeypatch.setattr(file_owner, "owned_by_current_user", lambda path: True)
+    assert run_from(work) == str(work)
+
+
+@pytest.mark.parametrize("spelling", ["as-is", "trailing-separator", "among-others"])
+def test_given_git_ceiling_directories_naming_the_folder_that_holds_the_git_entry_when_run_starts_below_it_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, monkeypatch, spelling
+):
+    outer = tmp_path / "outer"
+    (outer / ".git").mkdir(parents=True)
+    work = outer / "src" / "deep"
+    work.mkdir(parents=True)
+    assert run_from(work) == as_git_writes(outer)
+    ceiling = os.path.realpath(outer)
+    value = {
+        "as-is": ceiling,
+        "trailing-separator": ceiling + os.sep,
+        "among-others": os.pathsep.join([str(tmp_path / "unrelated"), ceiling]),
+    }[spelling]
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", value)
+    assert run_from(work) == str(work)
+    # A ceiling below the folder that holds .git stops the climb before it, too; one above it or
+    # beside it does not.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.path.realpath(outer / "src"))
+    assert run_from(work) == str(work)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.path.realpath(tmp_path))
+    assert run_from(work) == as_git_writes(outer)
