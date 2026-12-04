@@ -199,6 +199,16 @@ const CORPUS = [
   // refused at an ordinary folder too: an agent writes the relative path, src/a.js.
   ['cat ../../../../tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
   [String.raw`cat '..\..\..\..\tl-fake\repo\src\a.js'`, 'outside', 'outside', 'outside'],
+  // A word that names a drive: an MSYS2 program never climbs past that drive's root through its
+  // mount table (the measurement), so its '..' needs no more than the checks that read it as Win32
+  // does. Defect, pinned as it is today: the walk of such a word on the root's own drive keeps no
+  // drive, so the climbing rule judges it as a relative word and refuses it, where the command
+  // line runs it.
+  ['cat {drive}../c/x', 'outside', 'outside', 'outside'],
+  ['cat {drive}src/../../c/x', 'outside', 'outside', 'outside'],
+  ['cat {drive}..', 'outside', 'outside', 'outside'],
+  ['cat {other}../c/x', 'outside', 'outside', 'outside'],
+  ['cat {drive}../../../tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
   // git reads '..' the Win32 way, as the checks do (the measurement).
   ['git log -- ../c/x', 'outside', 'runs', 'runs'],
   ['git ls-files ..', 'outside', 'runs', 'runs'],
@@ -210,6 +220,8 @@ const PRESENT = {
   [String.raw`cat '\Windows\win.ini'`]: [String.raw`\Windows\win.ini`],
   [String.raw`ls '\'`]: ['\\'],
   [String.raw`cat '\tl-fake\repo\src\a.js'`]: [String.raw`\tl-fake\repo\src\a.js`],
+  // A drive's root exists.
+  'cat {drive}..': [`${DRIVE}..`],
 };
 
 // Words that climb above a share root, handed to the functions that decide on text.

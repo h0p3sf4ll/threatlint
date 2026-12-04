@@ -226,6 +226,34 @@ def test_given_a_climbing_word_with_backslashes_or_a_drive_when_cat_git_and_a_wi
     assert probe["git"](with_drive) == _blob(CONTENT + "\n")
 
 
+def test_given_a_drive_relative_word_that_climbs_when_cat_git_and_a_win32_program_open_it_then_none_leaves_the_drive_through_the_mount_table(
+    probe,
+):
+    cat = _msys2_program("cat")
+    (probe["file"].parent / "elsewhere" / "src").mkdir()
+    # c:../../(...) names a drive with no separator after the colon. Had the MSYS2 cat climbed past
+    # the drive root as it does for a word without a drive, it would reach / and then /c/... (the
+    # file): none of the three programs does, in slashes, after a folder or in backslashes.
+    drive = probe["drive"] + ":"
+    for to_posix in (
+        drive + "../" * CLIMB + probe["posix"][1:],  # c:../../c/Users/...
+        drive + "src/" + "../" * CLIMB + probe["posix"][1:],  # c:src/../../c/Users/...
+        drive + "..\\" * CLIMB + probe["drive"] + probe["rest"],  # c:..\..\c\Users\...
+    ):
+        assert "No such file" in probe["run"]([cat, to_posix]), to_posix
+        assert probe["win32"](to_posix).startswith("not opened"), to_posix
+        assert "could not open" in probe["git"](to_posix), to_posix
+    # In backslashes the MSYS2 runtime reads it as a Win32 path: its ".." stops at the drive root,
+    # as Win32's and git's do. In slashes it finds nothing there (nor through the mount table).
+    backslashed = drive + "..\\" * CLIMB + probe["rest"][1:]  # c:..\..\Users\...
+    assert probe["run"]([cat, backslashed]) == CONTENT
+    assert probe["win32"](backslashed) == CONTENT
+    assert probe["git"](backslashed) == _blob(CONTENT + "\n")
+    slashed = drive + "../" * CLIMB + probe["rest"][1:].replace("\\", "/")  # c:../../Users/...
+    assert "No such file" in probe["run"]([cat, slashed])
+    assert probe["win32"](slashed) == CONTENT
+
+
 # The corpus: each command through _validate_bash with the reviewed root given as text, an ordinary
 # folder and a drive root, every file-system call answered by a stand-in on text (nothing is looked
 # up, and no program starts). The verdict is "runs" or the refusal: "outside" (the sentence a path
@@ -346,6 +374,12 @@ CORPUS = [
     # a value attached to an option (the option tables will judge it).
     ("cat '..\\c\\Windows\\win.ini'", "runs", "runs"),
     ("grep --file=../c/Windows/win.ini x src", "runs", "runs"),
+    # A word that names a drive: an MSYS2 program never climbs past that drive's root through its
+    # mount table (the measurement above), so its ".." is judged as Win32 reads it, at every root.
+    ("cat Q:../c/x", "outside", "runs"),
+    ("cat Q:src/../../c/x", "outside", "runs"),
+    ("cat Q:..", "outside", "runs"),
+    ("cat C:../../../tl-fake/repo/src/app.py", "runs", "outside"),
     # git reads ".." the Win32 way, as the checks do (the measurement above).
     ("git log -- ../c/x", "outside", "runs"),
     ("git ls-files ..", "outside", "runs"),
@@ -359,6 +393,8 @@ PRESENT = {
     "cat '..\\..\\..\\..\\tl-fake\\repo\\src\\app.py'": [
         "..\\..\\..\\..\\tl-fake\\repo\\src\\app.py"
     ],
+    # A drive's root exists.
+    "cat Q:..": ["Q:.."],
 }
 
 
