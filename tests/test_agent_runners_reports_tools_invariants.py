@@ -1407,6 +1407,29 @@ _CASES = [
 ]
 
 
+def _record_started(monkeypatch) -> list[subprocess.CompletedProcess]:
+    """Every program the tools start from now on, as it ended: the tool returns only the text."""
+    started = []
+    run = agent_tools._run_program
+
+    def recording(args, **options):
+        result = run(args, **options)
+        started.append(result)
+        return result
+
+    monkeypatch.setattr(agent_tools, "_run_program", recording)
+    return started
+
+
+def _git_said(started: list[subprocess.CompletedProcess]) -> str:
+    """git's exit status and the first lines of its error output, for a failure message."""
+    if not started:
+        return "the tool started no program"
+    result = started[-1]
+    first = result.stderr.splitlines()[:5]
+    return f"git exited with status {result.returncode}; its error output begins: {first!r}"
+
+
 @pytest.mark.parametrize("case", _CASES, ids=lambda case: case.id)
 def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_starts_git_then_each_table_row_for_it_stops_it(
     tmp_path, monkeypatch, case
@@ -1415,6 +1438,7 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
         pytest.skip(case.windows_only)
     if _git_version() < case.since:
         pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
+    started = _record_started(monkeypatch)
     runs = []
 
     def acted(drop_rows: set[str], drop_variables: set[str]) -> bool:
@@ -1433,7 +1457,9 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
         return evidence.acted(scratch, output)
 
     rows, variables = set(case.rows), set(case.variables)
-    assert acted(rows, variables), "without the rows and variables of the case git does not act"
+    assert acted(rows, variables), (
+        f"without the rows and variables of the case git does not act: {_git_said(started)}"
+    )
     for row in rows:
         assert not acted(rows - {row}, variables), f"{row} alone does not stop it"
     for variable in variables:
@@ -1462,6 +1488,7 @@ def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_w
     folder = tmp_path / "path-folder"
     scratch.write(folder / ".exe", "not a program\n")
     path = os.environ["PATH"]
+    started = _record_started(monkeypatch)
 
     def outcome(value: str, on_path: bool) -> str:
         table = tuple((k, value if k.startswith("gpg.") else v) for k, v in _FULL_TABLE)
@@ -1470,7 +1497,10 @@ def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_w
         return agent_tools._tool_bash(str(root), "git log --format=%G?")
 
     # An empty name: git finds .exe on PATH and tries to start it, so what it prints depends on it.
-    assert outcome("", True) != outcome("", False)
+    unfound = outcome("", False)
+    assert outcome("", True) != unfound, (
+        f"with an empty name git did not look for .exe on PATH: {_git_said(started)}"
+    )
     # The table's value: nothing on PATH can change what git does.
     assert outcome("/dev/null/|", True) == outcome("/dev/null/|", False)
     assert "cannot spawn /dev/null/|" in outcome("/dev/null/|", True)
