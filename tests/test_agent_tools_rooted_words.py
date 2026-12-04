@@ -182,61 +182,64 @@ DRIVE_ROOTS = ("Q:\\", "Q:/")
 SHARE_ROOTS = ("\\\\host.invalid\\share\\", "//host.invalid/share/")
 CORPUS = [
     # (command, verdict at an ordinary folder, verdict at a drive root)
-    # Defect, pinned as it is today: at a drive root a slash-leading word is read as a path inside it,
-    # while an MSYS2 program opens it through its mount table (/c is drive C, /tmp the user's
-    # temporary folder, / the Git installation, /dev and /proc virtual trees).
-    ("cat /c/Windows/win.ini", "outside", "runs"),
-    ("head -n 1 /c/Windows/win.ini", "outside", "runs"),
-    ("cat /tmp/x", "outside", "runs"),
-    ("cat /dev/clipboard", "outside", "runs"),
-    ("cat /proc/version", "outside", "runs"),
-    ("ls /", "outside", "runs"),
-    ("ls /c", "outside", "runs"),
-    ("ls /tmp", "outside", "runs"),
-    ("ls /usr/bin", "outside", "runs"),
-    ("ls -la /tmp", "outside", "runs"),
-    ("ls -l /", "outside", "runs"),
-    ("ls /proc", "outside", "runs"),
-    ("cat /etc/passwd", "outside", "runs"),
-    ("cat /mingw64/etc/gitconfig", "outside", "runs"),
-    ("tail -n 5 /c/Users/me/notes.txt", "outside", "runs"),
-    ("wc -l /c/Windows/win.ini", "outside", "runs"),
-    ("wc -m /dev/null", "outside", "runs"),
-    ("cut -c1-5 /c/Windows/win.ini", "outside", "runs"),
-    ("head -n 3 /usr/bin/cat", "outside", "runs"),
-    ("grep -n x /c/Windows/win.ini", "outside", "runs"),
-    ("grep -rn TODO /", "outside", "runs"),
-    ("grep -l x /c/Users", "outside", "runs"),
-    ("find / -name win.ini", "outside", "runs"),
-    ("find /c -name x", "outside", "runs"),
-    ("find / -maxdepth 1", "outside", "runs"),
-    ("find src -newer /c/Windows/win.ini", "outside", "runs"),
-    ("cat src/app.py /c/Windows/win.ini", "outside", "runs"),
-    ("cat -- /c/Windows/win.ini", "outside", "runs"),
+    # A word judged as a path that starts with one slash or backslash is refused at every root: an
+    # MSYS2 program opens a slash-leading word through its mount table (/c is drive C, /tmp the
+    # user's temporary folder, / the Git installation, /dev and /proc virtual trees), not where the
+    # check reads it. Before the rule a drive root took each of these as a path inside it.
+    ("cat /c/Windows/win.ini", "outside", "outside"),
+    ("head -n 1 /c/Windows/win.ini", "outside", "outside"),
+    ("cat /tmp/x", "outside", "outside"),
+    ("cat /dev/clipboard", "outside", "outside"),
+    ("cat /proc/version", "outside", "outside"),
+    ("ls /", "outside", "outside"),
+    ("ls /c", "outside", "outside"),
+    ("ls /tmp", "outside", "outside"),
+    ("ls /usr/bin", "outside", "outside"),
+    ("ls -la /tmp", "outside", "outside"),
+    ("ls -l /", "outside", "outside"),
+    ("ls /proc", "outside", "outside"),
+    ("cat /etc/passwd", "outside", "outside"),
+    ("cat /mingw64/etc/gitconfig", "outside", "outside"),
+    ("tail -n 5 /c/Users/me/notes.txt", "outside", "outside"),
+    ("wc -l /c/Windows/win.ini", "outside", "outside"),
+    ("wc -m /dev/null", "outside", "outside"),
+    ("cut -c1-5 /c/Windows/win.ini", "outside", "outside"),
+    ("head -n 3 /usr/bin/cat", "outside", "outside"),
+    ("grep -n x /c/Windows/win.ini", "outside", "outside"),
+    ("grep -rn TODO /", "outside", "outside"),
+    ("grep -l x /c/Users", "outside", "outside"),
+    ("find / -name win.ini", "outside", "outside"),
+    ("find /c -name x", "outside", "outside"),
+    ("find / -maxdepth 1", "outside", "outside"),
+    ("find src -newer /c/Windows/win.ini", "outside", "outside"),
+    ("cat src/app.py /c/Windows/win.ini", "outside", "outside"),
+    ("cat -- /c/Windows/win.ini", "outside", "outside"),
     # Quoted forms, a doubled slash inside the word, a lone slash and a slash-dot.
-    ("cat '/c/Windows/win.ini'", "outside", "runs"),
-    ('cat "/c/Windows/win.ini"', "outside", "runs"),
-    ("cat /c//Windows/win.ini", "outside", "runs"),
-    ("cat '/'", "outside", "runs"),
-    ("cat /.", "outside", "runs"),
+    ("cat '/c/Windows/win.ini'", "outside", "outside"),
+    ('cat "/c/Windows/win.ini"', "outside", "outside"),
+    ("cat /c//Windows/win.ini", "outside", "outside"),
+    ("cat '/'", "outside", "outside"),
+    ("cat /.", "outside", "outside"),
     # A slash first and backslashes after it: an MSYS2 program reads /c\Windows as /c/Windows.
-    ("cat '/c\\Windows\\win.ini'", "outside", "runs"),
+    ("cat '/c\\Windows\\win.ini'", "outside", "outside"),
     # A backslash first: read as a path when it holds a slash or names something that exists.
-    ("cat '\\c/Windows/win.ini'", "outside", "runs"),
-    ("cat '\\Windows\\win.ini'", "outside", "runs"),
-    ("ls '\\'", "outside", "runs"),
-    # The rooted spelling of a path inside the ordinary folder (on its drive).
-    ("cat /tl-fake/repo/src/app.py", "runs", "runs"),
-    ("head -n 1 /tl-fake/repo/src/app.py", "runs", "runs"),
-    ("cat '\\tl-fake\\repo\\src\\app.py'", "runs", "runs"),
+    ("cat '\\c/Windows/win.ini'", "outside", "outside"),
+    ("cat '\\Windows\\win.ini'", "outside", "outside"),
+    ("ls '\\'", "outside", "outside"),
+    # The rooted spelling of a path inside the ordinary folder (on its drive): an agent writes the
+    # relative path (src/app.py) or the path with its drive letter (C:/tl-fake/repo/src/app.py).
+    ("cat /tl-fake/repo/src/app.py", "outside", "outside"),
+    ("head -n 1 /tl-fake/repo/src/app.py", "outside", "outside"),
+    ("cat '\\tl-fake\\repo\\src\\app.py'", "outside", "outside"),
     # A separate option value and a search pattern or find expression that start with a slash are
     # judged as paths, as every word that does not start with "-" is.
-    ("grep -rn '/api/v1' src", "outside", "runs"),
-    ("grep -e /api src", "outside", "runs"),
-    ("grep -- /api src", "outside", "runs"),
-    ("find . -path '/x'", "outside", "runs"),
-    ("cut -d / -f2 src/app.py", "outside", "runs"),
-    # A value attached to an option is not judged for containment (the option tables will).
+    ("grep -rn '/api/v1' src", "outside", "outside"),
+    ("grep -e /api src", "outside", "outside"),
+    ("grep -- /api src", "outside", "outside"),
+    ("find . -path '/x'", "outside", "outside"),
+    ("cut -d / -f2 src/app.py", "outside", "outside"),
+    # A value attached to an option is not judged for containment (the option tables will), so the
+    # rule, which applies where the check decides containment, leaves it as it was.
     ("grep -e/api src", "runs", "runs"),
     ("grep --regexp=/api src", "runs", "runs"),
     ("grep --file=/c/Windows/win.ini x src", "runs", "runs"),
@@ -249,6 +252,7 @@ CORPUS = [
     ("cat src/app.py", "runs", "runs"),
     ("cat ./src/app.py", "runs", "runs"),
     ("cat C:/Windows/win.ini", "outside", "outside"),
+    ("cat C:/tl-fake/repo/src/app.py", "runs", "outside"),
     ("cat Q:/src/app.py", "outside", "runs"),
     ("cat //host.invalid/share/x", "outside", "outside"),
     ("cat '\\\\host.invalid\\share\\x'", "outside", "outside"),
@@ -350,8 +354,31 @@ ROOTED_WORDS = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("word", "rooted"),
+    [(word, True) for word in ROOTED_WORDS]
+    + [
+        ("C:/Windows/win.ini", False),
+        ("c:\\x", False),
+        ("Q:", False),
+        ("Q:x", False),
+        ("src/app.py", False),
+        ("./src", False),
+        ("-e/api", False),
+        ("--file=/c/x", False),
+        ("//host.invalid/share/x", False),
+        ("\\\\host.invalid\\share\\x", False),
+        ("", False),
+    ],
+)
+def test_given_a_word_when_asked_whether_it_is_rooted_without_a_drive_then_only_one_leading_slash_or_backslash_counts_on_every_system(
+    word, rooted
+):
+    assert agent_tools._windows_rooted_without_drive(word) is rooted
+
+
 @pytest.mark.parametrize("word", ROOTED_WORDS)
-def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_names_it_then_the_verdict_is_as_recorded(
+def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_name_it_then_cat_is_refused_and_git_keeps_the_containment_verdict(
     monkeypatch, word
 ):
     # Windows is stood in for and the two steps that touch the file system are replaced: the link
@@ -374,6 +401,12 @@ def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_names_it_th
     monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
     for root in SHARE_ROOTS:
         decided.clear()
-        # Defect, pinned as it is today: on a share root the word is read as a path inside it.
-        assert _verdict(root, "cat '" + word + "'") == "runs", root
+        # On its text the word lands inside the share (the reading before the rule took it so), and
+        # the rule refuses it before the containment check is asked.
+        assert PureWindowsPath(agent_tools._windows_reading(root, word)).is_relative_to(root)
+        assert agent_tools._windows_rooted_without_drive(word)
+        assert _verdict(root, "cat '" + word + "'") == "outside", root
+        assert decided == [], root
+        # git reads the word as the check does, so its verdict is the containment check's.
+        assert _verdict(root, "git log -- '" + word + "'") == "runs", root
         assert decided == [agent_tools._windows_reading(root, word)], root

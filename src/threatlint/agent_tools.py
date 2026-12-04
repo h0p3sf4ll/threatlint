@@ -257,6 +257,15 @@ def _windows_reading(repo_root: str, word: str) -> str | None:
     return prefix + "\\".join(_located_windows_names(_trimmed_windows_names(names, ends_in_name)))
 
 
+def _windows_rooted_without_drive(word: str) -> bool:
+    """Whether a word starts with one slash or backslash, so names no drive and no share. The checks
+    (_windows_reading) and a Win32 program read it on the drive of the program's folder; a program
+    built on the MSYS2 runtime (Git for Windows' cat, grep, head and the rest) reads a slash-leading
+    word through its mount table (/c/x is C:\\x, /tmp the user's temporary folder, / the Git
+    installation). git reads it the Win32 way. The Workbench's windowsRootedWithoutDrive is the same."""
+    return bool(re.match(r"[\\/](?![\\/])", word))
+
+
 def _path_operands(argument: str) -> list[str]:
     """The words of an argument a program may open, as the Workbench's pathOperands reads them: a
     value attached to an option (--name=value, or any tail of a short cluster) and the argument."""
@@ -400,7 +409,7 @@ def _check_file_list_option(program: str, argument: str) -> None:
         raise ValueError(_UNSAFE_OPTION)
 
 
-def _check_bash_argument(repo_root: str, argument: str) -> None:
+def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
     # On Windows a word is looked up in the form the started program opens, never as written.
@@ -423,6 +432,10 @@ def _check_bash_argument(repo_root: str, argument: str) -> None:
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )
     if not argument.startswith("-") and looks_like_path:
+        # The check and the program must read a word the same way, and for a rooted word without a
+        # drive they do not on Windows, so it is never a path inside the root (git excepted).
+        if _WINDOWS and program != "git" and _windows_rooted_without_drive(argument):
+            raise ValueError(_OUTSIDE)
         _repository_path(repo_root, form)
 
 
@@ -559,7 +572,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
-        _check_bash_argument(repo_root, argument)
+        _check_bash_argument(repo_root, argument, args[0])
     _check_git_grep_pager(args)
     return _harden_git(args) if args[0] == "git" else args
 
