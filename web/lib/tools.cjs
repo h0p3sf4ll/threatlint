@@ -596,21 +596,33 @@ function gitEnvironment(env) {
  * named with forward slashes. git takes an empty folder named by GIT_DIR as no repository, and git
  * grep --no-index needs none, so it reads no configuration of the reviewed repository or of one
  * that encloses the folder (before, it searched upwards for one) and answers in every folder shape,
- * served or not. The builder removes its base at exit.
+ * served or not. The builder removes its base at exit. The folder is checked at every use (a plain
+ * folder, not a link, and empty) and made again when it is not.
  */
 let emptyGitDirectory = null;
-function emptyGitDir() {
-  if (emptyGitDirectory === null) {
-    const made = path.join(shadowBuilderOfProcess().base, 'empty-git-dir');
-    fs.mkdirSync(made, { recursive: true });
-    emptyGitDirectory = made.split(path.sep).join('/');
+function isEmptyFolder(folder) {
+  try {
+    const info = fs.lstatSync(folder);
+    return !info.isSymbolicLink() && info.isDirectory() && fs.readdirSync(folder).length === 0;
+  } catch {
+    return false;
   }
+}
+function emptyGitDir() {
+  if (emptyGitDirectory !== null && isEmptyFolder(emptyGitDirectory)) return emptyGitDirectory;
+  emptyGitDirectory = null;
+  const made = path.join(shadowBuilderOfProcess().base, 'empty-git-dir');
+  fs.rmSync(made, { recursive: true, force: true });
+  fs.mkdirSync(made, { recursive: true });
+  if (!isEmptyFolder(made)) throw new Error('the empty git directory is not empty');
+  emptyGitDirectory = made.split(path.sep).join('/');
   return emptyGitDirectory;
 }
 
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.
-// Run fixed-size batches one after another so output stays bounded and ordered.
-async function grepBatches(root, flags, pattern, files, index = 0, result = '') {
+// Run fixed-size batches one after another so output stays bounded and ordered. gitDir is the
+// Grep tool's empty folder (emptyGitDir), made before the first batch.
+async function grepBatches(root, flags, pattern, files, gitDir, index = 0, result = '') {
   if (index >= files.length || result.length >= OUTPUT_LIMIT) return result;
   let stdout = '';
   try {
@@ -650,14 +662,14 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
           GIT_CONFIG_GLOBAL: osNull(),
           GIT_TERMINAL_PROMPT: '0',
         }),
-        GIT_DIR: emptyGitDir(),
+        GIT_DIR: gitDir,
         GIT_WORK_TREE: root,
       }),
     }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
   }
-  return grepBatches(root, flags, pattern, files, index + GREP_BATCH, result + stdout);
+  return grepBatches(root, flags, pattern, files, gitDir, index + GREP_BATCH, result + stdout);
 }
 
 async function grepTool(root, input) {
@@ -683,8 +695,18 @@ async function grepTool(root, input) {
     }
   }
   const flags = String(input.flags || '').includes('i') ? '-nHiE' : '-nHE';
+  // A folder the builder cannot make (no temporary folder, one that cannot be written) gets the
+  // outside refusal the Bash tool gives for it, never the error's own text (an error number and
+  // the temporary path). A folder with no file to search needs none.
+  let gitDir = null;
+  if (selected.length)
+    try {
+      gitDir = emptyGitDir();
+    } catch {
+      throw new Error('Command path is outside the repository');
+    }
   try {
-    const result = await grepBatches(root, flags, input.pattern, selected);
+    const result = await grepBatches(root, flags, input.pattern, selected, gitDir);
     return result.slice(0, OUTPUT_LIMIT) || '(no matches within inspection limits)';
   } catch (error) {
     return `Error: ${error.message}`;

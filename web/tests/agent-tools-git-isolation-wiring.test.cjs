@@ -918,4 +918,45 @@ describe("Feature: the Grep tool's git", () => {
     assert.deepEqual(fs.readdirSync(first.GIT_DIR), []);
     assert.ok(!insideFolder(path.resolve(first.GIT_DIR), root));
   });
+
+  for (const shape of ['a repository', 'a folder without .git'])
+    it(`Scenario: Given a temporary folder the builder cannot make its base in when the Grep tool searches ${shape} then the outside refusal answers with no error number or temporary path and nothing starts`, async t => {
+      const root =
+        shape === 'a repository'
+          ? handMadeRepository(folder)
+          : (write(path.join(folder, 'plain', 'a.txt'), 'alpha x\n'),
+            fs.realpathSync(path.join(folder, 'plain')));
+      const missing = path.join(folder, 'missing-temporary-folder');
+      withTemporaryFolder(t, missing);
+      const { tools, calls } = loadTools();
+      const reply = await tools.executeTool('Grep', { pattern: 'alpha' }, root);
+      assert.equal(reply, OUTSIDE);
+      assert.ok(!reply.includes('ENOENT') && !reply.includes(missing), reply);
+      assert.equal(calls.length, 0);
+    });
+
+  it('Scenario: Given a folder with no file to search and a temporary folder the builder cannot use when the Grep tool searches then it answers that nothing matched, as before', async t => {
+    fs.mkdirSync(path.join(folder, 'empty'));
+    withTemporaryFolder(t, path.join(folder, 'missing-temporary-folder'));
+    const { tools, calls } = loadTools();
+    const reply = await tools.executeTool('Grep', { pattern: 'alpha' }, path.join(folder, 'empty'));
+    assert.equal(reply, '(no matches within inspection limits)');
+    assert.equal(calls.length, 0);
+  });
+
+  for (const [change, apply] of [
+    ['removed', dir => fs.rmSync(dir, { recursive: true, force: true })],
+    ['given a file', dir => fs.writeFileSync(path.join(dir, 'config'), '[core]\n\tbare = true\n')],
+  ])
+    it(`Scenario: Given the Grep tool's empty folder ${change} after a search when the Grep tool searches again then git starts with an empty folder again`, async () => {
+      const { root } = scratchRepository(folder);
+      const { tools, calls } = loadTools();
+      await tools.executeTool('Grep', { pattern: 'alpha' }, root);
+      apply(calls[0].options.env.GIT_DIR);
+      await tools.executeTool('Grep', { pattern: 'beta' }, root);
+      assert.equal(calls.length, 2);
+      const second = calls[1].options.env.GIT_DIR;
+      assert.deepEqual(fs.readdirSync(second), []);
+      assert.ok(!insideFolder(path.resolve(second), root));
+    });
 });

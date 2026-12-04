@@ -521,7 +521,11 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   The Workbench's Grep tool starts its `git grep --no-index` with `GIT_DIR`
   naming an empty folder of the tool's own (made once per process in the
   builder's base) and `GIT_WORK_TREE` naming the folder, so it reads no
-  repository's configuration and answers in every folder shape.
+  repository's configuration and answers in every folder shape. The folder
+  is checked at every search (a plain, empty folder) and made again when it
+  is not; when the builder cannot make its base (no temporary folder, or one
+  it cannot write), the Grep tool answers with the Bash tool's outside
+  refusal, never the error's own text.
 - Windows (decision 7): git walks through a junction when it lists or
   searches untracked files, so in a folder that holds a link to a folder
   outside it (a junction or a directory symbolic link anywhere in the work
