@@ -284,6 +284,42 @@ def test_given_a_repository_when_bash_runs_git_then_git_answers_from_it_and_name
 
 
 @needs_git
+@pytest.mark.parametrize("spelling", ["another-letter-case", "non-ascii"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git rev-parse --git-common-dir",
+        "git rev-parse --git-path config",
+        "git rev-parse --git-path info/exclude",
+        "git rev-parse --shared-index-path",
+    ],
+)
+def test_given_the_tools_temporary_folder_spelled_another_way_when_bash_runs_git_that_prints_its_own_directory_then_no_reply_holds_it(
+    tmp_path, monkeypatch, spelling, command
+):
+    """git prints the tool's own git directory in its own spelling: as GIT_DIR names it, in its
+    canonical letter case, relative to the folder (a split index's shared index), as UTF-8 bytes
+    the command line decodes in the locale's encoding. None of them reaches the model."""
+    from threatlint import git_shadow
+
+    if spelling == "another-letter-case" and os.name != "nt":
+        pytest.skip("only Windows reads one folder in any letter case")
+    root = committed(tmp_path, monkeypatch)
+    git(root, scratch_env(tmp_path), "update-index", "--split-index")
+    parent = tmp_path / ("Temp-Case" if spelling == "another-letter-case" else "tmp-" + chr(0xE9))
+    parent.mkdir()
+    given = str(parent).lower() if spelling == "another-letter-case" else str(parent)
+    builder = git_shadow.ShadowBuilder(base=given)
+    monkeypatch.setattr(agent_tools, "_shadow_builder", builder)
+    try:
+        reply = agent_tools._tool_bash(str(root), command)
+    finally:
+        builder.close()
+    assert "threatlint-git-shadow" not in reply, reply
+    assert ".git" in reply and not reply.startswith("Error"), reply
+
+
+@needs_git
 def test_given_the_tools_own_git_directory_changed_after_its_build_when_bash_runs_git_again_then_git_reads_it_as_built(
     tmp_path, monkeypatch
 ):

@@ -539,6 +539,31 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.equal(output, OUTSIDE);
   });
 
+  for (const spelling of ['another letter case', 'a non-ASCII name'])
+    for (const command of [
+      'git rev-parse --git-common-dir',
+      'git rev-parse --git-path config',
+      'git rev-parse --shared-index-path',
+      'git check-ignore -v probe-ignored.txt',
+    ])
+      it(`Scenario: Given the temporary folder spelled with ${spelling} when the Bash tool runs ${command} then no reply holds the tool own folder`, async t => {
+        if (spelling === 'another letter case' && process.platform !== 'win32')
+          return t.skip('only Windows reads one folder in any letter case');
+        const { root, git } = scratchRepository(folder);
+        git('update-index', '--split-index');
+        write(path.join(root, '.git', 'info', 'exclude'), 'probe-ignored.txt\n');
+        write(path.join(root, 'probe-ignored.txt'), 'ignored\n');
+        const parent = path.join(
+          folder,
+          spelling === 'a non-ASCII name' ? `tmp-${String.fromCharCode(0xe9)}` : 'Temp-Case',
+        );
+        fs.mkdirSync(parent);
+        withTemporaryFolder(t, spelling === 'a non-ASCII name' ? parent : parent.toLowerCase());
+        const reply = await loadRealTools().executeTool('Bash', { command }, root);
+        assert.ok(!reply.includes('threatlint-git-shadow'), reply);
+        assert.ok(reply.includes('.git') && !reply.startsWith('Tool error'), reply);
+      });
+
   it('Scenario: Given the tool own git directory changed after its build when the Bash tool runs git again then git reads it as built', async () => {
     const { root } = scratchRepository(folder);
     const tools = loadRealTools();

@@ -34,6 +34,41 @@
       "reason": "Refused in both runtimes: git would print the tool's own git directory (plan step 10; --git-dir is refused already)."
     },
     {
+      "id": "rev-parse-path-format-absolute",
+      "command": "git rev-parse --path-format=absolute --git-common-dir",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would print the tool's own git directory in its canonical spelling, which may differ from the one the tool replaces (final review S5)."
+    },
+    {
+      "id": "rev-parse-path-format-relative",
+      "command": "git rev-parse --path-format=relative --git-path info/exclude",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would print the tool's own git directory relative to the folder (final review S5)."
+    },
+    {
+      "id": "rev-parse-path-format-bare",
+      "command": "git rev-parse --path-format absolute --git-common-dir",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same option, spelled without '='."
+    },
+    {
+      "id": "rev-parse-git-common-dir",
+      "command": "git rev-parse --git-common-dir",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: git prints the git directory as GIT_DIR names it, which the tool writes as .git."
+    },
+    {
+      "id": "log-path-format-word",
+      "command": "git log --grep=--path-format=absolute",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: --path-format is refused after rev-parse only."
+    },
+    {
       "id": "show-submodule-diff",
       "command": "git show --submodule=diff",
       "python": "refused",

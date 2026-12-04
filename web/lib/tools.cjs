@@ -143,6 +143,10 @@ const PROGRAM_DENY = {
     ) ||
     (['log', 'show', 'shortlog', 'rev-list'].includes(rest[0]) &&
       rest.slice(1).some(arg => /%[-+ ]?G/.test(arg))) ||
+    // rev-parse --path-format prints the tool's own git directory in git's canonical spelling
+    // (absolute) or relative to the folder; rev-parse takes no abbreviation of it (agent_tools.py
+    // _check_git_options refuses the same).
+    (rest[0] === 'rev-parse' && rest.slice(1).some(arg => /^--path-format(?:=|$)/.test(arg))) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
   // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too). On Windows the
@@ -807,10 +811,60 @@ async function walksALinkOutside(root, subcommand) {
  * a reply, a failure's 'Command failed' text included, never holds the tool's temporary folder.
  */
 function withoutGeneration(text, shadow) {
-  const spellings = [
-    ...new Set([shadow.gitDir, shadow.generation, shadow.gitDir.split('/').join('\\')]),
-  ].sort((left, right) => right.length - left.length);
-  return spellings.reduce((result, spelling) => result.split(spelling).join('.git'), text);
+  const flags = process.platform === 'win32' ? 'gi' : 'g';
+  return [...generationSpellings(shadow)]
+    .sort((left, right) => right.length - left.length)
+    .reduce(
+      (result, spelling) =>
+        result.replace(new RegExp(spelling.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), flags), '.git'),
+      text,
+    );
+}
+
+const C_QUOTED = new Map([
+  [7, 'a'],
+  [8, 'b'],
+  [9, 't'],
+  [10, 'n'],
+  [11, 'v'],
+  [12, 'f'],
+  [13, 'r'],
+  [34, '"'],
+  [92, '\\'],
+]);
+
+/**
+ * text as git's quote_c_style writes it between double quotes with core.quotePath on (git
+ * check-ignore -v, a path with a byte outside printable ASCII): a double quote and a backslash
+ * escaped, a control character by its letter or in octal, every byte of UTF-8 from 0x7f in octal.
+ * agent_tools.py _c_quoted is the same.
+ */
+function cQuoted(text) {
+  return [...Buffer.from(text, 'utf8')]
+    .map(byte => {
+      if (C_QUOTED.has(byte)) return `\\${C_QUOTED.get(byte)}`;
+      if (byte < 0x20 || byte >= 0x7f) return `\\${byte.toString(8).padStart(3, '0')}`;
+      return String.fromCharCode(byte);
+    })
+    .join('');
+}
+
+/**
+ * Every spelling of the tool's own git directory git may print: as GIT_DIR names it, with either
+ * separator, relative to the folder (git rev-parse --shared-index-path) and C-quoted (git
+ * check-ignore -v under a temporary folder with a non-ASCII name). agent_tools.py
+ * _generation_spellings is the same (it also adds the locale's reading of git's bytes).
+ */
+function generationSpellings(shadow) {
+  const spellings = new Set([shadow.gitDir, shadow.generation]);
+  const relative = path.relative(shadow.workTree, shadow.generation);
+  if (!path.isAbsolute(relative)) spellings.add(relative);
+  for (const spelling of [...spellings]) {
+    spellings.add(spelling.split('\\').join('/'));
+    spellings.add(spelling.split('/').join('\\'));
+  }
+  for (const spelling of [...spellings]) spellings.add(cQuoted(spelling));
+  return spellings;
 }
 
 async function bashTool(root, input) {

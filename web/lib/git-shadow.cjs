@@ -1385,7 +1385,9 @@ function createShadowBuilder({
   // empty: another account that TEMP lets write could swap or fill it before the grant.
   function baseFolder() {
     if (base === null) {
-      const made = fs.realpathSync(
+      // The native real path is the spelling git prints of a folder (its canonical letter case and
+      // long names), so the tools' replacement of the generation in git's answer finds it.
+      const made = fs.realpathSync.native(
         fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-')),
       );
       try {

@@ -581,6 +581,14 @@ def _check_git_options(args: list[str]) -> None:
         _GIT_SIGNATURE_PLACEHOLDER.search(argument) for argument in args[2:]
     ):
         raise ValueError(_UNSAFE_OPTION)
+    # git rev-parse --path-format prints the tool's own git directory in git's canonical spelling
+    # (absolute) or relative to the folder; rev-parse takes no abbreviation of it. The Workbench's
+    # PROGRAM_DENY refuses the same.
+    if args[1] == "rev-parse" and any(
+        argument == "--path-format" or argument.startswith("--path-format=")
+        for argument in args[2:]
+    ):
+        raise ValueError(_UNSAFE_OPTION)
 
 
 def _harden_git(args: list[str]) -> list[str]:
@@ -793,12 +801,60 @@ def _walks_a_link_outside(repo_root: str, subcommand: str) -> bool:
         return True
 
 
+_C_QUOTED = {7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 34: '"', 92: "\\"}
+
+
+def _c_quoted(text: str) -> str:
+    """text as git's quote_c_style writes it between double quotes with core.quotePath on (git
+    check-ignore -v, a path with a byte outside printable ASCII): a double quote and a backslash
+    escaped, a control character by its letter or in octal, every byte of UTF-8 from 0x7f in
+    octal. The Workbench's cQuoted is the same."""
+    return "".join(
+        "\\" + _C_QUOTED[byte]
+        if byte in _C_QUOTED
+        else f"\\{byte:03o}"
+        if byte < 0x20 or byte >= 0x7F
+        else chr(byte)
+        for byte in text.encode("utf-8", "surrogatepass")
+    )
+
+
+def _as_read(text: str) -> str:
+    """text as the Bash tool reads git's UTF-8 bytes of it: _run_program decodes git's output in
+    the encoding a text stream gets by default (the locale's, or UTF-8 in UTF-8 mode)."""
+    import io
+
+    try:
+        return text.encode("utf-8").decode(io.TextIOWrapper(io.BytesIO()).encoding)
+    except (UnicodeError, LookupError):
+        return text
+
+
+def _generation_spellings(shadow) -> set[str]:
+    """Every spelling of the tool's own git directory git may print: as GIT_DIR names it, with
+    either separator, relative to the folder (git rev-parse --shared-index-path), C-quoted, and as
+    the Bash tool decodes git's bytes of each."""
+    spellings = {shadow.git_dir, shadow.generation}
+    try:
+        spellings.add(os.path.relpath(shadow.generation, shadow.work_tree))
+    except ValueError:
+        pass  # Windows: another drive, so git prints no relative path.
+    spellings |= {s.replace("\\", "/") for s in spellings} | {
+        s.replace("/", "\\") for s in spellings
+    }
+    spellings |= {_c_quoted(s) for s in spellings}
+    spellings |= {_as_read(s) for s in spellings}
+    return spellings
+
+
 def _without_generation(text: str, shadow) -> str:
     """git's answer with the tool's own git directory written as .git, as git writes a repository's
-    own: a reply never holds the tool's temporary folder."""
-    spellings = {shadow.git_dir, shadow.generation, shadow.git_dir.replace("/", "\\")}
-    for spelling in sorted(spellings, key=len, reverse=True):
-        text = text.replace(spelling, ".git")
+    own: a reply never holds the tool's temporary folder, in any spelling git prints of it
+    (_generation_spellings; on Windows in any letter case, since git may print the folder's
+    canonical case)."""
+    flags = re.IGNORECASE if _WINDOWS else 0
+    for spelling in sorted(_generation_spellings(shadow), key=len, reverse=True):
+        text = re.sub(re.escape(spelling), ".git", text, flags=flags)
     return text
 
 

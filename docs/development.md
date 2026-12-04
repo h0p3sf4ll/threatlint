@@ -631,7 +631,15 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   `Command failed` text included) is written `.git`, as git writes a
   repository's own: `git rev-parse --git-common-dir` prints `.git`,
   `--git-path info/exclude` prints `.git/info/exclude`, and the Workbench's
-  `git check-ignore -v` prints `.git/info/exclude:<line>:`.
+  `git check-ignore -v` prints `.git/info/exclude:<line>:`. The spellings
+  replaced are the folder as `GIT_DIR` names it (the Workbench builds its
+  base from the native real path, the spelling git prints), with either
+  separator, relative to the reviewed folder (`git rev-parse
+  --shared-index-path`), C-quoted as git quotes a path with a non-ASCII byte,
+  and in the command line as it decodes git's bytes in the locale's
+  encoding; on Windows in any letter case. `git rev-parse --path-format`,
+  which prints git's own canonical or relative spelling, is refused in both
+  validators with the option sentence.
 - What changes for an honest repository: whatever its own configuration
   shaped is gone (filter and text-conversion drivers do not run, pretty
   aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
