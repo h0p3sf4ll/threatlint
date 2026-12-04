@@ -988,12 +988,33 @@ def list_index(generation: str) -> bytes | None:
 def mark_skip_worktree(generation: str, names: list[str]) -> bool:
     """git update-index --skip-worktree for names in the generation's copy of the index (git sees
     the generation alone: its working folder is the generation and no work tree is named, so the
-    write reaches only the copy); whether git did it."""
+    write reaches only the copy); whether git did it, read from the copy listed again (git ls-files
+    -t -s -z), because git prints 'Ignoring path' for a name its verify_path rejects, leaves the
+    entry unmarked and still exits 0."""
     given = b"".join(os.fsencode(name) + b"\0" for name in names)
-    return (
-        _run_git(generation, ["update-index", "--skip-worktree", "-z", "--stdin"], given)
-        is not None
-    )
+    if _run_git(generation, ["update-index", "--skip-worktree", "-z", "--stdin"], given) is None:
+        return False
+    listing = _run_git(generation, ["ls-files", "-t", "-s", "-z"])
+    return listing is not None and submodules_skipped(listing, len(names))
+
+
+def submodules_skipped(listing: bytes, count: int) -> bool:
+    """Whether git ls-files -t -s -z output (records 'tag mode object stage<TAB>name') shows every
+    submodule entry (mode 160000) with the skip-worktree tag 'S', and count of them; False when a
+    record is not in that form."""
+    seen = 0
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        head, tab, _name = record.partition(b"\t")
+        fields = head.split(b" ")
+        if not tab or len(fields) != 4:
+            return False
+        if fields[1] == SUBMODULE_MODE.encode("ascii"):
+            if fields[0] != b"S":
+                return False
+            seen += 1
+    return seen == count
 
 
 def parse_listing(data: bytes) -> list[tuple[str, str]] | None:
@@ -1015,11 +1036,37 @@ def parse_listing(data: bytes) -> list[tuple[str, str]] | None:
     return entries
 
 
+# The characters git's core.protectHFS skips when it compares a name with .git (git's
+# next_hfs_char), built from their code points so this file stays printable ASCII.
+_HFS_IGNORED = frozenset(
+    chr(point)
+    for first, last in ((0x200C, 0x200F), (0x202A, 0x202E), (0x206A, 0x206F), (0xFEFF, 0xFEFF))
+    for point in range(first, last + 1)
+)
+_GIT_FOLDER_PART = re.compile(r"(?:\.git|git~1)[. ]*(?::.*)?", re.DOTALL)
+
+
+def _names_git_folder(part: str) -> bool:
+    """A part git's verify_path rejects as a name of .git, on every system (core.protectNTFS is on
+    by default everywhere, core.protectHFS on macOS): '.git' in any ASCII letter case, the NTFS
+    forms 'git~1' and '.git' followed by dots or spaces or a stream name, and the HFS forms with an
+    ignored character inside. git update-index --skip-worktree ignores such a name and exits 0."""
+    folded = "".join(
+        letter.lower() if "A" <= letter <= "Z" else letter
+        for letter in part
+        if letter not in _HFS_IGNORED
+    )
+    return _GIT_FOLDER_PART.fullmatch(folded) is not None
+
+
 def index_name_refused(name: str) -> bool:
     """An index name git could open outside the folder or read differently: empty, absolute, an
-    empty, '.' or '..' part; on Windows a backslash, a colon or a part that is a device word."""
+    empty, '.' or '..' part, a part git reads as a name of .git (_names_git_folder); on Windows a
+    backslash, a colon or a part that is a device word."""
     parts = name.split("/")
     if not name or name.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        return True
+    if any(_names_git_folder(part) for part in parts):
         return True
     return _WINDOWS and (
         "\\" in name or ":" in name or any(_is_windows_device(part) for part in parts)

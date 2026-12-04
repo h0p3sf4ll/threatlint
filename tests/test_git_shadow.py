@@ -76,6 +76,14 @@ def test_given_an_index_name_when_the_index_is_copied_then_the_corpus_decides_wh
     assert git_shadow.index_name_refused(case["name"]) is expected
 
 
+@pytest.mark.parametrize("case", CORPUS["markedListings"], ids=lambda case: case["id"])
+def test_given_the_copy_listed_again_after_marking_when_it_is_read_then_the_corpus_decides_whether_every_submodule_is_skipped(
+    case,
+):
+    listing = case["listing"].encode()
+    assert git_shadow.submodules_skipped(listing, case["count"]) is case["skipped"]
+
+
 def test_given_git_ls_files_output_when_it_is_parsed_then_each_entry_gives_its_mode_and_name():
     data = (
         b"100644 " + b"a" * 40 + b" 0\ta.txt\0"
@@ -750,3 +758,67 @@ def test_given_a_repository_that_names_programs_when_git_reads_it_through_a_gene
     for args in (["status"], ["diff"], ["log", "-p", "-1"], ["blame", "f0.txt"]):
         git(root, *args, extra={**shadow.env, "GIT_OPTIONAL_LOCKS": "1"}, check=False)
     assert not (tmp_path / "markers" / "fired").exists()
+
+
+def with_submodule_entry(git: Git, tmp_path: Path, name: str) -> Path:
+    """A repository whose index holds a submodule entry named name, recorded with
+    core.protectNTFS off, as a hand-made index could hold a name git's verify_path rejects."""
+    root = repository(git, tmp_path)
+    pointer = git(root, "rev-parse", "HEAD").strip()
+    git(
+        root,
+        "-c",
+        "core.protectNTFS=false",
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"160000,{pointer},{name}",
+    )
+    return root
+
+
+@needs_git
+@pytest.mark.parametrize("name", ["git~1", "GIT~1", "a/git~1"])
+def test_given_a_submodule_entry_named_like_dot_git_when_a_generation_is_built_then_the_folder_is_not_served(
+    tmp_path, name
+):
+    root = with_submodule_entry(Git(tmp_path), tmp_path, name)
+    made = git_shadow.ShadowBuilder(base=str(tmp_path))
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            made.shadow_for(str(root))
+    finally:
+        made.close()
+    assert refused.value.reason == "index-name"
+
+
+@needs_git
+def test_given_a_submodule_entry_git_leaves_unmarked_when_a_generation_is_built_then_the_folder_is_not_served(
+    tmp_path, monkeypatch
+):
+    """With the name rule out of the way, git update-index --skip-worktree prints 'Ignoring path'
+    for git~1 and exits 0: the copy listed again shows the entry unmarked."""
+    monkeypatch.setattr(git_shadow, "_names_git_folder", lambda part: False, raising=False)
+    root = with_submodule_entry(Git(tmp_path), tmp_path, "git~1")
+    made = git_shadow.ShadowBuilder(base=str(tmp_path))
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            made.shadow_for(str(root))
+    finally:
+        made.close()
+    assert refused.value.reason == "index-submodules"
+
+
+@needs_git
+def test_given_an_honest_submodule_entry_when_a_generation_is_built_then_the_copy_marks_it_skip_worktree(
+    tmp_path,
+):
+    git = Git(tmp_path)
+    root = with_submodule_entry(git, tmp_path, "sub")
+    made = git_shadow.ShadowBuilder(base=str(tmp_path))
+    try:
+        shadow = made.shadow_for(str(root))
+        listed = git(root, "ls-files", "-t", "sub", extra=shadow.env)
+    finally:
+        made.close()
+    assert listed == "S sub\n"

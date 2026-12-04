@@ -494,6 +494,58 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     });
   }
 
+  // git update-index --skip-worktree prints 'Ignoring path git~1' and exits 0, so an unmarked entry
+  // would let git open the submodule (and run what its own configuration names).
+  for (const [command, words] of [
+    ['git status --porcelain', ['status', '--porcelain']],
+    ['git diff', ['diff']],
+  ]) {
+    it(`Scenario: Given a dirty submodule named git~1 when the Bash tool runs ${command} then plain git looks into it and the outside refusal answers`, async t => {
+      const { root, git } = scratchRepository(folder, 'super');
+      const sub = path.join(root, 'git~1');
+      fs.mkdirSync(sub);
+      if (fs.statSync(sub).ino === fs.statSync(path.join(root, '.git')).ino)
+        return t.skip('git~1 is another name of .git here');
+      const subEnv = { ...gitEnvironment(), HOME: path.join(folder, 'home') };
+      const subGit = (...args) =>
+        childProcess
+          .execFileSync('git', args, { cwd: sub, env: subEnv, encoding: 'utf8', windowsHide: true })
+          .trim();
+      subGit('init', '-q', '-b', 'main');
+      write(path.join(sub, 's.txt'), 'sub one\n');
+      subGit('add', '-A');
+      subGit('commit', '-q', '--no-verify', '-m', 'sub');
+      const pointer = subGit('rev-parse', 'HEAD');
+      // A hand-made index could hold the name; git's own update-index needs protectNTFS off.
+      git('config', 'core.protectNTFS', 'false');
+      git('update-index', '--add', '--cacheinfo', `160000,${pointer},git~1`);
+      write(path.join(sub, 's.txt'), 'sub one\nsub dirty\n');
+      const control = plainGit(folder, root, words);
+      if (!control.includes('git~1')) return t.skip(`plain git does not look into it: ${control}`);
+      const output = await loadRealTools().executeTool('Bash', { command }, root);
+      assert.equal(output, OUTSIDE);
+    });
+  }
+
+  it('Scenario: Given an index whose submodule entry git ignores when the builder marks it then the copy listed again says it is not marked, and an honest one is', async () => {
+    const shadowModule = require('../lib/git-shadow.cjs');
+    const { root, git } = scratchRepository(folder, 'marks');
+    const pointer = git('rev-parse', 'HEAD');
+    git('config', 'core.protectNTFS', 'false');
+    git('update-index', '--add', '--cacheinfo', `160000,${pointer},git~1`);
+    git('update-index', '--add', '--cacheinfo', `160000,${pointer},sub`);
+    // The builder's git reads this configuration (GIT_DIR names it): protectNTFS back on, as in a
+    // generation, whose configuration never sets it.
+    git('config', 'core.protectNTFS', 'true');
+    const gitDir = path.join(root, '.git');
+    assert.equal(await shadowModule.markSkipWorktree(gitDir, ['git~1', 'sub']), false);
+    assert.equal(await shadowModule.markSkipWorktree(gitDir, ['sub']), false);
+    git('config', 'core.protectNTFS', 'false');
+    git('update-index', '--force-remove', 'git~1');
+    git('config', 'core.protectNTFS', 'true');
+    assert.equal(await shadowModule.markSkipWorktree(gitDir, ['sub']), true);
+  });
+
   it('Scenario: Given info/grafts as a link to an outside file when the Bash tool runs git log then the outside text is not read', async t => {
     const { root } = scratchRepository(folder);
     const target = write(path.join(folder, 'outside', 'grafts'), `${TOKEN}\n`);

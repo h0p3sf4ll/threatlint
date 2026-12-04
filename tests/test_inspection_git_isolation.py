@@ -327,13 +327,17 @@ def crafted_index(command: str):
 # --- (f) a submodule whose own filter starts when git looks into it ----------------------------
 
 
-def submodule_filter(command: str):
+def submodule_filter(command: str, name: str = "sub"):
     def build(scratch: Scratch):
         """A superproject whose submodule's HEAD is the recorded pointer, with a stat-dirty file
-        the submodule's own configuration filters, and .gitmodules saying ignore=none."""
+        the submodule's own configuration filters, and .gitmodules saying ignore=none. A name git's
+        verify_path rejects (git~1) is recorded with core.protectNTFS off, as a hand-made index
+        could hold it."""
         root = scratch.repo("super")
-        sub = root / "sub"
+        sub = root / name
         sub.mkdir()
+        if not sub.is_dir() or (root / ".git").samefile(sub):
+            pytest.skip(f"the folder {name!r} is another name of an existing folder here")
         scratch.git(sub, "init", "-q", "-b", "main")
         scratch.git(sub, "config", "core.autocrlf", "false")
         scratch.write(sub / ".gitattributes", "*.dat filter=tlsub\n")
@@ -343,11 +347,14 @@ def submodule_filter(command: str):
         pointer = scratch.git(sub, "rev-parse", "HEAD")
         scratch.write(
             root / ".gitmodules",
-            '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n',
+            f'[submodule "{name}"]\n\tpath = {name}\n\turl = ./{name}\n\tignore = none\n',
         )
         scratch.git(root, "add", ".gitmodules")
-        scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{pointer},sub")
-        scratch.git(root, "commit", "-q", "-m", "add sub")
+        unchecked = ("-c", "core.protectNTFS=false")
+        scratch.git(
+            root, *unchecked, "update-index", "--add", "--cacheinfo", f"160000,{pointer},{name}"
+        )
+        scratch.git(root, *unchecked, "commit", "-q", "-m", "add sub")
         scratch.append(
             sub / ".git" / "config",
             f'[filter "tlsub"]\n\tclean = {scratch.marker("sub", passthrough=True)}\n',
@@ -773,6 +780,11 @@ ROWS = [
     Row("submodule-status-porcelain", submodule_filter("git status --porcelain"), CLOSED),
     Row("submodule-diff", submodule_filter("git diff"), CLOSED),
     Row("submodule-diff-head", submodule_filter("git diff HEAD"), CLOSED),
+    # A submodule name git's verify_path rejects: git update-index --skip-worktree prints
+    # 'Ignoring path' and still exits 0, so the entry stays unmarked. Closed by the builder, which
+    # refuses such a name (git~1, any NTFS spelling of .git) and lists its copy again after marking.
+    Row("submodule-named-git-tilde-1-status", submodule_filter("git status", "git~1"), CLOSED),
+    Row("submodule-named-git-tilde-1-diff", submodule_filter("git diff", "git~1"), CLOSED),
     # Closed by the table's diff.submodule, status.submoduleSummary and submodule.recurse.
     Row("submodule-external-diff-show", submodule_external_diff("git show"), CLOSED),
     Row("submodule-external-diff-log-p", submodule_external_diff("git log -p -1"), CLOSED),

@@ -4,7 +4,8 @@
     "reader: a configuration text (and a config.worktree text) read by the strict reader, the settings it keeps, and the configuration text the builder writes for them into the generation folder named by 'generation', with the user's own line endings given by 'user'.",
     "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device.",
     "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo').",
-    "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs."
+    "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs.",
+    "markedListings: git ls-files -t -s -z output of the tool's copy after git update-index --skip-worktree for count submodule entries, and whether every submodule entry is marked (tag S) and count of them: git prints 'Ignoring path' for a name its verify_path rejects, leaves it unmarked and still exits 0."
   ],
   "generation": "/shadow-base/0123456789ab-0123456789abcdef",
   "reader": [
@@ -1249,6 +1250,118 @@
       "name": "name:stream",
       "refused": false,
       "windows": true
+    },
+    {
+      "name": ".git",
+      "refused": true
+    },
+    {
+      "name": "x/.GIT",
+      "refused": true
+    },
+    {
+      "name": ".Git/config",
+      "refused": true
+    },
+    {
+      "name": "git~1",
+      "refused": true
+    },
+    {
+      "name": "GIT~1",
+      "refused": true
+    },
+    {
+      "name": "a/git~1/b",
+      "refused": true
+    },
+    {
+      "name": ".git.",
+      "refused": true
+    },
+    {
+      "name": ".git ",
+      "refused": true
+    },
+    {
+      "name": ".git. .",
+      "refused": true
+    },
+    {
+      "name": ".git::$INDEX_ALLOCATION",
+      "refused": true
+    },
+    {
+      "name": ".g\u200cit",
+      "refused": true
+    },
+    {
+      "name": "\ufeff.git",
+      "refused": true
+    },
+    {
+      "name": "git~2",
+      "refused": false
+    },
+    {
+      "name": ".gitignore",
+      "refused": false
+    },
+    {
+      "name": ".github/workflows/ci.yml",
+      "refused": false
+    },
+    {
+      "name": "git",
+      "refused": false
+    },
+    {
+      "name": ".git-x",
+      "refused": false
+    },
+    {
+      "name": "agit~1",
+      "refused": false
+    },
+    {
+      "name": "x.git",
+      "refused": false
+    },
+    {
+      "name": "sub.",
+      "refused": false
+    }
+  ],
+  "markedListings": [
+    {
+      "id": "every-submodule-marked",
+      "listing": "H 100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\ta.txt\u0000S 160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tsub\u0000",
+      "count": 1,
+      "skipped": true
+    },
+    {
+      "id": "a-submodule-git-ignored",
+      "listing": "H 100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\ta.txt\u0000H 160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tgit~1\u0000S 160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\ts\u0000",
+      "count": 2,
+      "skipped": false
+    },
+    {
+      "id": "fewer-submodules-than-marked",
+      "listing": "H 100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\ta.txt\u0000S 160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tsub\u0000",
+      "count": 2,
+      "skipped": false
+    },
+    {
+      "id": "an-unmerged-submodule",
+      "listing": "M 160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tsub\u0000",
+      "count": 1,
+      "skipped": false
+    },
+    {
+      "id": "a-listing-without-tags",
+      "listing": "160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tsub\u0000",
+      "count": 1,
+      "skipped": false
     }
   ]
 }

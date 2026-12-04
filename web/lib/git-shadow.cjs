@@ -1014,12 +1014,41 @@ const listIndex = generation => runGit(generation, ['ls-files', '-s', '-z']);
 /**
  * git update-index --skip-worktree for names in the generation's copy of the index (git sees the
  * generation alone: its working folder is the generation and no work tree is named, so the write
- * reaches only the copy); resolves to whether git did it.
+ * reaches only the copy); resolves to whether git did it, read from the copy listed again (git
+ * ls-files -t -s -z), because git prints 'Ignoring path' for a name its verify_path rejects, leaves
+ * the entry unmarked and still exits 0.
  */
 async function markSkipWorktree(generation, names) {
   const given = Buffer.from(names.map(name => `${name}${String.fromCharCode(0)}`).join(''));
   const args = ['update-index', '--skip-worktree', '-z', '--stdin'];
-  return (await runGit(generation, args, given)) !== null;
+  if ((await runGit(generation, args, given)) === null) return false;
+  const listing = await runGit(generation, ['ls-files', '-t', '-s', '-z']);
+  return listing !== null && submodulesSkipped(listing, names.length);
+}
+
+/**
+ * Whether git ls-files -t -s -z output (records 'tag mode object stage<TAB>name') shows every
+ * submodule entry (mode 160000) with the skip-worktree tag 'S', and count of them; false when a
+ * record is not in that form.
+ */
+function submodulesSkipped(listing, count) {
+  let seen = 0;
+  let start = 0;
+  while (start < listing.length) {
+    let end = listing.indexOf(0, start);
+    if (end === -1) end = listing.length;
+    const record = listing.subarray(start, end);
+    start = end + 1;
+    if (!record.length) continue;
+    const tab = record.indexOf(0x09);
+    const fields = tab === -1 ? [] : record.subarray(0, tab).toString('latin1').split(' ');
+    if (fields.length !== 4) return false;
+    if (fields[1] === SUBMODULE_MODE) {
+      if (fields[0] !== 'S') return false;
+      seen += 1;
+    }
+  }
+  return seen === count;
 }
 
 /**
@@ -1062,14 +1091,44 @@ function parseListing(data) {
   return entries;
 }
 
+// The characters git's core.protectHFS skips when it compares a name with .git (git's
+// next_hfs_char), built from their code points so this file stays printable ASCII.
+const HFS_IGNORED = new Set(
+  [
+    [0x200c, 0x200f],
+    [0x202a, 0x202e],
+    [0x206a, 0x206f],
+    [0xfeff, 0xfeff],
+  ].flatMap(([first, last]) =>
+    Array.from({ length: last - first + 1 }, (_, offset) => String.fromCharCode(first + offset)),
+  ),
+);
+const GIT_FOLDER_PART = /^(?:\.git|git~1)[. ]*(?::[\s\S]*)?$/;
+
+/**
+ * A part git's verify_path rejects as a name of .git, on every system (core.protectNTFS is on by
+ * default everywhere, core.protectHFS on macOS): '.git' in any ASCII letter case, the NTFS forms
+ * 'git~1' and '.git' followed by dots or spaces or a stream name, and the HFS forms with an ignored
+ * character inside. git update-index --skip-worktree ignores such a name and exits 0.
+ */
+function namesGitFolder(part) {
+  const folded = [...part]
+    .filter(letter => !HFS_IGNORED.has(letter))
+    .map(letter => (letter >= 'A' && letter <= 'Z' ? letter.toLowerCase() : letter))
+    .join('');
+  return GIT_FOLDER_PART.test(folded);
+}
+
 /**
  * An index name git could open outside the folder or read differently: empty, absolute, an empty,
- * '.' or '..' part; on Windows a backslash, a colon or a part that is a device word.
+ * '.' or '..' part, a part git reads as a name of .git (namesGitFolder); on Windows a backslash, a
+ * colon or a part that is a device word.
  */
 function indexNameRefused(name) {
   const parts = name.split('/');
   if (!name || name.startsWith('/') || parts.some(part => ['', '.', '..'].includes(part)))
     return true;
+  if (parts.some(namesGitFolder)) return true;
   return WINDOWS && (/[\\:]/.test(name) || parts.some(isWindowsDevice));
 }
 
@@ -1271,4 +1330,5 @@ module.exports = {
   indexProblem,
   listIndex,
   markSkipWorktree,
+  submodulesSkipped,
 };

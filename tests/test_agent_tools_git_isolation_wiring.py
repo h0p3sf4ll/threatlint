@@ -325,22 +325,30 @@ def test_given_an_index_entry_below_a_folder_link_that_stays_inside_when_bash_ru
     assert agent_tools._tool_bash(str(root), "git log -1 --format=%s") == "linked\n"
 
 
-def superproject_with_split_index(tmp_path: Path, monkeypatch) -> Path:
-    """A repository with a split index and a submodule whose work tree is dirty."""
+def superproject_with_split_index(tmp_path: Path, monkeypatch, name: str = "sub") -> Path:
+    """A repository with a split index and a submodule whose work tree is dirty. A name git's
+    verify_path rejects (git~1) is recorded with core.protectNTFS off, as a hand-made index could
+    hold it."""
     root = committed(tmp_path, monkeypatch)
     env = scratch_env(tmp_path)
-    sub = root / "sub"
+    sub = root / name
     sub.mkdir()
+    if (root / ".git").samefile(sub):
+        pytest.skip(f"the folder {name!r} is another name of .git here")
     git(sub, env, "init", "-q", "-b", "main")
     write(sub / "s.txt", "sub one\n")
     git(sub, env, "add", "-A")
     git(sub, env, "commit", "-q", "-m", "sub")
     pointer = git(sub, env, "rev-parse", "HEAD").strip()
-    write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n')
+    write(
+        root / ".gitmodules",
+        f'[submodule "{name}"]\n\tpath = {name}\n\turl = ./{name}\n\tignore = none\n',
+    )
     git(root, env, "add", ".gitmodules")
-    git(root, env, "update-index", "--add", "--cacheinfo", f"160000,{pointer},sub")
-    git(root, env, "commit", "-q", "-m", "add sub")
-    git(root, env, "update-index", "--split-index")
+    unchecked = ("-c", "core.protectNTFS=false")
+    git(root, env, *unchecked, "update-index", "--add", "--cacheinfo", f"160000,{pointer},{name}")
+    git(root, env, *unchecked, "commit", "-q", "-m", "add sub")
+    git(root, env, *unchecked, "update-index", "--split-index")
     write(sub / "s.txt", "sub one\nsub dirty\n")
     return root
 
@@ -361,6 +369,25 @@ def test_given_a_submodule_with_a_dirty_work_tree_when_bash_runs_git_status_then
     shadow = agent_tools._git_shadow_for(str(root))
     copied = os.stat(os.path.join(shadow.generation, "index")).st_mtime_ns
     assert copied <= os.stat(root / ".git" / "index").st_mtime_ns
+
+
+@needs_git
+@pytest.mark.parametrize("command", ["git status --porcelain", "git diff"])
+def test_given_a_dirty_submodule_named_git_tilde_1_when_bash_runs_git_then_plain_git_looks_into_it_and_the_outside_refusal_answers(
+    tmp_path, monkeypatch, command
+):
+    """git update-index --skip-worktree prints 'Ignoring path git~1' and exits 0, so an unmarked
+    entry would let git open the submodule (and run what its own configuration names)."""
+    root = superproject_with_split_index(tmp_path, monkeypatch, "git~1")
+    env = scratch_env(tmp_path)
+    before = {p.name: p.read_bytes() for p in (root / ".git").glob("*index*")}
+    plain = subprocess.run(
+        command.split(), cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True
+    )
+    if b"git~1" not in plain.stdout:
+        pytest.skip(f"plain {command} does not look into the submodule: {plain.stdout!r}")
+    assert agent_tools._tool_bash(str(root), command) == REFUSAL
+    assert {p.name: p.read_bytes() for p in (root / ".git").glob("*index*")} == before
 
 
 @needs_git

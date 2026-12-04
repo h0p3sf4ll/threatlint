@@ -504,15 +504,21 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   once with `git ls-files -s -z` (git started for the generation alone, with
   closed input, a 30-second limit and a 256 MiB cap on its answer) and does
   not serve a folder whose index names a path that is empty or absolute,
-  has an empty, `.` or `..` part, on Windows holds a backslash, a colon or a
-  device word, or lies below a folder link (a junction or symbolic link) that
+  has an empty, `.` or `..` part, has a part git reads as a name of `.git`
+  (`.git` in any letter case, `git~1`, `.git` followed by dots, spaces or a
+  stream name, or `.git` with a character macOS ignores inside), on Windows
+  holds a backslash, a colon or a device word, or lies below a folder link (a
+  junction or symbolic link) that
   leads outside the folder, nor one whose index git cannot list: such a name
   would make `git diff` or `git grep` read a file outside the folder.
 - Submodules: when the listing shows submodule entries (mode `160000`), the
   builder marks them skip-worktree in its copy of the index with one
   `git update-index --skip-worktree -z --stdin` (again for the generation
   alone, so the write reaches only the copy, which keeps the source index's
-  times). git then opens no submodule to compare its work tree, whatever
+  times), then lists the copy again with `git ls-files -t -s -z` and does not
+  serve the folder unless every submodule entry shows `S`: git prints
+  `Ignoring path` for a name it refuses to mark and still succeeds. git then
+  opens no submodule to compare its work tree, whatever
   `.gitmodules` or an option such as `--ignore-submodules=none` says: no
   child git runs the submodule's own filters. `git status` no longer lists a
   submodule's new commits or modified content, `git diff` of the work tree

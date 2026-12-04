@@ -115,6 +115,11 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
       );
   });
 
+  it('Scenario: Given the copy listed again after marking when it is read then the corpus decides whether every submodule is skipped', () => {
+    for (const { id, listing, count, skipped } of CORPUS.markedListings)
+      assert.equal(shadow.submodulesSkipped(Buffer.from(listing), count), skipped, id);
+  });
+
   it('Scenario: Given git ls-files output when it is parsed then each entry gives its mode and name', () => {
     const nul = String.fromCharCode(0);
     const data = Buffer.from(
