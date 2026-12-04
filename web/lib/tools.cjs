@@ -538,49 +538,21 @@ function startProgram(program, args, options) {
 /**
  * The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
  * git the tools start gets this constant table of settings through GIT_CONFIG_COUNT,
- * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
- * or a file outside it for these keys, and the argument list stays as it is (an environment pair
- * wins over every configuration file). The full isolation replaces it. tests/fixtures/
- * git-env-table.json holds the same table, and agent_tools.py _git_environment gives the same one.
- * Git older than 2.31 ignores the pairs.
- *
- * NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
- * macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
- * Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
- * /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
- * when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
- * PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
+ * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a file
+ * outside it for these keys, and the argument list stays as it is (an environment pair wins over
+ * every configuration file). The full isolation replaces it row by row: the rows that kept git from
+ * starting a program (hooks, signature programs, a redone merge's driver, a child git in a
+ * submodule, core.unsetenvvars) are gone, since git reads no configuration and no hook of the
+ * repository's own .git (the tool's own git directory, gitLocation; the Grep tool's empty git
+ * directory). tests/fixtures/git-env-table.json holds the same table, and agent_tools.py
+ * _git_environment gives the same one. Git older than 2.31 ignores the pairs.
  */
-const NO_PROGRAM = '/dev/null/|';
 const GIT_CONFIG_TABLE = Object.freeze([
-  // No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
-  ['core.hooksPath', NO_PROGRAM],
-  // Git for Windows only (others ignore it): no variable is taken from the programs git starts, so
-  // a child git keeps this table and the variables below.
-  ['core.unsetenvvars', ''],
-  // No signature program: git log --show-signature and the %G placeholders verify a signed commit
-  // or tag with the program these keys name.
-  ['gpg.program', NO_PROGRAM],
-  ['gpg.openpgp.program', NO_PROGRAM],
-  ['gpg.x509.program', NO_PROGRAM],
-  ['gpg.ssh.program', NO_PROGRAM],
-  // The output git's defaults give: the repository can no longer ask for signatures on a plain
-  // git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with its
-  // merge driver (log.diffMerges=remerge with -m).
-  ['log.showSignature', 'false'],
-  ['format.pretty', 'medium'],
-  ['log.diffMerges', 'separate'],
-  // Submodules (the next two rows too): no child git inside a submodule diffs its change (it would
-  // run the submodule's own diff drivers), lists its commits, or searches its files; a submodule's
-  // .git file can name a repository outside the folder.
-  ['diff.submodule', 'short'],
   // No file outside the repository is read for these: an order file (the null device, since an
   // empty value makes git fail; Git for Windows opens the exact text /dev/null as its null device),
   // a mailmap, an ignore file and an attributes file (empty: none). The user's own ignore and
   // attributes files under HOME are not read either.
   ['diff.orderFile', '/dev/null'],
-  ['status.submoduleSummary', 'false'],
-  ['submodule.recurse', 'false'],
   ['mailmap.file', ''],
   ['core.excludesFile', ''],
   ['core.attributesFile', ''],

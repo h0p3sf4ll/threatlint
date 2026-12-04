@@ -326,22 +326,6 @@ describe('Feature: every git the tools start keeps its argument list and its env
   }
 
   it(
-    'Scenario: Given the git table when a hook row is read then it is in the environment of every ' +
-      'git, which is how the command line suite proves it: this suite cannot, because the ' +
-      'process guard gives every git core.hooksPath=/dev/null after the entries of the call',
-    async t => {
-      withParentEnvironment(t);
-      const { tools, calls } = loadToolsWithRecorder();
-      await tools.executeTool('Bash', { command: 'git diff' }, directory);
-      await tools.executeTool('Grep', { pattern: 'visible' }, directory);
-      for (const { options } of calls) {
-        assert.equal(options.env.GIT_CONFIG_KEY_0, 'core.hooksPath');
-        assert.equal(options.env.GIT_CONFIG_VALUE_0, '/dev/null/|');
-      }
-    },
-  );
-
-  it(
     'Scenario: Given the environment the Bash tool gives git when a child starts with it on ' +
       'Windows then the child sees the parent TEMP, which Node adds (the command line passes TEMP ' +
       'and TMP itself since CI run 47232871578 on the Windows runner)',
@@ -377,9 +361,11 @@ describe('Feature: every git the tools start keeps its argument list and its env
  * temporary folder whose configuration or git directory names a marker script (a made-up file
  * there whose only effect is to write a marker file there) or a made-up outside file, then runs the
  * Bash tool's own start of git. Without the rows that close the case git starts the marker or
- * prints what the outside file holds; with any one of those rows it does not. The process guard
- * gives every git core.hooksPath=/dev/null and log.showSignature=false after the call's entries,
- * so those two rows are proven in the command line suite only.
+ * prints what the outside file holds; with any one of those rows it does not. The rows that kept
+ * git from starting a program (hooks, signature programs, a redone merge's driver, a child git in a
+ * submodule, core.unsetenvvars) are gone: git reads no configuration and no hook of the
+ * repository's own .git (the tool's own git directory), which
+ * agent-tools-git-isolation-wiring.test.cjs and tests/test_inspection_git_isolation.py prove.
  */
 const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
@@ -566,79 +552,12 @@ const startsMarker = name => scratch => scratch.markers().includes(name);
 const prints = text => (_scratch, output) => output.includes(text);
 const hides = text => (_scratch, output) => !output.includes(text);
 
-// The armour lines of a signature block git verifies with each signature program; the signature
-// itself is made up, so no signing program runs to make it.
-const SIGNATURES = {
-  openpgp: ['-----BEGIN PGP SIGNATURE-----', '-----END PGP SIGNATURE-----'],
-  x509: ['-----BEGIN SIGNED MESSAGE-----', '-----END SIGNED MESSAGE-----'],
-  ssh: ['-----BEGIN SSH SIGNATURE-----', '-----END SSH SIGNATURE-----'],
-};
-// gpg.program and gpg.openpgp.program set the same program, the one read last winning, so either
-// row alone stops a hostile value of either key.
-const OPENPGP_ROWS = ['gpg.program', 'gpg.openpgp.program'];
-
-/** A repository whose HEAD is a commit with a made-up signature of that kind, written by hand. */
-function signedRepo(scratch, name, kind) {
-  const root = scratch.repo(name);
-  const [begin, end] = SIGNATURES[kind];
-  const tree = scratch.git(root, 'rev-parse', 'HEAD^{tree}');
-  const parent = scratch.git(root, 'rev-parse', 'HEAD');
-  const who = 'Scratch Author <author@scratch.invalid> 1767225600 +0000';
-  const body =
-    `tree ${tree}\nparent ${parent}\nauthor ${who}\ncommitter ${who}\n` +
-    `gpgsig ${begin}\n \n made-up-signature-bytes\n ${end}\n\nsigned\n`;
-  const commit = scratch.loose(path.join(root, '.git'), 'commit', Buffer.from(body));
-  scratch.write(path.join(root, '.git', 'refs', 'heads', 'main'), `${commit}\n`);
-  return root;
-}
-
-function signatureCase(key, kind) {
-  const [name, subsection] = key.split('.').length === 3 ? key.split('.') : ['gpg', ''];
-  return {
-    id: `${key} in the repository and a signed commit, with git log --format=%G?`,
-    rows: kind === 'openpgp' ? OPENPGP_ROWS : [key],
-    since: kind === 'ssh' ? [2, 34] : [2, 31],
-    build: scratch => {
-      const root = signedRepo(scratch, 'signed', kind);
-      const header = subsection ? `[${name} "${subsection}"]` : `[${name}]`;
-      const config = path.join(root, '.git', 'config');
-      scratch.append(config, `${header}\n\tprogram = ${scratch.marker('gpg')}\n`);
-      if (kind === 'ssh') {
-        // git asks the ssh program only once an allowed-signers file is configured.
-        const signers = scratch.write(path.join(scratch.folder, 'allowed-signers'), 'a@b x AAAA\n');
-        scratch.append(config, `[gpg "ssh"]\n\tallowedSignersFile = ${Scratch.text(signers)}\n`);
-      }
-      return { root, command: "git log '--format=%G?'", acted: startsMarker('gpg') };
-    },
-  };
-}
-
 /** A commit object written by hand (no hook, editor or signing program can run). */
 function commitObject(scratch, root, tree, parents, message) {
   const who = 'Scratch Author <author@scratch.invalid> 1767225600 +0000';
   const lines = [`tree ${tree}`, ...parents.map(parent => `parent ${parent}`)];
   const body = [...lines, `author ${who}`, `committer ${who}`, '', message, ''].join('\n');
   return scratch.loose(path.join(root, '.git'), 'commit', Buffer.from(body));
-}
-
-/** A merge whose sides both change m.txt, as HEAD; the merge driver drv is assigned to m.txt. */
-function mergeRepo(scratch) {
-  const root = scratch.repo('merge');
-  scratch.write(path.join(root, '.gitattributes'), 'm.txt merge=drv\n');
-  scratch.write(path.join(root, 'm.txt'), 'one\ntwo\nthree\n');
-  scratch.git(root, 'add', '-A');
-  scratch.git(root, 'commit', '-q', '-m', 'm base');
-  const base = scratch.git(root, 'rev-parse', 'HEAD');
-  const commits = {};
-  for (const side of ['main', 'side', 'merged']) {
-    scratch.write(path.join(root, 'm.txt'), `one\ntwo ${side}\nthree\n`);
-    scratch.git(root, 'add', 'm.txt');
-    const tree = scratch.git(root, 'write-tree');
-    const parents = side === 'merged' ? [commits.main, commits.side] : [base];
-    commits[side] = commitObject(scratch, root, tree, parents, side);
-  }
-  scratch.write(path.join(root, '.git', 'refs', 'heads', 'main'), `${commits.merged}\n`);
-  return root;
 }
 
 /** A repository whose configuration names a made-up file outside it, in the scratch folder. */
@@ -661,35 +580,6 @@ function outsideFileCase(id, [section, name], outside, command, acted, row) {
       return { root, command, acted };
     },
   };
-}
-
-/**
- * A superproject whose last commit moves a submodule; the submodule's own configuration names an
- * external diff program, which a child git started inside it would run.
- */
-function submoduleDiffRepo(scratch) {
-  const root = scratch.repo('super');
-  const sub = path.join(root, 'sub');
-  fs.mkdirSync(sub);
-  scratch.git(sub, 'init', '-q', '-b', 'main');
-  const ids = [];
-  for (const text of ['sub one\n', 'sub one\nsub two\n']) {
-    scratch.write(path.join(sub, 's.txt'), text);
-    scratch.git(sub, 'add', '-A');
-    scratch.git(sub, 'commit', '-q', '-m', 'sub');
-    ids.push(scratch.git(sub, 'rev-parse', 'HEAD'));
-  }
-  scratch.write(path.join(root, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
-  scratch.git(root, 'add', '.gitmodules');
-  for (const oid of ids) {
-    scratch.git(root, 'update-index', '--add', '--cacheinfo', `160000,${oid},sub`);
-    scratch.git(root, 'commit', '-q', '-m', 'move sub');
-  }
-  scratch.append(
-    path.join(sub, '.git', 'config'),
-    `[diff]\n\texternal = ${scratch.marker('sub')}\n`,
-  );
-  return root;
 }
 
 /**
@@ -719,70 +609,7 @@ function partialClone(scratch, extraConfiguration = '') {
   return root;
 }
 
-/** A superproject whose submodule's .git file names a repository outside the folder. */
-function submoduleOfAnotherRepository(scratch, setting) {
-  const outside = path.join(scratch.folder, 'outside-repo');
-  fs.mkdirSync(outside);
-  scratch.git(outside, 'init', '-q', '-b', 'main');
-  scratch.write(path.join(outside, 'victim.txt'), 'VICTIM-NEEDLE outside content\n');
-  scratch.git(outside, 'add', '-A');
-  scratch.git(outside, 'commit', '-q', '-m', 'victim first');
-  const first = scratch.git(outside, 'rev-parse', 'HEAD');
-  scratch.write(path.join(outside, 'victim.txt'), 'VICTIM-NEEDLE outside content\nmore\n');
-  scratch.git(outside, 'add', '-A');
-  scratch.git(outside, 'commit', '-q', '-m', 'OUTSIDE-SUBJECT second');
-  const root = scratch.repo('super');
-  scratch.git(root, 'update-index', '--add', '--cacheinfo', `160000,${first},sub`);
-  scratch.write(path.join(root, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
-  scratch.git(root, 'add', '.gitmodules');
-  scratch.git(root, 'commit', '-q', '-m', 'add sub');
-  scratch.write(
-    path.join(root, 'sub', '.git'),
-    `gitdir: ${Scratch.text(path.join(outside, '.git'))}\n`,
-  );
-  scratch.append(
-    path.join(root, '.git', 'config'),
-    `[submodule "sub"]\n\turl = ./sub\n\tactive = true\n${setting}`,
-  );
-  return root;
-}
-
 const CASES = [
-  signatureCase('gpg.program', 'openpgp'),
-  signatureCase('gpg.openpgp.program', 'openpgp'),
-  signatureCase('gpg.x509.program', 'x509'),
-  signatureCase('gpg.ssh.program', 'ssh'),
-  {
-    id: 'log.showSignature=true and gpg.program in the repository, with a plain git log',
-    skip:
-      'the process guard gives every git log.showSignature=false after the entries of the ' +
-      'call; the command line suite proves this row',
-  },
-  {
-    id: 'format.pretty=format:%G? and gpg.program in the repository, with a plain git log',
-    rows: ['format.pretty', ...OPENPGP_ROWS],
-    build: scratch => {
-      const root = signedRepo(scratch, 'signed', 'openpgp');
-      scratch.append(
-        path.join(root, '.git', 'config'),
-        `[format]\n\tpretty = format:%G?\n[gpg]\n\tprogram = ${scratch.marker('gpg')}\n`,
-      );
-      return { root, command: 'git log -1', acted: startsMarker('gpg') };
-    },
-  },
-  {
-    id: 'log.diffMerges=remerge and a merge driver in the repository, with git show -m',
-    rows: ['log.diffMerges'],
-    since: [2, 36],
-    build: scratch => {
-      const root = mergeRepo(scratch);
-      scratch.append(
-        path.join(root, '.git', 'config'),
-        `[log]\n\tdiffMerges = remerge\n[merge "drv"]\n\tdriver = ${scratch.marker('merge')} %O %A %B\n`,
-      );
-      return { root, command: 'git show -m', acted: startsMarker('merge') };
-    },
-  },
   outsideFileCase(
     'diff.orderFile naming an outside file that puts b.txt first, with git diff --name-only',
     ['diff', 'orderFile'],
@@ -824,34 +651,6 @@ const CASES = [
     'core.attributesFile',
   ),
   {
-    id: 'diff.submodule=diff in a superproject whose submodule names an external diff, with git show',
-    rows: ['diff.submodule'],
-    build: scratch => {
-      const root = submoduleDiffRepo(scratch);
-      scratch.append(path.join(root, '.git', 'config'), '[diff]\n\tsubmodule = diff\n');
-      return { root, command: 'git show', acted: startsMarker('sub') };
-    },
-  },
-  {
-    id: 'status.submoduleSummary=true and a submodule of an outside repository, with git status',
-    rows: ['status.submoduleSummary'],
-    build: scratch => ({
-      root: submoduleOfAnotherRepository(scratch, '[status]\n\tsubmoduleSummary = true\n'),
-      command: 'git status',
-      acted: prints('OUTSIDE-SUBJECT'),
-    }),
-  },
-  {
-    id: 'submodule.recurse=true and a submodule of an outside repository, with git grep --cached',
-    rows: ['submodule.recurse'],
-    build: scratch => ({
-      root: submoduleOfAnotherRepository(scratch, '[submodule]\n\trecurse = true\n'),
-      command: 'git grep --cached -n VICTIM-NEEDLE',
-      // Not the search word: a failing command's echo holds that.
-      acted: prints('outside content'),
-    }),
-  },
-  {
     id: 'a folder shaped like a git directory whose configuration names an outside work tree, with git status',
     rows: ['safe.bareRepository'],
     since: [2, 38],
@@ -876,25 +675,6 @@ const CASES = [
       command: 'git show HEAD:a.txt',
       acted: startsMarker('uploadpack'),
     }),
-  },
-  {
-    // core.unsetenvvars takes the table and both variables from every program git starts, so the
-    // child git describe of %(describe) fetches the object a tag names from the promisor remote.
-    id: 'core.unsetenvvars naming the table in a partial clone, with git log --format=%(describe)',
-    rows: ['core.unsetenvvars'],
-    since: [2, 32],
-    windowsOnly:
-      'core.unsetenvvars is a Git for Windows setting; git on Linux and macOS ignores it',
-    build: scratch => {
-      const unset = 'GIT_NO_LAZY_FETCH,GIT_ALLOW_PROTOCOL,GIT_CONFIG_COUNT';
-      const root = partialClone(scratch, `[core]\n\tunsetenvvars = ${unset}\n`);
-      scratch.write(path.join(root, '.git', 'refs', 'tags', 'ghost'), `${'a'.repeat(40)}\n`);
-      return {
-        root,
-        command: "git log -1 '--format=%(describe)'",
-        acted: startsMarker('uploadpack'),
-      };
-    },
   },
 ];
 
@@ -937,58 +717,6 @@ describe('Feature: the git the tools start runs no program and reads no outside 
       assert.equal(await acted([], []), false, 'the whole table stops it');
     });
   }
-
-  it('Scenario: Given a file named .exe on PATH when a signature program is empty then Windows git finds it, and the table value finds nothing', async t => {
-    if (!WINDOWS)
-      return t.skip(
-        "only Git for Windows looks for <name>.exe on PATH, so only there is '' not inert",
-      );
-    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-table-')));
-    t.after(() =>
-      fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
-    );
-    withScratchHome(t, top);
-    const scratch = new Scratch(top);
-    const root = signedRepo(scratch, 'signed', 'openpgp');
-    // A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
-    const folder = path.join(top, 'path-folder');
-    scratch.write(path.join(folder, '.exe'), 'not a program\n');
-    const original = process.env.PATH;
-    t.after(() => {
-      process.env.PATH = original;
-    });
-    const outcome = async (empty, onPath) => {
-      process.env.PATH = onPath ? `${folder}${path.delimiter}${original}` : original;
-      const childProcessModule = require('node:child_process');
-      const real = childProcessModule.execFile;
-      const started = promisify(real);
-      const wrapper = (...args) => real(...args);
-      // The tool's own start, with the four signature rows emptied when empty is set.
-      wrapper[promisify.custom] = (file, args, options) => {
-        const env = { ...options.env };
-        for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index++)
-          if (empty && env[`GIT_CONFIG_KEY_${index}`].startsWith('gpg.'))
-            env[`GIT_CONFIG_VALUE_${index}`] = '';
-        return started(file, args, { ...options, env });
-      };
-      const modulePath = require.resolve('../lib/tools.cjs');
-      delete require.cache[modulePath];
-      childProcessModule.execFile = wrapper;
-      let tools;
-      try {
-        tools = tableAlone(require(modulePath));
-      } finally {
-        childProcessModule.execFile = real;
-        delete require.cache[modulePath];
-      }
-      return tools.executeTool('Bash', { command: "git log '--format=%G?'" }, root);
-    };
-    // An empty name: git finds .exe on PATH and tries to start it, so what it prints depends on it.
-    assert.notEqual(await outcome(true, true), await outcome(true, false));
-    // The table's value: nothing on PATH changes what git does.
-    assert.equal(await outcome(false, true), await outcome(false, false));
-    assert.match(await outcome(false, true), /cannot spawn \/dev\/null\/\|/);
-  });
 });
 
 // Honest repositories: what the table must not change. The commands the validator allows that read

@@ -416,34 +416,28 @@ isolation replaces it.
   local user. The Workbench gets `TEMP` from Node, which adds it on Windows
   to an environment that lacks it; on Linux and macOS both runtimes leave
   git and `sort` to take `/tmp`.
-- The rows: no hook (`core.hooksPath`), no signature program
-  (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
-  `gpg.ssh.program`), git's own output defaults (`log.showSignature=false`,
-  `format.pretty=medium`, `log.diffMerges=separate`), no child git in a
-  submodule (`diff.submodule=short`, `status.submoduleSummary=false`,
-  `submodule.recurse=false`), no outside file (`diff.orderFile`,
-  `mailmap.file`, `core.excludesFile`, `core.attributesFile`), no folder
-  shaped like a git directory (`safe.bareRepository=explicit`), and on
-  Windows no variable taken from a child git (`core.unsetenvvars=`).
-- The values that name a path are the same text on every system.
-  `core.hooksPath` and the four signature programs are `/dev/null/|`: on
-  Linux and macOS (and for a Cygwin or MSYS2 git) `/dev/null` is a device,
-  so nothing exists below it; Git for Windows reads the text as
-  `\dev\null\|` on the drive of its working folder, and Windows forbids `|`
-  in a file name, so nothing exists there even in a drive's root. It holds a
-  separator, so git never searches `PATH` for it; an empty program name is
-  not used because Git for Windows looks for a file named `.exe` on `PATH`
-  for it. `diff.orderFile` is `/dev/null`, since an empty value makes git
-  fail: the null device on Linux and macOS, and on Windows the exact text
-  Git for Windows opens as its null device.
-- Each row has a test with real git in a scratch repository and a marker
-  script (or a made-up outside file): without the row git acts, with it
-  not. The Workbench suite's process guard gives every git
-  `core.hooksPath` and `log.showSignature=false` itself, so those two rows
-  are proven by the command line suite. Honest repositories (history, a
-  submodule, Git LFS-style filter settings) answer the same with and
-  without the table.
-- What the table does not close, each measured on Git for Windows 2.50.1:
+- The rows: no outside file (`diff.orderFile`, `mailmap.file`,
+  `core.excludesFile`, `core.attributesFile`) and no folder shaped like a
+  git directory (`safe.bareRepository=explicit`). The rows that kept git
+  from starting a program are gone, replaced by the tool's own git directory
+  (below), which git reads instead of the repository's `.git`: no hook
+  (`core.hooksPath`), no signature program (`gpg.program`,
+  `gpg.openpgp.program`, `gpg.x509.program`, `gpg.ssh.program`: the tool's
+  configuration names a program that cannot exist), git's own output
+  defaults (`log.showSignature`, `format.pretty`, `log.diffMerges`), no
+  child git in a submodule (`diff.submodule`, `status.submoduleSummary`,
+  `submodule.recurse`) and on Windows no variable taken from a child git
+  (`core.unsetenvvars`). `tests/test_inspection_git_isolation.py` proves each
+  of those vectors closed through the tool.
+- `diff.orderFile` is `/dev/null`, since an empty value makes git fail: the
+  null device on Linux and macOS, and on Windows the exact text Git for
+  Windows opens as its null device.
+- Each row has a test with real git in a scratch repository and a made-up
+  outside file: without the row git acts, with it not. Honest repositories
+  (history, a submodule, Git LFS-style filter settings) answer the same with
+  and without the table.
+- What the table alone does not close, each measured on Git for Windows
+  2.50.1, and the tool's own git directory below closes instead:
   a repository's filter programs (`filter.<driver>.clean`, `smudge` and
   `process` with `.gitattributes`) still run on `git status`, `git diff`,
   `git blame` and `git ls-files -m` of a changed file, and `git status`
@@ -458,15 +452,15 @@ isolation replaces it.
   `include.path` makes git parse any file as configuration;
   `blame.ignoreRevsFile` in `.git/config` makes `git blame` print the first
   line of any file it names, `~` expanded with the `HOME` both runtimes pass
-  (git repeats a line it cannot parse: `fatal: invalid object name: <line>`),
-  and no row can reset that list; the full isolation closes it with
-  `--no-ignore-revs-file`. Options the model passes (`--remerge-diff`,
-  `--submodule=diff`, `--recurse-submodules`) undo a row. Both validators
-  judge the files `git blame` opens (`--contents`, `--ignore-revs-file` and
-  `-S`, attached with `=`, attached to `-S` or as the next word) for
-  containment as a path operand is judged, so
-  `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused in
-  both runtimes.
+  (git repeats a line it cannot parse: `fatal: invalid object name: <line>`).
+  Options the model passes would undo a configuration: `--remerge-diff` finds
+  no merge driver in the tool's configuration, and both validators refuse
+  `--submodule` in every value and `--recurse-submodules` by every
+  abbreviation. Both validators judge the files `git blame` opens
+  (`--contents`, `--ignore-revs-file` and `-S`, attached with `=`, attached
+  to `-S` or as the next word) for containment as a path operand is judged,
+  so `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused
+  in both runtimes.
 - Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
   there; nothing else changes for such a user, and the tools do not read
   git's version. `safe.bareRepository` needs git 2.38 and

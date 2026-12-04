@@ -704,7 +704,8 @@ def remerge_from_configuration(command: str):
 JUNCTION_REASON = "a junction is a Windows link; git on Linux and macOS meets a symlink instead"
 
 ROWS = [
-    # (a) a hook in the git directory: closed by the table's core.hooksPath.
+    # (a) a hook in the git directory: closed by the tool's own git directory, which has no
+    # hooks folder and whose configuration names none.
     Row("hook-git-diff", hook_on("git diff"), CLOSED),
     Row("hook-describe-dirty", hook_on("git describe --dirty --always"), CLOSED),
     Row("hooks-path-in-configuration", hooks_path_in_configuration, CLOSED),
@@ -796,7 +797,8 @@ ROWS = [
     # refuses such a name (git~1, any NTFS spelling of .git) and lists its copy again after marking.
     Row("submodule-named-git-tilde-1-status", submodule_filter("git status", "git~1"), CLOSED),
     Row("submodule-named-git-tilde-1-diff", submodule_filter("git diff", "git~1"), CLOSED),
-    # Closed by the table's diff.submodule, status.submoduleSummary and submodule.recurse.
+    # Closed by the tool's own git directory, whose configuration sets none of the submodule
+    # keys (git's defaults: no child git diffs, summarises or searches a submodule).
     Row("submodule-external-diff-show", submodule_external_diff("git show"), CLOSED),
     Row("submodule-external-diff-log-p", submodule_external_diff("git log -p -1"), CLOSED),
     Row(
@@ -898,7 +900,8 @@ ROWS = [
         "nt",
         why=JUNCTION_REASON,
     ),
-    # Signature programs, closed by the table's gpg rows, log.showSignature and format.pretty.
+    # Signature programs, closed by the tool's own git directory, whose configuration names a
+    # signature program that cannot exist and sets no log.showSignature or format.pretty.
     *(
         Row(f"{key}-{form}", signature(kind, key.rpartition(".")[0], command), CLOSED)
         for key, kind in [
