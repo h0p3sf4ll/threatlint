@@ -505,6 +505,17 @@ def junction_outside(command: str):
     return build
 
 
+def junction_without_git_data(command: str):
+    def build(scratch: Scratch):
+        root = scratch.folder / "plain"
+        scratch.write(root / "a.txt", "alpha one\n")
+        target = scratch.outside(f"{TOKEN}.txt", f"{TOKEN} behind the junction\n").parent
+        link_folder(root / "linked", target)
+        return root, command, Evidence(prints=TOKEN)
+
+    return build
+
+
 # --- blame options whose value names an outside file ------------------------------------------
 
 
@@ -877,6 +888,15 @@ ROWS = [
             ("status-uall", "git status --porcelain -uall"),
         ]
     ),
+    # A folder without .git: git grep --no-index needs no repository, so it searches the folder
+    # with GIT_DIR=.git too, through the junction: open.
+    Row(
+        "junction-no-git-data-grep-no-ind",
+        junction_without_git_data(f"git grep --no-ind -n {TOKEN}"),
+        OPEN,
+        "nt",
+        why=JUNCTION_REASON,
+    ),
     # Signature programs, closed by the table's gpg rows, log.showSignature and format.pretty.
     *(
         Row(f"{key}-{form}", signature(kind, key.rpartition(".")[0], command), CLOSED)
@@ -1001,3 +1021,65 @@ def test_given_an_abbreviated_submodule_option_when_plain_git_reads_it_then_git_
     assert result.returncode != 0, said
     assert "submod" in said or said.startswith("usage: git diff"), said
     assert scratch.markers() == []
+
+
+# --- a folder that holds a link to another folder ------------------------------------------------
+
+UNTRACKED_WALKS = [
+    f"git grep --untracked -n {TOKEN}",
+    f"git grep --no-ind -n {TOKEN}",
+    "git ls-files --others",
+    "git status --porcelain -uall",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason=JUNCTION_REASON)
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git log -1 --format=%s", "base\n"),
+        ("git show --stat --format=%s HEAD", "a.txt"),
+        ("git diff HEAD --stat", ""),
+        ("git blame HEAD -- a.txt", "alpha one"),
+    ],
+)
+def test_given_a_junction_leading_outside_when_bash_runs_git_that_walks_no_untracked_file_then_git_answers(
+    tmp_path, monkeypatch, command, expected
+):
+    scratch = Scratch(tmp_path, monkeypatch)
+    root, _, _ = junction_outside("git status")(scratch)
+    output = agent_tools._tool_bash(str(root), command)
+    assert TOKEN not in output, output
+    assert not output.startswith("Error"), output
+    assert expected in output, output
+
+
+@pytest.mark.skipif(not WINDOWS, reason=JUNCTION_REASON)
+@pytest.mark.parametrize("command", UNTRACKED_WALKS)
+def test_given_a_junction_that_stays_inside_when_bash_runs_git_that_walks_untracked_files_then_git_answers(
+    tmp_path, monkeypatch, command
+):
+    scratch = Scratch(tmp_path, monkeypatch)
+    root = scratch.repo("inside-junction")
+    scratch.write(root / "inner" / f"{TOKEN}.txt", f"{TOKEN} inside\n")
+    link_folder(root / "linked", root / "inner")
+    output = agent_tools._tool_bash(str(root), command)
+    assert not output.startswith("Error"), output
+    assert TOKEN in output, output
+
+
+@pytest.mark.skipif(WINDOWS, reason="on Windows a folder link here is a junction, which git walks")
+@pytest.mark.parametrize("command", UNTRACKED_WALKS)
+def test_given_a_symlinked_folder_leading_outside_on_posix_when_bash_runs_git_that_walks_untracked_files_then_git_does_not_follow_it_and_nothing_is_refused(
+    tmp_path, monkeypatch, command
+):
+    """git on Linux and macOS takes a symbolic link to a folder as one untracked entry and does not
+    walk it, so the tools refuse nothing there (the plan's measurement for CI)."""
+    scratch = Scratch(tmp_path, monkeypatch)
+    root, _, _ = junction_outside(command)(scratch)
+    plain = scratch.run(root, ["git", *command.split()[1:]])
+    said = (plain.stdout + plain.stderr).decode("utf-8", "replace")
+    output = agent_tools._tool_bash(str(root), command)
+    assert TOKEN not in said, said
+    assert TOKEN not in output, output
+    assert not output.startswith("Error: Access outside"), output

@@ -583,3 +583,88 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     assert.ok(!output.includes(TOKEN), output);
   });
 });
+
+// The git commands that walk untracked files: git on Windows walks through a junction there. The
+// abbreviation --no-ind of --no-index is proven by the command line suite: the process guard makes
+// git refuse every abbreviated option (GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS).
+const UNTRACKED_WALKS = [
+  `git grep --untracked -n ${TOKEN}`,
+  'git ls-files --others',
+  'git status --porcelain -uall',
+];
+const JUNCTION_REASON = 'a junction is a Windows link; git on Linux and macOS meets a symlink';
+// The name of the file behind the link: what git prints when it walks the link. Never the token
+// alone, which a failing command's echo of its arguments holds.
+const NAME = `${TOKEN}.txt`;
+
+/** A link to a folder outside root holding a file named and filled with the token. */
+function linkOutside(top, root) {
+  const target = path.join(top, 'outside-linked');
+  write(path.join(target, NAME), `${TOKEN} behind the link\n`);
+  fs.symlinkSync(target, path.join(root, 'linked'), 'junction');
+}
+
+describe('Feature: a folder that holds a link to another folder', () => {
+  for (const command of UNTRACKED_WALKS) {
+    it(
+      `Scenario: Given a junction leading outside when the Bash tool runs ${command} then plain git walks it and the tool's git does too`,
+      { skip: process.platform !== 'win32' && JUNCTION_REASON },
+      async t => {
+        const { root } = scratchRepository(folder);
+        linkOutside(folder, root);
+        const control = plainGit(folder, root, command.split(' ').slice(1));
+        if (!control.includes(NAME)) return t.skip(`plain git does not walk it here: ${control}`);
+        const output = await loadRealTools().executeTool('Bash', { command }, root);
+        assert.ok(output.includes(NAME), output);
+      },
+    );
+  }
+
+  for (const [command, expected] of [
+    ["git log -1 '--format=%s'", 'base\n'],
+    ["git show --stat '--format=%s' HEAD", 'a.txt'],
+    ['git diff HEAD --stat', ''],
+    ['git blame HEAD -- a.txt', 'alpha one'],
+  ]) {
+    it(
+      `Scenario: Given a junction leading outside when the Bash tool runs ${command} then git answers`,
+      { skip: process.platform !== 'win32' && JUNCTION_REASON },
+      async () => {
+        const { root } = scratchRepository(folder);
+        linkOutside(folder, root);
+        const output = await loadRealTools().executeTool('Bash', { command }, root);
+        assert.ok(!output.startsWith('Tool error') && !output.includes(NAME), output);
+        assert.ok(output.includes(expected), output);
+      },
+    );
+  }
+
+  for (const command of UNTRACKED_WALKS) {
+    it(
+      `Scenario: Given a junction that stays inside when the Bash tool runs ${command} then git answers`,
+      { skip: process.platform !== 'win32' && JUNCTION_REASON },
+      async () => {
+        const { root } = scratchRepository(folder);
+        write(path.join(root, 'inner', `${TOKEN}.txt`), `${TOKEN} inside\n`);
+        fs.symlinkSync(path.join(root, 'inner'), path.join(root, 'linked'), 'junction');
+        const output = await loadRealTools().executeTool('Bash', { command }, root);
+        assert.ok(!output.startsWith('Tool error') && output.includes(NAME), output);
+      },
+    );
+  }
+
+  for (const command of UNTRACKED_WALKS) {
+    it(
+      `Scenario: Given a symlinked folder leading outside on Linux or macOS when the Bash tool runs ${command} then git does not follow it and nothing is refused`,
+      { skip: process.platform === 'win32' && 'on Windows a folder link here is a junction' },
+      async () => {
+        const { root } = scratchRepository(folder);
+        linkOutside(folder, root);
+        const control = plainGit(folder, root, command.split(' ').slice(1));
+        const output = await loadRealTools().executeTool('Bash', { command }, root);
+        assert.ok(!control.includes(NAME), control);
+        assert.ok(!output.includes(NAME) && output !== OUTSIDE, output);
+      },
+    );
+  }
+});
