@@ -102,6 +102,65 @@ describe('Provider credentials from where each tool keeps them', () => {
   });
 });
 
+/** A copy of the catalog with its own GitHub CLI token cache; the shared copy stays cached. */
+function freshCatalog() {
+  const file = require.resolve('../lib/model-catalog.cjs');
+  const kept = require.cache[file];
+  delete require.cache[file];
+  try {
+    return require(file);
+  } finally {
+    require.cache[file] = kept;
+  }
+}
+
+describe('Feature: the GitHub CLI token for Copilot is read once per process', () => {
+  it('Scenario: Given gh printed one token and now prints another when the Copilot key is resolved again in the same process then the first token is still used and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const printed = ['gho_first', 'gho_second'];
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: printed[runs.length - 1] + '\n' };
+    };
+    const options = { env: {}, home: home(), run };
+    const first = { key: 'gho_first', source: 'GitHub CLI (gh auth token)' };
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), first);
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), first);
+    assert.deepEqual(catalog.configuredKey('copilot', '', options), first);
+    assert.deepEqual(runs, [['gh', 'auth', 'token']]);
+  });
+
+  it('Scenario: Given gh printed a token earlier when GH_TOKEN is set and the Copilot key is resolved then the environment token is used and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: 'gho_cli\n' };
+    };
+    await catalog.resolveKey('copilot', '', { env: {}, home: home(), run });
+    assert.deepEqual(
+      await catalog.resolveKey('copilot', '', { env: { GH_TOKEN: 'gh-env' }, home: home(), run }),
+      { key: 'gh-env', source: 'GH_TOKEN' },
+    );
+    assert.equal(runs.length, 1);
+  });
+
+  it('Scenario: Given gh printed nothing when the Copilot key is resolved twice then gh is run each time and no key is found', async () => {
+    const catalog = freshCatalog();
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: '' };
+    };
+    const options = { env: {}, home: home(), run };
+    const none = { key: '', source: null };
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), none);
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), none);
+    assert.equal(runs.length, 2);
+  });
+});
+
 describe('Model lists for the settings dropdown', () => {
   it('pages Claude models with an API key', async () => {
     const calls = [];
