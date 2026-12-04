@@ -275,7 +275,8 @@ class TestToolRead:
 
 class TestToolBash:
     def test_allowed_command_runs(self, tmp_path):
-        result = _tool_bash(str(tmp_path), f"ls {tmp_path}")
+        # Written with slashes: unquoted, shlex takes a backslash as an escape.
+        result = _tool_bash(str(tmp_path), f"ls {tmp_path.as_posix()}")
         assert "error" not in result.lower() or result == ""
 
     def test_blocked_command_returns_error(self, tmp_path):

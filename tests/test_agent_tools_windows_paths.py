@@ -48,7 +48,14 @@ def repo(tmp_path):
         ("cut -d: -f2 src/app.py", ["cut", "-d:", "-f2", "src/app.py"]),
         ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
         ("git log -- 'src/*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "src/*.py"]),
-        ("grep -n 'a:b' src/app.py", ["grep", "-n", "a:b", "src/app.py"]),
+        # On Windows a word shaped like a drive-relative path (a:b) is refused whatever it is for,
+        # so a pattern that starts with one letter and a colon is written with a bracket there.
+        pytest.param(
+            "grep -n 'a:b' src/app.py",
+            ["grep", "-n", "a:b", "src/app.py"],
+            marks=pytest.mark.skipif(WINDOWS, reason="a drive-relative word on Windows"),
+        ),
+        ("grep -n '[a]:b' src/app.py", ["grep", "-n", "[a]:b", "src/app.py"]),
         (
             "grep 'http://example.com/a.' src/app.py",
             ["grep", "http://example.com/a.", "src/app.py"],
@@ -363,18 +370,19 @@ def test_given_a_drive_relative_or_rooted_word_when_read_for_windows_then_it_is_
 
 
 @pytest.mark.skipif(not WINDOWS, reason="drive-relative words exist only on Windows")
-def test_given_a_drive_relative_word_on_another_drive_when_bash_runs_on_windows_then_that_drive_root_is_looked_up(
+def test_given_a_drive_relative_word_on_another_drive_when_bash_runs_on_windows_then_it_is_refused_before_anything_is_looked_up(
     repo, recorded_file_system
 ):
-    # The started program has no folder of its own on Q:, so it opens Q:\secret.txt; this process
-    # may have one, which Path("Q:secret.txt").exists() would use instead.
+    # The started program reads Q:secret.txt from its own folder on Q:, which the checks can only
+    # assume (this process may have another one), so the word is refused on its text, even where
+    # the file it would name exists.
     recorded_file_system.present.add("Q:\\secret.txt")
     recorded_file_system.install()
     result = agent_tools._tool_bash(str(repo), "cat Q:secret.txt")
     recorded_file_system.undo()
     assert result == "Error: " + OUTSIDE_REFUSAL
     assert recorded_file_system.started == []
-    assert "Q:\\secret.txt" in recorded_file_system.calls
+    assert not any("secret" in call for call in recorded_file_system.calls)
 
 
 @pytest.mark.parametrize("command", ["cat 'lnk:x'", "cat 'lnk:x/outside.txt'"])

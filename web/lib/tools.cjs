@@ -392,6 +392,44 @@ function linkReachesShare(root, arg) {
   return false;
 }
 
+/**
+ * Whether a word starts with one slash or backslash, so names no drive and no share. The checks
+ * (windowsReading) and a Win32 program read it on a drive; a program built on the MSYS2 runtime (Git
+ * for Windows' cat, grep, sort and the rest) reads a slash-leading word through its mount table
+ * (/c/x is C:\x, /tmp the user's temporary folder, / the Git installation). git reads it the Win32
+ * way. agent_tools.py _windows_rooted_without_drive is the same.
+ */
+const windowsRootedWithoutDrive = word => /^[\\/](?![\\/])/.test(word);
+
+/**
+ * Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32 program
+ * reads it from its working folder on that drive, which the checks can only assume, and an MSYS2
+ * program reads it another way again (it finds nothing where Win32 finds a file). agent_tools.py
+ * _windows_drive_relative is the same.
+ */
+const windowsDriveRelative = word => /^[A-Za-z]:(?![\\/])/.test(word);
+
+/**
+ * Whether a relative word (no drive, not rooted) has a '..' that goes above the drive or share root
+ * of the root's full path, walked part by part from there. The checks (windowsReading, path.resolve,
+ * openedPath) and a Win32 program stop such a '..' at that root; a program built on the MSYS2
+ * runtime applies it to its own path of the folder, climbs to / (the Git installation) and goes on
+ * from there (../c/x is C:\x, another drive). agent_tools.py _windows_climbs_above_volume is the
+ * same.
+ */
+function windowsClimbsAboveVolume(root, word) {
+  if (WINDOWS_DRIVE.test(word) || /^[\\/]/.test(word)) return false;
+  const full = path.win32.normalize(root);
+  let depth = full.slice(path.win32.parse(full).root.length).split(/[\\/]/).filter(Boolean).length;
+  for (const part of word.split(/[\\/]/)) {
+    if (part === '..') {
+      if (depth === 0) return true;
+      depth -= 1;
+    } else if (part !== '' && part !== '.') depth += 1;
+  }
+  return false;
+}
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -402,6 +440,11 @@ function pathOperands(arg) {
 }
 
 function verifyCommandPaths(repoPath, program, args) {
+  // Nobody writes a drive-relative word honestly, and the checks and the programs do not read it
+  // alike, so on Windows one given to a program other than git is refused whole at every root,
+  // before anything looks it up; one with a separator after the colon (Q:/x) is judged below.
+  if (process.platform === 'win32' && program !== 'git' && args.some(windowsDriveRelative))
+    throw new Error('Command path is outside the repository');
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
   const operands = args.flatMap(pathOperands).filter(Boolean);
@@ -426,10 +469,24 @@ function verifyCommandPaths(repoPath, program, args) {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  const candidates = readings.filter(({ form, walk }, index) =>
-    looksLikePath(repoPath, operands[index], form, walk),
-  );
-  for (const { form, walk } of candidates) {
+  const candidates = readings
+    .map((reading, index) => ({ ...reading, operand: operands[index] }))
+    .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk));
+  for (const { form, walk, operand } of candidates) {
+    // The check and the program must read a word the same way, and for a rooted word without a
+    // drive they do not on Windows, so it is never a path inside the root (git excepted).
+    if (process.platform === 'win32' && program !== 'git' && windowsRootedWithoutDrive(operand))
+      throw new Error('Command path is outside the repository');
+    // Nor do they for a '..' above the drive or share root, which Win32 stops there and an MSYS2
+    // program climbs past to its installation and the other drives (git excepted). It is asked of
+    // the walk too, which drops the root's own drive from a drive-relative value attached to an
+    // option (--file=Q:../x at Q:\ walks ..\x); a whole drive-relative word was refused above.
+    if (
+      process.platform === 'win32' &&
+      program !== 'git' &&
+      (windowsClimbsAboveVolume(repoPath, operand) || windowsClimbsAboveVolume(repoPath, walk))
+    )
+      throw new Error('Command path is outside the repository');
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
     if (!inside(repoPath, resolved) || !inside(repoPath, walked))
@@ -566,6 +623,74 @@ function startProgram(program, args, options) {
   return started;
 }
 
+/**
+ * The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
+ * git the tools start gets this constant table of settings through GIT_CONFIG_COUNT,
+ * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
+ * or a file outside it for these keys, and the argument list stays as it is (an environment pair
+ * wins over every configuration file). The full isolation replaces it. tests/fixtures/
+ * git-env-table.json holds the same table, and agent_tools.py _git_environment gives the same one.
+ * Git older than 2.31 ignores the pairs.
+ *
+ * NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
+ * macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
+ * Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
+ * /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
+ * when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
+ * PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
+ */
+const NO_PROGRAM = '/dev/null/|';
+const GIT_CONFIG_TABLE = Object.freeze([
+  // No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
+  ['core.hooksPath', NO_PROGRAM],
+  // Git for Windows only (others ignore it): no variable is taken from the programs git starts, so
+  // a child git keeps this table and the variables below.
+  ['core.unsetenvvars', ''],
+  // No signature program: git log --show-signature and the %G placeholders verify a signed commit
+  // or tag with the program these keys name.
+  ['gpg.program', NO_PROGRAM],
+  ['gpg.openpgp.program', NO_PROGRAM],
+  ['gpg.x509.program', NO_PROGRAM],
+  ['gpg.ssh.program', NO_PROGRAM],
+  // The output git's defaults give: the repository can no longer ask for signatures on a plain
+  // git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with its
+  // merge driver (log.diffMerges=remerge with -m).
+  ['log.showSignature', 'false'],
+  ['format.pretty', 'medium'],
+  ['log.diffMerges', 'separate'],
+  // Submodules (the next two rows too): no child git inside a submodule diffs its change (it would
+  // run the submodule's own diff drivers), lists its commits, or searches its files; a submodule's
+  // .git file can name a repository outside the folder.
+  ['diff.submodule', 'short'],
+  // No file outside the repository is read for these: an order file (the null device, since an
+  // empty value makes git fail; Git for Windows opens the exact text /dev/null as its null device),
+  // a mailmap, an ignore file and an attributes file (empty: none). The user's own ignore and
+  // attributes files under HOME are not read either.
+  ['diff.orderFile', '/dev/null'],
+  ['status.submoduleSummary', 'false'],
+  ['submodule.recurse', 'false'],
+  ['mailmap.file', ''],
+  ['core.excludesFile', ''],
+  ['core.attributesFile', ''],
+  // A folder shaped like a git directory is not taken as a repository unless git is told so: its
+  // own configuration could name a work tree outside it.
+  ['safe.bareRepository', 'explicit'],
+]);
+// No transport: git never fetches a missing object from a promisor remote (whose upload-pack
+// program the repository names), and no protocol is allowed if anything else tries. Each stops a
+// lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
+const GIT_TABLE_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
+
+/** The environment every git the tools start gets: env and the git table. */
+function gitEnvironment(env) {
+  const table = { GIT_CONFIG_COUNT: String(GIT_CONFIG_TABLE.length) };
+  GIT_CONFIG_TABLE.forEach(([key, value], index) => {
+    table[`GIT_CONFIG_KEY_${index}`] = key;
+    table[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return { ...env, ...table, ...GIT_TABLE_VARIABLES };
+}
+
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.
 // Run fixed-size batches one after another so output stays bounded and ordered.
 async function grepBatches(root, flags, pattern, files, index = 0, result = '') {
@@ -599,14 +724,16 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
-      env: withProgramSearch({
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        LANG: 'en_US.UTF-8',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: osNull(),
-        GIT_TERMINAL_PROMPT: '0',
-      }),
+      env: gitEnvironment(
+        withProgramSearch({
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          LANG: 'en_US.UTF-8',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: osNull(),
+          GIT_TERMINAL_PROMPT: '0',
+        }),
+      ),
     }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
@@ -683,7 +810,7 @@ async function bashTool(root, input) {
   });
   const { stdout, stderr } = await startProgram(parsed.program, args, {
     cwd: root,
-    env,
+    env: parsed.program === 'git' ? gitEnvironment(env) : env,
     timeout: 30_000,
     maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
@@ -716,4 +843,6 @@ module.exports = {
   walkFilesAsync,
   inside,
   windowsReading,
+  windowsRootedWithoutDrive,
+  windowsClimbsAboveVolume,
 };

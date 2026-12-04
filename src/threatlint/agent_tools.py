@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.python_path import child_pythonpath
 
 
 _TOOLS = [
@@ -256,6 +257,44 @@ def _windows_reading(repo_root: str, word: str) -> str | None:
     return prefix + "\\".join(_located_windows_names(_trimmed_windows_names(names, ends_in_name)))
 
 
+def _windows_rooted_without_drive(word: str) -> bool:
+    """Whether a word starts with one slash or backslash, so names no drive and no share. The checks
+    (_windows_reading) and a Win32 program read it on the drive of the program's folder; a program
+    built on the MSYS2 runtime (Git for Windows' cat, grep, head and the rest) reads a slash-leading
+    word through its mount table (/c/x is C:\\x, /tmp the user's temporary folder, / the Git
+    installation). git reads it the Win32 way. The Workbench's windowsRootedWithoutDrive is the same."""
+    return bool(re.match(r"[\\/](?![\\/])", word))
+
+
+def _windows_drive_relative(word: str) -> bool:
+    """Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32
+    program reads it from its working folder on that drive, which the checks can only assume, and
+    an MSYS2 program reads it another way again (it finds nothing where Win32 finds a file). The
+    Workbench's windowsDriveRelative is the same."""
+    return bool(re.match(r"[A-Za-z]:(?![\\/])", word))
+
+
+def _windows_climbs_above_volume(repo_root: str, word: str) -> bool:
+    """Whether a relative word (no drive, not rooted) has a ".." that goes above the drive or share
+    root of the root's full path, walked part by part from there. The checks (_windows_reading) and
+    a Win32 program stop such a ".." at that root; a program built on the MSYS2 runtime applies it
+    to its own path of the folder, climbs to / (the Git installation) and goes on from there
+    (../c/x is C:\\x, another drive). The Workbench's windowsClimbsAboveVolume is the same."""
+    if _WINDOWS_DRIVE.match(word) or re.match(r"[\\/]", word):
+        return False
+    root = ntpath.normpath(repo_root)
+    prefix = "".join(ntpath.splitroot(root)[:2])
+    depth = len([name for name in re.split(r"[\\/]", root[len(prefix) :]) if name])
+    for part in re.split(r"[\\/]", word):
+        if part == "..":
+            if depth == 0:
+                return True
+            depth -= 1
+        elif part not in ("", "."):
+            depth += 1
+    return False
+
+
 def _path_operands(argument: str) -> list[str]:
     """The words of an argument a program may open, as the Workbench's pathOperands reads them: a
     value attached to an option (--name=value, or any tail of a short cluster) and the argument."""
@@ -399,30 +438,50 @@ def _check_file_list_option(program: str, argument: str) -> None:
         raise ValueError(_UNSAFE_OPTION)
 
 
-def _check_bash_argument(repo_root: str, argument: str) -> None:
+def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
+    # Nobody writes a drive-relative word honestly, and the checks and the programs do not read it
+    # alike, so for a program other than git it is refused whole at every root, before anything
+    # looks it up; one with a separator after the colon (Q:/x) is judged as any other word.
+    if _WINDOWS and program != "git" and _windows_drive_relative(argument):
+        raise ValueError(_OUTSIDE)
     # On Windows a word is looked up in the form the started program opens, never as written.
     form = argument
-    if _WINDOWS and not argument.startswith("-"):
-        reading = _windows_reading(repo_root, argument)
-        # A link on the way that leads to a share is refused before exists() could follow it.
-        if reading is None or _windows_link_reaches_share(repo_root, reading):
-            raise ValueError(_OUTSIDE)
-        form = reading
-    elif _WINDOWS:
-        # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
-        # the program opens, and to the whole argument (an operand after "--"), as the
-        # Workbench's verifyCommandPaths walks them.
+    if _WINDOWS:
+        # A link on the way that leads to a share is refused before exists() could follow it: on
+        # the way to the word and to a value attached to an option (grep --file=lnk, -flnk), which
+        # the program opens, as the Workbench's verifyCommandPaths walks them.
         for operand in filter(None, _path_operands(argument)):
             reading = _windows_reading(repo_root, operand)
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
+        form = _windows_reading(repo_root, argument) or argument
+    # git confines its own pathspecs to the repository, and its options are never judged.
+    if program == "git" and argument.startswith("-"):
+        return
+    # Every other word, one that starts with "-" included (after "--" it is an operand the program
+    # opens, cat -- -lnk), is judged as a path by the same test: it holds a slash, is "." or "..",
+    # or names something that exists, a link included. The value attached to an option is not
+    # judged here (the per-program option tables will judge it).
     looks_like_path = (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )
-    if not argument.startswith("-") and looks_like_path:
-        _repository_path(repo_root, form)
+    if looks_like_path:
+        _check_path_word(repo_root, argument, form, program)
+
+
+def _check_path_word(repo_root: str, argument: str, form: str, program: str) -> None:
+    """Refuse a word judged as a path, read by the started program as form, outside the root."""
+    # The check and the program must read a word the same way, and for a rooted word without a
+    # drive they do not on Windows, so it is never a path inside the root (git excepted).
+    if _WINDOWS and program != "git" and _windows_rooted_without_drive(argument):
+        raise ValueError(_OUTSIDE)
+    # Nor do they for a ".." above the drive or share root, which Win32 stops there and an MSYS2
+    # program climbs past to its installation and the other drives (git excepted).
+    if _WINDOWS and program != "git" and _windows_climbs_above_volume(repo_root, argument):
+        raise ValueError(_OUTSIDE)
+    _repository_path(repo_root, form)
 
 
 def _takes_next_argument(argument: str) -> bool:
@@ -468,6 +527,72 @@ def _harden_git(args: list[str]) -> list[str]:
     return hardened + rest
 
 
+# The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
+# git the Bash tool starts gets this constant table of settings through GIT_CONFIG_COUNT,
+# GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
+# or a file outside it for these keys, and its argument list stays as it is (an environment pair
+# wins over every configuration file). The full isolation replaces it. tests/fixtures/
+# git-env-table.json holds the same table, and the Workbench's gitEnvironment (web/lib/tools.cjs)
+# gives the same one. Git older than 2.31 ignores the pairs.
+#
+# _NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
+# macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
+# Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
+# /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
+# when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
+# PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
+_NO_PROGRAM = "/dev/null/|"
+_GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
+    # No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
+    ("core.hooksPath", _NO_PROGRAM),
+    # Git for Windows only (others ignore it): no variable is taken from the programs git starts,
+    # so a child git keeps this table and the variables below.
+    ("core.unsetenvvars", ""),
+    # No signature program: git log --show-signature and the %G placeholders verify a signed
+    # commit or tag with the program these keys name.
+    ("gpg.program", _NO_PROGRAM),
+    ("gpg.openpgp.program", _NO_PROGRAM),
+    ("gpg.x509.program", _NO_PROGRAM),
+    ("gpg.ssh.program", _NO_PROGRAM),
+    # The output git's defaults give: the repository can no longer ask for signatures on a plain
+    # git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with
+    # its merge driver (log.diffMerges=remerge with -m).
+    ("log.showSignature", "false"),
+    ("format.pretty", "medium"),
+    ("log.diffMerges", "separate"),
+    # Submodules (the next two rows too): no child git inside a submodule diffs its change (it
+    # would run the submodule's own diff drivers), lists its commits, or searches its files; a
+    # submodule's .git file can name a repository outside the folder.
+    ("diff.submodule", "short"),
+    # No file outside the repository is read for these: an order file (the null device, since an
+    # empty value makes git fail; Git for Windows opens the exact text /dev/null as its null
+    # device), a mailmap, an ignore file and an attributes file (empty: none). The user's own
+    # ignore and attributes files under HOME are not read either.
+    ("diff.orderFile", "/dev/null"),
+    ("status.submoduleSummary", "false"),
+    ("submodule.recurse", "false"),
+    ("mailmap.file", ""),
+    ("core.excludesFile", ""),
+    ("core.attributesFile", ""),
+    # A folder shaped like a git directory is not taken as a repository unless git is told so:
+    # its own configuration could name a work tree outside it.
+    ("safe.bareRepository", "explicit"),
+)
+# No transport: git never fetches a missing object from a promisor remote (whose upload-pack
+# program the repository names), and no protocol is allowed if anything else tries. Each stops a
+# lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
+_GIT_TABLE_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+
+
+def _git_environment(env: dict[str, str]) -> dict[str, str]:
+    """The environment every git the tools start gets: env and the git table."""
+    table = {"GIT_CONFIG_COUNT": str(len(_GIT_CONFIG_TABLE))}
+    for index, (key, value) in enumerate(_GIT_CONFIG_TABLE):
+        table[f"GIT_CONFIG_KEY_{index}"] = key
+        table[f"GIT_CONFIG_VALUE_{index}"] = value
+    return {**env, **table, **_GIT_TABLE_VARIABLES}
+
+
 def _validate_bash(repo_root: str, command: str) -> list[str]:
     """Return the argv to execute, or raise ValueError when the command is outside policy."""
     # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
@@ -492,7 +617,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
-        _check_bash_argument(repo_root, argument)
+        _check_bash_argument(repo_root, argument, args[0])
     _check_git_grep_pager(args)
     return _harden_git(args) if args[0] == "git" else args
 
@@ -527,14 +652,33 @@ def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
     )
 
 
+def _temporary_folder(environ) -> dict[str, str]:
+    """On Windows, TEMP and TMP from environ, each only in a form the PYTHONPATH rule keeps as it is
+    (kernel/python_path.py: a drive letter and a separator, or a share); empty, relative, rooted
+    without a drive or drive-relative, a value is left out. Without them Git for Windows makes its
+    temporary files (blob contents, signature payloads) in /tmp on the drive of its working folder,
+    which may not exist or may belong to another local user. Elsewhere nothing: git and sort take
+    /tmp there. The Workbench's programs get TEMP from Node, which adds it on Windows."""
+    if not _WINDOWS:
+        return {}
+    return {
+        key: value
+        for key in ("TEMP", "TMP")
+        if (value := environ.get(key, "")) and child_pythonpath(value) == value
+    }
+
+
 def _tool_bash(repo_root: str, command: str) -> str:
     try:
         args = _validate_bash(repo_root, command)
     except ValueError as exc:
         return f"Error: {exc}"
     env = {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
+    env.update(_temporary_folder(os.environ))
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
+    if args[0] == "git":
+        env = _git_environment(env)
     try:
         result = _run_program(
             args,

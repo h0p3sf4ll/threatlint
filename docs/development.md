@@ -367,6 +367,135 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
 
+## The git settings the review tools fix
+
+A reviewed folder can bring its own `.git` (a downloaded or unpacked folder),
+and git runs programs and reads files that it names. Until the full git
+isolation lands, every git the review tools start gets a constant table of
+settings through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<i>` and
+`GIT_CONFIG_VALUE_<i>`, plus `GIT_NO_LAZY_FETCH=1` and
+`GIT_ALLOW_PROTOCOL=none`. An environment pair wins over every configuration
+file, so the argument list each git starts with, which the Workbench echoes
+when a command fails, stays as it is. It is an interim layer: the full
+isolation replaces it.
+
+- Where it lives: `gitEnvironment` in `web/lib/tools.cjs` (the Bash tool's
+  git and the Grep tool's `git grep --no-index`) and `_git_environment` in
+  `src/threatlint/agent_tools.py` (the Bash tool's git; the command line's
+  Grep tool starts `grep`). Programs that are not git keep their
+  environment. `tests/fixtures/git-env-table.json` holds the table, and both
+  suites compare their runtime with it.
+- The temporary folder: on Windows the command line's Bash tool gives every
+  program it starts the user's own `TEMP` and `TMP`, each only when it names
+  a folder by drive letter or share (the `PYTHONPATH` rule of
+  `src/threatlint/kernel/python_path.py`). Without them Git for Windows makes
+  its temporary files, such as blob contents for a text-conversion driver
+  and signature payloads, in `/tmp` on the drive of its working folder,
+  which may not exist (GitHub's Windows runner) or may belong to another
+  local user. The Workbench gets `TEMP` from Node, which adds it on Windows
+  to an environment that lacks it; on Linux and macOS both runtimes leave
+  git and `sort` to take `/tmp`.
+- The rows: no hook (`core.hooksPath`), no signature program
+  (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
+  `gpg.ssh.program`), git's own output defaults (`log.showSignature=false`,
+  `format.pretty=medium`, `log.diffMerges=separate`), no child git in a
+  submodule (`diff.submodule=short`, `status.submoduleSummary=false`,
+  `submodule.recurse=false`), no outside file (`diff.orderFile`,
+  `mailmap.file`, `core.excludesFile`, `core.attributesFile`), no folder
+  shaped like a git directory (`safe.bareRepository=explicit`), and on
+  Windows no variable taken from a child git (`core.unsetenvvars=`).
+- The values that name a path are the same text on every system.
+  `core.hooksPath` and the four signature programs are `/dev/null/|`: on
+  Linux and macOS (and for a Cygwin or MSYS2 git) `/dev/null` is a device,
+  so nothing exists below it; Git for Windows reads the text as
+  `\dev\null\|` on the drive of its working folder, and Windows forbids `|`
+  in a file name, so nothing exists there even in a drive's root. It holds a
+  separator, so git never searches `PATH` for it; an empty program name is
+  not used because Git for Windows looks for a file named `.exe` on `PATH`
+  for it. `diff.orderFile` is `/dev/null`, since an empty value makes git
+  fail: the null device on Linux and macOS, and on Windows the exact text
+  Git for Windows opens as its null device.
+- Each row has a test with real git in a scratch repository and a marker
+  script (or a made-up outside file): without the row git acts, with it
+  not. The Workbench suite's process guard gives every git
+  `core.hooksPath` and `log.showSignature=false` itself, so those two rows
+  are proven by the command line suite. Honest repositories (history, a
+  submodule, Git LFS-style filter settings) answer the same with and
+  without the table.
+- What the table does not close, each measured on Git for Windows 2.50.1:
+  a repository's filter programs (`filter.<driver>.clean`, `smudge` and
+  `process` with `.gitattributes`) still run on `git status`, `git diff`,
+  `git blame` and `git ls-files -m` of a changed file, and `git status`
+  still asks a submodule whether it is dirty, with that submodule's own
+  filters; text-conversion drivers run on `git blame` and `git status -v`;
+  links inside `.git` (`info/grafts`, `shallow`, `rebase-merge/*` linked to
+  an outside file) print that file; a crafted index entry (`../x`, or a path
+  below a link that leads outside) makes `git diff` and `git grep` print an
+  outside file; an alternates file or a `.git` file that names another
+  repository's objects or git directory serves them; `core.worktree` in
+  `.git/config` makes `git diff` and `git status` show an outside folder;
+  `include.path` makes git parse any file as configuration;
+  `blame.ignoreRevsFile` in `.git/config` makes `git blame` print the first
+  line of any file it names, `~` expanded with the `HOME` both runtimes pass
+  (git repeats a line it cannot parse: `fatal: invalid object name: <line>`),
+  and no row can reset that list; the full isolation closes it with
+  `--no-ignore-revs-file`. Options the model passes (`--remerge-diff`,
+  `--submodule=diff`, `--recurse-submodules`) undo a row, and the command
+  line's validator does not check a path attached to an option for
+  containment (it checks only, on Windows, for a link that reaches a share),
+  so `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` prints that
+  file's first line there; the Workbench's validator refuses it.
+- Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
+  there; nothing else changes for such a user, and the tools do not read
+  git's version. `safe.bareRepository` needs git 2.38 and
+  `GIT_NO_LAZY_FETCH` 2.45 (`GIT_ALLOW_PROTOCOL=none` stops a lazy fetch on
+  older git alone).
+
+## Rooted words in the review tools on Windows
+
+The Bash tools of both runtimes read a path word on Windows the way a Win32
+program does, so a word with one leading slash or backslash and no drive
+(`/c/x`, `\x`) lands on the reviewed root's drive, and inside the root when
+the root is a drive's or a share's root; a program built on the MSYS2
+runtime (Git for Windows' `cat`, `grep`, `sort` and the rest) opens a
+slash-leading word through its mount table instead (`/c/x` is `C:\x`,
+`/tmp` the user's temporary folder, `/` the Git installation). The check and
+the program must read a word the same way, so such a word is never taken as
+a path inside the root, at any root: it gets the refusal an outside path
+gets, and an agent writes the relative path or the path with its drive
+letter. For the same reason a path word for a program other than git may not
+climb above the drive or share root with `..` (`../c/x` at `D:\`): Win32
+stops such a `..` at that root, while an MSYS2 program climbs past it to the
+Git installation and the other drives. A drive-relative word (a drive letter
+and a colon with no separator after it: `D:x`, `D:../x`) is read from a
+per-drive working folder, and the checks, a Win32 program and an MSYS2
+program do not read it alike, so for a program other than git it is refused
+at every root, a search pattern spelled so included: an agent writes the path
+relative to the root or with a separator after the colon (`D:/x`), and such a
+pattern with a bracket (`'[a]:b'`). A word with a drive, a colon and a
+separator is judged as any other path word.
+
+On every system a word that starts with `-` is tested for being a path by the
+test every other word gets, and one that is a path gets the same checks,
+after `--` (where it is an operand the program opens) and before it. In the
+command line that test is: it holds a slash, is `.` or `..`, or names
+something that exists, a link included (`cat -- -lnk`); on Windows existence
+is asked of the form Win32 reads, so `-x\..\..\x` is judged when the file it
+names exists, and where it does not an MSYS2 program, which reads such a word
+as Win32 does, finds nothing either. The command line judges the whole word
+only: the value attached to an option (`grep --file=../x`, `grep -e../x`) is
+not judged on its own and waits for the per-program option tables. The
+Workbench also judges every attached value and every tail of a short option
+cluster, after `--` too, so it refuses some words the command line runs
+(`cat -- -x/app.py`, a file under a folder named `-x`);
+`tests/fixtures/bash-word-runtime-differences.json` lists each such row and
+its reason. git reads a rooted or climbing word the Win32 way and confines
+its own pathspecs, so it keeps its verdicts, and the command line never
+judges git's options; `tests/test_agent_tools_rooted_words.py` measures each
+program on Windows, and both suites run a corpus through each validator with
+the root given as text (`tests/test_agent_tools_dash_words.py` runs the
+command line's Linux and macOS path on every system).
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).

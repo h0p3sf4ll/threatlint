@@ -16,6 +16,22 @@ const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
 // On Windows every environment written for a child keeps the variable that stops a program
 // being started from its working folder (lib/program-search.cjs).
 const PROGRAM_SEARCH = process.platform === 'win32' ? ['NoDefaultCurrentDirectoryInExePath'] : [];
+// The variables the interim git table adds to every git the tools start (web/tests/tools.test.cjs
+// pins their values).
+const GIT_TABLE = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-env-table.json'),
+    'utf8',
+  ),
+);
+const GIT_TABLE_NAMES = [
+  'GIT_CONFIG_COUNT',
+  ...GIT_TABLE.config.flatMap((_, index) => [
+    `GIT_CONFIG_KEY_${index}`,
+    `GIT_CONFIG_VALUE_${index}`,
+  ]),
+  ...Object.keys(GIT_TABLE.environment),
+];
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 const NOT_PERMITTED =
   'Error: command not permitted; use one read-only command without shell operators';
@@ -806,6 +822,7 @@ describe('Feature: tool child processes get a minimal environment', () => {
           'PATH',
           'RG_CONFIG_PATH',
           ...PROGRAM_SEARCH,
+          ...GIT_TABLE_NAMES,
         ].sort(),
       );
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
@@ -841,6 +858,7 @@ describe('Feature: tool child processes get a minimal environment', () => {
           'LANG',
           'PATH',
           ...PROGRAM_SEARCH,
+          ...GIT_TABLE_NAMES,
         ].sort(),
       );
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
