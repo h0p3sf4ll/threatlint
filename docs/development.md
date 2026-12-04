@@ -440,8 +440,10 @@ starts with, which the Workbench echoes when a command fails, is main's.
   value and `--recurse-submodules` by every abbreviation, `--help`,
   `git rev-parse --show-superproject-working-tree` and `--absolute-git-dir`,
   and signature requests (decision 2: `--show-signature` by any word that
-  starts `--show-sig`, and a `--pretty=` or `--format=` value with a `%G`
-  placeholder), each with the existing option sentence. The per-program
+  starts `--show-sig`, a `--pretty=` or `--format=` value with a `%G`
+  placeholder, and for git log, show, shortlog and rev-list a `%G`
+  placeholder in any word, as in `git shortlog --group=format:%G?`), each
+  with the existing option sentence. The per-program
   option tables, when they land, take these refusals over by name. Both
   validators judge the files `git blame` opens (`--contents`,
   `--ignore-revs-file` and `-S`, attached with `=`, attached to `-S` or as
