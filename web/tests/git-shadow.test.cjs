@@ -654,20 +654,42 @@ describe('Feature: generations of the tool own git directory', () => {
     assert.deepEqual(fs.readdirSync(other), []);
   });
 
-  it('Scenario: Given the base renamed and a folder made in its place when asked again then the outside refusal answers and the new folder stays empty', async () => {
-    const root = handMadeRepository(folder);
-    await builder.shadowFor(root);
-    const base = builder.base;
-    fs.renameSync(base, `${base}-moved`);
-    fs.mkdirSync(base);
-    try {
-      await assert.rejects(builder.shadowFor(root), shadow.NotServed);
-      assert.deepEqual(fs.readdirSync(base), []);
-    } finally {
-      fs.rmdirSync(base);
-      fs.renameSync(`${base}-moved`, base);
-    }
-  });
+  it(
+    'Scenario: Given the base renamed and a folder made in its place when asked again then the outside refusal answers and the new folder stays empty',
+    { skip: WINDOWS && 'on Windows the builder holds a file in the base, so no rename' },
+    async () => {
+      const root = handMadeRepository(folder);
+      await builder.shadowFor(root);
+      const base = builder.base;
+      fs.renameSync(base, `${base}-moved`);
+      fs.mkdirSync(base);
+      try {
+        await assert.rejects(builder.shadowFor(root), shadow.NotServed);
+        assert.deepEqual(fs.readdirSync(base), []);
+      } finally {
+        fs.rmdirSync(base);
+        fs.renameSync(`${base}-moved`, base);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a builder that made its base when the base or the folder above it is renamed then Windows refuses until the builder closes',
+    { skip: !WINDOWS && 'Windows refuses to rename a folder that holds an open file' },
+    async () => {
+      const root = handMadeRepository(folder);
+      await builder.shadowFor(root);
+      const base = builder.base;
+      const parent = path.dirname(base);
+      for (const each of [base, parent])
+        assert.throws(() => fs.renameSync(each, `${each}-moved`), { code: 'EPERM' });
+      assert.notEqual(await builder.shadowFor(root), null);
+      builder.close();
+      assert.ok(!fs.existsSync(base));
+      fs.renameSync(parent, `${parent}-moved`);
+      fs.renameSync(`${parent}-moved`, parent);
+    },
+  );
 
   for (const name of ['info/exclude', 'shallow', 'ORIG_HEAD', 'logs/HEAD']) {
     it(`Scenario: Given ${name} as a link when a generation is built then it is absent`, async t => {
@@ -881,7 +903,7 @@ describe('Feature: generations of the tool own git directory', () => {
       shadow.buildGeneration = real;
     });
     await assert.rejects(builder.shadowFor(root), { reason: 'index' });
-    assert.deepEqual(fs.readdirSync(builder.base), []);
+    assert.deepEqual(fs.readdirSync(builder.base), ['held']);
   });
 
   it('Scenario: Given a builder when it closes then its base is removed', async () => {

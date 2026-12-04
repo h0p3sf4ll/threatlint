@@ -1360,6 +1360,17 @@ def protect_folder(folder: str) -> None:
     )
 
 
+# The file each builder holds open in its base for its life (no generation has this name).
+HELD_NAME = "held"
+
+
+def _release_base(held, base: str) -> None:
+    """The held file closed, then the base removed (Windows removes no file that is open)."""
+    if held is not None:
+        held.close()
+    remove_tree(base)
+
+
 class ShadowBuilder:
     """One generation per fingerprint of each root under a base folder of the builder's own, made
     on first use outside every reviewed folder and removed at exit; a lock per root, so the four
@@ -1379,8 +1390,10 @@ class ShadowBuilder:
     ):
         self._parent = base
         self._base: str | None = None
-        # The base's identity at its making (lstat of the path mkdtemp returned).
+        # The base's identity at its making (lstat of the path mkdtemp returned), and the file the
+        # builder holds open in it.
         self._identity: os.stat_result | None = None
+        self._held = None
         self._user = tuple(user)
         self._list_index = list_index
         self._mark_skip_worktree = mark_skip_worktree
@@ -1403,18 +1416,22 @@ class ShadowBuilder:
                 import tempfile
 
                 made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
-                self._base, self._identity = self._made_base(made)
-                atexit.register(remove_tree, self._base)
+                self._base, self._identity, self._held = self._made_base(made)
+                atexit.register(_release_base, self._held, self._base)
             self._check_base()
             return self._base
 
-    def _made_base(self, made: str) -> tuple[str, os.stat_result]:
+    def _made_base(self, made: str) -> tuple[str, os.stat_result, object]:
         """The real path of the folder mkdtemp made and its identity, taken from the path mkdtemp
         returned before anything follows a link: a folder swapped for a link (a junction) after
         mkdtemp is refused, not followed. On Windows a base mkdtemp did not make owner-only gets
         the owner-only access list before anything is written in it, and is used only when it is
         still the same folder and still empty, since another account that TEMP lets write could
-        swap or fill it before the grant. Raises (and removes it) otherwise."""
+        swap or fill it before the grant. Then the builder holds the file HELD_NAME open in it
+        for its life: on Windows no folder that holds an open file can be renamed, so neither the
+        base nor TEMP above it can be moved away and replaced while the builder lives. Raises (and
+        removes it) otherwise."""
+        held = None
         try:
             identity = os.lstat(made)
             if is_link(identity) or not stat.S_ISDIR(identity.st_mode):
@@ -1424,13 +1441,19 @@ class ShadowBuilder:
             after = os.lstat(made)
             if not self._same_base(identity, after) or os.listdir(made):
                 raise NotServed("base")
+            held = open(os.path.join(made, HELD_NAME), "xb")  # noqa: SIM115 (held for life)
+            # Opened in the same folder: one swapped in before the open would have another number.
+            if not self._same_base(identity, os.lstat(made)):
+                raise NotServed("base")
             real = os.path.realpath(made)
             if not self._same_base(identity, os.lstat(real)):
                 raise NotServed("base")
         except BaseException:
+            if held is not None:
+                held.close()
             remove_tree(made)
             raise
-        return real, identity
+        return real, identity, held
 
     @staticmethod
     def _same_base(identity: os.stat_result, now: os.stat_result) -> bool:
@@ -1541,8 +1564,9 @@ class ShadowBuilder:
     def close(self) -> None:
         with self._lock:
             if self._base is not None:
-                remove_tree(self._base)
+                _release_base(self._held, self._base)
                 self._base = None
+                self._held = None
             self._generations.clear()
             self._manifests.clear()
             self._folder_links.clear()

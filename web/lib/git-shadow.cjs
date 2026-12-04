@@ -1387,6 +1387,9 @@ function protectFolder(folder) {
   });
 }
 
+// The file each builder holds open in its base for its life (no generation has this name).
+const HELD_NAME = 'held';
+
 function createShadowBuilder({
   base: parent = null,
   user = [],
@@ -1399,7 +1402,13 @@ function createShadowBuilder({
   const queues = new Map();
   const generations = new Map();
   const folderLinks = new Map();
+  // The file the builder holds open in its base for its life (HELD_NAME): on Windows no folder
+  // that holds an open file can be renamed, so neither the base nor TEMP above it can be moved away
+  // and replaced while the builder lives. Closed before the base is removed.
+  let held = null;
   const removeBase = () => {
+    if (held !== null) fs.closeSync(held);
+    held = null;
     if (base !== null) fs.rmSync(base, { recursive: true, force: true });
     LIVE_BASES.delete(removeBase);
   };
@@ -1436,12 +1445,17 @@ function createShadowBuilder({
         if (windows) protect(made);
         if (!sameBase(fs.lstatSync(made, { bigint: true })) || fs.readdirSync(made).length)
           throw new NotServed('base');
+        held = fs.openSync(path.join(made, HELD_NAME), 'wx');
+        // Opened in the same folder: one swapped in before the open would have another number.
+        if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
         // The native real path is the spelling git prints of a folder (its canonical letter case
         // and long names), so the tools' replacement of the generation in git's answer finds it.
         real = fs.realpathSync.native(made);
         if (!sameBase(fs.lstatSync(real, { bigint: true }))) throw new NotServed('base');
       } catch (error) {
         identity = null;
+        if (held !== null) fs.closeSync(held);
+        held = null;
         fs.rmSync(made, { recursive: true, force: true });
         throw error;
       }

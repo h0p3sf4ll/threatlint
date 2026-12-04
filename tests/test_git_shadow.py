@@ -786,6 +786,7 @@ def test_given_the_base_replaced_by_another_folder_after_a_build_when_asked_agai
     assert list(other.iterdir()) == []
 
 
+@pytest.mark.skipif(WINDOWS, reason="on Windows the builder holds a file in the base, so no rename")
 def test_given_the_base_renamed_and_a_folder_made_in_its_place_when_asked_again_then_the_outside_refusal_answers_and_the_new_folder_stays_empty(
     tmp_path, builder
 ):
@@ -801,6 +802,28 @@ def test_given_the_base_renamed_and_a_folder_made_in_its_place_when_asked_again_
     finally:
         os.rmdir(base)
         os.rename(base + "-moved", base)
+
+
+@pytest.mark.skipif(
+    not WINDOWS, reason="Windows refuses to rename a folder that holds an open file"
+)
+def test_given_a_builder_that_made_its_base_when_the_base_or_the_folder_above_it_is_renamed_then_windows_refuses_until_the_builder_closes(
+    tmp_path, builder
+):
+    """The builder holds a file open in its base for its life, so the base cannot be moved away and
+    replaced by an account that may rename entries of TEMP, nor TEMP itself."""
+    root = hand_made_repository(tmp_path)
+    builder.shadow_for(str(root))
+    base = builder.base
+    parent = os.path.dirname(base)
+    for folder in (base, parent):
+        with pytest.raises(PermissionError):
+            os.rename(folder, folder + "-moved")
+    assert builder.shadow_for(str(root)) is not None
+    builder.close()
+    assert not os.path.exists(base)
+    os.rename(parent, parent + "-moved")
+    os.rename(parent + "-moved", parent)
 
 
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
@@ -896,7 +919,7 @@ def test_given_a_build_that_fails_when_asked_again_then_no_half_built_generation
     monkeypatch.setattr(git_shadow, "build_generation", failing)
     with pytest.raises(git_shadow.NotServed):
         builder.shadow_for(str(root))
-    assert list(Path(builder.base).iterdir()) == []
+    assert [entry.name for entry in Path(builder.base).iterdir()] == [git_shadow.HELD_NAME]
 
 
 def test_given_a_builder_when_it_closes_then_its_base_is_removed(tmp_path):
