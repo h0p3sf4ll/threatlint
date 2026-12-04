@@ -466,10 +466,15 @@ gets, and an agent writes the relative path or the path with its drive
 letter. For the same reason a path word for a program other than git may not
 climb above the drive or share root with `..` (`../c/x` at `D:\`): Win32
 stops such a `..` at that root, while an MSYS2 program climbs past it to the
-Git installation and the other drives. git reads both spellings the Win32 way
-and keeps its verdicts; `tests/test_agent_tools_rooted_words.py` measures
-each program on Windows, and both suites run a corpus through each validator
-with the root given as text.
+Git installation and the other drives. A word that names a drive (`D:../x`)
+never climbs past that drive's root, in an MSYS2 program either, so it is
+judged as Win32 reads it. After `--` a word that starts with `-` is an
+operand, so on every system one that holds a slash (`-x/../../c/x`) is judged
+whole, as a path. git reads a rooted or climbing word the Win32 way and
+confines its own pathspecs, so it keeps its verdicts;
+`tests/test_agent_tools_rooted_words.py` measures each program on Windows,
+and both suites run a corpus through each validator with the root given as
+text.
 
 ## Find the right source
 
