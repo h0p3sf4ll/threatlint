@@ -387,6 +387,28 @@ def test_given_a_link_anywhere_in_the_object_store_when_a_generation_is_built_th
     assert refused.value.reason == "objects"
 
 
+def test_given_an_index_name_that_starts_with_a_byte_order_mark_below_a_link_leading_outside_when_a_generation_is_built_then_it_is_not_served(
+    tmp_path,
+):
+    """The name keeps its U+FEFF in both runtimes, so the folder looked at is the link itself."""
+    root = hand_made_repository(tmp_path)
+    folder = chr(0xFEFF) + "l"
+    (tmp_path / "outside-folder").mkdir()
+    (tmp_path / "outside-folder" / "secret.txt").write_text("secret\n", encoding="utf-8")
+    make_link(root / folder, tmp_path / "outside-folder", "dir")
+    listing = b"100644 " + b"a" * 40 + b" 0\t" + f"{folder}/secret.txt".encode() + b"\0"
+    (tmp_path / "shadow-parent").mkdir()
+    made = git_shadow.ShadowBuilder(
+        base=str(tmp_path / "shadow-parent"), list_index=lambda generation: listing
+    )
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            made.shadow_for(str(root))
+    finally:
+        made.close()
+    assert refused.value.reason == "index-link"
+
+
 def test_given_plain_folders_and_files_in_the_object_store_when_a_generation_is_built_then_it_is_served(
     tmp_path, builder
 ):

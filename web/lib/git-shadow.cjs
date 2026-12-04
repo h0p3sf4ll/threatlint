@@ -85,6 +85,9 @@ const HEX = /^[0-9a-f]+$/;
 const REFNAME_FORBIDDEN = /[\x00-\x20\x7f~^:?*[\\]/;
 const CONTROL = /[\x00-\x1f\x7f]/;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
+// Index names keep a leading U+FEFF, as Python's bytes.decode('utf-8') keeps it: the default
+// decoder drops it, and the folder indexProblem walks would then not be the one git opens.
+const STRICT_UTF8_NAME = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** The builder cannot serve this folder; the tool answers with an existing refusal. */
 class NotServed extends Error {
@@ -453,9 +456,9 @@ function refnameOk(name) {
 const objectIdOk = (text, objectFormat) =>
   text.length === OBJECT_FORMATS[objectFormat] && HEX.test(text);
 
-function decodeStrict(data) {
+function decodeStrict(data, decoder = STRICT_UTF8) {
   try {
-    return STRICT_UTF8.decode(data);
+    return decoder.decode(data);
   } catch {
     return null;
   }
@@ -1084,7 +1087,7 @@ function parseListing(data) {
     const tab = record.indexOf(0x09);
     const fields = tab === -1 ? [] : record.subarray(0, tab).toString('latin1').split(' ');
     if (fields.length !== 3 || !/^[0-9]+$/.test(fields[0])) return null;
-    const name = decodeStrict(record.subarray(tab + 1));
+    const name = decodeStrict(record.subarray(tab + 1), STRICT_UTF8_NAME);
     if (name === null) return null;
     entries.push([fields[0], name]);
   }

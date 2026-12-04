@@ -1395,6 +1395,16 @@
       "entries": null
     },
     {
+      "id": "a-name-that-starts-with-a-byte-order-mark",
+      "hex": "3130303634342061616161616161616161616161616161616161616161616161616161616161616161616161616161203009efbbbf6c2f7365637265742e74787400",
+      "entries": [
+        [
+          "100644",
+          "\ufeffl/secret.txt"
+        ]
+      ]
+    },
+    {
       "id": "a-record-without-a-tab",
       "hex": "6e6f742061207265636f726400",
       "entries": null

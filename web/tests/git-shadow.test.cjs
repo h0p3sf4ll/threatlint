@@ -463,6 +463,35 @@ describe('Feature: generations of the tool own git directory', () => {
     });
   }
 
+  it('Scenario: Given an index name that starts with a byte-order mark below a link leading outside when a generation is built then it is not served', async t => {
+    // The name keeps its U+FEFF in both runtimes, so the folder looked at is the link itself.
+    const root = handMadeRepository(folder);
+    const linked = `${String.fromCharCode(0xfeff)}l`;
+    const outside = path.join(folder, 'outside-folder');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret\n');
+    if (!makeLink(path.join(root, linked), outside, 'dir'))
+      return t.skip('symbolic links are unavailable here');
+    const listing = Buffer.concat([
+      Buffer.from(`100644 ${'a'.repeat(40)} 0\t`),
+      Buffer.from(`${linked}/secret.txt`, 'utf8'),
+      Buffer.alloc(1),
+    ]);
+    fs.mkdirSync(path.join(folder, 'shadow-parent-listing'));
+    const withListing = shadow.createShadowBuilder({
+      base: path.join(folder, 'shadow-parent-listing'),
+      listIndex: async () => listing,
+    });
+    try {
+      await assert.rejects(withListing.shadowFor(root), {
+        name: 'NotServed',
+        reason: 'index-link',
+      });
+    } finally {
+      withListing.close();
+    }
+  });
+
   it('Scenario: Given plain folders and files in the object store when a generation is built then it is served', async () => {
     const root = handMadeRepository(folder);
     fs.mkdirSync(path.join(root, '.git', 'objects', 'ab'));

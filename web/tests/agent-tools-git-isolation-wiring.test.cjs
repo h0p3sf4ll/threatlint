@@ -425,6 +425,26 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     });
   }
 
+  it('Scenario: Given an index entry whose folder name starts with a byte-order mark and is a link leading outside when the Bash tool runs git grep then plain git prints the outside file and the tool refuses', async t => {
+    const { root, git } = scratchRepository(folder);
+    const linked = `${String.fromCharCode(0xfeff)}l`;
+    const outside = path.join(folder, 'outside-bom');
+    write(path.join(outside, 'secret.txt'), `${TOKEN} outside\n`);
+    // The recorded blob does not hold the token: only the outside file read through the link does.
+    const id = git('hash-object', '-w', write(path.join(folder, 'blob.txt'), 'inside\n'));
+    git('update-index', '--add', '--cacheinfo', `100644,${id},${linked}/secret.txt`);
+    fs.symlinkSync(outside, path.join(root, linked), 'junction');
+    const control = plainGit(folder, root, ['grep', '-n', TOKEN]);
+    if (!control.includes(`${TOKEN} outside`))
+      return t.skip(`plain git grep does not read through the link here: ${control}`);
+    const output = await loadRealTools().executeTool(
+      'Bash',
+      { command: `git grep -n ${TOKEN}` },
+      root,
+    );
+    assert.equal(output, OUTSIDE);
+  });
+
   it("Scenario: Given a fan-out folder of the object store that is a junction to a sibling's when the Bash tool runs git show then plain git prints the sibling's blob and the tool refuses", async t => {
     const sibling = scratchRepository(folder, 'sibling');
     write(path.join(sibling.root, 'private.txt'), `${TOKEN} private\n`);
