@@ -429,7 +429,7 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     # judged here (the per-program option tables will judge it).
     looks_like_path = (
         "/" in argument
-        or (program == "git" and separated)
+        or (program == "git" and argument.startswith("-") and separated)
         or argument in {".", ".."}
         or (Path(repo_root) / form).exists()
     )

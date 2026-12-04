@@ -412,6 +412,13 @@ CORPUS = [
     ("head -n 1 -- -n/../../c/x", "outside", "outside"),
     ("cat -- -x/app.py", "runs", "runs"),
     ("git log -- -x/../../c/x", "outside", "runs"),
+    # The same with backslashes, a word that names nothing that exists: judged too, because it
+    # starts with "-" and holds a separator.
+    ("git log -- '-x\\..\\..\\nothere'", "outside", "runs"),
+    # A git word that does not start with "-" is judged as every other word (a slash, "." or "..",
+    # or something that exists): one with backslashes and no slash that names nothing is not
+    # judged, as in the Workbench, and git finds nothing there either.
+    ("git log -- 'src\\..\\..\\nothere'", "runs", "runs"),
     ("cat -- '-x\\..\\..\\outside.txt'", "outside", "outside"),
     ("head -n 1 -- '-nope\\..\\..\\outside.txt'", "outside", "outside"),
     ("grep -rn x -- '-x\\..\\..\\..\\Windows\\win.ini'", "outside", "outside"),

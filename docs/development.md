@@ -715,7 +715,11 @@ a path operand that `HEAD` holds, and the system follows a link in a leading
 folder of it, so `git blame -- -d/secret.txt` with `-d` a link to a folder
 outside printed that outside file. A dash-leading git word without a
 separator (an option, or `git log -- -lnk`, whose last part git reads as a
-link) is not judged, and the command line judges no other option of git;
+link) is not judged, and the command line judges no other option of git. A
+git word that does not start with `-` is judged as every other word (it holds
+a slash, is `.` or `..`, or names something that exists), so one with
+backslashes and no slash that names nothing (`git log -- 'src\..\..\x'`) is
+not judged, in either runtime;
 `tests/test_agent_tools_rooted_words.py` measures each
 program on Windows, and both suites run a corpus through each validator with
 the root given as text (`tests/test_agent_tools_dash_words.py` runs the

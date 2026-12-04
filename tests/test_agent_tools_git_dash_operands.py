@@ -75,6 +75,8 @@ REFUSED = [
 WINDOWS_REFUSED = [
     "git blame -- '-d\\secret.txt'",
     "git blame -- '-d\\.\\secret.txt'",
+    # One that names nothing that exists is judged too: it starts with "-" and holds a separator.
+    "git log -- '-x\\..\\..\\nothere'",
 ]
 
 
@@ -99,6 +101,23 @@ ACCEPTED = [
     "git log -- -d",
     "git blame -w a.txt",
 ]
+# A git word that does not start with "-" is judged as every other word (a slash, "." or "..", or
+# something that exists), as in the Workbench: one with backslashes and no slash that names nothing
+# that exists is not judged, and git finds nothing there either.
+WINDOWS_ACCEPTED = [
+    "git log -- 'src\\..\\..\\nothere'",
+    "git blame -- 'x\\..\\..\\nothere'",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a backslash is a separator only on Windows")
+@pytest.mark.parametrize("command", WINDOWS_ACCEPTED)
+def test_given_a_git_word_without_a_leading_dash_with_backslashes_naming_nothing_when_bash_validates_it_then_git_starts(
+    scratch, command
+):
+    root, started = scratch
+    assert agent_tools._tool_bash(str(root), command) == "ok"
+    assert len(started) == 1
 
 
 @pytest.mark.parametrize("command", ACCEPTED)
