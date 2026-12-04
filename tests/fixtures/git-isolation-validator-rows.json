@@ -78,23 +78,23 @@
     {
       "id": "log-show-signature",
       "command": "git log -1 --show-signature",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: decision 2 of the git isolation refuses signature requests; git would answer from a signature program it cannot start."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: decision 2 of the git isolation refuses signature requests; git would answer from a signature program it cannot start."
     },
     {
       "id": "log-format-signature",
       "command": "git log -1 '--format=%G?'",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: a %G placeholder is a signature request (decision 2). Quoted: the Workbench reads an unquoted ? as a wildcard and refuses the command."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: a %G placeholder is a signature request (decision 2). Quoted: the Workbench reads an unquoted ? as a wildcard and refuses the command anyway."
     },
     {
       "id": "log-pretty-signature-with-a-modifier",
       "command": "git log -1 --pretty=tformat:%+GS",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: a %G placeholder after a modifier is a signature request too (decision 2)."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: a %G placeholder after a modifier is a signature request too (decision 2)."
     },
     {
       "id": "honest-no-show-signature",

@@ -535,6 +535,13 @@ _GIT_REFUSED_WORDS = frozenset({"--help", "--show-superproject-working-tree", "-
 # down to --rec counts.
 _GIT_SUBMODULE_OPTION = "--submodule"
 _GIT_RECURSE_OPTION = "--recurse-submodules"
+# Signature requests are refused (decision 2 of the git isolation, the owner, 2026-12-03), not
+# answered from a signature program git cannot start: --show-signature (any word that starts
+# --show-sig) and a format (--pretty= or --format=, the only spellings git reads one from) with a %G
+# placeholder, an optional +, - or space modifier included.
+_GIT_SIGNATURE_OPTION = "--show-sig"
+_GIT_FORMAT_OPTIONS = ("--pretty=", "--format=")
+_GIT_SIGNATURE_PLACEHOLDER = re.compile(r"%[-+ ]?G")
 
 
 def _git_option_refused(argument: str) -> bool:
@@ -542,8 +549,12 @@ def _git_option_refused(argument: str) -> bool:
     name = argument.split("=", 1)[0]
     return (
         argument in _GIT_REFUSED_WORDS
-        or argument.startswith(_GIT_SUBMODULE_OPTION)
+        or argument.startswith((_GIT_SUBMODULE_OPTION, _GIT_SIGNATURE_OPTION))
         or (len(name) >= len("--rec") and _GIT_RECURSE_OPTION.startswith(name))
+        or (
+            argument.startswith(_GIT_FORMAT_OPTIONS)
+            and _GIT_SIGNATURE_PLACEHOLDER.search(argument) is not None
+        )
     )
 
 

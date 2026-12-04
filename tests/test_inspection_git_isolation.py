@@ -900,8 +900,10 @@ ROWS = [
         "nt",
         why=JUNCTION_REASON,
     ),
-    # Signature programs, closed by the tool's own git directory, whose configuration names a
-    # signature program that cannot exist and sets no log.showSignature or format.pretty.
+    # Signature programs. The option forms (--show-signature, a %G placeholder) are refused by the
+    # validator (decision 2): no git starts. The forms the repository's configuration asks for
+    # (log.showSignature, format.pretty) are closed by the tool's own git directory, whose
+    # configuration names a signature program that cannot exist and sets neither key.
     *(
         Row(f"{key}-{form}", signature(kind, key.rpartition(".")[0], command), CLOSED)
         for key, kind in [
@@ -919,6 +921,16 @@ ROWS = [
         "log.showSignature",
         configuration_names("log", "showSignature = true", "git log -1"),
         CLOSED,
+    ),
+    *(
+        Row(
+            f"{key}-from-log.showSignature",
+            signature(
+                kind, key.rpartition(".")[0], "git log -1", "[log]\n\tshowSignature = true\n"
+            ),
+            CLOSED,
+        )
+        for key, kind in [("gpg.x509.program", "x509"), ("gpg.ssh.program", "ssh")]
     ),
     Row(
         "format.pretty",

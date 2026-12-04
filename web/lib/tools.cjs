@@ -125,11 +125,19 @@ const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
   // --recurse-submodules (git grep, git ls-files) searches a submodule; git's option parser takes any
   // unique abbreviation of it, so every prefix down to --rec counts.
+  // Signature requests are refused (decision 2 of the git isolation, the owner, 2026-12-03):
+  // --show-signature (any word that starts --show-sig) and a format (--pretty= or --format=) with a
+  // %G placeholder, an optional +, - or space modifier included (agent_tools.py
+  // _git_option_refused).
   git: rest =>
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
     rest.some(
       arg => abbreviates(arg, '--recurse-submodules') && arg.split('=', 1)[0].length >= 5,
+    ) ||
+    rest.some(
+      arg =>
+        arg.startsWith('--show-sig') || (/^--(?:pretty|format)=/.test(arg) && /%[-+ ]?G/.test(arg)),
     ) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
