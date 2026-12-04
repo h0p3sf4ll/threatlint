@@ -174,6 +174,58 @@ def test_given_a_tmp_word_when_the_msys2_cat_opens_it_then_it_reads_the_folder_i
     assert "could not open" in probe["git"](through)
 
 
+CLIMB = 40  # more ".." than the working folder has names above it
+
+
+def test_given_a_relative_word_that_climbs_above_the_drive_root_when_cat_git_and_a_win32_program_open_it_then_only_the_msys2_cat_leaves_the_drive(
+    probe,
+):
+    cat = _msys2_program("cat")
+    # ../../(...)/c/Users/.../tl-probe-5c1e.txt from the working folder: Win32 stops each ".." at
+    # the drive root, so the word names C:\c\Users\...; the MSYS2 runtime applies ".." to its own
+    # path of the folder (/c/Users/.../elsewhere), reaches / (its installation) and then /c/...
+    climbing = "../" * CLIMB + probe["posix"][1:]
+    assert probe["run"]([cat, climbing]) == CONTENT
+    assert probe["win32"](climbing).startswith("not opened")
+    assert "could not open" in probe["git"](climbing)
+    # The same after a folder that exists: src/../../(...)/c/Users/...
+    (probe["file"].parent / "elsewhere" / "src").mkdir()
+    through_src = "src/" + climbing
+    assert probe["run"]([cat, through_src]) == CONTENT
+    assert probe["win32"](through_src).startswith("not opened")
+    # Climbing and then naming the path on the current drive: Win32 and git find the file, the
+    # MSYS2 cat looks for it under its installation and does not.
+    on_drive = "../" * CLIMB + probe["rest"][1:].replace("\\", "/")
+    assert probe["win32"](on_drive) == CONTENT
+    assert probe["git"](on_drive) == _blob(CONTENT + "\n")
+    assert "No such file" in probe["run"]([cat, on_drive])
+
+
+def test_given_a_climbing_word_with_backslashes_or_a_drive_when_cat_git_and_a_win32_program_open_it_then_all_three_read_it_the_win32_way(
+    probe,
+):
+    cat = _msys2_program("cat")
+    # A relative word holding a backslash, and one that names a drive, the MSYS2 runtime reads as a
+    # Win32 path: ".." stops at the drive root for all three programs.
+    backslashed = "..\\" * CLIMB + probe["drive"] + probe["rest"]  # ..\..\c\Users\...
+    assert "No such file" in probe["run"]([cat, backslashed])
+    assert probe["win32"](backslashed).startswith("not opened")
+    assert "could not open" in probe["git"](backslashed)
+    for mixed in (
+        "../" * CLIMB + probe["drive"] + probe["rest"],  # ../../c\Users\...
+        "..\\" * CLIMB + probe["posix"][1:],  # ..\..\c/Users/...
+    ):
+        assert "No such file" in probe["run"]([cat, mixed]), mixed
+        assert probe["win32"](mixed).startswith("not opened"), mixed
+    on_drive = "..\\" * CLIMB + probe["rest"][1:]  # ..\..\Users\...
+    assert probe["run"]([cat, on_drive]) == CONTENT
+    assert probe["win32"](on_drive) == CONTENT
+    with_drive = probe["drive"] + ":/" + "../" * CLIMB + probe["rest"][1:].replace("\\", "/")
+    assert probe["run"]([cat, with_drive]) == CONTENT
+    assert probe["win32"](with_drive) == CONTENT
+    assert probe["git"](with_drive) == _blob(CONTENT + "\n")
+
+
 # The corpus: each command through _validate_bash with the reviewed root given as text, an ordinary
 # folder and a drive root, every file-system call answered by a stand-in on text (nothing is looked
 # up, and no program starts). The verdict is "runs" or the refusal: "outside" (the sentence a path
