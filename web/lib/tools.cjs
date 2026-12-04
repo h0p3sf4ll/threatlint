@@ -392,6 +392,15 @@ function linkReachesShare(root, arg) {
   return false;
 }
 
+/**
+ * Whether a word starts with one slash or backslash, so names no drive and no share. The checks
+ * (windowsReading) and a Win32 program read it on a drive; a program built on the MSYS2 runtime (Git
+ * for Windows' cat, grep, sort and the rest) reads a slash-leading word through its mount table
+ * (/c/x is C:\x, /tmp the user's temporary folder, / the Git installation). git reads it the Win32
+ * way. agent_tools.py _windows_rooted_without_drive is the same.
+ */
+const windowsRootedWithoutDrive = word => /^[\\/](?![\\/])/.test(word);
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -426,10 +435,14 @@ function verifyCommandPaths(repoPath, program, args) {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  const candidates = readings.filter(({ form, walk }, index) =>
-    looksLikePath(repoPath, operands[index], form, walk),
-  );
-  for (const { form, walk } of candidates) {
+  const candidates = readings
+    .map((reading, index) => ({ ...reading, operand: operands[index] }))
+    .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk));
+  for (const { form, walk, operand } of candidates) {
+    // The check and the program must read a word the same way, and for a rooted word without a
+    // drive they do not on Windows, so it is never a path inside the root (git excepted).
+    if (process.platform === 'win32' && program !== 'git' && windowsRootedWithoutDrive(operand))
+      throw new Error('Command path is outside the repository');
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
     if (!inside(repoPath, resolved) || !inside(repoPath, walked))
@@ -786,4 +799,5 @@ module.exports = {
   walkFilesAsync,
   inside,
   windowsReading,
+  windowsRootedWithoutDrive,
 };

@@ -85,68 +85,70 @@ const ROOTS = {
  * at another drive's root]. {drive} and {other} stand for the two drive letters.
  */
 const CORPUS = [
-  // Defect, pinned as it is today: at the root of the process's drive a slash-leading word is read
-  // as a path inside it, while an MSYS2 program opens it through its mount table (/c is drive C,
-  // /tmp the user's temporary folder, / the Git installation, /dev and /proc virtual trees). At
-  // another drive's root the walk reads it on the process's drive and refuses it as a link escape.
-  ['cat /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['head -n 1 /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['cat /tmp/x', 'outside', 'runs', 'escapes'],
-  ['cat /dev/clipboard', 'outside', 'runs', 'escapes'],
-  ['cat /proc/version', 'outside', 'runs', 'escapes'],
-  ['ls /', 'outside', 'runs', 'escapes'],
-  ['ls /c', 'outside', 'runs', 'escapes'],
-  ['ls -la /tmp', 'outside', 'runs', 'escapes'],
-  ['ls /usr/bin', 'outside', 'runs', 'escapes'],
-  ['cat /etc/passwd', 'outside', 'runs', 'escapes'],
-  ['cat /mingw64/etc/gitconfig', 'outside', 'runs', 'escapes'],
-  ['tail -n 5 /c/Users/me/notes.txt', 'outside', 'runs', 'escapes'],
-  ['wc -c /dev/null', 'outside', 'runs', 'escapes'],
-  ['cut -c1-5 /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['head -c 100 /usr/bin/cat', 'outside', 'runs', 'escapes'],
-  ['grep -n x /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['grep -rn TODO /', 'outside', 'runs', 'escapes'],
-  ['rg x /c/Windows', 'outside', 'runs', 'escapes'],
-  ['file /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['stat /c', 'outside', 'runs', 'escapes'],
-  ['basename /c/x', 'outside', 'runs', 'escapes'],
-  ['dirname /c/x', 'outside', 'runs', 'escapes'],
-  ['sort /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['uniq /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['find / -name win.ini', 'outside', 'runs', 'escapes'],
-  ['find /c -maxdepth 1', 'outside', 'runs', 'escapes'],
-  ['find src -newer /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['cat src/a.js /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ['cat -- /c/Windows/win.ini', 'outside', 'runs', 'escapes'],
+  // A word judged as a path that starts with one slash or backslash is refused at every root: an
+  // MSYS2 program opens a slash-leading word through its mount table (/c is drive C, /tmp the
+  // user's temporary folder, / the Git installation, /dev and /proc virtual trees), not where the
+  // check reads it. Before the rule the root of the process's drive took each of these as a path
+  // inside it, and another drive's root refused it as a link escape.
+  ['cat /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['head -n 1 /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['cat /tmp/x', 'outside', 'outside', 'outside'],
+  ['cat /dev/clipboard', 'outside', 'outside', 'outside'],
+  ['cat /proc/version', 'outside', 'outside', 'outside'],
+  ['ls /', 'outside', 'outside', 'outside'],
+  ['ls /c', 'outside', 'outside', 'outside'],
+  ['ls -la /tmp', 'outside', 'outside', 'outside'],
+  ['ls /usr/bin', 'outside', 'outside', 'outside'],
+  ['cat /etc/passwd', 'outside', 'outside', 'outside'],
+  ['cat /mingw64/etc/gitconfig', 'outside', 'outside', 'outside'],
+  ['tail -n 5 /c/Users/me/notes.txt', 'outside', 'outside', 'outside'],
+  ['wc -c /dev/null', 'outside', 'outside', 'outside'],
+  ['cut -c1-5 /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['head -c 100 /usr/bin/cat', 'outside', 'outside', 'outside'],
+  ['grep -n x /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['grep -rn TODO /', 'outside', 'outside', 'outside'],
+  ['rg x /c/Windows', 'outside', 'outside', 'outside'],
+  ['file /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['stat /c', 'outside', 'outside', 'outside'],
+  ['basename /c/x', 'outside', 'outside', 'outside'],
+  ['dirname /c/x', 'outside', 'outside', 'outside'],
+  ['sort /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['uniq /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['find / -name win.ini', 'outside', 'outside', 'outside'],
+  ['find /c -maxdepth 1', 'outside', 'outside', 'outside'],
+  ['find src -newer /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['cat src/a.js /c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['cat -- /c/Windows/win.ini', 'outside', 'outside', 'outside'],
   // Quoted forms, a doubled slash inside the word, a lone slash and a slash-dot.
-  ["cat '/c/Windows/win.ini'", 'outside', 'runs', 'escapes'],
-  ['cat "/c/Windows/win.ini"', 'outside', 'runs', 'escapes'],
-  ['cat /c//Windows/win.ini', 'outside', 'runs', 'escapes'],
-  ["cat '/'", 'outside', 'runs', 'escapes'],
-  ['cat /.', 'outside', 'runs', 'escapes'],
+  ["cat '/c/Windows/win.ini'", 'outside', 'outside', 'outside'],
+  ['cat "/c/Windows/win.ini"', 'outside', 'outside', 'outside'],
+  ['cat /c//Windows/win.ini', 'outside', 'outside', 'outside'],
+  ["cat '/'", 'outside', 'outside', 'outside'],
+  ['cat /.', 'outside', 'outside', 'outside'],
   // A slash first and backslashes after it: an MSYS2 program reads /c\Windows as /c/Windows.
-  [String.raw`cat '/c\Windows\win.ini'`, 'outside', 'runs', 'escapes'],
+  [String.raw`cat '/c\Windows\win.ini'`, 'outside', 'outside', 'outside'],
   // A backslash first: read as a path when it holds a slash or names something that exists.
-  [String.raw`cat '\c/Windows/win.ini'`, 'outside', 'runs', 'escapes'],
-  [String.raw`cat '\Windows\win.ini'`, 'outside', 'runs', 'escapes'],
-  [String.raw`ls '\'`, 'outside', 'runs', 'escapes'],
-  // The rooted spelling of a path inside the ordinary folder (on its drive).
-  ['cat /tl-fake/repo/src/a.js', 'runs', 'runs', 'escapes'],
-  ['head -n 1 /tl-fake/repo/src/a.js', 'runs', 'runs', 'escapes'],
-  [String.raw`cat '\tl-fake\repo\src\a.js'`, 'runs', 'runs', 'escapes'],
+  [String.raw`cat '\c/Windows/win.ini'`, 'outside', 'outside', 'outside'],
+  [String.raw`cat '\Windows\win.ini'`, 'outside', 'outside', 'outside'],
+  [String.raw`ls '\'`, 'outside', 'outside', 'outside'],
+  // The rooted spelling of a path inside the ordinary folder (on its drive): an agent writes the
+  // relative path (src/a.js) or the path with its drive letter ({drive}/tl-fake/repo/src/a.js).
+  ['cat /tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
+  ['head -n 1 /tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
+  [String.raw`cat '\tl-fake\repo\src\a.js'`, 'outside', 'outside', 'outside'],
   // Values: separate and attached ones are judged as paths when they hold a slash, search patterns
   // and globs included.
-  ["grep -rn '/api/v1' src", 'outside', 'runs', 'escapes'],
-  ['grep -e /api src', 'outside', 'runs', 'escapes'],
-  ['grep -e/api src', 'outside', 'runs', 'escapes'],
-  ['grep --regexp=/api src', 'outside', 'runs', 'escapes'],
-  ['grep -- /api src', 'outside', 'runs', 'escapes'],
-  ["rg -g '/x' x .", 'outside', 'runs', 'escapes'],
-  ['rg --glob=/x x .', 'outside', 'runs', 'escapes'],
-  ['sort --random-source=/c/Windows/win.ini src/a.js', 'outside', 'runs', 'escapes'],
-  ['cut -d/ -f2 src/a.js', 'outside', 'runs', 'escapes'],
-  ['cut -d / -f2 src/a.js', 'outside', 'runs', 'escapes'],
-  ["find . -path '/x'", 'outside', 'runs', 'escapes'],
+  ["grep -rn '/api/v1' src", 'outside', 'outside', 'outside'],
+  ['grep -e /api src', 'outside', 'outside', 'outside'],
+  ['grep -e/api src', 'outside', 'outside', 'outside'],
+  ['grep --regexp=/api src', 'outside', 'outside', 'outside'],
+  ['grep -- /api src', 'outside', 'outside', 'outside'],
+  ["rg -g '/x' x .", 'outside', 'outside', 'outside'],
+  ['rg --glob=/x x .', 'outside', 'outside', 'outside'],
+  ['sort --random-source=/c/Windows/win.ini src/a.js', 'outside', 'outside', 'outside'],
+  ['cut -d/ -f2 src/a.js', 'outside', 'outside', 'outside'],
+  ['cut -d / -f2 src/a.js', 'outside', 'outside', 'outside'],
+  ["find . -path '/x'", 'outside', 'outside', 'outside'],
   // Words that are not paths, or name no rooted place.
   [String.raw`cat '\c\Windows\win.ini'`, 'runs', 'runs', 'runs'],
   [String.raw`grep '\d+' src/a.js`, 'runs', 'runs', 'runs'],
@@ -156,6 +158,7 @@ const CORPUS = [
   ['cat ./src/a.js', 'runs', 'runs', 'runs'],
   ['cat {other}/Windows/win.ini', 'outside', 'outside', 'runs'],
   ['cat {drive}/src/a.js', 'outside', 'runs', 'outside'],
+  ['cat {drive}/tl-fake/repo/src/a.js', 'runs', 'runs', 'outside'],
   ['cat //host.invalid/share/x', 'outside', 'outside', 'outside'],
   [String.raw`cat '\\host.invalid\share\x'`, 'outside', 'outside', 'outside'],
   // git reads a rooted word the Win32 way, as the containment check does (the measurement).
@@ -253,7 +256,7 @@ describe('Feature: on Windows the Bash tool reads a rooted word at any reviewed 
 
   it(
     'Scenario: Given a rooted word and a share root given as text when the deciding functions ' +
-      'read it then the word lands inside the share',
+      'read it then the word lands inside the share on its text and the rule refuses it there',
     t => {
       if (!WINDOWS) {
         t.skip('inside() compares Windows paths only on Windows');
@@ -276,10 +279,36 @@ describe('Feature: on Windows the Bash tool reads a rooted word at any reviewed 
           String.raw`\c/Windows/win.ini`,
         ]) {
           const { form } = tools.windowsReading(root, word);
-          // Defect, pinned as it is today: on a share root the word is read as a path inside it.
+          // The containment check alone would take the word as a path inside the share (as it did
+          // before the rule); the rule, which verifyCommandPaths asks first, refuses it.
           assert.ok(tools.inside(path.resolve(root), path.resolve(root, form)), `${root} ${word}`);
+          assert.equal(tools.windowsRootedWithoutDrive(word), true, `${root} ${word}`);
         }
       }
+    },
+  );
+
+  it(
+    'Scenario: Given a word when it is asked whether it is rooted without a drive then only one ' +
+      'leading slash or backslash counts, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      for (const word of ['/', '/c', '/tmp/x', String.raw`\x`, String.raw`/c\x`, String.raw`\c/x`])
+        assert.equal(tools.windowsRootedWithoutDrive(word), true, word);
+      for (const word of [
+        'C:/Windows/win.ini',
+        String.raw`c:\x`,
+        'Q:',
+        'Q:x',
+        'src/a.js',
+        './src',
+        '-e/api',
+        '--glob=/x',
+        '//host.invalid/share/x',
+        String.raw`\\host.invalid\share\x`,
+        '',
+      ])
+        assert.equal(tools.windowsRootedWithoutDrive(word), false, word);
     },
   );
 });
