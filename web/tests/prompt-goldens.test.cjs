@@ -182,7 +182,7 @@ describe('Feature: the JavaScript prompt marker kernel', () => {
       assert.equal(
         fs.readFileSync(file, 'utf8'),
         fs.readFileSync(kernel.goldenPath(surfaceName, name.slice(0, -4)), 'utf8'),
-        relative,
+        `${relative}. ${REGENERATE}`,
       );
     }
   });
@@ -213,6 +213,13 @@ describe('Feature: the JavaScript prompt marker kernel', () => {
 
 const REGENERATE =
   'If this prompt change is signed off, regenerate and review the diff:\n' +
+  '  THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-goldens';
+// The marker hashes are written by the Python renderer only.
+const REGENERATE_MARKERS =
+  'If this canonical text change is signed off, regenerate both halves, Python first, because ' +
+  'it writes tests/fixtures/prompts/markers.sha256.json:\n' +
+  '  THREATLINT_UPDATE_PROMPT_GOLDENS=1 PYTHONPATH=src py -3 scripts/prompt_surfaces.py ' +
+  '--write-goldens\n' +
   '  THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-goldens';
 const CONTRACT_SENTENCE =
   'Analysis remains read-only. Any operational action belongs to a separate authorized host workflow.';
@@ -250,6 +257,8 @@ describe('Feature: the JavaScript prompt goldens', () => {
     assert.deepEqual(
       directories.filter(name => name.startsWith('js.')).sort(),
       [...kernel.SURFACES.keys()].sort(),
+      `${REGENERATE}\n(--write-goldens never removes the folder of a surface that left the ` +
+        'table: delete that folder by hand)',
     );
     for (const [name, found] of kernel.SURFACES)
       assert.deepEqual(
@@ -258,13 +267,13 @@ describe('Feature: the JavaScript prompt goldens', () => {
           .cases()
           .map(kase => `${kase}.txt`)
           .sort(),
-        name,
+        `${name}. ${REGENERATE}`,
       );
   });
 
   it('Scenario: Given the shared marker hashes when compared then the JavaScript values mean the same bytes as the Python ones', () => {
     const recorded = JSON.parse(fs.readFileSync(kernel.MARKER_HASHES, 'utf8'));
-    assert.deepEqual(kernel.sharedMarkerHashes(), recorded);
+    assert.deepEqual(kernel.sharedMarkerHashes(), recorded, REGENERATE_MARKERS);
   });
 
   it('Scenario: Given each surface when its markers are listed then it never uses the marker its function defines', () => {

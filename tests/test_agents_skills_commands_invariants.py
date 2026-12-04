@@ -839,6 +839,11 @@ def test_given_a_report_lookup_when_several_reports_match_then_the_latest_named_
 #     tests/test_agents_skills_commands_invariants.py -k command_goldens
 # .claude/commands are byte copies of data/commands, held by scripts/agent_mirrors.py --check.
 COMMAND_GOLDENS = ROOT / "tests" / "fixtures" / "command-goldens.json"
+REGENERATE_COMMAND_GOLDENS = (
+    "If this command change is signed off, regenerate the goldens and review the diff:\n"
+    "  THREATLINT_UPDATE_COMMAND_GOLDENS=1 PYTHONPATH=src py -3 -m pytest -q -p no:cacheprovider "
+    "tests/test_agents_skills_commands_invariants.py -k command_goldens"
+)
 
 
 def _command_golden_files():
@@ -863,9 +868,14 @@ def test_given_the_command_files_when_hashed_then_each_matches_the_command_golde
         }
         COMMAND_GOLDENS.write_bytes((json.dumps(document, indent=2) + "\n").encode("utf-8"))
     recorded = json.loads(COMMAND_GOLDENS.read_text(encoding="utf-8"))["files"]
-    assert sorted(recorded) == sorted(actual), "a command file was added or removed"
+    assert sorted(recorded) == sorted(actual), (
+        f"a command file was added or removed. {REGENERATE_COMMAND_GOLDENS}"
+    )
     changed = [name for name in recorded if recorded[name] != actual[name]]
-    assert changed == [], f"command text changed without a regenerated golden: {changed}"
+    assert changed == [], (
+        f"command text changed without a regenerated golden: {changed}. "
+        f"{REGENERATE_COMMAND_GOLDENS}"
+    )
 
 
 def test_given_the_command_folder_when_listed_then_it_holds_only_markdown_command_files():

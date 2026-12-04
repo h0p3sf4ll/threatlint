@@ -360,9 +360,13 @@ def test_given_a_reordered_and_extended_prompt_when_checked_then_nothing_is_repo
 
 def test_given_the_golden_when_it_is_read_then_it_covers_the_24_agents_under_this_rule(golden):
     assert golden["schemaVersion"] == 1
-    assert sorted(golden["agents"]) == AGENTS
-    assert golden["rule"]["markers"] == MARKERS, "the golden was produced under a different rule"
-    assert golden["notes"], "the notes are written by the JavaScript update; run it too"
+    assert sorted(golden["agents"]) == AGENTS, REGENERATE
+    assert golden["rule"]["markers"] == MARKERS, (
+        f"the golden was produced under a different rule. {REGENERATE}"
+    )
+    assert golden["notes"], (
+        f"the notes are written by the JavaScript update; run it too. {REGENERATE}"
+    )
 
 
 def test_given_the_golden_when_it_is_serialised_again_then_the_bytes_on_disk_are_canonical(golden):
@@ -440,7 +444,9 @@ def test_given_windows_line_endings_when_a_prompt_is_hashed_then_ledger_and_hash
 def test_given_both_compositions_when_compared_then_they_are_byte_identical(prompts, golden):
     closing = requirements(WORKBENCH_CLOSING)
     assert closing == ["Proposals are advisory; no changes may be applied."]
-    assert golden["compositionsByteIdentical"] is True, "update the notes: the compositions differ"
+    assert golden["compositionsByteIdentical"] is True, (
+        f"update the notes: the compositions differ, or only one half was regenerated. {REGENERATE}"
+    )
     for agent in AGENTS:
         entry = golden["agents"][agent]
         assert "javascript" in entry, f"{agent}: the JavaScript half is missing. {REGENERATE}"

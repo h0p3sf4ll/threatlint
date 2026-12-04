@@ -281,10 +281,13 @@ def test_given_the_golden_directories_when_listed_then_each_runtime_owns_exactly
     directories = sorted(path.name for path in KERNEL.GOLDENS.iterdir() if path.is_dir())
 
     assert all(name.startswith(("py.", "js.")) for name in directories), directories
-    assert [name for name in directories if name.startswith("py.")] == sorted(KERNEL.SURFACES)
+    assert [name for name in directories if name.startswith("py.")] == sorted(KERNEL.SURFACES), (
+        f"{REGENERATE}\n(--write-goldens never removes the folder of a surface that left the "
+        "table: delete that folder by hand)"
+    )
     for name, found in KERNEL.SURFACES.items():
         files = sorted(path.name for path in (KERNEL.GOLDENS / name).iterdir())
-        assert files == sorted(f"{case}.txt" for case in found.cases()), name
+        assert files == sorted(f"{case}.txt" for case in found.cases()), f"{name}. {REGENERATE}"
 
 
 def test_given_every_golden_when_scanned_then_it_holds_no_machine_path_and_only_lf_line_endings():
@@ -332,7 +335,13 @@ def test_given_an_agent_when_python_composes_its_prompt_then_it_is_the_workbench
     workbench = KERNEL.golden_path("js.system-prompt", agent).read_text(encoding="utf-8")
     values = KERNEL.canonical_values(agent, KERNEL._BODY_KINDS)
 
-    assert python == workbench
+    assert python == workbench, (
+        f"{agent}: the Python and Workbench goldens differ. Fix the composition that drifted; if "
+        "the change is signed off, regenerate both halves, Python first:\n"
+        "  THREATLINT_UPDATE_PROMPT_GOLDENS=1 PYTHONPATH=src py -3 scripts/prompt_surfaces.py "
+        "--write-goldens\n"
+        "  THREATLINT_UPDATE_PROMPT_GOLDENS=1 node web/scripts/prompt-surfaces.cjs --write-goldens"
+    )
     assert KERNEL.expand(_golden_part(workbench, "prompt"), values, KERNEL._BODY_KINDS) == (
         agent_prompt(agent)
     )

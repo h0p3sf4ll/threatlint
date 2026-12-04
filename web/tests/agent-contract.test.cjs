@@ -556,9 +556,13 @@ describe('Feature: no recorded requirement disappears from a composed agent prom
     { skip: REWRITTEN },
     () => {
       assert.equal(golden.schemaVersion, 1);
-      assert.deepEqual(Object.keys(golden.agents).sort(), [...IDS].sort());
-      assert.deepEqual(golden.rule, RULE, 'the golden was produced under a different rule');
-      assert.deepEqual(golden.notes, NOTES);
+      assert.deepEqual(Object.keys(golden.agents).sort(), [...IDS].sort(), REGENERATE);
+      assert.deepEqual(
+        golden.rule,
+        RULE,
+        `the golden was produced under a different rule. ${REGENERATE}`,
+      );
+      assert.deepEqual(golden.notes, NOTES, REGENERATE);
     },
   );
 
@@ -663,7 +667,11 @@ describe('Feature: no recorded requirement disappears from a composed agent prom
     () => {
       const closing = requirements(WORKBENCH_CLOSING);
       assert.deepEqual(closing, ['Proposals are advisory; no changes may be applied.']);
-      assert.equal(golden.compositionsByteIdentical, true, 'update NOTES: they differ now');
+      assert.equal(
+        golden.compositionsByteIdentical,
+        true,
+        `update NOTES: they differ now, or only one half was regenerated. ${REGENERATE}`,
+      );
       for (const id of IDS) {
         const entry = golden.agents[id];
         assert.ok(entry.python, `${id}: the Python half is missing. ${REGENERATE}`);
