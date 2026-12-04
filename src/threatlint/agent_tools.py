@@ -266,6 +266,14 @@ def _windows_rooted_without_drive(word: str) -> bool:
     return bool(re.match(r"[\\/](?![\\/])", word))
 
 
+def _windows_drive_relative(word: str) -> bool:
+    """Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32
+    program reads it from its working folder on that drive, which the checks can only assume, and
+    an MSYS2 program reads it another way again (it finds nothing where Win32 finds a file). The
+    Workbench's windowsDriveRelative is the same."""
+    return bool(re.match(r"[A-Za-z]:(?![\\/])", word))
+
+
 def _windows_climbs_above_volume(repo_root: str, word: str) -> bool:
     """Whether a relative word (no drive, not rooted) has a ".." that goes above the drive or share
     root of the root's full path, walked part by part from there. The checks (_windows_reading) and
@@ -433,6 +441,11 @@ def _check_file_list_option(program: str, argument: str) -> None:
 def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     if argument.startswith(_BLOCKED_OPTION_PREFIXES) or argument in _BLOCKED_OPTIONS:
         raise ValueError("command not permitted — unsafe inspection option")
+    # Nobody writes a drive-relative word honestly, and the checks and the programs do not read it
+    # alike, so for a program other than git it is refused whole at every root, before anything
+    # looks it up; one with a separator after the colon (Q:/x) is judged as any other word.
+    if _WINDOWS and program != "git" and _windows_drive_relative(argument):
+        raise ValueError(_OUTSIDE)
     # On Windows a word is looked up in the form the started program opens, never as written.
     form = argument
     if _WINDOWS:

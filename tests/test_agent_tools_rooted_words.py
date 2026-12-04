@@ -374,22 +374,23 @@ CORPUS = [
     # a value attached to an option (the option tables will judge it).
     ("cat '..\\c\\Windows\\win.ini'", "runs", "runs"),
     ("grep --file=../c/Windows/win.ini x src", "runs", "runs"),
-    # A word that names a drive: an MSYS2 program never climbs past that drive's root through its
-    # mount table (the measurement above), so its ".." is judged as Win32 reads it, at every root.
-    ("cat Q:../c/x", "outside", "runs"),
-    ("cat Q:src/../../c/x", "outside", "runs"),
-    ("cat Q:..", "outside", "runs"),
-    ("cat C:../../../tl-fake/repo/src/app.py", "runs", "outside"),
-    # A drive-relative word (a drive letter and a colon with no separator after it) that holds no
-    # slash and names nothing that exists is not judged, and one that holds a slash is judged on
-    # the form Win32 reads, whatever the program reads; a search pattern spelled so is a word too.
-    ("cat Q:x", "runs", "runs"),
-    ("cat Q:src/app.py", "outside", "runs"),
-    ("cat C:src/app.py", "runs", "outside"),
-    ("cat 'Q:..\\c\\x'", "runs", "runs"),
-    ("ls Q:", "outside", "runs"),
-    ("grep -rn 'a:hover' src", "runs", "runs"),
-    ("find . -name 'x:y'", "runs", "runs"),
+    # A drive-relative word (a drive letter and a colon with no separator after it) is read from
+    # a per-drive working folder, and the checks, a Win32 program and an MSYS2 program do not read
+    # it alike; nobody writes one honestly, so for a program other than git it is refused at every
+    # root, a search pattern spelled so included. An agent writes the path relative to the folder
+    # (src/app.py) or with a separator after the colon (Q:/src/app.py), and a pattern in brackets.
+    ("cat Q:../c/x", "outside", "outside"),
+    ("cat Q:src/../../c/x", "outside", "outside"),
+    ("cat Q:..", "outside", "outside"),
+    ("cat C:../../../tl-fake/repo/src/app.py", "outside", "outside"),
+    ("cat Q:x", "outside", "outside"),
+    ("cat Q:src/app.py", "outside", "outside"),
+    ("cat C:src/app.py", "outside", "outside"),
+    ("cat 'Q:..\\c\\x'", "outside", "outside"),
+    ("ls Q:", "outside", "outside"),
+    ("grep -rn 'a:hover' src", "outside", "outside"),
+    ("find . -name 'x:y'", "outside", "outside"),
+    ("grep -rn '[a]:hover' src", "runs", "runs"),
     # git reads a drive-relative word the Win32 way, as the checks do (the measurement above).
     ("git log -- Q:x", "runs", "runs"),
     ("git log -- Q:../c/x", "outside", "runs"),
@@ -627,6 +628,31 @@ def test_given_a_word_when_asked_whether_it_is_rooted_without_a_drive_then_only_
     word, rooted
 ):
     assert agent_tools._windows_rooted_without_drive(word) is rooted
+
+
+@pytest.mark.parametrize(
+    ("word", "relative"),
+    [
+        ("Q:", True),
+        ("Q:x", True),
+        ("q:..", True),
+        ("Q:../c/x", True),
+        ("Q:..\\c\\x", True),
+        ("a:hover", True),
+        ("Q:/x", False),
+        ("Q:\\x", False),
+        ("QQ:x", False),
+        ("-Q:x", False),
+        ("--file=Q:x", False),
+        ("src/app.py", False),
+        ("//host.invalid/share/x", False),
+        ("", False),
+    ],
+)
+def test_given_a_word_when_asked_whether_it_is_drive_relative_then_only_a_drive_letter_and_a_colon_without_a_separator_count_on_every_system(
+    word, relative
+):
+    assert agent_tools._windows_drive_relative(word) is relative
 
 
 @pytest.mark.parametrize(
