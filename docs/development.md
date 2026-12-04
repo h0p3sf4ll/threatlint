@@ -466,15 +466,35 @@ gets, and an agent writes the relative path or the path with its drive
 letter. For the same reason a path word for a program other than git may not
 climb above the drive or share root with `..` (`../c/x` at `D:\`): Win32
 stops such a `..` at that root, while an MSYS2 program climbs past it to the
-Git installation and the other drives. A word that names a drive (`D:../x`)
-never climbs past that drive's root, in an MSYS2 program either, so it is
-judged as Win32 reads it. After `--` a word that starts with `-` is an
-operand, so on every system one that holds a slash (`-x/../../c/x`) is judged
-whole, as a path. git reads a rooted or climbing word the Win32 way and
-confines its own pathspecs, so it keeps its verdicts;
-`tests/test_agent_tools_rooted_words.py` measures each program on Windows,
-and both suites run a corpus through each validator with the root given as
-text.
+Git installation and the other drives. A drive-relative word (a drive letter
+and a colon with no separator after it: `D:x`, `D:../x`) is read from a
+per-drive working folder, and the checks, a Win32 program and an MSYS2
+program do not read it alike, so for a program other than git it is refused
+at every root, a search pattern spelled so included: an agent writes the path
+relative to the root or with a separator after the colon (`D:/x`), and such a
+pattern with a bracket (`'[a]:b'`). A word with a drive, a colon and a
+separator is judged as any other path word.
+
+On every system a word that starts with `-` is tested for being a path by the
+test every other word gets, and one that is a path gets the same checks,
+after `--` (where it is an operand the program opens) and before it. In the
+command line that test is: it holds a slash, is `.` or `..`, or names
+something that exists, a link included (`cat -- -lnk`); on Windows existence
+is asked of the form Win32 reads, so `-x\..\..\x` is judged when the file it
+names exists, and where it does not an MSYS2 program, which reads such a word
+as Win32 does, finds nothing either. The command line judges the whole word
+only: the value attached to an option (`grep --file=../x`, `grep -e../x`) is
+not judged on its own and waits for the per-program option tables. The
+Workbench also judges every attached value and every tail of a short option
+cluster, after `--` too, so it refuses some words the command line runs
+(`cat -- -x/app.py`, a file under a folder named `-x`);
+`tests/fixtures/bash-word-runtime-differences.json` lists each such row and
+its reason. git reads a rooted or climbing word the Win32 way and confines
+its own pathspecs, so it keeps its verdicts, and the command line never
+judges git's options; `tests/test_agent_tools_rooted_words.py` measures each
+program on Windows, and both suites run a corpus through each validator with
+the root given as text (`tests/test_agent_tools_dash_words.py` runs the
+command line's Linux and macOS path on every system).
 
 ## Find the right source
 
