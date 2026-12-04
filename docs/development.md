@@ -385,6 +385,16 @@ isolation replaces it.
   Grep tool starts `grep`). Programs that are not git keep their
   environment. `tests/fixtures/git-env-table.json` holds the table, and both
   suites compare their runtime with it.
+- The temporary folder: on Windows the command line's Bash tool gives every
+  program it starts the user's own `TEMP` and `TMP`, each only when it names
+  a folder by drive letter or share (the `PYTHONPATH` rule of
+  `src/threatlint/kernel/python_path.py`). Without them Git for Windows makes
+  its temporary files, such as blob contents for a text-conversion driver
+  and signature payloads, in `/tmp` on the drive of its working folder,
+  which may not exist (GitHub's Windows runner) or may belong to another
+  local user. The Workbench gets `TEMP` from Node, which adds it on Windows
+  to an environment that lacks it; on Linux and macOS both runtimes leave
+  git and `sort` to take `/tmp`.
 - The rows: no hook (`core.hooksPath`), no signature program
   (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
   `gpg.ssh.program`), git's own output defaults (`log.showSignature=false`,
