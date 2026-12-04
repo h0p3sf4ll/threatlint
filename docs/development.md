@@ -463,10 +463,13 @@ slash-leading word through its mount table instead (`/c/x` is `C:\x`,
 the program must read a word the same way, so such a word is never taken as
 a path inside the root, at any root: it gets the refusal an outside path
 gets, and an agent writes the relative path or the path with its drive
-letter. git reads it the Win32 way and keeps its verdicts;
-`tests/test_agent_tools_rooted_words.py` measures each program on Windows,
-and both suites run a corpus through each validator with the root given as
-text.
+letter. For the same reason a path word for a program other than git may not
+climb above the drive or share root with `..` (`../c/x` at `D:\`): Win32
+stops such a `..` at that root, while an MSYS2 program climbs past it to the
+Git installation and the other drives. git reads both spellings the Win32 way
+and keeps its verdicts; `tests/test_agent_tools_rooted_words.py` measures
+each program on Windows, and both suites run a corpus through each validator
+with the root given as text.
 
 ## Find the right source
 
