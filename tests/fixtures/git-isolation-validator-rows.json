@@ -1,0 +1,58 @@
+{
+  "about": [
+    "What each runtime's Bash validator does today with the git commands the full git isolation names: the command line (src/threatlint/agent_tools.py, run by tests/test_inspection_git_isolation.py) and the Workbench (web/lib/tools.cjs, run by web/tests/agent-tools-git-isolation-pins.test.cjs). Both suites start no program: a fake stands in for every process.",
+    "'accepted' means a process starts with the command; 'refused' means none starts and the reply starts with 'Error' or 'Tool error'. {outside} is the absolute path of a made-up file outside the selected folder, with forward slashes.",
+    "A reason that starts 'Defect, pinned as it is today:' marks a verdict the full isolation or a later package changes: the row changes in the same commit as the code."
+  ],
+  "rows": [
+    {
+      "id": "status-help",
+      "command": "git status --help",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: git help starts a browser or man; the full isolation refuses --help anywhere after the subcommand (plan step 10)."
+    },
+    {
+      "id": "log-help",
+      "command": "git log --help",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: the same as status --help."
+    },
+    {
+      "id": "show-superproject-working-tree",
+      "command": "git rev-parse --show-superproject-working-tree",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: git starts a child git in the parent folder and prints the enclosing repository's absolute path (plan step 10)."
+    },
+    {
+      "id": "absolute-git-dir",
+      "command": "git rev-parse --absolute-git-dir",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Defect, pinned as it is today: under the full isolation it would print the tool's own folder, so plan step 10 refuses it (--git-dir is refused already)."
+    },
+    {
+      "id": "blame-contents-outside",
+      "command": "git blame --contents={outside} a.txt",
+      "python": "accepted",
+      "workbench": "refused",
+      "reason": "Defect in the command line, pinned as it is today: it judges no path attached to a git option, so git blame prints the outside file as the work-tree version; the Workbench judges every attached value."
+    },
+    {
+      "id": "blame-ignore-revs-file-outside",
+      "command": "git blame --ignore-revs-file={outside} a.txt",
+      "python": "accepted",
+      "workbench": "refused",
+      "reason": "Defect in the command line, pinned as it is today: git repeats the first line of the outside file it cannot read as an object name."
+    },
+    {
+      "id": "blame-S-outside",
+      "command": "git blame -S{outside} a.txt",
+      "python": "accepted",
+      "workbench": "refused",
+      "reason": "Defect in the command line, pinned as it is today: git repeats a line of the outside file it cannot read as graft data."
+    }
+  ]
+}

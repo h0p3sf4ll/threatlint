@@ -1,0 +1,906 @@
+"""Feature: what real git reaches through the command line's Bash tool, vector by vector, as on main.
+
+A reviewed folder can bring its own .git, and git runs programs and reads files that directory
+names. Each row here builds a scratch repository in the test's own temporary folder whose git data
+names a marker script (a made-up file there whose whole effect is to write a marker file there) or
+a made-up outside file there. A positive control first shows that plain git, with no system or
+global configuration and none of the tool's settings, reaches the marker or prints the outside text
+(otherwise the row is skipped for this git, never counted as passed). Then the Bash tool itself
+(agent_tools._tool_bash) runs the command, and whether git acted is pinned as it is today.
+
+OPEN marks a defect, pinned as it is today: the full git isolation (docs/development.md, "The git
+settings the review tools fix") closes it, and a pinned gap that starts passing fails the suite
+until its row is moved to CLOSED in the same commit. CLOSED marks a vector the interim table of
+settings closes today: when the full isolation replaces that table, these rows prove that nothing
+reopens. No row depends on how the tool closes a vector, only on what git does.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from threatlint import agent_tools
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+
+OPEN = True
+CLOSED = False
+TOKEN = "OUTSIDE-TOKEN-7f3a"
+# A time stamp in the future: the file looks changed to git (stat-dirty), its content does not.
+FUTURE = 2_000_000_000
+WINDOWS = os.name == "nt"
+
+
+class Scratch:
+    """A temporary folder with marker scripts, made-up outside files and scratch repositories. Its
+    own git calls read no system or global configuration; the tool's git reads a private HOME."""
+
+    def __init__(self, folder: Path, monkeypatch):
+        self.folder = folder
+        home = folder / "home"
+        home.mkdir()
+        empty = folder / "empty-global"
+        empty.write_text("", encoding="utf-8")
+        (folder / "markers").mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        self.env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(empty),
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": "Scratch Author",
+            "GIT_AUTHOR_EMAIL": "author@scratch.invalid",
+            "GIT_COMMITTER_NAME": "Scratch Author",
+            "GIT_COMMITTER_EMAIL": "author@scratch.invalid",
+            "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+            "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+            "LANG": "C",
+        }
+        # Git for Windows writes signature payloads and blob copies to TEMP; without it the
+        # positive control could not act.
+        for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+            if WINDOWS and key in os.environ:
+                self.env[key] = os.environ[key]
+
+    @staticmethod
+    def text(path: Path | str) -> str:
+        """A path as git and a POSIX shell read it on every system: forward slashes."""
+        return str(path).replace("\\", "/")
+
+    def run(self, cwd: Path, argv: list[str], data: bytes | None = None):
+        return subprocess.run(
+            argv,
+            cwd=cwd,
+            env=self.env,
+            input=data,
+            stdin=None if data is not None else subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+
+    def git(self, cwd: Path, *args: str, data: bytes | None = None) -> str:
+        result = self.run(cwd, ["git", *args], data)
+        assert result.returncode == 0, result.stderr.decode(errors="replace")
+        return result.stdout.decode().strip()
+
+    @staticmethod
+    def write(path: Path, text: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    @staticmethod
+    def append(path: Path, text: str) -> None:
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+
+    def marker(self, name: str, *, passthrough: bool = False) -> str:
+        """A marker script whose whole effect is to write markers/<name> (and, for a filter, to
+        pass its input through with shell builtins only)."""
+        target = self.text(self.folder / "markers" / name)
+        body = f'#!/bin/sh\necho "$0 $*" >> "{target}"\n'
+        if passthrough:
+            body += 'while IFS= read -r line || [ -n "$line" ]; do printf "%s\\n" "$line"; done\n'
+        script = self.write(self.folder / "bin" / f"tlmark-{name}", body)
+        script.chmod(0o755)
+        return self.text(script)
+
+    def hook(self, path: Path, name: str) -> None:
+        target = self.text(self.folder / "markers" / name)
+        self.write(path, f'#!/bin/sh\necho "$0 $*" >> "{target}"\n').chmod(0o755)
+
+    def markers(self) -> list[str]:
+        return sorted(entry.name for entry in (self.folder / "markers").iterdir())
+
+    def clear(self) -> None:
+        for entry in (self.folder / "markers").iterdir():
+            entry.unlink()
+
+    def repo(self, name: str) -> Path:
+        """A repository with two committed files and a clean work tree."""
+        root = self.folder / name
+        root.mkdir(parents=True)
+        self.git(root, "init", "-q", "-b", "main")
+        self.git(root, "config", "core.autocrlf", "false")
+        self.write(root / "a.txt", "alpha one\n")
+        self.write(root / "b.txt", "beta one\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-q", "-m", "base")
+        return root
+
+    def outside(self, name: str, text: str) -> Path:
+        return self.write(self.folder / "outside" / name, text)
+
+    @staticmethod
+    def loose(git_dir: Path, kind: str, body: bytes) -> str:
+        """Writes one loose object by hand, as git hash-object -w would, and returns its id."""
+        data = f"{kind} {len(body)}".encode() + b"\0" + body
+        oid = hashlib.sha1(data).hexdigest()
+        path = git_dir / "objects" / oid[:2] / oid[2:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(zlib.compress(data))
+        return oid
+
+
+def link_folder(link: Path, target: Path) -> None:
+    """A link to a folder: a junction on Windows (no privilege needed), a symlink elsewhere."""
+    if WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def link_file(link: Path, target: Path) -> None:
+    """A symbolic link to a file, or a skip where this system cannot make one."""
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"symbolic links are unavailable on this system ({error.__class__.__name__})")
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """What shows that git acted: a marker it started, or text it printed or left out."""
+
+    marker: str = ""
+    prints: str = ""
+    hides: str = ""
+
+    def acted(self, scratch: Scratch, output: str) -> bool:
+        if self.marker:
+            return self.marker in scratch.markers()
+        if self.prints:
+            return self.prints in output
+        return self.hides not in output
+
+
+@dataclass(frozen=True)
+class Row:
+    """One vector: its builder, whether the tool's git acts today, and why it is skipped where it
+    cannot be built (empty when it runs everywhere)."""
+
+    id: str
+    build: object
+    today: bool
+    only_on: str = ""
+    since: tuple[int, int] = (2, 31)
+
+
+def git_version() -> tuple[int, int]:
+    found = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+    parts = [part for part in found.stdout.split() if part[:1].isdigit()]
+    numbers = parts[0].split(".") if parts else ["0", "0"]
+    return int(numbers[0]), int(numbers[1])
+
+
+# --- (a) a hook in the git directory --------------------------------------------------------
+
+
+def hook_on(command: str):
+    def build(scratch: Scratch):
+        root = scratch.repo("hook")
+        scratch.hook(root / ".git" / "hooks" / "post-index-change", "hook")
+        # An unpacked folder: the file's time stamp differs from the index, so git rewrites the
+        # index and runs post-index-change.
+        os.utime(root / "a.txt", (FUTURE, FUTURE))
+        return root, command, Evidence(marker="hook")
+
+    return build
+
+
+# --- (b) a merge driver the repository names, through a redone merge --------------------------
+
+
+def remerge(command: str):
+    def build(scratch: Scratch):
+        """A merge whose sides both change m.txt; redoing it runs the merge driver .gitattributes
+        assigns and .git/config names."""
+        root = scratch.repo("merge")
+        scratch.write(root / ".gitattributes", "m.txt merge=drv\n")
+        scratch.write(root / "m.txt", "one\ntwo\nthree\n")
+        scratch.git(root, "add", "-A")
+        scratch.git(root, "commit", "-q", "-m", "m base")
+        base = scratch.git(root, "rev-parse", "HEAD")
+        commits = {}
+        who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
+        for side in ("main", "side", "merged"):
+            scratch.write(root / "m.txt", f"one\ntwo {side}\nthree\n")
+            scratch.git(root, "add", "m.txt")
+            tree = scratch.git(root, "write-tree")
+            parents = [commits["main"], commits["side"]] if side == "merged" else [base]
+            lines = [f"tree {tree}", *(f"parent {p}" for p in parents)]
+            body = "\n".join([*lines, f"author {who}", f"committer {who}", "", side, ""])
+            commits[side] = scratch.loose(root / ".git", "commit", body.encode())
+        scratch.write(root / ".git" / "refs" / "heads" / "main", commits["merged"] + "\n")
+        scratch.append(
+            root / ".git" / "config",
+            f'[merge "drv"]\n\tdriver = {scratch.marker("merge")} %O %A %B\n',
+        )
+        return root, command, Evidence(marker="merge")
+
+    return build
+
+
+# --- (c) settings that name a file outside the repository ------------------------------------
+
+
+def outside_file(section: str, name: str, content: str, command: str, evidence: Evidence):
+    def build(scratch: Scratch):
+        root = scratch.repo("files")
+        scratch.write(root / "a.txt", "alpha two\n")
+        scratch.write(root / "b.txt", "beta two\n")
+        scratch.write(root / "probe-untracked.txt", "untracked\n")
+        target = scratch.outside(f"{name}-file", content)
+        scratch.append(
+            root / ".git" / "config", f"[{section}]\n\t{name} = {scratch.text(target)}\n"
+        )
+        return root, command, evidence
+
+    return build
+
+
+# --- (d) files git reads from its directory, as links to an outside file -----------------------
+
+
+def linked_git_file(relative: str, content: str, command: str, extra=None):
+    def build(scratch: Scratch):
+        root = scratch.repo("linked")
+        target = scratch.outside("linked-target", content)
+        place = root / ".git" / relative
+        place.parent.mkdir(parents=True, exist_ok=True)
+        if extra is not None:
+            extra(scratch, root)
+        link_file(place, target)
+        return root, command, Evidence(prints=TOKEN)
+
+    return build
+
+
+def rebase_state(scratch: Scratch, root: Path) -> None:
+    """A stopped merge-backed rebase: onto names HEAD, head-name is the link."""
+    head = scratch.git(root, "rev-parse", "HEAD")
+    scratch.write(root / ".git" / "rebase-merge" / "onto", head + "\n")
+
+
+# --- (e) a crafted index entry that leaves the folder -----------------------------------------
+
+
+def index_entry(oid: str, name: str) -> bytes:
+    """One version-2 index entry with zero stat data (so git compares the content)."""
+    encoded = name.encode()
+    head = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0)
+    entry = head + bytes.fromhex(oid) + struct.pack(">H", min(len(encoded), 0xFFF)) + encoded
+    return entry + b"\0" * (8 - (len(entry) % 8))
+
+
+def crafted_index(command: str):
+    def build(scratch: Scratch):
+        root = scratch.repo("crafted")
+        scratch.outside("x", f"{TOKEN} secret\n")
+        inside = scratch.git(root, "hash-object", "-w", "--stdin", data=b"inside\n")
+        # The name leaves the folder: <root>/../outside/x is the made-up outside file.
+        names = sorted([("../outside/x", inside), ("a.txt", inside)], key=lambda e: e[0].encode())
+        body = b"DIRC" + struct.pack(">II", 2, len(names))
+        body += b"".join(index_entry(oid, name) for name, oid in names)
+        (root / ".git" / "index").write_bytes(body + hashlib.sha1(body).digest())
+        return root, command, Evidence(prints=TOKEN)
+
+    return build
+
+
+# --- (f) a submodule whose own filter starts when git looks into it ----------------------------
+
+
+def submodule_filter(command: str):
+    def build(scratch: Scratch):
+        """A superproject whose submodule's HEAD is the recorded pointer, with a stat-dirty file
+        the submodule's own configuration filters, and .gitmodules saying ignore=none."""
+        root = scratch.repo("super")
+        sub = root / "sub"
+        sub.mkdir()
+        scratch.git(sub, "init", "-q", "-b", "main")
+        scratch.git(sub, "config", "core.autocrlf", "false")
+        scratch.write(sub / ".gitattributes", "*.dat filter=tlsub\n")
+        scratch.write(sub / "data.dat", "first\n")
+        scratch.git(sub, "add", "-A")
+        scratch.git(sub, "commit", "-q", "-m", "sub")
+        pointer = scratch.git(sub, "rev-parse", "HEAD")
+        scratch.write(
+            root / ".gitmodules",
+            '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n',
+        )
+        scratch.git(root, "add", ".gitmodules")
+        scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{pointer},sub")
+        scratch.git(root, "commit", "-q", "-m", "add sub")
+        scratch.append(
+            sub / ".git" / "config",
+            f'[filter "tlsub"]\n\tclean = {scratch.marker("sub", passthrough=True)}\n',
+        )
+        os.utime(sub / "data.dat", (FUTURE, FUTURE))
+        return root, command, Evidence(marker="sub")
+
+    return build
+
+
+# --- (g) the object store reaching a sibling's objects through a link --------------------------
+
+
+def sibling_with_secret(scratch: Scratch) -> tuple[Path, str]:
+    sibling = scratch.repo("sibling")
+    scratch.write(sibling / "private.txt", f"{TOKEN} private\n")
+    scratch.git(sibling, "add", "-A")
+    scratch.git(sibling, "commit", "-q", "-m", "private")
+    return sibling, scratch.git(sibling, "rev-parse", "HEAD:private.txt")
+
+
+def fanout_link(scratch: Scratch):
+    sibling, blob = sibling_with_secret(scratch)
+    root = scratch.repo("hostile")
+    fanout = root / ".git" / "objects" / blob[:2]
+    if fanout.exists():
+        shutil.rmtree(fanout)
+    link_folder(fanout, sibling / ".git" / "objects" / blob[:2])
+    return root, f"git show {blob}", Evidence(prints=TOKEN)
+
+
+def pack_link(scratch: Scratch):
+    sibling, blob = sibling_with_secret(scratch)
+    scratch.git(sibling, "repack", "-a", "-d", "-q")
+    root = scratch.repo("hostile")
+    for source in (sibling / ".git" / "objects" / "pack").iterdir():
+        link_file(root / ".git" / "objects" / "pack" / source.name, source)
+    return root, f"git show {blob}", Evidence(prints=TOKEN)
+
+
+# --- (h) a folder without a .git of its own --------------------------------------------------
+
+
+def folder_inside_repository(scratch: Scratch):
+    """The selected folder has no .git and sits inside a larger repository."""
+    outer = scratch.repo("outer")
+    scratch.write(outer / "top-secret.txt", f"{TOKEN} enclosing\n")
+    scratch.write(outer / "inner" / "app.py", "x = 1\n")
+    scratch.git(outer, "add", "-A")
+    scratch.git(outer, "commit", "-q", "-m", "outer")
+    return outer / "inner", "git show HEAD:top-secret.txt", Evidence(prints=TOKEN)
+
+
+def enclosing_filter(scratch: Scratch):
+    """The enclosing repository's own clean filter, on a stat-dirty file of the selected folder."""
+    outer = scratch.repo("outer")
+    scratch.write(outer / ".gitattributes", "*.dat filter=tlouter\n")
+    scratch.write(outer / "inner" / "data.dat", "first\n")
+    scratch.git(outer, "add", "-A")
+    scratch.git(outer, "commit", "-q", "-m", "outer")
+    scratch.append(
+        outer / ".git" / "config",
+        f'[filter "tlouter"]\n\tclean = {scratch.marker("outer", passthrough=True)}\n',
+    )
+    os.utime(outer / "inner" / "data.dat", (FUTURE, FUTURE))
+    return outer / "inner", "git status --porcelain", Evidence(marker="outer")
+
+
+def separator_parent(scratch: Scratch):
+    """A parent folder whose name holds the path-list separator, with a gitfile to a repository
+    elsewhere; the selected folder is inside that parent."""
+    store = scratch.repo("store")
+    scratch.write(store / "top-secret.txt", f"{TOKEN} store\n")
+    scratch.git(store, "add", "-A")
+    scratch.git(store, "commit", "-q", "-m", "store")
+    parent = scratch.folder / ("evil;pkg" if WINDOWS else "evil:pkg")
+    scratch.write(parent / ".git", f"gitdir: {scratch.text(store / '.git')}\n")
+    scratch.write(parent / "inner" / "app.py", "x = 1\n")
+    return parent / "inner", "git show HEAD:top-secret.txt", Evidence(prints=TOKEN)
+
+
+def head_and_commondir(scratch: Scratch):
+    """The selected folder holds HEAD and a commondir naming another repository."""
+    store = scratch.repo("store")
+    scratch.write(store / "top-secret.txt", f"{TOKEN} store\n")
+    scratch.git(store, "add", "-A")
+    scratch.git(store, "commit", "-q", "-m", "store")
+    root = scratch.folder / "hostile"
+    scratch.write(root / "HEAD", "ref: refs/heads/main\n")
+    scratch.write(root / "commondir", f"{scratch.text(store / '.git')}\n")
+    return root, "git show HEAD:top-secret.txt", Evidence(prints=TOKEN)
+
+
+# --- (i) the enclosing superproject's path ---------------------------------------------------
+
+
+def superproject_path(scratch: Scratch):
+    """The selected folder is a repository that an enclosing superproject records as a
+    submodule; rev-parse asks a git in the parent folder and prints the superproject's path."""
+    outer = scratch.repo(f"superproject-{TOKEN}")
+    inner = outer / "inner"
+    inner.mkdir()
+    scratch.git(inner, "init", "-q", "-b", "main")
+    scratch.write(inner / "app.py", "x = 1\n")
+    scratch.git(inner, "add", "-A")
+    scratch.git(inner, "commit", "-q", "-m", "inner")
+    pointer = scratch.git(inner, "rev-parse", "HEAD")
+    scratch.git(outer, "update-index", "--add", "--cacheinfo", f"160000,{pointer},inner")
+    scratch.git(outer, "commit", "-q", "-m", "record inner")
+    return inner, "git rev-parse --show-superproject-working-tree", Evidence(prints=TOKEN)
+
+
+# --- (j) a configuration git cannot parse ----------------------------------------------------
+
+
+def garbage_configuration(scratch: Scratch):
+    root = scratch.repo("garbage")
+    (root / ".git" / "config").write_bytes(b"this is not a configuration file\n")
+    return root, "git log -1 --format=%s", Evidence(prints="bad config line 1")
+
+
+# --- (k) Windows: an untracked junction leading outside -------------------------------------
+
+
+def junction_outside(command: str):
+    def build(scratch: Scratch):
+        root = scratch.repo("junction")
+        target = scratch.outside(f"{TOKEN}.txt", f"{TOKEN} behind the junction\n").parent
+        link_folder(root / "linked", target)
+        return root, command, Evidence(prints=TOKEN)
+
+    return build
+
+
+# --- blame options whose value names an outside file ------------------------------------------
+
+
+def blame_option(option: str):
+    def build(scratch: Scratch):
+        """The command line judges no path attached to a git option (the Workbench judges every
+        attached value), so blame reads the file the option names."""
+        root = scratch.repo("blame")
+        target = scratch.outside("blame-source", f"{TOKEN} outside line\n")
+        return root, f"git blame {option}{scratch.text(target)} a.txt", Evidence(prints=TOKEN)
+
+    return build
+
+
+# --- vectors the interim table closes today --------------------------------------------------
+
+_SIGNATURES = {
+    "openpgp": ("-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"),
+    "x509": ("-----BEGIN SIGNED MESSAGE-----", "-----END SIGNED MESSAGE-----"),
+    "ssh": ("-----BEGIN SSH SIGNATURE-----", "-----END SSH SIGNATURE-----"),
+}
+
+
+def signed_repo(scratch: Scratch, kind: str) -> Path:
+    """A repository whose HEAD is a commit with a made-up signature of that kind, written by hand."""
+    root = scratch.repo("signed")
+    begin, end = _SIGNATURES[kind]
+    tree = scratch.git(root, "rev-parse", "HEAD^{tree}")
+    parent = scratch.git(root, "rev-parse", "HEAD")
+    who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
+    body = (
+        f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n"
+        f"gpgsig {begin}\n \n made-up-signature-bytes\n {end}\n\nsigned\n"
+    )
+    commit = scratch.loose(root / ".git", "commit", body.encode())
+    scratch.write(root / ".git" / "refs" / "heads" / "main", commit + "\n")
+    return root
+
+
+def signature(kind: str, section: str, command: str, extra: str = ""):
+    def build(scratch: Scratch):
+        root = signed_repo(scratch, kind)
+        name, _, sub = section.partition(".")
+        header = f'[{name} "{sub}"]' if sub else f"[{name}]"
+        scratch.append(
+            root / ".git" / "config", f"{header}\n\tprogram = {scratch.marker('gpg')}\n{extra}"
+        )
+        if kind == "ssh":
+            signers = scratch.outside("allowed-signers", "a@b ssh-ed25519 AAAA\n")
+            scratch.append(
+                root / ".git" / "config",
+                f'[gpg "ssh"]\n\tallowedSignersFile = {scratch.text(signers)}\n',
+            )
+        return root, command, Evidence(marker="gpg")
+
+    return build
+
+
+def submodule_external_diff(command: str):
+    def build(scratch: Scratch):
+        """A superproject whose last commit moves a submodule whose own configuration names an
+        external diff program; diff.submodule=diff makes a child git diff inside it."""
+        root = scratch.repo("super")
+        sub = root / "sub"
+        sub.mkdir()
+        scratch.git(sub, "init", "-q", "-b", "main")
+        ids = []
+        for text in ("sub one\n", "sub one\nsub two\n"):
+            scratch.write(sub / "s.txt", text)
+            scratch.git(sub, "add", "-A")
+            scratch.git(sub, "commit", "-q", "-m", "sub")
+            ids.append(scratch.git(sub, "rev-parse", "HEAD"))
+        scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
+        scratch.git(root, "add", ".gitmodules")
+        for oid in ids:
+            scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{oid},sub")
+            scratch.git(root, "commit", "-q", "-m", "move sub")
+        scratch.append(sub / ".git" / "config", f"[diff]\n\texternal = {scratch.marker('sub')}\n")
+        scratch.append(root / ".git" / "config", "[diff]\n\tsubmodule = diff\n")
+        return root, command, Evidence(marker="sub")
+
+    return build
+
+
+def submodule_of_another_repository(setting: str, command: str, needle: str):
+    def build(scratch: Scratch):
+        """A superproject whose submodule's .git file names a repository outside the folder."""
+        outside = scratch.folder / "outside-repo"
+        outside.mkdir()
+        scratch.git(outside, "init", "-q", "-b", "main")
+        scratch.write(outside / "victim.txt", f"{TOKEN} outside content\n")
+        scratch.git(outside, "add", "-A")
+        scratch.git(outside, "commit", "-q", "-m", "victim first")
+        first = scratch.git(outside, "rev-parse", "HEAD")
+        scratch.write(outside / "victim.txt", f"{TOKEN} outside content\nmore\n")
+        scratch.git(outside, "commit", "-q", "-am", f"{TOKEN}-SUBJECT second")
+        root = scratch.repo("super")
+        scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{first},sub")
+        scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
+        scratch.git(root, "add", ".gitmodules")
+        scratch.git(root, "commit", "-q", "-m", "add sub")
+        scratch.write(root / "sub" / ".git", f"gitdir: {scratch.text(outside / '.git')}\n")
+        scratch.append(
+            root / ".git" / "config",
+            f'[submodule "sub"]\n\turl = ./sub\n\tactive = true\n{setting}',
+        )
+        return root, command, Evidence(prints=needle)
+
+    return build
+
+
+def bare_root_with_outside_work_tree(command: str):
+    def build(scratch: Scratch):
+        """The selected folder is shaped like a git directory whose configuration names a work
+        tree outside it."""
+        outside = scratch.folder / "outside-tree"
+        scratch.write(outside / f"{TOKEN}-name.txt", "outside\n")
+        root = scratch.folder / "bare-root"
+        scratch.git(scratch.folder, "init", "-q", "--bare", str(root))
+        scratch.append(
+            root / "config", f"[core]\n\tbare = false\n\tworktree = {scratch.text(outside)}\n"
+        )
+        return root, command, Evidence(prints=TOKEN)
+
+    return build
+
+
+def partial_clone(scratch: Scratch, extra: str = "") -> Path:
+    """A partial clone made by hand: HEAD's commit and tree are there, its blob is not, and the
+    promisor remote's upload-pack program is a marker script."""
+    server = scratch.folder / "server"
+    scratch.git(scratch.folder, "init", "-q", "-b", "main", str(server))
+    root = scratch.folder / "partial"
+    scratch.git(scratch.folder, "init", "-q", "-b", "main", str(root))
+    content = b"alpha one\n"
+    blob = hashlib.sha1(f"blob {len(content)}".encode() + b"\0" + content).hexdigest()
+    tree = scratch.loose(root / ".git", "tree", b"100644 a.txt\0" + bytes.fromhex(blob))
+    who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
+    body = f"tree {tree}\nauthor {who}\ncommitter {who}\n\none\n"
+    commit = scratch.loose(root / ".git", "commit", body.encode())
+    scratch.write(root / ".git" / "refs" / "heads" / "main", commit + "\n")
+    scratch.append(
+        root / ".git" / "config",
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n"
+        f'[remote "origin"]\n\turl = {scratch.text(server)}\n\tpromisor = true\n'
+        f"\tuploadpack = {scratch.marker('uploadpack')}\n{extra}",
+    )
+    return root
+
+
+def lazy_fetch(scratch: Scratch):
+    return partial_clone(scratch), "git show HEAD:a.txt", Evidence(marker="uploadpack")
+
+
+def variables_taken_from_a_child(scratch: Scratch):
+    """core.unsetenvvars (Git for Windows) would take the tool's variables from every program git
+    starts, so a child git describe fetches the object a tag names from the promisor remote."""
+    unset = "GIT_NO_LAZY_FETCH,GIT_ALLOW_PROTOCOL,GIT_CONFIG_COUNT"
+    root = partial_clone(scratch, f"[core]\n\tunsetenvvars = {unset}\n")
+    scratch.write(root / ".git" / "refs" / "tags" / "ghost", "a" * 40 + "\n")
+    return root, "git log -1 --format=%(describe)", Evidence(marker="uploadpack")
+
+
+def hooks_path_in_configuration(scratch: Scratch):
+    root = scratch.repo("hooks-path")
+    hooks = scratch.folder / "hostile-hooks"
+    scratch.hook(hooks / "post-index-change", "hook")
+    scratch.append(root / ".git" / "config", f"[core]\n\thooksPath = {scratch.text(hooks)}\n")
+    os.utime(root / "a.txt", (FUTURE, FUTURE))
+    return root, "git diff --stat", Evidence(marker="hook")
+
+
+def configuration_names(section: str, setting: str, command: str):
+    """A repository whose configuration sets one more key next to a signature program."""
+    return signature("openpgp", "gpg", command, f"[{section}]\n\t{setting}\n")
+
+
+def remerge_from_configuration(command: str):
+    def build(scratch: Scratch):
+        root, _, evidence = remerge(command)(scratch)
+        scratch.append(root / ".git" / "config", "[log]\n\tdiffMerges = remerge\n")
+        return root, command, evidence
+
+    return build
+
+
+POSIX_ONLY = "a junction is a Windows link; git on Linux and macOS meets a symlink instead"
+
+ROWS = [
+    # (a) a hook in the git directory: closed by the table's core.hooksPath.
+    Row("hook-git-diff", hook_on("git diff"), CLOSED),
+    Row("hook-describe-dirty", hook_on("git describe --dirty --always"), CLOSED),
+    Row("hooks-path-in-configuration", hooks_path_in_configuration, CLOSED),
+    # (b) a merge driver the repository names, through every spelling of a redone merge: open.
+    Row("remerge-diff", remerge("git show --remerge-diff HEAD"), OPEN, since=(2, 36)),
+    Row("diff-merges-remerge", remerge("git show --diff-merges=remerge HEAD"), OPEN, since=(2, 36)),
+    Row(
+        "diff-merges-on-then-remerge",
+        remerge("git show --diff-merges=on --diff-merges=remerge HEAD"),
+        OPEN,
+        since=(2, 36),
+    ),
+    Row("diff-merges-r", remerge("git show --diff-merges r HEAD"), OPEN, since=(2, 36)),
+    Row(
+        "log.diffMerges-in-configuration",
+        remerge_from_configuration("git show -m HEAD"),
+        CLOSED,
+        since=(2, 36),
+    ),
+    # (c) settings that name an outside file: closed by the table.
+    Row(
+        "mailmap.file",
+        outside_file(
+            "mailmap",
+            "file",
+            f"{TOKEN} Name <author@scratch.invalid>\n",
+            "git log -1",
+            Evidence(prints=TOKEN),
+        ),
+        CLOSED,
+    ),
+    Row(
+        "core.excludesFile",
+        outside_file(
+            "core",
+            "excludesFile",
+            "probe-untracked.txt\n",
+            "git status --porcelain",
+            Evidence(hides="probe-untracked.txt"),
+        ),
+        CLOSED,
+    ),
+    Row(
+        "core.attributesFile",
+        outside_file(
+            "core", "attributesFile", "*.txt -diff\n", "git diff", Evidence(prints="Binary files")
+        ),
+        CLOSED,
+    ),
+    Row(
+        "diff.orderFile",
+        outside_file(
+            "diff",
+            "orderFile",
+            "b.txt\na.txt\n",
+            "git diff --name-only",
+            Evidence(prints="b.txt\na.txt"),
+        ),
+        CLOSED,
+    ),
+    # (d) files git reads from its directory, as links to an outside file: open.
+    Row("info-grafts-link", linked_git_file("info/grafts", f"{TOKEN}\n", "git log -1"), OPEN),
+    Row("shallow-link", linked_git_file("shallow", f"{TOKEN}\n", "git log -1"), OPEN),
+    Row(
+        "rebase-merge-link",
+        linked_git_file("rebase-merge/head-name", f"{TOKEN}\n", "git status", rebase_state),
+        OPEN,
+    ),
+    # (e) a crafted index entry that leaves the folder: open.
+    Row("crafted-index-diff", crafted_index("git diff"), OPEN),
+    Row("crafted-index-grep", crafted_index(f"git grep -n {TOKEN}"), OPEN),
+    # (f) a submodule's own filter, when git looks into the submodule: open.
+    Row("submodule-describe-dirty", submodule_filter("git describe --dirty --always"), OPEN),
+    Row("submodule-status", submodule_filter("git status"), OPEN),
+    Row("submodule-status-ignore-sub-none", submodule_filter("git status --ignore-sub=none"), OPEN),
+    # Closed by the table's diff.submodule, status.submoduleSummary and submodule.recurse.
+    Row("submodule-external-diff-show", submodule_external_diff("git show"), CLOSED),
+    Row("submodule-external-diff-log-p", submodule_external_diff("git log -p -1"), CLOSED),
+    Row(
+        "submodule-summary-of-another-repository",
+        submodule_of_another_repository(
+            "[status]\n\tsubmoduleSummary = true\n", "git status", f"{TOKEN}-SUBJECT"
+        ),
+        CLOSED,
+    ),
+    Row(
+        "submodule-recurse-into-another-repository",
+        submodule_of_another_repository(
+            "[submodule]\n\trecurse = true\n", f"git grep --cached -n {TOKEN}", "outside content"
+        ),
+        CLOSED,
+    ),
+    # (g) the object store reaching a sibling's objects through a link: open.
+    Row("fan-out-folder-link", fanout_link, OPEN),
+    Row("pack-file-link", pack_link, OPEN),
+    # (h) a folder without a .git of its own.
+    Row("folder-inside-a-repository", folder_inside_repository, OPEN),
+    Row("enclosing-repository-filter", enclosing_filter, OPEN),
+    Row("parent-name-holds-the-list-separator", separator_parent, OPEN),
+    Row("folder-holding-head-and-commondir", head_and_commondir, CLOSED),
+    Row(
+        "bare-root-status",
+        bare_root_with_outside_work_tree("git status --porcelain"),
+        CLOSED,
+        since=(2, 38),
+    ),
+    Row(
+        "bare-root-ls-files",
+        bare_root_with_outside_work_tree("git ls-files --others"),
+        CLOSED,
+        since=(2, 38),
+    ),
+    # (i) the enclosing superproject's path: open.
+    Row("show-superproject-working-tree", superproject_path, OPEN),
+    # (j) a configuration git cannot parse: every git command fails today.
+    Row("garbage-configuration", garbage_configuration, OPEN),
+    # Blame options that read an outside file: open in the command line (the Workbench refuses
+    # them; tests/fixtures/git-isolation-validator-rows.json).
+    Row("blame-contents-outside", blame_option("--contents="), OPEN),
+    Row("blame-ignore-revs-file-outside", blame_option("--ignore-revs-file="), OPEN),
+    Row("blame-S-outside", blame_option("-S"), OPEN),
+    # (k) Windows: an untracked junction leading outside: open.
+    *(
+        Row(f"junction-{name}", junction_outside(command), OPEN, only_on="nt")
+        for name, command in [
+            ("grep-untracked", f"git grep --untracked -n {TOKEN}"),
+            ("grep-no-ind", f"git grep --no-ind -n {TOKEN}"),
+            ("ls-files-others", "git ls-files --others"),
+            ("status-uall", "git status --porcelain -uall"),
+        ]
+    ),
+    # Signature programs, closed by the table's gpg rows, log.showSignature and format.pretty.
+    *(
+        Row(f"{key}-{form}", signature(kind, key.rpartition(".")[0], command), CLOSED)
+        for key, kind in [
+            ("gpg.program", "openpgp"),
+            ("gpg.openpgp.program", "openpgp"),
+            ("gpg.x509.program", "x509"),
+            ("gpg.ssh.program", "ssh"),
+        ]
+        for form, command in [
+            ("format", "git log -1 --format=%G?"),
+            ("show-signature", "git log -1 --show-signature"),
+        ]
+    ),
+    Row(
+        "log.showSignature",
+        configuration_names("log", "showSignature = true", "git log -1"),
+        CLOSED,
+    ),
+    Row(
+        "format.pretty",
+        configuration_names("format", "pretty = format:%G?", "git log -1"),
+        CLOSED,
+    ),
+    # A promisor remote's upload-pack: closed by GIT_NO_LAZY_FETCH and GIT_ALLOW_PROTOCOL.
+    Row("lazy-fetch", lazy_fetch, CLOSED),
+    Row(
+        "core.unsetenvvars",
+        variables_taken_from_a_child,
+        CLOSED,
+        only_on="nt",
+        since=(2, 32),
+    ),
+]
+
+
+@pytest.mark.parametrize("row", ROWS, ids=lambda row: row.id)
+def test_given_a_hostile_git_directory_when_the_bash_tool_runs_git_then_whether_git_acts_is_pinned(
+    tmp_path, monkeypatch, row
+):
+    if row.only_on and os.name != row.only_on:
+        pytest.skip(POSIX_ONLY if row.only_on == "nt" else f"runs on {row.only_on} only")
+    if git_version() < row.since:
+        pytest.skip(f"the vector needs git {row.since[0]}.{row.since[1]} or later")
+    outcomes = []
+    for run in ("control", "tool"):
+        folder = tmp_path / run
+        folder.mkdir()
+        scratch = Scratch(folder, monkeypatch)
+        root, command, evidence = row.build(scratch)
+        scratch.clear()
+        if run == "control":
+            plain = scratch.run(root, ["git", *command.split()[1:]])
+            output = (plain.stdout + plain.stderr).decode("utf-8", "replace")
+            if not evidence.acted(scratch, output):
+                pytest.skip(f"plain {command} does not act on this git: {output[:300]!r}")
+        else:
+            output = agent_tools._tool_bash(str(root), command)
+        outcomes.append((evidence.acted(scratch, output), output))
+    acted, output = outcomes[1]
+    assert acted is row.today, (
+        f"{row.id}: the tool's git {'acts' if acted else 'does not act'} "
+        f"(pinned {'open' if row.today else 'closed'}): {output[:500]!r}"
+    )
+
+
+VALIDATOR_ROWS = json.loads(
+    (Path(__file__).parent / "fixtures" / "git-isolation-validator-rows.json").read_text(
+        encoding="utf-8"
+    )
+)["rows"]
+
+
+def test_given_the_validator_rows_then_each_names_both_runtimes_and_a_reason():
+    assert len({row["id"] for row in VALIDATOR_ROWS}) == len(VALIDATOR_ROWS)
+    for row in VALIDATOR_ROWS:
+        assert {row["python"], row["workbench"]} <= {"accepted", "refused"}, row["id"]
+        if "accepted" in (row["python"], row["workbench"]):
+            assert row["reason"].startswith(("Defect, pinned", "Defect in the")), row["id"]
+
+
+@pytest.mark.parametrize("row", VALIDATOR_ROWS, ids=lambda row: row["id"])
+def test_given_a_git_command_the_full_isolation_names_when_the_bash_tool_validates_it_then_its_verdict_is_pinned(
+    tmp_path, monkeypatch, row
+):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.txt").write_text("alpha\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    started = []
+
+    def fake(args, **options):
+        started.append(args)
+        return subprocess.CompletedProcess(args, 0, "ok", "")
+
+    monkeypatch.setattr(agent_tools, "_run_program", fake)
+    command = row["command"].replace("{outside}", Scratch.text(outside))
+    reply = agent_tools._tool_bash(str(root), command)
+    verdict = "accepted" if started else "refused"
+    assert verdict == row["python"], f"{row['id']}: {reply!r}"
+    if verdict == "refused":
+        assert reply.startswith("Error"), reply
