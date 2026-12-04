@@ -27,6 +27,11 @@ DATA = ROOT / "src" / "threatlint" / "data"
 AGENTS = sorted(path.stem for path in (DATA / "agents").glob("*.md"))
 
 SOURCE_COMMAND_SKILLS = {"source-command-fp-review"}
+# Copilot-only skills the owner writes by hand; they have no canonical source and no stub.
+OWNER_COPILOT_SKILLS = (
+    ".github/skills/discover-application-threat-model/SKILL.md",
+    ".github/skills/threat-model-report/SKILL.md",
+)
 COPILOT_FIXED_HEADER = {
     "appsec-ai-security-reviewer",
     "appsec-business-logic-reviewer",
@@ -129,7 +134,7 @@ def test_given_a_codex_agent_copy_when_parsed_then_it_has_exactly_three_keys(age
     ("folder", "pattern", "count"),
     [
         (".agents/skills", "*/SKILL.md", 29),
-        (".github/skills", "*/SKILL.md", 28),
+        (".github/skills", "*/SKILL.md", 30),
         (".codex/skills", "*/SKILL.md", 24),
         (".claude/skills", "*/SKILL.md", 28),
     ],
@@ -428,6 +433,50 @@ def test_given_a_listed_exception_whose_file_is_gone_when_checked_then_it_is_rep
         "missing",
         ".github/agents/appsec-iac-reviewer.agent.md is listed in HAND_MAINTAINED but is missing",
     ]
+
+
+def test_given_the_owners_copilot_skills_when_checked_then_neither_is_reported(mirrors, repo):
+    assert all((repo / path).is_file() for path in OWNER_COPILOT_SKILLS)
+
+    assert mirrors.check(repo) == []
+
+
+def test_given_the_owners_copilot_skills_when_every_mirror_is_rewritten_then_both_stay_byte_for_byte(
+    mirrors, repo
+):
+    owned = {path: (repo / path).read_bytes() for path in OWNER_COPILOT_SKILLS}
+    for path in mirrors.expected_files(repo):
+        (repo / path).unlink()
+
+    written = mirrors.write(repo)
+
+    assert not set(written) & set(OWNER_COPILOT_SKILLS)
+    assert {path: (repo / path).read_bytes() for path in OWNER_COPILOT_SKILLS} == owned
+    assert mirrors.check(repo) == []
+
+
+def test_given_one_owner_copilot_skill_is_gone_when_checked_then_it_is_a_missing_exception(
+    mirrors, repo
+):
+    (repo / OWNER_COPILOT_SKILLS[1]).unlink()
+
+    assert mirrors.check(repo) == [
+        f"{OWNER_COPILOT_SKILLS[1]} is listed in UNGENERATED_ALLOWED but is missing"
+    ]
+
+
+def test_given_a_made_up_skill_under_github_skills_when_checked_then_it_is_still_unexpected(
+    mirrors, repo
+):
+    stray = repo / ".github/skills/owner-notes/SKILL.md"
+    stray.parent.mkdir()
+    stray.write_bytes(b"---\nname: owner-notes\n---\nSynthetic notes.\n")
+
+    assert mirrors.check(repo) == [
+        ".github/skills/owner-notes/SKILL.md is unexpected: no rule or exception names it"
+    ]
+    assert mirrors.write(repo) == []
+    assert stray.read_bytes() == b"---\nname: owner-notes\n---\nSynthetic notes.\n"
 
 
 def test_given_a_changed_canonical_agent_when_written_then_hand_maintained_copies_stay(

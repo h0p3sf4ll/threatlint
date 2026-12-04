@@ -97,6 +97,12 @@ UNGENERATED_ALLOWED: dict[str, str] = {
         "the packaged fp-review command with the codex provider, written by hand; the only Codex "
         "skill that routes SCTASK records (sign-off item CMD-04)"
     ),
+    ".github/skills/discover-application-threat-model/SKILL.md": (
+        "a Copilot-only skill the owner maintains by hand, with no canonical source"
+    ),
+    ".github/skills/threat-model-report/SKILL.md": (
+        "a Copilot-only skill the owner maintains by hand, with no canonical source"
+    ),
 }
 
 # Agents whose Copilot copy is the fixed header below plus the canonical body. A Copilot copy gets
