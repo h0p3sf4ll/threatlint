@@ -14,7 +14,7 @@ import os
 import shlex
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -323,6 +323,32 @@ CORPUS = [
     ("git shortlog -- /x", "outside", "runs"),
     ("git grep -n /api", "outside", "runs"),
     ("git rev-list HEAD -- /x", "outside", "runs"),
+    # A relative word whose ".." goes above the drive root: the checks stop each ".." there, as
+    # Win32 does, while an MSYS2 program climbs to / (its installation) and goes on from there
+    # (../c/x is C:\x, ../tmp the user's temporary folder).
+    # Defect, pinned as it is today: at a drive root each of these is a path inside it.
+    ("cat ../c/Windows/win.ini", "outside", "runs"),
+    ("cat src/../../c/Users/me/.ssh/id_rsa", "outside", "runs"),
+    ("ls ..", "outside", "runs"),
+    ("find .. -name x", "outside", "runs"),
+    ("cat ../tmp/x", "outside", "runs"),
+    ("cat ../dev/clipboard", "outside", "runs"),
+    ("head -n 1 ../../../c/Windows/win.ini", "outside", "runs"),
+    ("grep -rn x ../c/Users", "outside", "runs"),
+    ("cat ..//c/Windows/win.ini", "outside", "runs"),
+    ("cat '../c/Windows/win.ini'", "outside", "runs"),
+    ("wc -l ./../c/Windows/win.ini", "outside", "runs"),
+    # Defect, pinned as it is today: climbing above the drive and coming back down to the folder
+    # is a path inside it on Win32's reading, at an ordinary folder too.
+    ("cat ../../../../tl-fake/repo/src/app.py", "runs", "runs"),
+    ("cat '..\\..\\..\\..\\tl-fake\\repo\\src\\app.py'", "runs", "runs"),
+    # Not judged as a path: a backslash word without a slash that names nothing that exists, and
+    # a value attached to an option (the option tables will judge it).
+    ("cat '..\\c\\Windows\\win.ini'", "runs", "runs"),
+    ("grep --file=../c/Windows/win.ini x src", "runs", "runs"),
+    # git reads ".." the Win32 way, as the checks do (the measurement above).
+    ("git log -- ../c/x", "outside", "runs"),
+    ("git ls-files ..", "outside", "runs"),
 ]
 # Words whose Win32 reading the stand-in answers as present: a backslash-leading word without a
 # slash is taken as a path only when it names something that exists.
@@ -330,6 +356,9 @@ PRESENT = {
     "cat '\\Windows\\win.ini'": ["\\Windows\\win.ini"],
     "ls '\\'": ["\\"],
     "cat '\\tl-fake\\repo\\src\\app.py'": ["\\tl-fake\\repo\\src\\app.py"],
+    "cat '..\\..\\..\\..\\tl-fake\\repo\\src\\app.py'": [
+        "..\\..\\..\\..\\tl-fake\\repo\\src\\app.py"
+    ],
 }
 
 
@@ -444,19 +473,16 @@ def test_given_a_word_when_asked_whether_it_is_rooted_without_a_drive_then_only_
     assert agent_tools._windows_rooted_without_drive(word) is rooted
 
 
-@pytest.mark.parametrize("word", ROOTED_WORDS)
-def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_name_it_then_cat_is_refused_and_git_keeps_the_containment_verdict(
-    text_file_system, monkeypatch, word
-):
-    # Windows is stood in for and the two steps that touch the file system are replaced: the link
-    # walk finds no link, and the containment check decides on the text alone (what resolve() and
-    # is_relative_to decide for a path without links). The validator still asks whether a word
-    # without a slash exists under the root (git's "log" and "--"): text_file_system answers that
-    # on the text, so no share word reaches a real file-system call, which on Windows would look
-    # the made-up host up over the network.
-    from pathlib import PureWindowsPath
-
-    decided = []
+@pytest.fixture
+def share_validator(text_file_system, monkeypatch):
+    """_validate_bash with Windows stood in for and the two steps that touch the file system
+    replaced: the link walk finds no link, and the containment check decides on the text alone
+    (what resolve() and is_relative_to decide for a path without links), recording each form it is
+    asked about. The validator still asks whether a word without a slash exists under the root
+    (git's "log" and "--", ".."): text_file_system answers that on the text, so no share word
+    reaches a real file-system call, which on Windows would look the made-up host up over the
+    network."""
+    decided: list[str] = []
 
     def contained(root: str, form: str):
         decided.append(form)
@@ -467,19 +493,53 @@ def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_nam
     monkeypatch.setattr(agent_tools, "_WINDOWS", True)
     monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", lambda root, full: False)
     monkeypatch.setattr(agent_tools, "_repository_path", contained)
-    for root in SHARE_ROOTS:
+
+    def asked_only_stand_ins() -> set[str]:
+        """The names of the paths the stand-ins answered; the real calls are never reached."""
+        current = (os.stat, os.lstat, os.path.exists)
+        assert all(now is not real for now, real in zip(current, _REAL_FILE_SYSTEM_CALLS))
+        return {PureWindowsPath(p).name for p in text_file_system.asked}
+
+    def clear() -> None:
         decided.clear()
         text_file_system.asked.clear()
+
+    return SimpleNamespace(decided=decided, asked=asked_only_stand_ins, clear=clear)
+
+
+@pytest.mark.parametrize("word", ROOTED_WORDS)
+def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_name_it_then_cat_is_refused_and_git_keeps_the_containment_verdict(
+    share_validator, word
+):
+    for root in SHARE_ROOTS:
+        share_validator.clear()
         # On its text the word lands inside the share (the reading before the rule took it so), and
         # the rule refuses it before the containment check is asked.
         assert PureWindowsPath(agent_tools._windows_reading(root, word)).is_relative_to(root)
         assert agent_tools._windows_rooted_without_drive(word)
         assert _verdict(root, "cat '" + word + "'") == "outside", root
-        assert decided == [], root
+        assert share_validator.decided == [], root
         # git reads the word as the check does, so its verdict is the containment check's.
         assert _verdict(root, "git log -- '" + word + "'") == "runs", root
-        assert decided == [agent_tools._windows_reading(root, word)], root
+        assert share_validator.decided == [agent_tools._windows_reading(root, word)], root
         # Each share path the validator asked about went to the stand-in, never to the real call.
-        current = (os.stat, os.lstat, os.path.exists)
-        assert all(now is not real for now, real in zip(current, _REAL_FILE_SYSTEM_CALLS))
-        assert {PureWindowsPath(p).name for p in text_file_system.asked} == {"log", "--"}, root
+        assert share_validator.asked() == {"log", "--"}, root
+
+
+CLIMBING_WORDS = ["../c/Windows/win.ini", "src/../../c/x", "..", "../tmp/x", "../dev/clipboard"]
+
+
+@pytest.mark.parametrize("word", CLIMBING_WORDS)
+def test_given_a_word_that_climbs_above_a_share_root_given_as_text_when_cat_and_git_name_it_then_the_verdicts_are_as_recorded(
+    share_validator, word
+):
+    for root in SHARE_ROOTS:
+        share_validator.clear()
+        # On its text the word stops at the share's root and lands inside it, where an MSYS2
+        # program climbs above the share (to another share of the same host, believed, not run).
+        assert PureWindowsPath(agent_tools._windows_reading(root, word)).is_relative_to(root)
+        # Defect, pinned as it is today: cat takes the word as a path inside the share.
+        assert _verdict(root, "cat " + word) == "runs", root
+        # git reads ".." the Win32 way, as the check does, so its verdict is the containment check's.
+        assert _verdict(root, "git log -- " + word) == "runs", root
+        assert share_validator.asked() <= {"log", "--", ".."}, root
