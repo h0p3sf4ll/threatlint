@@ -163,6 +163,68 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
   });
 });
 
+/**
+ * The builder's allow-list, read from the source of git-shadow.cjs: the declarations of
+ * CORE_BOOLEANS, CORE_WORDS, CORE_ORDER and KNOWN_EXTENSIONS, evaluated on their own.
+ */
+function allowListOf(source) {
+  const vm = require('node:vm');
+  const names = ['CORE_BOOLEANS', 'CORE_WORDS', 'CORE_ORDER', 'KNOWN_EXTENSIONS'];
+  const declarations = names.map(name => {
+    const found = new RegExp(`^const ${name} = [\\s\\S]*?;$`, 'm').exec(source);
+    assert.ok(found, `git-shadow.cjs declares ${name}`);
+    return found[0];
+  });
+  return vm.runInNewContext(
+    `${declarations.join('\n')}\n({ core: CORE_ORDER, extensions: KNOWN_EXTENSIONS })`,
+  );
+}
+
+/** What is wrong between an allow-list and the corpus (tests/test_git_shadow.py says the same). */
+function allowListProblems({ core, extensions }) {
+  const listed = CORPUS.allowList;
+  const rows = CORPUS.reader;
+  const problems = [];
+  if (JSON.stringify(core) !== JSON.stringify(listed.core))
+    problems.push(`core keys ${core} are not the corpus's ${listed.core}`);
+  if (JSON.stringify(extensions) !== JSON.stringify(listed.extensions))
+    problems.push(`extensions ${extensions} are not the corpus's ${listed.extensions}`);
+  const taken = new Set(rows.flatMap(row => Object.keys(row.settings.core)));
+  for (const key of core) if (!taken.has(key)) problems.push(`no reader row takes core.${key}`);
+  const known = new Set(rows.flatMap(row => Object.keys(row.settings.format.extensions)));
+  for (const key of extensions)
+    if (!known.has(key)) problems.push(`no reader row takes extensions.${key}`);
+  const tracking = new Set([
+    ...(rows.some(row => Object.keys(row.settings.remote).length) ? ['remote.<name>.fetch'] : []),
+    ...rows.flatMap(row =>
+      Object.values(row.settings.branch).flatMap(branch =>
+        Object.keys(branch).map(key => `branch.<name>.${key}`),
+      ),
+    ),
+  ]);
+  for (const key of listed.tracking)
+    if (!tracking.has(key)) problems.push(`no reader row takes ${key}`);
+  return problems;
+}
+
+describe('Feature: the allow-list of the strict reader, held to the shared corpus', () => {
+  const source = fs.readFileSync(require.resolve('../lib/git-shadow.cjs'), 'utf8');
+
+  it('Scenario: Given the allow-list when compared with the corpus then every key is listed and taken by a row', () => {
+    assert.deepEqual(allowListProblems(allowListOf(source)), []);
+  });
+
+  it('Scenario: Given a key added to the allow-list without a corpus row when compared then it is reported', () => {
+    const mutated = source.replace("  'filemode',\n", "  'filemode',\n  'fsmonitor',\n");
+    assert.notEqual(mutated, source);
+    const problems = allowListProblems(allowListOf(mutated));
+    assert.ok(
+      problems.some(problem => problem.includes('fsmonitor')),
+      problems.join('\n'),
+    );
+  });
+});
+
 describe('Feature: the classification of a reviewed folder by lstat alone, held to the shared corpus', () => {
   for (const shape of CORPUS.shapes) {
     it(`Scenario: Given the folder shape "${shape.id}" when it is classified then kind and reason are the corpus`, t => {

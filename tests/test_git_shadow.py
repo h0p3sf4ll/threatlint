@@ -117,6 +117,51 @@ def test_given_heads_text_when_it_is_checked_then_only_a_ref_or_an_object_id_is_
     assert git_shadow.head_ok(data, case["objectFormat"], case["reftable"]) is case["ok"]
 
 
+# --- the allow-list ---------------------------------------------------------------------------
+
+
+def allow_list_problems(core_order, extensions) -> list[str]:
+    """What is wrong between the builder's allow-list and the corpus: a list that is not the
+    corpus's allowList, or a key no reader row takes (a new key needs a row, closed values and the
+    owner's eye: docs/development.md)."""
+    listed, rows = CORPUS["allowList"], CORPUS["reader"]
+    problems = []
+    if list(core_order) != listed["core"]:
+        problems.append(f"core keys {list(core_order)} are not the corpus's {listed['core']}")
+    if list(extensions) != listed["extensions"]:
+        problems.append(
+            f"extensions {list(extensions)} are not the corpus's {listed['extensions']}"
+        )
+    taken = {key for row in rows for key in row["settings"]["core"]}
+    problems += [f"no reader row takes core.{key}" for key in core_order if key not in taken]
+    known = {key for row in rows for key in row["settings"]["format"]["extensions"]}
+    problems += [f"no reader row takes extensions.{key}" for key in extensions if key not in known]
+    tracking = {
+        *("remote.<name>.fetch" for row in rows if row["settings"]["remote"]),
+        *(
+            f"branch.<name>.{key}"
+            for row in rows
+            for branch in row["settings"]["branch"].values()
+            for key in branch
+        ),
+    }
+    problems += [f"no reader row takes {key}" for key in listed["tracking"] if key not in tracking]
+    return problems
+
+
+def test_given_the_allow_list_when_compared_with_the_corpus_then_every_key_is_listed_and_taken_by_a_row():
+    assert allow_list_problems(git_shadow.CORE_ORDER, git_shadow.KNOWN_EXTENSIONS) == []
+
+
+def test_given_a_key_added_to_the_allow_list_without_a_corpus_row_when_compared_then_it_is_reported():
+    problems = allow_list_problems(
+        (*git_shadow.CORE_ORDER, "fsmonitor"), git_shadow.KNOWN_EXTENSIONS
+    )
+    assert any("fsmonitor" in problem for problem in problems), problems
+    problems = allow_list_problems(git_shadow.CORE_ORDER, (*git_shadow.KNOWN_EXTENSIONS, "newext"))
+    assert any("newext" in problem for problem in problems), problems
+
+
 def make_link(link: Path, target: Path, kind: str) -> None:
     if kind == "dir" and WINDOWS:
         import _winapi

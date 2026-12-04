@@ -6,9 +6,34 @@
     "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo').",
     "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs.",
     "markedListings: git ls-files -t -s -z output of the tool's copy after git update-index --skip-worktree for count submodule entries, and whether every submodule entry is marked (tag S) and count of them: git prints 'Ignoring path' for a name its verify_path rejects, leaves it unmarked and still exits 0.",
-    "listings: git ls-files -s -z output as hexadecimal bytes and the [mode, name] entries both parsers read from it, or null when the folder is not served: a record not in git's form, or a name that is not UTF-8 (one rule on every system: a name decoded with loss could not be looked up on disk)."
+    "listings: git ls-files -s -z output as hexadecimal bytes and the [mode, name] entries both parsers read from it, or null when the folder is not served: a record not in git's form, or a name that is not UTF-8 (one rule on every system: a name decoded with loss could not be looked up on disk).",
+    "allowList: the configuration keys both builders take from a repository (core keys in the order the configuration text writes them, the extensions they know, the tracking keys), each with closed values; every key must be taken by a reader row, so a key added to the allow-list without a row fails both suites. A new key needs closed values and the owner's eye (docs/development.md, 'The tool's own git directory')."
   ],
   "generation": "/shadow-base/0123456789ab-0123456789abcdef",
+  "allowList": {
+    "core": [
+      "filemode",
+      "symlinks",
+      "ignorecase",
+      "precomposeunicode",
+      "sparsecheckout",
+      "sparsecheckoutcone",
+      "autocrlf",
+      "eol"
+    ],
+    "extensions": [
+      "objectformat",
+      "refstorage",
+      "worktreeconfig",
+      "partialclone",
+      "preciousobjects"
+    ],
+    "tracking": [
+      "remote.<name>.fetch",
+      "branch.<name>.remote",
+      "branch.<name>.merge"
+    ]
+  },
   "reader": [
     {
       "id": "empty",
@@ -297,6 +322,26 @@
         }
       },
       "text": "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[extensions]\n\tobjectformat = sha256\n\trefstorage = reftable\n"
+    },
+    {
+      "id": "precompose-unicode-and-precious-objects",
+      "config": "[core]\n\trepositoryformatversion = 1\n\tprecomposeUnicode = true\n[extensions]\n\tpreciousObjects = true\n",
+      "worktree": null,
+      "user": [],
+      "settings": {
+        "core": {
+          "precomposeunicode": "true"
+        },
+        "remote": {},
+        "branch": {},
+        "format": {
+          "version": 1,
+          "extensions": {
+            "preciousobjects": "true"
+          }
+        }
+      },
+      "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = false\n[gpg]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"ssh\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[gpg \"x509\"]\n\tprogram = \"/shadow-base/0123456789ab-0123456789abcdef/no-signature-program\"\n[core]\n\tprecomposeunicode = true\n"
     },
     {
       "id": "an-unknown-extension",
