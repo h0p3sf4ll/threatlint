@@ -206,6 +206,7 @@ const CORPUS = [
   ["cat '../c/Windows/win.ini'", 'outside', 'outside', 'outside'],
   ['wc -l ./../c/Windows/win.ini', 'outside', 'outside', 'outside'],
   ['grep --file=../c/Windows/win.ini x src', 'outside', 'outside', 'outside'],
+  ['grep --file=/c/Windows/win.ini x src', 'outside', 'outside', 'outside'],
   [String.raw`cat '..\c\Windows\win.ini'`, 'outside', 'outside', 'outside'],
   // A tail of this cluster is the rooted word /c/x, refused already by the rule above.
   ['grep -e../c/x src', 'outside', 'outside', 'outside'],
@@ -246,6 +247,9 @@ const CORPUS = [
   ['head -n 1 -- -n/../../c/x', 'outside', 'outside', 'outside'],
   // A tail of this cluster is the rooted word /a.js, refused by the rule above.
   ['cat -- -x/a.js', 'outside', 'outside', 'outside'],
+  // git's options are judged too, every tail of a cluster included (/../../c/x is read the Win32
+  // way, as the other rooted words given to git).
+  ['git log -- -x/../../c/x', 'outside', 'runs', 'escapes'],
   // A dash-leading word that climbs with backslashes: a tail of its cluster (..\..\outside.txt)
   // climbs, after '--' or before it, whether or not the file it names exists.
   [String.raw`cat -- '-x\..\..\outside.txt'`, 'outside', 'outside', 'outside'],
@@ -344,7 +348,40 @@ async function verdict(root, command) {
   return VERDICTS.get(result);
 }
 
+// The one table of the rows where the two runtimes still differ on purpose, each with its reason;
+// tests/test_agent_tools_rooted_words.py reads it too.
+const DIFFERENCES = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'bash-word-runtime-differences.json'),
+    'ascii',
+  ),
+);
+
 describe('Feature: on Windows the Bash tool reads a rooted word at any reviewed root', () => {
+  it(
+    'Scenario: Given the table of runtime differences when it is read then each row is a ' +
+      'Workbench corpus row with its verdicts and the runtimes differ there',
+    () => {
+      const corpus = new Map(CORPUS.map(([command, ...verdicts]) => [command, verdicts]));
+      assert.ok(DIFFERENCES.rows.length > 0);
+      for (const row of DIFFERENCES.rows) {
+        assert.deepEqual(corpus.get(row.workbench), row.workbenchVerdicts, row.workbench);
+        const [ordinary, drive] = row.commandLineVerdicts;
+        const [wbOrdinary, wbDrive, wbOther] = row.workbenchVerdicts;
+        const pairs = [
+          [ordinary, wbOrdinary],
+          [drive, wbDrive],
+          [drive, wbOther],
+        ];
+        assert.ok(
+          pairs.some(([mine, theirs]) => (mine === 'runs') !== (theirs === 'runs')),
+          row.workbench,
+        );
+        assert.ok(row.reason.trim(), row.workbench);
+      }
+    },
+  );
+
   it('Scenario: Given the corpus when it is counted then it holds sixty commands and every program the parser allows', () => {
     const { tools } = loadToolsWithFakeExecFile();
     assert.ok(CORPUS.length >= 60);

@@ -1,0 +1,110 @@
+{
+  "description": "Every dash-leading or drive-relative row of the two Windows corpora (tests/test_agent_tools_rooted_words.py and web/tests/agent-tools-rooted-words.test.cjs) where one runtime runs the command and the other refuses it, on purpose, with the reason. commandLineVerdicts are the command line's at an ordinary folder and at a drive root; workbenchVerdicts are the Workbench's at an ordinary folder, at the root of the process's drive and at another drive's root. A row where both refuse with different sentences (outside, escapes) is not listed.",
+  "rows": [
+    {
+      "commandLine": "cat -- -x/app.py",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "cat -- -x/a.js",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "An honest file under a folder named -x. The Workbench judges every tail of a short option cluster, after -- too, and the tail /a.js is a rooted word; the command line judges the whole word. A false refusal in the Workbench, left as it is."
+    },
+    {
+      "commandLine": "cat -- -x/../src/app.py",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "cat -- -x/../src/a.js",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "The same: the tail /../src/a.js is a rooted word, while the whole word stays inside the folder."
+    },
+    {
+      "commandLine": "cat -- '-x\\..\\src\\app.py'",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "cat -- '-x\\..\\src\\a.js'",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "The same: the tail ..\\src\\a.js leaves the folder, while the whole word stays inside it."
+    },
+    {
+      "commandLine": "cat -- '-x\\..\\..\\..\\Windows\\nothing.ini'",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "cat -- '-x\\..\\..\\..\\Windows\\nothing.ini'",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A word with backslashes and no slash that names nothing that exists. The command line judges it only when it exists, as every such word, because an MSYS2 program reads it as Win32 does (measured) and finds nothing there either; the Workbench judges a tail by its shape."
+    },
+    {
+      "commandLine": "grep -rnF '-e..\\..\\..\\x' src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep -rnF '-e..\\..\\..\\x' src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to an option. The Workbench judges each tail of the cluster; the command line judges the whole word, which names nothing that exists, and leaves the value to the per-program option tables."
+    },
+    {
+      "commandLine": "grep -e../../x src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep -e../../x src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to an option: the whole word stays inside the folder, and the command line leaves the value (../../x) to the per-program option tables."
+    },
+    {
+      "commandLine": "grep -e../c/x src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep -e../c/x src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to an option, as above (the tails ../c/x and /c/x)."
+    },
+    {
+      "commandLine": "grep -e/api src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep -e/api src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to an option, as above (the rooted tail /api)."
+    },
+    {
+      "commandLine": "grep --regexp=/api src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep --regexp=/api src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to a long option, as above (the rooted value /api)."
+    },
+    {
+      "commandLine": "cut -d/ -f2 src/app.py",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "cut -d/ -f2 src/a.js",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to an option, as above (the rooted tail /)."
+    },
+    {
+      "commandLine": "grep --file=../c/Windows/win.ini x src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep --file=../c/Windows/win.ini x src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "A value attached to an option that the program opens: the known gap of the command line, which waits for the per-program option tables (docs/development.md says so)."
+    },
+    {
+      "commandLine": "grep --file=/c/Windows/win.ini x src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep --file=/c/Windows/win.ini x src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "The same gap, with a rooted value."
+    },
+    {
+      "commandLine": "grep --file=Q:../c/x x src",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "grep --file={drive}../c/x x src",
+      "workbenchVerdicts": ["outside", "outside", "outside"],
+      "reason": "The same gap, with a drive-relative value: only a whole drive-relative word is refused in both runtimes, and the Workbench also judges the value and its walk."
+    },
+    {
+      "commandLine": "git log -- -x/../../c/x",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "git log -- -x/../../c/x",
+      "workbenchVerdicts": ["outside", "runs", "escapes"],
+      "reason": "git confines its own pathspecs, so the command line never judges git's dash-leading words; the Workbench judges git's words and their tails too, read the Win32 way."
+    },
+    {
+      "commandLine": "git log -- -lnk",
+      "commandLineVerdicts": ["runs", "runs"],
+      "workbench": "git log -- -lnk",
+      "workbenchVerdicts": ["escapes", "escapes", "escapes"],
+      "reason": "The same: git reads a link in a pathspec as the link, not as what it points at; the Workbench walks links for git too."
+    }
+  ]
+}

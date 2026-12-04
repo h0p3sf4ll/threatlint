@@ -10,6 +10,7 @@ there, and nothing is created, read or looked up at a drive root.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -326,6 +327,7 @@ CORPUS = [
     ("grep --regexp=/api src", "runs", "runs"),
     ("grep --file=/c/Windows/win.ini x src", "runs", "runs"),
     ("cut -d/ -f2 src/app.py", "runs", "runs"),
+    ("grep -e../c/x src", "runs", "runs"),
     # Words that are not paths, or name no rooted place.
     ("cat '\\c\\Windows\\win.ini'", "runs", "runs"),
     ("grep '\\d+' src/app.py", "runs", "runs"),
@@ -559,6 +561,36 @@ def _verdict(root: str, command: str) -> str:
             return "outside"
         return "option" if "unsafe inspection option" in message else "denied"
     return "runs"
+
+
+# The one table of the rows where the two runtimes still differ on purpose, each with its reason;
+# web/tests/agent-tools-rooted-words.test.cjs reads it too.
+DIFFERENCES = json.loads(
+    (Path(__file__).parent / "fixtures" / "bash-word-runtime-differences.json").read_text(
+        encoding="ascii"
+    )
+)
+
+
+def test_given_the_table_of_runtime_differences_when_read_then_each_row_is_a_dash_leading_or_drive_relative_corpus_row_with_its_verdicts_and_the_runtimes_differ_there():
+    corpus = {command: (ordinary, drive) for command, ordinary, drive in CORPUS}
+    assert DIFFERENCES["rows"]
+    for row in DIFFERENCES["rows"]:
+        command, verdicts = row["commandLine"], tuple(row["commandLineVerdicts"])
+        assert corpus.get(command) == verdicts, command
+        words = shlex.split(command)[1:]
+        assert any(
+            (word.startswith("-") and word != "--") or agent_tools._windows_drive_relative(word)
+            for word in words
+        ), command
+        workbench = row["workbenchVerdicts"]
+        pairs = [
+            (verdicts[0], workbench[0]),
+            (verdicts[1], workbench[1]),
+            (verdicts[1], workbench[2]),
+        ]
+        assert any((mine == "runs") != (theirs == "runs") for mine, theirs in pairs), command
+        assert row["reason"].strip(), command
 
 
 def test_given_the_corpus_when_counted_then_it_holds_sixty_commands_and_every_program_the_validator_allows():
