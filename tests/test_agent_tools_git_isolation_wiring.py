@@ -132,6 +132,50 @@ def test_given_a_builder_that_cannot_write_its_directory_when_bash_runs_git_then
     assert started == []
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ValueError("invalid literal for int() with base 10: 'x'"),
+        RecursionError("maximum recursion depth exceeded"),
+        KeyError("refs"),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    ],
+    ids=lambda failure: type(failure).__name__,
+)
+def test_given_a_builder_that_fails_with_any_error_when_bash_runs_git_then_the_outside_refusal_answers_and_nothing_starts(
+    tmp_path, started, monkeypatch, failure
+):
+    """Every error the builder raises is the outside refusal, as gitShadowFor's catch makes it in
+    the Workbench: no raw text of the error reaches the model and the review goes on."""
+    root = hand_made_repository(tmp_path)
+
+    class Failing:
+        def shadow_for(self, root):
+            raise failure
+
+    monkeypatch.setattr(agent_tools, "_shadow_builder_of_process", Failing)
+    assert agent_tools._tool_bash(str(root), "git log -1") == REFUSAL
+    assert started == []
+
+
+def test_given_the_walk_for_folder_links_failing_when_bash_runs_git_status_then_the_outside_refusal_answers_and_nothing_starts(
+    tmp_path, started, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+
+    class Failing:
+        def shadow_for(self, root):
+            return None
+
+        def links_outside(self, root):
+            raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(agent_tools, "_shadow_builder_of_process", Failing)
+    monkeypatch.setattr(agent_tools, "_REFUSES_LINKED_FOLDERS", True)
+    assert agent_tools._tool_bash(str(root), "git status") == REFUSAL
+    assert started == []
+
+
 def test_given_a_folder_without_git_data_that_holds_the_tools_temporary_folder_when_bash_runs_git_then_git_starts(
     tmp_path, started, monkeypatch
 ):

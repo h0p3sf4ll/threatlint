@@ -746,13 +746,12 @@ def _shadow_builder_of_process():
 
 def _git_shadow_for(repo_root: str):
     """The tool's own git directory for the folder (a git_shadow.Shadow), or None when the folder
-    holds no .git; raises ValueError with the outside refusal when the builder cannot serve it (or
-    cannot write its git directory)."""
-    from threatlint import git_shadow
-
+    holds no .git; raises ValueError with the outside refusal when the builder cannot serve it,
+    cannot write its git directory or fails in any other way (as the Workbench's gitShadowFor
+    catches every error): no raw text of an error reaches the model and the review goes on."""
     try:
         return _shadow_builder_of_process().shadow_for(os.path.realpath(repo_root))
-    except (git_shadow.NotServed, OSError) as refused:
+    except Exception as refused:
         raise ValueError(_OUTSIDE) from refused
 
 
@@ -775,12 +774,14 @@ _REFUSES_LINKED_FOLDERS = _WINDOWS
 
 
 def _walks_a_link_outside(repo_root: str, subcommand: str) -> bool:
-    """Whether git's subcommand would walk a folder link of the root that leads outside it."""
-    return (
-        _REFUSES_LINKED_FOLDERS
-        and subcommand in _UNTRACKED_WALKERS
-        and _shadow_builder_of_process().links_outside(os.path.realpath(repo_root))
-    )
+    """Whether git's subcommand would walk a folder link of the root that leads outside it; a walk
+    that fails counts as one that does."""
+    if not (_REFUSES_LINKED_FOLDERS and subcommand in _UNTRACKED_WALKERS):
+        return False
+    try:
+        return _shadow_builder_of_process().links_outside(os.path.realpath(repo_root))
+    except Exception:
+        return True
 
 
 def _without_generation(text: str, shadow) -> str:
