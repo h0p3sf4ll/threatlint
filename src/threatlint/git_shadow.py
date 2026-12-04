@@ -107,6 +107,8 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
 _REF = re.compile(r"^refs/[A-Za-z0-9._/-]+$")
 _REFSPEC = re.compile(r"^\+?refs/[A-Za-z0-9._/*-]+:refs/[A-Za-z0-9._/*-]+$")
 _HEX = re.compile(r"^[0-9a-f]+$")
+_DIGITS = re.compile(r"[0-9]+")
+_ABOVE_EVERY_VERSION = 2**63
 _REFNAME_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -372,7 +374,12 @@ def _take_tracking(found: dict, section: str, sub: str, key: str, value: str | N
 
 
 def format_version(text: str) -> int:
-    """core.repositoryformatversion as the strict reader sees it (0 when absent or not a number)."""
+    """core.repositoryformatversion as the strict reader sees it (0 when absent or not a number).
+
+    A number is ASCII digits only, as the Workbench's formatVersion reads it (str.isdigit takes
+    other digits, U+00B2 and U+0662 among them, that int() refuses or reads as numbers). A number
+    longer than int() takes (more than 4,300 digits) or than any version is above every version
+    git knows, as the Workbench's Number reads it."""
     section = None
     version = 0
     for raw in text.split("\n")[:CONFIG_LINES]:
@@ -384,8 +391,9 @@ def format_version(text: str) -> int:
         entry = _ENTRY.match(line)
         if section == "core" and entry and entry.group(1).lower() == "repositoryformatversion":
             word = _unquote(entry.group(3) or "")
-            if word.isdigit():
-                version = int(word)
+            if _DIGITS.fullmatch(word):
+                digits = word.lstrip("0") or "0"
+                version = int(digits) if len(digits) <= 18 else _ABOVE_EVERY_VERSION
     return version
 
 
