@@ -520,6 +520,21 @@ def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
         _check_path_word(repo_root, value, form, "git")
 
 
+# Words refused anywhere after git's subcommand, by their exact name (the per-program option tables
+# will take these over by name): --help makes git start git help, which opens a browser or man;
+# rev-parse --show-superproject-working-tree starts a git in the parent folder without the tool's
+# git directory and prints an enclosing repository's path; rev-parse --absolute-git-dir prints the
+# tool's own git directory (--git-dir is refused already). The Workbench's GIT_UNSAFE_FLAG
+# (web/lib/tools.cjs) refuses the same words.
+_GIT_REFUSED_WORDS = frozenset({"--help", "--show-superproject-working-tree", "--absolute-git-dir"})
+
+
+def _check_git_options(args: list[str]) -> None:
+    """Refuse the git options refused by name (_GIT_REFUSED_WORDS)."""
+    if args[0] == "git" and any(argument in _GIT_REFUSED_WORDS for argument in args[2:]):
+        raise ValueError(_UNSAFE_OPTION)
+
+
 def _harden_git(args: list[str]) -> list[str]:
     subcommand, *rest = args[1:]
     hardened = [
@@ -776,6 +791,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
         _check_bash_argument(repo_root, argument, args[0])
     _check_git_grep_pager(args)
     _check_git_blame_files(repo_root, args)
+    _check_git_options(args)
     return _harden_git(args) if args[0] == "git" else args
 
 

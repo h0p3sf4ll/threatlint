@@ -8,30 +8,30 @@
     {
       "id": "status-help",
       "command": "git status --help",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: git help starts a browser or man; the full isolation refuses --help anywhere after the subcommand (plan step 10)."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git help starts a browser or man, so --help is refused anywhere after the subcommand (plan step 10); git help is never run."
     },
     {
       "id": "log-help",
       "command": "git log --help",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: the same as status --help."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same as status --help."
     },
     {
       "id": "show-superproject-working-tree",
       "command": "git rev-parse --show-superproject-working-tree",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: git starts a child git in the parent folder and prints the enclosing repository's absolute path (plan step 10)."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would start a child git in the parent folder and print the enclosing repository's absolute path (plan step 10)."
     },
     {
       "id": "absolute-git-dir",
       "command": "git rev-parse --absolute-git-dir",
-      "python": "accepted",
-      "workbench": "accepted",
-      "reason": "Defect, pinned as it is today: under the full isolation it would print the tool's own folder, so plan step 10 refuses it (--git-dir is refused already)."
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would print the tool's own git directory (plan step 10; --git-dir is refused already)."
     },
     {
       "id": "show-submodule-diff",

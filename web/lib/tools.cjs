@@ -86,9 +86,14 @@ function safeResolvePath(repoPath, filePath) {
 
 const OUTPUT_OR_HOOK_FLAG =
   /^(-{1,2}(?:output|exec|ext-diff|textconv|config|files-from|pre|include|file-list|out)(?:=|$)|--(?:open|sort-files)|-[of]$)/;
-// --alternate-refs runs core.alternateRefsCommand from the repository's own configuration.
+// --alternate-refs runs core.alternateRefsCommand from the repository's own configuration. Refused
+// by their exact name anywhere after the subcommand (the per-program option tables will take these
+// over by name): --help makes git start git help, which opens a browser or man; rev-parse
+// --show-superproject-working-tree starts a git in the parent folder without the tool's git
+// directory and prints an enclosing repository's path; rev-parse --absolute-git-dir prints the
+// tool's own git directory. agent_tools.py _GIT_REFUSED_WORDS refuses the same words.
 const GIT_UNSAFE_FLAG =
-  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate)|-[cC]$)/;
+  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate)|-[cC]$|--(?:help|show-superproject-working-tree|absolute-git-dir)$)/;
 
 // Whether arg spells the long option, whole or as an abbreviation GNU getopt accepts (down to the
 // first letter), with or without an attached '=value'.

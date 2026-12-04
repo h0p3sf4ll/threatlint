@@ -843,8 +843,9 @@ ROWS = [
         CLOSED,
         since=(2, 38),
     ),
-    # (i) the enclosing superproject's path: open.
-    Row("show-superproject-working-tree", superproject_path, OPEN),
+    # (i) the enclosing superproject's path: closed by the validator, which refuses the option by
+    # name (tests/fixtures/git-isolation-validator-rows.json); no git starts.
+    Row("show-superproject-working-tree", superproject_path, CLOSED),
     # (j) a configuration git cannot parse: closed by the tool's own git directory, whose strict
     # reader takes nothing from it, so git answers.
     Row("garbage-configuration", garbage_configuration, CLOSED),
