@@ -380,6 +380,21 @@ CORPUS = [
     ("cat Q:src/../../c/x", "outside", "runs"),
     ("cat Q:..", "outside", "runs"),
     ("cat C:../../../tl-fake/repo/src/app.py", "runs", "outside"),
+    # A drive-relative word (a drive letter and a colon with no separator after it) that holds no
+    # slash and names nothing that exists is not judged, and one that holds a slash is judged on
+    # the form Win32 reads, whatever the program reads; a search pattern spelled so is a word too.
+    ("cat Q:x", "runs", "runs"),
+    ("cat Q:src/app.py", "outside", "runs"),
+    ("cat C:src/app.py", "runs", "outside"),
+    ("cat 'Q:..\\c\\x'", "runs", "runs"),
+    ("ls Q:", "outside", "runs"),
+    ("grep -rn 'a:hover' src", "runs", "runs"),
+    ("find . -name 'x:y'", "runs", "runs"),
+    # git reads a drive-relative word the Win32 way, as the checks do (the measurement above).
+    ("git log -- Q:x", "runs", "runs"),
+    ("git log -- Q:../c/x", "outside", "runs"),
+    # The value attached to an option is not judged on its own.
+    ("grep --file=Q:../c/x x src", "runs", "runs"),
     # A word that starts with "-" is judged as a path by the test every other word gets (after "--"
     # it is an operand the program opens): it holds a slash, or names something that exists, a
     # link included (on the form Win32 reads, which an MSYS2 program follows for a word with
@@ -435,6 +450,7 @@ PRESENT = {
     ],
     # A drive's root exists.
     "cat Q:..": ["Q:.."],
+    "ls Q:": ["Q:"],
     # The file a dash-leading word climbs to with backslashes exists (outside the folder), and
     # so do the files inside it; the others name nothing.
     "cat -- '-x\\..\\..\\outside.txt'": ["-x\\..\\..\\outside.txt"],

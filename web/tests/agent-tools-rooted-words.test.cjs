@@ -221,6 +221,24 @@ const CORPUS = [
   ['cat {drive}..', 'outside', 'runs', 'outside'],
   ['cat {other}../c/x', 'outside', 'outside', 'runs'],
   ['cat {drive}../../../tl-fake/repo/src/a.js', 'runs', 'runs', 'outside'],
+  // A drive-relative word (a drive letter and a colon with no separator after it) that holds no
+  // slash and names nothing that exists is not judged, and one that holds a slash or a climbing
+  // walk is judged on the forms Win32 reads, whatever the program reads; a search pattern spelled
+  // so is a word too.
+  ['cat {drive}x', 'runs', 'runs', 'runs'],
+  ['cat {other}x', 'runs', 'runs', 'runs'],
+  ['cat {drive}src/a.js', 'runs', 'runs', 'outside'],
+  ['cat {other}src/a.js', 'outside', 'outside', 'runs'],
+  [String.raw`cat '{drive}..\c\x'`, 'outside', 'runs', 'runs'],
+  ['ls {drive}', 'runs', 'runs', 'outside'],
+  ["grep -rn 'a:hover' src", 'runs', 'runs', 'runs'],
+  ["find . -name 'x:y'", 'runs', 'runs', 'runs'],
+  // git reads a drive-relative word the Win32 way, as the checks do (the measurement).
+  ['git log -- {drive}../c/x', 'outside', 'runs', 'outside'],
+  // A value attached to an option is judged as a path too: at the drive's root this one's walk
+  // (..\c\x, the root's own drive dropped) is left alone by the climbing rule.
+  ['grep --file={drive}../c/x x src', 'outside', 'runs', 'outside'],
+  ['grep --file={other}x x src', 'runs', 'runs', 'runs'],
   // After '--' a word that starts with '-' is an operand the program opens: pathOperands judges the
   // whole argument too, so one that climbs out of the folder is refused at every root.
   ['cat -- -x/../../c/Windows/win.ini', 'outside', 'outside', 'outside'],
@@ -271,6 +289,7 @@ const PRESENT = {
   [String.raw`cat '\tl-fake\repo\src\a.js'`]: [String.raw`\tl-fake\repo\src\a.js`],
   // A drive's root exists.
   'cat {drive}..': [`${DRIVE}..`],
+  'ls {drive}': [DRIVE],
   // The file a dash-leading word climbs to with backslashes exists (outside the folder), and so do
   // the files inside it; the others name nothing.
   [String.raw`cat -- '-x\..\..\outside.txt'`]: [String.raw`-x\..\..\outside.txt`],
