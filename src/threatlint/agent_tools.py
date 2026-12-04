@@ -571,34 +571,20 @@ def _harden_git(args: list[str]) -> list[str]:
     return hardened + rest
 
 
-# The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
-# git the Bash tool starts gets this constant table of settings through GIT_CONFIG_COUNT,
-# GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, and its argument list stays as it is (an environment
-# pair wins over every configuration file). The full isolation replaces it row by row: the rows
-# that kept git from starting a program (hooks, signature programs, a redone merge's driver, a
-# child git in a submodule, core.unsetenvvars) and from reading a file outside the folder (an order
-# file, a mailmap, an ignore and an attributes file) are gone, since git reads no configuration and
-# no hook of the repository's own .git (the tool's own git directory, _git_location). tests/fixtures/
-# git-env-table.json holds the same table, and the Workbench's gitEnvironment (web/lib/tools.cjs)
-# gives the same one. Git older than 2.31 ignores the pairs.
-_GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
-    # A folder shaped like a git directory is not taken as a repository unless git is told so:
-    # its own configuration could name a work tree outside it.
-    ("safe.bareRepository", "explicit"),
-)
-# No transport: git never fetches a missing object from a promisor remote (whose upload-pack
-# program the repository names), and no protocol is allowed if anything else tries. Each stops a
-# lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
-_GIT_TABLE_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+# The environment of every git the tools start (docs/development.md, "The git environment of the
+# review tools"). No transport: git never fetches a missing object from a promisor remote (whose
+# upload-pack program the repository names), and no protocol is allowed if anything else tries.
+# Each stops a lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL. The tool's own
+# git directory names no remote, so these are a constant second layer under it. They are all that
+# is left of the interim table of settings given through GIT_CONFIG_COUNT, which the tool's own git
+# directory replaced: git reads no configuration and no hook of the repository's own .git. The
+# Workbench's gitEnvironment (web/lib/tools.cjs) gives the same two.
+_GIT_NETWORK_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
 def _git_environment(env: dict[str, str]) -> dict[str, str]:
-    """The environment every git the tools start gets: env and the git table."""
-    table = {"GIT_CONFIG_COUNT": str(len(_GIT_CONFIG_TABLE))}
-    for index, (key, value) in enumerate(_GIT_CONFIG_TABLE):
-        table[f"GIT_CONFIG_KEY_{index}"] = key
-        table[f"GIT_CONFIG_VALUE_{index}"] = value
-    return {**env, **table, **_GIT_TABLE_VARIABLES}
+    """The environment every git the tools start gets: env and the two network variables."""
+    return {**env, **_GIT_NETWORK_VARIABLES}
 
 
 # The Bash tool's git reads no system or global configuration, as the Workbench's bashTool gives its
@@ -657,7 +643,7 @@ def _read_user_line_endings(environ) -> tuple[tuple[str, str], ...]:
 
     env = {key: environ[key] for key in _USER_CONFIGURATION_VARIABLES if key in environ}
     env.update(_temporary_folder(environ))
-    env.update({"GIT_TERMINAL_PROMPT": "0", **_GIT_TABLE_VARIABLES})
+    env.update({"GIT_TERMINAL_PROMPT": "0", **_GIT_NETWORK_VARIABLES})
     pattern = r"^core\.(autocrlf|eol)$"
     with tempfile.TemporaryDirectory(prefix="threatlint-git-") as empty:
         env["GIT_DIR"] = empty
@@ -702,7 +688,7 @@ def _user_line_endings() -> tuple[tuple[str, str], ...]:
 # copies of its refs, index and a few plain files, a configuration of the tool's own) and
 # GIT_WORK_TREE naming the folder, so git reads no configuration, hook, attribute driver or link
 # of the repository's own .git. A folder the builder cannot serve gets the outside refusal and no
-# git starts. The interim table (_git_environment) stays beside it until the isolation replaces it.
+# git starts. The interim table of settings it replaced is gone (_git_environment).
 
 
 def _shadow_builder_of_process():

@@ -535,37 +535,21 @@ function startProgram(program, args, options) {
   return started;
 }
 
-/**
- * The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
- * git the tools start gets this constant table of settings through GIT_CONFIG_COUNT,
- * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, and the argument list stays as it is (an
- * environment pair wins over every configuration file). The full isolation replaces it row by row:
- * the rows that kept git from starting a program (hooks, signature programs, a redone merge's
- * driver, a child git in a submodule, core.unsetenvvars) and from reading a file outside the folder
- * (an order file, a mailmap, an ignore and an attributes file) are gone, since git reads no
- * configuration and no hook of the
- * repository's own .git (the tool's own git directory, gitLocation; the Grep tool's empty git
- * directory). tests/fixtures/git-env-table.json holds the same table, and agent_tools.py
- * _git_environment gives the same one. Git older than 2.31 ignores the pairs.
+/*
+ * The environment of every git the tools start (docs/development.md, "The git environment of the
+ * review tools"). No transport: git never fetches a missing object from a promisor remote (whose
+ * upload-pack program the repository names), and no protocol is allowed if anything else tries.
+ * Each stops a lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL. The tool's own
+ * git directory names no remote, so these are a constant second layer under it. They are all that
+ * is left of the interim table of settings given through GIT_CONFIG_COUNT, which the tool's own git
+ * directory replaced: git reads no configuration and no hook of the repository's own .git.
+ * agent_tools.py _git_environment gives the same two.
  */
-const GIT_CONFIG_TABLE = Object.freeze([
-  // A folder shaped like a git directory is not taken as a repository unless git is told so: its
-  // own configuration could name a work tree outside it.
-  ['safe.bareRepository', 'explicit'],
-]);
-// No transport: git never fetches a missing object from a promisor remote (whose upload-pack
-// program the repository names), and no protocol is allowed if anything else tries. Each stops a
-// lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
-const GIT_TABLE_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
+const GIT_NETWORK_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
 
-/** The environment every git the tools start gets: env and the git table. */
+/** The environment every git the tools start gets: env and the two network variables. */
 function gitEnvironment(env) {
-  const table = { GIT_CONFIG_COUNT: String(GIT_CONFIG_TABLE.length) };
-  GIT_CONFIG_TABLE.forEach(([key, value], index) => {
-    table[`GIT_CONFIG_KEY_${index}`] = key;
-    table[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  return { ...env, ...table, ...GIT_TABLE_VARIABLES };
+  return { ...env, ...GIT_NETWORK_VARIABLES };
 }
 
 /**
@@ -697,7 +681,7 @@ function gitArguments(args) {
  * refs, index and a few plain files, a configuration of the tool's own) and GIT_WORK_TREE naming
  * the folder, so git reads no configuration, hook, attribute driver or link of the repository's own
  * .git. A folder the builder cannot serve gets the outside refusal and no git starts. The interim
- * table (gitEnvironment) stays beside it until the isolation replaces it.
+ * table of settings it replaced is gone (gitEnvironment).
  */
 let shadowBuilder = null;
 

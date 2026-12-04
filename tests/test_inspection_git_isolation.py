@@ -8,12 +8,11 @@ global configuration and none of the tool's settings, reaches the marker or prin
 (otherwise the row is skipped for this git, never counted as passed). Then the Bash tool itself
 (agent_tools._tool_bash) runs the command, and whether git acted is pinned as it is today.
 
-OPEN marks a defect, pinned as it is today: the full git isolation (docs/development.md, "The git
-settings the review tools fix") closes it, and a pinned gap that starts passing fails the suite
+OPEN marks a defect, pinned as it is today, and a pinned gap that starts passing fails the suite
 until its row is moved to CLOSED in the same commit. CLOSED marks a vector closed today, by the
-interim table of settings, by the validator or by the tool's own git directory (the full
-isolation, wired step by step): when the full isolation replaces that table, these rows prove that
-nothing reopens. No row depends on how the tool closes a vector, only on what git does.
+validator or by the tool's own git directory (docs/development.md, "The tool's own git
+directory"); the interim table of settings that closed some of them first is gone, and every row
+stayed closed without it. No row depends on how the tool closes a vector, only on what git does.
 """
 
 from __future__ import annotations
@@ -529,7 +528,7 @@ def blame_option(option: str):
     return build
 
 
-# --- vectors the interim table closes today --------------------------------------------------
+# --- vectors the interim table closed first, closed by the tool's own git directory ---------------
 
 _SIGNATURES = {
     "openpgp": ("-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"),

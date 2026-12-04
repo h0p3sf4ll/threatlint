@@ -226,23 +226,10 @@ const grepEnvironment = home => ({
   ...PROGRAM_SEARCH,
 });
 
-// The interim git table both runtimes give every git they start (agent_tools.py reads it too).
-const GIT_TABLE = JSON.parse(
-  fs.readFileSync(
-    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-env-table.json'),
-    'utf8',
-  ),
-);
-
-/** What the git table adds to a git's environment. */
-function tableEnvironment() {
-  const env = { GIT_CONFIG_COUNT: String(GIT_TABLE.config.length) };
-  GIT_TABLE.config.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  return { ...env, ...GIT_TABLE.environment };
-}
+// What every git the tools start also gets: no transport. The interim table of settings given
+// through GIT_CONFIG_COUNT is gone (the tool's own git directory replaced it); agent_tools.py gives
+// the same two variables (tests/test_agent_runners_reports_tools_invariants.py pins them).
+const NETWORK = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
 
 describe('Feature: every git the tools start keeps its argument list and its environment', () => {
   it('Scenario: Given the Bash validator when its git subcommands are listed then every one is pinned below', () => {
@@ -269,7 +256,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
       assert.deepEqual(calls[0].options.env, {
         ...bashEnvironment(HOME),
         GIT_DIR: '.git',
-        ...tableEnvironment(),
+        ...NETWORK,
       });
     });
   }
@@ -311,7 +298,7 @@ describe('Feature: every git the tools start keeps its argument list and its env
       ...grepEnvironment(HOME),
       GIT_DIR,
       GIT_WORK_TREE: fs.realpathSync(directory),
-      ...tableEnvironment(),
+      ...NETWORK,
     });
   });
 
@@ -356,15 +343,14 @@ describe('Feature: every git the tools start keeps its argument list and its env
 });
 
 /*
- * The git table, proven with real git (tests/test_agent_runners_reports_tools_invariants.py proves
- * the same rows for the command line). Each case builds a scratch repository in the test's own
- * temporary folder whose configuration or git directory names a marker script (a made-up file
- * there whose only effect is to write a marker file there) or a made-up outside file, then runs the
- * Bash tool's own start of git. Without the rows that close the case git starts the marker or
- * prints what the outside file holds; with any one of those rows it does not. The rows that kept
- * git from starting a program (hooks, signature programs, a redone merge's driver, a child git in a
- * submodule, core.unsetenvvars) are gone: git reads no configuration and no hook of the
- * repository's own .git (the tool's own git directory), which
+ * The two network variables, proven with real git (tests/test_agent_runners_reports_tools_invariants.py
+ * proves the same for the command line). Each case builds a scratch repository in the test's own
+ * temporary folder whose configuration names a marker script (a made-up file there whose only
+ * effect is to write a marker file there), then runs the Bash tool's own start of git. Without the
+ * variables of the case git starts the marker; with any one of them it does not. The interim
+ * table's rows are gone (hooks, signature programs, a redone merge's driver, a child git in a
+ * submodule, core.unsetenvvars, outside files, safe.bareRepository): git reads no configuration
+ * and no hook of the repository's own .git (the tool's own git directory), which
  * agent-tools-git-isolation-wiring.test.cjs and tests/test_inspection_git_isolation.py prove.
  */
 const childProcess = require('node:child_process');
@@ -375,40 +361,26 @@ const { gitEnvironment } = require('./helpers/test-git.cjs');
 
 const WINDOWS = process.platform === 'win32';
 
-/** env without the named table rows and variables, the pairs that stay numbered again. */
-function withoutRows(env, dropRows, dropVariables) {
+/** env without the named variables. */
+function withoutVariables(env, dropVariables) {
   const rest = { ...env };
-  const kept = [];
-  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT ?? 0); index++) {
-    const key = env[`GIT_CONFIG_KEY_${index}`];
-    const value = env[`GIT_CONFIG_VALUE_${index}`];
-    delete rest[`GIT_CONFIG_KEY_${index}`];
-    delete rest[`GIT_CONFIG_VALUE_${index}`];
-    if (!dropRows.includes(key)) kept.push([key, value]);
-  }
   for (const name of dropVariables) delete rest[name];
-  kept.forEach(([key, value], index) => {
-    rest[`GIT_CONFIG_KEY_${index}`] = key;
-    rest[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  rest.GIT_CONFIG_COUNT = String(kept.length);
   return rest;
 }
 
 /**
- * The interim table proven on its own: the full isolation (the tool's own git directory, and
- * GIT_DIR=.git for a folder without one) is turned off in this private copy through its seam
- * (gitLocation), so git finds and reads the scratch repository's .git as it did before the
- * isolation and each row is seen stopping its vector alone. What the isolation itself closes is
- * proven by agent-tools-git-isolation-wiring.test.cjs.
+ * The tool's own git directory (and GIT_DIR=.git for a folder without one) turned off in this
+ * private copy through its seam (gitLocation), so git finds and reads the scratch repository's .git
+ * as it did before the isolation: each network variable is seen stopping its vector alone. What the
+ * isolation itself closes is proven by agent-tools-git-isolation-wiring.test.cjs.
  */
-function tableAlone(tools) {
+function withoutToolsGitDirectory(tools) {
   tools.gitLocation = async () => ({ env: {}, shadow: null });
   return tools;
 }
 
-/** A private copy of tools.cjs that starts real git, with the named rows and variables taken out. */
-function loadToolsWithout(dropRows = [], dropVariables = []) {
+/** A private copy of tools.cjs that starts real git, with the named variables taken out. */
+function loadToolsWithout(dropVariables = []) {
   const modulePath = require.resolve('../lib/tools.cjs');
   const original = childProcess.execFile;
   const started = promisify(original);
@@ -417,9 +389,7 @@ function loadToolsWithout(dropRows = [], dropVariables = []) {
     started(
       file,
       args,
-      file === 'git'
-        ? { ...options, env: withoutRows(options.env, dropRows, dropVariables) }
-        : options,
+      file === 'git' ? { ...options, env: withoutVariables(options.env, dropVariables) } : options,
     );
   delete require.cache[modulePath];
   childProcess.execFile = wrapper;
@@ -547,9 +517,8 @@ class Scratch {
   }
 }
 
-// What shows that git acted: a marker it started, or text it printed.
+// What shows that git acted: a marker it started.
 const startsMarker = name => scratch => scratch.markers().includes(name);
-const prints = text => (_scratch, output) => output.includes(text);
 
 /** A commit object written by hand (no hook, editor or signing program can run). */
 function commitObject(scratch, root, tree, parents, message) {
@@ -588,22 +557,6 @@ function partialClone(scratch, extraConfiguration = '') {
 
 const CASES = [
   {
-    id: 'a folder shaped like a git directory whose configuration names an outside work tree, with git status',
-    rows: ['safe.bareRepository'],
-    since: [2, 38],
-    build: scratch => {
-      const outside = path.join(scratch.folder, 'outside-tree');
-      scratch.write(path.join(outside, 'outside-file-name.txt'), 'outside\n');
-      const root = path.join(scratch.folder, 'bare-root');
-      scratch.git(scratch.folder, 'init', '-q', '--bare', root);
-      scratch.append(
-        path.join(root, 'config'),
-        `[core]\n\tbare = false\n\tworktree = ${Scratch.text(outside)}\n`,
-      );
-      return { root, command: 'git status --porcelain', acted: prints('outside-file-name') };
-    },
-  },
-  {
     id: 'a partial clone whose promisor remote names an upload-pack program, with git show of a missing blob',
     variables: ['GIT_NO_LAZY_FETCH', 'GIT_ALLOW_PROTOCOL'],
     sinceEach: { GIT_NO_LAZY_FETCH: [2, 45] },
@@ -619,7 +572,7 @@ describe('Feature: the git the tools start runs no program and reads no outside 
   const version = gitVersion();
 
   for (const testCase of CASES) {
-    it(`Scenario: Given ${testCase.id} when the Bash tool starts git then git acts without the rows of the case, and each row alone stops it`, async t => {
+    it(`Scenario: Given ${testCase.id} when the Bash tool starts git then git acts without the variables of the case, and each alone stops it`, async t => {
       if (testCase.skip) return t.skip(testCase.skip);
       if (testCase.windowsOnly && !WINDOWS) return t.skip(testCase.windowsOnly);
       const since = testCase.since ?? [2, 31];
@@ -631,48 +584,27 @@ describe('Feature: the git the tools start runs no program and reads no outside 
       withScratchHome(t, top);
       let runs = 0;
       // A fresh scratch folder for every run: a run can change the repository.
-      const acted = async (dropRows, dropVariables) => {
+      const acted = async dropVariables => {
         const scratch = new Scratch(path.join(top, `run${runs++}`));
         const built = testCase.build(scratch);
-        const tools = tableAlone(loadToolsWithout(dropRows, dropVariables));
+        const tools = withoutToolsGitDirectory(loadToolsWithout(dropVariables));
         const output = await tools.executeTool('Bash', { command: built.command }, built.root);
         return built.acted(scratch, output);
       };
-      const rows = testCase.rows ?? [];
       const variables = testCase.variables ?? [];
-      assert.equal(await acted(rows, variables), true, 'without the rows of the case git acts');
-      for (const row of rows) {
-        const others = rows.filter(other => other !== row);
-        assert.equal(await acted(others, variables), false, `${row} alone stops it`);
-      }
+      assert.equal(await acted(variables), true, 'without the variables of the case git acts');
       for (const variable of variables) {
         // The git version a variable needs to stop the case alone, where it is newer.
         if (below(version, testCase.sinceEach?.[variable] ?? [0, 0])) continue;
         const others = variables.filter(other => other !== variable);
-        assert.equal(await acted(rows, others), false, `${variable} alone stops it`);
+        assert.equal(await acted(others), false, `${variable} alone stops it`);
       }
-      assert.equal(await acted([], []), false, 'the whole table stops it');
+      assert.equal(await acted([]), false, 'both variables together stop it');
     });
   }
 });
 
-// Honest repositories: what the table must not change. The commands the validator allows that read
-// history, the work tree and the index.
-const HONEST_COMMANDS = [
-  'git log --stat',
-  'git log -p -2',
-  'git show HEAD',
-  'git diff',
-  'git diff HEAD~1',
-  'git status',
-  'git status --porcelain',
-  // At a revision: git dates a line not committed yet by the clock.
-  'git blame HEAD -- a.txt',
-  'git grep -n alpha',
-  'git ls-files -s',
-  'git rev-list --all',
-];
-
+// Honest repositories: what the tool's own git directory changes for them.
 /** Three commits, a renamed file, a staged change, a work-tree change and an untracked file. */
 function honestHistory(scratch) {
   const root = scratch.repo('honest');
@@ -686,26 +618,6 @@ function honestHistory(scratch) {
   scratch.git(root, 'add', 'c.txt');
   scratch.write(path.join(root, 'a.txt'), 'alpha one\nalpha two\nalpha three\n');
   scratch.write(path.join(root, 'new.txt'), 'untracked\n');
-  return root;
-}
-
-/** A superproject with a real submodule that has moved on and has a dirty work tree. */
-function honestSuperproject(scratch) {
-  const root = honestHistory(scratch);
-  const sub = path.join(root, 'sub');
-  fs.mkdirSync(sub);
-  scratch.git(sub, 'init', '-q', '-b', 'main');
-  for (const text of ['sub one\n', 'sub one\nsub two\n']) {
-    scratch.write(path.join(sub, 's.txt'), text);
-    scratch.git(sub, 'add', '-A');
-    scratch.git(sub, 'commit', '-q', '-m', 'sub');
-  }
-  const first = scratch.git(sub, 'rev-parse', 'HEAD~1');
-  scratch.write(path.join(root, '.gitmodules'), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n');
-  scratch.git(root, 'add', '.gitmodules');
-  scratch.git(root, 'update-index', '--add', '--cacheinfo', `160000,${first},sub`);
-  scratch.git(root, 'commit', '-q', '-m', 'add sub');
-  scratch.write(path.join(sub, 's.txt'), 'sub one\nsub two\nsub dirty\n');
   return root;
 }
 
@@ -740,65 +652,13 @@ function honestFiltered(scratch) {
   return root;
 }
 
-const ALL_ROWS = GIT_TABLE.config.map(([key]) => key);
-const ALL_VARIABLES = Object.keys(GIT_TABLE.environment);
-
-describe('Feature: the git table changes no output of git in an honest repository', () => {
-  for (const build of [honestHistory, honestSuperproject, honestFiltered]) {
-    it(`Scenario: Given ${build.name} when the Bash tool runs each reading git command in turn then every output is the same with and without the table`, async t => {
-      const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
-      t.after(() =>
-        fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
-      );
-      withScratchHome(t, top);
-      // One repository for each mode, the commands run in the same order in both (git status and
-      // diff refresh the index, which a later command then reads).
-      const outputs = [];
-      for (const [label, rows, variables] of [
-        ['without', ALL_ROWS, ALL_VARIABLES],
-        ['with', [], []],
-      ]) {
-        const scratch = new Scratch(path.join(top, label));
-        const root = build(scratch);
-        for (const name of scratch.markers()) fs.rmSync(path.join(scratch.folder, 'markers', name));
-        const tools = loadToolsWithout(rows, variables);
-        const answers = [];
-        for (const command of HONEST_COMMANDS)
-          answers.push([command, await tools.executeTool('Bash', { command }, root)]);
-        outputs.push({ answers, markers: scratch.markers() });
-      }
-      assert.deepEqual(outputs[1], outputs[0]);
-      for (const [command, output] of outputs[1].answers)
-        assert.ok(output && !output.startsWith('Tool error'), `${command}: ${output}`);
-    });
-  }
-
-  it('Scenario: Given an honest repository when the Grep tool searches it then the output is the same with and without the table', async t => {
-    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-honest-')));
-    t.after(() =>
-      fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
-    );
-    withScratchHome(t, top);
-    const root = honestSuperproject(new Scratch(top));
-    const without = await loadToolsWithout(ALL_ROWS, ALL_VARIABLES).executeTool(
-      'Grep',
-      { pattern: 'alpha|sub' },
-      root,
-    );
-    const withTable = await loadToolsWithout([], []).executeTool(
-      'Grep',
-      { pattern: 'alpha|sub' },
-      root,
-    );
-    assert.equal(withTable, without);
-    assert.match(withTable, /a\.txt:1:alpha one/);
-  });
-
+describe('Feature: what the tool own git directory changes in an honest repository', () => {
   for (const [label, load, markers] of [
-    // The table names no filter driver: with it alone a repository's own filters still run.
+    // With the tool's own git directory turned off, git reads the repository's .git and its own
+    // filters run: the same answer, so the next row's empty marker list is the isolation's.
     [
-      'the repository filter still runs with the table alone',
-      () => tableAlone(loadToolsWithout()),
+      'the repository filter runs without the tool own git directory',
+      () => withoutToolsGitDirectory(loadToolsWithout()),
       ['filter'],
     ],
     // The tool's own git directory defines no filter driver, so the attribute names none: git

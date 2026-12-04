@@ -367,24 +367,24 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
 
-## The git settings the review tools fix
+## The git environment of the review tools
 
 A reviewed folder can bring its own `.git` (a downloaded or unpacked folder),
-and git runs programs and reads files that it names. Until the full git
-isolation lands, every git the review tools start gets a constant table of
-settings through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<i>` and
-`GIT_CONFIG_VALUE_<i>`, plus `GIT_NO_LAZY_FETCH=1` and
-`GIT_ALLOW_PROTOCOL=none`. An environment pair wins over every configuration
-file, so the argument list each git starts with, which the Workbench echoes
-when a command fails, stays as it is. It is an interim layer: the full
-isolation replaces it.
+and git runs programs and reads files that it names. Every git the review
+tools start reads a git directory the tool chose (the tool's own git
+directory, below) and gets `GIT_NO_LAZY_FETCH=1` and `GIT_ALLOW_PROTOCOL=none`:
+git never fetches a missing object from a promisor remote, whose upload-pack
+program the repository names, and no protocol is allowed if anything else
+tries (each stops a lazy fetch alone; git older than 2.45 knows only
+`GIT_ALLOW_PROTOCOL`). The tool's own git directory names no remote, so the
+two variables are a constant second layer under it. The argument list each git
+starts with, which the Workbench echoes when a command fails, is main's.
 
 - Where it lives: `gitEnvironment` in `web/lib/tools.cjs` (the Bash tool's
   git and the Grep tool's `git grep --no-index`) and `_git_environment` in
   `src/threatlint/agent_tools.py` (the Bash tool's git; the command line's
   Grep tool starts `grep`). Programs that are not git keep their
-  environment. `tests/fixtures/git-env-table.json` holds the table, and both
-  suites compare their runtime with it.
+  environment.
 - The configuration git reads: both runtimes' Bash tools start git with
   `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` naming the null device, so
   a driver the user's own configuration defines (Git for Windows'
@@ -416,57 +416,34 @@ isolation replaces it.
   local user. The Workbench gets `TEMP` from Node, which adds it on Windows
   to an environment that lacks it; on Linux and macOS both runtimes leave
   git and `sort` to take `/tmp`.
-- The row: no folder shaped like a git directory
-  (`safe.bareRepository=explicit`). The rows that kept git from starting a
-  program or reading a file outside the folder are gone, replaced by the
-  tool's own git directory (below), which git reads instead of the
-  repository's `.git`: no outside file (`diff.orderFile`, `mailmap.file`,
-  `core.excludesFile`, `core.attributesFile`; the user's own ignore and
-  attributes files under `HOME` are read again, as git reads them for any
-  repository), no hook
+- The interim table is gone. Before the tool's own git directory, every git
+  the tools started got 17 settings through `GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_<i>` and `GIT_CONFIG_VALUE_<i>`: no hook
   (`core.hooksPath`), no signature program (`gpg.program`,
-  `gpg.openpgp.program`, `gpg.x509.program`, `gpg.ssh.program`: the tool's
-  configuration names a program that cannot exist), git's own output
-  defaults (`log.showSignature`, `format.pretty`, `log.diffMerges`), no
-  child git in a submodule (`diff.submodule`, `status.submoduleSummary`,
-  `submodule.recurse`) and on Windows no variable taken from a child git
-  (`core.unsetenvvars`). `tests/test_inspection_git_isolation.py` proves each
-  of those vectors closed through the tool.
-- The row has a test with real git in a scratch repository and a made-up
-  outside work tree: without the row git acts, with it not. Honest
-  repositories
-  (history, a submodule, Git LFS-style filter settings) answer the same with
-  and without the table.
-- What the table alone does not close, each measured on Git for Windows
-  2.50.1, and the tool's own git directory below closes instead:
-  a repository's filter programs (`filter.<driver>.clean`, `smudge` and
-  `process` with `.gitattributes`) still run on `git status`, `git diff`,
-  `git blame` and `git ls-files -m` of a changed file, and `git status`
-  still asks a submodule whether it is dirty, with that submodule's own
-  filters; text-conversion drivers run on `git blame` and `git status -v`;
-  links inside `.git` (`info/grafts`, `shallow`, `rebase-merge/*` linked to
-  an outside file) print that file; a crafted index entry (`../x`, or a path
-  below a link that leads outside) makes `git diff` and `git grep` print an
-  outside file; an alternates file or a `.git` file that names another
-  repository's objects or git directory serves them; `core.worktree` in
-  `.git/config` makes `git diff` and `git status` show an outside folder;
-  `include.path` makes git parse any file as configuration;
-  `blame.ignoreRevsFile` in `.git/config` makes `git blame` print the first
-  line of any file it names, `~` expanded with the `HOME` both runtimes pass
-  (git repeats a line it cannot parse: `fatal: invalid object name: <line>`).
-  Options the model passes would undo a configuration: `--remerge-diff` finds
-  no merge driver in the tool's configuration, and both validators refuse
-  `--submodule` in every value and `--recurse-submodules` by every
-  abbreviation. Both validators judge the files `git blame` opens
-  (`--contents`, `--ignore-revs-file` and `-S`, attached with `=`, attached
-  to `-S` or as the next word) for containment as a path operand is judged,
-  so `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused
-  in both runtimes.
-- Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
-  there; nothing else changes for such a user, and the tools do not read
-  git's version. `safe.bareRepository` needs git 2.38 and
-  `GIT_NO_LAZY_FETCH` 2.45 (`GIT_ALLOW_PROTOCOL=none` stops a lazy fetch on
-  older git alone).
+  `gpg.openpgp.program`, `gpg.x509.program`, `gpg.ssh.program`), git's own
+  output defaults (`log.showSignature`, `format.pretty`, `log.diffMerges`),
+  no child git in a submodule (`diff.submodule`, `status.submoduleSummary`,
+  `submodule.recurse`), no outside file (`diff.orderFile`, `mailmap.file`,
+  `core.excludesFile`, `core.attributesFile`), no folder shaped like a git
+  directory (`safe.bareRepository`) and on Windows no variable taken from a
+  child git (`core.unsetenvvars`). git now reads no configuration and no hook
+  of the repository's own `.git` (and a folder without `.git` starts git
+  with `GIT_DIR=.git`, so git takes no folder as a repository by searching),
+  so each row only repeated git's defaults, and they were removed group by
+  group, with every vector of `tests/test_inspection_git_isolation.py`
+  proven still closed without them. One thing the empty ignore and
+  attributes values also did is undone: git reads the user's own ignore and
+  attributes files under `HOME` again, as it does for any repository; the
+  tool's configuration defines no driver an attribute could assign.
+- Options the model passes outrank any configuration, so the validators
+  refuse the ones that would undo the isolation: `--submodule` in every
+  value and `--recurse-submodules` by every abbreviation, `--help`, and
+  `git rev-parse --show-superproject-working-tree` and `--absolute-git-dir`.
+  Both validators judge the files `git blame` opens (`--contents`,
+  `--ignore-revs-file` and `-S`, attached with `=`, attached to `-S` or as
+  the next word) for containment as a path operand is judged, so
+  `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused in
+  both runtimes.
 
 ## The tool's own git directory
 
@@ -484,8 +461,20 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
 
 - Wired: the Bash tools of the command line (`_git_shadow_for` in
   `src/threatlint/agent_tools.py`) and of the Workbench (`gitShadowFor` in
-  `web/lib/tools.cjs`). The interim table above stays beside them until the
-  isolation replaces it.
+  `web/lib/tools.cjs`). It replaced the interim table of settings (above).
+  The Workbench's Grep tool starts its `git grep --no-index` with `GIT_DIR`
+  naming an empty folder of the tool's own (made once per process in the
+  builder's base) and `GIT_WORK_TREE` naming the folder, so it reads no
+  repository's configuration and answers in every folder shape.
+- Windows (decision 7): git walks through a junction when it lists or
+  searches untracked files, so in a folder that holds a link to a folder
+  outside it (a junction or a directory symbolic link anywhere in the work
+  tree, `.git` skipped; walked once per folder in a process, so a link made
+  later is not seen) `git status`, `git ls-files` and `git grep` get the
+  outside refusal; every other subcommand runs. Git for Windows does not walk
+  a directory symbolic link, but Node cannot tell one from a junction without
+  following it, so both count. Linux and macOS git does not follow a
+  symlinked folder there, and nothing is refused.
 - A folder the builder cannot serve (a `.git` link, a `.git` file other than
   an honest linked worktree's, a link at `HEAD`, the index, `packed-refs`,
   `refs` or the object store's folders, alternates that name a store, an
