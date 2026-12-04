@@ -401,6 +401,27 @@ function linkReachesShare(root, arg) {
  */
 const windowsRootedWithoutDrive = word => /^[\\/](?![\\/])/.test(word);
 
+/**
+ * Whether a relative word (no drive, not rooted) has a '..' that goes above the drive or share root
+ * of the root's full path, walked part by part from there. The checks (windowsReading, path.resolve,
+ * openedPath) and a Win32 program stop such a '..' at that root; a program built on the MSYS2
+ * runtime applies it to its own path of the folder, climbs to / (the Git installation) and goes on
+ * from there (../c/x is C:\x, another drive). agent_tools.py _windows_climbs_above_volume is the
+ * same.
+ */
+function windowsClimbsAboveVolume(root, word) {
+  if (WINDOWS_DRIVE.test(word) || /^[\\/]/.test(word)) return false;
+  const full = path.win32.normalize(root);
+  let depth = full.slice(path.win32.parse(full).root.length).split(/[\\/]/).filter(Boolean).length;
+  for (const part of word.split(/[\\/]/)) {
+    if (part === '..') {
+      if (depth === 0) return true;
+      depth -= 1;
+    } else if (part !== '' && part !== '.') depth += 1;
+  }
+  return false;
+}
+
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
 function pathOperands(arg) {
@@ -442,6 +463,14 @@ function verifyCommandPaths(repoPath, program, args) {
     // The check and the program must read a word the same way, and for a rooted word without a
     // drive they do not on Windows, so it is never a path inside the root (git excepted).
     if (process.platform === 'win32' && program !== 'git' && windowsRootedWithoutDrive(operand))
+      throw new Error('Command path is outside the repository');
+    // Nor do they for a '..' above the drive or share root, which Win32 stops there and an MSYS2
+    // program climbs past to its installation and the other drives (git excepted).
+    if (
+      process.platform === 'win32' &&
+      program !== 'git' &&
+      (windowsClimbsAboveVolume(repoPath, operand) || windowsClimbsAboveVolume(repoPath, walk))
+    )
       throw new Error('Command path is outside the repository');
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
@@ -800,4 +829,5 @@ module.exports = {
   inside,
   windowsReading,
   windowsRootedWithoutDrive,
+  windowsClimbsAboveVolume,
 };

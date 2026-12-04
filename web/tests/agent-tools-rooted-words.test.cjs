@@ -179,26 +179,26 @@ const CORPUS = [
   // does (path.resolve, and openedPath through path.dirname of a drive root), while an MSYS2
   // program climbs to / (its installation) and goes on from there (../c/x is C:\x, ../tmp the
   // user's temporary folder).
-  // Defect, pinned as it is today: at either drive root each of these is a path inside it.
-  ['cat ../c/Windows/win.ini', 'outside', 'runs', 'runs'],
-  ['cat src/../../c/Users/me/.ssh/id_rsa', 'outside', 'runs', 'runs'],
-  ['ls ..', 'outside', 'runs', 'runs'],
-  ['find .. -name x', 'outside', 'runs', 'runs'],
-  ['cat ../tmp/x', 'outside', 'runs', 'runs'],
-  ['cat ../dev/clipboard', 'outside', 'runs', 'runs'],
-  ['head -n 1 ../../../c/Windows/win.ini', 'outside', 'runs', 'runs'],
-  ['grep -rn x ../c/Users', 'outside', 'runs', 'runs'],
-  ['cat ..//c/Windows/win.ini', 'outside', 'runs', 'runs'],
-  ["cat '../c/Windows/win.ini'", 'outside', 'runs', 'runs'],
-  ['wc -l ./../c/Windows/win.ini', 'outside', 'runs', 'runs'],
-  ['grep --file=../c/Windows/win.ini x src', 'outside', 'runs', 'runs'],
-  [String.raw`cat '..\c\Windows\win.ini'`, 'outside', 'runs', 'runs'],
+  // So a non-git program's path word may not climb above the drive or share root, at any root.
+  ['cat ../c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['cat src/../../c/Users/me/.ssh/id_rsa', 'outside', 'outside', 'outside'],
+  ['ls ..', 'outside', 'outside', 'outside'],
+  ['find .. -name x', 'outside', 'outside', 'outside'],
+  ['cat ../tmp/x', 'outside', 'outside', 'outside'],
+  ['cat ../dev/clipboard', 'outside', 'outside', 'outside'],
+  ['head -n 1 ../../../c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['grep -rn x ../c/Users', 'outside', 'outside', 'outside'],
+  ['cat ..//c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ["cat '../c/Windows/win.ini'", 'outside', 'outside', 'outside'],
+  ['wc -l ./../c/Windows/win.ini', 'outside', 'outside', 'outside'],
+  ['grep --file=../c/Windows/win.ini x src', 'outside', 'outside', 'outside'],
+  [String.raw`cat '..\c\Windows\win.ini'`, 'outside', 'outside', 'outside'],
   // A tail of this cluster is the rooted word /c/x, refused already by the rule above.
   ['grep -e../c/x src', 'outside', 'outside', 'outside'],
-  // Defect, pinned as it is today: climbing above the drive and coming back down to the folder is
-  // a path inside it on Win32's reading, at an ordinary folder too.
-  ['cat ../../../../tl-fake/repo/src/a.js', 'runs', 'runs', 'runs'],
-  [String.raw`cat '..\..\..\..\tl-fake\repo\src\a.js'`, 'runs', 'runs', 'runs'],
+  // Climbing above the drive and coming back down to the folder (inside it on Win32's reading) is
+  // refused at an ordinary folder too: an agent writes the relative path, src/a.js.
+  ['cat ../../../../tl-fake/repo/src/a.js', 'outside', 'outside', 'outside'],
+  [String.raw`cat '..\..\..\..\tl-fake\repo\src\a.js'`, 'outside', 'outside', 'outside'],
   // git reads '..' the Win32 way, as the checks do (the measurement).
   ['git log -- ../c/x', 'outside', 'runs', 'runs'],
   ['git ls-files ..', 'outside', 'runs', 'runs'],
@@ -340,13 +340,49 @@ describe('Feature: on Windows the Bash tool reads a rooted word at any reviewed 
         for (const word of SHARE_CLIMBING_WORDS) {
           const { form, walk } = tools.windowsReading(root, word);
           const base = path.resolve(root);
-          // Defect, pinned as it is today: '..' stops at the share's root, so the form and the
-          // walk land inside it, where an MSYS2 program climbs above the share (to another share
-          // of the same host, believed, not run).
+          // '..' stops at the share's root, so the form and the walk land inside it, where an MSYS2
+          // program climbs above the share (to another share of the same host, believed, not run);
+          // the rule, which verifyCommandPaths asks first, refuses it.
           assert.ok(tools.inside(base, path.resolve(base, form)), `${root} ${word}`);
           assert.ok(tools.inside(base, path.resolve(base, walk)), `${root} ${word}`);
+          assert.equal(tools.windowsClimbsAboveVolume(root, word), true, `${root} ${word}`);
         }
       }
+    },
+  );
+
+  it(
+    'Scenario: Given a root and a word given as text when it is asked whether the word climbs ' +
+      'above the volume then only a dot-dot past the drive or share root counts, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const share = '\\\\host.invalid\\share\\';
+      const rows = [
+        ['Q:\\', '..', true],
+        ['Q:/', '../c/x', true],
+        ['Q:\\', 'src/../../c/x', true],
+        ['Q:\\', String.raw`..\c\x`, true],
+        ['Q:\\', './../x', true],
+        ['Q:\\', 'src/..', false],
+        ['Q:\\', './src/../x', false],
+        ['Q:\\', 'src/a.js', false],
+        ['Q:\\', '..x', false],
+        ['Q:\\', '...', false],
+        ['Q:\\', '/..', false],
+        ['Q:\\', String.raw`\..`, false],
+        ['Q:\\', 'C:/../x', false],
+        ['Q:\\', 'Q:..', false],
+        ['C:\\tl-fake\\repo', '../../x', false],
+        ['C:\\tl-fake\\repo', '../../../x', true],
+        ['C:\\tl-fake\\repo', String.raw`..\..\..\x`, true],
+        ['C:\\tl-fake\\repo', 'src/../../../../x', true],
+        [share, '..', true],
+        ['//host.invalid/share/', '../c/x', true],
+        [`${share}repo`, '../x', false],
+        ['//host.invalid/share/repo', '../../x', true],
+      ];
+      for (const [root, word, climbs] of rows)
+        assert.equal(tools.windowsClimbsAboveVolume(root, word), climbs, `${root} ${word}`);
     },
   );
 
