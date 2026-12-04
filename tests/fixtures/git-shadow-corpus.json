@@ -2,8 +2,8 @@
   "about": [
     "The cases both runtimes' git builders must meet byte for byte: src/threatlint/git_shadow.py (tests/test_git_shadow.py) and web/lib/git-shadow.cjs (web/tests/git-shadow.test.cjs). Neither suite starts git for these rows.",
     "reader: a configuration text (and a config.worktree text) read by the strict reader, the settings it keeps, and the configuration text the builder writes for them into the generation folder named by 'generation', with the user's own line endings given by 'user'.",
-    "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served.",
-    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers."
+    "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device.",
+    "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo')."
   ],
   "generation": "/shadow-base/0123456789ab-0123456789abcdef",
   "reader": [
@@ -506,6 +506,25 @@
     },
     {
       "name": "refs/heads/@",
+      "ok": true
+    },
+    {
+      "name": "refs/heads/COM1",
+      "ok": true,
+      "windows": false
+    },
+    {
+      "name": "refs/heads/aux.x/y",
+      "ok": true,
+      "windows": false
+    },
+    {
+      "name": "refs/tags/nul",
+      "ok": true,
+      "windows": false
+    },
+    {
+      "name": "refs/heads/console",
       "ok": true
     }
   ],
@@ -1142,6 +1161,22 @@
       ],
       "kind": "not-served",
       "reason": "dot-git-link"
+    },
+    {
+      "id": "forged-admin-inside-the-root-spelled-with-a-trailing-dot-commondir-outside",
+      "root": "victim/.git/worktrees",
+      "files": {
+        ".git": "gitdir: {base}/victim./.git/worktrees/wt\n",
+        "wt/gitdir": "{root}/.git\n",
+        "wt/HEAD": "ref: refs/heads/main\n",
+        "wt/commondir": "../..\n",
+        "../HEAD": "ref: refs/heads/main\n",
+        "../refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../objects/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
     }
   ]
 }

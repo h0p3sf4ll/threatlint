@@ -40,10 +40,13 @@ function makeLink(link, target, kind) {
   }
 }
 
-/** The corpus tree under base; the reviewed folder is base/repo. False when a link cannot be made. */
+/**
+ * The corpus tree under base; the reviewed folder is base/repo, or base/<the shape's root>. False
+ * when a link cannot be made.
+ */
 function buildShape(base, shape) {
-  const root = path.join(base, 'repo');
-  fs.mkdirSync(root);
+  const root = path.join(base, ...(shape.root ?? 'repo').split('/'));
+  fs.mkdirSync(root, { recursive: true });
   const place = text =>
     text
       .replaceAll('{root}', root.split(path.sep).join('/'))
@@ -76,8 +79,12 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
   }
 
   it('Scenario: Given every ref name of the corpus when it is checked then git rules decide', () => {
-    for (const { name, ok } of CORPUS.refnames)
-      assert.equal(shadow.refnameOk(name), ok, JSON.stringify(name));
+    for (const { name, ok, windows } of CORPUS.refnames)
+      assert.equal(
+        shadow.refnameOk(name),
+        WINDOWS && windows !== undefined ? windows : ok,
+        JSON.stringify(name),
+      );
   });
 
   for (const testCase of CORPUS.refs) {
@@ -149,6 +156,54 @@ describe('Feature: the classification of a reviewed folder by lstat alone, held 
     const found = shadow.classify(path.join(path.sep, `x${String.fromCharCode(10)}y`));
     assert.deepEqual([found.kind, found.reason], ['not-served', 'control-character']);
   });
+});
+
+describe('Feature: the builder reads only the file lstat saw', () => {
+  /** lstat of `file` answers for `instead` (as after a swap between the calls), for one scenario. */
+  function lstatAnswers(t, file, instead) {
+    const original = fs.lstatSync;
+    t.mock.method(fs, 'lstatSync', (name, ...rest) =>
+      original(name === file ? instead : name, ...rest),
+    );
+  }
+
+  it('Scenario: Given HEAD swapped for another file between lstat and open when classified then HEAD is dropped', t => {
+    const root = handMadeRepository(folder);
+    const other = path.join(folder, 'other-head');
+    fs.writeFileSync(other, 'ref: refs/heads/main\n');
+    lstatAnswers(t, path.join(root, '.git', 'HEAD'), other);
+    assert.deepEqual(
+      [shadow.classify(root).kind, shadow.classify(root).reason],
+      ['not-served', 'head'],
+    );
+  });
+
+  it('Scenario: Given a loose ref swapped for another file between lstat and open when the refs are read then the ref is dropped', t => {
+    const root = handMadeRepository(folder);
+    const other = path.join(folder, 'other-ref');
+    fs.writeFileSync(other, `${SHA1}\n`);
+    lstatAnswers(t, path.join(root, '.git', 'refs', 'heads', 'main'), other);
+    const refs = shadow.readLooseRefs(path.join(root, '.git', 'refs'));
+    assert.deepEqual(Object.keys(refs), ['refs/tags/v1']);
+  });
+
+  it(
+    'Scenario: Given HEAD a link that lstat reported as its target when classified then the open does not follow it',
+    { skip: WINDOWS && 'O_NOFOLLOW is a flag of Linux and macOS' },
+    t => {
+      const root = handMadeRepository(folder);
+      const head = path.join(root, '.git', 'HEAD');
+      const target = path.join(folder, 'outside-head');
+      fs.writeFileSync(target, 'ref: refs/heads/main\n');
+      fs.rmSync(head);
+      fs.symlinkSync(target, head);
+      const original = fs.lstatSync;
+      t.mock.method(fs, 'lstatSync', (name, ...rest) =>
+        name === head ? fs.statSync(name, ...rest) : original(name, ...rest),
+      );
+      assert.equal(shadow.classify(root).reason, 'head');
+    },
+  );
 });
 
 /** A repository written by hand: what git init and one commit leave, minus the objects. */

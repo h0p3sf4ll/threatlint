@@ -22,7 +22,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { windowsReading, windowsDriveRelative } = require('./windows-paths.cjs');
+const { isWindowsDevice, windowsReading, windowsDriveRelative } = require('./windows-paths.cjs');
 
 const WINDOWS = process.platform === 'win32';
 const METADATA_CAP = 4096;
@@ -108,16 +108,47 @@ function plainDir(file) {
   return info !== null && !isLink(info) && info.isDirectory();
 }
 
+// Linux and macOS: an open fails on a link at the last name instead of following it.
+const READ_FLAGS =
+  fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
+
+/** lstat with file numbers as bigints (a Windows file index does not fit a double), or null. */
+function lstatExact(file) {
+  try {
+    return fs.lstatSync(file, { bigint: true });
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }
+}
+
+/**
+ * Whether an opened file is the one lstat saw: a link or another file swapped in between the two
+ * calls has another device or file number.
+ */
+const sameFile = (info, opened) => info.dev === opened.dev && info.ino === opened.ino;
+
+/** A descriptor for reading (O_NOFOLLOW where the platform has it), or null when the open fails. */
+function openPlain(file) {
+  try {
+    return fs.openSync(file, READ_FLAGS);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A regular file's bytes, opened once without blocking, or null when it is missing, is not a
- * regular file (a link included) or holds more than cap bytes.
+ * regular file (a link included), holds more than cap bytes, or is not the file lstat saw.
  */
 function readPlain(file, cap) {
-  const info = lstatOrNull(file);
-  if (info === null || isLink(info) || !info.isFile() || info.size > cap) return null;
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  const info = lstatExact(file);
+  if (info === null || isLink(info) || !info.isFile() || info.size > BigInt(cap)) return null;
+  const descriptor = openPlain(file);
+  if (descriptor === null) return null;
   try {
-    if (!fs.fstatSync(descriptor).isFile()) return null;
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    if (!opened.isFile() || !sameFile(info, opened)) return null;
     const chunks = [];
     let total = 0;
     for (;;) {
@@ -407,6 +438,9 @@ function refnameOk(name) {
     return false;
   if (name.includes('..') || name.includes('@{') || REFNAME_FORBIDDEN.test(name)) return false;
   if (name.includes('\ufffd') || !name.isWellFormed()) return false;
+  // On Windows a part that is a device word would open the device where git or the builder writes
+  // or reads the ref as a file (refs/heads/COM1, refs/heads/aux.x/y).
+  if (WINDOWS && name.split('/').some(isWindowsDevice)) return false;
   return name.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'));
 }
 
@@ -527,14 +561,17 @@ function readLooseRefs(refsDir, prefix = 'refs') {
 }
 
 /**
- * A small file read once (open, fstat, read, close), or null when the opened file is not a regular
- * file or holds more than cap bytes.
+ * A small file read once (lstat, open, fstat, read, close), or null when it is not a regular file,
+ * holds more than cap bytes, or the opened file is not the one lstat saw.
  */
 function readSmall(file, cap) {
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  const seen = lstatExact(file);
+  if (seen === null || isLink(seen) || !seen.isFile()) return null;
+  const descriptor = openPlain(file);
+  if (descriptor === null) return null;
   try {
-    const info = fs.fstatSync(descriptor);
-    if (!info.isFile() || info.size > cap) return null;
+    const info = fs.fstatSync(descriptor, { bigint: true });
+    if (!info.isFile() || info.size > BigInt(cap) || !sameFile(seen, info)) return null;
     const buffer = Buffer.allocUnsafe(cap + 1);
     const length = fs.readSync(descriptor, buffer, 0, cap + 1, 0);
     return length > cap ? null : Buffer.from(buffer.subarray(0, length));
@@ -658,9 +695,25 @@ function linkedWorktree(root, dotGit) {
   // Both paths are walked (every link resolved), so the comparison is of real places.
   if (!samePath(path.dirname(admin), path.join(common, 'worktrees')))
     throw new NotServed('gitfile-not-linked-worktree');
-  if (inside(admin, root) && !inside(common, root))
+  if (insidePlace(admin, root) && !inside(common, root))
     throw new NotServed('gitfile-not-linked-worktree');
   return [admin, common];
+}
+
+/**
+ * Whether file lies in folder, by its text or by the file numbers of file and its parents: Windows
+ * reads one folder under several spellings (a trailing dot or space trimmed, a short name), and the
+ * walked text keeps the one the metadata wrote.
+ */
+function insidePlace(file, folder) {
+  if (inside(file, folder)) return true;
+  const wanted = lstatExact(folder);
+  if (wanted === null || !wanted.ino) return false;
+  for (let current = file; ; current = path.dirname(current)) {
+    const info = lstatExact(current);
+    if (info !== null && info.dev === wanted.dev && info.ino === wanted.ino) return true;
+    if (path.dirname(current) === current) return false;
+  }
 }
 
 function settingsOf(gitDir, common) {
@@ -708,13 +761,16 @@ function copyBounded(source, target, cap, keepTimes = false) {
 }
 
 function logTail(source, target) {
-  const info = lstatOrNull(source);
+  const info = lstatExact(source);
   if (info === null || isLink(info) || !info.isFile()) return;
-  const start = Math.max(0, info.size - LOG_TAIL);
-  const descriptor = fs.openSync(source, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  const size = Number(info.size);
+  const start = Math.max(0, size - LOG_TAIL);
+  const descriptor = openPlain(source);
+  if (descriptor === null) return;
   let data;
   try {
-    const buffer = Buffer.alloc(Math.min(LOG_TAIL, info.size));
+    if (!sameFile(info, fs.fstatSync(descriptor, { bigint: true }))) return;
+    const buffer = Buffer.alloc(Math.min(LOG_TAIL, size));
     data = buffer.subarray(0, fs.readSync(descriptor, buffer, 0, buffer.length, start));
   } finally {
     fs.closeSync(descriptor);

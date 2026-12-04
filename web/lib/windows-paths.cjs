@@ -115,6 +115,7 @@ const windowsDriveRelative = word => /^[A-Za-z]:(?![\\/])/.test(word);
 
 module.exports = {
   WINDOWS_DRIVE,
+  isWindowsDevice,
   windowsReading,
   windowsDriveRelative,
 };

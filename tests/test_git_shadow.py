@@ -47,7 +47,8 @@ def test_given_a_configuration_text_when_the_strict_reader_reads_it_then_setting
 
 @pytest.mark.parametrize("case", CORPUS["refnames"], ids=lambda case: repr(case["name"]))
 def test_given_a_ref_name_when_it_is_checked_then_gits_rules_decide(case):
-    assert git_shadow.refname_ok(case["name"]) is case["ok"]
+    expected = case.get("windows", case["ok"]) if WINDOWS else case["ok"]
+    assert git_shadow.refname_ok(case["name"]) is expected
 
 
 @pytest.mark.parametrize("case", CORPUS["refs"], ids=lambda case: case["id"])
@@ -78,9 +79,9 @@ def make_link(link: Path, target: Path, kind: str) -> None:
 
 
 def build_shape(base: Path, shape: dict) -> Path:
-    """The corpus tree under base; the reviewed folder is base/repo."""
-    root = base / "repo"
-    root.mkdir()
+    """The corpus tree under base; the reviewed folder is base/repo, or base/<the shape's root>."""
+    root = base / shape.get("root", "repo")
+    root.mkdir(parents=True)
 
     def place(text: str) -> str:
         return text.replace("{root}", root.as_posix()).replace("{base}", base.as_posix())
@@ -135,6 +136,36 @@ def test_given_an_admin_folder_inside_the_root_whose_commondir_leads_outside_whe
 def test_given_a_root_path_with_a_control_character_when_classified_then_it_is_not_served():
     found = git_shadow.classify(os.path.join(os.sep, "x" + chr(10) + "y"))
     assert (found.kind, found.reason) == ("not-served", "control-character")
+
+
+def test_given_a_file_swapped_for_another_between_lstat_and_open_when_it_is_read_then_it_is_dropped(
+    tmp_path, monkeypatch
+):
+    # lstat answers for another regular file of the same size, as after a swap between the calls.
+    seen = tmp_path / "seen"
+    seen.write_bytes(b"seen-text\n")
+    opened = tmp_path / "opened"
+    opened.write_bytes(b"read-text\n")
+    real = git_shadow.lstat_or_none
+    monkeypatch.setattr(
+        git_shadow,
+        "lstat_or_none",
+        lambda path: real(str(seen)) if path == str(opened) else real(path),
+    )
+    assert git_shadow.read_plain(str(opened), 1024) is None
+    assert git_shadow.read_plain(str(seen), 1024) == b"seen-text\n"
+
+
+@pytest.mark.skipif(WINDOWS, reason="O_NOFOLLOW is a flag of Linux and macOS")
+def test_given_a_link_that_lstat_reported_as_its_target_when_it_is_read_then_the_open_does_not_follow_it(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "target"
+    target.write_bytes(b"outside\n")
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    monkeypatch.setattr(git_shadow, "lstat_or_none", os.stat)
+    assert git_shadow.read_plain(str(link), 1024) is None
 
 
 # --- generations, without git ----------------------------------------------------------------

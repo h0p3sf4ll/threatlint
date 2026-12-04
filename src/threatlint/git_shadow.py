@@ -32,10 +32,16 @@ import stat
 import threading
 from dataclasses import dataclass, field
 
-from threatlint.kernel.windows_paths import _windows_drive_relative, _windows_refused
+from threatlint.kernel.windows_paths import (
+    _is_windows_device,
+    _windows_drive_relative,
+    _windows_refused,
+)
 
 _WINDOWS = os.name == "nt"
 _READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+# Linux and macOS: an open fails on a link at the last name instead of following it.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
 METADATA_CAP = 4096
 REF_CAP = 1024
 CONFIG_CAP = 1024 * 1024
@@ -146,15 +152,33 @@ def plain_dir(path: str) -> bool:
     return info is not None and not is_link(info) and stat.S_ISDIR(info.st_mode)
 
 
+def _same_file(info: os.stat_result, opened: os.stat_result) -> bool:
+    """Whether an opened file is the one lstat saw: a link or another file swapped in between the
+    two calls has another device or file number."""
+    return (info.st_dev, info.st_ino) == (opened.st_dev, opened.st_ino)
+
+
+def _open_plain(path: str) -> int | None:
+    """A descriptor for reading, opened without following a link at the last name where the
+    platform can (O_NOFOLLOW), or None when the open fails."""
+    try:
+        return os.open(path, _READ_FLAGS | _NO_FOLLOW)
+    except OSError:
+        return None
+
+
 def read_plain(path: str, cap: int) -> bytes | None:
     """A regular file's bytes, opened once without blocking, or None when it is missing, is not
-    a regular file (a link included) or holds more than cap bytes."""
+    a regular file (a link included), holds more than cap bytes, or is not the file lstat saw."""
     info = lstat_or_none(path)
     if info is None or is_link(info) or not stat.S_ISREG(info.st_mode) or info.st_size > cap:
         return None
-    descriptor = os.open(path, _READ_FLAGS)
+    descriptor = _open_plain(path)
+    if descriptor is None:
+        return None
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or not _same_file(info, opened):
             return None
         chunks, left = [], cap + 1
         while left > 0:
@@ -441,6 +465,10 @@ def refname_ok(name: str) -> bool:
         return False
     if "\ufffd" in name or any(0xD800 <= ord(character) <= 0xDFFF for character in name):
         return False
+    # On Windows a part that is a device word would open the device where git or the builder
+    # writes or reads the ref as a file (refs/heads/COM1, refs/heads/aux.x/y).
+    if _WINDOWS and any(_is_windows_device(part) for part in name.split("/")):
+        return False
     return all(
         part and not part.startswith(".") and not part.endswith(".lock") for part in name.split("/")
     )
@@ -650,9 +678,29 @@ def _linked_worktree(root: str, dot_git: str) -> tuple[str, str]:
     # Both paths are walked (every link resolved), so the comparison is of real places.
     if not _same_path(os.path.dirname(admin), os.path.join(common, "worktrees")):
         raise NotServed("gitfile-not-linked-worktree")
-    if _inside(admin, root) and not _inside(common, root):
+    if _inside_place(admin, root) and not _inside(common, root):
         raise NotServed("gitfile-not-linked-worktree")
     return admin, common
+
+
+def _inside_place(path: str, folder: str) -> bool:
+    """Whether path lies in folder, by its text or by the file numbers of path and its parents:
+    Windows reads one folder under several spellings (a trailing dot or space trimmed, a short
+    name), and the walked text keeps the one the metadata wrote."""
+    if _inside(path, folder):
+        return True
+    wanted = lstat_or_none(folder)
+    if wanted is None or not wanted.st_ino:
+        return False
+    current = path
+    while True:
+        info = lstat_or_none(current)
+        if info is not None and (info.st_dev, info.st_ino) == (wanted.st_dev, wanted.st_ino):
+            return True
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
 
 
 def _settings(git_dir: str, common: str) -> dict:
@@ -704,8 +752,12 @@ def _log_tail(source: str, target: str) -> None:
     info = lstat_or_none(source)
     if info is None or is_link(info) or not stat.S_ISREG(info.st_mode):
         return
-    descriptor = os.open(source, _READ_FLAGS)
+    descriptor = _open_plain(source)
+    if descriptor is None:
+        return
     try:
+        if not _same_file(info, os.fstat(descriptor)):
+            return
         start = max(0, info.st_size - LOG_TAIL)
         os.lseek(descriptor, start, os.SEEK_SET)
         data = os.read(descriptor, LOG_TAIL)
