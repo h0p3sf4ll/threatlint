@@ -58,6 +58,13 @@
  * one module and prints where it came from. The -c forms may follow the interpreter options -P and
  * -u, which the Workbench's own children pass.
  *
+ * icacls. The builder of the review tools' own git directory (web/lib/git-shadow.cjs
+ * protectFolder) gives its base folder an owner-only access list on Windows with one icacls call,
+ * started by its bare name. Exactly that call is allowed without permit(): icacls by its bare name,
+ * started directly (never in a shell string), with the folder and the five words of OWNER_ONLY_GRANT
+ * and nothing else, the folder an absolute path inside the run's temporary folder. It changes that
+ * one folder's access list (no /T) and starts nothing; any other icacls call is refused.
+ *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
  * that has not exited (its id, or minus its id for its group: Playwright ends its browser's group
@@ -196,6 +203,36 @@ function pythonProblem(args) {
     `python ${args.slice(0, 3).join(' ')}, which is not the bundled md_to_pdf.py or the ` +
     'threatlint one-pager command, the only Python a test may run'
   );
+}
+
+// The owner-only access list git-shadow.cjs protectFolder gives the builder's base on Windows,
+// word for word (read in the commit that added this rule): no inherited entry, full control for
+// SYSTEM, Administrators and the folder's owner.
+const OWNER_ONLY_GRANT = Object.freeze([
+  '/inheritance:r',
+  '/grant:r',
+  '*S-1-5-18:(OI)(CI)F',
+  '*S-1-5-32-544:(OI)(CI)F',
+  '*S-1-3-4:(OI)(CI)F',
+]);
+
+/**
+ * Why an icacls call is not the builder's owner-only grant (see the header), or null. file is what
+ * the call starts, args its arguments.
+ */
+function icaclsProblem(file, args) {
+  const refused =
+    "icacls other than the git builder's owner-only grant on a folder in the run's temporary folder";
+  if (String(file).toLowerCase() !== 'icacls' || args.length !== OWNER_ONLY_GRANT.length + 1)
+    return refused;
+  if (OWNER_ONLY_GRANT.some((word, index) => args[index + 1] !== word)) return refused;
+  const folder = args[0];
+  if (!isAbsoluteEntry(folder)) return refused;
+  const real = realLocation(folder);
+  const temporary = temporaryFolder();
+  const relative = real && temporary ? path.relative(temporary, real) : '';
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return refused;
+  return null;
 }
 
 // A made-up interpreter is a stub: an empty file or a short script. A Python-named file larger
@@ -638,6 +675,15 @@ function install() {
         if (NEVER.has(command.name)) {
           reasons.push(NEVER.get(command.name));
           return true;
+        }
+        // The git builder's owner-only grant (see the header), without permit(); every other icacls
+        // call is refused, one in a shell string included.
+        if (command.name === 'icacls') {
+          const problem = command.direct
+            ? icaclsProblem(file, command.args)
+            : icaclsProblem('', command.args);
+          if (problem) reasons.push(problem);
+          return problem !== null;
         }
         // A program named inside a shell string matches a name entry only. A file started directly
         // also matches an absolute entry by the path it spells or, spelled as a bare name no name

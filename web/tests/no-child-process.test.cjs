@@ -602,6 +602,45 @@ describe('Feature: the guard never allows a tree kill, and hands out the process
   });
 });
 
+describe("Feature: icacls only as the git builder's owner-only grant on a folder in the run's temporary folder", () => {
+  it('Scenario: Given the exact grant on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+    const grant = [
+      '/inheritance:r',
+      '/grant:r',
+      '*S-1-5-18:(OI)(CI)F',
+      '*S-1-5-32-544:(OI)(CI)F',
+      '*S-1-3-4:(OI)(CI)F',
+    ];
+    const run = runGuarded([
+      "const fs = require('node:fs');",
+      "const os = require('node:os');",
+      "const path = require('node:path');",
+      "const made = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-'));",
+      `const grant = ${JSON.stringify(grant)};`,
+      'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
+      "out.exact = judge('icacls', [made, ...grant]);",
+      "out.upper = judge('ICACLS', [made, ...grant]);",
+      "out.everyone = judge('icacls', [made, '/grant', 'Everyone:F']);",
+      "out.recursive = judge('icacls', [made, ...grant, '/T']);",
+      "out.short = judge('icacls', [made, ...grant.slice(0, 4)]);",
+      "out.outside = judge('icacls', [path.resolve(__dirname, '..', '..'), ...grant]);",
+      "out.relative = judge('icacls', ['made', ...grant]);",
+      "out.absoluteFile = judge(path.join(made, 'icacls.exe'), [made, ...grant]);",
+      "out.shell = judge(['icacls', made, ...grant].join(' '), [], true);",
+      'fs.rmSync(made, { recursive: true, force: true });',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { exact, upper, shell, ...others } = run.result;
+    assert.deepEqual(exact, []);
+    assert.deepEqual(upper, []);
+    for (const [name, refused] of Object.entries(others))
+      assert.deepEqual(refused, ['icacls'], name);
+    // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.
+    assert.ok(shell.includes('icacls'), JSON.stringify(shell));
+  });
+});
+
 describe('Feature: an allowed git cannot start other programs or reach the network', () => {
   const REFUSED = [
     ['-c', 'alias.x=!semgrep', 'x'],
