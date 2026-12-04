@@ -801,6 +801,71 @@
       "reason": "gitfile-not-linked-worktree"
     },
     {
+      "id": "forged-admin-inside-the-root-commondir-to-a-sibling",
+      "files": {
+        ".git": "gitdir: .wt\n",
+        ".wt/gitdir": "../.git\n",
+        ".wt/HEAD": "ref: refs/heads/main\n",
+        ".wt/commondir": "../../sibling/.git\n",
+        "../sibling/.git/HEAD": "ref: refs/heads/main\n",
+        "../sibling/.git/config": "[core]\n\trepositoryformatversion = 0\n",
+        "../sibling/.git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../sibling/.git/objects/info/": null,
+        "../sibling/.git/objects/pack/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "forged-admin-beside-the-root-outside-a-worktrees-folder",
+      "files": {
+        ".git": "gitdir: ../forged/admin\n",
+        "../forged/admin/gitdir": "{root}/.git\n",
+        "../forged/admin/HEAD": "ref: refs/heads/main\n",
+        "../forged/admin/commondir": "../../sibling/.git\n",
+        "../sibling/.git/HEAD": "ref: refs/heads/main\n",
+        "../sibling/.git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../sibling/.git/objects/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "admin-in-a-worktrees-folder-whose-commondir-is-another-repository",
+      "files": {
+        ".git": "gitdir: ../main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "{root}/.git\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/worktrees/wt/commondir": "{base}/sibling/.git\n",
+        "../main/.git/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/refs/": null,
+        "../main/.git/objects/": null,
+        "../sibling/.git/HEAD": "ref: refs/heads/main\n",
+        "../sibling/.git/refs/heads/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../sibling/.git/objects/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "honest-linked-worktree-of-a-repository-inside-the-root",
+      "files": {
+        ".git": "gitdir: inner/.git/worktrees/wt\n",
+        "inner/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "inner/.git/worktrees/wt/gitdir": "../../../../.git\n",
+        "inner/.git/worktrees/wt/commondir": "../..\n",
+        "inner/.git/HEAD": "ref: refs/heads/main\n",
+        "inner/.git/refs/heads/wt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "inner/.git/objects/": null
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
+    },
+    {
       "id": "submodule-checkout-gitfile",
       "files": {
         ".git": "gitdir: ../super/.git/modules/sub\n",

@@ -124,6 +124,27 @@ describe('Feature: the classification of a reviewed folder by lstat alone, held 
     });
   }
 
+  it('Scenario: Given an admin folder inside the root whose commondir leads outside when classified then it is not served', () => {
+    // The one layout git's own rule leaves open: a reviewed folder named worktrees inside another
+    // repository's git folder, whose forged admin folder sits directly in it.
+    const common = path.join(folder, 'store', '.git');
+    const files = {
+      HEAD: 'ref: refs/heads/main\n',
+      'refs/heads/main': `${SHA1}\n`,
+      'worktrees/.git': 'gitdir: wt\n',
+      'worktrees/wt/gitdir': '../.git\n',
+      'worktrees/wt/HEAD': 'ref: refs/heads/main\n',
+      'worktrees/wt/commondir': '../..\n',
+    };
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(common, name)), { recursive: true });
+      fs.writeFileSync(path.join(common, name), text);
+    }
+    fs.mkdirSync(path.join(common, 'objects'));
+    const found = shadow.classify(fs.realpathSync(path.join(common, 'worktrees')));
+    assert.deepEqual([found.kind, found.reason], ['not-served', 'gitfile-not-linked-worktree']);
+  });
+
   it('Scenario: Given a root path with a control character when classified then it is not served', () => {
     const found = shadow.classify(path.join(path.sep, `x${String.fromCharCode(10)}y`));
     assert.deepEqual([found.kind, found.reason], ['not-served', 'control-character']);

@@ -641,8 +641,11 @@ function classifyFolder(root) {
 
 /**
  * The admin folder and the common folder of an honest linked worktree: the .git file names an admin
- * folder whose gitdir file names this .git back and whose commondir names the common folder. Throws
- * NotServed for any other gitfile (a submodule or --separate-git-dir checkout).
+ * folder whose gitdir file names this .git back and whose commondir names the common folder, the
+ * admin folder is <common>/worktrees/<name> as git worktree add writes it, and an admin folder
+ * inside the root keeps its common folder inside the root. Throws NotServed for any other gitfile
+ * (a submodule or --separate-git-dir checkout, or a chain the folder forged itself to reach another
+ * repository's objects and refs).
  */
 function linkedWorktree(root, dotGit) {
   const text = readGitMetadata(dotGit);
@@ -652,6 +655,11 @@ function linkedWorktree(root, dotGit) {
   if (!samePath(back, dotGit)) throw new NotServed('gitfile-not-linked-worktree');
   const common = walkedMetadataPath(admin, readGitMetadata(path.join(admin, 'commondir')));
   if (!plainDir(admin) || !plainDir(common)) throw new NotServed('gitfile-not-linked-worktree');
+  // Both paths are walked (every link resolved), so the comparison is of real places.
+  if (!samePath(path.dirname(admin), path.join(common, 'worktrees')))
+    throw new NotServed('gitfile-not-linked-worktree');
+  if (inside(admin, root) && !inside(common, root))
+    throw new NotServed('gitfile-not-linked-worktree');
   return [admin, common];
 }
 

@@ -111,6 +111,27 @@ def test_given_a_folder_shape_when_it_is_classified_then_kind_and_reason_are_the
     assert (found.kind, found.reason) == (shape["kind"], shape["reason"])
 
 
+def test_given_an_admin_folder_inside_the_root_whose_commondir_leads_outside_when_classified_then_it_is_not_served(
+    tmp_path,
+):
+    # The one layout git's own rule leaves open: a reviewed folder named worktrees inside another
+    # repository's git folder, whose forged admin folder sits directly in it.
+    common = tmp_path / "store" / ".git"
+    for name, text in {
+        "HEAD": "ref: refs/heads/main\n",
+        "refs/heads/main": SHA1 + "\n",
+        "worktrees/.git": "gitdir: wt\n",
+        "worktrees/wt/gitdir": "../.git\n",
+        "worktrees/wt/HEAD": "ref: refs/heads/main\n",
+        "worktrees/wt/commondir": "../..\n",
+    }.items():
+        (common / name).parent.mkdir(parents=True, exist_ok=True)
+        (common / name).write_bytes(text.encode())
+    (common / "objects").mkdir()
+    found = git_shadow.classify(os.path.realpath(common / "worktrees"))
+    assert (found.kind, found.reason) == ("not-served", "gitfile-not-linked-worktree")
+
+
 def test_given_a_root_path_with_a_control_character_when_classified_then_it_is_not_served():
     found = git_shadow.classify(os.path.join(os.sep, "x" + chr(10) + "y"))
     assert (found.kind, found.reason) == ("not-served", "control-character")

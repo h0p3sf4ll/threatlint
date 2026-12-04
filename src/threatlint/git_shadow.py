@@ -633,7 +633,10 @@ def _classify(root: str) -> Classification:
 def _linked_worktree(root: str, dot_git: str) -> tuple[str, str]:
     """The admin folder and the common folder of an honest linked worktree: the .git file names an
     admin folder whose gitdir file names this .git back and whose commondir names the common
-    folder. Raises NotServed for any other gitfile (a submodule or --separate-git-dir checkout)."""
+    folder, the admin folder is <common>/worktrees/<name> as git worktree add writes it, and an
+    admin folder inside the root keeps its common folder inside the root. Raises NotServed for any
+    other gitfile (a submodule or --separate-git-dir checkout, or a chain the folder forged itself
+    to reach another repository's objects and refs)."""
     text = read_git_metadata(dot_git)
     if not text.startswith("gitdir:"):
         raise NotServed("gitfile-not-linked-worktree")
@@ -643,6 +646,11 @@ def _linked_worktree(root: str, dot_git: str) -> tuple[str, str]:
         raise NotServed("gitfile-not-linked-worktree")
     common = walked_metadata_path(admin, read_git_metadata(os.path.join(admin, "commondir")))
     if not plain_dir(admin) or not plain_dir(common):
+        raise NotServed("gitfile-not-linked-worktree")
+    # Both paths are walked (every link resolved), so the comparison is of real places.
+    if not _same_path(os.path.dirname(admin), os.path.join(common, "worktrees")):
+        raise NotServed("gitfile-not-linked-worktree")
+    if _inside(admin, root) and not _inside(common, root):
         raise NotServed("gitfile-not-linked-worktree")
     return admin, common
 
