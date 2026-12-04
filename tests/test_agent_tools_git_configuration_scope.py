@@ -4,8 +4,9 @@ A user's own configuration can define drivers that a reviewed folder's .gitattri
 clean filter, a text-conversion driver), so the tool's git reads neither file, as the Workbench's
 git does (GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=<null device>). Decision 3 of the git isolation
 (the owner, 2026-12-03): on Windows core.autocrlf and core.eol are read once from the user's own
-configuration, closed values only, and reach the tool's git through a file of the tool's own that
-GIT_CONFIG_GLOBAL names, so the repository's own value still wins.
+configuration, closed values only, and reach the tool's git through the configuration of the
+tool's own git directory, before the repository's own values, so the repository's own value still
+wins.
 
 Real git runs only in scratch repositories in each test's own temporary folder, with synthetic
 system and global configuration files there; a marker script there is the only program named.
@@ -227,10 +228,26 @@ def test_given_a_git_that_cannot_answer_when_the_line_endings_are_read_then_both
     assert READ_USER_LINE_ENDINGS({"PATH": os.environ.get("PATH", "")}) == ()
 
 
-def test_given_values_when_the_tools_own_configuration_is_written_then_it_holds_them_and_nothing_else():
-    path = agent_tools._write_user_line_endings((("core.autocrlf", "true"), ("core.eol", "lf")))
-    assert Path(path).read_bytes() == b"[core]\n\tautocrlf = true\n\teol = lf\n"
-    assert not Path(path).parent.samefile(Path.cwd())
+def hand_made_repository(tmp_path: Path) -> Path:
+    """A repository written by hand (no git starts): HEAD, a ref, empty object store, a config."""
+    root = tmp_path / "repo"
+    write(root / ".git" / "HEAD", "ref: refs/heads/main\n")
+    write(root / ".git" / "refs" / "heads" / "main", "a" * 40 + "\n")
+    write(root / ".git" / "config", "[core]\n\trepositoryformatversion = 0\n\tautocrlf = input\n")
+    (root / ".git" / "objects").mkdir()
+    return root
+
+
+def test_given_the_users_line_endings_when_the_tools_own_git_directory_is_built_then_its_configuration_holds_them_before_the_repositorys_own(
+    tmp_path, monkeypatch
+):
+    values = (("core.autocrlf", "true"), ("core.eol", "lf"))
+    monkeypatch.setattr(agent_tools, "_read_user_line_endings", lambda environ: values)
+    monkeypatch.setattr(agent_tools, "_READS_USER_LINE_ENDINGS", True)
+    shadow = agent_tools._git_shadow_for(str(hand_made_repository(tmp_path)))
+    config = (Path(shadow.generation) / "config").read_text(encoding="utf-8")
+    user = config.index("\tautocrlf = true\n\teol = lf\n")
+    assert user < config.index("\tautocrlf = input\n")
 
 
 def test_given_another_system_than_windows_when_the_tools_git_starts_then_the_users_configuration_is_not_read(
@@ -243,7 +260,7 @@ def test_given_another_system_than_windows_when_the_tools_git_starts_then_the_us
     assert read == []
 
 
-def test_given_two_git_calls_when_the_users_line_endings_are_set_then_they_are_read_once_and_named_by_one_file(
+def test_given_two_git_calls_when_the_users_line_endings_are_set_then_they_are_read_once_and_reach_git_through_its_own_directory(
     tmp_path, monkeypatch
 ):
     calls = []
@@ -254,13 +271,15 @@ def test_given_two_git_calls_when_the_users_line_endings_are_set_then_they_are_r
 
     monkeypatch.setattr(agent_tools, "_read_user_line_endings", reader)
     monkeypatch.setattr(agent_tools, "_READS_USER_LINE_ENDINGS", True)
+    root = hand_made_repository(tmp_path)
     environments = environments_started(monkeypatch)
-    agent_tools._tool_bash(str(tmp_path), "git status")
-    agent_tools._tool_bash(str(tmp_path), "git log -1")
+    agent_tools._tool_bash(str(root), "git status")
+    agent_tools._tool_bash(str(root), "git log -1")
     assert len(calls) == 1
-    first, second = (env["GIT_CONFIG_GLOBAL"] for env in environments)
-    assert first == second != os.devnull
-    assert Path(first).read_bytes() == b"[core]\n\tautocrlf = true\n"
+    first, second = environments
+    assert first["GIT_CONFIG_GLOBAL"] == second["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert first["GIT_DIR"] == second["GIT_DIR"]
+    assert "\tautocrlf = true\n" in (Path(first["GIT_DIR"]) / "config").read_text(encoding="utf-8")
 
 
 def crlf_checkout(tmp_path: Path, env: dict[str, str], repository_setting: str = "") -> Path:

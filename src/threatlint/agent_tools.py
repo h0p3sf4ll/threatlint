@@ -609,9 +609,10 @@ def _git_environment(env: dict[str, str]) -> dict[str, str]:
 # endings depend on, core.autocrlf and core.eol, are taken from the user's own system and global
 # configuration, read once per process and kept only as one of their closed values, so a checkout
 # made with the Git for Windows installer's core.autocrlf=true does not show every stat-dirty text
-# file as modified. They reach the tool's git through a configuration file of the tool's own that
-# GIT_CONFIG_GLOBAL names, so the reviewed repository's own value still wins over them, as it did.
-# Without either key GIT_CONFIG_GLOBAL is the null device.
+# file as modified. They reach the tool's git through the configuration of the tool's own git
+# directory (git_shadow.config_text writes them before the repository's own values, so the
+# reviewed repository's own value still wins over them, as it did); GIT_CONFIG_GLOBAL is the null
+# device.
 _LINE_ENDING_VALUES = {
     "core.autocrlf": {
         **dict.fromkeys(("true", "yes", "on", "1"), "true"),
@@ -638,9 +639,10 @@ _USER_CONFIGURATION_VARIABLES = (
 )
 _USER_CONFIGURATION_CAP = 64 * 1024
 _READS_USER_LINE_ENDINGS = _WINDOWS
-_GIT_GLOBAL_LOCK = threading.Lock()
-# The file GIT_CONFIG_GLOBAL names for every git of this process, decided at the first git call.
-_git_global: str | None = None
+_SHADOW_LOCK = threading.Lock()
+# The builder of the tool's own git directories for this process (git_shadow.ShadowBuilder), made
+# at the first git call with the user's line endings, which are read then, once.
+_shadow_builder = None
 
 
 def _read_user_line_endings(environ) -> tuple[tuple[str, str], ...]:
@@ -694,29 +696,45 @@ def _user_line_endings() -> tuple[tuple[str, str], ...]:
     return _read_user_line_endings(os.environ) if _READS_USER_LINE_ENDINGS else ()
 
 
-def _write_user_line_endings(values: tuple[tuple[str, str], ...]) -> str:
-    """A configuration file of the tool's own that holds values, in a folder removed at exit."""
-    import atexit
-    import shutil
-    import tempfile
-
-    folder = tempfile.mkdtemp(prefix="threatlint-git-")
-    atexit.register(shutil.rmtree, folder, True)
-    path = os.path.join(folder, "config")
-    lines = "".join(f"\t{key.partition('.')[2]} = {value}\n" for key, value in values)
-    with open(path, "w", encoding="ascii", newline="\n") as handle:
-        handle.write(f"[core]\n{lines}")
-    return path
+# The full git isolation (docs/development.md, "The tool's own git directory"): git started for a
+# folder that holds a .git gets GIT_DIR naming a small git directory the tool builds for it
+# (src/threatlint/git_shadow.py: the repository's objects through one alternates line, checked
+# copies of its refs, index and a few plain files, a configuration of the tool's own) and
+# GIT_WORK_TREE naming the folder, so git reads no configuration, hook, attribute driver or link
+# of the repository's own .git. A folder the builder cannot serve gets the outside refusal and no
+# git starts. The interim table (_git_environment) stays beside it until the isolation replaces it.
 
 
-def _git_global_configuration() -> str:
-    """What GIT_CONFIG_GLOBAL names for the tool's git, decided once per process."""
-    global _git_global
-    with _GIT_GLOBAL_LOCK:
-        if _git_global is None:
-            values = _user_line_endings()
-            _git_global = _write_user_line_endings(values) if values else os.devnull
-        return _git_global
+def _shadow_builder_of_process():
+    """The process's builder, made at the first git call (git_shadow loads on first use)."""
+    global _shadow_builder
+    with _SHADOW_LOCK:
+        if _shadow_builder is None:
+            from threatlint import git_shadow
+
+            _shadow_builder = git_shadow.ShadowBuilder(user=_user_line_endings())
+        return _shadow_builder
+
+
+def _git_shadow_for(repo_root: str):
+    """The tool's own git directory for the folder (a git_shadow.Shadow), or None when the folder
+    holds no .git; raises ValueError with the outside refusal when the builder cannot serve it (or
+    cannot write its git directory)."""
+    from threatlint import git_shadow
+
+    try:
+        return _shadow_builder_of_process().shadow_for(os.path.realpath(repo_root))
+    except (git_shadow.NotServed, OSError) as refused:
+        raise ValueError(_OUTSIDE) from refused
+
+
+def _without_generation(text: str, shadow) -> str:
+    """git's answer with the tool's own git directory written as .git, as git writes a repository's
+    own: a reply never holds the tool's temporary folder."""
+    spellings = {shadow.git_dir, shadow.generation, shadow.git_dir.replace("/", "\\")}
+    for spelling in sorted(spellings, key=len, reverse=True):
+        text = text.replace(spelling, ".git")
+    return text
 
 
 def _validate_bash(repo_root: str, command: str) -> list[str]:
@@ -804,9 +822,15 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env.update(_temporary_folder(os.environ))
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
+    shadow = None
     if args[0] == "git":
+        try:
+            shadow = _git_shadow_for(repo_root)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        located = shadow.env if shadow is not None else {}
         env = _git_environment(
-            {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": _git_global_configuration()}
+            {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, **located}
         )
     try:
         result = _run_program(
@@ -822,7 +846,10 @@ def _tool_bash(repo_root: str, command: str) -> str:
         return "Error: command timed out"
     except OSError as exc:
         return f"Error: {exc}"
-    return (result.stdout + result.stderr)[:_MAX_TOOL_OUTPUT]
+    output = result.stdout + result.stderr
+    if shadow is not None:
+        output = _without_generation(output, shadow)
+    return output[:_MAX_TOOL_OUTPUT]
 
 
 def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn") -> str:

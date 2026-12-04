@@ -1,0 +1,230 @@
+"""Feature: the command line's Bash tool starts git with the tool's own git directory.
+
+For a folder that holds a .git the tool builds a small git directory of its own
+(src/threatlint/git_shadow.py) and starts git with GIT_DIR naming it and GIT_WORK_TREE naming the
+folder; the argument list does not change. A folder the builder cannot serve gets the existing
+outside refusal and no git starts. Every spelling of the tool's own folder in git's answer is
+written .git, so a reply never holds the tool's temporary folder. Rows with a fake process check
+what starts; rows with real git run only in scratch repositories in each test's own folder.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from threatlint import agent_tools
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+REFUSAL = f"Error: {agent_tools._OUTSIDE}"
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def hand_made_repository(base: Path, name: str = "repo") -> Path:
+    """A repository written by hand: HEAD, one ref, an empty object store (no git starts)."""
+    root = base / name
+    write(root / ".git" / "HEAD", "ref: refs/heads/main\n")
+    write(root / ".git" / "refs" / "heads" / "main", "a" * 40 + "\n")
+    (root / ".git" / "objects").mkdir()
+    write(root / "a.txt", "alpha\n")
+    return root
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Every program the tool starts from now on, with its options; nothing starts."""
+    calls = []
+
+    def run(args, **options):
+        calls.append((args, options))
+        return SimpleNamespace(stdout="ok", stderr="", returncode=0)
+
+    monkeypatch.setattr(agent_tools, "_run_program", run)
+    return calls
+
+
+def test_given_a_folder_with_a_git_folder_when_bash_starts_git_then_git_dir_names_the_tools_own_directory_outside_the_folder(
+    tmp_path, started
+):
+    root = hand_made_repository(tmp_path)
+    assert agent_tools._tool_bash(str(root), "git status") == "ok"
+    [(argv, options)] = started
+    env = options["env"]
+    real = os.path.realpath(root)
+    assert env["GIT_WORK_TREE"] == real
+    assert "\\" not in env["GIT_DIR"] and os.path.isdir(env["GIT_DIR"])
+    assert not os.path.normcase(os.path.realpath(env["GIT_DIR"])).startswith(
+        os.path.normcase(real) + os.sep
+    )
+    assert (Path(env["GIT_DIR"]) / "objects" / "info" / "alternates").exists()
+    assert options["cwd"] == str(root)
+    # The argument list is the validator's, as before.
+    assert argv == agent_tools._validate_bash(str(root), "git status")
+
+
+def test_given_a_folder_without_git_data_when_bash_starts_git_then_no_git_directory_is_named(
+    tmp_path, started
+):
+    root = tmp_path / "plain"
+    write(root / "a.txt", "alpha\n")
+    agent_tools._tool_bash(str(root), "git status")
+    [(_argv, options)] = started
+    assert "GIT_DIR" not in options["env"] and "GIT_WORK_TREE" not in options["env"]
+
+
+def forged_gitfile(base: Path) -> Path:
+    root = base / "forged"
+    write(root / ".git", "gitdir: ../elsewhere/.git\n")
+    hand_made_repository(base, "elsewhere")
+    return root
+
+
+def head_link(base: Path) -> Path:
+    root = hand_made_repository(base)
+    (root / ".git" / "HEAD").unlink()
+    try:
+        (root / ".git" / "HEAD").symlink_to(base / "outside-head")
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"symbolic links are unavailable on this system ({error.__class__.__name__})")
+    write(base / "outside-head", "ref: refs/heads/main\n")
+    return root
+
+
+def alternates(base: Path) -> Path:
+    root = hand_made_repository(base)
+    write(root / ".git" / "objects" / "info" / "alternates", str(base / "store") + "\n")
+    return root
+
+
+@pytest.mark.parametrize("build", [forged_gitfile, head_link, alternates], ids=lambda b: b.__name__)
+def test_given_a_folder_the_builder_cannot_serve_when_bash_runs_git_then_the_outside_refusal_answers_and_nothing_starts(
+    tmp_path, started, build
+):
+    root = build(tmp_path)
+    assert agent_tools._tool_bash(str(root), "git log -1") == REFUSAL
+    assert started == []
+
+
+def test_given_a_builder_that_cannot_write_its_directory_when_bash_runs_git_then_the_outside_refusal_answers_and_nothing_starts(
+    tmp_path, started, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+
+    class Failing:
+        def shadow_for(self, root):
+            raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(agent_tools, "_shadow_builder_of_process", Failing)
+    assert agent_tools._tool_bash(str(root), "git log -1") == REFUSAL
+    assert started == []
+
+
+def test_given_a_program_that_is_not_git_when_bash_starts_it_then_no_git_directory_is_built(
+    tmp_path, started, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+    monkeypatch.setattr(agent_tools, "_git_shadow_for", lambda repo_root: pytest.fail("built"))
+    assert agent_tools._tool_bash(str(root), "cat a.txt") == "ok"
+    assert "GIT_DIR" not in started[0][1]["env"]
+
+
+def test_given_gits_answer_holding_the_tools_own_directory_when_bash_returns_it_then_every_spelling_reads_dot_git(
+    tmp_path, monkeypatch
+):
+    root = hand_made_repository(tmp_path)
+    shadow = agent_tools._git_shadow_for(str(root))
+    answer = (
+        f"{shadow.git_dir}/info/exclude\n{shadow.generation}\\hooks\n"
+        f"{shadow.git_dir.replace('/', chr(92))}\\x\n"
+    )
+    monkeypatch.setattr(
+        agent_tools,
+        "_run_program",
+        lambda args, **options: SimpleNamespace(stdout=answer, stderr="", returncode=0),
+    )
+    reply = agent_tools._tool_bash(str(root), "git status")
+    assert reply == ".git/info/exclude\n.git\\hooks\n.git\\x\n"
+
+
+# --- real git ------------------------------------------------------------------------------------
+
+
+def scratch_env(folder: Path) -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(folder / "home"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(write(folder / "empty-global", "")),
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_AUTHOR_NAME": "Scratch Author",
+        "GIT_AUTHOR_EMAIL": "author@scratch.invalid",
+        "GIT_COMMITTER_NAME": "Scratch Author",
+        "GIT_COMMITTER_EMAIL": "author@scratch.invalid",
+    }
+    for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+        if os.name == "nt" and key in os.environ:
+            env[key] = os.environ[key]
+    (folder / "home").mkdir(exist_ok=True)
+    return env
+
+
+def git(cwd: Path, env: dict[str, str], *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False
+    )
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    return result.stdout.decode()
+
+
+def committed(tmp_path: Path, monkeypatch) -> Path:
+    env = scratch_env(tmp_path)
+    monkeypatch.setenv("HOME", env["HOME"])
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, env, "init", "-q", "-b", "main")
+    git(root, env, "config", "core.autocrlf", "false")
+    write(root / "a.txt", "alpha one\n")
+    git(root, env, "add", "-A")
+    git(root, env, "commit", "-q", "-m", "base")
+    return root
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git rev-parse --git-common-dir", ".git\n"),
+        ("git rev-parse --git-path info/exclude", ".git/info/exclude\n"),
+        ("git log -1 --format=%s", "base\n"),
+        ("git status --porcelain", ""),
+    ],
+)
+def test_given_a_repository_when_bash_runs_git_then_git_answers_from_it_and_names_its_own_directory_dot_git(
+    tmp_path, monkeypatch, command, expected
+):
+    root = committed(tmp_path, monkeypatch)
+    assert agent_tools._tool_bash(str(root), command) == expected
+
+
+@needs_git
+def test_given_a_repository_whose_configuration_names_an_outside_work_tree_when_bash_runs_git_status_then_git_answers_from_the_reviewed_folder(
+    tmp_path, monkeypatch
+):
+    root = committed(tmp_path, monkeypatch)
+    outside = tmp_path / "outside-tree"
+    write(outside / "outside-only.txt", "outside\n")
+    with (root / ".git" / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(f"[core]\n\tworktree = {outside.as_posix()}\n")
+    write(root / "inside-new.txt", "new\n")
+    reply = agent_tools._tool_bash(str(root), "git status --porcelain")
+    assert reply == "?? inside-new.txt\n"

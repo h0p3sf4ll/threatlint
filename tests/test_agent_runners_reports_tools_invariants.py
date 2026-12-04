@@ -1624,7 +1624,16 @@ def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_st
     _prove_case(tmp_path, monkeypatch, case)
 
 
+def _table_alone(monkeypatch) -> None:
+    """The interim table proven on its own: the tool's own git directory (the full isolation) is
+    turned off through its seam, so git reads the scratch repository's .git as it did before the
+    isolation and each row is seen stopping its vector alone. What the isolation itself closes is
+    proven by tests/test_inspection_git_isolation.py."""
+    monkeypatch.setattr(agent_tools, "_git_shadow_for", lambda repo_root: None)
+
+
 def _prove_case(tmp_path: Path, monkeypatch, case: _Case) -> None:
+    _table_alone(monkeypatch)
     if case.windows_only and os.name != "nt":
         pytest.skip(case.windows_only)
     if _git_version() < case.since:
@@ -1683,6 +1692,7 @@ def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_w
 
 
 def _prove_an_empty_name_is_not_inert(tmp_path: Path, monkeypatch) -> None:
+    _table_alone(monkeypatch)
     scratch = _Scratch(tmp_path, monkeypatch)
     root = _signed_repo(scratch, "signed", "openpgp")
     # A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
@@ -1809,12 +1819,14 @@ def test_given_a_text_conversion_driver_when_bash_runs_git_blame_on_windows_then
 ):
     """git hands a text-conversion driver the blob in a temporary file, and a made-up driver in the
     scratch folder records the path it was given. This is the only way to see that path, and it is
-    a program the scratch repository's own configuration names: the full isolation closes that
-    route later, and this test is rewritten then."""
+    a program the scratch repository's own configuration names, which the tool's own git directory
+    no longer lets git read: the driver is reached with that directory turned off (_table_alone),
+    as the environment the tool gives git is the same either way."""
     if os.name != "nt":
         pytest.skip(
             "on Linux and macOS the tools pass no temporary folder: git takes /tmp, as before"
         )
+    _table_alone(monkeypatch)
     scratch = _Scratch(tmp_path, monkeypatch)
     root = scratch.repo("converted")
     scratch.write(root / ".gitattributes", "d.txt diff=tlconv\n")
@@ -1985,13 +1997,25 @@ def test_given_an_honest_repository_when_bash_runs_each_reading_git_command_then
         assert output and not output.startswith("Error:"), command
 
 
-def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_filter_still_runs_with_the_table(
+def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_filter_runs_with_the_table_alone(
     tmp_path, monkeypatch
 ):
-    # The table names no filter driver: a repository's own filters still run (the full isolation,
-    # not this table, stops them; docs/development.md lists it among what the table does not close).
+    # The table names no filter driver: with it alone a repository's own filters still run.
+    _table_alone(monkeypatch)
     scratch = _Scratch(tmp_path, monkeypatch)
     root = _honest_filtered(scratch)
     scratch.clear()
     assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"
     assert scratch.markers() == ["filter"]
+
+
+def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_tools_own_git_directory_runs_no_filter(
+    tmp_path, monkeypatch
+):
+    # The tool's own git directory defines no filter driver, so the attribute names none: git hashes
+    # the file as it is (the made-up filter passes its input through, so the answer is the same).
+    scratch = _Scratch(tmp_path, monkeypatch)
+    root = _honest_filtered(scratch)
+    scratch.clear()
+    assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"
+    assert scratch.markers() == []

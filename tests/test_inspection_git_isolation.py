@@ -10,9 +10,10 @@ global configuration and none of the tool's settings, reaches the marker or prin
 
 OPEN marks a defect, pinned as it is today: the full git isolation (docs/development.md, "The git
 settings the review tools fix") closes it, and a pinned gap that starts passing fails the suite
-until its row is moved to CLOSED in the same commit. CLOSED marks a vector the interim table of
-settings closes today: when the full isolation replaces that table, these rows prove that nothing
-reopens. No row depends on how the tool closes a vector, only on what git does.
+until its row is moved to CLOSED in the same commit. CLOSED marks a vector closed today, by the
+interim table of settings, by the validator or by the tool's own git directory (the full
+isolation, wired step by step): when the full isolation replaces that table, these rows prove that
+nothing reopens. No row depends on how the tool closes a vector, only on what git does.
 """
 
 from __future__ import annotations
@@ -689,16 +690,19 @@ ROWS = [
     Row("hook-git-diff", hook_on("git diff"), CLOSED),
     Row("hook-describe-dirty", hook_on("git describe --dirty --always"), CLOSED),
     Row("hooks-path-in-configuration", hooks_path_in_configuration, CLOSED),
-    # (b) a merge driver the repository names, through every spelling of a redone merge: open.
-    Row("remerge-diff", remerge("git show --remerge-diff HEAD"), OPEN, since=(2, 36)),
-    Row("diff-merges-remerge", remerge("git show --diff-merges=remerge HEAD"), OPEN, since=(2, 36)),
+    # (b) a merge driver the repository names, through every spelling of a redone merge: closed by
+    # the tool's own git directory, whose configuration names no merge driver.
+    Row("remerge-diff", remerge("git show --remerge-diff HEAD"), CLOSED, since=(2, 36)),
+    Row(
+        "diff-merges-remerge", remerge("git show --diff-merges=remerge HEAD"), CLOSED, since=(2, 36)
+    ),
     Row(
         "diff-merges-on-then-remerge",
         remerge("git show --diff-merges=on --diff-merges=remerge HEAD"),
-        OPEN,
+        CLOSED,
         since=(2, 36),
     ),
-    Row("diff-merges-r", remerge("git show --diff-merges r HEAD"), OPEN, since=(2, 36)),
+    Row("diff-merges-r", remerge("git show --diff-merges r HEAD"), CLOSED, since=(2, 36)),
     Row(
         "log.diffMerges-in-configuration",
         remerge_from_configuration("git show -m HEAD"),
@@ -746,13 +750,14 @@ ROWS = [
         ),
         CLOSED,
     ),
-    # (d) files git reads from its directory, as links to an outside file: open.
-    Row("info-grafts-link", linked_git_file("info/grafts", f"{TOKEN}\n", "git log -1"), OPEN),
-    Row("shallow-link", linked_git_file("shallow", f"{TOKEN}\n", "git log -1"), OPEN),
+    # (d) files git reads from its directory, as links to an outside file: closed by the tool's own
+    # git directory, which copies no info/grafts or rebase state and no file that is a link.
+    Row("info-grafts-link", linked_git_file("info/grafts", f"{TOKEN}\n", "git log -1"), CLOSED),
+    Row("shallow-link", linked_git_file("shallow", f"{TOKEN}\n", "git log -1"), CLOSED),
     Row(
         "rebase-merge-link",
         linked_git_file("rebase-merge/head-name", f"{TOKEN}\n", "git status", rebase_state),
-        OPEN,
+        CLOSED,
     ),
     # (e) a crafted index entry that leaves the folder: open.
     Row("crafted-index-diff", crafted_index("git diff"), OPEN),
@@ -786,7 +791,8 @@ ROWS = [
     Row("enclosing-repository-filter", enclosing_filter, OPEN),
     Row("parent-name-holds-the-list-separator", separator_parent, OPEN),
     Row("folder-holding-head-and-commondir", head_and_commondir, CLOSED),
-    Row("forged-worktree-admin-commondir-outside", forged_worktree_admin, OPEN),
+    # Closed by the builder, which serves only the layout git worktree add writes: no git starts.
+    Row("forged-worktree-admin-commondir-outside", forged_worktree_admin, CLOSED),
     Row(
         "bare-root-status",
         bare_root_with_outside_work_tree("git status --porcelain"),
@@ -801,8 +807,9 @@ ROWS = [
     ),
     # (i) the enclosing superproject's path: open.
     Row("show-superproject-working-tree", superproject_path, OPEN),
-    # (j) a configuration git cannot parse: every git command fails today.
-    Row("garbage-configuration", garbage_configuration, OPEN),
+    # (j) a configuration git cannot parse: closed by the tool's own git directory, whose strict
+    # reader takes nothing from it, so git answers.
+    Row("garbage-configuration", garbage_configuration, CLOSED),
     # Blame options that read an outside file: closed by the validator, which judges the file they
     # name as a path operand in both runtimes (tests/fixtures/git-isolation-validator-rows.json).
     Row("blame-contents-outside", blame_option("--contents="), CLOSED),

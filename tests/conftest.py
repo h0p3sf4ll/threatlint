@@ -215,10 +215,14 @@ def symlink():
 @pytest.fixture(autouse=True)
 def _no_user_git_configuration(monkeypatch):
     """The command line's Bash tool reads the user's own core.autocrlf and core.eol once per process
-    on Windows (agent_tools._user_line_endings): no test reads the developer's real git
-    configuration, and none inherits what another test decided. The tests of that read call the
-    reader with synthetic configuration files."""
+    on Windows (agent_tools._user_line_endings) when it makes the builder of its own git
+    directories: no test reads the developer's real git configuration, and none inherits a builder
+    (or what it read) from another test; a builder a test made is closed, its folder removed. The
+    tests of that read call the reader with synthetic configuration files."""
     from threatlint import agent_tools
 
     monkeypatch.setattr(agent_tools, "_read_user_line_endings", lambda environ: ())
-    monkeypatch.setattr(agent_tools, "_git_global", None)
+    monkeypatch.setattr(agent_tools, "_shadow_builder", None)
+    yield
+    if agent_tools._shadow_builder is not None:
+        agent_tools._shadow_builder.close()

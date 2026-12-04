@@ -401,10 +401,10 @@ isolation replaces it.
   closed values (`true`,
   `false`, `input`; `lf`, `crlf`, `native`). That git gets `GIT_DIR` naming an
   empty folder of the tool's own, so it reads no repository's configuration.
-  The values reach the tool's git in a file of the tool's own that
-  `GIT_CONFIG_GLOBAL` names, so a checkout made with the installer's
-  `core.autocrlf=true` does not show every text file as modified, and a
-  repository's own value still wins (`_user_line_endings` in
+  The values reach the tool's git in the configuration of the tool's own git
+  directory, before the repository's own values, so a checkout made with the
+  installer's `core.autocrlf=true` does not show every text file as modified,
+  and a repository's own value still wins (`_user_line_endings` in
   `src/threatlint/agent_tools.py`). The Workbench does not read them.
 - The temporary folder: on Windows the command line's Bash tool gives every
   program it starts the user's own `TEMP` and `TMP`, each only when it names
@@ -472,6 +472,40 @@ isolation replaces it.
   git's version. `safe.bareRepository` needs git 2.38 and
   `GIT_NO_LAZY_FETCH` 2.45 (`GIT_ALLOW_PROTOCOL=none` stops a lazy fetch on
   older git alone).
+
+## The tool's own git directory
+
+The full git isolation gives git a git directory of the tool's own instead
+of the reviewed folder's `.git`. For a folder that holds a `.git`, the
+builder (`src/threatlint/git_shadow.py`, mirrored by `web/lib/git-shadow.cjs`)
+writes a small folder under a temporary base of its own, outside every
+reviewed folder: one alternates line to the repository's object store,
+checked copies of its refs, index and a few plain files, and a configuration
+of the tool's own that keeps only an allow-list of the repository's keys with
+closed values. git then starts with `GIT_DIR` naming that folder and
+`GIT_WORK_TREE` naming the reviewed folder, and the argument list does not
+change. So git reads no configuration, hook, attribute driver, merge driver,
+`info/grafts`, rebase state or link of the repository's own `.git`.
+
+- Wired: the command line's Bash tool (`_git_shadow_for` in
+  `src/threatlint/agent_tools.py`). The interim table above stays beside it
+  until the isolation replaces it.
+- A folder the builder cannot serve (a `.git` link, a `.git` file other than
+  an honest linked worktree's, a link at `HEAD`, the index, `packed-refs`,
+  `refs` or the object store's folders, alternates that name a store, an
+  unknown format) gets the outside refusal
+  (`Error: Access outside the selected repository is denied`) and no git
+  starts; so does a folder whose git directory the builder cannot write.
+- Every spelling of the tool's folder in git's answer is written `.git`, as
+  git writes a repository's own: `git rev-parse --git-common-dir` prints
+  `.git`, `--git-path info/exclude` prints `.git/info/exclude`.
+- What changes for an honest repository: whatever its own configuration
+  shaped is gone (filter and text-conversion drivers do not run, pretty
+  aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
+  damaged `.git/config` no longer makes every command fail, reflogs other
+  than `HEAD`'s and rebase or bisect state are not copied, and a repository
+  trusted through `safe.directory` no longer needs it, since git checks
+  ownership only when it searches for the repository.
 
 ## Rooted words in the review tools on Windows
 
