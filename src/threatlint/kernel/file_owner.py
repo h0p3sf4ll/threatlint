@@ -8,13 +8,57 @@ SID of the entry itself (opened with FILE_FLAG_OPEN_REPARSE_POINT, so a junction
 is read as the link), compared with the process token's user SID and its default owner SID (the
 Administrators group for an elevated process, which owns what that process creates). Every error
 answers False: an entry that cannot be read is nobody's.
+
+owner_only_folder checks the git builder's base the same way after its making: the user's own, and
+on Windows an access list of exactly the three entries Python's mkdtemp gives a folder since 3.12.4
+(protected, full control for SYSTEM, Administrators and OWNER RIGHTS, inherited by children), read
+back as SDDL instead of trusting icacls's exit code; on Linux and macOS no access for group or other.
+The Workbench reads the same access list with icacls /save (web/lib/git-shadow.cjs).
 """
 
 from __future__ import annotations
 
 import os
+import re
+import stat
 
 _WINDOWS = os.name == "nt"
+# The entries of the owner-only access list, as SDDL, in sorted order; the Workbench's
+# OWNER_ONLY_ACES is the same.
+OWNER_ONLY_ACES = ("(A;OICI;FA;;;BA)", "(A;OICI;FA;;;OW)", "(A;OICI;FA;;;SY)")
+_DACL = re.compile(r"D:([A-Z]*)((?:\([^()]*\))+)")
+_ACE = re.compile(r"\([^()]*\)")
+
+
+def owner_only_dacl(sddl: str) -> bool:
+    """Whether an access list written as SDDL (D:P(...)...) is protected (no inherited entry) and
+    holds exactly the owner-only entries, in any order."""
+    match = _DACL.fullmatch(sddl.strip())
+    if match is None or "P" not in match.group(1):
+        return False
+    return tuple(sorted(_ACE.findall(match.group(2)))) == OWNER_ONLY_ACES
+
+
+def owner_only_folder(path: str) -> bool:
+    """Whether the folder at path (a link is not followed) is the current user's own and no other
+    principal may use it: on Windows its owner is one of the process's SIDs and its access list is
+    exactly the owner-only one; on Linux and macOS its owner is the effective user and neither group
+    nor other has any right."""
+    if not _WINDOWS:
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return False
+        return (
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) & 0o077 == 0
+        )
+    try:
+        owner, dacl = _windows_security(path, with_dacl=True)
+    except OSError:
+        return False
+    return owner is not None and owner in _windows_process_sids() and owner_only_dacl(dacl or "")
 
 
 def owned_by_current_user(path: str) -> bool:
@@ -64,6 +108,14 @@ def _windows_api():
     advapi32.GetSecurityInfo.restype = wintypes.DWORD
     advapi32.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
     advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.LPWSTR),
+        ctypes.POINTER(wintypes.ULONG),
+    ]
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = wintypes.BOOL
     advapi32.OpenProcessToken.argtypes = [
         wintypes.HANDLE,
         wintypes.DWORD,
@@ -88,6 +140,8 @@ _BACKUP_SEMANTICS = 0x02000000
 _OPEN_REPARSE_POINT = 0x00200000
 _SE_FILE_OBJECT = 1
 _OWNER_SECURITY_INFORMATION = 0x1
+_DACL_SECURITY_INFORMATION = 0x4
+_SDDL_REVISION_1 = 1
 _TOKEN_QUERY = 0x8
 _TOKEN_USER = 1
 _TOKEN_OWNER = 4
@@ -106,6 +160,12 @@ def _sid_text(api, sid) -> str | None:
 
 def _windows_owner_sid(path: str) -> str | None:
     """The owner SID of the entry at path, as text (S-1-5-...), a link read as the link."""
+    return _windows_security(path, with_dacl=False)[0]
+
+
+def _windows_security(path: str, *, with_dacl: bool) -> tuple[str | None, str | None]:
+    """The owner SID of the entry at path as text and, with with_dacl, its access list as SDDL
+    (D:...), read from one handle that does not follow a link."""
     api = _windows_api()
     ctypes, wintypes, kernel32, advapi32 = api
     handle = kernel32.CreateFileW(
@@ -121,10 +181,11 @@ def _windows_owner_sid(path: str) -> str | None:
         raise OSError(ctypes.get_last_error(), "cannot open", path)
     try:
         owner, descriptor = wintypes.LPVOID(), wintypes.LPVOID()
+        wanted = _OWNER_SECURITY_INFORMATION | (_DACL_SECURITY_INFORMATION if with_dacl else 0)
         failed = advapi32.GetSecurityInfo(
             handle,
             _SE_FILE_OBJECT,
-            _OWNER_SECURITY_INFORMATION,
+            wanted,
             ctypes.byref(owner),
             None,
             None,
@@ -134,7 +195,22 @@ def _windows_owner_sid(path: str) -> str | None:
         if failed:
             raise OSError(failed, "cannot read the owner", path)
         try:
-            return _sid_text(api, owner.value)
+            dacl = None
+            if with_dacl:
+                text = wintypes.LPWSTR()
+                if not advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    descriptor.value,
+                    _SDDL_REVISION_1,
+                    _DACL_SECURITY_INFORMATION,
+                    ctypes.byref(text),
+                    None,
+                ):
+                    raise OSError(ctypes.get_last_error(), "cannot write the access list", path)
+                try:
+                    dacl = text.value
+                finally:
+                    kernel32.LocalFree(ctypes.cast(text, wintypes.HLOCAL))
+            return _sid_text(api, owner.value), dacl
         finally:
             kernel32.LocalFree(descriptor.value)
     finally:

@@ -890,6 +890,68 @@ def test_given_a_builder_that_made_its_base_when_the_base_or_the_folder_above_it
     os.rename(parent + "-moved", parent)
 
 
+def test_given_a_base_folder_another_principal_may_use_when_the_base_is_made_then_it_is_refused_and_removed(
+    tmp_path, monkeypatch
+):
+    """The base is read back after its making, never trusted from mkdtemp or the grant: here
+    mkdtemp's stand-in makes a plain folder (on Windows one that inherits its parent's entries, on
+    Linux and macOS one the umask leaves open to others) and the grant does nothing."""
+    root = hand_made_repository(tmp_path)
+    (tmp_path / "parent").mkdir()
+
+    def plain(prefix=None, dir=None):
+        made = os.path.join(dir, f"{prefix}plain")
+        os.mkdir(made)
+        if not WINDOWS:
+            os.chmod(made, 0o755)
+        return made
+
+    monkeypatch.setattr(tempfile, "mkdtemp", plain)
+    made = protected_builder(tmp_path, lambda base: None)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.shadow_for(str(root))
+        assert os.listdir(tmp_path / "parent") == []
+    finally:
+        made.close()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
+def test_given_an_entry_another_account_left_on_the_folder_before_the_grant_when_the_base_is_made_then_the_read_back_refuses_it(
+    tmp_path, monkeypatch
+):
+    """icacls /grant:r replaces only the entries it names: an explicit entry another account put on
+    a folder it swapped in survives it, so the exit code proves nothing. The read-back sees four."""
+    root = hand_made_repository(tmp_path)
+    (tmp_path / "parent").mkdir()
+    monkeypatch.setattr(
+        tempfile, "mkdtemp", lambda prefix=None, dir=None: _plain_folder(dir, f"{prefix}left")
+    )
+
+    def left_then_granted(base: str) -> None:
+        subprocess.run(
+            ["icacls", base, "/grant", "*S-1-1-0:(OI)(CI)M"],
+            check=True,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+        git_shadow.protect_folder(base)
+
+    made = protected_builder(tmp_path, left_then_granted)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.shadow_for(str(root))
+        assert os.listdir(tmp_path / "parent") == []
+    finally:
+        made.close()
+
+
+def _plain_folder(parent: str, name: str) -> str:
+    made = os.path.join(parent, name)
+    os.mkdir(made)
+    return made
+
+
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):

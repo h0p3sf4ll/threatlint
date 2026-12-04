@@ -37,6 +37,7 @@ import sys
 import threading
 from dataclasses import dataclass, field
 
+from threatlint.kernel import file_owner
 from threatlint.kernel.windows_paths import (
     _is_windows_device,
     _windows_drive_relative,
@@ -1406,7 +1407,7 @@ class ShadowBuilder:
     tool calls a model may run at once build a root's generation once. list_index lists the
     generation's copy of the index (git ls-files -s -z through the generation alone); a test may
     give its own. On Windows the base is owner-only (mkdtemp_owner_only: Python's own mkdtemp
-    makes it so; otherwise protect_folder gives it the list)."""
+    makes it so; otherwise protect_folder gives it the list), and owner_only reads it back."""
 
     def __init__(
         self,
@@ -1416,6 +1417,7 @@ class ShadowBuilder:
         mark_skip_worktree=mark_skip_worktree,
         protect_folder=protect_folder,
         mkdtemp_owner_only: bool = _MKDTEMP_OWNER_ONLY,
+        owner_only=None,
     ):
         self._parent = base
         self._base: str | None = None
@@ -1428,6 +1430,9 @@ class ShadowBuilder:
         self._mark_skip_worktree = mark_skip_worktree
         self._protect_folder = protect_folder
         self._mkdtemp_owner_only = mkdtemp_owner_only
+        # Whether a folder is the user's own and nobody else's (file_owner.owner_only_folder,
+        # looked up at the call, so a test may stand in for it).
+        self._owner_only = owner_only
         self._lock = threading.Lock()
         self._roots: dict[str, threading.Lock] = {}
         self._generations: dict[str, list[tuple[str, str]]] = {}
@@ -1469,6 +1474,12 @@ class ShadowBuilder:
                 self._protect_folder(made)
             after = os.lstat(made)
             if not self._same_base(identity, after) or os.listdir(made):
+                raise NotServed("base")
+            # Read back, not trusted from the grant's exit code: the user's own, and on Windows
+            # exactly the owner-only access list (an entry another account left on a folder it
+            # swapped in before the grant survives icacls /grant:r).
+            owner_only = self._owner_only or file_owner.owner_only_folder
+            if not owner_only(made):
                 raise NotServed("base")
             held = open(os.path.join(made, HELD_NAME), "xb")  # noqa: SIM115 (held for life)
             # Opened in the same folder: one swapped in before the open would have another number.
