@@ -5,7 +5,8 @@
     "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device.",
     "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo').",
     "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs.",
-    "markedListings: git ls-files -t -s -z output of the tool's copy after git update-index --skip-worktree for count submodule entries, and whether every submodule entry is marked (tag S) and count of them: git prints 'Ignoring path' for a name its verify_path rejects, leaves it unmarked and still exits 0."
+    "markedListings: git ls-files -t -s -z output of the tool's copy after git update-index --skip-worktree for count submodule entries, and whether every submodule entry is marked (tag S) and count of them: git prints 'Ignoring path' for a name its verify_path rejects, leaves it unmarked and still exits 0.",
+    "listings: git ls-files -s -z output as hexadecimal bytes and the [mode, name] entries both parsers read from it, or null when the folder is not served: a record not in git's form, or a name that is not UTF-8 (one rule on every system: a name decoded with loss could not be looked up on disk)."
   ],
   "generation": "/shadow-base/0123456789ab-0123456789abcdef",
   "reader": [
@@ -1362,6 +1363,41 @@
       "listing": "160000 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tsub\u0000",
       "count": 1,
       "skipped": false
+    }
+  ],
+  "listings": [
+    {
+      "id": "utf-8-names",
+      "hex": "3130303634342061616161616161616161616161616161616161616161616161616161616161616161616161616161203009612e747874003136303030302062626262626262626262626262626262626262626262626262626262626262626262626262626262203009737562003130303634342063636363636363636363636363636363636363636363636363636363636363636363636363636363203009636166c3a900",
+      "entries": [
+        [
+          "100644",
+          "a.txt"
+        ],
+        [
+          "160000",
+          "sub"
+        ],
+        [
+          "100644",
+          "caf\u00e9"
+        ]
+      ]
+    },
+    {
+      "id": "a-name-that-is-not-utf-8",
+      "hex": "3130303634342061616161616161616161616161616161616161616161616161616161616161616161616161616161203009636166e900",
+      "entries": null
+    },
+    {
+      "id": "a-lone-surrogate-encoded-as-bytes",
+      "hex": "313030363434206161616161616161616161616161616161616161616161616161616161616161616161616161616120300978eda08000",
+      "entries": null
+    },
+    {
+      "id": "a-record-without-a-tab",
+      "hex": "6e6f742061207265636f726400",
+      "entries": null
     }
   ]
 }

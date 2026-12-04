@@ -991,7 +991,7 @@ def mark_skip_worktree(generation: str, names: list[str]) -> bool:
     write reaches only the copy); whether git did it, read from the copy listed again (git ls-files
     -t -s -z), because git prints 'Ignoring path' for a name its verify_path rejects, leaves the
     entry unmarked and still exits 0."""
-    given = b"".join(os.fsencode(name) + b"\0" for name in names)
+    given = b"".join(name.encode("utf-8") + b"\0" for name in names)
     if _run_git(generation, ["update-index", "--skip-worktree", "-z", "--stdin"], given) is None:
         return False
     listing = _run_git(generation, ["ls-files", "-t", "-s", "-z"])
@@ -1019,7 +1019,8 @@ def submodules_skipped(listing: bytes, count: int) -> bool:
 
 def parse_listing(data: bytes) -> list[tuple[str, str]] | None:
     """(mode, name) of every entry of git ls-files -s -z output, or None when a record is not in
-    git's form (mode, object id and stage, a tab, the name)."""
+    git's form (mode, object id and stage, a tab, the name) or a name is not UTF-8: one rule on
+    every system, as the Workbench's, because a name decoded with loss could not be looked up."""
     entries = []
     for record in data.split(b"\0"):
         if not record:
@@ -1029,7 +1030,7 @@ def parse_listing(data: bytes) -> list[tuple[str, str]] | None:
         if not tab or len(fields) != 3 or not fields[0].isdigit():
             return None
         try:
-            name = raw.decode("utf-8") if _WINDOWS else os.fsdecode(raw)
+            name = raw.decode("utf-8")
         except UnicodeDecodeError:
             return None
         entries.append((fields[0].decode("ascii"), name))

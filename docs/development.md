@@ -508,8 +508,9 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   (`.git` in any letter case, `git~1`, `.git` followed by dots, spaces or a
   stream name, or `.git` with a character macOS ignores inside), on Windows
   holds a backslash, a colon or a device word, or lies below a folder link (a
-  junction or symbolic link) that
-  leads outside the folder, nor one whose index git cannot list: such a name
+  junction or symbolic link) that leads outside the folder, nor one whose
+  index git cannot list or names a path that is not UTF-8 (in both tools on
+  every system: a name decoded with loss could not be looked up): such a name
   would make `git diff` or `git grep` read a file outside the folder.
 - Submodules: when the listing shows submodule entries (mode `160000`), the
   builder marks them skip-worktree in its copy of the index with one

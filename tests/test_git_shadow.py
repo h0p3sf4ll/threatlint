@@ -84,6 +84,18 @@ def test_given_the_copy_listed_again_after_marking_when_it_is_read_then_the_corp
     assert git_shadow.submodules_skipped(listing, case["count"]) is case["skipped"]
 
 
+@pytest.mark.parametrize("windows", [True, False], ids=["windows-rules", "posix-rules"])
+@pytest.mark.parametrize("case", CORPUS["listings"], ids=lambda case: case["id"])
+def test_given_a_listing_of_the_corpus_when_it_is_parsed_then_the_entries_are_the_corpus_on_every_system(
+    case, windows, monkeypatch
+):
+    """One rule on every system: the module's Windows switch changes nothing here."""
+    monkeypatch.setattr(git_shadow, "_WINDOWS", windows)
+    entries = git_shadow.parse_listing(bytes.fromhex(case["hex"]))
+    expected = case["entries"]
+    assert entries == (None if expected is None else [tuple(entry) for entry in expected])
+
+
 def test_given_git_ls_files_output_when_it_is_parsed_then_each_entry_gives_its_mode_and_name():
     data = (
         b"100644 " + b"a" * 40 + b" 0\ta.txt\0"

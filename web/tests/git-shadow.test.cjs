@@ -120,6 +120,11 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
       assert.equal(shadow.submodulesSkipped(Buffer.from(listing), count), skipped, id);
   });
 
+  it('Scenario: Given every listing of the corpus when it is parsed then the entries are the corpus on every system', () => {
+    for (const { id, hex, entries } of CORPUS.listings)
+      assert.deepEqual(shadow.parseListing(Buffer.from(hex, 'hex')), entries, id);
+  });
+
   it('Scenario: Given git ls-files output when it is parsed then each entry gives its mode and name', () => {
     const nul = String.fromCharCode(0);
     const data = Buffer.from(
