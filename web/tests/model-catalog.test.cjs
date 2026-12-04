@@ -10,8 +10,12 @@ const {
   listModels,
   COPILOT_HEADERS,
 } = require('../lib/model-catalog.cjs');
+const { registerWorkspaceRoutes } = require('../lib/routes/workspace.cjs');
+const { registerProviderTools } = require('../lib/mcp-provider-tools.cjs');
+const { z } = require('zod');
 const { providerRequest } = require('../lib/pipeline.cjs');
 const { openAiTurn } = require('../lib/providers.cjs');
+const guard = require('./helpers/no-child-process.cjs');
 
 const json = body => ({ ok: true, status: 200, json: async () => body });
 function home(settings) {
@@ -99,6 +103,390 @@ describe('Provider credentials from where each tool keeps them', () => {
       'gho_cli',
       'the CLI token is cached for runs',
     );
+  });
+});
+
+/** A copy of the catalog with its own GitHub CLI token cache; the shared copy stays cached. */
+function freshCatalog() {
+  const file = require.resolve('../lib/model-catalog.cjs');
+  const kept = require.cache[file];
+  delete require.cache[file];
+  try {
+    return require(file);
+  } finally {
+    require.cache[file] = kept;
+  }
+}
+
+describe('Feature: the GitHub CLI token for Copilot is kept until the next Load models', () => {
+  it('Scenario: Given gh printed one token and now prints another when the Copilot key is resolved again without a refresh (as the settings sources and runs do) then the first token is still used and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const printed = ['gho_first', 'gho_second'];
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: printed[runs.length - 1] + '\n' };
+    };
+    const options = { env: {}, home: home(), run };
+    const first = { key: 'gho_first', source: 'GitHub CLI (gh auth token)' };
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), first);
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), first);
+    assert.deepEqual(catalog.configuredKey('copilot', '', options), first);
+    assert.deepEqual(runs, [['gh', 'auth', 'token']]);
+  });
+
+  it('Scenario: Given gh printed one token and now prints another when the Copilot key is resolved with refreshCli (Load models) then gh is run again and the new token is used and kept', async () => {
+    const catalog = freshCatalog();
+    const printed = ['made-up-token-first', 'made-up-token-second'];
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: printed[runs.length - 1] + '\n' };
+    };
+    const options = { env: {}, home: home(), run };
+    const second = { key: 'made-up-token-second', source: 'GitHub CLI (gh auth token)' };
+    await catalog.resolveKey('copilot', '', options);
+    assert.deepEqual(
+      await catalog.resolveKey('copilot', '', { ...options, refreshCli: true }),
+      second,
+    );
+    assert.deepEqual(catalog.configuredKey('copilot', '', options), second);
+    assert.equal(runs.length, 2);
+  });
+
+  it('Scenario: Given gh printed a token earlier when GH_TOKEN is set and the Copilot key is resolved then the environment token is used and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: 'gho_cli\n' };
+    };
+    await catalog.resolveKey('copilot', '', { env: {}, home: home(), run });
+    assert.deepEqual(
+      await catalog.resolveKey('copilot', '', { env: { GH_TOKEN: 'gh-env' }, home: home(), run }),
+      { key: 'gh-env', source: 'GH_TOKEN' },
+    );
+    assert.equal(runs.length, 1);
+  });
+
+  it('Scenario: Given gh printed nothing when the Copilot key is resolved twice then gh is run each time and no key is found', async () => {
+    const catalog = freshCatalog();
+    const runs = [];
+    const run = async (file, args) => {
+      runs.push([file, ...args]);
+      return { stdout: '' };
+    };
+    const options = { env: {}, home: home(), run };
+    const none = { key: '', source: null };
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), none);
+    assert.deepEqual(await catalog.resolveKey('copilot', '', options), none);
+    assert.equal(runs.length, 2);
+  });
+});
+
+/** A made-up gh: each `gh auth token` answers the next entry (a token, '' for none, or an Error to throw). */
+function standInGh(printed) {
+  const runs = [];
+  const run = async (file, args) => {
+    runs.push([file, ...args]);
+    const answer = printed[Math.min(runs.length, printed.length) - 1];
+    if (answer instanceof Error) throw answer;
+    return { stdout: answer ? `${answer}\n` : '' };
+  };
+  return { runs, run };
+}
+
+/**
+ * The integrations the model listing gets: the catalog copy's resolveKey with a stand-in gh and a faked
+ * fetch that records the Authorization header it was sent.
+ */
+function copilotIntegrations(catalog, gh, { env = {}, sent = [], answer } = {}) {
+  return {
+    resolveKey: (provider, sessionKey, options) =>
+      catalog.resolveKey(provider, sessionKey, { ...options, env, home: home(), run: gh.run }),
+    fetchImpl: async (_url, options) => {
+      sent.push(options.headers.Authorization);
+      return answer || json({ data: [{ id: 'made-up-model', name: 'Made-up model' }] });
+    },
+  };
+}
+
+/**
+ * Load models for Copilot through the registered POST /api/models handler. It resolves to the response
+ * body, or rejects with an error that carries the response status, its error text and the body.
+ */
+async function loadModels(catalog, gh, { key, ...rest } = {}) {
+  const routes = new Map();
+  const app = {
+    get() {},
+    delete() {},
+    post(route, handler) {
+      routes.set(route, handler);
+    },
+  };
+  registerWorkspaceRoutes(app, {
+    store: { sessions: new Map() },
+    reports: {},
+    integrations: copilotIntegrations(catalog, gh, rest),
+  });
+  let status;
+  let body;
+  await routes.get('/api/models')(
+    { body: { provider: 'copilot', ...(key === undefined ? {} : { key }) } },
+    {
+      headersSent: false,
+      status(code) {
+        status = code;
+        return this;
+      },
+      json(payload) {
+        body = payload;
+      },
+    },
+  );
+  if (status === 200) return body;
+  throw Object.assign(new Error(body.error), { status, body });
+}
+
+const GH_HINT =
+  'Run `gh auth login` (GitHub CLI) with an account that has Copilot, set GH_TOKEN, or enter a token here.';
+const MODELS = [{ id: 'made-up-model', name: 'Made-up model' }];
+
+/** Runs fn with the Copilot token variables removed from process.env, as a run reads process.env. */
+function withoutTokenEnv(fn) {
+  const names = ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'];
+  const saved = names.map(name => [name, process.env[name]]);
+  for (const name of names) delete process.env[name];
+  try {
+    return fn();
+  } finally {
+    for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
+  }
+}
+
+describe('Feature: Load models for Copilot with the GitHub CLI sign-in', () => {
+  it('Scenario: Given gh printed one token and now prints another (the active account changed) when Copilot models are loaded again then gh is run again, the new token is sent and the new token is kept', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    const loaded = { source: 'GitHub CLI (gh auth token)', models: MODELS };
+    assert.deepEqual(await loadModels(catalog, gh, { sent }), loaded);
+    assert.deepEqual(await loadModels(catalog, gh, { sent }), loaded);
+    assert.deepEqual(sent, ['Bearer made-up-token-one', 'Bearer made-up-token-two']);
+    assert.deepEqual(gh.runs, [
+      ['gh', 'auth', 'token'],
+      ['gh', 'auth', 'token'],
+    ]);
+    assert.deepEqual(catalog.configuredKey('copilot', '', { env: {} }), {
+      key: 'made-up-token-two',
+      source: 'GitHub CLI (gh auth token)',
+    });
+  });
+
+  it('Scenario: Given two Copilot model loads arrive at the same moment when gh answers then gh starts once and both send its token', async () => {
+    const catalog = freshCatalog();
+    let answer;
+    const runs = [];
+    const gh = {
+      runs,
+      run: (file, args) => {
+        runs.push([file, ...args]);
+        return new Promise(resolve => {
+          answer = resolve;
+        });
+      },
+    };
+    const sent = [];
+    const both = Promise.all([
+      loadModels(catalog, gh, { sent }),
+      loadModels(catalog, gh, { sent }),
+    ]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(runs.length, 1);
+    answer({ stdout: 'made-up-token-shared\n' });
+    const loaded = { source: 'GitHub CLI (gh auth token)', models: MODELS };
+    assert.deepEqual(await both, [loaded, loaded]);
+    assert.deepEqual(sent, ['Bearer made-up-token-shared', 'Bearer made-up-token-shared']);
+    assert.equal(runs.length, 1);
+    // The read is over, so the next Load models starts gh again.
+    await loadModels(catalog, standInGh(['made-up-token-later']), { sent });
+    assert.equal(sent.at(-1), 'Bearer made-up-token-later');
+  });
+
+  for (const [what, answer] of [
+    ['now prints no token', ''],
+    ['is now not found', Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })],
+  ]) {
+    it(`Scenario: Given gh printed a token earlier and ${what} when Copilot models are loaded then it answers 401 with the GitHub CLI hint, asks the provider nothing and drops the kept token`, async () => {
+      const catalog = freshCatalog();
+      const gh = standInGh(['made-up-token-one', answer]);
+      const sent = [];
+      await loadModels(catalog, gh, { sent });
+      await assert.rejects(loadModels(catalog, gh, { sent }), error => {
+        assert.equal(error.status, 401);
+        assert.equal(error.message, GH_HINT);
+        assert.doesNotMatch(
+          `${error.message} ${error.stack} ${JSON.stringify(error.body)}`,
+          /made-up-token/,
+        );
+        return true;
+      });
+      assert.deepEqual(sent, ['Bearer made-up-token-one']);
+      assert.equal(gh.runs.length, 2);
+      assert.deepEqual(catalog.configuredKey('copilot', '', { env: {} }), {
+        key: '',
+        source: null,
+      });
+    });
+  }
+
+  for (const [what, answer] of [
+    ['gh prints no token', ''],
+    ['gh is not found', Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })],
+  ]) {
+    it(`Scenario: Given ${what} when Copilot models are loaded then it answers 401 with the GitHub CLI hint and asks the provider nothing`, async () => {
+      const catalog = freshCatalog();
+      const gh = standInGh([answer]);
+      const sent = [];
+      await assert.rejects(loadModels(catalog, gh, { sent }), error => {
+        assert.equal(error.status, 401);
+        assert.equal(error.message, GH_HINT);
+        return true;
+      });
+      assert.deepEqual(sent, []);
+      assert.equal(gh.runs.length, 1);
+      assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, '');
+    });
+  }
+
+  it('Scenario: Given gh printed a token earlier when Copilot models are loaded with a session key or an environment token then that key is sent and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    await loadModels(catalog, gh, { sent });
+    assert.deepEqual(await loadModels(catalog, gh, { sent, key: ' made-up-session-key ' }), {
+      source: 'session',
+      models: MODELS,
+    });
+    assert.deepEqual(
+      await loadModels(catalog, gh, { sent, env: { GH_TOKEN: 'made-up-env-token' } }),
+      { source: 'GH_TOKEN', models: MODELS },
+    );
+    assert.deepEqual(sent, [
+      'Bearer made-up-token-one',
+      'Bearer made-up-session-key',
+      'Bearer made-up-env-token',
+    ]);
+    assert.equal(gh.runs.length, 1);
+  });
+
+  it('Scenario: Given the provider refuses the gh token when Copilot models are loaded then the error names the HTTP status and never the token', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one']);
+    await assert.rejects(
+      loadModels(catalog, gh, { answer: { ok: false, status: 401, json: async () => ({}) } }),
+      error => {
+        assert.equal(error.status, 502);
+        assert.equal(
+          error.message,
+          'The provider refused to list models (HTTP 401). Check the key or token.',
+        );
+        assert.doesNotMatch(
+          `${error.message} ${error.stack} ${JSON.stringify(error.body)}`,
+          /made-up-token/,
+        );
+        return true;
+      },
+    );
+  });
+
+  it('Scenario: Given gh printed a token when a Copilot run is set up then the run uses the kept token and starts no process', async () => {
+    const gh = standInGh(['made-up-run-token']);
+    // The run reads the catalog the pipeline loaded, so this resolves through that shared copy.
+    const kept = await resolveKey('copilot', '', { env: {}, home: home(), run: gh.run });
+    assert.ok(kept.key);
+    const started = guard.calls.length;
+    const settings = withoutTokenEnv(() =>
+      providerRequest({ provider: 'copilot', model: 'made-up-model' }),
+    );
+    assert.equal(settings.key, kept.key);
+    assert.equal(guard.calls.length, started);
+    assert.ok(gh.runs.length <= 1);
+  });
+
+  it('Scenario: Given the gh account changed and Copilot models were loaded again when a Copilot run is set up then the run uses the new token and starts no process', async () => {
+    // The run reads the catalog the pipeline loaded, so the loads go through that shared copy.
+    const shared = require('../lib/model-catalog.cjs');
+    const gh = standInGh(['made-up-token-old', 'made-up-token-new']);
+    await loadModels(shared, gh);
+    await loadModels(shared, gh);
+    assert.equal(gh.runs.length, 2);
+    const started = guard.calls.length;
+    const settings = withoutTokenEnv(() =>
+      providerRequest({ provider: 'copilot', model: 'made-up-model' }),
+    );
+    assert.equal(settings.key, 'made-up-token-new');
+    assert.equal(guard.calls.length, started);
+    assert.equal(gh.runs.length, 2);
+  });
+});
+
+/** The action the MCP list_models tool runs, registered with the given integrations. */
+function mcpListModels(integrations) {
+  const actions = new Map();
+  registerProviderTools({
+    z,
+    integrations,
+    tool: (name, _description, _schema, action) => actions.set(name, action),
+  });
+  return actions.get('list_models');
+}
+
+describe('Feature: the MCP list_models tool and the kept GitHub CLI token', () => {
+  it('Scenario: Given no GitHub CLI token is kept when the MCP list_models tool lists Copilot models then gh is run once and its token is sent and kept', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one']);
+    const sent = [];
+    const listCopilot = mcpListModels(copilotIntegrations(catalog, gh, { sent }));
+    assert.deepEqual(await listCopilot({ provider: 'copilot' }), {
+      source: 'GitHub CLI (gh auth token)',
+      models: MODELS,
+    });
+    assert.deepEqual(sent, ['Bearer made-up-token-one']);
+    assert.deepEqual(gh.runs, [['gh', 'auth', 'token']]);
+    assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-one');
+  });
+
+  it('Scenario: Given gh printed one token and now prints another when the MCP list_models tool lists Copilot models again, even with a refreshCli field in its input, then the kept token is sent and gh is not run again', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    const listCopilot = mcpListModels(copilotIntegrations(catalog, gh, { sent }));
+    const loaded = { source: 'GitHub CLI (gh auth token)', models: MODELS };
+    assert.deepEqual(await listCopilot({ provider: 'copilot' }), loaded);
+    assert.deepEqual(await listCopilot({ provider: 'copilot' }), loaded);
+    assert.deepEqual(await listCopilot({ provider: 'copilot', refreshCli: true }), loaded);
+    assert.deepEqual(sent, [
+      'Bearer made-up-token-one',
+      'Bearer made-up-token-one',
+      'Bearer made-up-token-one',
+    ]);
+    assert.equal(gh.runs.length, 1);
+    assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-one');
+  });
+
+  it('Scenario: Given the MCP list_models tool kept a gh token when Load models for Copilot (POST /api/models) runs after the account changed then gh is run again and the new token is sent and kept', async () => {
+    const catalog = freshCatalog();
+    const gh = standInGh(['made-up-token-one', 'made-up-token-two']);
+    const sent = [];
+    await mcpListModels(copilotIntegrations(catalog, gh, { sent }))({ provider: 'copilot' });
+    assert.deepEqual(await loadModels(catalog, gh, { sent }), {
+      source: 'GitHub CLI (gh auth token)',
+      models: MODELS,
+    });
+    assert.deepEqual(sent, ['Bearer made-up-token-one', 'Bearer made-up-token-two']);
+    assert.equal(gh.runs.length, 2);
+    assert.equal(catalog.configuredKey('copilot', '', { env: {} }).key, 'made-up-token-two');
   });
 });
 

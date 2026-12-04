@@ -70,7 +70,7 @@ A session key takes precedence over configured API credentials. Common fallback 
 
 - Anthropic: `ANTHROPIC_API_KEY`, then the `env` block in `~/.claude/settings.json`, then `ANTHROPIC_AUTH_TOKEN`. `ANTHROPIC_BASE_URL` can select a gateway.
 - OpenAI: `OPENAI_API_KEY`, then an API key in `$CODEX_HOME/auth.json` or `~/.codex/auth.json`. A Codex OAuth sign-in is used only through its CLI provider.
-- Copilot: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`.
+- Copilot: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`. The Workbench keeps the GitHub CLI token in memory for reviews and reads it again each time you press **Load models** for Copilot. After `gh auth switch`, `gh auth login` or `gh auth logout`, press **Load models** again so that later reviews use the account that is now active; a restart is not needed.
 - Bedrock: `AWS_BEARER_TOKEN_BEDROCK`, then `BEDROCK_API_KEY`, then those names in Claude settings.
 
 On Windows, `~` means `%USERPROFILE%`. To load session credentials through named AWS references, use [AWS Parameter Store](aws-parameters.md).

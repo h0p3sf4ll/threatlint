@@ -27,8 +27,11 @@ async function providerSources(integrations = {}) {
   };
 }
 
-/** Compatible with POST /api/models and GET /api/lmstudio/models request/response fields. */
-async function listConfiguredModels(input = {}, integrations = {}) {
+/**
+ * Compatible with POST /api/models and GET /api/lmstudio/models request/response fields. refreshCli is set
+ * only by POST /api/models (the page's Load models), never from the request body or the MCP list_models tool.
+ */
+async function listConfiguredModels(input = {}, integrations = {}, { refreshCli = false } = {}) {
   const provider = input.provider;
   if (!MODEL_PROVIDERS.includes(provider)) throw new HttpError('Unknown model provider');
   if (input.key !== undefined && (typeof input.key !== 'string' || input.key.length > 4096))
@@ -108,8 +111,10 @@ async function listConfiguredModels(input = {}, integrations = {}) {
         );
       return publicResult({ source: status.source, models: [] });
     }
+    // Load models for Copilot reads the GitHub CLI sign-in again, so a changed gh account is picked up.
     const credential = await (integrations.resolveKey || catalog.resolveKey)(provider, input.key, {
       region: input.bedrockRegion,
+      ...(provider === 'copilot' && refreshCli === true ? { refreshCli: true } : {}),
     });
     secrets.push(credential.key);
     if (provider === 'daybreak' && !credential.key) {
