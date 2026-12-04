@@ -190,14 +190,15 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Row:
-    """One vector: its builder, whether the tool's git acts today, and why it is skipped where it
-    cannot be built (empty when it runs everywhere)."""
+    """One vector: its builder, whether the tool's git acts today, the system it runs on alone
+    (empty when it runs everywhere) and why it is skipped elsewhere."""
 
     id: str
     build: object
     today: bool
     only_on: str = ""
     since: tuple[int, int] = (2, 31)
+    why: str = ""
 
 
 def git_version() -> tuple[int, int]:
@@ -681,7 +682,7 @@ def remerge_from_configuration(command: str):
     return build
 
 
-POSIX_ONLY = "a junction is a Windows link; git on Linux and macOS meets a symlink instead"
+JUNCTION_REASON = "a junction is a Windows link; git on Linux and macOS meets a symlink instead"
 
 ROWS = [
     # (a) a hook in the git directory: closed by the table's core.hooksPath.
@@ -809,7 +810,7 @@ ROWS = [
     Row("blame-S-outside", blame_option("-S"), CLOSED),
     # (k) Windows: an untracked junction leading outside: open.
     *(
-        Row(f"junction-{name}", junction_outside(command), OPEN, only_on="nt")
+        Row(f"junction-{name}", junction_outside(command), OPEN, "nt", why=JUNCTION_REASON)
         for name, command in [
             ("grep-untracked", f"git grep --untracked -n {TOKEN}"),
             ("grep-no-ind", f"git grep --no-ind -n {TOKEN}"),
@@ -849,6 +850,7 @@ ROWS = [
         CLOSED,
         only_on="nt",
         since=(2, 32),
+        why="core.unsetenvvars is a Git for Windows setting",
     ),
 ]
 
@@ -858,7 +860,7 @@ def test_given_a_hostile_git_directory_when_the_bash_tool_runs_git_then_whether_
     tmp_path, monkeypatch, row
 ):
     if row.only_on and os.name != row.only_on:
-        pytest.skip(POSIX_ONLY if row.only_on == "nt" else f"runs on {row.only_on} only")
+        pytest.skip(row.why or f"runs on {row.only_on} only")
     if git_version() < row.since:
         pytest.skip(f"the vector needs git {row.since[0]}.{row.since[1]} or later")
     outcomes = []

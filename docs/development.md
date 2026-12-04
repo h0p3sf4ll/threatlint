@@ -389,9 +389,16 @@ isolation replaces it.
   `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` naming the null device, so
   a driver the user's own configuration defines (Git for Windows'
   `filter.lfs`, a text-conversion driver) never runs for a file the reviewed
-  folder's `.gitattributes` assigns to it. On Windows the command line reads
-  `core.autocrlf` and `core.eol` once per process from the user's own system
-  and global configuration and keeps only their closed values (`true`,
+  folder's `.gitattributes` assigns to it. So the command line's git, like
+  the Workbench's, no longer takes the user's global ignore file
+  (`core.excludesFile`), `core.quotePath`, `log.date` or Git for Windows'
+  `filter.lfs`, and a repository the user trusts only through a global
+  `safe.directory` gets git's `detected dubious ownership` error until the
+  tool names the git directory itself (`GIT_DIR`), since git checks
+  ownership only when it searches for the repository. On Windows the
+  command line reads `core.autocrlf` and `core.eol` once per process from
+  the user's own system and global configuration and keeps only their
+  closed values (`true`,
   `false`, `input`; `lf`, `crlf`, `native`). That git gets `GIT_DIR` naming an
   empty folder of the tool's own, so it reads no repository's configuration.
   The values reach the tool's git in a file of the tool's own that
