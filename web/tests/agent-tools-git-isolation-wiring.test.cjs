@@ -682,3 +682,20 @@ describe('Feature: a folder that holds a link to another folder', () => {
     );
   }
 });
+
+describe("Feature: the Grep tool's git", () => {
+  it('Scenario: Given a folder with a junction and a directory symbolic link leading outside when the Grep tool searches then only the files inside are searched', async t => {
+    const { root } = scratchRepository(folder);
+    write(path.join(root, 'inside.txt'), `${TOKEN} inside\n`);
+    linkOutside(folder, root);
+    try {
+      fs.symlinkSync(path.join(folder, 'outside-linked'), path.join(root, 'dirlink'), 'dir');
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'ENOSYS'].includes(error.code))
+        return t.skip('directory symbolic links are unavailable on this system');
+      throw error;
+    }
+    const output = await loadRealTools().executeTool('Grep', { pattern: TOKEN }, root);
+    assert.equal(output, `inside.txt:1:${TOKEN} inside\n`);
+  });
+});
