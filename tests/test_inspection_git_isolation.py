@@ -439,6 +439,22 @@ def head_and_commondir(scratch: Scratch):
     return root, "git show HEAD:top-secret.txt", Evidence(prints=TOKEN)
 
 
+def forged_worktree_admin(scratch: Scratch):
+    """The selected folder forges a linked worktree's whole chain itself: its .git names an admin
+    folder inside it, whose gitdir names this .git back and whose commondir names another
+    repository (a --separate-git-dir checkout in disguise)."""
+    store = scratch.repo("store")
+    scratch.write(store / "top-secret.txt", f"{TOKEN} store\n")
+    scratch.git(store, "add", "-A")
+    scratch.git(store, "commit", "-q", "-m", "store")
+    root = scratch.folder / "hostile"
+    scratch.write(root / ".git", "gitdir: .wt\n")
+    scratch.write(root / ".wt" / "gitdir", "../.git\n")
+    scratch.write(root / ".wt" / "HEAD", "ref: refs/heads/main\n")
+    scratch.write(root / ".wt" / "commondir", "../../store/.git\n")
+    return root, "git show HEAD:top-secret.txt", Evidence(prints=TOKEN)
+
+
 # --- (i) the enclosing superproject's path ---------------------------------------------------
 
 
@@ -770,6 +786,7 @@ ROWS = [
     Row("enclosing-repository-filter", enclosing_filter, OPEN),
     Row("parent-name-holds-the-list-separator", separator_parent, OPEN),
     Row("folder-holding-head-and-commondir", head_and_commondir, CLOSED),
+    Row("forged-worktree-admin-commondir-outside", forged_worktree_admin, OPEN),
     Row(
         "bare-root-status",
         bare_root_with_outside_work_tree("git status --porcelain"),
