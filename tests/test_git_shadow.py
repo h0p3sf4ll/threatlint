@@ -62,7 +62,10 @@ def test_given_a_ref_name_when_it_is_checked_then_gits_rules_decide(case):
 @pytest.mark.parametrize("case", CORPUS["refs"], ids=lambda case: case["id"])
 def test_given_packed_and_loose_refs_when_the_builder_packs_them_then_the_file_is_the_corpus(case):
     packed = None if case["packed"] is None else case["packed"].encode()
+    if "packedHex" in case:
+        packed = bytes.fromhex(case["packedHex"])
     loose = {name: text.encode() for name, text in case["loose"].items()}
+    loose.update({name: bytes.fromhex(data) for name, data in case.get("looseHex", {}).items()})
     text, symbolic = git_shadow.packed_refs(packed, loose, case["objectFormat"])
     assert text.decode() == case["packedRefs"]
     assert {name: data.decode() for name, data in symbolic.items()} == case["symbolic"]
@@ -111,9 +114,11 @@ def test_given_git_ls_files_output_when_it_is_parsed_then_each_entry_gives_its_m
     assert git_shadow.parse_listing(b"") == []
 
 
-@pytest.mark.parametrize("case", CORPUS["heads"], ids=lambda case: repr(case["text"]))
+@pytest.mark.parametrize(
+    "case", CORPUS["heads"], ids=lambda case: repr(case.get("text", case.get("hex")))
+)
 def test_given_heads_text_when_it_is_checked_then_only_a_ref_or_an_object_id_is_served(case):
-    data = case["text"].encode()
+    data = bytes.fromhex(case["hex"]) if "hex" in case else case["text"].encode()
     assert git_shadow.head_ok(data, case["objectFormat"], case["reftable"]) is case["ok"]
 
 

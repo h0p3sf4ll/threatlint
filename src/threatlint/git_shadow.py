@@ -110,6 +110,11 @@ _REF = re.compile(r"^refs/[A-Za-z0-9._/-]+$")
 _REFSPEC = re.compile(r"^\+?refs/[A-Za-z0-9._/*-]+:refs/[A-Za-z0-9._/*-]+$")
 _HEX = re.compile(r"^[0-9a-f]+$")
 _DIGITS = re.compile(r"[0-9]+")
+# The one text rule of refs, HEAD, packed-refs and gitfiles in both builders: strict UTF-8 that
+# keeps a byte-order mark, only git's own whitespace trimmed (str.strip() would also take U+001C to
+# U+001F and U+0085, and the Workbench's trim() U+FEFF), one trailing carriage return removed from
+# a packed-refs line.
+GIT_SPACE = " \t\n\r"
 _ABOVE_EVERY_VERSION = 2**63
 _REFNAME_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -206,11 +211,13 @@ def read_plain(path: str, cap: int) -> bytes | None:
 
 
 def read_git_metadata(path: str) -> str:
-    """A small git metadata file (a gitfile, gitdir or commondir) as text; raises NotServed."""
+    """A small git metadata file (a gitfile, gitdir or commondir) as text, by the one text rule of
+    refs, HEAD, packed-refs and gitfiles (a byte-order mark kept, only GIT_SPACE trimmed); raises
+    NotServed."""
     data = read_plain(path, METADATA_CAP)
     if data is None:
         raise NotServed("gitfile-not-linked-worktree")
-    return data.decode("utf-8", "replace").strip()
+    return data.decode("utf-8", "replace").strip(GIT_SPACE)
 
 
 def _text_refused(text: str) -> bool:
@@ -502,11 +509,11 @@ def object_id_ok(text: str, object_format: str) -> bool:
 def ref_value(data: bytes, object_format: str) -> tuple[str, str] | None:
     """('oid', id) or ('symbolic', target) for a loose ref file's bytes, or None."""
     try:
-        text = data.decode("utf-8").strip()
+        text = data.decode("utf-8").strip(GIT_SPACE)
     except UnicodeDecodeError:
         return None
     if text.startswith("ref: "):
-        target = text[5:].strip()
+        target = text[5:].strip(GIT_SPACE)
         return ("symbolic", target) if refname_ok(target) else None
     return ("oid", text) if object_id_ok(text, object_format) else None
 
@@ -520,7 +527,7 @@ def packed_refs(
     peeled: dict[str, str] = {}
     last = None
     for raw in (packed or b"").split(b"\n"):
-        line = raw.rstrip(b"\r")
+        line = raw[:-1] if raw.endswith(b"\r") else raw
         if not line or line.startswith(b"#"):
             continue
         try:
@@ -701,7 +708,7 @@ def _linked_worktree(root: str, dot_git: str) -> tuple[str, str]:
     text = read_git_metadata(dot_git)
     if not text.startswith("gitdir:"):
         raise NotServed("gitfile-not-linked-worktree")
-    admin = walked_metadata_path(root, text[len("gitdir:") :].strip())
+    admin = walked_metadata_path(root, text[len("gitdir:") :].strip(GIT_SPACE))
     back = walked_metadata_path(admin, read_git_metadata(os.path.join(admin, "gitdir")))
     if not _same_path(back, dot_git):
         raise NotServed("gitfile-not-linked-worktree")

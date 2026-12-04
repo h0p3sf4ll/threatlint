@@ -488,7 +488,11 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   `shallow`; `info/exclude`; and the last 256 KiB of `logs/HEAD`. The
   objects are not copied: one alternates line names the repository's own
   store. Nothing else of `.git` reaches the copy: no configuration file, no
-  hook, no `info/grafts`, no rebase or bisect state, no other reflog.
+  hook, no `info/grafts`, no rebase or bisect state, no other reflog. Both
+  builders read refs, `HEAD`, `packed-refs` and gitfiles by one text rule:
+  strict UTF-8 that keeps a byte-order mark, only space, tab, line feed and
+  carriage return trimmed, and one trailing carriage return removed from a
+  `packed-refs` line (the corpus holds byte rows for each).
 - The allow-list: the builder's own strict reader (never git's parser, no
   includes) takes from `config` and, with the `worktreeConfig` extension,
   `config.worktree` only `core.filemode`, `core.symlinks`, `core.ignorecase`,

@@ -105,10 +105,15 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
 
   for (const testCase of CORPUS.refs) {
     it(`Scenario: Given the refs "${testCase.id}" when the builder packs them then the file is the corpus`, () => {
-      const loose = Object.fromEntries(
-        Object.entries(testCase.loose).map(([name, text]) => [name, Buffer.from(text)]),
-      );
-      const packed = testCase.packed === null ? null : Buffer.from(testCase.packed);
+      const loose = Object.fromEntries([
+        ...Object.entries(testCase.loose).map(([name, text]) => [name, Buffer.from(text)]),
+        ...Object.entries(testCase.looseHex ?? {}).map(([name, hex]) => [
+          name,
+          Buffer.from(hex, 'hex'),
+        ]),
+      ]);
+      let packed = testCase.packed === null ? null : Buffer.from(testCase.packed);
+      if (testCase.packedHex !== undefined) packed = Buffer.from(testCase.packedHex, 'hex');
       const { text, symbolic } = shadow.packedRefs(packed, loose, testCase.objectFormat);
       assert.equal(text.toString(), testCase.packedRefs);
       assert.deepEqual(
@@ -157,11 +162,15 @@ describe('Feature: the strict reader, the configuration text and the refs, held 
   });
 
   it('Scenario: Given every HEAD text of the corpus when it is checked then only a ref or an object id is served', () => {
-    for (const { text, objectFormat, reftable, ok } of CORPUS.heads)
+    for (const { text, hex, objectFormat, reftable, ok } of CORPUS.heads)
       assert.equal(
-        shadow.headOk(Buffer.from(text), objectFormat, reftable),
+        shadow.headOk(
+          hex === undefined ? Buffer.from(text) : Buffer.from(hex, 'hex'),
+          objectFormat,
+          reftable,
+        ),
         ok,
-        JSON.stringify(text),
+        JSON.stringify(text ?? hex),
       );
   });
 

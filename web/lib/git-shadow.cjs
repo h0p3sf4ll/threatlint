@@ -89,10 +89,17 @@ const REFSPEC = /^\+?refs\/[A-Za-z0-9._/*-]+:refs\/[A-Za-z0-9._/*-]+$/;
 const HEX = /^[0-9a-f]+$/;
 const REFNAME_FORBIDDEN = /[\x00-\x20\x7f~^:?*[\\]/;
 const CONTROL = /[\x00-\x1f\x7f]/;
-const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
-// Index names keep a leading U+FEFF, as Python's bytes.decode('utf-8') keeps it: the default
-// decoder drops it, and the folder indexProblem walks would then not be the one git opens.
+// Index names, refs, HEAD and packed-refs lines keep a leading U+FEFF, as Python's
+// bytes.decode('utf-8') keeps it: the default decoder drops it, and the folder indexProblem walks
+// would then not be the one git opens, nor the ref the one git reads.
 const STRICT_UTF8_NAME = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+/**
+ * The one text rule of refs, HEAD, packed-refs and gitfiles in both builders (git_shadow.py
+ * GIT_SPACE): a byte-order mark kept and only git's own whitespace trimmed (trim() would also take
+ * U+FEFF, and Python's strip() U+001C to U+001F and U+0085); one trailing carriage return is
+ * removed from a packed-refs line.
+ */
+const gitTrim = text => text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
 
 /** The builder cannot serve this folder; the tool answers with an existing refusal. */
 class NotServed extends Error {
@@ -183,7 +190,7 @@ function readPlain(file, cap) {
 function readGitMetadata(file) {
   const data = readPlain(file, METADATA_CAP);
   if (data === null) throw new NotServed('gitfile-not-linked-worktree');
-  return data.toString('utf8').trim();
+  return gitTrim(data.toString('utf8'));
 }
 
 /**
@@ -464,7 +471,7 @@ function refnameOk(name) {
 const objectIdOk = (text, objectFormat) =>
   text.length === OBJECT_FORMATS[objectFormat] && HEX.test(text);
 
-function decodeStrict(data, decoder = STRICT_UTF8) {
+function decodeStrict(data, decoder = STRICT_UTF8_NAME) {
   try {
     return decoder.decode(data);
   } catch {
@@ -476,9 +483,9 @@ function decodeStrict(data, decoder = STRICT_UTF8) {
 function refValue(data, objectFormat) {
   const decoded = decodeStrict(data);
   if (decoded === null) return null;
-  const text = decoded.trim();
+  const text = gitTrim(decoded);
   if (text.startsWith('ref: ')) {
-    const target = text.slice(5).trim();
+    const target = gitTrim(text.slice(5));
     return refnameOk(target) ? ['symbolic', target] : null;
   }
   return objectIdOk(text, objectFormat) ? ['oid', text] : null;
@@ -718,7 +725,7 @@ function classifyFolder(root) {
 function linkedWorktree(root, dotGit) {
   const text = readGitMetadata(dotGit);
   if (!text.startsWith('gitdir:')) throw new NotServed('gitfile-not-linked-worktree');
-  const admin = walkedMetadataPath(root, text.slice('gitdir:'.length).trim());
+  const admin = walkedMetadataPath(root, gitTrim(text.slice('gitdir:'.length)));
   const back = walkedMetadataPath(admin, readGitMetadata(path.join(admin, 'gitdir')));
   if (!samePath(back, dotGit)) throw new NotServed('gitfile-not-linked-worktree');
   const common = walkedMetadataPath(admin, readGitMetadata(path.join(admin, 'commondir')));

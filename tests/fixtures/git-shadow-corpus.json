@@ -2,7 +2,7 @@
   "about": [
     "The cases both runtimes' git builders must meet byte for byte: src/threatlint/git_shadow.py (tests/test_git_shadow.py) and web/lib/git-shadow.cjs (web/tests/git-shadow.test.cjs). Neither suite starts git for these rows.",
     "reader: a configuration text (and a config.worktree text) read by the strict reader, the settings it keeps, and the configuration text the builder writes for them into the generation folder named by 'generation', with the user's own line endings given by 'user'.",
-    "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device.",
+    "refnames: git's ref-name rules. refs: a packed-refs text and loose ref files, and the one packed-refs file and the symbolic refs the builder writes. heads: whether HEAD's text is served. A ref name row may carry 'windows', what the rules answer on Windows, where a part that is a device word (COM1, aux.x) would open the device. A HEAD row may give its bytes as 'hex' instead of 'text', and a refs row its packed-refs bytes as 'packedHex' and its loose files' bytes as 'looseHex': both builders read refs, HEAD, packed-refs and gitfiles by one text rule (strict UTF-8 that keeps a byte-order mark, only ' \\t\\n\\r' trimmed, one trailing carriage return removed from a packed-refs line).",
     "shapes: a tree written by hand in a scratch folder: '{root}' is the reviewed folder (named repo) and '{base}' the scratch folder, both absolute with forward slashes; a name ending in '/' is an empty folder and a name starting with '../' lies beside the reviewed folder. Each link is [where, target, kind]: kind 'dir' is a junction on Windows and a symlink elsewhere, 'file' a symlink (skipped where the system cannot make one). 'kind' and 'reason' are what classification answers. A shape may name the reviewed folder another way with 'root', a path relative to the scratch folder (default 'repo'). A shape may hold 'deep': files under a chain of folders, written at '<under>/<part>/<part>/.../<name>' with 'levels' folders named 'part' (a refs folder nested deeper than a recursion limit; a system that cannot make so long a path skips the row). A shape with 'built' true is also built into a generation (the index listed by a stand-in).",
     "indexNames: whether a name of the index is refused when the index is copied (it could make git open a file outside the folder or read it differently); 'windows' is the answer on Windows where it differs.",
     "markedListings: git ls-files -t -s -z output of the tool's copy after git update-index --skip-worktree for count submodule entries, and whether every submodule entry is marked (tag S) and count of them: git prints 'Ignoring path' for a name its verify_path rejects, leaves it unmarked and still exits 0.",
@@ -718,6 +718,32 @@
       "loose": {},
       "packedRefs": "# pack-refs with: sorted \n",
       "symbolic": {}
+    },
+    {
+      "id": "loose-ref-bytes-by-one-text-rule",
+      "objectFormat": "sha1",
+      "packed": null,
+      "loose": {},
+      "looseHex": {
+        "refs/heads/bom-symbolic": "7265663a20726566732f68656164732f6d61696eefbbbf0a",
+        "refs/heads/nel-oid": "61616161616161616161616161616161616161616161616161616161616161616161616161616161c285",
+        "refs/heads/fs-oid": "616161616161616161616161616161616161616161616161616161616161616161616161616161611c",
+        "refs/heads/bom-oid": "efbbbf616161616161616161616161616161616161616161616161616161616161616161616161616161610a",
+        "refs/heads/crlf-oid": "616161616161616161616161616161616161616161616161616161616161616161616161616161610d0a"
+      },
+      "packedRefs": "# pack-refs with: sorted \naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/crlf-oid\n",
+      "symbolic": {
+        "refs/heads/bom-symbolic": "ref: refs/heads/main\ufeff\n"
+      }
+    },
+    {
+      "id": "packed-ref-bytes-by-one-text-rule",
+      "objectFormat": "sha1",
+      "packed": null,
+      "packedHex": "23207061636b2d7265667320776974683a207065656c6564200aefbbbf6161616161616161616161616161616161616161616161616161616161616161616161616161616120726566732f68656164732f626f6d0a6262626262626262626262626262626262626262626262626262626262626262626262626262626220726566732f68656164732f637263720d0d0a6363636363636363636363636363636363636363636363636363636363636363636363636363636320726566732f68656164732f63720d0a5e646464646464646464646464646464646464646464646464646464646464646464646464646464640d0a6565656565656565656565656565656565656565656565656565656565656565656565656565656520726566732f746167732f740aefbbbf5e646464646464646464646464646464646464646464646464646464646464646464646464646464640a",
+      "loose": {},
+      "packedRefs": "# pack-refs with: sorted \ncccccccccccccccccccccccccccccccccccccccc refs/heads/cr\n^dddddddddddddddddddddddddddddddddddddddd\neeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee refs/tags/t\n",
+      "symbolic": {}
     }
   ],
   "heads": [
@@ -791,6 +817,78 @@
       "text": "ref: refs/heads/main\n",
       "objectFormat": "sha1",
       "reftable": true,
+      "ok": false
+    },
+    {
+      "hex": "616161616161616161616161616161616161616161616161616161616161616161616161616161611c",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "1f61616161616161616161616161616161616161616161616161616161616161616161616161616161",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "61616161616161616161616161616161616161616161616161616161616161616161616161616161c285",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "7265663a20726566732f68656164732f6d61696e1c",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "efbbbf616161616161616161616161616161616161616161616161616161616161616161616161616161610a",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "61616161616161616161616161616161616161616161616161616161616161616161616161616161efbbbf",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "efbbbf7265663a20726566732f68656164732f6d61696e0a",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "7265663a20efbbbf726566732f68656164732f6d61696e0a",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": false
+    },
+    {
+      "hex": "616161616161616161616161616161616161616161616161616161616161616161616161616161610d0a",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "hex": "6161616161616161616161616161616161616161616161616161616161616161616161616161616120090d0a",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "hex": "7265663a2020726566732f68656164732f6d61696e200a",
+      "objectFormat": "sha1",
+      "reftable": false,
+      "ok": true
+    },
+    {
+      "hex": "61616161616161616161616161616161616161616161616161616161616161616161616161616161ff",
+      "objectFormat": "sha1",
+      "reftable": false,
       "ok": false
     }
   ],
@@ -1422,6 +1520,51 @@
       "kind": "served",
       "reason": "",
       "built": true
+    },
+    {
+      "id": "linked-worktree-gitfile-starting-with-a-byte-order-mark",
+      "files": {
+        ".git": "\ufeffgitdir: ../main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "../../../../repo/.git\n",
+        "../main/.git/worktrees/wt/commondir": "../..\n",
+        "../main/.git/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/refs/heads/wt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../main/.git/objects/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "linked-worktree-back-pointer-starting-with-a-byte-order-mark",
+      "files": {
+        ".git": "gitdir: ../main/.git/worktrees/wt\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "\ufeff../../../../repo/.git\n",
+        "../main/.git/worktrees/wt/commondir": "../..\n",
+        "../main/.git/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/refs/heads/wt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../main/.git/objects/": null
+      },
+      "links": [],
+      "kind": "not-served",
+      "reason": "gitfile-not-linked-worktree"
+    },
+    {
+      "id": "linked-worktree-metadata-with-crlf-line-ends",
+      "files": {
+        ".git": "gitdir: ../main/.git/worktrees/wt\r\n",
+        "../main/.git/worktrees/wt/HEAD": "ref: refs/heads/wt\n",
+        "../main/.git/worktrees/wt/gitdir": "../../../../repo/.git\r\n",
+        "../main/.git/worktrees/wt/commondir": "../..\r\n",
+        "../main/.git/HEAD": "ref: refs/heads/main\n",
+        "../main/.git/refs/heads/wt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "../main/.git/objects/": null
+      },
+      "links": [],
+      "kind": "served",
+      "reason": ""
     }
   ],
   "indexNames": [
