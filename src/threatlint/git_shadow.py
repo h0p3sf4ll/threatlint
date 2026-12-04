@@ -439,6 +439,9 @@ def config_text(settings: dict, generation: str, user: tuple[tuple[str, str], ..
         f"\trepositoryformatversion = {version}",
         "\tbare = false",
         "\tlogallrefupdates = false",
+        # git reads no multi-pack-index (nor its incremental chain or its bitmap): its pack names
+        # are joined to <store>/pack/ with any '..' kept, so one could name another store's pack.
+        "\tmultipackindex = false",
         "[gpg]",
         f"\tprogram = {program}",
         '[gpg "ssh"]',

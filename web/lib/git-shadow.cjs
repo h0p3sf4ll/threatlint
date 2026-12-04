@@ -408,6 +408,9 @@ function configText(settings, generation, user = []) {
     `\trepositoryformatversion = ${version}`,
     '\tbare = false',
     '\tlogallrefupdates = false',
+    // git reads no multi-pack-index (nor its incremental chain or its bitmap): its pack names are
+    // joined to <store>/pack/ with any '..' kept, so one could name another store's pack.
+    '\tmultipackindex = false',
     '[gpg]',
     `\tprogram = ${program}`,
     '[gpg "ssh"]',

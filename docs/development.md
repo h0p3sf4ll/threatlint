@@ -500,7 +500,7 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   served), and the tracking keys `remote.<name>.fetch`,
   `branch.<name>.remote` and `branch.<name>.merge` in fixed forms. The
   configuration the builder writes holds these, a signature program that
-  cannot exist and nothing else. `tests/fixtures/git-shadow-corpus.json`
+  cannot exist, `core.multiPackIndex=false` (below) and nothing else. `tests/fixtures/git-shadow-corpus.json`
   lists the allow-list (`allowList`), and both suites fail when a builder's
   list differs from it or a key has no reader row. A new key needs closed
   values (a word list, never a path, a program or free text), a corpus row
@@ -574,7 +574,18 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   folder, `info`, `pack`, a pack, index or loose object file) or anything
   that is neither a plain folder nor a regular file means the folder is not
   served, since git would read another store's objects through it. A link
-  made after a build is not seen until the next one.
+  made after a build is not seen until the next one. Of the files git opens
+  in the store, one names another path: a multi-pack-index (and its
+  incremental chain and bitmap) lists pack names that git joins to
+  `<store>/pack/` with any `..` kept, so the tool's configuration sets
+  `core.multiPackIndex=false` and git reads none (an honest repository's
+  packs are still read through their own indexes). The rest name no path:
+  pack `.rev`, `.bitmap`, `.keep` and `.promisor` files follow their pack's
+  name, `objects/info/packs` is read only by the dumb HTTP transport, and a
+  commit-graph chain line with text after its hash is not followed (git
+  2.50.1 measured: `unable to find all commit-graph files`); `info/grafts`,
+  `shallow` and the reflogs are read from the tool's own git directory,
+  where only `shallow` and `logs/HEAD` are copied, holding object ids.
 - A folder without a `.git` of its own starts git with `GIT_DIR=.git` (the
   working folder is the reviewed folder), so git searches neither the parent
   folders nor the folder itself as a bare repository: every command that

@@ -756,6 +756,12 @@ SHAPES = {
             git(root, "rev-parse", "HEAD~1").strip() + "\n", encoding="utf-8"
         )
     ),
+    # The tool's git reads no multi-pack-index (core.multiPackIndex=false): an honest repository's
+    # packs answer through their own indexes.
+    "repacked-with-a-multi-pack-index": lambda git, root: (
+        git(root, "repack", "-a", "-d", "-q"),
+        git(root, "multi-pack-index", "write"),
+    ),
 }
 
 

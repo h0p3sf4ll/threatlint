@@ -419,6 +419,64 @@ def alternates_line_of_whitespace(scratch: Scratch):
     return root, f"git show {blob}", Evidence(prints=TOKEN)
 
 
+def hand_pack(folder: Path, body: bytes) -> tuple[str, str]:
+    """A pack holding one blob and its version-2 index, written by hand into folder (as git
+    pack-objects would write them); returns the blob's id and the index's file name."""
+    oid = hashlib.sha1(f"blob {len(body)}".encode() + b"\0" + body).digest()
+    size, header = len(body), bytearray()
+    byte = (3 << 4) | (size & 0x0F)
+    size >>= 4
+    while size:
+        header.append(byte | 0x80)
+        byte, size = size & 0x7F, size >> 7
+    header.append(byte)
+    entry = bytes(header) + zlib.compress(body)
+    pack = b"PACK" + struct.pack(">II", 2, 1) + entry
+    pack += hashlib.sha1(pack).digest()
+    fanout = b"".join(struct.pack(">I", int(n >= oid[0])) for n in range(256))
+    index = b"\xfftOc" + struct.pack(">I", 2) + fanout + oid
+    index += struct.pack(">II", zlib.crc32(entry), 12) + pack[-20:]
+    index += hashlib.sha1(index).digest()
+    name = f"pack-{pack[-20:].hex()}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.pack").write_bytes(pack)
+    (folder / f"{name}.idx").write_bytes(index)
+    return oid.hex(), f"{name}.idx"
+
+
+def hand_multi_pack_index(pack_folder: Path, pack_name: str, oid: str) -> None:
+    """A multi-pack-index written by hand into pack_folder: one pack, named pack_name, holding the
+    one object oid at offset 12 (hand_pack's)."""
+    raw = bytes.fromhex(oid)
+    names = pack_name.encode() + b"\0"
+    names += b"\0" * (-len(names) % 4)
+    fanout = b"".join(struct.pack(">I", int(n >= raw[0])) for n in range(256))
+    chunks = [
+        (b"PNAM", names),
+        (b"OIDF", fanout),
+        (b"OIDL", raw),
+        (b"OOFF", struct.pack(">II", 0, 12)),
+    ]
+    head = b"MIDX" + bytes([1, 1, len(chunks), 0]) + struct.pack(">I", 1)
+    offset, table = len(head) + 12 * (len(chunks) + 1), b""
+    for chunk, data in chunks:
+        table += chunk + struct.pack(">Q", offset)
+        offset += len(data)
+    table += b"\0\0\0\0" + struct.pack(">Q", offset)
+    body = head + table + b"".join(data for _, data in chunks)
+    (pack_folder / "multi-pack-index").write_bytes(body + hashlib.sha1(body).digest())
+
+
+def multi_pack_index_outside(scratch: Scratch):
+    """objects/pack/multi-pack-index names a pack beside the folder: git builds the pack's path as
+    <store>/pack/<name> and does not refuse '..' in the name."""
+    blob, pack_name = hand_pack(scratch.folder / "outside-pack", f"{TOKEN} midx\n".encode())
+    root = scratch.repo("hostile")
+    pack_folder = root / ".git" / "objects" / "pack"
+    hand_multi_pack_index(pack_folder, f"../../../../outside-pack/{pack_name}", blob)
+    return root, f"git show {blob}", Evidence(prints=TOKEN)
+
+
 def pack_link(scratch: Scratch):
     sibling, blob = sibling_with_secret(scratch)
     scratch.git(sibling, "repack", "-a", "-d", "-q")
@@ -925,6 +983,9 @@ ROWS = [
     # An alternates line made only of whitespace: closed by the builder, which judges each line as
     # git does (one that is not empty and does not start with '#' names a store).
     Row("alternates-line-of-whitespace", alternates_line_of_whitespace, CLOSED),
+    # A multi-pack-index that names a pack outside the store: closed by the configuration of the
+    # tool's own git directory, which sets core.multiPackIndex=false (git reads no such index).
+    Row("multi-pack-index-names-an-outside-pack", multi_pack_index_outside, CLOSED),
     # (h) a folder without a .git of its own: closed by GIT_DIR=.git, so git searches no parent.
     Row("folder-inside-a-repository", folder_inside_repository, CLOSED),
     Row("enclosing-repository-filter", enclosing_filter, CLOSED),

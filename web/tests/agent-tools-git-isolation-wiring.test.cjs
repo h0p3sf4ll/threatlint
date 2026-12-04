@@ -237,6 +237,80 @@ function plainGit(top, root, args) {
 
 const TOKEN = 'OUTSIDE-TOKEN-5c2e';
 
+const sha1 = data => require('node:crypto').createHash('sha1').update(data).digest();
+const uint32 = value => {
+  const buffer = Buffer.alloc(4);
+  buffer.writeUInt32BE(value);
+  return buffer;
+};
+const fanoutOf = first =>
+  Buffer.concat(Array.from({ length: 256 }, (_, n) => uint32(+(n >= first))));
+
+/**
+ * A pack holding one blob and its version-2 index, written by hand into dir (as git pack-objects
+ * would write them; no git starts): { blob, packName }, packName naming the index file.
+ */
+function handPack(dir, text) {
+  const zlib = require('node:zlib');
+  const body = Buffer.from(text);
+  const oid = sha1(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body]));
+  const header = [];
+  let size = body.length;
+  let byte = (3 << 4) | (size & 0x0f);
+  size >>= 4;
+  while (size) {
+    header.push(byte | 0x80);
+    byte = size & 0x7f;
+    size >>= 7;
+  }
+  header.push(byte);
+  const entry = Buffer.concat([Buffer.from(header), zlib.deflateSync(body)]);
+  const unsigned = Buffer.concat([Buffer.from('PACK'), uint32(2), uint32(1), entry]);
+  const pack = Buffer.concat([unsigned, sha1(unsigned)]);
+  const checksum = pack.subarray(pack.length - 20);
+  const index = Buffer.concat([
+    Buffer.from([0xff, 0x74, 0x4f, 0x63]),
+    uint32(2),
+    fanoutOf(oid[0]),
+    oid,
+    uint32(zlib.crc32(entry)),
+    uint32(12),
+    checksum,
+  ]);
+  const name = `pack-${checksum.toString('hex')}`;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${name}.pack`), pack);
+  fs.writeFileSync(path.join(dir, `${name}.idx`), Buffer.concat([index, sha1(index)]));
+  return { blob: oid.toString('hex'), packName: `${name}.idx` };
+}
+
+/** A multi-pack-index written by hand: one pack named packName holding blob at offset 12. */
+function handMultiPackIndex(dir, packName, blob) {
+  const oid = Buffer.from(blob, 'hex');
+  const names = Buffer.from(`${packName}\0`);
+  const chunks = [
+    ['PNAM', Buffer.concat([names, Buffer.alloc((4 - (names.length % 4)) % 4)])],
+    ['OIDF', fanoutOf(oid[0])],
+    ['OIDL', oid],
+    ['OOFF', Buffer.concat([uint32(0), uint32(12)])],
+  ];
+  const head = Buffer.concat([
+    Buffer.from('MIDX'),
+    Buffer.from([1, 1, chunks.length, 0]),
+    uint32(1),
+  ]);
+  let offset = head.length + 12 * (chunks.length + 1);
+  const table = [];
+  for (const [id, data] of [...chunks, ['\0\0\0\0', Buffer.alloc(0)]]) {
+    const place = Buffer.alloc(8);
+    place.writeBigUInt64BE(BigInt(offset));
+    table.push(Buffer.from(id, 'latin1'), place);
+    offset += data.length;
+  }
+  const body = Buffer.concat([head, ...table, ...chunks.map(([, data]) => data)]);
+  fs.writeFileSync(path.join(dir, 'multi-pack-index'), Buffer.concat([body, sha1(body)]));
+}
+
 /** A version-2 index written by hand whose entries name names (zero stat data, one blob). */
 function craftedIndex(root, names) {
   const crypto = require('node:crypto');
@@ -463,6 +537,20 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
     if (!control.includes(TOKEN)) return t.skip(`plain git does not reach it here: ${control}`);
     const output = await loadRealTools().executeTool('Bash', { command: `git show ${blob}` }, root);
     assert.equal(output, OUTSIDE);
+  });
+
+  it('Scenario: Given a multi-pack-index that names a pack beside the folder when the Bash tool runs git show then plain git prints the outside blob and the tool does not', async t => {
+    const { blob, packName } = handPack(path.join(folder, 'outside-pack'), `${TOKEN} midx\n`);
+    const { root } = scratchRepository(folder, 'hostile');
+    handMultiPackIndex(
+      path.join(root, '.git', 'objects', 'pack'),
+      `../../../../outside-pack/${packName}`,
+      blob,
+    );
+    const control = plainGit(folder, root, ['show', blob]);
+    if (!control.includes(TOKEN)) return t.skip(`plain git does not reach it here: ${control}`);
+    const output = await loadRealTools().executeTool('Bash', { command: `git show ${blob}` }, root);
+    assert.ok(!output.includes(TOKEN), output);
   });
 
   it("Scenario: Given an alternates line of a no-break space whose store names a sibling's when the Bash tool runs git show then plain git prints the sibling's blob and the tool refuses", async t => {
