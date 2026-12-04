@@ -380,31 +380,30 @@ CORPUS = [
     ("cat Q:src/../../c/x", "outside", "runs"),
     ("cat Q:..", "outside", "runs"),
     ("cat C:../../../tl-fake/repo/src/app.py", "runs", "outside"),
-    # After "--" a word that starts with "-" is an operand the program opens, so one that holds a
-    # slash is judged whole (as the Workbench's pathOperands does): one that climbs out of the
-    # folder is refused at every root. git confines its own pathspecs.
+    # A word that starts with "-" is judged as a path by the test every other word gets (after "--"
+    # it is an operand the program opens): it holds a slash, or names something that exists, a
+    # link included (on the form Win32 reads, which an MSYS2 program follows for a word with
+    # backslashes and no slash, and -x need not exist). One that leaves the folder is refused at
+    # every root, after "--" or before it. git confines its own pathspecs.
     ("cat -- -x/../../c/Windows/win.ini", "outside", "outside"),
     ("cat -- -x/../../../Windows/win.ini", "outside", "outside"),
     ("grep -rn x -- -x/../../c/Users", "outside", "outside"),
     ("head -n 1 -- -n/../../c/x", "outside", "outside"),
     ("cat -- -x/app.py", "runs", "runs"),
     ("git log -- -x/../../c/x", "runs", "runs"),
-    # Defect, pinned as it is today: a word that starts with "-" is judged only when it holds a
-    # slash, so one that climbs with backslashes to a file that exists (an MSYS2 program reads it
-    # as Win32 does, and -x need not exist), and one without a separator that is a link to a file
-    # outside the folder, are never judged, after "--" or before it, and the program opens the file.
-    ("cat -- '-x\\..\\..\\outside.txt'", "runs", "runs"),
-    ("head -n 1 -- '-nope\\..\\..\\outside.txt'", "runs", "runs"),
-    ("grep -rn x -- '-x\\..\\..\\..\\Windows\\win.ini'", "runs", "runs"),
-    ("cat '-x\\..\\..\\outside.txt'", "runs", "runs"),
-    ("cat -- -lnk", "runs", "runs"),
-    ("ls -- -lnk", "runs", "runs"),
-    ("find . -newer -lnk", "runs", "runs"),
-    ("wc -l -- -lnk", "runs", "runs"),
-    ("grep -rn x -- -lnk", "runs", "runs"),
-    # The same link without the dash is judged, as every word that names something that exists.
+    ("cat -- '-x\\..\\..\\outside.txt'", "outside", "outside"),
+    ("head -n 1 -- '-nope\\..\\..\\outside.txt'", "outside", "outside"),
+    ("grep -rn x -- '-x\\..\\..\\..\\Windows\\win.ini'", "outside", "outside"),
+    ("cat '-x\\..\\..\\outside.txt'", "outside", "outside"),
+    ("cat -- -lnk", "outside", "outside"),
+    ("ls -- -lnk", "outside", "outside"),
+    ("find . -newer -lnk", "outside", "outside"),
+    ("wc -l -- -lnk", "outside", "outside"),
+    ("grep -rn x -- -lnk", "outside", "outside"),
     ("cat lnk", "outside", "outside"),
-    # Dash-leading words that name nothing that exists or a place inside the folder, and options.
+    # Dash-leading words inside the folder, and options. A word with backslashes and no slash that
+    # names nothing that exists is not judged: the program, which reads it as Win32 does, finds
+    # nothing there either.
     ("cat -- '-x\\..\\..\\..\\Windows\\nothing.ini'", "runs", "runs"),
     ("cat -- '-x\\app.py'", "runs", "runs"),
     ("cat -- '-x\\..\\src\\app.py'", "runs", "runs"),
@@ -415,9 +414,12 @@ CORPUS = [
     ("ls -la src", "runs", "runs"),
     ("grep -rn -i -e TODO -- src", "runs", "runs"),
     ("git log -- -lnk", "runs", "runs"),
-    # An option whose whole word holds a slash is judged whole: its attached value climbs out.
+    # An option whose whole word holds a slash is judged whole, as every such word since d2f45ff
+    # (the value attached to it is not judged on its own): these two leave the folder.
     ("grep -rn --regexp=../../../etc/passwd tests", "outside", "outside"),
     ("grep -rnF -e/../../ src", "outside", "outside"),
+    # The same search written with the dots in brackets names no climb.
+    ("grep -rn '[.][.]/[.][.]/[.][.]/etc/passwd' tests", "runs", "runs"),
     # git reads ".." the Win32 way, as the checks do (the measurement above).
     ("git log -- ../c/x", "outside", "runs"),
     ("git ls-files ..", "outside", "runs"),
@@ -694,7 +696,7 @@ def test_given_a_rooted_word_and_a_share_root_given_as_text_when_cat_and_git_nam
         assert _verdict(root, "git log -- '" + word + "'") == "runs", root
         assert share_validator.decided == [agent_tools._windows_reading(root, word)], root
         # Each share path the validator asked about went to the stand-in, never to the real call
-        # (a word that starts with "-", such as "--", is never looked up).
+        # (git's options, "--" included, are never judged, so never looked up).
         assert share_validator.asked() == {"log"}, root
 
 
@@ -724,13 +726,14 @@ def test_given_a_dash_leading_operand_that_climbs_above_a_share_root_given_as_te
     for root in SHARE_ROOTS:
         share_validator.clear()
         # The whole word is judged: the climbing rule refuses it before the containment check.
+        # The end-of-options marker is asked about as every word is, through the stand-in.
         assert _verdict(root, "cat -- -x/../../c/Windows/win.ini") == "outside", root
         assert share_validator.decided == [], root
-        assert share_validator.asked() == set(), root
+        assert share_validator.asked() == {"--"}, root
         # One that stays inside the share goes to the containment check, on its text.
         assert _verdict(root, "cat -- -x/app.py") == "runs", root
         assert share_validator.decided == [agent_tools._windows_reading(root, "-x/app.py")], root
-        assert share_validator.asked() == set(), root
+        assert share_validator.asked() == {"--"}, root
 
 
 def test_given_a_folder_named_like_an_option_when_a_word_after_an_end_of_options_marker_climbs_through_it_out_of_the_root_then_the_verdict_is_as_recorded_on_every_system(

@@ -38,22 +38,24 @@ LINKS = {
 }
 CORPUS = [
     # (command, verdict)
-    # Defect, pinned as it is today: a word that starts with "-" is judged only when it holds a
-    # slash, so one without a separator that is a link out of the folder is never judged, after
-    # "--" or before it, and the program follows the link.
-    ("cat -- -lnk", "runs"),
-    ("ls -- -lnk", "runs"),
-    ("find . -newer -lnk", "runs"),
-    ("wc -l -- -lnk", "runs"),
-    ("grep -rn x -- -lnk", "runs"),
-    ("ls -- -up", "runs"),
-    # The same link without the dash is judged, as every word that names something that exists.
+    # A word that starts with "-" is judged as a path by the test every other word gets (after "--"
+    # it is an operand the program opens): it holds a slash, or names something that exists, a
+    # link included. One without a separator that is a link out of the folder is refused, after
+    # "--" or before it, as the same link without the dash is.
+    ("cat -- -lnk", "outside"),
+    ("ls -- -lnk", "outside"),
+    ("find . -newer -lnk", "outside"),
+    ("wc -l -- -lnk", "outside"),
+    ("grep -rn x -- -lnk", "outside"),
+    ("ls -- -up", "outside"),
     ("cat lnk", "outside"),
     ("cat ../outside.txt", "outside"),
     # A dash-leading word that holds a slash is judged whole: one that climbs out is refused.
     ("cat -- -x/../../outside.txt", "outside"),
     ("grep -rn --regexp=../../../etc/passwd tests", "outside"),
     ("grep -rnF -e/../../ src", "outside"),
+    # The same search written with the dots in brackets names no climb.
+    ("grep -rn '[.][.]/[.][.]/[.][.]/etc/passwd' tests", "runs"),
     # Inside the folder, options, and git, which confines its own pathspecs.
     ("cat -- -in", "runs"),
     ("cat -- -notes", "runs"),

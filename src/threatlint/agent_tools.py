@@ -435,28 +435,22 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         raise ValueError("command not permitted — unsafe inspection option")
     # On Windows a word is looked up in the form the started program opens, never as written.
     form = argument
-    if _WINDOWS and not argument.startswith("-"):
-        reading = _windows_reading(repo_root, argument)
-        # A link on the way that leads to a share is refused before exists() could follow it.
-        if reading is None or _windows_link_reaches_share(repo_root, reading):
-            raise ValueError(_OUTSIDE)
-        form = reading
-    elif _WINDOWS:
-        # So is one on the way to a value attached to an option (grep --file=lnk, -flnk), which
-        # the program opens, and to the whole argument (an operand after "--"), as the
-        # Workbench's verifyCommandPaths walks them.
+    if _WINDOWS:
+        # A link on the way that leads to a share is refused before exists() could follow it: on
+        # the way to the word and to a value attached to an option (grep --file=lnk, -flnk), which
+        # the program opens, as the Workbench's verifyCommandPaths walks them.
         for operand in filter(None, _path_operands(argument)):
             reading = _windows_reading(repo_root, operand)
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
-    if argument.startswith("-"):
-        # After "--" a word that starts with "-" is an operand the program opens (cat -- -x/../x),
-        # so one that holds a slash is judged whole, as the Workbench's pathOperands judges it.
-        # git confines its own pathspecs to the repository.
-        if program != "git" and "/" in argument:
-            whole = _windows_reading(repo_root, argument) if _WINDOWS else argument
-            _check_path_word(repo_root, argument, whole or argument, program)
+        form = _windows_reading(repo_root, argument) or argument
+    # git confines its own pathspecs to the repository, and its options are never judged.
+    if program == "git" and argument.startswith("-"):
         return
+    # Every other word, one that starts with "-" included (after "--" it is an operand the program
+    # opens, cat -- -lnk), is judged as a path by the same test: it holds a slash, is "." or "..",
+    # or names something that exists, a link included. The value attached to an option is not
+    # judged here (the per-program option tables will judge it).
     looks_like_path = (
         "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
     )
