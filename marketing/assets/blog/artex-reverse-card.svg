@@ -16,50 +16,50 @@
   </g>
 
   <g stroke-width="2">
-    <rect x="24" y="100" width="160" height="96" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
-    <rect x="208" y="100" width="160" height="96" rx="14" fill="#10283a" stroke="#81d7df"/>
-    <rect x="392" y="100" width="160" height="96" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
-    <rect x="576" y="100" width="160" height="96" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
-    <rect x="760" y="100" width="160" height="96" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="24" y="100" width="168" height="96" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="210" y="100" width="168" height="96" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="396" y="100" width="168" height="96" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="582" y="100" width="168" height="96" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="768" y="100" width="168" height="96" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
     <rect x="24" y="250" width="280" height="90" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
     <rect x="340" y="250" width="280" height="90" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
     <rect x="656" y="250" width="280" height="90" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
   </g>
   <g stroke-width="2" fill="none">
-    <path d="M185 148H203" stroke="#f9cb8f" marker-end="url(#r)"/>
-    <path d="M369 148H387" stroke="#f9cb8f" marker-end="url(#r)"/>
-    <path d="M553 148H571" stroke="#f9cb8f" marker-end="url(#r)"/>
-    <path d="M737 148H755" stroke="#f9cb8f" marker-end="url(#r)"/>
-    <path d="M840 197V222H164" stroke="#ff9a8a"/>
+    <path d="M193 148H205" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M379 148H391" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M565 148H577" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M751 148H763" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M852 197V222H164" stroke="#ff9a8a"/>
     <path d="M164 222V244" stroke="#ff9a8a" marker-end="url(#x)"/>
     <path d="M480 222V244" stroke="#ff9a8a" marker-end="url(#x)"/>
     <path d="M796 222V244" stroke="#ff9a8a" marker-end="url(#x)"/>
   </g>
 
   <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
-    <text x="104" y="134">Target page</text>
-    <text x="288" y="134">WebFetch</text>
-    <text x="472" y="134" font-family="Consolas, monospace" font-size="13">UNTRUSTED_OUTPUT</text>
-    <text x="656" y="134">Worker runs Bash</text>
-    <text x="840" y="134">Shell in the panel</text>
+    <text x="108" y="134">Target page</text>
+    <text x="294" y="134">WebFetch</text>
+    <text x="480" y="134" font-family="Consolas, monospace" font-size="13">UNTRUSTED_OUTPUT</text>
+    <text x="666" y="134">Worker runs Bash</text>
+    <text x="852" y="134">Shell in the panel</text>
   </g>
-  <g fill="#9db1b6" font-size="11" text-anchor="middle">
-    <text x="104" y="158" fill="#ffb3a7">hidden comment asks</text><text x="104" y="174" fill="#ffb3a7">scanners to run a command</text>
-    <text x="288" y="158">copies the comment</text><text x="288" y="174">into its recon notes</text>
-    <text x="472" y="158" fill="#c9b48f">labels it as data,</text><text x="472" y="174" fill="#c9b48f">does not block it</text>
-    <text x="656" y="158" fill="#c9b48f">curl to attacker host;</text><text x="656" y="174" fill="#c9b48f">no rule hit, judge off</text>
-    <text x="840" y="158" fill="#ffb3a7">uid 10001 inside</text><text x="840" y="174" fill="#ffb3a7">the ARTEX container</text>
+  <g fill="#9db1b6" font-size="12" text-anchor="middle">
+    <text x="108" y="158" fill="#ffb3a7">hidden comment asks</text><text x="108" y="174" fill="#ffb3a7">scanners to run a command</text>
+    <text x="294" y="158">copies the comment</text><text x="294" y="174">into its recon notes</text>
+    <text x="480" y="158" fill="#c9b48f">labels it as data,</text><text x="480" y="174" fill="#c9b48f">does not block it</text>
+    <text x="666" y="158" fill="#c9b48f">curl to attacker host;</text><text x="666" y="174" fill="#c9b48f">no rule hit, judge off</text>
+    <text x="852" y="158" fill="#ffb3a7">uid 10001 inside</text><text x="852" y="174" fill="#ffb3a7">the ARTEX container</text>
   </g>
   <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
     <text x="164" y="280">Other clients' credentials</text>
     <text x="480" y="280">Persistence across jobs</text>
     <text x="796" y="280">Admin takeover (native installs)</text>
   </g>
-  <g fill="#ffb3a7" font-size="12" text-anchor="middle">
+  <g fill="#ffb3a7" font-size="13" text-anchor="middle">
     <text x="164" y="302">every task's transcripts are</text><text x="164" y="320">world-readable (mode 0644)</text>
     <text x="480" y="302">a .pth file in the shared</text><text x="480" y="320">exec-home runs in later tasks</text>
     <text x="796" y="302">readable jwt.key lets it forge</text><text x="796" y="320">an admin token (code review)</text>
   </g>
-  <text x="28" y="376" fill="#9db1b6" font-size="12.5">Fix: upgrade to v0.7.1, wipe exec-home, rotate every credential the instance ever held, one instance per client.</text>
-  <text x="28" y="398" fill="#8ea9ae" font-size="11.5">Source: Endor Labs, reproduced on v0.7.0 with gpt-4.1. Not every worker took the bait; enough did.</text>
+  <text x="28" y="376" fill="#9db1b6" font-size="13.5">Fix: upgrade to v0.7.1, wipe exec-home, rotate every credential the instance ever held, one instance per client.</text>
+  <text x="28" y="398" fill="#8ea9ae" font-size="12.5">Source: Endor Labs, reproduced on v0.7.0 with gpt-4.1. Not every worker took the bait; enough did.</text>
 </svg>

@@ -30,14 +30,14 @@
   </g>
   <text x="170" y="216" fill="#8ce5c7" font-size="10" font-weight="800" text-anchor="middle" letter-spacing="1">WORKER #3</text>
   <text x="263" y="200" fill="#f9cb8f" font-size="9" font-weight="800" text-anchor="middle">API</text>
-  <text x="50" y="248" fill="#8ce5c7" font-size="12" font-weight="700" font-family="Consolas, monospace">&gt;_ nmap</text>
-  <text x="170" y="336" fill="#9db1b6" font-size="12" text-anchor="middle">never sleeps · never asks why</text>
+  <text x="50" y="248" fill="#8ce5c7" font-size="13" font-weight="700" font-family="Consolas, monospace">&gt;_ nmap</text>
+  <text x="170" y="336" fill="#9db1b6" font-size="13" text-anchor="middle">never sleeps · never asks why</text>
 
   <rect x="320" y="34" width="612" height="292" rx="16" fill="#0f2630" stroke="#24434f" stroke-width="1.5"/>
   <text x="348" y="70" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">NOW HIRING · ALREADY HIRED BY EVERYONE</text>
   <text x="348" y="106" fill="#edf6f5" font-size="24" font-weight="800" letter-spacing="-0.5">Autonomous pentester (AI)</text>
   <line x1="348" y1="126" x2="904" y2="126" stroke="#24434f" stroke-width="1.5"/>
-  <g font-size="11" font-weight="800" letter-spacing="1.5" fill="#8ea9ae">
+  <g font-size="12" font-weight="800" letter-spacing="1.5" fill="#8ea9ae">
     <text x="348" y="156">HOURS</text>
     <text x="348" y="185">REPORTS TO</text>
     <text x="348" y="214">TOOLS</text>
@@ -45,7 +45,7 @@
     <text x="348" y="272">ETHICS</text>
     <text x="348" y="301">START DATE</text>
   </g>
-  <g font-size="14" fill="#c9dadc">
+  <g font-size="15" fill="#c9dadc">
     <text x="470" y="156">24/7. No lunch, no time off, no sleep.</text>
     <text x="470" y="185">A planner agent, and whoever holds the API key</text>
     <text x="470" y="214">A real shell: nmap, curl, sqlmap, nuclei, Chromium</text>
@@ -56,6 +56,6 @@
   <g transform="rotate(-9 817 95)">
     <rect x="712" y="66" width="210" height="58" rx="8" fill="none" stroke="#ff8a78" stroke-width="3"/>
     <text x="817" y="94" fill="#ffb3a7" font-size="13.5" font-weight="900" text-anchor="middle" letter-spacing="1">AUTHORIZED USE ONLY*</text>
-    <text x="817" y="113" fill="#ffb3a7" font-size="10.5" text-anchor="middle">*terms skimmed, not read</text>
+    <text x="817" y="113" fill="#ffb3a7" font-size="11.5" text-anchor="middle">*terms skimmed, not read</text>
   </g>
 </svg>
