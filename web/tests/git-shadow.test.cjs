@@ -1148,6 +1148,26 @@ describe('Feature: generations of the tool own git directory', () => {
     }
   });
 
+  it('Scenario: Given a base in a sibling folder whose name starts with the reviewed folder name when asked then it is served', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(`${root}-shadow`);
+    const beside = shadow.createShadowBuilder({ base: `${root}-shadow`, listIndex: NO_ENTRIES });
+    try {
+      const made = await beside.shadowFor(root);
+      assert.ok(normcaseOf(made.generation).startsWith(normcaseOf(`${root}-shadow`) + path.sep));
+    } finally {
+      beside.close();
+    }
+  });
+
+  it('Scenario: Given a reviewed folder spelled through a link to a folder outside the base when asked then it is served', async t => {
+    const root = handMadeRepository(folder);
+    const alias = path.join(folder, 'alias');
+    if (!makeLink(alias, root, 'dir')) return t.skip('symbolic links are unavailable here');
+    const made = await builder.shadowFor(alias);
+    assert.equal(made.workTree, alias);
+  });
+
   it('Scenario: Given a folder without git data that holds the base when asked then it has no git data', async () => {
     // A drive's root or a home folder holds the temporary folder: with no .git no generation is
     // used, so where the base lies does not matter.

@@ -539,6 +539,33 @@ def test_given_a_base_inside_the_reviewed_folder_when_asked_then_it_is_not_serve
         inside.close()
 
 
+def test_given_a_base_in_a_sibling_folder_whose_name_starts_with_the_reviewed_folder_name_when_asked_then_it_is_served(
+    tmp_path,
+):
+    root = hand_made_repository(tmp_path)
+    beside_parent = tmp_path / "repo-shadow"
+    beside_parent.mkdir()
+    beside = git_shadow.ShadowBuilder(base=str(beside_parent), list_index=NO_ENTRIES)
+    try:
+        made = beside.shadow_for(str(root))
+        assert os.path.normcase(made.generation).startswith(
+            os.path.normcase(os.path.realpath(beside_parent)) + os.sep
+        )
+    finally:
+        beside.close()
+
+
+def test_given_a_reviewed_folder_spelled_through_a_link_to_a_folder_outside_the_base_when_asked_then_it_is_served(
+    tmp_path, builder
+):
+    root = hand_made_repository(tmp_path)
+    alias = tmp_path / "alias"
+    make_link(alias, root, "dir")
+    made = builder.shadow_for(str(alias))
+    assert made is not None
+    assert made.work_tree == str(alias)
+
+
 def test_given_a_folder_without_git_data_that_holds_the_base_when_asked_then_it_has_no_git_data(
     tmp_path,
 ):
