@@ -930,13 +930,18 @@ printf 'clone=%s\\n' "${THREATLINT_CLONE_TOKEN-<unset>}"
 """
 
 
-# Defect, pinned as it is today: GitLab unsets its note token before the runner, but both
-# Bitbucket files start the runner, and so the agent with its Bash tool, with the comment token
-# and the mirror token still in its environment.
+# Hardening, as GitLab unsets its note token: the runner, and so the agent with its Bash tool,
+# no longer inherits the comment token, nor the shared pipeline's mirror token (the example
+# file uses no mirror token). The after-script still receives both. This hides them from
+# honest code only: a process of the same user can still read the step shell's environment.
 @NEEDS_BASH
-@pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
-def test_given_the_bitbucket_runner_line_when_it_runs_then_the_runner_inherits_both_tokens(
-    tmp_path, path
+@pytest.mark.parametrize(
+    "path, clone_seen",
+    [(BITBUCKET_SHARED, "<unset>"), (BITBUCKET_EXAMPLE, CLONE_TOKEN)],
+    ids=BITBUCKET_IDS,
+)
+def test_given_the_bitbucket_runner_line_when_it_runs_then_the_runner_inherits_no_comment_token(
+    tmp_path, path, clone_seen
 ):
     clone = _clone(tmp_path)
     _fake_runner(clone, RUNNER_PRINTS_TOKENS)
@@ -946,7 +951,7 @@ def test_given_the_bitbucket_runner_line_when_it_runs_then_the_runner_inherits_b
     result = _run_bash(tmp_path, _bitbucket_step([line]), env, cwd=clone)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [f"access={BB_TOKEN}", f"clone={CLONE_TOKEN}"]
+    assert result.stdout.splitlines() == ["access=<unset>", f"clone={clone_seen}"]
 
 
 # Defect, pinned as it is today: bash's unset removes the token from the variables the runner

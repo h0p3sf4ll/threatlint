@@ -44,7 +44,8 @@ definitions:
             - apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null
             - export TL_AGENT="${TL_AGENT:-appsec-code-reviewer}" TL_FAIL_ON="${TL_FAIL_ON:-high}" TL_GATE_MODE="${TL_GATE_MODE:-warn}"
             - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports
-            - bash .threatlint/ci/threatlint-run.sh
+            # The runner and the agent never need the comment or mirror token; after-script still receives both.
+            - env -u BITBUCKET_ACCESS_TOKEN -u THREATLINT_CLONE_TOKEN bash .threatlint/ci/threatlint-run.sh
           after-script:
             - python3 .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
           artifacts:
