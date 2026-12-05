@@ -746,8 +746,9 @@ describe('Feature: generations of the tool own git directory', () => {
   // Another account that TEMP lets rename entries could swap the folder mkdtemp made for a link to
   // a protected folder of this user's (another builder's base) while icacls starts. Each icacls
   // call of the real grant must then act on the link, never on the folder it leads to (a /reset
-  // there would open that folder to its parent's entries). icacls never follows a junction
-  // (measured). The other folder holds explicit entries the grant keeps and a /reset would remove.
+  // there would open that folder to its parent's entries). icacls never follows a junction, but it
+  // follows a symbolic link to a folder unless /L closes the call (measured). The other folder
+  // holds explicit entries the grant keeps and a /reset would remove.
   const OWNER_ONLY_GRANT = [
     '/inheritance:r',
     '/grant:r',
@@ -755,7 +756,10 @@ describe('Feature: generations of the tool own git directory', () => {
     '*S-1-5-32-544:(OI)(CI)F',
     '*S-1-3-4:(OI)(CI)F',
   ];
-  for (const [kind, label] of [['junction', 'a junction']])
+  for (const [kind, label] of [
+    ['junction', 'a junction'],
+    ['dir', 'a symbolic link'],
+  ])
     it(
       `Scenario: Given Windows and the folder mkdtemp made swapped for ${label} to another protected folder before the real grant when the base is made then that folder's access list is unchanged and the base is refused`,
       { skip: !WINDOWS && 'an access list of Windows' },

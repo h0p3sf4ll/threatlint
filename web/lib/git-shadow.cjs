@@ -1409,11 +1409,19 @@ const OWNER_ONLY_GRANT = [
  * removes only inherited entries and /grant:r replaces only the SIDs it names, and GitHub's Windows
  * runner gives a new folder explicit copies of its parent's entries (CI run 47473613699), one of
  * which (the runner's own account) would stay. The read-back (ownerOnlyFolder) stays the proof.
+ * Each call ends with ON_THE_ENTRY, so neither ever acts on the folder a link leads to.
  */
 function protectFolder(folder) {
-  runIcacls(folder, [folder, '/reset']);
-  runIcacls(folder, [folder, ...OWNER_ONLY_GRANT]);
+  runIcacls(folder, [folder, '/reset', ON_THE_ENTRY]);
+  runIcacls(folder, [folder, ...OWNER_ONLY_GRANT, ON_THE_ENTRY]);
 }
+
+// The closing word of every icacls call on the base: act on the entry the path names itself.
+// icacls follows a symbolic link to a folder without it (measured on Windows 11; it never follows a
+// junction), and another account that may rename entries of TEMP could swap the folder mkdtemp made
+// for a link to a protected folder of this user's while icacls starts: /reset there would open that
+// folder to its parent's entries. git_shadow.py ON_THE_ENTRY is the same.
+const ON_THE_ENTRY = '/L';
 
 /** icacls by its bare name through the program-search rule, in folder, closed input, a time limit. */
 function runIcacls(folder, args) {
@@ -1450,12 +1458,13 @@ function ownerOnlyDacl(sddl) {
 /**
  * A folder's own access list as SDDL, read back with icacls /save (Node has no call that reads an
  * access list): icacls writes the folder's name and its list, UTF-16, into ACCESS_LIST_FILE in the
- * folder, which is removed again. Throws when icacls cannot start or fails. Windows only.
+ * folder, which is removed again. Throws when icacls cannot start or fails. Windows only. The call
+ * ends with ON_THE_ENTRY: the list of the entry the path names, never of a link's target.
  */
 function readAccessList(folder) {
   const saved = path.join(folder, ACCESS_LIST_FILE);
   try {
-    runIcacls(folder, [folder, '/save', saved]);
+    runIcacls(folder, [folder, '/save', saved, ON_THE_ENTRY]);
     const lines = fs
       .readFileSync(saved)
       .toString('utf16le')

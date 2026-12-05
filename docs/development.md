@@ -627,7 +627,12 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   every explicit entry first (`/inheritance:r` removes only inherited ones,
   `/grant:r` replaces only the SIDs it names, and GitHub's Windows runner
   gives a new folder explicit copies of its parent's entries, one of which
-  would stay), then the grant. The base is used only when it is
+  would stay), then the grant. Every `icacls` call on the base ends with
+  `/L`, so it acts on the entry the path names: `icacls` follows a symbolic
+  link to a folder without it (it never follows a junction), and another
+  account that may rename entries of TEMP could otherwise swap the folder
+  for a link to a protected folder of this user's while `icacls` starts and
+  have `/reset` open that folder. The base is used only when it is
   still the folder made and still empty. Linux and macOS make it `0700`.
   The list is then read back, not trusted from `mkdtemp` or `icacls`'s exit
   codes: the command line reads the base's owner SID (one of the process

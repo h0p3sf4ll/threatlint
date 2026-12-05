@@ -1042,7 +1042,7 @@ def _folder_link(link: str, target: Path, kind: str) -> None:
 
 
 @pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
-@pytest.mark.parametrize("kind", ["junction"])
+@pytest.mark.parametrize("kind", ["junction", "symbolic-link"])
 def test_given_the_folder_mkdtemp_made_swapped_for_a_link_to_another_protected_folder_before_the_real_grant_when_the_base_is_made_then_that_folders_access_list_is_unchanged_and_the_base_is_refused(
     tmp_path, kind
 ):
@@ -1128,6 +1128,14 @@ def test_given_the_workbench_builder_when_its_grant_is_read_then_it_is_the_comma
     block = re.search(r"const OWNER_ONLY_GRANT = \[(.*?)\];", source, re.DOTALL)
     assert block is not None
     assert tuple(re.findall(r"'([^']*)'", block.group(1))) == git_shadow.OWNER_ONLY_GRANT
+
+
+def test_given_the_workbench_builder_when_the_closing_word_of_its_icacls_calls_is_read_then_it_is_the_command_lines():
+    source = (Path(__file__).parents[1] / "web" / "lib" / "git-shadow.cjs").read_text("utf-8")
+    assert re.findall(r"^const ON_THE_ENTRY = '([^']*)';$", source, re.MULTILINE) == [
+        git_shadow.ON_THE_ENTRY
+    ]
+    assert git_shadow.ON_THE_ENTRY == "/L"
 
 
 def test_given_the_workbench_builder_when_its_owner_only_entries_are_read_then_they_are_the_command_lines_word_for_word():

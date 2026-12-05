@@ -1367,6 +1367,12 @@ OWNER_ONLY_GRANT = (
     "*S-1-3-4:(OI)(CI)F",
 )
 _MKDTEMP_OWNER_ONLY = not _WINDOWS or sys.version_info >= (3, 12, 4)
+# The closing word of every icacls call on the base: act on the entry the path names itself. icacls
+# follows a symbolic link to a folder without it (measured on Windows 11; it never follows a
+# junction), and another account that may rename entries of TEMP could swap the folder mkdtemp made
+# for a link to a protected folder of this user's while icacls starts: /reset there would open that
+# folder to its parent's entries. The Workbench's ON_THE_ENTRY is the same.
+ON_THE_ENTRY = "/L"
 
 
 def protect_folder(folder: str) -> None:
@@ -1376,7 +1382,8 @@ def protect_folder(folder: str) -> None:
     removes every explicit entry (the folder then inherits its parent's): /inheritance:r removes
     only inherited entries and /grant:r replaces only the SIDs it names, and GitHub's Windows
     runner gives a new folder explicit copies of its parent's entries (CI run 47473613699), one of
-    which (the runner's own account) would stay. The read-back (owner_only) stays the proof."""
+    which (the runner's own account) would stay. The read-back (owner_only) stays the proof. Each
+    call ends with ON_THE_ENTRY, so neither ever acts on the folder a link leads to."""
     import subprocess
 
     from threatlint.kernel.program_search import with_program_search
@@ -1384,7 +1391,7 @@ def protect_folder(folder: str) -> None:
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
     for words in (("/reset",), OWNER_ONLY_GRANT):
         subprocess.run(
-            ["icacls", folder, *words],
+            ["icacls", folder, *words, ON_THE_ENTRY],
             cwd=folder,
             env=with_program_search(env),
             stdin=subprocess.DEVNULL,
