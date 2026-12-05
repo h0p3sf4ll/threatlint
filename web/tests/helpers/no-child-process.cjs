@@ -62,17 +62,17 @@
  * protectFolder) gives its base folder an owner-only access list on Windows with two icacls calls,
  * started by its bare name. Exactly those calls are allowed without permit(): icacls by its bare
  * name, started directly (never in a shell string), the folder an absolute path inside the run's
- * temporary folder, with first the folder and '/reset' and nothing else (which removes every
+ * temporary folder, with first the folder, '/reset' and '/L' and nothing else (which removes every
  * explicit entry of that one folder and lets it inherit its parent's; GitHub's Windows runner gives
  * a new folder explicit copies of its parent's entries, which the grant alone keeps), then the
- * folder and the five words of OWNER_ONLY_GRANT and nothing else. Each changes that one folder's
- * access list (no /T) and starts nothing. The builder then reads that list back with a
- * second call, also allowed: icacls by its bare name, started directly, with the folder, '/save' and
- * the file 'access-list' directly in that folder (no /T), which writes that one folder's access
- * list as SDDL into that file and changes nothing. Each of these three may end with '/L' (and
- * nothing after it), which makes icacls act on the entry the folder's path names itself: icacls
- * follows a symbolic link to a folder without it (measured; it never follows a junction), so the
- * builder passes it on every call. One test-only form is allowed too: icacls by its
+ * folder, the five words of OWNER_ONLY_GRANT and '/L' and nothing else. Each changes that one
+ * folder's access list (no /T) and starts nothing. '/L' makes icacls act on the entry the folder's
+ * path names itself: icacls follows a symbolic link to a folder without it (measured; it never
+ * follows a junction), so neither call is allowed without it. The builder then reads that list back
+ * with a third call, also allowed: icacls by its bare name, started directly, with the folder,
+ * '/save' and the file 'access-list' directly in that folder (no /T), with or without a closing
+ * '/L', which writes that one folder's access list as SDDL into that file and changes nothing (the
+ * tests read lists that way too). One test-only form is allowed too: icacls by its
  * bare name, started directly, with the folder and '/inheritance:d' and nothing else (no /T), which
  * turns that one folder's inherited entries into explicit copies of them, the state GitHub's
  * Windows runner gives every folder made in its TEMP; git-shadow.test.cjs reproduces the runner's
@@ -259,13 +259,14 @@ function icaclsProblem(file, args) {
   const refused =
     "icacls other than the git builder's owner-only grant on a folder in the run's temporary folder";
   if (String(file).toLowerCase() !== 'icacls') return refused;
-  // The builder's three calls may each end with /L (see the header).
-  const words =
-    args.length > 2 && args[args.length - 1] === ON_THE_ENTRY ? args.slice(0, -1) : args;
+  // The builder's /reset and grant end with /L, its read-back may (see the header).
+  const closed = args.length > 2 && args[args.length - 1] === ON_THE_ENTRY;
+  const words = closed ? args.slice(0, -1) : args;
   const grant =
+    closed &&
     words.length === OWNER_ONLY_GRANT.length + 1 &&
     OWNER_ONLY_GRANT.every((word, index) => words[index + 1] === word);
-  const reset = words.length === 2 && words[1] === '/reset';
+  const reset = closed && words.length === 2 && words[1] === '/reset';
   if (!grant && !reset && !isReadBack(words) && !isExplicitCopies(args)) return refused;
   const folder = args[0];
   if (!isAbsoluteEntry(folder)) return refused;

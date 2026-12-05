@@ -603,7 +603,9 @@ describe('Feature: the guard never allows a tree kill, and hands out the process
 });
 
 describe("Feature: icacls only as the git builder's owner-only grant on a folder in the run's temporary folder", () => {
-  it('Scenario: Given the exact grant, its reset or its read-back, each with or without a closing /L, or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+  it('Scenario: Given the exact grant or its reset, each closed by /L, its read-back with or without /L, or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+    // The builder's grant, closed by /L (icacls then acts on the folder's own entry, never through
+    // a symbolic link).
     const grant = [
       '/inheritance:r',
       '/grant:r',
@@ -617,16 +619,18 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       "const path = require('node:path');",
       "const made = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-'));",
       `const grant = ${JSON.stringify(grant)};`,
+      "const closed = [...grant, '/L'];",
       'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
-      "out.exact = judge('icacls', [made, ...grant]);",
-      "out.upper = judge('ICACLS', [made, ...grant]);",
+      "out.exact = judge('icacls', [made, ...closed]);",
+      "out.upper = judge('ICACLS', [made, ...closed]);",
+      "out.unclosed = judge('icacls', [made, ...grant]);",
       "out.everyone = judge('icacls', [made, '/grant', 'Everyone:F']);",
-      "out.recursive = judge('icacls', [made, ...grant, '/T']);",
-      "out.short = judge('icacls', [made, ...grant.slice(0, 4)]);",
-      "out.outside = judge('icacls', [path.resolve(__dirname, '..', '..'), ...grant]);",
-      "out.relative = judge('icacls', ['made', ...grant]);",
-      "out.absoluteFile = judge(path.join(made, 'icacls.exe'), [made, ...grant]);",
-      "out.shell = judge(['icacls', made, ...grant].join(' '), [], true);",
+      "out.recursive = judge('icacls', [made, ...grant, '/T', '/L']);",
+      "out.short = judge('icacls', [made, ...grant.slice(0, 4), '/L']);",
+      "out.outside = judge('icacls', [path.resolve(__dirname, '..', '..'), ...closed]);",
+      "out.relative = judge('icacls', ['made', ...closed]);",
+      "out.absoluteFile = judge(path.join(made, 'icacls.exe'), [made, ...closed]);",
+      "out.shell = judge(['icacls', made, ...closed].join(' '), [], true);",
       // The read-back: the folder's own access list saved into folder/access-list, nothing else.
       "const saved = path.join(made, 'access-list');",
       "out.readBack = judge('icacls', [made, '/save', saved]);",
@@ -642,37 +646,33 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       "out.explicitOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/inheritance:d']);",
       "out.explicitRelative = judge('icacls', ['made', '/inheritance:d']);",
       "out.inheritanceEnabled = judge('icacls', [made, '/inheritance:e']);",
-      // The grant's first call: every explicit entry of that one folder removed, nothing else.
-      "out.reset = judge('icacls', [made, '/reset']);",
-      "out.resetTree = judge('icacls', [made, '/reset', '/T']);",
-      "out.resetOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset']);",
-      "out.resetRelative = judge('icacls', ['made', '/reset']);",
-      "out.resetShell = judge(['icacls', made, '/reset'].join(' '), [], true);",
-      // The builder's three calls closed by /L (act on the entry itself), and nothing after it.
-      "out.exactOnEntry = judge('icacls', [made, ...grant, '/L']);",
+      // The grant's first call, closed by /L: every explicit entry of that one folder removed.
+      "out.reset = judge('icacls', [made, '/reset', '/L']);",
+      "out.resetUnclosed = judge('icacls', [made, '/reset']);",
+      "out.resetTree = judge('icacls', [made, '/reset', '/T', '/L']);",
+      "out.resetOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset', '/L']);",
+      "out.resetRelative = judge('icacls', ['made', '/reset', '/L']);",
+      "out.resetShell = judge(['icacls', made, '/reset', '/L'].join(' '), [], true);",
+      // /L closes a call once, and nothing comes after it; the read-back may end with it too.
       "out.readBackOnEntry = judge('icacls', [made, '/save', saved, '/L']);",
-      "out.resetOnEntry = judge('icacls', [made, '/reset', '/L']);",
       "out.onEntryTwice = judge('icacls', [made, '/reset', '/L', '/L']);",
       "out.onEntryThenTree = judge('icacls', [made, '/reset', '/L', '/T']);",
       "out.onEntryAlone = judge('icacls', [made, '/L']);",
       "out.explicitOnEntry = judge('icacls', [made, '/inheritance:d', '/L']);",
       "out.everyoneOnEntry = judge('icacls', [made, '/grant', 'Everyone:F', '/L']);",
-      "out.resetOnEntryOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset', '/L']);",
       'fs.rmSync(made, { recursive: true, force: true });',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    const { exact, upper, shell, readBack, explicitCopies, reset, ...others } = run.result;
-    const { exactOnEntry, readBackOnEntry, resetOnEntry, ...refusedOnes } = others;
-    assert.deepEqual(exactOnEntry, []);
-    assert.deepEqual(readBackOnEntry, []);
-    assert.deepEqual(resetOnEntry, []);
+    const { exact, upper, shell, readBack, readBackOnEntry, explicitCopies, reset, ...others } =
+      run.result;
     assert.deepEqual(exact, []);
     assert.deepEqual(upper, []);
     assert.deepEqual(readBack, []);
+    assert.deepEqual(readBackOnEntry, []);
     assert.deepEqual(explicitCopies, []);
     assert.deepEqual(reset, []);
-    for (const [name, refused] of Object.entries(refusedOnes))
+    for (const [name, refused] of Object.entries(others))
       assert.deepEqual(refused, ['icacls'], name);
     // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.
     assert.ok(shell.includes('icacls'), JSON.stringify(shell));
