@@ -204,8 +204,10 @@ describe('Feature: in the hosted Workbench the tool own git directory lives in t
     fs.mkdirSync(env.TMPDIR, { recursive: true });
     assert.equal(env.TEMP, env.TMPDIR);
     withTemporaryFolder(t, env.TMPDIR);
-    // The hosted Workbench runs on Linux; on Windows the profile's folders are made private, so the
-    // builder takes the temporary folder as its base's parent there too.
+    // The hosted Workbench's docker workers run on Linux. A process-mode worker (loopback
+    // development) may run on Windows, where it follows the private-parent rule with its profile
+    // folder as the end of the walk (the next Feature); here the profile's folders are made private
+    // on Windows, so the builder takes the temporary folder as its base's parent there too.
     usePrivateProfile(t, profile, env.TMPDIR);
     // A clone, as the profile keeps them: a folder of its own in the same temporary folder.
     const clone = handMadeRepository(
@@ -224,6 +226,93 @@ describe('Feature: in the hosted Workbench the tool own git directory lives in t
     const whole = handMadeRepository(folder, 'profile');
     assert.equal(await tools.executeTool('Bash', { command: 'git status' }, whole), OUTSIDE);
     assert.equal(calls.length, 1);
+  });
+});
+
+// The Windows rules of the private parent (git-shadow.cjs privateParent) for a process-mode profile
+// worker (THREATLINT_PROFILE_MODE=process, loopback development, which runs on Windows too):
+// profile-workers.cjs sets USERPROFILE to the profile folder and TEMP to its tmp, so the builder's
+// own places are those two and the walk ends at the profile folder. The rows run the Windows rules
+// on every system with stand-ins for the user's SID, the read of an access list (OPEN_SDDL for each
+// folder named open, OWNER_ONLY_SDDL for every other), the grant and its read-back; the folders are
+// real and no program starts.
+const FAKE_USER = 'S-1-5-21-1000-2000-3000-1001';
+const OWNER_ONLY_SDDL = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)';
+// A folder that inherits Modify for another account (Authenticated Users, as a folder made under a
+// drive's root inherits it), as icacls /save writes it.
+const OPEN_SDDL = `D:AI(A;OICIID;0x1301bf;;;AU)(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;${FAKE_USER})`;
+const sameCase = file =>
+  process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
+
+/**
+ * For one test t: the process environment of a profile worker for profile (profileEnvironment's
+ * HOME, USERPROFILE, TEMP, TMP and TMPDIR), and the tools' builder made with the Windows rules and
+ * the stand-ins above, each folder in open read as OPEN_SDDL. Returns the folders whose lists the
+ * builder read, in order.
+ */
+function asWindowsProcessWorker(t, profile, open) {
+  const env = profileEnvironment(profile, { PATH: process.env.PATH });
+  fs.mkdirSync(env.TEMP, { recursive: true });
+  const names = ['HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR'];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  for (const name of names) process.env[name] = env[name];
+  const shadowModule = require('../lib/git-shadow.cjs');
+  const original = shadowModule.createShadowBuilder;
+  const opened = new Set(open.map(sameCase));
+  const reads = [];
+  shadowModule.createShadowBuilder = (options = {}) =>
+    original({
+      ...options,
+      windows: true,
+      userSid: () => FAKE_USER,
+      readList: each => {
+        reads.push(sameCase(each));
+        return opened.has(sameCase(each)) ? OPEN_SDDL : OWNER_ONLY_SDDL;
+      },
+      protectFolder: () => {},
+      ownerOnly: () => true,
+    });
+  t.after(() => {
+    shadowModule.createShadowBuilder = original;
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  return { env, reads };
+}
+
+describe('Feature: a Windows process-mode profile worker makes its base only in a private parent, its profile folder ending the walk', () => {
+  it('Scenario: Given a Windows process-mode profile worker whose profile folder others may write when the Bash tool runs git then the outside refusal answers, nothing starts and no base is made', async t => {
+    const holder = path.join(folder, 'state', 'profiles');
+    const profile = path.join(holder, 'user-1');
+    const temp = path.join(profile, 'tmp');
+    // The profile folder inherits the list of the folder that holds it, and so does its tmp.
+    const { env, reads } = asWindowsProcessWorker(t, profile, [holder, profile, temp]);
+    assert.equal(sameCase(env.TEMP), sameCase(temp));
+    const clone = handMadeRepository(fs.mkdtempSync(path.join(temp, 'threatlint-repo-')), 'repo');
+    const { tools, calls } = loadTools();
+    assert.equal(await tools.executeTool('Bash', { command: 'git status' }, clone), OUTSIDE);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(
+      fs.readdirSync(temp).filter(name => name.startsWith('threatlint-git-shadow-')),
+      [],
+    );
+    assert.deepEqual(fs.readdirSync(path.join(profile, '.threatlint', 'git-shadow')), []);
+    assert.ok(reads.includes(sameCase(profile)), reads.join('\n'));
+  });
+
+  it('Scenario: Given a Windows process-mode profile worker whose profile folder is private while the folder that holds it is not when the Bash tool runs git then the base is in the profile temporary folder and no list above the profile folder is read', async t => {
+    const holder = path.join(folder, 'state', 'profiles');
+    const profile = path.join(holder, 'user-1');
+    const temp = path.join(profile, 'tmp');
+    const { reads } = asWindowsProcessWorker(t, profile, [holder, path.dirname(holder)]);
+    const clone = handMadeRepository(fs.mkdtempSync(path.join(temp, 'threatlint-repo-')), 'repo');
+    const { tools, calls } = loadTools();
+    assert.equal(await tools.executeTool('Bash', { command: 'git status' }, clone), 'ok\n');
+    const gitDir = fs.realpathSync.native(calls[0].options.env.GIT_DIR);
+    assert.ok(insideFolder(gitDir, fs.realpathSync.native(temp)), gitDir);
+    assert.ok(reads.includes(sameCase(profile)), reads.join('\n'));
+    for (const each of reads) assert.ok(insideFolder(each, sameCase(profile)), each);
   });
 });
 
