@@ -148,8 +148,12 @@ runs:
         fi
         # base and head reach $GITHUB_OUTPUT, the prompt and argv: refuse control characters, whitespace and a leading dash.
         unsafe=$'[\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f ]'
-        if [[ "${TL_BASE:-}" == *$unsafe* || "${TL_BASE:-}" == -* ]]; then echo "::error::base must not contain a control character or whitespace, or start with a dash"; exit 1; fi
-        if [[ "${TL_HEAD:-}" == *$unsafe* || "${TL_HEAD:-}" == -* ]]; then echo "::error::head must not contain a control character or whitespace, or start with a dash"; exit 1; fi
+        # Unicode whitespace as UTF-8 bytes (U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), so no locale is needed.
+        spaces=($'\xc2\x85' $'\xc2\xa0' $'\xe1\x9a\x80' $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86'
+          $'\xe2\x80\x87' $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe3\x80\x80')
+        unsafe_value() { local space; [[ "$1" == *$unsafe* || "$1" == -* ]] && return 0; for space in "${spaces[@]}"; do [[ "$1" == *"$space"* ]] && return 0; done; return 1; }
+        if unsafe_value "${TL_BASE:-}"; then echo "::error::base must not contain a control character or whitespace, or start with a dash"; exit 1; fi
+        if unsafe_value "${TL_HEAD:-}"; then echo "::error::head must not contain a control character or whitespace, or start with a dash"; exit 1; fi
         if [[ -n "$TL_FINDINGS" && ! -f "$TL_FINDINGS" ]]; then echo "::error::findings-file does not exist"; exit 1; fi
         {
           echo "scripts=$scripts"
