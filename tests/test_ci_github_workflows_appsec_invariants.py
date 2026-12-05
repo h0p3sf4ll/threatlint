@@ -706,6 +706,7 @@ def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_pr_summary_is_bu
     comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
 
     assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
+    assert _dot_dash_mentions(comment) == []
 
 
 # The owner's decision 6 (d) of Phase 8: what loads without a click is defused in all four
@@ -751,7 +752,6 @@ def test_given_a_top_issue_with_an_image_when_the_pr_summary_is_built_then_it_do
     comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
 
     assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
-    assert _dot_dash_mentions(comment) == []
 
 
 def _sarif_uploads(text):
