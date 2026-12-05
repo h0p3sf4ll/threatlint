@@ -1496,6 +1496,21 @@ function ownerOnlyFolder(folder, windows) {
 // The file each builder holds open in its base for its life (no generation has this name).
 const HELD_NAME = 'held';
 
+// libuv's UV_FS_O_EXLOCK on Windows (include/uv/win.h; Node does not export it): the handle shares
+// nothing, so while it is open no other handle can open the folder for reading, writing or
+// deletion, and nobody can rename or remove it (measured on Windows 11: rename and readdir fail
+// with EBUSY; icacls, lstat, the native real path and the making of entries in it still work).
+const SHARE_NOTHING = 0x10000000;
+
+/**
+ * On Windows a handle to folder that shares nothing (SHARE_NOTHING), or null elsewhere (no such
+ * flag; on Linux and macOS mkdtemp makes the folder 0700, so nobody else can rename it). The open
+ * follows a link, so the caller compares the handle's identity (fstat) with the folder it expects.
+ */
+function pinFolder(folder) {
+  return WINDOWS ? fs.openSync(folder, fs.constants.O_RDONLY | SHARE_NOTHING) : null;
+}
+
 function createShadowBuilder({
   base: parent = null,
   user = [],
@@ -1523,8 +1538,9 @@ function createShadowBuilder({
   // The base is made in parent, or in os.tmpdir() at the first build (in the hosted Workbench the
   // profile's own temporary folder), and must be writable: a build writes every generation there.
   // Its identity is taken from the path mkdtemp returned, before anything follows a link, so a
-  // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it
-  // gets the owner-only access list before anything is written in it, and is used only when it is
+  // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it is
+  // pinned (pinFolder) from before its grant until the builder holds its file in it, gets the
+  // owner-only access list before anything is written in it, and is used only when it is
   // still the folder mkdtemp made (the same file number, not a link) and still empty: another
   // account that TEMP lets write could swap or fill it before the grant. Before every build and
   // every hand-out it must still be that folder (checkBase), or NotServed is thrown.
@@ -1545,22 +1561,41 @@ function createShadowBuilder({
     if (base === null) {
       const made = fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-'));
       let real;
+      let pin = null;
       try {
         identity = fs.lstatSync(made, { bigint: true });
         if (identity.isSymbolicLink() || !identity.isDirectory()) throw new NotServed('base');
         fs.accessSync(made, fs.constants.W_OK);
-        if (windows) protect(made);
-        if (!sameBase(fs.lstatSync(made, { bigint: true })) || fs.readdirSync(made).length)
+        // Pinned before the grant (pinFolder): from here until the builder holds its file, nobody
+        // can rename the folder mkdtemp made, so it stays at this path. The handle must be that
+        // folder (the open follows a link), and the path must still name it, not a link to it.
+        if (windows) pin = pinFolder(made);
+        if (pin !== null && !sameBase(fs.fstatSync(pin, { bigint: true })))
           throw new NotServed('base');
-        held = fs.openSync(path.join(made, HELD_NAME), 'wx');
+        if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
+        if (windows) protect(made);
+        try {
+          held = fs.openSync(path.join(made, HELD_NAME), 'wx');
+        } catch (error) {
+          // Planted before the grant by another account.
+          if (error.code === 'EEXIST') throw new NotServed('base');
+          throw error;
+        }
         // Opened in the same folder: one swapped in before the open would have another number.
         if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
+        // The held file, opened in the pinned folder, pins it from now on (Windows renames no
+        // folder that holds an open file); the pin also keeps every other program from listing it.
+        if (pin !== null) fs.closeSync(pin);
+        pin = null;
+        // Still empty but for the held file: another account that TEMP lets write could fill it
+        // before the grant.
+        const names = fs.readdirSync(made);
+        if (names.length !== 1 || names[0] !== HELD_NAME) throw new NotServed('base');
         // Read back, not trusted from mkdtemp or the grant's exit code (ownerOnlyFolder), and only
-        // now that the builder holds its file in the folder: on Windows that folder can no longer
-        // be renamed, so what is read is the folder mkdtemp made, not a link or another folder put
-        // in its place for the read alone. After the emptiness check: the read-back's own file,
-        // removed again, may stay listed for a moment while another program (a virus scanner)
-        // still holds it.
+        // now that the builder holds its file in the folder it pinned: what is read is the folder
+        // mkdtemp made, not a link or another folder put in its place for the read alone. After the
+        // emptiness check: the read-back's own file, removed again, may stay listed for a moment
+        // while another program (a virus scanner) still holds it.
         if (!ownerOnly(made)) throw new NotServed('base');
         // The native real path is the spelling git prints of a folder (its canonical letter case
         // and long names), so the tools' replacement of the generation in git's answer finds it.
@@ -1568,6 +1603,7 @@ function createShadowBuilder({
         if (!sameBase(fs.lstatSync(real, { bigint: true }))) throw new NotServed('base');
       } catch (error) {
         identity = null;
+        if (pin !== null) fs.closeSync(pin);
         if (held !== null) fs.closeSync(held);
         held = null;
         fs.rmSync(made, { recursive: true, force: true });

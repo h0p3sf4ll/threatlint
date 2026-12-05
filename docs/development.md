@@ -648,10 +648,19 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   link), or the tools give the outside refusal; it is never rebuilt into a
   replacement. Each builder holds the file `held` open in its base for its
   life: Windows renames no folder that holds an open file, so neither the
-  base nor TEMP above it can be moved away and replaced while it lives. The
-  access list is read back only once the builder holds that file, so the
-  folder read is the one `mkdtemp` made, not one put in its place for the
-  read alone.
+  base nor TEMP above it can be moved away and replaced while it lives.
+  Holding the file proves nothing unless it was opened in the folder
+  `mkdtemp` made, so the Workbench pins that folder first: from before the
+  grant until the file is open it holds a handle to the base that shares
+  nothing (libuv's `UV_FS_O_EXLOCK`), checks that the handle is the folder
+  `mkdtemp` made and that the path still names it, not a link, and nobody
+  can rename the base meanwhile; the grant and the held file both reach the
+  folder `mkdtemp` made. The access list is read back only once the builder
+  holds that file, so the folder read is that folder too, not one put in its
+  place for the read alone. The command line reads the owner and the list
+  through a handle it opens on the entry itself and requires the owner to
+  be one of the process's SIDs, so another account's link or folder put in
+  the base's place is refused.
   Both builders record every folder and file of a generation from the bytes
   they wrote (never read back), check before any git starts that the disk
   holds exactly those, and check again after git has listed the index
