@@ -603,7 +603,7 @@ describe('Feature: the guard never allows a tree kill, and hands out the process
 });
 
 describe("Feature: icacls only as the git builder's owner-only grant on a folder in the run's temporary folder", () => {
-  it('Scenario: Given the exact grant, its read-back or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+  it('Scenario: Given the exact grant, its reset, its read-back or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
     const grant = [
       '/inheritance:r',
       '/grant:r',
@@ -642,15 +642,22 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       "out.explicitOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/inheritance:d']);",
       "out.explicitRelative = judge('icacls', ['made', '/inheritance:d']);",
       "out.inheritanceEnabled = judge('icacls', [made, '/inheritance:e']);",
+      // The grant's first call: every explicit entry of that one folder removed, nothing else.
+      "out.reset = judge('icacls', [made, '/reset']);",
+      "out.resetTree = judge('icacls', [made, '/reset', '/T']);",
+      "out.resetOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset']);",
+      "out.resetRelative = judge('icacls', ['made', '/reset']);",
+      "out.resetShell = judge(['icacls', made, '/reset'].join(' '), [], true);",
       'fs.rmSync(made, { recursive: true, force: true });',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    const { exact, upper, shell, readBack, explicitCopies, ...others } = run.result;
+    const { exact, upper, shell, readBack, explicitCopies, reset, ...others } = run.result;
     assert.deepEqual(exact, []);
     assert.deepEqual(upper, []);
     assert.deepEqual(readBack, []);
     assert.deepEqual(explicitCopies, []);
+    assert.deepEqual(reset, []);
     for (const [name, refused] of Object.entries(others))
       assert.deepEqual(refused, ['icacls'], name);
     // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.

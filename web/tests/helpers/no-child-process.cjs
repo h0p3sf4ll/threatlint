@@ -59,11 +59,14 @@
  * -u, which the Workbench's own children pass.
  *
  * icacls. The builder of the review tools' own git directory (web/lib/git-shadow.cjs
- * protectFolder) gives its base folder an owner-only access list on Windows with one icacls call,
- * started by its bare name. Exactly that call is allowed without permit(): icacls by its bare name,
- * started directly (never in a shell string), with the folder and the five words of OWNER_ONLY_GRANT
- * and nothing else, the folder an absolute path inside the run's temporary folder. It changes that
- * one folder's access list (no /T) and starts nothing. The builder then reads that list back with a
+ * protectFolder) gives its base folder an owner-only access list on Windows with two icacls calls,
+ * started by its bare name. Exactly those calls are allowed without permit(): icacls by its bare
+ * name, started directly (never in a shell string), the folder an absolute path inside the run's
+ * temporary folder, with first the folder and '/reset' and nothing else (which removes every
+ * explicit entry of that one folder and lets it inherit its parent's; GitHub's Windows runner gives
+ * a new folder explicit copies of its parent's entries, which the grant alone keeps), then the
+ * folder and the five words of OWNER_ONLY_GRANT and nothing else. Each changes that one folder's
+ * access list (no /T) and starts nothing. The builder then reads that list back with a
  * second call, also allowed: icacls by its bare name, started directly, with the folder, '/save' and
  * the file 'access-list' directly in that folder (no /T), which writes that one folder's access
  * list as SDDL into that file and changes nothing. One test-only form is allowed too: icacls by its
@@ -242,8 +245,9 @@ function isExplicitCopies(args) {
 }
 
 /**
- * Why an icacls call is not the builder's owner-only grant or its read-back (see the header), or
- * null. file is what the call starts, args its arguments.
+ * Why an icacls call is not the builder's owner-only grant (its /reset, then OWNER_ONLY_GRANT) or
+ * its read-back, nor the test-only explicit-copies form (see the header), or null. file is what the
+ * call starts, args its arguments.
  */
 function icaclsProblem(file, args) {
   const refused =
@@ -252,7 +256,8 @@ function icaclsProblem(file, args) {
   const grant =
     args.length === OWNER_ONLY_GRANT.length + 1 &&
     OWNER_ONLY_GRANT.every((word, index) => args[index + 1] === word);
-  if (!grant && !isReadBack(args) && !isExplicitCopies(args)) return refused;
+  const reset = args.length === 2 && args[1] === '/reset';
+  if (!grant && !reset && !isReadBack(args) && !isExplicitCopies(args)) return refused;
   const folder = args[0];
   if (!isAbsoluteEntry(folder)) return refused;
   const real = realLocation(folder);
