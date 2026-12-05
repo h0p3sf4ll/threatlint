@@ -736,7 +736,7 @@ def test_given_a_file_of_the_generation_changed_while_git_lists_its_index_when_t
     try:
         with pytest.raises(git_shadow.NotServed):
             made.shadow_for(str(root))
-        assert [entry.name for entry in Path(made.base).iterdir()] == [git_shadow.HELD_NAME]
+        assert [entry.name for entry in Path(made.base).iterdir()] == []
     finally:
         made.close()
 
@@ -908,7 +908,6 @@ def test_given_the_base_replaced_by_another_folder_after_a_build_when_asked_agai
     assert list(other.iterdir()) == []
 
 
-@pytest.mark.skipif(WINDOWS, reason="on Windows the builder holds a file in the base, so no rename")
 def test_given_the_base_renamed_and_a_folder_made_in_its_place_when_asked_again_then_the_outside_refusal_answers_and_the_new_folder_stays_empty(
     tmp_path, builder
 ):
@@ -924,28 +923,6 @@ def test_given_the_base_renamed_and_a_folder_made_in_its_place_when_asked_again_
     finally:
         os.rmdir(base)
         os.rename(base + "-moved", base)
-
-
-@pytest.mark.skipif(
-    not WINDOWS, reason="Windows refuses to rename a folder that holds an open file"
-)
-def test_given_a_builder_that_made_its_base_when_the_base_or_the_folder_above_it_is_renamed_then_windows_refuses_until_the_builder_closes(
-    tmp_path, builder
-):
-    """The builder holds a file open in its base for its life, so the base cannot be moved away and
-    replaced by an account that may rename entries of TEMP, nor TEMP itself."""
-    root = hand_made_repository(tmp_path)
-    builder.shadow_for(str(root))
-    base = builder.base
-    parent = os.path.dirname(base)
-    for folder in (base, parent):
-        with pytest.raises(PermissionError):
-            os.rename(folder, folder + "-moved")
-    assert builder.shadow_for(str(root)) is not None
-    builder.close()
-    assert not os.path.exists(base)
-    os.rename(parent, parent + "-moved")
-    os.rename(parent + "-moved", parent)
 
 
 def test_given_a_base_folder_another_principal_may_use_when_the_base_is_made_then_it_is_refused_and_removed(
@@ -1138,38 +1115,6 @@ def test_given_the_folder_mkdtemp_made_swapped_for_a_link_to_another_protected_f
         made.close()
 
 
-def test_given_the_base_being_made_when_its_access_list_is_read_back_then_the_builder_already_holds_its_file_in_it(
-    tmp_path,
-):
-    """The read-back must read the folder mkdtemp made: before the builder holds its file there,
-    another account that may rename entries of TEMP could put another folder in its place for the
-    read alone and the folder mkdtemp made back afterwards (same file number). On Windows no
-    folder that holds an open file can be renamed."""
-    root = hand_made_repository(tmp_path)
-    seen = []
-
-    def read_back(base: str) -> bool:
-        seen.append(os.listdir(base))
-        if WINDOWS:
-            with pytest.raises(PermissionError):
-                os.rename(base, base + "-moved")
-        return True
-
-    (tmp_path / "protected-parent").mkdir()
-    made = git_shadow.ShadowBuilder(
-        base=str(tmp_path / "protected-parent"),
-        list_index=NO_ENTRIES,
-        protect_folder=lambda base: None,
-        mkdtemp_owner_only=False,
-        owner_only=read_back,
-    )
-    try:
-        made.shadow_for(str(root))
-        assert seen == [[git_shadow.HELD_NAME]]
-    finally:
-        made.close()
-
-
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):
@@ -1280,7 +1225,7 @@ def test_given_a_build_that_fails_when_asked_again_then_no_half_built_generation
     monkeypatch.setattr(git_shadow, "build_generation", failing)
     with pytest.raises(git_shadow.NotServed):
         builder.shadow_for(str(root))
-    assert [entry.name for entry in Path(builder.base).iterdir()] == [git_shadow.HELD_NAME]
+    assert [entry.name for entry in Path(builder.base).iterdir()] == []
 
 
 def test_given_a_builder_when_it_closes_then_its_base_is_removed(tmp_path):

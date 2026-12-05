@@ -1449,17 +1449,6 @@ def private_chain(folder: str, home: str, user: str, read_dacl) -> bool:
         current = above
 
 
-# The file each builder holds open in its base for its life (no generation has this name).
-HELD_NAME = "held"
-
-
-def _release_base(held, base: str) -> None:
-    """The held file closed, then the base removed (Windows removes no file that is open)."""
-    if held is not None:
-        held.close()
-    remove_tree(base)
-
-
 class ShadowBuilder:
     """One generation per fingerprint of each root under a base folder of the builder's own, made
     on first use outside every reviewed folder and removed at exit; a lock per root, so the four
@@ -1494,10 +1483,8 @@ class ShadowBuilder:
         self._read_dacl = read_dacl
         self._user_sid = user_sid
         self._base: str | None = None
-        # The base's identity at its making (lstat of the path mkdtemp returned), and the file the
-        # builder holds open in it.
+        # The base's identity at its making (lstat of the path mkdtemp returned).
         self._identity: os.stat_result | None = None
-        self._held = None
         self._user = tuple(user)
         self._list_index = list_index
         self._mark_skip_worktree = mark_skip_worktree
@@ -1525,8 +1512,8 @@ class ShadowBuilder:
 
                 parent = self._parent if self._parent is not None else self._private_parent()
                 made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=parent)
-                self._base, self._identity, self._held = self._made_base(made)
-                atexit.register(_release_base, self._held, self._base)
+                self._base, self._identity = self._made_base(made)
+                atexit.register(remove_tree, self._base)
             self._check_base()
             return self._base
 
@@ -1582,19 +1569,15 @@ class ShadowBuilder:
             raise NotServed("base") from error
         return folder
 
-    def _made_base(self, made: str) -> tuple[str, os.stat_result, object]:
+    def _made_base(self, made: str) -> tuple[str, os.stat_result]:
         """The real path of the folder mkdtemp made and its identity, taken from the path mkdtemp
         returned before anything follows a link: a folder swapped for a link (a junction) after
         mkdtemp is refused, not followed. On Windows a base mkdtemp did not make owner-only gets
-        the owner-only access list before anything is written in it, and is used only when it is
-        still the same folder and still empty, since another account that TEMP lets write could
-        swap or fill it before the grant. Then the builder holds the file HELD_NAME open in it
-        for its life: on Windows no folder that holds an open file can be renamed, so neither the
-        base nor TEMP above it can be moved away and replaced while the builder lives; only then is
-        it read back (owner_only). The parent is private on Windows (private_parent), so nobody
-        else can rename the folder mkdtemp made or turn it into a junction. Raises (and removes
+        the owner-only access list before anything is written in it; it is used only when it is
+        still the same folder and still empty, and when its list, read back (owner_only), is the
+        owner-only one. The parent is private on Windows (private_parent), so nobody else can
+        rename the folder mkdtemp made, fill it or turn it into a junction. Raises (and removes
         it) otherwise."""
-        held = None
         try:
             identity = os.lstat(made)
             if is_link(identity) or not stat.S_ISDIR(identity.st_mode):
@@ -1604,15 +1587,8 @@ class ShadowBuilder:
             after = os.lstat(made)
             if not self._same_base(identity, after) or os.listdir(made):
                 raise NotServed("base")
-            held = open(os.path.join(made, HELD_NAME), "xb")  # noqa: SIM115 (held for life)
-            # Opened in the same folder: one swapped in before the open would have another number.
-            if not self._same_base(identity, os.lstat(made)):
-                raise NotServed("base")
             # Read back, not trusted from the grant's exit codes: the user's own, and on Windows
             # exactly the owner-only access list (what icacls leaves is read, whatever it reported).
-            # Only now that the builder holds its file in the folder: on Windows that folder can no
-            # longer be renamed, so what is read is the folder mkdtemp made, not another folder put
-            # in its place for the read alone.
             owner_only = self._owner_only or file_owner.owner_only_folder
             if not owner_only(made):
                 raise NotServed("base")
@@ -1620,11 +1596,9 @@ class ShadowBuilder:
             if not self._same_base(identity, os.lstat(real)):
                 raise NotServed("base")
         except BaseException:
-            if held is not None:
-                held.close()
             remove_tree(made)
             raise
-        return real, identity, held
+        return real, identity
 
     @staticmethod
     def _same_base(identity: os.stat_result, now: os.stat_result) -> bool:
@@ -1749,9 +1723,8 @@ class ShadowBuilder:
     def close(self) -> None:
         with self._lock:
             if self._base is not None:
-                _release_base(self._held, self._base)
+                remove_tree(self._base)
                 self._base = None
-                self._held = None
             self._generations.clear()
             self._manifests.clear()
             self._folder_links.clear()
