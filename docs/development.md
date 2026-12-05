@@ -668,7 +668,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   without searching the folders above it (`_review_root` in
   `src/threatlint/cli.py`); started in a subfolder of a repository, the root
   is that subfolder (the report is written there too unless `--output-dir`
-  names a folder), and git through the tools finds no repository there
+  names a folder, and its file name starts with the subfolder's name, for
+  example `src-main-...` instead of `repo-main-...`; with `--findings`, the
+  Semgrep tuning step reads each false-positive location relative to the
+  subfolder and refuses one outside it), and git through the tools finds no repository there
   (see the item on a folder without a `.git` of its own). A `.git` above
   the folder never widens the root, whoever owns it, and a repository's
   `core.worktree`, `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`
