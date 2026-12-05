@@ -952,6 +952,53 @@ def _plain_folder(parent: str, name: str) -> str:
     return made
 
 
+def _icacls(*args: str) -> None:
+    subprocess.run(["icacls", *args], check=True, stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def saved_access_list(folder: str) -> str:
+    """A folder's own access list as SDDL, saved by icacls into folder/access-list, then removed."""
+    saved = os.path.join(folder, "access-list")
+    try:
+        _icacls(folder, "/save", saved)
+        text = Path(saved).read_bytes().decode("utf-16-le").replace(chr(0xFEFF), "")
+        return text.splitlines()[1]
+    finally:
+        if os.path.exists(saved):
+            os.remove(saved)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
+def test_given_a_base_whose_entries_are_explicit_copies_of_its_parents_as_on_githubs_windows_runner_when_the_base_is_made_with_the_real_grant_then_it_is_refused(
+    tmp_path, monkeypatch
+):
+    """GitHub's Windows runner gives every folder made in its TEMP explicit copies of its parent's
+    entries, none marked inherited, so icacls /inheritance:r keeps them and /grant:r replaces only
+    the three it names (CI run 47473613699). Here the parent passes Authenticated Users down and the
+    stand-in for mkdtemp turns the inherited entries into explicit copies (icacls /inheritance:d);
+    the builder's own grant and read-back are real (a Python older than 3.12.4)."""
+    root = hand_made_repository(tmp_path)
+    parent = tmp_path / "protected-parent"
+    parent.mkdir()
+    _icacls(str(parent), "/grant", "*S-1-5-11:(OI)(CI)RX")
+
+    def explicit(prefix=None, dir=None):
+        made = _plain_folder(dir, f"{prefix}explicit")
+        _icacls(made, "/inheritance:d")
+        before = saved_access_list(made)
+        assert "(A;OICI;0x1200a9;;;AU)" in before, before
+        return made
+
+    monkeypatch.setattr(tempfile, "mkdtemp", explicit)
+    made = protected_builder(tmp_path, git_shadow.protect_folder)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.shadow_for(str(root))
+        assert os.listdir(parent) == []
+    finally:
+        made.close()
+
+
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):

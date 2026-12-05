@@ -4,11 +4,13 @@
  * The git directory the review tools build for a reviewed folder (web/lib/git-shadow.cjs). The rows
  * are driven by tests/fixtures/git-shadow-corpus.json, which the command line suite reads too
  * (tests/test_git_shadow.py, where the rows with real git live), and by repositories written by
- * hand in a temporary folder. No program starts: the builders here list and mark the index through
- * stand-ins (NO_ENTRIES); agent-tools-git-isolation-wiring.test.cjs runs them with real git.
+ * hand in a temporary folder. No program starts but icacls, in the Windows rows of the base's access
+ * list: the builders here list and mark the index through stand-ins (NO_ENTRIES);
+ * agent-tools-git-isolation-wiring.test.cjs runs them with real git.
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -33,6 +35,31 @@ beforeEach(() => {
   folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-test-')));
 });
 afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+/** icacls by its bare name with args, in folder (never a working folder of this checkout). */
+function icacls(folder, args) {
+  childProcess.execFileSync('icacls', args, { cwd: folder, stdio: 'ignore', windowsHide: true });
+}
+
+/** A folder's own access list as SDDL, saved by icacls into folder/access-list, which is removed. */
+function accessList(folder) {
+  const saved = path.join(folder, 'access-list');
+  try {
+    icacls(folder, [folder, '/save', saved]);
+    const text = fs.readFileSync(saved).toString('utf16le');
+    return text.split(String.fromCharCode(0xfeff)).join('').split(/\r?\n/)[1] ?? '';
+  } finally {
+    fs.rmSync(saved, { force: true });
+  }
+}
+
+/** Whether an SDDL access list holds an entry not marked inherited for a SID other than the three. */
+function explicitForeignEntry(sddl) {
+  return (sddl.match(/\([^()]*\)/g) ?? []).some(entry => {
+    const parts = entry.slice(1, -1).split(';');
+    return !parts[1].includes('ID') && !['SY', 'BA', 'OW'].includes(parts[5]);
+  });
+}
 
 /** A link to a folder (a junction on Windows) or to a file; false where the system cannot make one. */
 function makeLink(link, target, kind) {
@@ -668,6 +695,35 @@ describe('Feature: generations of the tool own git directory', () => {
       try {
         const first = await made.shadowFor(root);
         assert.ok(shadow.inside(first.generation, made.base));
+      } finally {
+        made.close();
+      }
+    },
+  );
+
+  // GitHub's Windows runner gives every folder made in its TEMP explicit copies of its parent's
+  // entries, none marked inherited, so icacls /inheritance:r keeps them and /grant:r replaces only
+  // the three it names (CI run 47473613699: SYSTEM, Administrators and the runner's own account,
+  // which stays). The stand-in for mkdtemp makes that state with icacls /inheritance:d (the one
+  // test-only icacls form the process guard allows); the builder's own grant and read-back are real.
+  it(
+    "Scenario: Given Windows and a base whose entries are explicit copies of its parent's, as on GitHub's Windows runner, when the base is made with the real grant then it is refused",
+    { skip: !WINDOWS && 'an access list of Windows' },
+    async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      t.mock.method(fs, 'mkdtempSync', prefix => {
+        const made = `${prefix}explicit`;
+        fs.mkdirSync(made);
+        icacls(made, [made, '/inheritance:d']);
+        const before = accessList(made);
+        assert.ok(explicitForeignEntry(before), before);
+        return made;
+      });
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        await assert.rejects(made.shadowFor(root), shadow.NotServed);
+        assert.deepEqual(fs.readdirSync(parentOf()), []);
       } finally {
         made.close();
       }
