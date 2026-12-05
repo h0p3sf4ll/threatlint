@@ -1679,9 +1679,6 @@ function privateChain(folder, home, user, readList) {
   }
 }
 
-// The file each builder holds open in its base for its life (no generation has this name).
-const HELD_NAME = 'held';
-
 function createShadowBuilder({
   base: parent = null,
   user = [],
@@ -1698,13 +1695,7 @@ function createShadowBuilder({
   const queues = new Map();
   const generations = new Map();
   const folderLinks = new Map();
-  // The file the builder holds open in its base for its life (HELD_NAME): on Windows no folder
-  // that holds an open file can be renamed, so neither the base nor TEMP above it can be moved away
-  // and replaced while the builder lives. Closed before the base is removed.
-  let held = null;
   const removeBase = () => {
-    if (held !== null) fs.closeSync(held);
-    held = null;
     if (base !== null) fs.rmSync(base, { recursive: true, force: true });
     LIVE_BASES.delete(removeBase);
   };
@@ -1797,18 +1788,9 @@ function createShadowBuilder({
         if (identity.isSymbolicLink() || !identity.isDirectory()) throw new NotServed('base');
         fs.accessSync(made, fs.constants.W_OK);
         if (windows) protect(made);
-        try {
-          held = fs.openSync(path.join(made, HELD_NAME), 'wx');
-        } catch (error) {
-          // Planted before the grant.
-          if (error.code === 'EEXIST') throw new NotServed('base');
-          throw error;
-        }
-        // Opened in the same folder: one swapped in before the open would have another number.
+        // Still the folder mkdtemp made, and still empty.
         if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
-        // Still empty but for the held file.
-        const names = fs.readdirSync(made);
-        if (names.length !== 1 || names[0] !== HELD_NAME) throw new NotServed('base');
+        if (fs.readdirSync(made).length !== 0) throw new NotServed('base');
         // Read back, not trusted from mkdtemp or the grant's exit code (ownerOnlyFolder). After the
         // emptiness check: the read-back's own file, removed again, may stay listed for a moment
         // while another program (a virus scanner) still holds it.
@@ -1819,8 +1801,6 @@ function createShadowBuilder({
         if (!sameBase(fs.lstatSync(real, { bigint: true }))) throw new NotServed('base');
       } catch (error) {
         identity = null;
-        if (held !== null) fs.closeSync(held);
-        held = null;
         fs.rmSync(made, { recursive: true, force: true });
         throw error;
       }
