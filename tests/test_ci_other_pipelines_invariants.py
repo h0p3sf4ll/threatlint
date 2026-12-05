@@ -775,8 +775,13 @@ def test_given_a_long_executive_tier_when_posted_then_it_is_cut_at_60000_charact
 
 def _bitbucket_commands():
     """The shared pipeline's script items, a `- |` item being the dedented block under it."""
-    lines = _lines(BITBUCKET_SHARED)
-    header = next(i for i, line in enumerate(lines) if line.strip() == "script:")
+    return _bitbucket_items(BITBUCKET_SHARED, "script")
+
+
+def _bitbucket_items(path, key):
+    """A Bitbucket step's `script` or `after-script` items, a `- |` item being its block."""
+    lines = _lines(path)
+    header = next(i for i, line in enumerate(lines) if line.strip() == f"{key}:")
     commands = []
     for line in _block_after(lines, header).splitlines():
         if line.startswith("- "):
@@ -880,3 +885,167 @@ def test_given_no_threatlint_ref_when_bitbucket_fetches_threatlint_then_the_step
     assert "Set THREATLINT_REF to the reviewed Threatlint ref" in result.stderr
     assert [argv for argv, _ in calls] == ["argv <init> <-q> <.threatlint>"]
     assert left is None
+
+
+BITBUCKET_EXAMPLE = ROOT / "bitbucket-pipelines" / "bitbucket-pipelines.example.yml"
+BITBUCKET_FILES = [BITBUCKET_SHARED, BITBUCKET_EXAMPLE]
+BITBUCKET_IDS = ["shared-pipeline", "example"]
+BB_TOKEN = "synthetic-bb-token-0123456789"
+CLONE_TOKEN = "synthetic-clone-token-0123456789"
+GL_TOKEN = "synthetic-gl-token-0123456789"
+
+
+def _bitbucket_step(commands):
+    """Bitbucket runs a step's commands in one shell and stops at the first that fails."""
+    return "".join(
+        f'{command.rstrip()}\nstatus=$?; [ "$status" -eq 0 ] || exit "$status"\n'
+        for command in commands
+    )
+
+
+def _bitbucket_setup(path):
+    """The script items up to the checkout of the fetched Threatlint commit."""
+    commands = _bitbucket_items(path, "script")
+    last = next(n for n, command in enumerate(commands) if "checkout -q FETCH_HEAD" in command)
+    return commands[: last + 1]
+
+
+def _fake_runner(clone, text):
+    runner = clone / ".threatlint" / "ci" / "threatlint-run.sh"
+    runner.parent.mkdir(parents=True, exist_ok=True)
+    runner.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _clone(tmp_path):
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    return clone
+
+
+# Stands in for .threatlint/ci/threatlint-run.sh: prints what the runner (and the agent it
+# starts) inherits.
+RUNNER_PRINTS_TOKENS = """\
+printf 'access=%s\\n' "${BITBUCKET_ACCESS_TOKEN-<unset>}"
+printf 'clone=%s\\n' "${THREATLINT_CLONE_TOKEN-<unset>}"
+"""
+
+
+# Defect, pinned as it is today: GitLab unsets its note token before the runner, but both
+# Bitbucket files start the runner, and so the agent with its Bash tool, with the comment token
+# and the mirror token still in its environment.
+@NEEDS_BASH
+@pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
+def test_given_the_bitbucket_runner_line_when_it_runs_then_the_runner_inherits_both_tokens(
+    tmp_path, path
+):
+    clone = _clone(tmp_path)
+    _fake_runner(clone, RUNNER_PRINTS_TOKENS)
+    (line,) = [c for c in _bitbucket_items(path, "script") if "threatlint-run.sh" in c]
+    env = {"BITBUCKET_ACCESS_TOKEN": BB_TOKEN, "THREATLINT_CLONE_TOKEN": CLONE_TOKEN}
+
+    result = _run_bash(tmp_path, _bitbucket_step([line]), env, cwd=clone)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [f"access={BB_TOKEN}", f"clone={CLONE_TOKEN}"]
+
+
+# Defect, pinned as it is today: bash's unset removes the token from the variables the runner
+# inherits, not from the job shell's own environment block, which any process of the same user
+# can read in /proc. Unsetting hides the token from honest code only.
+@NEEDS_BASH
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="reads /proc/<pid>/environ, the initial environment of a process, which Linux provides",
+)
+def test_given_the_gitlab_job_unsets_its_token_when_the_runner_reads_its_parent_then_the_token_is_there(
+    tmp_path,
+):
+    lines = [line.strip() for line in _lines(GITLAB)]
+    (unset,) = [line[2:] for line in lines if line == "- unset THREATLINT_GITLAB_TOKEN"]
+    (runner,) = [line[2:] for line in lines if line == "- bash .threatlint/ci/threatlint-run.sh"]
+    clone = _clone(tmp_path)
+    _fake_runner(
+        clone,
+        "printf 'own=%s\\n' \"${THREATLINT_GITLAB_TOKEN-<unset>}\"\n"
+        "tr '\\0' '\\n' < \"/proc/$PPID/environ\" | grep '^THREATLINT_GITLAB_TOKEN=' || true\n",
+    )
+    script = f'{unset}\n{runner}\nstatus=$?\nexit "$status"\n'
+
+    result = _run_bash(tmp_path, script, {"THREATLINT_GITLAB_TOKEN": GL_TOKEN}, cwd=clone)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["own=<unset>", f"THREATLINT_GITLAB_TOKEN={GL_TOKEN}"]
+
+
+FAKE_FAILING_FETCH = """\
+git() { case " $* " in *" fetch "*) echo 'fatal: could not fetch' >&2; return 128 ;; esac; }
+apt-get() { echo 'apt-get must not run here' >&2; return 1; }
+python3() { printf '%s\\n' "$*" >> "$CALLS"; }
+"""
+
+
+# Defect, pinned as it is today: Bitbucket runs after-script whatever the step did, and the
+# after-script runs the poster with no check that Threatlint was fetched (GitLab compares
+# HEAD with threatlint-ref first), so whatever .threatlint holds runs with the comment token.
+@NEEDS_BASH
+@pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
+def test_given_the_threatlint_fetch_fails_when_the_bitbucket_after_script_runs_then_the_poster_runs(
+    tmp_path, path
+):
+    clone = _clone(tmp_path)
+    calls = tmp_path / "python-calls.txt"
+    calls.write_text("", encoding="utf-8")
+    env = {
+        "CALLS": calls.as_posix(),
+        "BITBUCKET_WORKSPACE": "acme",
+        "THREATLINT_REF": SHA,
+        "THREATLINT_CLONE_TOKEN": "",
+        "BITBUCKET_ACCESS_TOKEN": BB_TOKEN,
+    }
+
+    step = _run_bash(
+        tmp_path, FAKE_FAILING_FETCH + _bitbucket_step(_bitbucket_items(path, "script")), env, clone
+    )
+    after = _run_bash(
+        tmp_path,
+        FAKE_FAILING_FETCH + _bitbucket_step(_bitbucket_items(path, "after-script")),
+        env,
+        clone,
+    )
+
+    assert step.returncode == 128
+    assert "could not fetch" in step.stderr
+    assert after.returncode == 0, after.stderr
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        ".threatlint/ci/bitbucket_pr_comment.py"
+        f" --report threatlint-reports/threatlint-{AGENT}.md --agent {AGENT}"
+    ]
+
+
+# Stands in for git: init makes the repository folder, every other command does nothing.
+FAKE_GIT_INIT = """\
+git() { if [ "$1" = init ]; then mkdir -p "$3/.git"; fi; }
+"""
+
+
+# Defect, pinned as it is today: GitLab runs `rm -rf .threatlint` before `git init`, both
+# Bitbucket files do not. A .threatlint folder that the reviewed repository commits survives the
+# checkout of FETCH_HEAD as untracked files, so a committed .threatlint/ci/json.py is imported by
+# the poster (its folder is first on sys.path) while the comment token is set.
+@NEEDS_BASH
+@pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
+def test_given_a_clone_that_commits_threatlint_files_when_bitbucket_sets_up_then_they_survive(
+    tmp_path, path
+):
+    clone = _clone(tmp_path)
+    planted = clone / ".threatlint" / "ci" / "json.py"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("raise SystemExit('planted')\n", encoding="utf-8")
+    env = {"BITBUCKET_WORKSPACE": "acme", "THREATLINT_REF": SHA, "THREATLINT_CLONE_TOKEN": ""}
+
+    result = _run_bash(
+        tmp_path, FAKE_GIT_INIT + _bitbucket_step(_bitbucket_setup(path)), env, clone
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert planted.exists()

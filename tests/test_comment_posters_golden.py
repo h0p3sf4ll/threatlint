@@ -37,6 +37,7 @@ import re
 import textwrap
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -902,3 +903,81 @@ def test_given_one_part_of_a_rule_removed_when_the_corpus_runs_then_a_golden_row
         changed += _changed(record_bodies(module), document["body"][poster])
 
     assert changed, f"the corpus does not notice {poster}: {name}; add a row that does"
+
+
+# ── Behavioural parity ───────────────────────────────────────────────────────────────────────
+# The posters keep their own copies of the shared rules on purpose (no shared module: the owner's
+# decision 1 of Phase 8). These scenarios run the copies on the corpus and require the same
+# result wherever the rule is meant to be the same, so a copy that drifts is caught by behaviour,
+# never by comparing source text.
+
+_HOST_ONLY_FOLLOWERS = ("brace", "escaped-brace")  # Bitbucket account ids start with "{"
+
+
+def test_given_the_corpus_when_the_github_posters_and_gitlab_neutralize_it_then_they_agree():
+    gitlab, comment, issues = load("gitlab"), load("github-comment"), load("github-issues")
+    rows = {**_mention_rows(), **{f"markup/{name}": text for name, text in MARKUP.items()}}
+
+    differing = [
+        name
+        for name, text in rows.items()
+        if not gitlab.neutralize(text) == comment.neutralize(text) == issues.neutralize(text)
+    ]
+
+    assert differing == []
+
+
+def test_given_the_corpus_when_bitbucket_and_gitlab_neutralize_it_then_only_account_ids_differ():
+    gitlab, bitbucket = load("gitlab"), load("bitbucket")
+    rows = {**_mention_rows(), **{f"markup/{name}": text for name, text in MARKUP.items()}}
+
+    differing = {
+        name.split("/")[2]
+        for name, text in rows.items()
+        if gitlab.neutralize(text) != bitbucket.neutralize(text)
+    }
+
+    assert differing == set(_HOST_ONLY_FOLLOWERS)
+
+
+def _without_neutralize(poster):
+    module = load(poster)
+    module.neutralize = lambda text: text
+    return module
+
+
+def test_given_the_body_corpus_when_both_posters_redact_with_gitlabs_names_then_they_agree():
+    gitlab, bitbucket = load("gitlab"), load("bitbucket")
+    reports = [(report, environ) for report, _link, environ in body_rows().values()]
+    reports.append((" ".join(SECRETS.values()), dict(SECRETS)))
+
+    differing = [
+        report[:40]
+        for report, environ in reports
+        if gitlab.redact(report, environ)
+        != bitbucket.redact(report, environ, gitlab.SECRET_VARIABLES)
+    ]
+
+    assert differing == []
+
+
+def test_given_the_body_corpus_when_both_posters_cut_and_frame_it_then_only_the_empty_link_differs():
+    gitlab, bitbucket = _without_neutralize("gitlab"), _without_neutralize("bitbucket")
+    empty_link = "[Full report and SARIF]() · "
+
+    for name, (report, link, environ) in body_rows().items():
+        ours = gitlab.body_for(report, AGENT, link, environ)
+        theirs = bitbucket.body_for(report, AGENT, link, environ, gitlab.SECRET_VARIABLES)
+        if not link:
+            # Bitbucket always writes the link; its main() never passes an empty one.
+            ours = ours.replace("Proposed fixes", empty_link + "Proposed fixes")
+        assert ours == theirs, name
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_given_a_redirect_when_either_posters_handler_sees_it_then_both_refuse_it(code):
+    for poster in BODY_POSTERS:
+        handler = load(poster)._NoRedirect()
+
+        assert isinstance(handler, urllib.request.HTTPRedirectHandler)
+        assert handler.redirect_request(None, None, code, "Moved", {}, "https://x.test/") is None

@@ -9,6 +9,7 @@ monkeypatched run helpers, fake modules and temporary files. No network, git rem
 import ast
 import hashlib
 import html
+import http.client
 import importlib
 import importlib.util
 import io
@@ -1101,6 +1102,194 @@ def test_given_bitbucket_refuses_when_the_comment_is_posted_then_the_build_is_no
     err = capsys.readouterr().err
     assert message in err
     assert "synthetic-bb-token-123" not in err
+
+
+GITLAB_MARKER = "<!-- threatlint:report agent=appsec-code-reviewer -->"
+GITLAB_NOTES = "https://gitlab.example.test/api/v4/projects/42/merge_requests/7/notes"
+
+
+class _GitLabNotes:
+    """A fake notes API for project 42, merge request !7. The token belongs to user 5; with
+    answers_user=False the /user lookup fails, as it does for a token without read_user."""
+
+    def __init__(self, notes=(), answers_user=True):
+        self.notes, self.answers_user, self.calls = [dict(n) for n in notes], answers_user, []
+
+    def __call__(self, request, timeout):
+        method, url = request.get_method(), request.full_url
+        self.calls.append((method, url.split("?")[0]))
+        if url.endswith("/api/v4/user"):
+            if not self.answers_user:
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+            return io.BytesIO(b'{"id": 5}')
+        if method == "GET":
+            return io.BytesIO(json.dumps(self.notes).encode())
+        body = json.loads(request.data)["body"]
+        if method == "POST":
+            self.notes.append({"id": 201, "body": body, "author": {"id": 5}, "system": False})
+            return io.BytesIO(b'{"id": 201}')
+        note = next(n for n in self.notes if n["id"] == int(url.rsplit("/", 1)[1]))
+        if note["author"]["id"] != 5:
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        note["body"] = body
+        return io.BytesIO(json.dumps(note).encode())
+
+
+@pytest.fixture
+def gitlab(monkeypatch):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module("gitlab_mr_comment")
+    for name in (
+        "CI_JOB_URL",
+        "CI_PIPELINE_URL",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "CI_JOB_TOKEN",
+        "TEAM_GL_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
+    monkeypatch.setenv("CI_PROJECT_ID", "42")
+    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.example.test/api/v4")
+    monkeypatch.setenv("THREATLINT_GITLAB_TOKEN", "synthetic-gl-token-123")
+    return module
+
+
+def _note(note_id, body, author):
+    return {"id": note_id, "body": body, "author": {"id": author}, "system": False}
+
+
+def test_given_the_token_user_is_unknown_when_gitlab_finds_its_note_then_it_tries_any_marker_note_then_posts(
+    gitlab, monkeypatch, tmp_path, capsys
+):
+    """Without the token's user id, find_note accepts a marker note by anyone; GitLab refuses the
+    PUT on someone else's note (403) and the poster adds a note of its own instead."""
+    foreign = _note(8, f"{GITLAB_MARKER}\nby someone else", author=99)
+    api = _GitLabNotes([foreign], answers_user=False)
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
+
+    assert api.calls == [
+        ("GET", "https://gitlab.example.test/api/v4/user"),
+        ("GET", GITLAB_NOTES),
+        ("PUT", f"{GITLAB_NOTES}/8"),
+        ("POST", GITLAB_NOTES),
+    ]
+    assert api.notes[0] == foreign
+    out, err = capsys.readouterr()
+    assert out == "MR comment posted (note 201).\n"
+    assert err == "Could not update note 8 (HTTP 403); adding a new one.\n"
+
+
+# Defect, pinned as it is today: GitLab redacts only its fixed list of variables, so the value of
+# a custom --token-variable that the report echoes is posted in clear (Bitbucket redacts it).
+def test_given_a_custom_token_variable_echoed_when_gitlab_posts_then_its_value_is_posted_in_clear(
+    gitlab, monkeypatch, tmp_path
+):
+    value = "synthetic-team-gl-token-456"
+    monkeypatch.delenv("THREATLINT_GITLAB_TOKEN")
+    monkeypatch.setenv("TEAM_GL_TOKEN", value)
+    api = _GitLabNotes()
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+    argv = _report(tmp_path, f"# Review\n\nLeaked {value}\n".encode())
+
+    assert gitlab.main(argv + ["--token-variable", "TEAM_GL_TOKEN"]) == 0
+
+    (posted,) = [note["body"] for note in api.notes]
+    assert f"Leaked {value}" in posted
+    assert "REDACTED" not in posted
+
+
+# Defect, pinned as it is today: GitLab takes the first of its own notes that holds the marker
+# anywhere, so a note for another agent that quotes this agent's marker is overwritten.
+def test_given_its_note_for_another_agent_quotes_the_marker_when_gitlab_posts_then_that_note_is_overwritten(
+    gitlab, monkeypatch, tmp_path
+):
+    other = _note(
+        6, f"<!-- threatlint:report agent=appsec-other-agent -->\nquoted: {GITLAB_MARKER}", 5
+    )
+    api = _GitLabNotes([other])
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
+
+    assert ("PUT", f"{GITLAB_NOTES}/6") in api.calls
+    assert ("POST", GITLAB_NOTES) not in api.calls
+    assert api.notes[0]["body"].startswith(GITLAB_MARKER)
+
+
+def _fail_in_getresponse(monkeypatch, failure):
+    """Every HTTPS request gets as far as getresponse(), which raises failure; no socket opens.
+
+    urllib wraps an OSError from sending the request in URLError, but not one from
+    getresponse(), and never an http.client.HTTPException that is not an OSError."""
+
+    class Connection(http.client.HTTPConnection):
+        def __init__(self, host, timeout=None, **_tls):
+            super().__init__(host, timeout=timeout)
+
+        def request(self, *_args, **_kwargs):
+            pass
+
+        def getresponse(self):
+            raise failure
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
+
+
+_HTTP_EXCEPTIONS = [http.client.BadStatusLine("garbage"), http.client.LineTooLong("header line")]
+
+
+# Defect, pinned as it is today: an http.client.HTTPException that is not an OSError escapes the
+# Bitbucket poster's main() as a traceback and exit 1; only the pipeline's "|| true" keeps the
+# build green.
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+def test_given_an_http_exception_when_bitbucket_posts_then_it_escapes_main(
+    bitbucket, monkeypatch, tmp_path, failure
+):
+    # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
+    module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
+    _fail_in_getresponse(monkeypatch, failure)
+
+    with pytest.raises(type(failure)):
+        module.main(_report(tmp_path, b"# Review\n"))
+
+
+# Defect, pinned as it is today: GitLab's main() lets the same exceptions escape.
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+def test_given_an_http_exception_when_gitlab_posts_then_it_escapes_main(
+    gitlab, monkeypatch, tmp_path, failure
+):
+    _fail_in_getresponse(monkeypatch, failure)
+
+    with pytest.raises(type(failure)):
+        gitlab.main(_report(tmp_path, b"# Review\n"))
+
+
+# Defect, pinned as it is today: a TimeoutError raised in getresponse() is not a URLError, so it
+# escapes the Bitbucket poster's main().
+def test_given_a_timeout_in_getresponse_when_bitbucket_posts_then_it_escapes_main(
+    bitbucket, monkeypatch, tmp_path
+):
+    # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
+    module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
+    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
+
+    with pytest.raises(TimeoutError):
+        module.main(_report(tmp_path, b"# Review\n"))
+
+
+def test_given_a_timeout_in_getresponse_when_gitlab_posts_then_it_reports_it_and_exits_0(
+    gitlab, monkeypatch, tmp_path, capsys
+):
+    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n")) == 0
+
+    assert capsys.readouterr().err == "Could not post the MR comment: TimeoutError\n"
 
 
 @pytest.mark.parametrize(
