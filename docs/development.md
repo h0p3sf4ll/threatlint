@@ -720,7 +720,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   replaced are the folder as `GIT_DIR` names it (the Workbench builds its
   base from the native real path, the spelling git prints), with either
   separator, relative to the reviewed folder (`git rev-parse
-  --shared-index-path`), C-quoted as git quotes a path with a non-ASCII byte,
+  --shared-index-path`; git takes its working folder's final path, so the
+  Workbench also spells it from the folder's native real path, since
+  `fs.realpathSync` keeps an 8.3 short name such as GitHub's Windows runner's
+  `C:\Users\RUNNER~1`), C-quoted as git quotes a path with a non-ASCII byte,
   and in the command line as it decodes git's bytes in the locale's
   encoding; on Windows in any letter case. `git rev-parse --path-format`,
   which prints git's own canonical or relative spelling, is refused in both

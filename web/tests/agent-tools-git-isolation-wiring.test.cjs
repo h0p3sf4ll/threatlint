@@ -679,6 +679,44 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
         assert.ok(reply.includes('.git') && !reply.startsWith('Tool error'), reply);
       });
 
+  // GitHub's Windows runner spells its temporary folder with an 8.3 short name
+  // (C:\Users\RUNNER~1\AppData\Local\Temp), which fs.realpathSync keeps (executeTool's root) and git
+  // does not: git takes its working folder's final path (long names, links followed), and git
+  // rev-parse --shared-index-path prints the tool's folder relative to that. This machine may make
+  // no short names, so a junction gives the folder that holds both the reviewed folder and the
+  // temporary folder a second spelling, and fs.realpathSync is made to keep it, as it keeps a short
+  // name.
+  for (const command of ['git rev-parse --shared-index-path', 'git rev-parse --git-common-dir'])
+    it(`Scenario: Given the reviewed folder in a second spelling that fs.realpathSync keeps when the Bash tool runs ${command} then no reply holds the tool own folder`, async t => {
+      const real = path.join(folder, 'real');
+      const { root, git } = scratchRepository(real);
+      git('update-index', '--split-index');
+      const temporary = path.join(real, 'tmp');
+      fs.mkdirSync(temporary);
+      withTemporaryFolder(t, temporary);
+      // On Windows the base is made only in a private parent: this temporary folder is made one.
+      usePrivateProfile(t, real, temporary);
+      const alias = path.join(folder, 'alias');
+      fs.symlinkSync(real, alias, 'junction');
+      const spelled = file =>
+        sameCase(file).startsWith(sameCase(real) + path.sep)
+          ? path.join(alias, path.relative(real, file))
+          : file;
+      const original = fs.realpathSync;
+      fs.realpathSync = Object.assign((file, options) => spelled(original(file, options)), {
+        native: original.native,
+      });
+      let reply;
+      try {
+        assert.equal(fs.realpathSync(root), path.join(alias, 'repo'));
+        reply = await loadRealTools().executeTool('Bash', { command }, root);
+      } finally {
+        fs.realpathSync = original;
+      }
+      assert.ok(!reply.includes('threatlint-git-shadow'), reply);
+      assert.ok(reply.includes('.git') && !reply.startsWith('Tool error'), reply);
+    });
+
   it('Scenario: Given the tool own git directory changed after its build when the Bash tool runs git again then git reads it as built', async () => {
     const { root } = scratchRepository(folder);
     const tools = loadRealTools();

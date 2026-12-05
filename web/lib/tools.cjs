@@ -855,17 +855,32 @@ function cQuoted(text) {
  * separator, relative to the folder (git rev-parse --shared-index-path) and C-quoted (git
  * check-ignore -v under a temporary folder with a non-ASCII name). agent_tools.py
  * _generation_spellings is the same (it also adds the locale's reading of git's bytes).
+ * git spells the folder relative to its working folder's final path (long names, links followed),
+ * while the folder reaches the tools from fs.realpathSync, which keeps an 8.3 short name (GitHub's
+ * Windows runner: C:\Users\RUNNER~1): so relative to the folder's native real path too, the
+ * spelling agent_tools.py takes from os.path.realpath.
  */
 function generationSpellings(shadow) {
   const spellings = new Set([shadow.gitDir, shadow.generation]);
-  const relative = path.relative(shadow.workTree, shadow.generation);
-  if (!path.isAbsolute(relative)) spellings.add(relative);
+  for (const folder of new Set([shadow.workTree, nativeRealPath(shadow.workTree)])) {
+    const relative = path.relative(folder, shadow.generation);
+    if (!path.isAbsolute(relative)) spellings.add(relative);
+  }
   for (const spelling of [...spellings]) {
     spellings.add(spelling.split('\\').join('/'));
     spellings.add(spelling.split('/').join('\\'));
   }
   for (const spelling of [...spellings]) spellings.add(cQuoted(spelling));
   return spellings;
+}
+
+/** folder's native real path, or folder itself when it cannot be read (gone since git ran). */
+function nativeRealPath(folder) {
+  try {
+    return fs.realpathSync.native(folder);
+  } catch {
+    return folder;
+  }
 }
 
 async function bashTool(root, input) {
