@@ -3149,7 +3149,7 @@
  "requests": {
   "bitbucket": {
    "error/connection-reset": {
-    "exit": "raises ConnectionResetError",
+    "exit": 0,
     "requests": [
      {
       "headers": [
@@ -3166,7 +3166,7 @@
       "url": "https://api.bitbucket.org/2.0/repositories/acme/app/pullrequests/9/comments"
      }
     ],
-    "stderr": "",
+    "stderr": "Could not post the PR comment: ConnectionResetError\n",
     "stdout": ""
    },
    "error/http-403": {
@@ -3191,7 +3191,7 @@
     "stdout": ""
    },
    "error/http-exception": {
-    "exit": "raises BadStatusLine",
+    "exit": 0,
     "requests": [
      {
       "headers": [
@@ -3208,11 +3208,11 @@
       "url": "https://api.bitbucket.org/2.0/repositories/acme/app/pullrequests/9/comments"
      }
     ],
-    "stderr": "",
+    "stderr": "Could not post the PR comment: BadStatusLine\n",
     "stdout": ""
    },
    "error/timeout-in-getresponse": {
-    "exit": "raises TimeoutError",
+    "exit": 0,
     "requests": [
      {
       "headers": [
@@ -3229,7 +3229,7 @@
       "url": "https://api.bitbucket.org/2.0/repositories/acme/app/pullrequests/9/comments"
      }
     ],
-    "stderr": "",
+    "stderr": "Could not post the PR comment: TimeoutError\n",
     "stdout": ""
    },
    "error/unreachable": {
@@ -3296,10 +3296,25 @@
     "stdout": "PR comment posted (HTTP 201).\n"
    },
    "read/invalid-utf8": {
-    "exit": "raises UnicodeDecodeError",
-    "requests": [],
+    "exit": 0,
+    "requests": [
+     {
+      "headers": [
+       "Accept",
+       "Authorization",
+       "Content-type"
+      ],
+      "method": "POST",
+      "payload": {
+       "content": {
+        "raw": "<!-- threatlint:report agent=appsec-code-reviewer -->\n## Threatlint \u00b7 appsec-code-reviewer\n\n# Review\n\nbad byte \ufffd here\n\n\n---\n[Full report and SARIF](https://bitbucket.org/acme/app/pipelines/results/12) \u00b7 Proposed fixes are advisory and NOT APPLIED."
+       }
+      },
+      "url": "https://api.bitbucket.org/2.0/repositories/acme/app/pullrequests/9/comments"
+     }
+    ],
     "stderr": "",
-    "stdout": ""
+    "stdout": "PR comment posted (HTTP 201).\n"
    },
    "read/large": {
     "exit": 0,

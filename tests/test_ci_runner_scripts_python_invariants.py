@@ -1041,15 +1041,33 @@ def _report(tmp_path, data):
     return ["--report", str(report), "--agent", "appsec-code-reviewer"]
 
 
-# Defect, pinned as it is today: the Bitbucket poster reads the report as strict UTF-8, so one
-# invalid byte raises instead of returning 0; only the pipeline's "|| true" keeps the build green.
-def test_given_a_report_with_invalid_utf8_when_bitbucket_posts_then_it_raises(bitbucket, tmp_path):
+# The Bitbucket poster reads the report as GitLab does: an invalid byte becomes a replacement
+# character, so the comment is still posted and the poster exits 0.
+def test_given_a_report_with_invalid_utf8_when_bitbucket_posts_then_it_replaces_the_byte(
+    bitbucket, tmp_path
+):
     argv = _report(tmp_path, b"# Review\n\nbad byte \xff here\n")
 
-    with pytest.raises(UnicodeDecodeError):
-        bitbucket.module.main(argv)
+    assert bitbucket.module.main(argv) == 0
 
-    assert bitbucket.sent == []
+    (request,) = bitbucket.sent
+    assert "bad byte \ufffd here" in json.loads(request.data)["content"]["raw"]
+
+
+def test_given_a_report_longer_than_the_read_cap_when_bitbucket_posts_then_it_reads_120000_characters(
+    bitbucket, monkeypatch, tmp_path
+):
+    seen = []
+    body_for = bitbucket.module.body_for
+    monkeypatch.setattr(
+        bitbucket.module,
+        "body_for",
+        lambda report, *rest: seen.append(report) or body_for(report, *rest),
+    )
+
+    assert bitbucket.module.main(_report(tmp_path, b"y" * 150000)) == 0
+
+    assert [len(report) for report in seen] == [120000]
 
 
 def test_given_a_report_with_invalid_utf8_when_gitlab_posts_then_it_replaces_the_byte(
@@ -1257,19 +1275,20 @@ def _fail_in_getresponse(monkeypatch, failure):
 _HTTP_EXCEPTIONS = [http.client.BadStatusLine("garbage"), http.client.LineTooLong("header line")]
 
 
-# Defect, pinned as it is today: an http.client.HTTPException that is not an OSError escapes the
-# Bitbucket poster's main() as a traceback and exit 1; only the pipeline's "|| true" keeps the
-# build green.
+# An http.client.HTTPException that is not an OSError is reported by its type name, as GitLab
+# reports other failures, and the Bitbucket poster exits 0.
 @pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
-def test_given_an_http_exception_when_bitbucket_posts_then_it_escapes_main(
-    bitbucket, monkeypatch, tmp_path, failure
+def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exits_0(
+    bitbucket, monkeypatch, tmp_path, capsys, failure
 ):
     # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
     module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
     _fail_in_getresponse(monkeypatch, failure)
 
-    with pytest.raises(type(failure)):
-        module.main(_report(tmp_path, b"# Review\n"))
+    assert module.main(_report(tmp_path, b"# Review\n")) == 0
+
+    name = type(failure).__name__
+    assert capsys.readouterr().err == f"Could not post the PR comment: {name}\n"
 
 
 # Defect, pinned as it is today: GitLab's main() lets the same exceptions escape.
@@ -1283,17 +1302,18 @@ def test_given_an_http_exception_when_gitlab_posts_then_it_escapes_main(
         gitlab.main(_report(tmp_path, b"# Review\n"))
 
 
-# Defect, pinned as it is today: a TimeoutError raised in getresponse() is not a URLError, so it
-# escapes the Bitbucket poster's main().
-def test_given_a_timeout_in_getresponse_when_bitbucket_posts_then_it_escapes_main(
-    bitbucket, monkeypatch, tmp_path
+# A TimeoutError raised in getresponse() is not a URLError; the Bitbucket poster reports it by
+# its type name, as GitLab does, and exits 0.
+def test_given_a_timeout_in_getresponse_when_bitbucket_posts_then_it_reports_it_and_exits_0(
+    bitbucket, monkeypatch, tmp_path, capsys
 ):
     # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
     module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
     _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
 
-    with pytest.raises(TimeoutError):
-        module.main(_report(tmp_path, b"# Review\n"))
+    assert module.main(_report(tmp_path, b"# Review\n")) == 0
+
+    assert capsys.readouterr().err == "Could not post the PR comment: TimeoutError\n"
 
 
 def test_given_a_timeout_in_getresponse_when_gitlab_posts_then_it_reports_it_and_exits_0(
