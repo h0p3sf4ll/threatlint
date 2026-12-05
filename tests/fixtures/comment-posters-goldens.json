@@ -4101,7 +4101,7 @@
       ],
       "method": "POST",
       "payload": {
-       "body": "<!-- threatlint:report agent=appsec-code-reviewer -->\n## Threatlint \u00b7 appsec-code-reviewer\n\n# Security review\n\nSummary: one HIGH finding.\n\\/merge\n  \\/approve\ncc @\u200ball and @\u200bmaintainer\nLeaked: synthetic-team-gl-token-0010\n\n```\n\u200b/close\n```\n\n\n---\n[Full report and SARIF](https://gitlab.example.test/acme/app/-/jobs/9) \u00b7 Proposed fixes are advisory and NOT APPLIED."
+       "body": "<!-- threatlint:report agent=appsec-code-reviewer -->\n## Threatlint \u00b7 appsec-code-reviewer\n\n# Security review\n\nSummary: one HIGH finding.\n\\/merge\n  \\/approve\ncc @\u200ball and @\u200bmaintainer\nLeaked: [REDACTED TEAM_GL_TOKEN]\n\n```\n\u200b/close\n```\n\n\n---\n[Full report and SARIF](https://gitlab.example.test/acme/app/-/jobs/9) \u00b7 Proposed fixes are advisory and NOT APPLIED."
       },
       "url": "https://gitlab.example.test/api/v4/projects/42/merge_requests/7/notes"
      }

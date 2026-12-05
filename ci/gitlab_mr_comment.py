@@ -71,19 +71,21 @@ def neutralize(markdown: str) -> str:
     return _MENTION.sub(lambda match: match.group(0) + "\u200b", "\n".join(lines))
 
 
-def redact(text: str, environ=os.environ) -> str:
+def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
     """Replace the values of known credential variables, in case a prompt-injected agent echoed one into the report."""
-    for name in SECRET_VARIABLES:
+    for name in names:
         value = environ.get(name, "")
         if len(value) >= 8:
             text = text.replace(value, f"[REDACTED {name}]")
     return text
 
 
-def body_for(report: str, agent: str, run_url: str, environ=os.environ) -> str:
+def body_for(
+    report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES
+) -> str:
     # Executive tier only; the full report and SARIF stay in the job artifacts.
     # Redact before the cut, so a credential that crosses it cannot survive as a prefix.
-    report = redact(report, environ)
+    report = redact(report, environ, names)
     summary = re.split(
         r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1
     )[0][:MAX_SUMMARY]
@@ -219,7 +221,7 @@ def main(argv=None) -> int:
         if run_url.startswith(("https://", "http://")) and not re.search(r"[\s()<>]", run_url)
         else ""
     )
-    body = body_for(report, args.agent, run_url, env)
+    body = body_for(report, args.agent, run_url, env, SECRET_VARIABLES + (args.token_variable,))
     gitlab = GitLab(api, project_id, mr_iid, token)
     try:
         note_id = gitlab.find_note(marker_for(args.agent), gitlab.current_user_id())

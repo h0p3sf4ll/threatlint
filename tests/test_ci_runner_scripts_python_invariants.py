@@ -1184,9 +1184,9 @@ def test_given_the_token_user_is_unknown_when_gitlab_finds_its_note_then_it_trie
     assert err == "Could not update note 8 (HTTP 403); adding a new one.\n"
 
 
-# Defect, pinned as it is today: GitLab redacts only its fixed list of variables, so the value of
-# a custom --token-variable that the report echoes is posted in clear (Bitbucket redacts it).
-def test_given_a_custom_token_variable_echoed_when_gitlab_posts_then_its_value_is_posted_in_clear(
+# GitLab redacts the value of the variable --token-variable names, as Bitbucket does, so a
+# custom-named token that the report echoes is not posted in clear.
+def test_given_a_custom_token_variable_echoed_when_gitlab_posts_then_its_value_is_redacted(
     gitlab, monkeypatch, tmp_path
 ):
     value = "synthetic-team-gl-token-456"
@@ -1199,8 +1199,8 @@ def test_given_a_custom_token_variable_echoed_when_gitlab_posts_then_its_value_i
     assert gitlab.main(argv + ["--token-variable", "TEAM_GL_TOKEN"]) == 0
 
     (posted,) = [note["body"] for note in api.notes]
-    assert f"Leaked {value}" in posted
-    assert "REDACTED" not in posted
+    assert value not in posted
+    assert "Leaked [REDACTED TEAM_GL_TOKEN]" in posted
 
 
 # Defect, pinned as it is today: GitLab takes the first of its own notes that holds the marker
