@@ -743,6 +743,58 @@ describe('Feature: generations of the tool own git directory', () => {
     },
   );
 
+  // Another account that TEMP lets rename entries could swap the folder mkdtemp made for a link to
+  // a protected folder of this user's (another builder's base) while icacls starts. Each icacls
+  // call of the real grant must then act on the link, never on the folder it leads to (a /reset
+  // there would open that folder to its parent's entries). icacls never follows a junction
+  // (measured). The other folder holds explicit entries the grant keeps and a /reset would remove.
+  const OWNER_ONLY_GRANT = [
+    '/inheritance:r',
+    '/grant:r',
+    '*S-1-5-18:(OI)(CI)F',
+    '*S-1-5-32-544:(OI)(CI)F',
+    '*S-1-3-4:(OI)(CI)F',
+  ];
+  for (const [kind, label] of [['junction', 'a junction']])
+    it(
+      `Scenario: Given Windows and the folder mkdtemp made swapped for ${label} to another protected folder before the real grant when the base is made then that folder's access list is unchanged and the base is refused`,
+      { skip: !WINDOWS && 'an access list of Windows' },
+      async t => {
+        const root = handMadeRepository(folder);
+        fs.mkdirSync(parentOf(), { recursive: true });
+        const other = path.join(folder, 'other-base');
+        fs.mkdirSync(other);
+        try {
+          fs.symlinkSync(other, path.join(folder, 'link-probe'), kind);
+        } catch (error) {
+          if (error.code !== 'EPERM') throw error;
+          t.skip('this account may not make a symbolic link');
+          return;
+        }
+        icacls(other, [other, '/inheritance:d']);
+        icacls(other, [other, ...OWNER_ONLY_GRANT, '/L']);
+        const before = accessList(other);
+        assert.ok(explicitForeignEntry(before), before);
+        const made = shadow.createShadowBuilder({
+          base: parentOf(),
+          listIndex: NO_ENTRIES,
+          protectFolder: base => {
+            fs.rmdirSync(base);
+            fs.symlinkSync(other, base, kind);
+            shadow.protectFolder(base);
+          },
+        });
+        try {
+          await assert.rejects(made.shadowFor(root), shadow.NotServed);
+          assert.equal(accessList(other), before);
+          assert.deepEqual(fs.readdirSync(other), []);
+          assert.deepEqual(fs.readdirSync(parentOf()), []);
+        } finally {
+          made.close();
+        }
+      },
+    );
+
   it('Scenario: Given Linux or macOS when the base is made then no access list is set (mkdtemp makes it 0700)', async () => {
     const root = handMadeRepository(folder);
     fs.mkdirSync(parentOf(), { recursive: true });

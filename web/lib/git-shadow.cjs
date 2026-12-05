@@ -1699,6 +1699,7 @@ module.exports = {
   fingerprint,
   outsideFolderLink,
   createShadowBuilder,
+  protectFolder,
   inside,
   indexNameRefused,
   parseListing,

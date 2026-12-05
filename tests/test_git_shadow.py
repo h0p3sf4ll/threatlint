@@ -1021,6 +1021,67 @@ def test_given_a_base_whose_entries_are_explicit_copies_of_its_parents_as_on_git
         made.close()
 
 
+def _explicit_foreign_entry(sddl: str) -> bool:
+    """Whether an SDDL access list holds an entry not marked inherited for a SID other than the
+    three of the owner-only list."""
+    for entry in re.findall(r"\(([^()]*)\)", sddl):
+        parts = entry.split(";")
+        if "ID" not in parts[1] and parts[5] not in ("SY", "BA", "OW"):
+            return True
+    return False
+
+
+def _folder_link(link: str, target: Path, kind: str) -> None:
+    """A link at link to the folder target: a junction, or a symbolic link to a folder."""
+    if kind == "junction":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), link)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
+@pytest.mark.parametrize("kind", ["junction"])
+def test_given_the_folder_mkdtemp_made_swapped_for_a_link_to_another_protected_folder_before_the_real_grant_when_the_base_is_made_then_that_folders_access_list_is_unchanged_and_the_base_is_refused(
+    tmp_path, kind
+):
+    """Another account that TEMP lets rename entries could swap the folder mkdtemp made for a link
+    to a protected folder of this user's (another builder's base) while icacls starts. Each icacls
+    call of the real grant (a Python older than 3.12.4) must then act on the link, never on the
+    folder it leads to (a /reset there would open that folder to its parent's entries). icacls never
+    follows a junction (measured). The other folder holds explicit entries the grant keeps and a
+    /reset would remove."""
+    root = hand_made_repository(tmp_path)
+    other = tmp_path / "other-base"
+    other.mkdir()
+    try:
+        _folder_link(str(tmp_path / "link-probe"), other, kind)
+    except OSError:
+        pytest.skip("this account may not make a symbolic link")
+    # pytest's own temporary folder may already be owner-only: Guests may read the other folder.
+    _icacls(str(other), "/inheritance:d")
+    _icacls(str(other), *git_shadow.OWNER_ONLY_GRANT, "/L")
+    _icacls(str(other), "/grant", "*S-1-5-32-546:(OI)(CI)R", "/L")
+    before = saved_access_list(str(other))
+    assert _explicit_foreign_entry(before), before
+
+    def swapped_then_granted(base: str) -> None:
+        os.rmdir(base)
+        _folder_link(base, other, kind)
+        git_shadow.protect_folder(base)
+
+    made = protected_builder(tmp_path, swapped_then_granted)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.shadow_for(str(root))
+        assert saved_access_list(str(other)) == before
+        assert os.listdir(other) == []
+        assert os.listdir(tmp_path / "protected-parent") == []
+    finally:
+        made.close()
+
+
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):
