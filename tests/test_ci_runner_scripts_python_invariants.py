@@ -1291,15 +1291,18 @@ def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exi
     assert capsys.readouterr().err == f"Could not post the PR comment: {name}\n"
 
 
-# Defect, pinned as it is today: GitLab's main() lets the same exceptions escape.
+# GitLab reports the same exceptions by their type name, as it reports other failures, and
+# exits 0.
 @pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
-def test_given_an_http_exception_when_gitlab_posts_then_it_escapes_main(
-    gitlab, monkeypatch, tmp_path, failure
+def test_given_an_http_exception_when_gitlab_posts_then_it_reports_it_and_exits_0(
+    gitlab, monkeypatch, tmp_path, capsys, failure
 ):
     _fail_in_getresponse(monkeypatch, failure)
 
-    with pytest.raises(type(failure)):
-        gitlab.main(_report(tmp_path, b"# Review\n"))
+    assert gitlab.main(_report(tmp_path, b"# Review\n")) == 0
+
+    name = type(failure).__name__
+    assert capsys.readouterr().err == f"Could not post the MR comment: {name}\n"
 
 
 # A TimeoutError raised in getresponse() is not a URLError; the Bitbucket poster reports it by

@@ -3570,7 +3570,7 @@
     "stdout": ""
    },
    "error/http-exception-on-post": {
-    "exit": "raises BadStatusLine",
+    "exit": 0,
     "requests": [
      {
       "headers": [
@@ -3603,11 +3603,11 @@
       "url": "https://gitlab.example.test/api/v4/projects/42/merge_requests/7/notes"
      }
     ],
-    "stderr": "",
+    "stderr": "Could not post the MR comment: BadStatusLine\n",
     "stdout": ""
    },
    "error/incomplete-read-on-notes": {
-    "exit": "raises IncompleteRead",
+    "exit": 0,
     "requests": [
      {
       "headers": [
@@ -3628,7 +3628,7 @@
       "url": "https://gitlab.example.test/api/v4/projects/42/merge_requests/7/notes?sort=asc&order_by=created_at&per_page=100&page=1"
      }
     ],
-    "stderr": "",
+    "stderr": "Could not post the MR comment: IncompleteRead\n",
     "stdout": ""
    },
    "error/post-401": {

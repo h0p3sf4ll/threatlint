@@ -11,6 +11,7 @@ Skips quietly outside a merge-request pipeline or without a token, and never fai
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -247,7 +248,7 @@ def main(argv=None) -> int:
         )
     except urllib.error.URLError as exc:
         print(f"Could not reach GitLab to post the MR comment: {exc.reason}", file=sys.stderr)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, http.client.HTTPException) as exc:
         print(f"Could not post the MR comment: {type(exc).__name__}", file=sys.stderr)
     return 0  # A comment is a convenience; it never fails the build.
 
