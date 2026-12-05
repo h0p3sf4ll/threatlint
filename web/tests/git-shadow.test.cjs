@@ -1154,7 +1154,10 @@ describe('Feature: generations of the tool own git directory', () => {
     const beside = shadow.createShadowBuilder({ base: `${root}-shadow`, listIndex: NO_ENTRIES });
     try {
       const made = await beside.shadowFor(root);
-      assert.ok(normcaseOf(made.generation).startsWith(normcaseOf(`${root}-shadow`) + path.sep));
+      // The generation is spelled from the base's native real path (long names), while root comes
+      // from fs.realpathSync, which keeps an 8.3 short name (C:\Users\RUNNER~1 on GitHub's runner).
+      const besideReal = fs.realpathSync.native(`${root}-shadow`);
+      assert.ok(normcaseOf(made.generation).startsWith(normcaseOf(besideReal) + path.sep));
     } finally {
       beside.close();
     }
