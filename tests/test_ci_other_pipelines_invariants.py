@@ -864,6 +864,43 @@ def test_given_a_private_mirror_when_bitbucket_fetches_threatlint_then_git_gets_
     assert token not in result.stdout + result.stderr
 
 
+# Stands in for a base64.py that the reviewed repository commits at its root, where the step's
+# commands run: it would be imported in place of the standard module while the mirror token is
+# in the environment.
+PLANTED_BASE64 = """\
+import os
+
+with open(os.environ["PLANTED_MARKER"], "w", encoding="utf-8") as marker:
+    marker.write(os.environ.get("THREATLINT_CLONE_TOKEN", ""))
+raise SystemExit("planted base64.py ran")
+"""
+
+
+# The pipeline's base64 one-liner runs in isolated mode (python3 -I), so neither the current
+# directory (the reviewed clone) nor a PYTHON* variable decides which base64 it imports.
+@NEEDS_BASH
+def test_given_a_clone_that_commits_a_base64_module_when_bitbucket_fetches_threatlint_then_it_does_not_run(
+    tmp_path,
+):
+    token = "mirror-token-0123456789"
+    encoded = base64.b64encode(f"x-token-auth:{token}".encode()).decode()
+    (tmp_path / "base64.py").write_text(PLANTED_BASE64, encoding="utf-8")
+    marker = tmp_path / "planted-ran.txt"
+
+    result, calls, left = _bitbucket_fetch(
+        tmp_path, THREATLINT_CLONE_TOKEN=token, PLANTED_MARKER=marker.as_posix()
+    )
+
+    assert not marker.exists(), result.stderr
+    assert result.returncode == 0, result.stderr
+    assert calls[1][1] == [
+        "GIT_CONFIG_COUNT=1",
+        "GIT_CONFIG_KEY_0=http.extraHeader",
+        f"GIT_CONFIG_VALUE_0=Authorization: Basic {encoded}",
+    ]
+    assert left == ""
+
+
 @NEEDS_BASH
 def test_given_a_public_mirror_when_bitbucket_fetches_threatlint_then_no_header_is_sent(tmp_path):
     result, calls, left = _bitbucket_fetch(

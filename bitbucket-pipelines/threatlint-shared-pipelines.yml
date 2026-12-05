@@ -30,13 +30,14 @@ definitions:
             # The mirror is read with THREATLINT_CLONE_TOKEN (a repository access token with Repositories: Read). It is
             # sent as a header, so it never appears in a URL, and git takes the header from its environment
             # (GIT_CONFIG_*), so it never appears on a command line. The subshell ends with the fetch: later git
-            # commands, the runner and the agent do not inherit the header.
+            # commands, the runner and the agent do not inherit the header. python3 runs isolated (-I): the step runs in
+            # the reviewed clone, and a base64.py committed there must not be imported while the token is set.
             # Pin THREATLINT_REF to the full commit SHA that the imported ref points to.
             - rm -rf .threatlint && git init -q .threatlint
             - |
               (
                 if [ -n "${THREATLINT_CLONE_TOKEN:-}" ]; then
-                  GIT_CONFIG_VALUE_0="Authorization: Basic $(python3 -c 'import base64, os; print(base64.b64encode(("x-token-auth:" + os.environ["THREATLINT_CLONE_TOKEN"]).encode()).decode())')"
+                  GIT_CONFIG_VALUE_0="Authorization: Basic $(python3 -I -c 'import base64, os; print(base64.b64encode(("x-token-auth:" + os.environ["THREATLINT_CLONE_TOKEN"]).encode()).decode())')"
                   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0
                 fi
                 git -C .threatlint fetch -q --depth 1 "https://bitbucket.org/${BITBUCKET_WORKSPACE}/${THREATLINT_REPO:-threatlint}.git" "${THREATLINT_REF:?Set THREATLINT_REF to the reviewed Threatlint ref}"
