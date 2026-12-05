@@ -693,7 +693,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   directory the user owns (a `.git` file that names no git directory is
   refused, as git refused it); the folder is not the root of a file system,
   volume or share; and the climb does not go up into a folder
-  `GIT_CEILING_DIRECTORIES` names (compared as text). The working folder
+  `GIT_CEILING_DIRECTORIES` names (each entry put through the real path, as
+  git does, so `/tmp` stops at `/private/tmp` on macOS; entries after an
+  empty one are taken as written, as in git; on Windows a share, namespace
+  or device word is never looked up). The working folder
   itself holding a `.git` entry is the folder the user named, whoever owns
   it.
 - What changes for an honest repository: whatever its own configuration

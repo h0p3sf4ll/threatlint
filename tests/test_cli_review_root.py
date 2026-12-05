@@ -301,3 +301,38 @@ def test_given_git_ceiling_directories_naming_the_folder_that_holds_the_git_entr
     assert run_from(work) == str(work)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.path.realpath(tmp_path))
     assert run_from(work) == as_git_writes(outer)
+
+
+def folder_alias(target: Path, alias: Path) -> None:
+    """A second spelling of a folder: a symbolic link, or on Windows without the right to make
+    one a junction (os.path.realpath resolves both)."""
+    try:
+        os.symlink(target, alias, target_is_directory=True)
+    except OSError:
+        if not WINDOWS:
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(alias))
+
+
+def test_given_git_ceiling_directories_naming_the_folder_through_a_linked_spelling_when_run_starts_below_it_then_the_climb_stops_as_git_resolves_it(
+    tmp_path, git_env, run_from, monkeypatch
+):
+    """git puts each ceiling entry through real_path before it compares (/tmp is /private/tmp on
+    macOS), except the entries after an empty one, which it takes as written."""
+    outer = tmp_path / "outer"
+    (outer / ".git").mkdir(parents=True)
+    work = outer / "src" / "deep"
+    work.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    folder_alias(outer, alias)
+    assert os.path.realpath(alias) == os.path.realpath(outer)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(alias))
+    assert run_from(work) == str(work)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(alias / "src"))
+    assert run_from(work) == str(work)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.pathsep + str(alias))
+    assert run_from(work) == as_git_writes(outer)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.pathsep + os.path.realpath(outer))
+    assert run_from(work) == str(work)

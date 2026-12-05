@@ -161,8 +161,8 @@ def _review_root() -> str:
 
     A folder above the working folder is taken only as git's own discovery would trust it, else
     the root is the working folder (as when git refused the repository): see _trusted_ancestor;
-    and the climb does not go up into a folder GIT_CEILING_DIRECTORIES names (compared as text,
-    never looked up)."""
+    and the climb does not go up into a folder GIT_CEILING_DIRECTORIES names (each entry
+    put through the real path as git does, then compared as text)."""
     here = Path.cwd()
     current = os.path.realpath(here)
     ceilings = _ceiling_keys(os.environ.get("GIT_CEILING_DIRECTORIES", ""))
@@ -221,11 +221,28 @@ def _text_key(folder: str) -> str:
 
 
 def _ceiling_keys(value: str) -> frozenset[str]:
-    """The absolute folders of GIT_CEILING_DIRECTORIES (os.pathsep-separated; git ignores an empty
-    or relative entry), as text keys."""
-    return frozenset(
-        _text_key(entry) for entry in value.split(os.pathsep) if entry and os.path.isabs(entry)
-    )
+    """The absolute folders of GIT_CEILING_DIRECTORIES (os.pathsep-separated; git ignores a
+    relative entry), as text keys. As git does, each entry is put through the real path (a linked
+    spelling, /tmp for /private/tmp on macOS, names the folder it leads to) until an empty entry,
+    after which entries are taken as written. On Windows a share, namespace or device word is
+    never looked up: it is taken as written."""
+    from .kernel.windows_paths import _windows_refused
+
+    keys = set()
+    resolve = True
+    for entry in value.split(os.pathsep):
+        if not entry:
+            resolve = False
+            continue
+        if not os.path.isabs(entry):
+            continue
+        if resolve and not (os.name == "nt" and _windows_refused(entry)):
+            try:
+                entry = os.path.realpath(entry)
+            except (OSError, ValueError):
+                pass
+        keys.add(_text_key(entry))
+    return frozenset(keys)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
