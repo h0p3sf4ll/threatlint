@@ -1552,13 +1552,16 @@ function createShadowBuilder({
         if (windows) protect(made);
         if (!sameBase(fs.lstatSync(made, { bigint: true })) || fs.readdirSync(made).length)
           throw new NotServed('base');
-        // Read back, not trusted from mkdtemp or the grant's exit code (ownerOnlyFolder). After
-        // the emptiness check: the read-back's own file, removed again, may stay listed for a
-        // moment while another program (a virus scanner) still holds it.
-        if (!ownerOnly(made)) throw new NotServed('base');
         held = fs.openSync(path.join(made, HELD_NAME), 'wx');
         // Opened in the same folder: one swapped in before the open would have another number.
         if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
+        // Read back, not trusted from mkdtemp or the grant's exit code (ownerOnlyFolder), and only
+        // now that the builder holds its file in the folder: on Windows that folder can no longer
+        // be renamed, so what is read is the folder mkdtemp made, not a link or another folder put
+        // in its place for the read alone. After the emptiness check: the read-back's own file,
+        // removed again, may stay listed for a moment while another program (a virus scanner)
+        // still holds it.
+        if (!ownerOnly(made)) throw new NotServed('base');
         // The native real path is the spelling git prints of a folder (its canonical letter case
         // and long names), so the tools' replacement of the generation in git's answer finds it.
         real = fs.realpathSync.native(made);

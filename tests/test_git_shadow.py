@@ -1082,6 +1082,38 @@ def test_given_the_folder_mkdtemp_made_swapped_for_a_link_to_another_protected_f
         made.close()
 
 
+def test_given_the_base_being_made_when_its_access_list_is_read_back_then_the_builder_already_holds_its_file_in_it(
+    tmp_path,
+):
+    """The read-back must read the folder mkdtemp made: before the builder holds its file there,
+    another account that may rename entries of TEMP could put another folder in its place for the
+    read alone and the folder mkdtemp made back afterwards (same file number). On Windows no
+    folder that holds an open file can be renamed."""
+    root = hand_made_repository(tmp_path)
+    seen = []
+
+    def read_back(base: str) -> bool:
+        seen.append(os.listdir(base))
+        if WINDOWS:
+            with pytest.raises(PermissionError):
+                os.rename(base, base + "-moved")
+        return True
+
+    (tmp_path / "protected-parent").mkdir()
+    made = git_shadow.ShadowBuilder(
+        base=str(tmp_path / "protected-parent"),
+        list_index=NO_ENTRIES,
+        protect_folder=lambda base: None,
+        mkdtemp_owner_only=False,
+        owner_only=read_back,
+    )
+    try:
+        made.shadow_for(str(root))
+        assert seen == [[git_shadow.HELD_NAME]]
+    finally:
+        made.close()
+
+
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):

@@ -648,7 +648,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   link), or the tools give the outside refusal; it is never rebuilt into a
   replacement. Each builder holds the file `held` open in its base for its
   life: Windows renames no folder that holds an open file, so neither the
-  base nor TEMP above it can be moved away and replaced while it lives.
+  base nor TEMP above it can be moved away and replaced while it lives. The
+  access list is read back only once the builder holds that file, so the
+  folder read is the one `mkdtemp` made, not one put in its place for the
+  read alone.
   Both builders record every folder and file of a generation from the bytes
   they wrote (never read back), check before any git starts that the disk
   holds exactly those, and check again after git has listed the index

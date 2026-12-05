@@ -1475,8 +1475,8 @@ class ShadowBuilder:
         still the same folder and still empty, since another account that TEMP lets write could
         swap or fill it before the grant. Then the builder holds the file HELD_NAME open in it
         for its life: on Windows no folder that holds an open file can be renamed, so neither the
-        base nor TEMP above it can be moved away and replaced while the builder lives. Raises (and
-        removes it) otherwise."""
+        base nor TEMP above it can be moved away and replaced while the builder lives; only then is
+        it read back (owner_only). Raises (and removes it) otherwise."""
         held = None
         try:
             identity = os.lstat(made)
@@ -1487,14 +1487,17 @@ class ShadowBuilder:
             after = os.lstat(made)
             if not self._same_base(identity, after) or os.listdir(made):
                 raise NotServed("base")
-            # Read back, not trusted from the grant's exit codes: the user's own, and on Windows
-            # exactly the owner-only access list (what icacls leaves is read, whatever it reported).
-            owner_only = self._owner_only or file_owner.owner_only_folder
-            if not owner_only(made):
-                raise NotServed("base")
             held = open(os.path.join(made, HELD_NAME), "xb")  # noqa: SIM115 (held for life)
             # Opened in the same folder: one swapped in before the open would have another number.
             if not self._same_base(identity, os.lstat(made)):
+                raise NotServed("base")
+            # Read back, not trusted from the grant's exit codes: the user's own, and on Windows
+            # exactly the owner-only access list (what icacls leaves is read, whatever it reported).
+            # Only now that the builder holds its file in the folder: on Windows that folder can no
+            # longer be renamed, so what is read is the folder mkdtemp made, not another folder put
+            # in its place for the read alone.
+            owner_only = self._owner_only or file_owner.owner_only_folder
+            if not owner_only(made):
                 raise NotServed("base")
             real = os.path.realpath(made)
             if not self._same_base(identity, os.lstat(real)):

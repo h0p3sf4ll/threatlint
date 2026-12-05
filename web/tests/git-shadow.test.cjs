@@ -799,6 +799,32 @@ describe('Feature: generations of the tool own git directory', () => {
       },
     );
 
+  // The read-back must read the folder mkdtemp made: before the builder holds its file there,
+  // another account that may rename entries of TEMP could put a link or another folder in its
+  // place for the read alone and the folder mkdtemp made back afterwards (same file number).
+  it('Scenario: Given the base being made when its access list is read back then the builder already holds its file in it, so on Windows the folder cannot be swapped meanwhile', async () => {
+    const root = handMadeRepository(folder);
+    fs.mkdirSync(parentOf(), { recursive: true });
+    const seen = [];
+    const made = shadow.createShadowBuilder({
+      base: parentOf(),
+      listIndex: NO_ENTRIES,
+      protectFolder: () => {},
+      ownerOnly: base => {
+        seen.push(fs.readdirSync(base));
+        if (WINDOWS) assert.throws(() => fs.renameSync(base, `${base}-moved`), { code: 'EPERM' });
+        return true;
+      },
+      windows: true,
+    });
+    try {
+      await made.shadowFor(root);
+      assert.deepEqual(seen, [['held']]);
+    } finally {
+      made.close();
+    }
+  });
+
   it('Scenario: Given Linux or macOS when the base is made then no access list is set (mkdtemp makes it 0700)', async () => {
     const root = handMadeRepository(folder);
     fs.mkdirSync(parentOf(), { recursive: true });
