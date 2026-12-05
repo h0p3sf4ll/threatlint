@@ -641,13 +641,7 @@ describe('Feature: generations of the tool own git directory', () => {
   // The grant is given the path mkdtemp returned, in the parent's spelling (on GitHub's Windows
   // runner the 8.3 name C:\Users\RUNNER~1\..., CI run 47473613699), and made.base is its native real
   // path (C:\Users\runneradmin\...): the folders are compared by their real paths.
-  // While the grant runs, the builder holds the base pinned on Windows (no other program can list or
-  // move it), so there the names the builder writes are looked for one by one.
-  const contents = base => {
-    if (!WINDOWS) return fs.readdirSync(base);
-    assert.throws(() => fs.readdirSync(base), { code: 'EBUSY' });
-    return ['held', 'access-list'].filter(name => fs.existsSync(path.join(base, name)));
-  };
+  const contents = base => fs.readdirSync(base);
   const otherSpelling = ' and the parent spelled otherwise than its real path, as an 8.3 name is';
   for (const spelling of ['', otherSpelling])
     it(
@@ -766,9 +760,9 @@ describe('Feature: generations of the tool own git directory', () => {
   );
 
   // Another account that TEMP lets rename entries could swap the folder mkdtemp made for a link to
-  // a protected folder of this user's (another builder's base) while icacls starts. The builder
-  // holds that folder pinned from before the grant, so the swap fails; and each icacls call of the
-  // grant acts on the entry the path names, never on the folder a link leads to (a /reset there
+  // a protected folder of this user's (another builder's base) while icacls starts (in a parent
+  // that is not private; the builder makes its base only in a private one on Windows). Each icacls
+  // call of the grant acts on the entry the path names, never on the folder a link leads to (a /reset there
   // would open that folder to its parent's entries). icacls never follows a junction, but it
   // follows a symbolic link to a folder unless /L closes the call (measured). The other folder
   // holds explicit entries the grant keeps and a /reset would remove.
@@ -818,42 +812,6 @@ describe('Feature: generations of the tool own git directory', () => {
       },
     );
 
-  it(
-    'Scenario: Given Windows and another account that tries to swap the folder mkdtemp made for a junction to another protected folder before the real grant when the base is made then the swap fails, that folder is unchanged and the base is the folder mkdtemp made',
-    { skip: !WINDOWS && 'an access list of Windows' },
-    async () => {
-      const root = handMadeRepository(folder);
-      fs.mkdirSync(parentOf(), { recursive: true });
-      const { other, before } = otherProtected('junction');
-      const attempts = [];
-      let protectedBase = null;
-      const made = shadow.createShadowBuilder({
-        base: parentOf(),
-        listIndex: NO_ENTRIES,
-        protectFolder: base => {
-          try {
-            fs.rmdirSync(base);
-            fs.symlinkSync(other, base, 'junction');
-            attempts.push('swapped');
-          } catch (error) {
-            attempts.push(error.code);
-          }
-          protectedBase = base;
-          shadow.protectFolder(base);
-        },
-      });
-      try {
-        await made.shadowFor(root);
-        assert.deepEqual(attempts, ['EBUSY']);
-        assert.equal(fs.realpathSync.native(protectedBase), made.base);
-        assert.equal(accessList(other), before);
-        assert.deepEqual(fs.readdirSync(other), []);
-      } finally {
-        made.close();
-      }
-    },
-  );
-
   // The read-back must read the folder mkdtemp made: before the builder holds its file there,
   // another account that may rename entries of TEMP could put a link or another folder in its
   // place for the read alone and the folder mkdtemp made back afterwards (same file number).
@@ -879,52 +837,6 @@ describe('Feature: generations of the tool own git directory', () => {
       made.close();
     }
   });
-
-  // Holding the file proves nothing unless it was opened in the folder mkdtemp made: another
-  // account that TEMP lets rename entries could rename that folder away for the held file's open
-  // alone, put a junction to a folder of its own in its place, and put the folder back afterwards.
-  // The held file would then pin that account's folder, and the folder mkdtemp made could be
-  // swapped again for every later path read (the review of a1f684b). The stand-in for that account
-  // wraps fs.openSync around the held file's open; the grant and the read-back are real.
-  it(
-    "Scenario: Given Windows and another account that puts a junction to its own folder in the base's place for the held file's open when the base is made then the folder cannot be moved and the held file is in the folder mkdtemp made",
-    { skip: !WINDOWS && 'a junction and the sharing of an open folder of Windows' },
-    async t => {
-      const root = handMadeRepository(folder);
-      fs.mkdirSync(parentOf(), { recursive: true });
-      const theirs = path.join(folder, 'their-folder');
-      fs.mkdirSync(theirs);
-      const open = fs.openSync;
-      const attempts = [];
-      t.mock.method(fs, 'openSync', (file, ...rest) => {
-        if (path.basename(String(file)) !== 'held') return open(file, ...rest);
-        const base = path.dirname(String(file));
-        try {
-          fs.renameSync(base, `${base}-away`);
-        } catch (error) {
-          attempts.push(error.code);
-          return open(file, ...rest);
-        }
-        fs.symlinkSync(theirs, base, 'junction');
-        try {
-          return open(file, ...rest);
-        } finally {
-          fs.unlinkSync(base);
-          fs.renameSync(`${base}-away`, base);
-          attempts.push('moved');
-        }
-      });
-      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
-      try {
-        await made.shadowFor(root);
-        assert.deepEqual(attempts, ['EBUSY']);
-        assert.deepEqual(fs.readdirSync(theirs), []);
-        assert.ok(fs.readdirSync(made.base).includes('held'));
-      } finally {
-        made.close();
-      }
-    },
-  );
 
   it('Scenario: Given Linux or macOS when the base is made then no access list is set (mkdtemp makes it 0700)', async () => {
     const root = handMadeRepository(folder);
