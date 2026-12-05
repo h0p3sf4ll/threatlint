@@ -60,3 +60,58 @@ def test_given_a_folder_mkdtemp_made_and_a_plain_folder_open_to_others_when_judg
     assert file_owner.owner_only_folder(made)
     assert not file_owner.owner_only_folder(str(plain))
     assert not file_owner.owner_only_folder(str(tmp_path / "nothing"))
+
+
+@pytest.mark.skipif(not WINDOWS, reason="owner SIDs and access lists as SDDL are Windows's")
+def test_given_an_owner_only_access_list_whose_owner_sid_is_not_the_processs_when_judged_then_the_folder_is_not_owner_only(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "base").mkdir()
+    owner_only = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
+    monkeypatch.setattr(
+        file_owner,
+        "_windows_security",
+        lambda path, *, with_dacl: ("S-1-5-21-1-2-3-1001", owner_only),
+    )
+    assert "S-1-5-21-1-2-3-1001" not in file_owner._windows_process_sids()
+    assert not file_owner.owner_only_folder(str(tmp_path / "base"))
+    # The same list under one of the process's own SIDs passes: only the owner differs.
+    own = sorted(file_owner._windows_process_sids())[0]
+    monkeypatch.setattr(
+        file_owner, "_windows_security", lambda path, *, with_dacl: (own, owner_only)
+    )
+    assert file_owner.owner_only_folder(str(tmp_path / "base"))
+
+
+@pytest.mark.skipif(WINDOWS, reason="the owner on Windows is a SID, not a user id")
+def test_given_a_0o700_folder_whose_owner_id_is_not_the_effective_user_id_when_judged_then_it_is_not_owner_only(
+    tmp_path, monkeypatch
+):
+    import tempfile
+
+    made = tempfile.mkdtemp(dir=tmp_path)
+    os.chmod(made, 0o700)
+    assert file_owner.owner_only_folder(made)
+    monkeypatch.setattr(os, "geteuid", lambda: os.lstat(made).st_uid + 1)
+    assert not file_owner.owner_only_folder(made)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a junction and access lists as SDDL are Windows's")
+def test_given_a_junction_to_an_owner_only_folder_when_judged_then_the_junction_itself_is_read(
+    tmp_path,
+):
+    import _winapi
+    import tempfile
+
+    if sys.version_info < (3, 12, 4):
+        pytest.skip("mkdtemp gives no owner-only list before Python 3.12.4")
+    target = tempfile.mkdtemp(dir=tmp_path)
+    link = tmp_path / "link"
+    _winapi.CreateJunction(target, str(link))
+    assert file_owner.owner_only_folder(target)
+    # The junction's own access list is inherited from its parent, not the owner-only one, so
+    # reading the link (FILE_FLAG_OPEN_REPARSE_POINT) and not its target answers False.
+    owner, dacl = file_owner._windows_security(str(link), with_dacl=True)
+    assert owner in file_owner._windows_process_sids()
+    assert not file_owner.owner_only_dacl(dacl or "")
+    assert not file_owner.owner_only_folder(str(link))
