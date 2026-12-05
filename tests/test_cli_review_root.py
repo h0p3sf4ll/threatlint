@@ -7,8 +7,9 @@ without git: the working folder when it holds a .git entry, else the nearest fol
 holds one (by lstat, as the git builder's classification looks), else the working folder as it
 is. A user at a repository's top level, or in a folder below it, gets the folder git named before
 for an honest repository. A folder above the working folder is taken only as git's own discovery
-would trust it: its .git entry is the current user's own (git's safe.directory rule: any account
-may create C:\\.git or /tmp/.git), it is not the root of a file system or volume, and the climb
+would trust it: the folder and its .git entry are the current user's own (git's safe.directory
+rule: any account may create C:\\.git or /tmp/.git), a .git file has no second hard link and names
+a git directory the user owns, it is not the root of a file system or volume, and the climb
 does not enter a folder GIT_CEILING_DIRECTORIES names; otherwise the root is the working folder, as
 when git refused such a repository. No model runs: a recorder stands in for the model call.
 """
@@ -124,6 +125,7 @@ def test_given_a_linked_worktree_or_a_gitfile_when_run_starts_below_it_then_the_
 ):
     root = tmp_path / "checkout"
     (root / "pkg").mkdir(parents=True)
+    (tmp_path / "store" / ".git" / "worktrees" / "x").mkdir(parents=True)
     (root / ".git").write_text("gitdir: ../store/.git/worktrees/x\n", encoding="utf-8")
     assert run_from(root / "pkg") == as_git_writes(root)
 
@@ -174,6 +176,68 @@ def test_given_a_git_entry_above_the_working_folder_owned_by_another_account_whe
     owners(work / ".git")
     (work / ".git").mkdir()
     assert run_from(work) == as_git_writes(work)
+
+
+def test_given_a_folder_above_owned_by_another_account_that_holds_a_git_entry_of_the_users_when_run_starts_below_it_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, owners
+):
+    """git checks the work tree's owner as well as the .git entry's (setup.c,
+    ensure_valid_ownership): a .git the user owns, hard-linked into a shared folder another account
+    owns (/private/tmp), is not a repository git would use."""
+    outer = tmp_path / "shared"
+    (outer / ".git").mkdir(parents=True)
+    work = outer / "proj"
+    work.mkdir()
+    assert run_from(work) == as_git_writes(outer)
+    owners(outer)
+    assert run_from(work) == str(work)
+
+
+def gitfile_checkout(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A folder whose .git file names a git directory beside it; answers the folder, the folder a
+    run starts in below it, and the git directory."""
+    outer = tmp_path / "checkout"
+    work = outer / "pkg"
+    work.mkdir(parents=True)
+    gitdir = tmp_path / "store" / ".git" / "worktrees" / "x"
+    gitdir.mkdir(parents=True)
+    (outer / ".git").write_text("gitdir: ../store/.git/worktrees/x\n", encoding="utf-8")
+    return outer, work, gitdir
+
+
+def test_given_a_git_file_above_the_working_folder_with_a_second_hard_link_when_run_starts_below_it_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from
+):
+    """A hard link keeps the owner of the file it names: on macOS, and on Linux without
+    fs.protected_hardlinks, another account can link the user's own file as /tmp/.git."""
+    outer, work, _ = gitfile_checkout(tmp_path)
+    assert run_from(work) == as_git_writes(outer)
+    os.link(outer / ".git", tmp_path / "second-name")
+    assert os.lstat(outer / ".git").st_nlink == 2
+    assert run_from(work) == str(work)
+
+
+def test_given_a_git_file_above_the_working_folder_naming_a_git_directory_of_another_account_when_run_starts_below_it_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, owners
+):
+    outer, work, gitdir = gitfile_checkout(tmp_path)
+    assert run_from(work) == as_git_writes(outer)
+    owners(gitdir)
+    assert run_from(work) == str(work)
+
+
+@pytest.mark.parametrize(
+    "text", ["gitdir: ../missing\n", "not a gitfile\n", "gitdir: \n", "gitdir: ../store\x01\n"]
+)
+def test_given_a_git_file_above_the_working_folder_that_names_no_git_directory_when_run_starts_below_it_then_the_root_is_the_working_folder(
+    tmp_path, git_env, run_from, text
+):
+    """git refuses such a file (invalid gitfile format, not a git repository) and the root was the
+    working folder; the working folder itself holding one is still the folder the user named."""
+    outer, work, _ = gitfile_checkout(tmp_path)
+    (outer / ".git").write_text(text, encoding="utf-8")
+    assert run_from(work) == str(work)
+    assert run_from(outer) == as_git_writes(outer)
 
 
 @pytest.mark.skipif(WINDOWS, reason="on Windows the owner is a SID, read by the same function")

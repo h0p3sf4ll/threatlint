@@ -676,18 +676,26 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   it gets the repository's top level, as before, except: a `core.worktree`,
   `GIT_DIR`, `GIT_WORK_TREE` or `GIT_DISCOVERY_ACROSS_FILESYSTEM` no longer
   moves it; where git refused the repository or was missing (a broken
-  `.git`, a `.git` file that names no repository), the folder was the
-  working folder and is now the one that holds the `.git` entry (the tools
-  then refuse git there when the builder cannot serve it); and a bare
-  repository holds no `.git` entry, so the search goes on above it. A folder
-  above the working folder is taken only as git's own discovery trusts it,
-  else the root is the working folder, as when git refused it: its `.git`
-  entry is the current user's own (`src/threatlint/kernel/file_owner.py`:
-  lstat's owner on Linux and macOS, the entry's owner SID on Windows against
-  the process token's user and default owner; git's `safe.directory` rule,
-  since any account can create `C:\.git` or `/tmp/.git`), it is not the root
-  of a file system, volume or share, and the climb does not go up into a
-  folder `GIT_CEILING_DIRECTORIES` names (compared as text).
+  `.git` folder), the folder was the working folder and is now the one that
+  holds the `.git` entry (the tools then refuse git there when the builder
+  cannot serve it); and a bare repository holds no `.git` entry, so the
+  search goes on above it. A folder above the working folder is taken only
+  as git's own discovery trusts it (`ensure_valid_ownership` in git's
+  `setup.c`), else the root is the working folder, as when git refused it:
+  the folder itself and its `.git` entry are the current user's own
+  (`src/threatlint/kernel/file_owner.py`: lstat's owner on Linux and macOS,
+  the entry's owner SID on Windows against the process token's user and
+  default owner; git's `safe.directory` rule, since any account can create
+  `C:\.git` or `/tmp/.git`); a `.git` that is, or leads to, a file has no
+  second hard link (a hard link keeps the owner of the file it names, so on
+  macOS, or on Linux without `fs.protected_hardlinks`, another account can
+  link the user's own file as `/tmp/.git`) and names with `gitdir:` a git
+  directory the user owns (a `.git` file that names no git directory is
+  refused, as git refused it); the folder is not the root of a file system,
+  volume or share; and the climb does not go up into a folder
+  `GIT_CEILING_DIRECTORIES` names (compared as text). The working folder
+  itself holding a `.git` entry is the folder the user named, whoever owns
+  it.
 - What changes for an honest repository: whatever its own configuration
   shaped is gone (filter and text-conversion drivers do not run, pretty
   aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
