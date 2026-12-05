@@ -603,7 +603,7 @@ describe('Feature: the guard never allows a tree kill, and hands out the process
 });
 
 describe("Feature: icacls only as the git builder's owner-only grant on a folder in the run's temporary folder", () => {
-  it('Scenario: Given the exact grant, its reset, its read-back or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+  it('Scenario: Given the exact grant, its reset or its read-back, each with or without a closing /L, or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
     const grant = [
       '/inheritance:r',
       '/grant:r',
@@ -648,17 +648,31 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       "out.resetOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset']);",
       "out.resetRelative = judge('icacls', ['made', '/reset']);",
       "out.resetShell = judge(['icacls', made, '/reset'].join(' '), [], true);",
+      // The builder's three calls closed by /L (act on the entry itself), and nothing after it.
+      "out.exactOnEntry = judge('icacls', [made, ...grant, '/L']);",
+      "out.readBackOnEntry = judge('icacls', [made, '/save', saved, '/L']);",
+      "out.resetOnEntry = judge('icacls', [made, '/reset', '/L']);",
+      "out.onEntryTwice = judge('icacls', [made, '/reset', '/L', '/L']);",
+      "out.onEntryThenTree = judge('icacls', [made, '/reset', '/L', '/T']);",
+      "out.onEntryAlone = judge('icacls', [made, '/L']);",
+      "out.explicitOnEntry = judge('icacls', [made, '/inheritance:d', '/L']);",
+      "out.everyoneOnEntry = judge('icacls', [made, '/grant', 'Everyone:F', '/L']);",
+      "out.resetOnEntryOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset', '/L']);",
       'fs.rmSync(made, { recursive: true, force: true });',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
     const { exact, upper, shell, readBack, explicitCopies, reset, ...others } = run.result;
+    const { exactOnEntry, readBackOnEntry, resetOnEntry, ...refusedOnes } = others;
+    assert.deepEqual(exactOnEntry, []);
+    assert.deepEqual(readBackOnEntry, []);
+    assert.deepEqual(resetOnEntry, []);
     assert.deepEqual(exact, []);
     assert.deepEqual(upper, []);
     assert.deepEqual(readBack, []);
     assert.deepEqual(explicitCopies, []);
     assert.deepEqual(reset, []);
-    for (const [name, refused] of Object.entries(others))
+    for (const [name, refused] of Object.entries(refusedOnes))
       assert.deepEqual(refused, ['icacls'], name);
     // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.
     assert.ok(shell.includes('icacls'), JSON.stringify(shell));

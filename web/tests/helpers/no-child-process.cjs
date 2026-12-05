@@ -69,7 +69,10 @@
  * access list (no /T) and starts nothing. The builder then reads that list back with a
  * second call, also allowed: icacls by its bare name, started directly, with the folder, '/save' and
  * the file 'access-list' directly in that folder (no /T), which writes that one folder's access
- * list as SDDL into that file and changes nothing. One test-only form is allowed too: icacls by its
+ * list as SDDL into that file and changes nothing. Each of these three may end with '/L' (and
+ * nothing after it), which makes icacls act on the entry the folder's path names itself: icacls
+ * follows a symbolic link to a folder without it (measured; it never follows a junction), so the
+ * builder passes it on every call. One test-only form is allowed too: icacls by its
  * bare name, started directly, with the folder and '/inheritance:d' and nothing else (no /T), which
  * turns that one folder's inherited entries into explicit copies of them, the state GitHub's
  * Windows runner gives every folder made in its TEMP; git-shadow.test.cjs reproduces the runner's
@@ -228,6 +231,9 @@ const OWNER_ONLY_GRANT = Object.freeze([
 
 // The file git-shadow.cjs readAccessList saves the base's access list into, directly in the base.
 const ACCESS_LIST_FILE = 'access-list';
+// The closing word of the builder's icacls calls: act on the entry the path names, not through a
+// symbolic link (see the header).
+const ON_THE_ENTRY = '/L';
 
 /** True for icacls's read-back form: the folder, '/save' and folder/access-list, nothing else. */
 function isReadBack(args) {
@@ -253,11 +259,14 @@ function icaclsProblem(file, args) {
   const refused =
     "icacls other than the git builder's owner-only grant on a folder in the run's temporary folder";
   if (String(file).toLowerCase() !== 'icacls') return refused;
+  // The builder's three calls may each end with /L (see the header).
+  const words =
+    args.length > 2 && args[args.length - 1] === ON_THE_ENTRY ? args.slice(0, -1) : args;
   const grant =
-    args.length === OWNER_ONLY_GRANT.length + 1 &&
-    OWNER_ONLY_GRANT.every((word, index) => args[index + 1] === word);
-  const reset = args.length === 2 && args[1] === '/reset';
-  if (!grant && !reset && !isReadBack(args) && !isExplicitCopies(args)) return refused;
+    words.length === OWNER_ONLY_GRANT.length + 1 &&
+    OWNER_ONLY_GRANT.every((word, index) => words[index + 1] === word);
+  const reset = words.length === 2 && words[1] === '/reset';
+  if (!grant && !reset && !isReadBack(words) && !isExplicitCopies(args)) return refused;
   const folder = args[0];
   if (!isAbsoluteEntry(folder)) return refused;
   const real = realLocation(folder);
