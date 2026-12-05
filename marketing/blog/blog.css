@@ -20,7 +20,7 @@
 .post .tldr h2{font-size:14px;letter-spacing:2px;text-transform:uppercase;color:var(--mint);margin:0 0 12px}
 .tldr ul{margin:0;padding-left:20px}
 .tldr li{margin:10px 0}
-.post-figure{margin:30px 0 34px}
+.post-figure{--fig:max(100%,min(960px,100vw - 32px));width:var(--fig);margin:34px 0 38px calc((100% - var(--fig))/2)}
 .post-figure img{display:block;width:100%;border-radius:16px;border:1px solid var(--line)}
 .post-figure figcaption{font-size:13px;color:var(--muted);margin-top:10px;text-align:center}
 .callout{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:24px 26px;margin:32px 0}
@@ -74,3 +74,4 @@
 .post-card-meta{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
 .post-card-meta img{width:28px;height:28px;border-radius:50%;border:0}
 @media(max-width:760px){.post{padding-top:36px}.post-dek{font-size:16px}.run-steps>li{padding:20px 18px 8px 18px}.run-steps>li:before{position:static;display:block;margin-bottom:6px}.tldr{padding:22px 20px}.post-card{grid-template-columns:1fr}}
+@media(max-width:700px){.fig-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:16px}.post-figure .fig-scroll img{min-width:720px;max-width:none;border:0;border-radius:0}.fig-scroll+figcaption:after{content:"Swipe sideways to see the whole diagram.";display:block;margin-top:4px;font-size:12px;color:var(--mint)}}

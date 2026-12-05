@@ -32,7 +32,7 @@
     <text x="356" y="372">Servers posting to rotating</text><text x="356" y="392">webhook.site URLs</text>
     <text x="668" y="372">artex-probe-NNNNN files,</text><text x="668" y="392">ArtexProbe accounts</text>
   </g>
-  <g fill="#9db1b6" font-size="12">
+  <g fill="#9db1b6" font-size="13">
     <text x="44" y="162">Microsoft · easy to change, still common</text>
     <text x="356" y="162">bad or expired client secret, then a hit</text>
     <text x="668" y="162">the leaked-secret sweep</text>
@@ -45,8 +45,8 @@
   <g text-anchor="middle">
     <text x="480" y="248" fill="#8ce5c7" font-size="18" font-weight="900" letter-spacing="2">FREE SPACE</text>
     <text x="480" y="274" fill="#edf6f5" font-size="14" font-weight="700">It didn't obfuscate</text>
-    <text x="480" y="296" fill="#9db1b6" font-size="12">it trades stealth for speed</text>
+    <text x="480" y="296" fill="#9db1b6" font-size="13">it trades stealth for speed</text>
   </g>
-  <text x="28" y="482" fill="#9db1b6" font-size="12">Sources: Microsoft Threat Intelligence, Google Threat Intelligence Group. Names and user agents are leads;</text>
-  <text x="28" y="502" fill="#9db1b6" font-size="12">behavior is the durable signal. Microsoft Defender flags the tool as Behavior:Win64/ArtexAI.</text>
+  <text x="28" y="482" fill="#9db1b6" font-size="13">Sources: Microsoft Threat Intelligence, Google Threat Intelligence Group. Names and user agents are leads;</text>
+  <text x="28" y="502" fill="#9db1b6" font-size="13">behavior is the durable signal. Microsoft Defender flags the tool as Behavior:Win64/ArtexAI.</text>
 </svg>

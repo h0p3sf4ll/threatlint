@@ -8,45 +8,45 @@
   <text x="28" y="40" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ONE ARTEX RUN · EVENT-DRIVEN, NOT SCRIPTED</text>
 
   <g stroke-width="2">
-    <rect x="24" y="110" width="120" height="90" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
-    <rect x="166" y="110" width="120" height="90" rx="14" fill="#10283a" stroke="#81d7df"/>
-    <rect x="308" y="110" width="120" height="90" rx="14" fill="#10283a" stroke="#81d7df"/>
-    <rect x="450" y="110" width="120" height="90" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
-    <rect x="592" y="110" width="120" height="90" rx="14" fill="#123a35" stroke="#8ce5c7"/>
-    <path d="M800 95L875 155L800 215L725 155Z" fill="#10283a" stroke="#81d7df"/>
-    <rect x="730" y="258" width="140" height="64" rx="14" fill="#123a35" stroke="#8ce5c7"/>
+    <rect x="24" y="110" width="130" height="90" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="174" y="110" width="130" height="90" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="324" y="110" width="130" height="90" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="474" y="110" width="130" height="90" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="624" y="110" width="130" height="90" rx="14" fill="#123a35" stroke="#8ce5c7"/>
+    <path d="M845 95L920 155L845 215L770 155Z" fill="#10283a" stroke="#81d7df"/>
+    <rect x="775" y="258" width="140" height="64" rx="14" fill="#123a35" stroke="#8ce5c7"/>
   </g>
   <g stroke="#8ce5c7" stroke-width="2" fill="none">
-    <path d="M145 155H161" marker-end="url(#a)"/>
-    <path d="M287 155H303" marker-end="url(#a)"/>
-    <path d="M429 155H445" marker-end="url(#a)"/>
-    <path d="M571 155H587" marker-end="url(#a)"/>
-    <path d="M713 155H720" marker-end="url(#a)"/>
-    <path d="M800 95V72H226V104" marker-end="url(#a)"/>
-    <path d="M800 215V252" marker-end="url(#a)"/>
+    <path d="M155 155H169" marker-end="url(#a)"/>
+    <path d="M305 155H319" marker-end="url(#a)"/>
+    <path d="M455 155H469" marker-end="url(#a)"/>
+    <path d="M605 155H619" marker-end="url(#a)"/>
+    <path d="M755 155H765" marker-end="url(#a)"/>
+    <path d="M845 95V72H239V104" marker-end="url(#a)"/>
+    <path d="M845 215V252" marker-end="url(#a)"/>
   </g>
-  <text x="513" y="64" fill="#8ce5c7" font-size="12" font-weight="700" text-anchor="middle">No · the graph changed, so the planner wakes</text>
-  <text x="810" y="240" fill="#8ce5c7" font-size="12" font-weight="700">Yes</text>
+  <text x="542" y="64" fill="#8ce5c7" font-size="13" font-weight="700" text-anchor="middle">No · the graph changed, so the planner wakes</text>
+  <text x="855" y="240" fill="#8ce5c7" font-size="13" font-weight="700">Yes</text>
 
   <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
-    <text x="84" y="142">1 · Goal</text>
-    <text x="226" y="142">2 · Plan</text>
-    <text x="368" y="142">3 · Claim</text>
-    <text x="510" y="142">4 · Act</text>
-    <text x="652" y="142">5 · Write back</text>
-    <text x="800" y="284">Report</text>
+    <text x="89" y="142">1 · Goal</text>
+    <text x="239" y="142">2 · Plan</text>
+    <text x="389" y="142">3 · Claim</text>
+    <text x="539" y="142">4 · Act</text>
+    <text x="689" y="142">5 · Write back</text>
+    <text x="845" y="284">Report</text>
   </g>
-  <g fill="#9db1b6" font-size="11" text-anchor="middle">
-    <text x="84" y="164" fill="#c9b48f">operator sets</text><text x="84" y="180" fill="#c9b48f">target, objective</text>
-    <text x="226" y="164">planner reads the</text><text x="226" y="180">graph, up to 4 intents</text>
-    <text x="368" y="164">a worker leases</text><text x="368" y="180">one intent</text>
-    <text x="510" y="164" fill="#c9b48f">guard check, then</text><text x="510" y="180" fill="#c9b48f">a real command</text>
-    <text x="652" y="164">assets, facts,</text><text x="652" y="180">findings, evidence</text>
-    <text x="800" y="304">findings, repro, PoC</text>
+  <g fill="#9db1b6" font-size="12" text-anchor="middle">
+    <text x="89" y="164" fill="#c9b48f">operator sets</text><text x="89" y="180" fill="#c9b48f">target, objective</text>
+    <text x="239" y="164">planner reads the</text><text x="239" y="180">graph, up to 4 intents</text>
+    <text x="389" y="164">a worker leases</text><text x="389" y="180">one intent</text>
+    <text x="539" y="164" fill="#c9b48f">guard check, then</text><text x="539" y="180" fill="#c9b48f">a real command</text>
+    <text x="689" y="164">assets, facts,</text><text x="689" y="180">findings, evidence</text>
+    <text x="845" y="304">findings, repro, PoC</text>
   </g>
   <g fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">
-    <text x="800" y="150">Goal proven</text>
-    <text x="800" y="167" font-weight="400" fill="#9db1b6">or budget spent?</text>
+    <text x="845" y="150">Goal proven</text>
+    <text x="845" y="167" font-weight="400" fill="#9db1b6">or budget spent?</text>
   </g>
   <text x="24" y="284" fill="#9db1b6" font-size="13">Bursty by design: Google saw 27 events in 23 seconds in one cloud operation,</text>
   <text x="24" y="304" fill="#9db1b6" font-size="13">plus errors where sub-agents overwrote each other's work.</text>

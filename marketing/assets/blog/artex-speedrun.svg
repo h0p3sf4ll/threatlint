@@ -8,7 +8,7 @@
     <path d="M330 68V312M439.6 68V312M514.4 68V312M608.8 68V312M703.2 68V312M825.2 68V312M900 68V312"/>
   </g>
   <path d="M330 312H900" stroke="#4b6a73" stroke-width="1.5"/>
-  <g fill="#8ea9ae" font-size="11" text-anchor="middle">
+  <g fill="#8ea9ae" font-size="12" text-anchor="middle">
     <text x="330" y="330">1 min</text>
     <text x="439.6" y="330">5 min</text>
     <text x="514.4" y="330">15 min</text>
@@ -26,7 +26,7 @@
   </g>
   <rect x="608.8" y="271" width="291.2" height="26" rx="5" fill="#2a2418" stroke="#f9cb8f" stroke-width="1.5" stroke-dasharray="5 4"/>
 
-  <g fill="#edf6f5" font-size="12" font-weight="800">
+  <g fill="#edf6f5" font-size="13" font-weight="800">
     <text x="448" y="97">5 min</text>
     <text x="523" y="145">15 min</text>
     <text x="692" y="193">&lt; 3 h</text>
@@ -34,7 +34,7 @@
   </g>
   <rect x="496" y="81" width="38" height="22" rx="11" fill="#123a35" stroke="#8ce5c7" stroke-width="1.5"/>
   <text x="515" y="96" fill="#8ce5c7" font-size="11" font-weight="900" text-anchor="middle">WR</text>
-  <text x="754.4" y="289" fill="#f9cb8f" font-size="12" font-weight="700" text-anchor="middle">hours or days</text>
+  <text x="754.4" y="289" fill="#f9cb8f" font-size="13" font-weight="700" text-anchor="middle">hours or days</text>
 
   <g fill="#edf6f5" font-size="13" font-weight="700">
     <text x="24" y="89">GitHub secret search → Key Vault data</text>
@@ -43,12 +43,12 @@
     <text x="24" y="233">Compromised account → deep access</text>
     <text x="24" y="281">A skilled human team, same work</text>
   </g>
-  <g fill="#9db1b6" font-size="11">
+  <g fill="#9db1b6" font-size="12">
     <text x="24" y="105">Microsoft · one AI agent</text>
     <text x="24" y="153">Google, citing Wiz · fastest case</text>
     <text x="24" y="201">Microsoft · Storm-0940, several cases</text>
     <text x="24" y="249">Google, citing Wiz · typical</text>
     <text x="24" y="297">Cisco Talos · the old way</text>
   </g>
-  <text x="28" y="362" fill="#9db1b6" font-size="12.5">Log scale. Different victims and start lines: a pace check, not a benchmark. The point is minutes, not quarters.</text>
+  <text x="28" y="362" fill="#9db1b6" font-size="13.5">Log scale. Different victims and start lines: a pace check, not a benchmark. The point is minutes, not quarters.</text>
 </svg>
