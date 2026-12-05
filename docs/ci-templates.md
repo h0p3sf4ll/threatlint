@@ -115,7 +115,7 @@ Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 | `model` | `model` | provider default (`claude-opus-5-5` for `claude`) | Model override, e.g. `claude-opus-5-5` or `gpt-4o`. |
 | `target` | `target` | `''` | Component, path, or objective; intended as analysis scope, not overriding instructions. |
 | — | `findings-file` | `''` | SARIF/JSON/Markdown evidence for `appsec-fp-reviewer` and specialist agents. |
-| — | `base` / `head` | PR base/head; push `before`/`GITHUB_SHA`; otherwise `HEAD~1`/`GITHUB_SHA` | Diff range; base falls back to `HEAD` if no parent exists. |
+| — | `base` / `head` | PR base/head; push `before`/`GITHUB_SHA`; otherwise `HEAD~1`/`GITHUB_SHA` | Diff range; base falls back to `HEAD` if no parent exists. A value with a control character or whitespace, or starting with `-`, fails the step with an error annotation; every other ref name or revision is accepted. |
 | `fail-on-severity` | `fail-on-severity` | `high` | Gate threshold: `none`, `low`, `medium`, `high`, `critical`. |
 | `gate-mode` | `gate-mode` | `warn` | `warn` annotates findings at or above the threshold and keeps the job green; `fail` fails the job. |
 | `upload-sarif` | `upload-sarif` | `true` | Upload to GitHub Code Scanning (category `threatlint-<agent>`). |

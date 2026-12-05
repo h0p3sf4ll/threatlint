@@ -1053,79 +1053,97 @@ def test_given_a_ref_name_or_revision_as_base_and_head_when_resolved_then_both_a
     assert result.stdout.decode("utf-8").endswith(f" range={given}..{given}\n")
 
 
-# ── Line breaks in base and head ────────────────────────────────────────────────────────────────
+# ── Line breaks, whitespace and a leading dash in base and head ─────────────────────────────────
+#
+# base and head reach $GITHUB_OUTPUT, the prompt and argv. A line break in either one used to add
+# or swallow output lines (a scripts path, the gate, the report), so the resolve step refuses any
+# control character, any whitespace and a leading dash (owner decision 7, 2026-12-04) and accepts
+# everything else: ACCEPTED_REFS above keeps passing.
+
+_REFUSAL = "must not contain a control character or whitespace, or start with a dash"
+_SARIF_LINE = "sarif=<RUNNER_TEMP>/threatlint-appsec-code-reviewer.sarif"
+INJECTIONS = [
+    # A line break in head adds a scripts line, which later steps' python3 calls would run from.
+    ({"TL_HEAD": "abc\nscripts=pr-tools"}, "head"),
+    # A heredoc opener whose delimiter is the step's own last line swallows pr, gate and report.
+    ({"TL_HEAD": "abc\nz<<" + _SARIF_LINE}, "head"),
+    # The peel form passes git cat-file when the regex matches a commit message.
+    ({"TL_BASE": "HEAD^{/" + PEEL_MESSAGE + "\n}"}, "base"),
+    ({"TL_HEAD": "main x"}, "head"),
+    ({"TL_BASE": "main\tx"}, "base"),
+    ({"TL_HEAD": "abc\r"}, "head"),
+    ({"TL_BASE": "abc" + chr(0x7F)}, "base"),
+    ({"TL_HEAD": "--output=x"}, "head"),
+    ({"TL_BASE": "-c0"}, "base"),
+]
 
 
-def _file_command(written):
-    """$GITHUB_OUTPUT read the way GitHub documents its file commands: `name=value` lines and
-    `name<<DELIMITER` blocks that run to the line equal to DELIMITER. A model, not GitHub's code."""
-    lines, values = written.splitlines(), {}
-    while lines:
-        line = lines.pop(0)
-        equals, heredoc = line.find("="), line.find("<<")
-        if equals >= 0 and (heredoc < 0 or equals < heredoc):
-            values[line[:equals]] = line[equals + 1 :]
-            continue
-        name, delimiter = line[:heredoc], line[heredoc + 2 :]
-        end = lines.index(delimiter)
-        values[name], lines = "\n".join(lines[:end]), lines[end + 1 :]
-    return values
-
-
-def _tail(env):
-    """The four lines the step writes after head for a push event with no PR."""
-    temp = env["RUNNER_TEMP"]
-    return f"pr=\ngate=HIGH\nreport={temp}/threatlint-{AGENT}.md\nsarif={temp}/threatlint-{AGENT}.sarif\n"
-
-
-# Defect, pinned as it is today: a line break in the head input is written raw, so it adds any
-# line it likes to $GITHUB_OUTPUT. A scripts line sends later steps' python3 calls to that folder.
 @NEEDS_GIT
-def test_given_a_line_break_in_head_when_resolved_then_an_extra_scripts_line_is_written(
-    tmp_path, resolve_repo
+@pytest.mark.parametrize("variables, name", INJECTIONS)
+def test_given_a_control_character_whitespace_or_leading_dash_when_resolved_then_the_step_refuses(
+    tmp_path, resolve_repo, variables, name
 ):
-    _, shas = resolve_repo
+    runner_temp = (tmp_path / "runner-temp").as_posix()
+    given = {key: value.replace("<RUNNER_TEMP>", runner_temp) for key, value in variables.items()}
 
-    result, written, env = _resolve_to_end(tmp_path, resolve_repo, TL_HEAD="abc\nscripts=pr-tools")
+    result, written, _ = _resolve_to_end(tmp_path, resolve_repo, **given)
 
-    assert result.returncode == 0
-    head = f"scripts={_scripts_as_bash_sees_it(env)}\nmode=pr-review\nbase={shas['c2']}\nhead=abc\n"
-    assert written == head + "scripts=pr-tools\n" + _tail(env)
-    # The same value reaches stdout, where GitHub reads workflow commands.
-    assert result.stdout.decode("utf-8").splitlines()[1] == "scripts=pr-tools"
+    assert result.returncode == 1
+    assert result.stdout.decode("utf-8") == f"::error::{name} {_REFUSAL}\n"
+    # Nothing reached $GITHUB_OUTPUT and no range line was echoed.
+    assert written is None
 
 
-# Defect, pinned as it is today: a head that opens a heredoc whose delimiter is the step's own last
-# line swallows the real pr, gate, report and sarif lines. With no gate the gate step is skipped.
-@NEEDS_GIT
-def test_given_a_heredoc_opener_in_head_when_resolved_then_the_real_gate_and_report_lines_are_swallowed(
-    tmp_path, resolve_repo
+def _check_function():
+    """The resolve step's base and head check as a shell function, found by its text."""
+    step = _resolve_step()
+    first, last = _region(step, Copy(ACTION, "unsafe=$'[", 'if [[ "${TL_HEAD:-}" =='))
+    check = "\n".join(step.splitlines()[first : last + 1])
+    assert check.count("exit 1") == 2
+    return "check() {\n" + check.replace("exit 1", "return 1") + "\n}\n"
+
+
+@NEEDS_BASH
+def test_given_every_byte_in_base_or_head_when_checked_then_only_controls_space_and_a_leading_dash_are_refused(
+    tmp_path,
 ):
-    _, shas = resolve_repo
-    sarif = f"sarif={(tmp_path / 'runner-temp').as_posix()}/threatlint-{AGENT}.sarif"
+    cases = []
+    for byte in range(0x01, 0x80):
+        unsafe = byte < 0x20 or byte in (0x20, 0x7F)
+        for at_start in (False, True):
+            value = chr(byte) + "a" if at_start else "a" + chr(byte) + "b"
+            for name in ("TL_BASE", "TL_HEAD"):
+                refused = unsafe or (at_start and chr(byte) == "-")
+                cases.append((name, value, refused, f"{byte:#04x} first={at_start}"))
+    env = _base_env(tmp_path)
+    lines = [_check_function()]
+    for number, (name, value, _, _) in enumerate(cases):
+        env[f"CASE_{number}"] = value
+        other = "TL_HEAD" if name == "TL_BASE" else "TL_BASE"
+        lines.append(
+            f'{name}="$CASE_{number}"; {other}=""; '
+            f'if check >/dev/null; then echo "{number} accepted"; else echo "{number} refused"; fi'
+        )
+    script = tmp_path / "walk.sh"
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
-    result, written, env = _resolve_to_end(tmp_path, resolve_repo, TL_HEAD=f"abc\nz<<{sarif}")
+    result = subprocess.run([BASH, str(script)], capture_output=True, env=env, timeout=120)
 
-    assert result.returncode == 0
-    head = f"scripts={_scripts_as_bash_sees_it(env)}\nmode=pr-review\nbase={shas['c2']}\nhead=abc\n"
-    assert written == head + f"z<<{sarif}\n" + _tail(env)
-    outputs = _file_command(written)
-    assert sorted(outputs) == ["base", "head", "mode", "scripts", "z"]
-    assert "gate" not in outputs and "report" not in outputs
+    seen = dict(line.split() for line in result.stdout.decode("utf-8").splitlines())
+    wrong = [
+        (name, label)
+        for number, (name, _, refused, label) in enumerate(cases)
+        if seen.get(str(number)) != ("refused" if refused else "accepted")
+    ]
+    assert len(seen) == len(cases), result.stderr.decode("utf-8", "replace")
+    assert wrong == []
 
 
-# Defect, pinned as it is today: base is checked only with git cat-file, which accepts the peel
-# form HEAD^{/regex}. A regex holding line breaks that matches a commit message (a pull request
-# author writes those) passes and is written raw, adding a scripts line.
-@NEEDS_GIT
-def test_given_a_peel_regex_with_line_breaks_as_base_when_resolved_then_it_passes_and_adds_lines(
-    tmp_path, resolve_repo
+def test_given_a_nul_byte_when_handed_to_a_step_then_the_environment_refuses_it_before_bash(
+    tmp_path,
 ):
-    base = "HEAD^{/" + PEEL_MESSAGE + "\n}"
+    # Byte 0x00 needs no check: no environment value or argument can hold it.
+    env = {**_base_env(tmp_path), "TL_HEAD": "a" + chr(0) + "b"}
 
-    result, written, env = _resolve_to_end(tmp_path, resolve_repo, TL_BASE=base)
-
-    assert result.returncode == 0
-    lines = written.splitlines()
-    assert lines[2:6] == ["base=HEAD^{/fix", "", "scripts=pr-tools", "}"]
-    assert lines[6].startswith("head=")
+    with pytest.raises(ValueError):
+        subprocess.run([sys.executable, "-c", "pass"], env=env, timeout=60)

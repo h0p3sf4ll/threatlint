@@ -40,11 +40,11 @@ inputs:
     required: false
     default: ''
   base:
-    description: Base commit for diff-scoped review. Defaults to the PR base, push "before", or HEAD~1.
+    description: Base commit for diff-scoped review. Defaults to the PR base, push "before", or HEAD~1. A value with a control character or whitespace, or starting with "-", fails the step.
     required: false
     default: ''
   head:
-    description: Head commit for diff-scoped review. Defaults to the PR head or GITHUB_SHA.
+    description: Head commit for diff-scoped review. Defaults to the PR head or GITHUB_SHA. A value with a control character or whitespace, or starting with "-", fails the step.
     required: false
     default: ''
   fail-on-severity:
@@ -146,6 +146,10 @@ runs:
         if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
           base="$(git rev-parse --quiet --verify HEAD~1 2>/dev/null || git rev-parse HEAD)"
         fi
+        # base and head reach $GITHUB_OUTPUT, the prompt and argv: refuse control characters, whitespace and a leading dash.
+        unsafe=$'[\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f ]'
+        if [[ "${TL_BASE:-}" == *$unsafe* || "${TL_BASE:-}" == -* ]]; then echo "::error::base must not contain a control character or whitespace, or start with a dash"; exit 1; fi
+        if [[ "${TL_HEAD:-}" == *$unsafe* || "${TL_HEAD:-}" == -* ]]; then echo "::error::head must not contain a control character or whitespace, or start with a dash"; exit 1; fi
         if [[ -n "$TL_FINDINGS" && ! -f "$TL_FINDINGS" ]]; then echo "::error::findings-file does not exist"; exit 1; fi
         {
           echo "scripts=$scripts"
