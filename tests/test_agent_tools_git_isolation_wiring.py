@@ -320,6 +320,37 @@ def test_given_the_tools_temporary_folder_spelled_another_way_when_bash_runs_git
 
 
 @needs_git
+@pytest.mark.parametrize(
+    "command", ["git rev-parse --shared-index-path", "git rev-parse --git-common-dir"]
+)
+def test_given_the_reviewed_folder_and_the_temporary_folder_in_a_second_spelling_when_bash_runs_git_then_no_reply_holds_the_tools_own_directory(
+    tmp_path, monkeypatch, command
+):
+    """GitHub's Windows runner spells its temporary folder with an 8.3 short name
+    (C:\\Users\\RUNNER~1). git prints a split index's shared index relative to its working folder's
+    final path (long names, links followed); the command line takes the folder's os.path.realpath,
+    the same final path, so its relative spelling is the one git prints. A junction (a symbolic link
+    elsewhere) gives the folder that holds both a second spelling here."""
+    from threatlint import git_shadow
+
+    real = tmp_path / "real"
+    real.mkdir()
+    root = committed(real, monkeypatch)
+    git(root, scratch_env(real), "update-index", "--split-index")
+    (real / "tmp").mkdir()
+    alias = tmp_path / "alias"
+    link_folder(alias, real)
+    builder = git_shadow.ShadowBuilder(base=str(alias / "tmp"))
+    monkeypatch.setattr(agent_tools, "_shadow_builder", builder)
+    try:
+        reply = agent_tools._tool_bash(str(alias / root.name), command)
+    finally:
+        builder.close()
+    assert "threatlint-git-shadow" not in reply, reply
+    assert ".git" in reply and not reply.startswith("Error"), reply
+
+
+@needs_git
 def test_given_the_tools_own_git_directory_changed_after_its_build_when_bash_runs_git_again_then_git_reads_it_as_built(
     tmp_path, monkeypatch
 ):
