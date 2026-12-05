@@ -1390,7 +1390,8 @@ function generationManifest(generation) {
  * folder since 3.12.4 (git_shadow.py OWNER_ONLY_GRANT): no inherited entry, full control for SYSTEM,
  * the Administrators group and the folder's owner (OWNER RIGHTS), so no other local account (one
  * TEMP grants Modify, as a sandbox group does on some machines) can write the tool's own git
- * directory. The test guard allows exactly this icacls call (web/tests/helpers/no-child-process.cjs).
+ * directory. The test guard allows exactly this icacls call and the /reset before it
+ * (web/tests/helpers/no-child-process.cjs).
  */
 const OWNER_ONLY_GRANT = [
   '/inheritance:r',
@@ -1403,9 +1404,14 @@ const OWNER_ONLY_GRANT = [
 /**
  * Gives folder the owner-only access list with icacls, started by its bare name through the
  * program-search rule (never from a working folder), closed input, a time limit; throws when icacls
- * cannot start or fails. Windows only (on Linux and macOS mkdtemp makes the folder 0700).
+ * cannot start or fails. Windows only (on Linux and macOS mkdtemp makes the folder 0700). First
+ * /reset removes every explicit entry (the folder then inherits its parent's): /inheritance:r
+ * removes only inherited entries and /grant:r replaces only the SIDs it names, and GitHub's Windows
+ * runner gives a new folder explicit copies of its parent's entries (CI run 47473613699), one of
+ * which (the runner's own account) would stay. The read-back (ownerOnlyFolder) stays the proof.
  */
 function protectFolder(folder) {
+  runIcacls(folder, [folder, '/reset']);
   runIcacls(folder, [folder, ...OWNER_ONLY_GRANT]);
 }
 
@@ -1465,8 +1471,8 @@ function readAccessList(folder) {
 
 /**
  * Whether the folder is nobody else's: on Windows its access list, read back, is exactly the
- * owner-only one (not trusted from the grant's exit code: an entry another account left on a folder
- * it swapped in before the grant survives icacls /grant:r); on Linux and macOS its owner is the
+ * owner-only one (not trusted from the grant's exit codes: what icacls leaves is read, whatever it
+ * reported); on Linux and macOS its owner is the
  * effective user and neither group nor other has a right. The owner SID itself is not read on
  * Windows (Node has no call for it; the command line reads it): a folder another account made is
  * owned by it, which OWNER RIGHTS then grants, and this process can then write it only as an

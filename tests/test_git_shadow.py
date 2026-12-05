@@ -917,31 +917,50 @@ def test_given_a_base_folder_another_principal_may_use_when_the_base_is_made_the
 
 
 @pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
-def test_given_an_entry_another_account_left_on_the_folder_before_the_grant_when_the_base_is_made_then_the_read_back_refuses_it(
+def test_given_an_entry_another_account_left_on_the_folder_before_the_grant_when_the_base_is_made_then_the_grant_removes_it_and_it_serves(
     tmp_path, monkeypatch
 ):
-    """icacls /grant:r replaces only the entries it names: an explicit entry another account put on
-    a folder it swapped in survives it, so the exit code proves nothing. The read-back sees four."""
+    """icacls /grant:r replaces only the entries it names, so an explicit entry for another account
+    survives it alone; the grant's /reset removes every explicit entry first, and the read-back
+    then sees exactly the owner-only list."""
     root = hand_made_repository(tmp_path)
-    (tmp_path / "parent").mkdir()
     monkeypatch.setattr(
         tempfile, "mkdtemp", lambda prefix=None, dir=None: _plain_folder(dir, f"{prefix}left")
     )
 
     def left_then_granted(base: str) -> None:
-        subprocess.run(
-            ["icacls", base, "/grant", "*S-1-1-0:(OI)(CI)M"],
-            check=True,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-        )
+        _icacls(base, "/grant", "*S-1-1-0:(OI)(CI)M")
         git_shadow.protect_folder(base)
 
     made = protected_builder(tmp_path, left_then_granted)
     try:
+        first = made.shadow_for(str(root))
+        assert git_shadow._inside(first.generation, made.base)
+        assert "WD)" not in saved_access_list(made.base)
+    finally:
+        made.close()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
+def test_given_an_entry_for_another_account_added_after_the_grant_when_the_base_is_made_then_the_read_back_refuses_it(
+    tmp_path, monkeypatch
+):
+    """The grant's exit codes prove nothing: the access list icacls leaves is read back, and a
+    fourth entry is refused."""
+    root = hand_made_repository(tmp_path)
+    monkeypatch.setattr(
+        tempfile, "mkdtemp", lambda prefix=None, dir=None: _plain_folder(dir, f"{prefix}added")
+    )
+
+    def granted_then_added(base: str) -> None:
+        git_shadow.protect_folder(base)
+        _icacls(base, "/grant", "*S-1-1-0:(OI)(CI)M")
+
+    made = protected_builder(tmp_path, granted_then_added)
+    try:
         with pytest.raises(git_shadow.NotServed):
             made.shadow_for(str(root))
-        assert os.listdir(tmp_path / "parent") == []
+        assert os.listdir(tmp_path / "protected-parent") == []
     finally:
         made.close()
 
@@ -969,14 +988,15 @@ def saved_access_list(folder: str) -> str:
 
 
 @pytest.mark.skipif(not WINDOWS, reason="an access list of Windows")
-def test_given_a_base_whose_entries_are_explicit_copies_of_its_parents_as_on_githubs_windows_runner_when_the_base_is_made_with_the_real_grant_then_it_is_refused(
+def test_given_a_base_whose_entries_are_explicit_copies_of_its_parents_as_on_githubs_windows_runner_when_the_base_is_made_with_the_real_grant_then_it_serves(
     tmp_path, monkeypatch
 ):
     """GitHub's Windows runner gives every folder made in its TEMP explicit copies of its parent's
-    entries, none marked inherited, so icacls /inheritance:r keeps them and /grant:r replaces only
-    the three it names (CI run 47473613699). Here the parent passes Authenticated Users down and the
-    stand-in for mkdtemp turns the inherited entries into explicit copies (icacls /inheritance:d);
-    the builder's own grant and read-back are real (a Python older than 3.12.4)."""
+    entries, none marked inherited, which icacls /inheritance:r keeps and /grant:r replaces only for
+    the three SIDs it names (CI run 47473613699); the grant's /reset removes them first. Here the
+    parent passes Authenticated Users down and the stand-in for mkdtemp turns the inherited entries
+    into explicit copies (icacls /inheritance:d); the builder's own grant and read-back are real (a
+    Python older than 3.12.4)."""
     root = hand_made_repository(tmp_path)
     parent = tmp_path / "protected-parent"
     parent.mkdir()
@@ -992,9 +1012,9 @@ def test_given_a_base_whose_entries_are_explicit_copies_of_its_parents_as_on_git
     monkeypatch.setattr(tempfile, "mkdtemp", explicit)
     made = protected_builder(tmp_path, git_shadow.protect_folder)
     try:
-        with pytest.raises(git_shadow.NotServed):
-            made.shadow_for(str(root))
-        assert os.listdir(parent) == []
+        first = made.shadow_for(str(root))
+        assert git_shadow._inside(first.generation, made.base)
+        assert ";AU)" not in saved_access_list(made.base)
     finally:
         made.close()
 

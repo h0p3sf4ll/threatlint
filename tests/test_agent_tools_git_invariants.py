@@ -38,8 +38,8 @@ PROCESS_STARTS = {
     ),
     ("git_shadow.py", "_run_git"): "the builder's own git; GIT_DIR names the generation",
     ("git_shadow.py", "protect_folder"): (
-        "icacls by its bare name on Windows with a Python older than 3.12.4, once per builder: "
-        "the base folder's owner-only access list"
+        "icacls by its bare name on Windows with a Python older than 3.12.4, twice per builder: "
+        "the base folder's explicit entries removed (icacls /reset), then its owner-only access list"
     ),
 }
 _STARTERS = {

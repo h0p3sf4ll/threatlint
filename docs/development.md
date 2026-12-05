@@ -622,11 +622,15 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   AppContainer capability), so the base gets an owner-only access list before
   anything is written in it (no inherited entry; SYSTEM, Administrators and
   the folder's owner): Python's own `tempfile.mkdtemp` makes it so from
-  3.12.4, an older Python and the Workbench run one `icacls` by its bare name
-  through the program-search rule, and the base is used only when it is
+  3.12.4, an older Python and the Workbench run `icacls` by its bare name
+  through the program-search rule, twice: `icacls <base> /reset` removes
+  every explicit entry first (`/inheritance:r` removes only inherited ones,
+  `/grant:r` replaces only the SIDs it names, and GitHub's Windows runner
+  gives a new folder explicit copies of its parent's entries, one of which
+  would stay), then the grant. The base is used only when it is
   still the folder made and still empty. Linux and macOS make it `0700`.
   The list is then read back, not trusted from `mkdtemp` or `icacls`'s exit
-  code: the command line reads the base's owner SID (one of the process
+  codes: the command line reads the base's owner SID (one of the process
   token's) and its access list as SDDL through ctypes
   (`src/threatlint/kernel/file_owner.py`), the Workbench reads the access
   list with `icacls <base> /save <base>\access-list` (Node has no call for

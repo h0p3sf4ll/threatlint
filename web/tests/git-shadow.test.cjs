@@ -702,12 +702,13 @@ describe('Feature: generations of the tool own git directory', () => {
   );
 
   // GitHub's Windows runner gives every folder made in its TEMP explicit copies of its parent's
-  // entries, none marked inherited, so icacls /inheritance:r keeps them and /grant:r replaces only
-  // the three it names (CI run 47473613699: SYSTEM, Administrators and the runner's own account,
-  // which stays). The stand-in for mkdtemp makes that state with icacls /inheritance:d (the one
-  // test-only icacls form the process guard allows); the builder's own grant and read-back are real.
+  // entries, none marked inherited, which icacls /inheritance:r keeps and /grant:r replaces only for
+  // the three SIDs it names (CI run 47473613699: the runner's own account stayed, and every base was
+  // refused). The grant's /reset removes them first. The stand-in for mkdtemp makes that state with
+  // icacls /inheritance:d (the one test-only icacls form the process guard allows); the builder's
+  // own grant and read-back are real.
   it(
-    "Scenario: Given Windows and a base whose entries are explicit copies of its parent's, as on GitHub's Windows runner, when the base is made with the real grant then it is refused",
+    "Scenario: Given Windows and a base whose entries are explicit copies of its parent's, as on GitHub's Windows runner, when the base is made with the real grant then the read-back sees the owner-only list and it serves",
     { skip: !WINDOWS && 'an access list of Windows' },
     async t => {
       const root = handMadeRepository(folder);
@@ -722,8 +723,9 @@ describe('Feature: generations of the tool own git directory', () => {
       });
       const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
       try {
-        await assert.rejects(made.shadowFor(root), shadow.NotServed);
-        assert.deepEqual(fs.readdirSync(parentOf()), []);
+        const first = await made.shadowFor(root);
+        assert.ok(shadow.inside(first.generation, made.base));
+        assert.equal(explicitForeignEntry(accessList(made.base)), false);
       } finally {
         made.close();
       }

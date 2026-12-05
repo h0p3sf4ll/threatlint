@@ -1372,22 +1372,27 @@ _MKDTEMP_OWNER_ONLY = not _WINDOWS or sys.version_info >= (3, 12, 4)
 def protect_folder(folder: str) -> None:
     """Gives folder the owner-only access list with icacls, started by its bare name through the
     program-search rule (never from a working folder), closed input, a time limit; raises when
-    icacls cannot start or fails. Windows with a Python older than 3.12.4 only."""
+    icacls cannot start or fails. Windows with a Python older than 3.12.4 only. First /reset
+    removes every explicit entry (the folder then inherits its parent's): /inheritance:r removes
+    only inherited entries and /grant:r replaces only the SIDs it names, and GitHub's Windows
+    runner gives a new folder explicit copies of its parent's entries (CI run 47473613699), one of
+    which (the runner's own account) would stay. The read-back (owner_only) stays the proof."""
     import subprocess
 
     from threatlint.kernel.program_search import with_program_search
 
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
-    subprocess.run(
-        ["icacls", folder, *OWNER_ONLY_GRANT],
-        cwd=folder,
-        env=with_program_search(env),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=GIT_TIMEOUT,
-        check=True,
-    )
+    for words in (("/reset",), OWNER_ONLY_GRANT):
+        subprocess.run(
+            ["icacls", folder, *words],
+            cwd=folder,
+            env=with_program_search(env),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT,
+            check=True,
+        )
 
 
 # The file each builder holds open in its base for its life (no generation has this name).
@@ -1475,9 +1480,8 @@ class ShadowBuilder:
             after = os.lstat(made)
             if not self._same_base(identity, after) or os.listdir(made):
                 raise NotServed("base")
-            # Read back, not trusted from the grant's exit code: the user's own, and on Windows
-            # exactly the owner-only access list (an entry another account left on a folder it
-            # swapped in before the grant survives icacls /grant:r).
+            # Read back, not trusted from the grant's exit codes: the user's own, and on Windows
+            # exactly the owner-only access list (what icacls leaves is read, whatever it reported).
             owner_only = self._owner_only or file_owner.owner_only_folder
             if not owner_only(made):
                 raise NotServed("base")
