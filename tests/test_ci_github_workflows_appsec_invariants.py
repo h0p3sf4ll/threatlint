@@ -654,15 +654,35 @@ def test_given_a_backslash_that_starts_no_name_when_the_pr_summary_is_built_then
 
 # The owner's decision 6 (e) of Phase 8: a name that starts with a dot or a dash counts as a
 # mention in all four posters, so "@.alice" and "@-alice" get the same zero-width space. Each row
-# is (text in the report, text filed).
+# is (text in the report, text filed). Markdown drops the backslash before a dot or a dash, so
+# "@\.alice" is drawn "@.alice" and gets the same zero-width space.
 DOT_DASH_MENTIONS = [
     ("@.alice", "@" + ZERO_WIDTH_SPACE + ".alice"),
     ("@-alice", "@" + ZERO_WIDTH_SPACE + "-alice"),
     ("&#64;.alice", "&#64;" + ZERO_WIDTH_SPACE + ".alice"),
     ("&commat;-alice", "&commat;" + ZERO_WIDTH_SPACE + "-alice"),
     ("`@.inline`", "`@" + ZERO_WIDTH_SPACE + ".inline`"),
+    ("@\\.alice", "@" + ZERO_WIDTH_SPACE + "\\.alice"),
+    ("@\\-alice", "@" + ZERO_WIDTH_SPACE + "\\-alice"),
+    ("&#64;\\.alice", "&#64;" + ZERO_WIDTH_SPACE + "\\.alice"),
+    ("`@\\-inline`", "`@" + ZERO_WIDTH_SPACE + "\\-inline`"),
 ]
-DOT_DASH_IDS = ["dot", "dash", "reference-before-dot", "named-reference-before-dash", "code-span"]
+DOT_DASH_IDS = [
+    "dot",
+    "dash",
+    "reference-before-dot",
+    "named-reference-before-dash",
+    "code-span",
+    "escaped-dot",
+    "escaped-dash",
+    "reference-before-escaped-dot",
+    "escaped-dash-in-code-span",
+]
+
+
+def _dot_dash_mentions(text):
+    """The at-signs before a name that starts with a dot or a dash, as Markdown draws it."""
+    return re.findall(r"@(?=[.-])", _rendered(text))
 
 
 @pytest.mark.parametrize("text,defused", DOT_DASH_MENTIONS, ids=DOT_DASH_IDS)
@@ -673,6 +693,7 @@ def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_its_issue_is_filed_t
 
     assert title == f"[HIGH] CR-001: Leak by {defused}"
     assert body.endswith(f"\n\n---\n\nEvidence: {defused}\n")
+    assert _dot_dash_mentions(title + body) == []
 
 
 @pytest.mark.parametrize("text,defused", DOT_DASH_MENTIONS, ids=DOT_DASH_IDS)
@@ -730,6 +751,7 @@ def test_given_a_top_issue_with_an_image_when_the_pr_summary_is_built_then_it_do
     comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
 
     assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
+    assert _dot_dash_mentions(comment) == []
 
 
 def _sarif_uploads(text):

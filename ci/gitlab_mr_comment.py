@@ -42,9 +42,9 @@ _SLASH_LINE = re.compile(r"^(\s*)/")
 # Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of a name's
 # first character counts too: GitLab user and group paths may start with "_" (@\_alice is drawn @_alice). The other
 # three posters keep the same rule.
-# A name that starts with "." or "-" counts too (@.name, @-name).
+# A name that starts with "." or "-" counts too (@.name, @-name), escaped or not (@\.name is drawn @.name).
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\_)"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\[_.-])"
 )
 
 # Markdown and HTML images load as soon as a comment is viewed, so "![" and "<img" (any case) get a zero-width

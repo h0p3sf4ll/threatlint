@@ -54,9 +54,9 @@ DEFAULT_REPORT_TYPE = "code-review"
 # Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of a name's
 # first character counts too (@\_alice is drawn @_alice). GitHub names start with a letter or digit, which no escape
 # produces; the four posters keep one rule for GitLab's and Bitbucket's names, which may start with "_".
-# A name that starts with "." or "-" counts too (@.name, @-name).
+# A name that starts with "." or "-" counts too (@.name, @-name), escaped or not (@\.name is drawn @.name).
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\_)"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\[_.-])"
 )
 
 # Markdown and HTML images load as soon as a comment is viewed, so "![" and "<img" (any case) get a zero-width

@@ -1592,15 +1592,30 @@ def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then
 
 # The owner's decision 6 (e) of Phase 8: a name that starts with a dot or a dash counts as a
 # mention in all four posters (whether GitLab or Bitbucket accept such a name could not be
-# checked offline). Each row is (text in the report, text posted).
+# checked offline). Markdown drops the backslash before a dot or a dash, so "@\.victim" is drawn
+# "@.victim" and gets the same zero-width space. Each row is (text in the report, text posted).
 _DOT_DASH_MENTIONS = [
     ("@.victim", "@" + _ZWSP + ".victim"),
     ("@-victim", "@" + _ZWSP + "-victim"),
     ("&#64;.victim", "&#64;" + _ZWSP + ".victim"),
     ("&commat;-victim", "&commat;" + _ZWSP + "-victim"),
     ("`@.inline`", "`@" + _ZWSP + ".inline`"),
+    ("@\\.victim", "@" + _ZWSP + "\\.victim"),
+    ("@\\-victim", "@" + _ZWSP + "\\-victim"),
+    ("&#64;\\.victim", "&#64;" + _ZWSP + "\\.victim"),
+    ("`@\\-inline`", "`@" + _ZWSP + "\\-inline`"),
 ]
-_DOT_DASH_IDS = ["dot", "dash", "reference-before-dot", "named-reference-before-dash", "code-span"]
+_DOT_DASH_IDS = [
+    "dot",
+    "dash",
+    "reference-before-dot",
+    "named-reference-before-dash",
+    "code-span",
+    "escaped-dot",
+    "escaped-dash",
+    "reference-before-escaped-dot",
+    "escaped-dash-in-code-span",
+]
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
@@ -1614,6 +1629,7 @@ def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_body_is_built_th
     body = module.body_for(f"# Review\n\nLeak cc {text}\n", "appsec-code-reviewer", "", {})
 
     assert f"\nLeak cc {defused}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_{.-])", _rendered(body)) is None
 
 
 # The owner's decision 6 (d) of Phase 8: what loads without a click is defused in all four

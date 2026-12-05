@@ -830,17 +830,28 @@ def _class_mutations(members):
     ]
 
 
+def _escaped_mutations(members):
+    """Drop the backslash-escape branch, then remove each member of its class in turn."""
+    whole = "\\\\[" + "".join(members) + "]"
+    return [("drop-escaped-name-start", "|" + whole + ")", ")")] + [
+        (
+            f"escaped-drops-{member}",
+            whole,
+            "\\\\[" + "".join(m for m in members if m != member) + "]",
+        )
+        for member in members
+    ]
+
+
 _GITHUB_STYLE = [
     *_LEAD,
     *_class_mutations(["A-Z", "a-z", "0-9", "_", ".", "&", "-"]),
-    ("drop-escaped-underscore", "|\\\\_)", ")"),
+    *_escaped_mutations(["_", ".", "-"]),
 ]
 _BITBUCKET = [
     *_LEAD,
     *_class_mutations(["A-Z", "a-z", "0-9", "_", "{", ".", "&", "-"]),
-    ("drop-escaped-name-start", "|\\\\[_{])", ")"),
-    ("escaped-underscore-only", "\\\\[_{]", "\\\\_"),
-    ("escaped-brace-only", "\\\\[_{]", "\\\\{"),
+    *_escaped_mutations(["_", "{", ".", "-"]),
 ]
 _CUT = [
     ("cut-drop-technical", "|\\n#{1,2} Technical", ""),
