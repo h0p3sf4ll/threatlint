@@ -120,6 +120,41 @@ def test_given_a_repository_whose_configuration_names_another_work_tree_when_run
     assert run_from(root / "src") == as_git_writes(root)
 
 
+@needs_git
+@pytest.mark.parametrize(
+    "variables", ["git-dir-and-work-tree", "work-tree-only", "ceiling-at-it", "ceiling-above"]
+)
+def test_given_git_variables_naming_other_folders_when_run_starts_at_a_top_level_or_a_plain_folder_then_they_never_move_the_root(
+    tmp_path, git_env, run_from, monkeypatch, variables
+):
+    root = repository(tmp_path, git_env)
+    other = repository(tmp_path, git_env, "other")
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    values = {
+        "git-dir-and-work-tree": {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)},
+        "work-tree-only": {"GIT_WORK_TREE": str(other)},
+        "ceiling-at-it": {"GIT_CEILING_DIRECTORIES": os.path.realpath(root)},
+        "ceiling-above": {"GIT_CEILING_DIRECTORIES": os.path.realpath(tmp_path)},
+    }[variables]
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    assert run_from(root) == as_git_writes(root)
+    assert run_from(plain) == str(plain)
+
+
+def test_given_a_top_level_reached_through_a_linked_spelling_when_run_starts_there_then_the_root_is_its_real_path_as_git_writes_it(
+    tmp_path, git_env, run_from
+):
+    root = tmp_path / "repo"
+    (root / ".git").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    folder_alias(root, alias)
+    chosen = run_from(alias)
+    assert chosen == as_git_writes(root)
+    assert chosen != str(alias)
+
+
 def test_given_a_linked_worktree_or_a_gitfile_when_run_starts_below_it_then_the_root_is_the_folder_that_holds_it(
     tmp_path, git_env, run_from
 ):
