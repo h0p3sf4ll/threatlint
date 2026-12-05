@@ -1697,33 +1697,6 @@ function pinFolder(folder) {
   return WINDOWS ? fs.openSync(folder, fs.constants.O_RDONLY | SHARE_NOTHING) : null;
 }
 
-/**
- * Whether the builder's held file (the open descriptor held) lies in the folder the path names,
- * asked while the caller's pin keeps that folder from being renamed. A pinned folder that is still
- * empty can be turned into a junction by another account that opened it for its attributes before
- * the grant (no share mode guards that access), and the held file opened through it would lie in
- * that account's folder. The native real path of the folder's entry held names the folder the
- * entry is really in (libuv opens it with no access, which no share mode refuses, and asks
- * GetFinalPathNameByHandleW, as git_shadow.py asks of the held file's own handle): it must be the
- * folder itself, under its parent's native real path, so the folder is no junction at that moment
- * and holds an entry held; that entry must be the open file (the same file number). From then on
- * the folder holds a file, so it can never become a junction (a reparse point is refused on a
- * folder that is not empty), and no folder that holds an open file can be renamed. Any failure is
- * no proof.
- */
-function heldLiesIn(folder, held) {
-  try {
-    const entry = path.join(folder, HELD_NAME);
-    const real = fs.realpathSync.native(entry);
-    const above = fs.realpathSync.native(path.dirname(folder));
-    if (normcase(real) !== normcase(path.join(above, path.basename(folder), HELD_NAME)))
-      return false;
-    return sameFile(fs.fstatSync(held, { bigint: true }), fs.lstatSync(entry, { bigint: true }));
-  } catch {
-    return false;
-  }
-}
-
 function createShadowBuilder({
   base: parent = null,
   user = [],
@@ -1756,8 +1729,7 @@ function createShadowBuilder({
   // profile's own temporary folder), and must be writable: a build writes every generation there.
   // Its identity is taken from the path mkdtemp returned, before anything follows a link, so a
   // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it is
-  // pinned (pinFolder) from before its grant until the builder holds its file in it (proved by
-  // heldLiesIn while pinned), gets the
+  // pinned (pinFolder) from before its grant until the builder holds its file in it, gets the
   // owner-only access list before anything is written in it, and is used only when it is
   // still the folder mkdtemp made (the same file number, not a link) and still empty: another
   // account that TEMP lets write could swap or fill it before the grant. Before every build and
@@ -1856,11 +1828,6 @@ function createShadowBuilder({
           throw error;
         }
         // Opened in the same folder: one swapped in before the open would have another number.
-        if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
-        // The held file lies in this folder (heldLiesIn), proved while the pin still keeps it from
-        // being renamed, so the held file pins the folder from now on (Windows renames no folder
-        // that holds an open file, and a folder that holds a file cannot become a junction).
-        if (windows && !heldLiesIn(made, held)) throw new NotServed('base');
         if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
         // The pin also keeps every other program, the listing below included, from opening the
         // folder: closed now.
