@@ -531,8 +531,8 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   builder's base) and `GIT_WORK_TREE` naming the folder, so it reads no
   repository's configuration and answers in every folder shape. The folder
   is checked at every search (a plain, empty folder) and made again when it
-  is not; when the builder cannot make its base (no temporary folder, or one
-  it cannot write), the Grep tool answers with the Bash tool's outside
+  is not; when the builder cannot make its base (no temporary folder, one
+  it cannot write, or on Windows no private parent), the Grep tool answers with the Bash tool's outside
   refusal, never the error's own text.
 - Windows (decision 7): git walks through a junction when it lists or
   searches untracked files, so in a folder that holds a link to a folder
@@ -610,74 +610,85 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   folder of a larger repository (a monorepo's package) gets no git history,
   blame or status through the tools: the enclosing repository is outside the
   selected folder. Select the repository's root to review with git.
-- Where the folder lives: a base folder of the builder's own in the system's
-  temporary folder, made at the first git call and removed at exit. In the
-  hosted Workbench that is the profile's own temporary folder (the profile
-  worker sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where
-  the clones also live, each in a folder of its own: the builder checks that
-  its base is writable and that each reviewed folder and the base lie outside
-  each other, compared by their real paths (every link resolved, and on
-  Windows a short 8.3 name written long, so two spellings of one folder are
-  one folder). On Windows no other local account may write the base: TEMP can
-  grant Modify to other accounts (a sandbox group did on the machine where
-  this was measured, and the user's `LOCALAPPDATA` grants full control to an
-  AppContainer capability), so the base gets an owner-only access list before
-  anything is written in it (no inherited entry; SYSTEM, Administrators and
-  the folder's owner): Python's own `tempfile.mkdtemp` makes it so from
-  3.12.4, an older Python and the Workbench run `icacls` by its bare name
-  through the program-search rule, twice: `icacls <base> /reset` removes
-  every explicit entry first (`/inheritance:r` removes only inherited ones,
+- Where the folder lives: a base folder of the builder's own, made at the
+  first git call and removed at exit. The builder checks that its base is
+  writable and that each reviewed folder and the base lie outside each
+  other, compared by their real paths (every link resolved, and on Windows
+  a short 8.3 name written long, so two spellings of one folder are one
+  folder). On Linux and macOS the base is made with `mkdtemp` in the
+  system's temporary folder, `0700`, and the sticky bit of `/tmp` keeps
+  other users from renaming it; in the hosted Workbench that is the
+  profile's own temporary folder (the profile worker sets `TMPDIR`, `TEMP`
+  and `TMP` to it before anything starts), where the clones also live,
+  each in a folder of its own.
+- On Windows the base is made only in a private parent (the owner's answer
+  of 2026-12-05, "Yes, private folder"): a folder that no account but the
+  user, SYSTEM and Administrators can write or delete entries in. A folder
+  is private when it is a plain folder (not a link or a junction) whose
+  access list, read without following a link, gives nobody else a right to
+  add a file or a folder, delete an entry or the folder, write its
+  attributes or extended attributes, or change its list or owner (an entry
+  only children inherit counts too; OWNER RIGHTS and CREATOR OWNER count as
+  the user; deny entries are ignored; a list that cannot be read is not
+  private), and the same holds for each folder above it up to the profile
+  folder or the drive root, whichever comes first. The candidates, in
+  order: the temporary folder (TEMP) if it is private; otherwise
+  `<profile>\.threatlint\git-shadow`, made once and checked at each
+  builder's first use: the profile folder and `.threatlint` (made plain
+  when it is missing, so it takes the profile folder's entries) must be
+  private, and the folder itself must carry the owner-only access list
+  the base gets (made so by Python's own `mkdir` with mode `0o700` from
+  3.12.4, otherwise, or when it was left with another list, by the two
+  `icacls` calls below). If neither is private, or the user's SID cannot be
+  read, every git tool gives the outside refusal. The command line reads
+  each list and its own SID through ctypes
+  (`src/threatlint/kernel/file_owner.py`). Node has no call for either: the
+  Workbench reads its SID with `whoami /user /fo csv /nh`, started by its
+  absolute path under `SystemRoot`, and each list with `icacls <folder>
+  /save <private folder>\access-list-<random> /L`; a list saved into a
+  folder another account may write could be rewritten before it is read,
+  so the Workbench makes and checks the private folder on every Windows
+  machine, TEMP private or not, and reads TEMP's list into it. On the
+  machine where this was measured TEMP lets a sandbox group and a machine
+  account write it and delete its entries, and `LOCALAPPDATA` gives an
+  AppContainer capability full control, so nothing under it is private;
+  the profile folder gives other SIDs at most traverse, so both runtimes
+  use `C:\Users\<user>\.threatlint\git-shadow` there. A private folder
+  made by an elevated run belongs to Administrators, so a later run that
+  is not elevated cannot use it and gets the outside refusal until that
+  folder is removed (argued, not measured).
+- In that parent the base gets an owner-only access list before anything
+  is written in it (no inherited entry; SYSTEM, Administrators and the
+  folder's owner): Python's own `tempfile.mkdtemp` makes it so from 3.12.4,
+  an older Python and the Workbench run `icacls` by its bare name through
+  the program-search rule, twice: `icacls <base> /reset` removes every
+  explicit entry first (`/inheritance:r` removes only inherited ones,
   `/grant:r` replaces only the SIDs it names, and GitHub's Windows runner
   gives a new folder explicit copies of its parent's entries, one of which
-  would stay), then the grant. Every `icacls` call on the base ends with
-  `/L`, so it acts on the entry the path names: `icacls` follows a symbolic
-  link to a folder without it (it never follows a junction), and another
-  account that may rename entries of TEMP could otherwise swap the folder
-  for a link to a protected folder of this user's while `icacls` starts and
-  have `/reset` open that folder. The base is used only when it is
-  still the folder made and still empty. Linux and macOS make it `0700`.
-  The list is then read back, not trusted from `mkdtemp` or `icacls`'s exit
-  codes: the command line reads the base's owner SID (one of the process
-  token's) and its access list as SDDL through ctypes
-  (`src/threatlint/kernel/file_owner.py`), the Workbench reads the access
-  list with `icacls <base> /save <base>\access-list` (Node has no call for
-  either; it reads no owner); the list must be protected and hold exactly
-  SYSTEM, Administrators and OWNER RIGHTS with full control, and on Linux
-  and macOS the base must be the effective user's with no right for group
-  or other. The base's identity is taken from the path `mkdtemp` returned,
-  before anything follows a link, and before every build and every
-  hand-out the base must still be that folder (the same file number, not a
-  link), or the tools give the outside refusal; it is never rebuilt into a
-  replacement. Each builder holds the file `held` open in its base for its
-  life: Windows renames no folder that holds an open file, so neither the
-  base nor TEMP above it can be moved away and replaced while it lives.
-  Holding the file proves nothing unless it was opened in the folder
-  `mkdtemp` made, so the Workbench pins that folder first: from before the
-  grant until the file is open it holds a handle to the base that shares
-  nothing (libuv's `UV_FS_O_EXLOCK`), checks that the handle is the folder
-  `mkdtemp` made and that the path still names it, not a link, and nobody
-  can rename the base meanwhile; the grant and the held file both reach the
-  folder `mkdtemp` made. The pin does not stop another account that opened
-  the still empty folder for its attributes alone before the grant (no
-  share mode guards that access) from turning it into a junction for the
-  held file's open, so while the pin is still open the Workbench asks the
-  native real path of the base's entry `held` (libuv opens it with no
-  access and asks `GetFinalPathNameByHandleW`) and requires it to name that
-  entry in the base itself, under the parent's native real path, and the
-  entry to be the file it holds open (the same file number); only then is
-  the pin closed. A junction gives its target's path, an empty base gives
-  no entry, and the base is never renamed. The command line,
-  which holds no pin, reads the folder of the held file from the file's own
-  handle (`GetFinalPathNameByHandleW` through ctypes) and requires it to be
-  the base's real path, so a link put in the base's place for the open (or,
-  before Python 3.12.4, a junction made of the folder itself) is refused.
-  Once the held file is in the base, the base is never empty again and can
-  never become a junction. The access list is read back only once the builder
-  holds that file, so the folder read is that folder too, not one put in its
-  place for the read alone. The command line reads the owner and the list
-  through a handle it opens on the entry itself and requires the owner to
-  be one of the process's SIDs, so another account's link or folder put in
-  the base's place is refused.
+  would stay), then the grant. Every `icacls` call ends with `/L`, so it
+  acts on the entry the path names: `icacls` follows a symbolic link to a
+  folder without it (it never follows a junction). The list is then read
+  back, not trusted from `mkdtemp` or `icacls`'s exit codes: the command
+  line reads the base's owner SID (one of the process token's) and its
+  access list as SDDL through ctypes, the Workbench reads the access list
+  with `icacls <base> /save <base>\access-list` (it reads no owner); the
+  list must be protected and hold exactly SYSTEM, Administrators and OWNER
+  RIGHTS with full control, and on Linux and macOS the base must be the
+  effective user's with no right for group or other. The base's identity
+  is taken from the path `mkdtemp` returned, before anything follows a
+  link; it is used only when it is still that folder and still empty, and
+  before every build and every hand-out it must still be that folder (the
+  same file number, not a link), or the tools give the outside refusal; it
+  is never rebuilt into a replacement. Because no other account may
+  rename, add or delete entries in a private parent, the timing guards of
+  parts 4, 6 and 7 are gone: the file `held` each builder kept open in its
+  base, the Workbench's exclusive-lock pin of the folder before its grant,
+  and the proofs that the held file lay in the base (the Workbench's
+  native real path, the command line's read of the file's handle). A base
+  that is refused is removed recursively; nobody else can write it or turn
+  it into a junction, so the removal follows no link another account
+  planted (`fs.rmSync` and the command line's `remove_tree` remove a link
+  they meet as a link).
   Both builders record every folder and file of a generation from the bytes
   they wrote (never read back), check before any git starts that the disk
   holds exactly those, and check again after git has listed the index
@@ -718,9 +729,10 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   (the real path, with forward slashes on Windows).
 - Approved by the owner on 2026-12-04: (a) the root rule of the item above;
   (b) on Windows the builder's base stays in the temporary folder with an
-  owner-only access list; (c) the tool's configuration sets
-  `core.commitGraph=false`; (d) every generation's files are hashed and
-  compared with the record before every git start.
+  owner-only access list (replaced on 2026-12-05 by the private parent
+  above: the temporary folder only when it is private); (c) the tool's
+  configuration sets `core.commitGraph=false`; (d) every generation's files
+  are hashed and compared with the record before every git start.
 - What changes for an honest repository: whatever its own configuration
   shaped is gone (filter and text-conversion drivers do not run, pretty
   aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
