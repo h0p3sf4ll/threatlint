@@ -66,7 +66,11 @@
  * one folder's access list (no /T) and starts nothing. The builder then reads that list back with a
  * second call, also allowed: icacls by its bare name, started directly, with the folder, '/save' and
  * the file 'access-list' directly in that folder (no /T), which writes that one folder's access
- * list as SDDL into that file and changes nothing. Any other icacls call is refused.
+ * list as SDDL into that file and changes nothing. One test-only form is allowed too: icacls by its
+ * bare name, started directly, with the folder and '/inheritance:d' and nothing else (no /T), which
+ * turns that one folder's inherited entries into explicit copies of them, the state GitHub's
+ * Windows runner gives every folder made in its TEMP; git-shadow.test.cjs reproduces the runner's
+ * refused base with it. Any other icacls call is refused.
  *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
@@ -230,6 +234,14 @@ function isReadBack(args) {
 }
 
 /**
+ * True for the test-only form that turns one folder's inherited entries into explicit copies: the
+ * folder and '/inheritance:d', nothing else (see the header).
+ */
+function isExplicitCopies(args) {
+  return args.length === 2 && args[1] === '/inheritance:d';
+}
+
+/**
  * Why an icacls call is not the builder's owner-only grant or its read-back (see the header), or
  * null. file is what the call starts, args its arguments.
  */
@@ -240,7 +252,7 @@ function icaclsProblem(file, args) {
   const grant =
     args.length === OWNER_ONLY_GRANT.length + 1 &&
     OWNER_ONLY_GRANT.every((word, index) => args[index + 1] === word);
-  if (!grant && !isReadBack(args)) return refused;
+  if (!grant && !isReadBack(args) && !isExplicitCopies(args)) return refused;
   const folder = args[0];
   if (!isAbsoluteEntry(folder)) return refused;
   const real = realLocation(folder);
