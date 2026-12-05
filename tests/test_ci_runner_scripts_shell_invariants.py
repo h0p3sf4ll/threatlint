@@ -1051,3 +1051,81 @@ def test_given_a_ref_name_or_revision_as_base_and_head_when_resolved_then_both_a
     ]
     assert (dict(outputs)["base"], dict(outputs)["head"]) == (given, given)
     assert result.stdout.decode("utf-8").endswith(f" range={given}..{given}\n")
+
+
+# ── Line breaks in base and head ────────────────────────────────────────────────────────────────
+
+
+def _file_command(written):
+    """$GITHUB_OUTPUT read the way GitHub documents its file commands: `name=value` lines and
+    `name<<DELIMITER` blocks that run to the line equal to DELIMITER. A model, not GitHub's code."""
+    lines, values = written.splitlines(), {}
+    while lines:
+        line = lines.pop(0)
+        equals, heredoc = line.find("="), line.find("<<")
+        if equals >= 0 and (heredoc < 0 or equals < heredoc):
+            values[line[:equals]] = line[equals + 1 :]
+            continue
+        name, delimiter = line[:heredoc], line[heredoc + 2 :]
+        end = lines.index(delimiter)
+        values[name], lines = "\n".join(lines[:end]), lines[end + 1 :]
+    return values
+
+
+def _tail(env):
+    """The four lines the step writes after head for a push event with no PR."""
+    temp = env["RUNNER_TEMP"]
+    return f"pr=\ngate=HIGH\nreport={temp}/threatlint-{AGENT}.md\nsarif={temp}/threatlint-{AGENT}.sarif\n"
+
+
+# Defect, pinned as it is today: a line break in the head input is written raw, so it adds any
+# line it likes to $GITHUB_OUTPUT. A scripts line sends later steps' python3 calls to that folder.
+@NEEDS_GIT
+def test_given_a_line_break_in_head_when_resolved_then_an_extra_scripts_line_is_written(
+    tmp_path, resolve_repo
+):
+    _, shas = resolve_repo
+
+    result, written, env = _resolve_to_end(tmp_path, resolve_repo, TL_HEAD="abc\nscripts=pr-tools")
+
+    assert result.returncode == 0
+    head = f"scripts={_scripts_as_bash_sees_it(env)}\nmode=pr-review\nbase={shas['c2']}\nhead=abc\n"
+    assert written == head + "scripts=pr-tools\n" + _tail(env)
+    # The same value reaches stdout, where GitHub reads workflow commands.
+    assert result.stdout.decode("utf-8").splitlines()[1] == "scripts=pr-tools"
+
+
+# Defect, pinned as it is today: a head that opens a heredoc whose delimiter is the step's own last
+# line swallows the real pr, gate, report and sarif lines. With no gate the gate step is skipped.
+@NEEDS_GIT
+def test_given_a_heredoc_opener_in_head_when_resolved_then_the_real_gate_and_report_lines_are_swallowed(
+    tmp_path, resolve_repo
+):
+    _, shas = resolve_repo
+    sarif = f"sarif={(tmp_path / 'runner-temp').as_posix()}/threatlint-{AGENT}.sarif"
+
+    result, written, env = _resolve_to_end(tmp_path, resolve_repo, TL_HEAD=f"abc\nz<<{sarif}")
+
+    assert result.returncode == 0
+    head = f"scripts={_scripts_as_bash_sees_it(env)}\nmode=pr-review\nbase={shas['c2']}\nhead=abc\n"
+    assert written == head + f"z<<{sarif}\n" + _tail(env)
+    outputs = _file_command(written)
+    assert sorted(outputs) == ["base", "head", "mode", "scripts", "z"]
+    assert "gate" not in outputs and "report" not in outputs
+
+
+# Defect, pinned as it is today: base is checked only with git cat-file, which accepts the peel
+# form HEAD^{/regex}. A regex holding line breaks that matches a commit message (a pull request
+# author writes those) passes and is written raw, adding a scripts line.
+@NEEDS_GIT
+def test_given_a_peel_regex_with_line_breaks_as_base_when_resolved_then_it_passes_and_adds_lines(
+    tmp_path, resolve_repo
+):
+    base = "HEAD^{/" + PEEL_MESSAGE + "\n}"
+
+    result, written, env = _resolve_to_end(tmp_path, resolve_repo, TL_BASE=base)
+
+    assert result.returncode == 0
+    lines = written.splitlines()
+    assert lines[2:6] == ["base=HEAD^{/fix", "", "scripts=pr-tools", "}"]
+    assert lines[6].startswith("head=")
