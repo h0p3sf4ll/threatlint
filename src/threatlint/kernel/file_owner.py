@@ -9,8 +9,7 @@ process creates), and the access list must be exactly the three entries Python's
 folder since 3.12.4 (protected, full control for SYSTEM, Administrators and OWNER RIGHTS, inherited
 by children), read back as SDDL instead of trusting icacls's exit code. Every error answers False:
 an entry that cannot be read is nobody's. The Workbench reads the same access list with icacls
-/save (web/lib/git-shadow.cjs). open_file_folder names the folder that holds an open file, read
-from its handle on Windows, so the builder can prove its held file lies in its base.
+/save (web/lib/git-shadow.cjs).
 
 private_dacl judges whether a folder's access list lets nobody but the user, SYSTEM and
 Administrators write it (the parent of the base on Windows must be private); access_list reads a
@@ -292,43 +291,6 @@ def _windows_security(path: str, *, with_dacl: bool) -> tuple[str | None, str | 
             kernel32.LocalFree(descriptor.value)
     finally:
         kernel32.CloseHandle(handle)
-
-
-def open_file_folder(file) -> str | None:
-    """On Windows the folder that holds the open file object file, read from its handle
-    (GetFinalPathNameByHandleW: long names, every link resolved, without the \\\\?\\ prefix, as
-    os.path.realpath writes a folder), so a link or a folder swapped in after the open cannot
-    change the answer; None on Linux and macOS (no such call) or when it cannot be read. The git
-    builder compares it with its base's real path: a file opened through a link put in the base's
-    place for the open lies in the link's target."""
-    if not _WINDOWS:
-        return None
-    import msvcrt
-
-    ctypes, wintypes, kernel32, _advapi32 = _windows_api()
-    final = kernel32.GetFinalPathNameByHandleW
-    final.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
-    final.restype = wintypes.DWORD
-    try:
-        handle = msvcrt.get_osfhandle(file.fileno())
-    except (OSError, ValueError):
-        return None
-    size = 512
-    while True:
-        buffer = ctypes.create_unicode_buffer(size)
-        length = final(handle, buffer, size, 0)
-        if length == 0:
-            return None
-        if length < size:
-            break
-        size = length + 1
-    path = buffer.value
-    unc, local = "\\\\?\\UNC\\", "\\\\?\\"
-    if path.startswith(unc):
-        path = "\\\\" + path[len(unc) :]
-    elif path.startswith(local):
-        path = path[len(local) :]
-    return os.path.dirname(path)
 
 
 def access_list(path: str) -> str | None:
