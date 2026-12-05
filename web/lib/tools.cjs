@@ -753,9 +753,10 @@ let shadowBuilder = null;
 /**
  * The process's builder, made at the first git call (git-shadow.cjs loads on first use). Its base
  * is a folder of its own in os.tmpdir(), which in the hosted Workbench is the profile's own
- * temporary folder (profile-worker.cjs sets TMPDIR, TEMP and TMP before anything starts); the
- * builder checks that it is writable, and each call that the root and the base lie outside each
- * other.
+ * temporary folder (profile-worker.cjs sets TMPDIR, TEMP and TMP before anything starts); on
+ * Windows only in a private parent (the temporary folder when nobody but the user, SYSTEM and
+ * Administrators may write it, otherwise <profile>\.threatlint\git-shadow); the builder checks
+ * that it is writable, and each call that the root and the base lie outside each other.
  */
 function shadowBuilderOfProcess() {
   if (shadowBuilder === null) shadowBuilder = require('./git-shadow.cjs').createShadowBuilder();

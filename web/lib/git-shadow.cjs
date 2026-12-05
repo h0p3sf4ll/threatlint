@@ -1577,6 +1577,108 @@ function ownerOnlyFolder(folder, windows) {
   return info.isDirectory() && info.uid === process.geteuid() && (info.mode & 0o077) === 0;
 }
 
+// The folder of the user's own that holds the base on Windows (and, in the Workbench, the access
+// lists it reads), under the profile folder: <profile>\.threatlint\git-shadow. git_shadow.py's
+// PRIVATE_FOLDER is the same.
+const PRIVATE_FOLDER = ['.threatlint', 'git-shadow'];
+
+/** The two places the base may be made on Windows: the temporary folder and the profile folder. */
+const defaultPlaces = () => ({ temp: os.tmpdir(), home: os.homedir() });
+
+// whoami's words for the user's name and SID, and what it prints with them, each quoted.
+const WHOAMI_ARGS = ['/user', '/fo', 'csv', '/nh'];
+const WHOAMI_USER = /^"[^"\r\n]*","(S-1-[0-9]+(?:-[0-9]+)+)"\s*$/;
+
+/**
+ * On Windows the process's own user SID, read with whoami (Node has no call for it) started by its
+ * absolute path under SystemRoot (a bare name could find another whoami on PATH, Git's for one),
+ * closed input, a time limit; null when it cannot be read. The test guard allows exactly this call
+ * (web/tests/helpers/no-child-process.cjs).
+ */
+function currentUserSid() {
+  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+  if (!root || !/^[A-Za-z]:[\\/]/.test(root)) return null;
+  try {
+    const { withProgramSearch } = require('./program-search.cjs');
+    const env = {};
+    for (const key of ['SystemRoot', 'SYSTEMROOT', 'WINDIR'])
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    const printed = require('node:child_process').execFileSync(
+      path.join(root, 'System32', 'whoami.exe'),
+      WHOAMI_ARGS,
+      {
+        env: withProgramSearch(env),
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: GIT_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'latin1',
+      },
+    );
+    const match = WHOAMI_USER.exec(printed.trim());
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A folder's own access list as SDDL, read with icacls /save into a file of a random name in into
+ * (a private folder: a file another account could write would let it answer for the list), which is
+ * removed again; '' when icacls wrote something else. Throws when icacls cannot start or fails.
+ * Windows only. The call ends with ON_THE_ENTRY: the list of the entry the path names, never of a
+ * link's target.
+ */
+function readAccessListInto(folder, into) {
+  const saved = path.join(into, `${ACCESS_LIST_FILE}-${crypto.randomBytes(8).toString('hex')}`);
+  try {
+    runIcacls(into, [folder, '/save', saved, ON_THE_ENTRY]);
+    const lines = fs
+      .readFileSync(saved)
+      .toString('utf16le')
+      .split(String.fromCharCode(0xfeff))
+      .join('')
+      .split(/\r?\n/);
+    // The folder's name (empty for a drive's root), its list, and the end of the last line.
+    return lines.length === 3 && lines[2] === '' ? lines[1] : '';
+  } finally {
+    fs.rmSync(saved, { force: true });
+  }
+}
+
+/**
+ * Whether folder and each folder above it, up to the profile folder home or the drive root,
+ * whichever comes first, is a plain folder (not a link) whose access list, read without following a
+ * link (readList), lets nobody but the user, SYSTEM and Administrators write it (privateDacl). The
+ * profile folder is found by its identity, so another spelling of it (an 8.3 short name) stops the
+ * walk too. Any error answers false (git_shadow.py private_chain).
+ */
+function privateChain(folder, home, user, readList) {
+  const quietly = file => {
+    try {
+      return fs.lstatSync(file, { bigint: true });
+    } catch {
+      return null;
+    }
+  };
+  const homeInfo = quietly(home);
+  let current = path.resolve(folder);
+  for (;;) {
+    const info = quietly(current);
+    if (info === null || info.isSymbolicLink() || !info.isDirectory()) return false;
+    let sddl;
+    try {
+      sddl = readList(current);
+    } catch {
+      return false;
+    }
+    if (!privateDacl(sddl, user)) return false;
+    if (homeInfo !== null && sameFile(info, homeInfo)) return true;
+    const above = path.dirname(current);
+    if (above === current) return true;
+    current = above;
+  }
+}
+
 // The file each builder holds open in its base for its life (no generation has this name).
 const HELD_NAME = 'held';
 
@@ -1630,6 +1732,9 @@ function createShadowBuilder({
   protectFolder: protect = protectFolder,
   ownerOnly = folder => ownerOnlyFolder(folder, windows),
   windows = WINDOWS,
+  places = defaultPlaces,
+  userSid = currentUserSid,
+  readList = readAccessListInto,
 } = {}) {
   let base = null;
   const queues = new Map();
@@ -1646,7 +1751,8 @@ function createShadowBuilder({
     LIVE_BASES.delete(removeBase);
   };
 
-  // The base is made in parent, or in os.tmpdir() at the first build (in the hosted Workbench the
+  // The base is made in parent (the tests and the benchmark name one), or at the first build in the
+  // private parent (privateParent: os.tmpdir() on Linux and macOS, in the hosted Workbench the
   // profile's own temporary folder), and must be writable: a build writes every generation there.
   // Its identity is taken from the path mkdtemp returned, before anything follows a link, so a
   // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it is
@@ -1669,9 +1775,65 @@ function createShadowBuilder({
     // that right) could put a folder of its own in its place: refused, never built into.
     if (now === null || !sameBase(now)) throw new NotServed('base');
   }
+
+  /**
+   * <home>\.threatlint\git-shadow (PRIVATE_FOLDER), made once and checked at every builder's first
+   * use: a plain folder (not a link) whose access list, read back (ownerOnly), is the owner-only
+   * one the base gets (protect gives it when it is not: at its making, or when it was left with
+   * another list), under .threatlint (made plain when it is missing, so it takes the profile
+   * folder's entries) and the profile folder, which must both be private. The folder is checked
+   * first because the lists of the folders above it are read into it (icacls /save writes a file).
+   * Throws NotServed('base') otherwise.
+   */
+  function privateFolder(home, user) {
+    const top = path.join(home, PRIVATE_FOLDER[0]);
+    const folder = path.join(top, PRIVATE_FOLDER[1]);
+    const plainFolder = file => {
+      const info = fs.lstatSync(file, { bigint: true });
+      if (info.isSymbolicLink() || !info.isDirectory()) throw new NotServed('base');
+      return info;
+    };
+    try {
+      plainFolder(home);
+      if (!fs.existsSync(top)) fs.mkdirSync(top);
+      plainFolder(top);
+      if (!fs.existsSync(folder)) fs.mkdirSync(folder);
+      const made = plainFolder(folder);
+      if (!ownerOnly(folder)) {
+        protect(folder);
+        if (!ownerOnly(folder)) throw new NotServed('base');
+      }
+      if (!sameFile(made, plainFolder(folder))) throw new NotServed('base');
+      if (!privateChain(top, home, user, each => readList(each, folder)))
+        throw new NotServed('base');
+    } catch (error) {
+      if (error instanceof NotServed) throw error;
+      throw new NotServed('base');
+    }
+    return folder;
+  }
+
+  /**
+   * The folder the base is made in when no parent is named: os.tmpdir() on Linux and macOS, where
+   * mkdtemp makes the base 0700 and the sticky bit of /tmp keeps other users from renaming it (the
+   * hosted Workbench's is the profile's own). On Windows a parent no account but the user, SYSTEM
+   * and Administrators can write or delete entries in (privateChain): the temporary folder if it is
+   * private, otherwise the private folder of the user's (privateFolder), which the Workbench makes
+   * in either case, because it reads the temporary folder's list into it. Throws NotServed('base')
+   * when neither is private or the user's SID cannot be read.
+   */
+  function privateParent() {
+    if (!windows) return os.tmpdir();
+    const { temp, home } = places();
+    const user = userSid();
+    if (!user) throw new NotServed('base');
+    const folder = privateFolder(home, user);
+    return privateChain(temp, home, user, each => readList(each, folder)) ? temp : folder;
+  }
+
   function baseFolder() {
     if (base === null) {
-      const made = fs.mkdtempSync(path.join(parent ?? os.tmpdir(), 'threatlint-git-shadow-'));
+      const made = fs.mkdtempSync(path.join(parent ?? privateParent(), 'threatlint-git-shadow-'));
       let real;
       let pin = null;
       try {
@@ -1870,6 +2032,9 @@ module.exports = {
   createShadowBuilder,
   protectFolder,
   privateDacl,
+  PRIVATE_FOLDER,
+  currentUserSid,
+  readAccessListInto,
   inside,
   indexNameRefused,
   parseListing,

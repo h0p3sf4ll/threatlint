@@ -1496,17 +1496,254 @@ describe('Feature: generations of the tool own git directory', () => {
   // Where a builder that is given no parent makes its base: in the temporary folder, made 0700 by
   // mkdtemp on Linux and macOS (the sticky bit of /tmp keeps other users from renaming it; the
   // hosted Workbench's is the profile's own).
-  it('Scenario: Given no parent named when the base is made then it lies directly in the temporary folder', () => {
-    const made = shadow.createShadowBuilder({ listIndex: NO_ENTRIES });
+  it(
+    'Scenario: Given no parent named when the base is made then it lies directly in the temporary folder',
+    { skip: WINDOWS && 'on Windows the base is made only in a private parent (rows below)' },
+    () => {
+      const made = shadow.createShadowBuilder({ listIndex: NO_ENTRIES });
+      try {
+        const { base } = made;
+        assert.equal(
+          normcaseOf(path.dirname(base)),
+          normcaseOf(fs.realpathSync.native(os.tmpdir())),
+        );
+        assert.ok(path.basename(base).startsWith('threatlint-git-shadow-'));
+        if (!WINDOWS) assert.equal(fs.lstatSync(base).mode & 0o777, 0o700);
+      } finally {
+        made.close();
+      }
+    },
+  );
+
+  // The private parent of the base on Windows (the owner's decision of 2026-12-05): the rows run
+  // the Windows rules on every system with stand-ins for the places, the user's SID, the read of an
+  // access list (OPEN_SDDL for each folder named open, OWNER_ONLY_SDDL for every other), the grant
+  // and the read-back; the folders are real.
+  const FAKE_USER = 'S-1-5-21-1000-2000-3000-1001';
+  const OWNER_ONLY_SDDL = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)';
+  // TEMP as measured on this machine: a sandbox group may write it and delete its entries.
+  const OPEN_SDDL = `D:PAI(A;OICI;0x1301ff;;;S-1-5-21-1000-2000-3000-1004)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${FAKE_USER})`;
+  const placesBuilder = (temp, home, open = [], options = {}) => {
+    const opened = new Set(open.map(each => normcaseOf(each)));
+    const reads = [];
+    const made = shadow.createShadowBuilder({
+      listIndex: NO_ENTRIES,
+      windows: true,
+      places: () => ({ temp, home }),
+      userSid: () => FAKE_USER,
+      readList: (each, into) => {
+        assert.ok(fs.lstatSync(into).isDirectory(), into);
+        reads.push(normcaseOf(each));
+        return opened.has(normcaseOf(each)) ? OPEN_SDDL : OWNER_ONLY_SDDL;
+      },
+      protectFolder: () => {},
+      ownerOnly: () => true,
+      ...options,
+    });
+    return { made, reads };
+  };
+  const profileWithTemp = (...parts) => {
+    const home = path.join(folder, 'profile');
+    const temp = path.join(home, ...(parts.length ? parts : ['Temp']));
+    fs.mkdirSync(temp, { recursive: true });
+    return { home, temp };
+  };
+  const privateFolderOf = home => path.join(home, ...shadow.PRIVATE_FOLDER);
+  const sameFolder = (left, right) =>
+    normcaseOf(fs.realpathSync.native(left)) === normcaseOf(fs.realpathSync.native(right));
+
+  it('Scenario: Given Windows and a private temporary folder when the base is made then it lies there, and the private folder the lists are read into is made too', () => {
+    const { home, temp } = profileWithTemp('AppData', 'Local', 'Temp');
+    const { made, reads } = placesBuilder(temp, home);
     try {
-      const { base } = made;
-      assert.equal(normcaseOf(path.dirname(base)), normcaseOf(fs.realpathSync.native(os.tmpdir())));
-      assert.ok(path.basename(base).startsWith('threatlint-git-shadow-'));
-      if (!WINDOWS) assert.equal(fs.lstatSync(base).mode & 0o777, 0o700);
+      assert.ok(sameFolder(path.dirname(made.base), temp));
+      assert.ok(fs.lstatSync(privateFolderOf(home)).isDirectory());
+      const top = path.join(home, '.threatlint');
+      const walked = [top, home, temp, path.dirname(temp), path.dirname(path.dirname(temp)), home];
+      assert.deepEqual(
+        reads,
+        walked.map(each => normcaseOf(each)),
+      );
     } finally {
       made.close();
     }
   });
+
+  for (const open of ['temp', 'local', 'profile-parent-only'])
+    it(`Scenario: Given Windows and a folder another account may write on the temporary folder's way up (${open}) when the base is made then only one up to the profile folder moves it`, () => {
+      const { home, temp } = profileWithTemp('AppData', 'Local', 'Temp');
+      const named = { temp, local: path.dirname(temp), 'profile-parent-only': folder }[open];
+      const { made } = placesBuilder(temp, home, [named]);
+      try {
+        const expected = open === 'profile-parent-only' ? temp : privateFolderOf(home);
+        assert.ok(sameFolder(path.dirname(made.base), expected));
+      } finally {
+        made.close();
+      }
+    });
+
+  for (const rootOpen of [false, true])
+    it(`Scenario: Given Windows and a temporary folder outside the profile folder (the drive root ${rootOpen ? 'open' : 'private'}) when the base is made then every folder up to the drive root counts`, () => {
+      const home = path.join(folder, 'profile');
+      fs.mkdirSync(home);
+      const temp = path.join(folder, 'elsewhere', 'Temp');
+      fs.mkdirSync(temp, { recursive: true });
+      const { root } = path.parse(path.resolve(folder));
+      const { made, reads } = placesBuilder(temp, home, rootOpen ? [root] : []);
+      try {
+        const expected = rootOpen ? privateFolderOf(home) : temp;
+        assert.ok(sameFolder(path.dirname(made.base), expected));
+        assert.ok(reads.includes(normcaseOf(root)));
+      } finally {
+        made.close();
+      }
+    });
+
+  for (const open of ['profile', 'threatlint'])
+    it(`Scenario: Given Windows and neither the temporary folder nor the private folder private (${open} open) when the base is made then it is refused and no base is made`, () => {
+      const { home, temp } = profileWithTemp();
+      const named = open === 'profile' ? home : path.join(home, '.threatlint');
+      const { made } = placesBuilder(temp, home, [temp, named]);
+      try {
+        assert.throws(() => made.base, { name: 'NotServed', reason: 'base' });
+        assert.deepEqual(fs.readdirSync(temp), []);
+        assert.deepEqual(fs.readdirSync(privateFolderOf(home)), []);
+      } finally {
+        made.close();
+      }
+    });
+
+  it('Scenario: Given Windows and a temporary folder that is a link when the base is made then it lies in the private folder', t => {
+    const { home, temp: realTemp } = profileWithTemp('real-temp');
+    const temp = path.join(home, 'Temp');
+    if (!makeLink(temp, realTemp, 'dir')) {
+      t.skip('this account may not make a link to a folder');
+      return;
+    }
+    const { made } = placesBuilder(temp, home);
+    try {
+      assert.ok(sameFolder(path.dirname(made.base), privateFolderOf(home)));
+      assert.deepEqual(fs.readdirSync(realTemp), []);
+    } finally {
+      made.close();
+    }
+  });
+
+  it('Scenario: Given Windows and the private folder as a link when the base is made then it is refused and nothing is written through it', t => {
+    const { home, temp } = profileWithTemp();
+    const elsewhere = path.join(folder, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.mkdirSync(path.join(home, '.threatlint'));
+    if (!makeLink(privateFolderOf(home), elsewhere, 'dir')) {
+      t.skip('this account may not make a link to a folder');
+      return;
+    }
+    const { made } = placesBuilder(temp, home, [temp]);
+    try {
+      assert.throws(() => made.base, { name: 'NotServed', reason: 'base' });
+      assert.deepEqual(fs.readdirSync(elsewhere), []);
+    } finally {
+      made.close();
+    }
+  });
+
+  it('Scenario: Given Windows and the private folder left with another access list when the base is made then it gets the owner-only list again before use', () => {
+    const { home, temp } = profileWithTemp();
+    fs.mkdirSync(privateFolderOf(home), { recursive: true });
+    const granted = [];
+    let first = true;
+    const { made } = placesBuilder(temp, home, [temp], {
+      protectFolder: each => granted.push(normcaseOf(each)),
+      ownerOnly: each => {
+        if (!sameFolder(each, privateFolderOf(home)) || !first) return true;
+        first = false;
+        return false;
+      },
+    });
+    try {
+      assert.ok(sameFolder(path.dirname(made.base), privateFolderOf(home)));
+      // The private folder once; the base gets its own grant as before (protectFolder is shared).
+      assert.equal(granted[0], normcaseOf(privateFolderOf(home)));
+      assert.equal(granted.filter(each => each === normcaseOf(privateFolderOf(home))).length, 1);
+    } finally {
+      made.close();
+    }
+  });
+
+  it('Scenario: Given Windows and a private folder that cannot be made owner-only when the base is made then it is refused', () => {
+    const { home, temp } = profileWithTemp();
+    const { made } = placesBuilder(temp, home, [temp], { ownerOnly: () => false });
+    try {
+      assert.throws(() => made.base, { name: 'NotServed', reason: 'base' });
+      assert.deepEqual(fs.readdirSync(privateFolderOf(home)), []);
+      assert.deepEqual(fs.readdirSync(temp), []);
+    } finally {
+      made.close();
+    }
+  });
+
+  it('Scenario: Given Windows and no user SID when the base is made then it is refused and nothing is read or made', () => {
+    const { home, temp } = profileWithTemp();
+    const { made, reads } = placesBuilder(temp, home, [], { userSid: () => null });
+    try {
+      assert.throws(() => made.base, { name: 'NotServed', reason: 'base' });
+      assert.deepEqual(reads, []);
+      assert.equal(fs.existsSync(path.join(home, '.threatlint')), false);
+      assert.deepEqual(fs.readdirSync(temp), []);
+    } finally {
+      made.close();
+    }
+  });
+
+  // Linux and macOS (and the hosted Workbench) are unchanged: mkdtemp makes the base 0700 in the
+  // temporary folder, whose sticky bit keeps other users from renaming it.
+  it('Scenario: Given Linux or macOS rules when the base is made then no place, SID or access list is read and it lies in the temporary folder', () => {
+    const made = shadow.createShadowBuilder({
+      listIndex: NO_ENTRIES,
+      windows: false,
+      places: () => assert.fail('places read'),
+      userSid: () => assert.fail('SID read'),
+      readList: () => assert.fail('access list read'),
+      protectFolder: () => assert.fail('protected'),
+      ownerOnly: () => true,
+    });
+    try {
+      assert.equal(
+        normcaseOf(path.dirname(made.base)),
+        normcaseOf(fs.realpathSync.native(os.tmpdir())),
+      );
+    } finally {
+      made.close();
+    }
+  });
+
+  // The real reads on Windows: the user's SID from whoami, and access lists saved by icacls into
+  // the private folder; the made-up profile folder and temporary folder get the owner-only list
+  // with the builder's own grant (the calls the process guard allows).
+  it(
+    'Scenario: Given Windows and the real reads when the base is made in a private temporary folder then it lies there, and the user SID and the lists read are real',
+    { skip: !WINDOWS && 'access lists and SIDs of Windows' },
+    () => {
+      const { home, temp } = profileWithTemp();
+      shadow.protectFolder(home);
+      shadow.protectFolder(temp);
+      const user = shadow.currentUserSid();
+      assert.match(user ?? '', /^S-1-5-/);
+      const made = shadow.createShadowBuilder({
+        listIndex: NO_ENTRIES,
+        places: () => ({ temp, home }),
+      });
+      try {
+        assert.ok(sameFolder(path.dirname(made.base), temp));
+        const into = privateFolderOf(home);
+        assert.equal(shadow.privateDacl(shadow.readAccessListInto(temp, into), user), true);
+        assert.equal(shadow.privateDacl(shadow.readAccessListInto(into, into), user), true);
+        assert.deepEqual(fs.readdirSync(into), []);
+      } finally {
+        made.close();
+      }
+    },
+  );
 
   it('Scenario: Given the user line endings when a generation is built then they come before the repository values', async () => {
     const root = handMadeRepository(folder);

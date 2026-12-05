@@ -14,6 +14,8 @@
  * execFile is a recorder stands in for every process, so no program starts.
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
+// On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
+require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
@@ -29,7 +31,9 @@ const PROCESS_STARTS = {
   'tools.cjs startProgram': 'every program the Bash and Grep tools start',
   'git-shadow.cjs runGit': "the builder's own git; GIT_DIR names the generation",
   'git-shadow.cjs runIcacls':
-    "icacls by its bare name on Windows, three times per builder: the base folder's explicit entries removed (icacls /reset), its owner-only access list, then its read-back (icacls /save)",
+    "icacls by its bare name on Windows, at each builder's first use: the base folder's explicit entries removed (icacls /reset), its owner-only access list, then its read-back (icacls /save); the private folder's read-back, and its grant when it is made or was left with another list; the access lists of the folders above the private folder and of the temporary folder and the folders above it, read into the private folder (icacls /save)",
+  'git-shadow.cjs currentUserSid':
+    "whoami by its absolute path under SystemRoot on Windows, once at each builder's first use: the user's SID, which the private parent's rule compares with each access list",
 };
 const STARTERS = new Set([
   'execFile',

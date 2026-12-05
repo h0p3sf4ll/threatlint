@@ -14,6 +14,10 @@
  * with a positive control that plain git acts there.
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
+// On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
+const { usePrivateHome, usePrivateProfile } = require('./helpers/private-home.cjs');
+
+usePrivateHome();
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
@@ -90,6 +94,21 @@ function withTemporaryFolder(t, folder) {
   });
 }
 
+/**
+ * A temporary folder that does not exist for one test t, and on Windows a profile folder that
+ * does not exist either: the builder then has no folder to make its base in (on Windows it would
+ * otherwise take the private folder under the profile folder).
+ */
+function withNoUsableFolder(t, missing) {
+  withTemporaryFolder(t, missing);
+  const saved = process.env.USERPROFILE;
+  process.env.USERPROFILE = missing;
+  t.after(() => {
+    if (saved === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = saved;
+  });
+}
+
 let folder;
 beforeEach(() => {
   folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-wiring-')));
@@ -138,7 +157,7 @@ describe('Feature: the Bash tool starts git with the tool own git directory', ()
 
   it('Scenario: Given a temporary folder the builder cannot write in when the Bash tool runs git then the outside refusal answers and nothing starts', async t => {
     const root = handMadeRepository(folder);
-    withTemporaryFolder(t, path.join(folder, 'missing-temporary-folder'));
+    withNoUsableFolder(t, path.join(folder, 'missing-temporary-folder'));
     const { tools, calls } = loadTools();
     assert.equal(await tools.executeTool('Bash', { command: 'git log -1' }, root), OUTSIDE);
     assert.equal(calls.length, 0);
@@ -185,6 +204,9 @@ describe('Feature: in the hosted Workbench the tool own git directory lives in t
     fs.mkdirSync(env.TMPDIR, { recursive: true });
     assert.equal(env.TEMP, env.TMPDIR);
     withTemporaryFolder(t, env.TMPDIR);
+    // The hosted Workbench runs on Linux; on Windows the profile's folders are made private, so the
+    // builder takes the temporary folder as its base's parent there too.
+    usePrivateProfile(t, profile, env.TMPDIR);
     // A clone, as the profile keeps them: a folder of its own in the same temporary folder.
     const clone = handMadeRepository(
       fs.mkdtempSync(path.join(env.TMPDIR, 'threatlint-repo-')),
@@ -561,6 +583,8 @@ describe("Feature: the git the Bash tool starts reads nothing the reviewed repos
         );
         fs.mkdirSync(parent);
         withTemporaryFolder(t, spelling === 'a non-ASCII name' ? parent : parent.toLowerCase());
+        // On Windows the base is made only in a private parent: this temporary folder is made one.
+        usePrivateProfile(t, folder, parent);
         const reply = await loadRealTools().executeTool('Bash', { command }, root);
         assert.ok(!reply.includes('threatlint-git-shadow'), reply);
         assert.ok(reply.includes('.git') && !reply.startsWith('Tool error'), reply);
@@ -998,7 +1022,7 @@ describe("Feature: the Grep tool's git", () => {
           : (write(path.join(folder, 'plain', 'a.txt'), 'alpha x\n'),
             fs.realpathSync(path.join(folder, 'plain')));
       const missing = path.join(folder, 'missing-temporary-folder');
-      withTemporaryFolder(t, missing);
+      withNoUsableFolder(t, missing);
       const { tools, calls } = loadTools();
       const reply = await tools.executeTool('Grep', { pattern: 'alpha' }, root);
       assert.equal(reply, OUTSIDE);
@@ -1008,7 +1032,7 @@ describe("Feature: the Grep tool's git", () => {
 
   it('Scenario: Given a folder with no file to search and a temporary folder the builder cannot use when the Grep tool searches then it answers that nothing matched, as before', async t => {
     fs.mkdirSync(path.join(folder, 'empty'));
-    withTemporaryFolder(t, path.join(folder, 'missing-temporary-folder'));
+    withNoUsableFolder(t, path.join(folder, 'missing-temporary-folder'));
     const { tools, calls } = loadTools();
     const reply = await tools.executeTool('Grep', { pattern: 'alpha' }, path.join(folder, 'empty'));
     assert.equal(reply, '(no matches within inspection limits)');

@@ -1,6 +1,8 @@
 'use strict';
 
 const { test } = require('node:test');
+// On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
+require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
