@@ -687,6 +687,51 @@ def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_pr_summary_is_bu
     assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
 
 
+# The owner's decision 6 (d) of Phase 8: what loads without a click is defused in all four
+# posters. A zero-width space after "!" before "[" and after "<" before "img" (any case) stops an
+# image from loading when the issue or comment is viewed; code spans get it too. Links stay
+# clickable (the link scenario above). Each row is (text in the report, text filed).
+IMAGES = [
+    (
+        "![chart](https://t.example.test/p.png)",
+        "!" + ZERO_WIDTH_SPACE + "[chart](https://t.example.test/p.png)",
+    ),
+    ("![chart][pixel]", "!" + ZERO_WIDTH_SPACE + "[chart][pixel]"),
+    (
+        '<img src="https://t.example.test/p.png">',
+        "<" + ZERO_WIDTH_SPACE + 'img src="https://t.example.test/p.png">',
+    ),
+    (
+        '<IMG SRC="https://t.example.test/p.png">',
+        "<" + ZERO_WIDTH_SPACE + 'IMG SRC="https://t.example.test/p.png">',
+    ),
+    ("`![chart](p.png)`", "`!" + ZERO_WIDTH_SPACE + "[chart](p.png)`"),
+]
+IMAGE_IDS = ["image", "reference-image", "html-img", "html-img-upper-case", "image-in-code-span"]
+
+
+@pytest.mark.parametrize("text,defused", IMAGES, ids=IMAGE_IDS)
+def test_given_a_finding_with_an_image_when_its_issue_is_filed_then_it_does_not_load_without_a_click(
+    monkeypatch, text, defused
+):
+    title, body = _filed_issue(monkeypatch, "Tracking pixel", f"Evidence: {text}\n")
+
+    assert title == "[HIGH] CR-001: Tracking pixel"
+    assert body.endswith(f"\n\n---\n\nEvidence: {defused}\n")
+
+
+@pytest.mark.parametrize("text,defused", IMAGES, ids=IMAGE_IDS)
+def test_given_a_top_issue_with_an_image_when_the_pr_summary_is_built_then_it_does_not_load_without_a_click(
+    text, defused
+):
+    module = load_script("post_pr_comment")
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {text}\n"
+
+    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
+
+    assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
+
+
 def _sarif_uploads(text):
     return [step for step in steps("\n".join(jobs(text).values())) if "upload-sarif@" in step]
 

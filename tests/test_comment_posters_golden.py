@@ -851,11 +851,19 @@ _CUT = [
 ]
 
 
+_IMAGE_RULE = [
+    ("image-drop-markdown", "!(?=\\[)|", ""),
+    ("image-drop-html", "|<(?=(?i:img))", ""),
+    ("image-html-case-sensitive", "(?i:img)", "img"),
+]
+
+
 def _mutations():
     table = []
     for poster in POSTERS:
         rules = _BITBUCKET if poster == "bitbucket" else _GITHUB_STYLE
         table += [(poster, name, "pattern", "_MENTION", old, new) for name, old, new in rules]
+        table += [(poster, name, "pattern", "_IMAGE", old, new) for name, old, new in _IMAGE_RULE]
     table += [
         ("gitlab", "slash-no-leading-space", "pattern", "_SLASH_LINE", "(\\s*)", "()"),
         ("gitlab", "fence-backticks-only", "pattern", "_FENCE", "(```|~~~)", "(```)"),

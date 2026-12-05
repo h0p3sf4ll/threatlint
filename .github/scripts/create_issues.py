@@ -50,6 +50,11 @@ _MENTION = re.compile(
     r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\_)"
 )
 
+# Markdown and HTML images load as soon as a comment is viewed, so "![" and "<img" (any case) get a zero-width
+# space after the "!" or "<" and nothing loads without a click. Links, autolinks and bare URLs stay clickable.
+# Code spans and fences get it too. The four posters keep the same rule.
+_IMAGE = re.compile(r"!(?=\[)|<(?=(?i:img))")
+
 
 def neutralize(markdown):
     """Stop report text from notifying anyone: every "@" before a name gets a zero-width space (@name, @org/team).
@@ -57,8 +62,10 @@ def neutralize(markdown):
     An "@" written as an HTML character reference, or followed by one, gets it too (&#64;name, @&#97;lice), and so
     does an "@" before a backslash-escaped underscore, which Markdown draws as "@_name".
     Code spans and fences get it too, so a span or fence the report fakes or leaves open cannot shield a mention.
+    An image ("![", "<img") gets a zero-width space too, so it does not load without a click.
     """
-    return _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)
+    text = _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)
+    return _IMAGE.sub(lambda match: match.group(0) + "\u200b", text)
 
 
 def extract_findings(report_path):

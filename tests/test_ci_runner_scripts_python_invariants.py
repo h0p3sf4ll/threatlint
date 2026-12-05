@@ -1616,6 +1616,57 @@ def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_body_is_built_th
     assert f"\nLeak cc {defused}\n" in body
 
 
+# The owner's decision 6 (d) of Phase 8: what loads without a click is defused in all four
+# posters. A zero-width space after "!" before "[" and after "<" before "img" (any case) stops an
+# image from loading when the comment is viewed; code spans and fences get it too. Links,
+# autolinks and bare URLs stay clickable. Each row is (text in the report, text posted).
+_IMAGES = [
+    (
+        "![chart](https://t.example.test/p.png)",
+        "!" + _ZWSP + "[chart](https://t.example.test/p.png)",
+    ),
+    ("![chart][pixel]", "!" + _ZWSP + "[chart][pixel]"),
+    (
+        '<img src="https://t.example.test/p.png">',
+        "<" + _ZWSP + 'img src="https://t.example.test/p.png">',
+    ),
+    (
+        '<IMG SRC="https://t.example.test/p.png">',
+        "<" + _ZWSP + 'IMG SRC="https://t.example.test/p.png">',
+    ),
+    ("`![chart](p.png)`", "`!" + _ZWSP + "[chart](p.png)`"),
+]
+_IMAGE_IDS = ["image", "reference-image", "html-img", "html-img-upper-case", "image-in-code-span"]
+_LINKS = (
+    "[advisory](https://cve.example.test/1) <https://cve.example.test/2>"
+    " https://cve.example.test/3 Fix it! [see](https://cve.example.test/4)"
+)
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("text,defused", _IMAGES, ids=_IMAGE_IDS)
+def test_given_an_image_when_the_body_is_built_then_it_does_not_load_without_a_click(
+    monkeypatch, poster, text, defused
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\nSee {text}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\nSee {defused}\n" in body
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+def test_given_links_when_the_body_is_built_then_they_stay_clickable(monkeypatch, poster):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\n{_LINKS}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\n{_LINKS}\n" in body
+    assert _ZWSP not in body
+
+
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
 @pytest.mark.parametrize(
     "heading",

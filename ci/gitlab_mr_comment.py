@@ -47,6 +47,11 @@ _MENTION = re.compile(
     r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\_)"
 )
 
+# Markdown and HTML images load as soon as a comment is viewed, so "![" and "<img" (any case) get a zero-width
+# space after the "!" or "<" and nothing loads without a click. Links, autolinks and bare URLs stay clickable.
+# Code spans and fences get it too. The four posters keep the same rule.
+_IMAGE = re.compile(r"!(?=\[)|<(?=(?i:img))")
+
 
 def marker_for(agent: str) -> str:
     return f"<!-- threatlint:report agent={agent} -->"
@@ -59,7 +64,8 @@ def neutralize(markdown: str) -> str:
     instead, so code stays readable. Either way no line starts with "/", even if GitLab's own fence detection disagrees
     with ours. For the same reason every "@" gets a zero-width space, in fences too, also an "@" written as an HTML
     character reference or followed by one (&#64;name, @&#97;lice), and an "@" before a backslash-escaped underscore,
-    which Markdown draws as "@_name".
+    which Markdown draws as "@_name". An image ("![", "<img") gets a zero-width space too, so it does not
+    load without a click.
     """
     lines, fenced = [], False
     for line in markdown.split("\n"):
@@ -70,7 +76,8 @@ def neutralize(markdown: str) -> str:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\u200b/", line, count=1))
         else:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\\/", line, count=1))
-    return _MENTION.sub(lambda match: match.group(0) + "\u200b", "\n".join(lines))
+    text = _MENTION.sub(lambda match: match.group(0) + "\u200b", "\n".join(lines))
+    return _IMAGE.sub(lambda match: match.group(0) + "\u200b", text)
 
 
 def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
