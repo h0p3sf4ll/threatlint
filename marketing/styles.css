@@ -225,3 +225,16 @@ h1{font-size:clamp(45px,5.3vw,75px);line-height:1.11;font-weight:800;margin:29px
 /* Tablet widths: the links take their own row so Contact and Log in stay on screen (phones already wrap at 760px). */
 @media(min-width:761px) and (max-width:1080px){.nav-shell{flex-wrap:wrap;row-gap:10px;padding-block:14px}.nav-links{order:3;width:100%;margin:0;justify-content:flex-start;flex-wrap:wrap;column-gap:24px;row-gap:8px}.nav-links a{white-space:nowrap}.nav-contact{margin-left:auto}}
 .nowrap{white-space:nowrap}
+.whats-new{padding-top:88px}
+.wn-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.wn-grid li{display:flex;flex-direction:column;gap:8px;padding:22px;border:1px solid var(--line);border-radius:14px;background:rgba(12,31,41,.72)}
+.wn-grid .step-index{margin:0}
+.wn-grid h3{font-size:18px;letter-spacing:-.03em;margin:0}
+.wn-grid p{font-size:13px;line-height:1.7;color:#9eafb5;margin:0}
+.wn-grid code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em;color:#cfe7ea}
+.wn-grid .wn-gain{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
+.wn-gain span{font-size:11.5px;line-height:1.4;padding:5px 10px;border-radius:999px;background:rgba(140,229,199,.08);border:1px solid rgba(140,229,199,.2);color:#d5ebe5}
+.wn-gain span+span{background:rgba(249,203,143,.07);border-color:rgba(249,203,143,.28)}
+.wn-gain b{color:var(--mint);font-weight:800;letter-spacing:.4px;margin-right:6px}
+.wn-gain span+span b{color:var(--amber)}
+@media(max-width:760px){.whats-new{padding-top:64px}}
