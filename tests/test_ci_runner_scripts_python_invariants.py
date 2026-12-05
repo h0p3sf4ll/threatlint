@@ -1203,9 +1203,9 @@ def test_given_a_custom_token_variable_echoed_when_gitlab_posts_then_its_value_i
     assert "Leaked [REDACTED TEAM_GL_TOKEN]" in posted
 
 
-# Defect, pinned as it is today: GitLab takes the first of its own notes that holds the marker
-# anywhere, so a note for another agent that quotes this agent's marker is overwritten.
-def test_given_its_note_for_another_agent_quotes_the_marker_when_gitlab_posts_then_that_note_is_overwritten(
+# GitLab updates only a note that starts with its marker, as every note it writes does, so its
+# own note for another agent that quotes this agent's marker is left alone.
+def test_given_its_note_for_another_agent_quotes_the_marker_when_gitlab_posts_then_it_adds_a_note(
     gitlab, monkeypatch, tmp_path
 ):
     other = _note(
@@ -1216,9 +1216,23 @@ def test_given_its_note_for_another_agent_quotes_the_marker_when_gitlab_posts_th
 
     assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
 
-    assert ("PUT", f"{GITLAB_NOTES}/6") in api.calls
-    assert ("POST", GITLAB_NOTES) not in api.calls
-    assert api.notes[0]["body"].startswith(GITLAB_MARKER)
+    assert ("PUT", f"{GITLAB_NOTES}/6") not in api.calls
+    assert ("POST", GITLAB_NOTES) in api.calls
+    assert api.notes[0] == other
+    assert api.notes[1]["body"].startswith(GITLAB_MARKER)
+
+
+def test_given_its_note_starts_with_the_marker_when_gitlab_posts_again_then_it_updates_that_note(
+    gitlab, monkeypatch, tmp_path
+):
+    own = _note(6, f"{GITLAB_MARKER}\n## Threatlint · appsec-code-reviewer\n\nold", 5)
+    api = _GitLabNotes([own])
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
+
+    assert api.calls[-1] == ("PUT", f"{GITLAB_NOTES}/6")
+    assert len(api.notes) == 1 and "Summary" in api.notes[0]["body"]
 
 
 def _fail_in_getresponse(monkeypatch, failure):

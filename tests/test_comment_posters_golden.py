@@ -469,7 +469,7 @@ def _gitlab_scenarios():
             _report(GL_TOKEN),
             FakeGitLab([{**own, "system": True}]),
         ),
-        "update/own-note-of-another-agent-quoting-the-marker": (
+        "create/own-note-of-another-agent-quoting-the-marker": (
             {},
             [],
             _report(GL_TOKEN),

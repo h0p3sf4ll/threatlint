@@ -161,7 +161,7 @@ class GitLab:
                 if (
                     not isinstance(note, dict)
                     or note.get("system")
-                    or marker not in str(note.get("body", ""))
+                    or not str(note.get("body", "")).startswith(marker)
                 ):
                     continue
                 author = note.get("author")
