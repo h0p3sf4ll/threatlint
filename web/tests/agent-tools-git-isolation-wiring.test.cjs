@@ -109,7 +109,7 @@ describe('Feature: the Bash tool starts git with the tool own git directory', ()
     const { GIT_DIR: gitDir, GIT_WORK_TREE: workTree } = served.options.env;
     assert.equal(workTree, root);
     assert.ok(!gitDir.includes('\\') && fs.existsSync(gitDir), gitDir);
-    assert.ok(!insideFolder(fs.realpathSync(gitDir), root), gitDir);
+    assert.ok(!insideFolder(fs.realpathSync.native(gitDir), fs.realpathSync.native(root)), gitDir);
     assert.ok(fs.existsSync(path.join(gitDir, 'objects', 'info', 'alternates')));
     assert.equal(unserved.options.env.GIT_DIR, '.git');
     assert.equal(unserved.options.env.GIT_WORK_TREE, undefined);
@@ -192,9 +192,11 @@ describe('Feature: in the hosted Workbench the tool own git directory lives in t
     );
     const { tools, calls } = loadTools();
     assert.equal(await tools.executeTool('Bash', { command: 'git status' }, clone), 'ok\n');
-    const gitDir = fs.realpathSync(calls[0].options.env.GIT_DIR);
-    assert.ok(insideFolder(gitDir, fs.realpathSync(env.TMPDIR)), gitDir);
-    assert.ok(!insideFolder(gitDir, clone), gitDir);
+    // Native real paths on both sides: the builder's folder is spelled so, and TEMP may hold an
+    // 8.3 name that fs.realpathSync keeps (GitHub's Windows runner: C:\Users\RUNNER~1\...).
+    const gitDir = fs.realpathSync.native(calls[0].options.env.GIT_DIR);
+    assert.ok(insideFolder(gitDir, fs.realpathSync.native(env.TMPDIR)), gitDir);
+    assert.ok(!insideFolder(gitDir, fs.realpathSync.native(clone)), gitDir);
     fs.accessSync(gitDir, fs.constants.W_OK);
     // A repository that holds the temporary folder (the profile itself) is refused.
     const whole = handMadeRepository(folder, 'profile');
@@ -985,7 +987,7 @@ describe("Feature: the Grep tool's git", () => {
     assert.equal(first.GIT_WORK_TREE, root);
     assert.ok(!first.GIT_DIR.includes('\\'), first.GIT_DIR);
     assert.deepEqual(fs.readdirSync(first.GIT_DIR), []);
-    assert.ok(!insideFolder(path.resolve(first.GIT_DIR), root));
+    assert.ok(!insideFolder(fs.realpathSync.native(first.GIT_DIR), fs.realpathSync.native(root)));
   });
 
   for (const shape of ['a repository', 'a folder without .git'])
@@ -1026,6 +1028,6 @@ describe("Feature: the Grep tool's git", () => {
       assert.equal(calls.length, 2);
       const second = calls[1].options.env.GIT_DIR;
       assert.deepEqual(fs.readdirSync(second), []);
-      assert.ok(!insideFolder(path.resolve(second), root));
+      assert.ok(!insideFolder(fs.realpathSync.native(second), fs.realpathSync.native(root)));
     });
 });

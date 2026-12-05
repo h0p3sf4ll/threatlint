@@ -213,7 +213,9 @@ describe('Feature: every git the tools start reads a git directory the tool set'
         gitDir =>
           typeof gitDir === 'string' &&
           fs.readdirSync(gitDir).length === 0 &&
-          path.relative(fs.realpathSync(root), gitDir).startsWith('..'),
+          path
+            .relative(fs.realpathSync.native(root), fs.realpathSync.native(gitDir))
+            .startsWith('..'),
       );
     });
   }
