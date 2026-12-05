@@ -92,6 +92,8 @@ FOLLOWERS = {
     "escaped-brace": "\\{557058:abc}",
     "dot": ".alice",
     "dash": "-alice",
+    "escaped-dot": "\\.alice",
+    "escaped-dash": "\\-alice",
     "space": " alice",
     "end": "",
 }
