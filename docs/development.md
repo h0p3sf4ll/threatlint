@@ -616,7 +616,9 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   worker sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where
   the clones also live, each in a folder of its own: the builder checks that
   its base is writable and that each reviewed folder and the base lie outside
-  each other. On Windows no other local account may write the base: TEMP can
+  each other, compared by their real paths (every link resolved, and on
+  Windows a short 8.3 name written long, so two spellings of one folder are
+  one folder). On Windows no other local account may write the base: TEMP can
   grant Modify to other accounts (a sandbox group did on the machine where
   this was measured, and the user's `LOCALAPPDATA` grants full control to an
   AppContainer capability), so the base gets an owner-only access list before

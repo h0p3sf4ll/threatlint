@@ -1626,8 +1626,12 @@ function createShadowBuilder({
     if (classification.kind === 'no-git-data') return null;
     if (classification.kind !== 'served') throw new NotServed(classification.reason);
     // A generation inside the work tree would be one of its files; a root inside the base is ours.
+    // Compared by native real paths, as the base is spelled: fs.realpathSync keeps an 8.3 short
+    // name (C:\Users\RUNNER~1) that the native real path writes long, so the texts of one folder
+    // would differ.
     const folder = baseFolder();
-    if (inside(folder, root) || inside(root, folder)) throw new NotServed('shadow-inside-root');
+    const real = fs.realpathSync.native(root);
+    if (inside(folder, real) || inside(real, folder)) throw new NotServed('shadow-inside-root');
     const print = fingerprint(classification, user);
     const key = normcase(root);
     if (!generations.has(key)) generations.set(key, []);

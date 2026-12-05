@@ -1168,6 +1168,30 @@ describe('Feature: generations of the tool own git directory', () => {
     assert.equal(made.workTree, alias);
   });
 
+  // A link gives one folder a second spelling, as an 8.3 short name does on a volume that makes
+  // them (GitHub's Windows runner: C:\Users\RUNNER~1); the base is spelled by its native real path.
+  it('Scenario: Given a reviewed folder spelled through a link that holds the base when asked then it is not served', async t => {
+    const root = handMadeRepository(path.join(folder, 'real'));
+    const alias = path.join(folder, 'alias');
+    if (!makeLink(alias, root, 'dir')) return t.skip('symbolic links are unavailable here');
+    const insideRoot = shadow.createShadowBuilder({ base: root, listIndex: NO_ENTRIES });
+    try {
+      await assert.rejects(insideRoot.shadowFor(alias), { reason: 'shadow-inside-root' });
+    } finally {
+      insideRoot.close();
+    }
+  });
+
+  it('Scenario: Given a reviewed folder inside the base spelled through a link when asked then it is not served', async t => {
+    const base = builder.base;
+    handMadeRepository(base);
+    const alias = path.join(folder, 'alias');
+    if (!makeLink(alias, base, 'dir')) return t.skip('symbolic links are unavailable here');
+    await assert.rejects(builder.shadowFor(path.join(alias, 'repo')), {
+      reason: 'shadow-inside-root',
+    });
+  });
+
   it('Scenario: Given a folder without git data that holds the base when asked then it has no git data', async () => {
     // A drive's root or a home folder holds the temporary folder: with no .git no generation is
     // used, so where the base lies does not matter.
