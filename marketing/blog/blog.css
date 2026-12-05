@@ -45,12 +45,21 @@
 .ui-steps li{margin:6px 0}
 .post pre{overflow-x:auto;background:#08141d;border:1px solid rgba(131,181,190,.16);border-radius:10px;padding:16px;margin:12px 0}
 .post pre code{background:none;border:0;padding:0;font-size:12.5px;line-height:1.75;color:#c9dfe2}
+.post .sub-head{font-size:21px;line-height:1.3;margin:40px 0 4px}
 .questions li{margin:10px 0}
 .trust-note{border-left:2px solid var(--mint);padding:4px 0 4px 22px;margin-top:48px}
 .post .trust-note h2{margin-top:0;font-size:22px}
 .post-cta{text-align:center;border:1px solid rgba(140,229,199,.25);border-radius:20px;background:#102630;padding:40px 28px;margin:56px 0 30px}
 .post .post-cta h2{margin:0 0 10px}
 .post-cta p{max-width:520px;margin:0 auto 22px}
+.meme{border:1px dashed rgba(249,203,143,.42);border-radius:14px;background:rgba(42,36,24,.38);padding:16px 22px;margin:28px 0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.post .meme p{margin:0;font-size:14px;line-height:1.9;color:#e9d9bd}
+.post .meme strong{color:var(--amber)}
+.post td em{font-style:normal;font-size:12.5px;color:#8ea9ae}
+.sources{border-top:1px solid var(--line);margin-top:44px;padding-top:20px}
+.post .sources h2{font-size:13px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.sources ul{margin:0;padding-left:18px}
+.post .sources li{font-size:13px;line-height:1.7;margin:4px 0;color:var(--muted)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 /* Blog index */
 .blog-index{max-width:900px;padding-top:70px;padding-bottom:80px}
