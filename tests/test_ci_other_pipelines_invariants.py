@@ -1033,13 +1033,13 @@ git() { if [ "$1" = init ]; then mkdir -p "$3/.git"; fi; }
 """
 
 
-# Defect, pinned as it is today: GitLab runs `rm -rf .threatlint` before `git init`, both
-# Bitbucket files do not. A .threatlint folder that the reviewed repository commits survives the
-# checkout of FETCH_HEAD as untracked files, so a committed .threatlint/ci/json.py is imported by
-# the poster (its folder is first on sys.path) while the comment token is set.
+# Both Bitbucket files run `rm -rf .threatlint` before `git init`, as GitLab does. Otherwise a
+# .threatlint folder that the reviewed repository commits survives the checkout of FETCH_HEAD
+# as untracked files, and a committed .threatlint/ci/json.py is imported by the poster (its
+# folder is first on sys.path) while the comment token is set.
 @NEEDS_BASH
 @pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
-def test_given_a_clone_that_commits_threatlint_files_when_bitbucket_sets_up_then_they_survive(
+def test_given_a_clone_that_commits_threatlint_files_when_bitbucket_sets_up_then_none_survives(
     tmp_path, path
 ):
     clone = _clone(tmp_path)
@@ -1053,4 +1053,5 @@ def test_given_a_clone_that_commits_threatlint_files_when_bitbucket_sets_up_then
     )
 
     assert result.returncode == 0, result.stderr
-    assert planted.exists()
+    assert not planted.exists()
+    assert [entry.name for entry in (clone / ".threatlint").iterdir()] == [".git"]

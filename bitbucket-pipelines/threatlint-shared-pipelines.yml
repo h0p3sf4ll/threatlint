@@ -31,7 +31,7 @@ definitions:
             # (GIT_CONFIG_*), so it never appears on a command line. The subshell ends with the fetch: later git
             # commands, the runner and the agent do not inherit the header. Pin THREATLINT_REF to the same reviewed
             # ref as the import.
-            - git init -q .threatlint
+            - rm -rf .threatlint && git init -q .threatlint
             - |
               (
                 if [ -n "${THREATLINT_CLONE_TOKEN:-}" ]; then
