@@ -1511,6 +1511,33 @@ function pinFolder(folder) {
   return WINDOWS ? fs.openSync(folder, fs.constants.O_RDONLY | SHARE_NOTHING) : null;
 }
 
+/**
+ * Whether the folder the path names holds an open file (the builder's held file): on Windows a
+ * folder that holds an open file cannot be renamed (EPERM), while an empty folder, or a junction to
+ * the folder that holds the file, can (measured on Windows 11; the read-only, hidden and system
+ * attributes and a handle with only FILE_WRITE_ATTRIBUTES change nothing). So only that failure
+ * is proof: a pinned folder that is still empty can be turned into a junction by another account
+ * that opened it for its attributes before the grant (no share mode guards that access), and the
+ * held file opened through it would lie in that account's folder. Once the held file is proved
+ * there, the folder is never empty again and can never become a junction. Every other answer is
+ * no proof: EBUSY is a sharing violation another account that TEMP lets delete can cause, and a
+ * rename that succeeds moved the folder, which is removed where it went. The new name holds a
+ * random part, as a rename onto an existing folder also fails with EPERM. True elsewhere (no
+ * such rule; on Linux and macOS mkdtemp makes the folder 0700). git_shadow.py proves the same
+ * with the final path of the held file's handle.
+ */
+function holdsOpenFile(folder) {
+  if (!WINDOWS) return true;
+  const away = `${folder}-${crypto.randomBytes(8).toString('hex')}`;
+  try {
+    fs.renameSync(folder, away);
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+  fs.rmSync(away, { recursive: true, force: true });
+  return false;
+}
+
 function createShadowBuilder({
   base: parent = null,
   user = [],
@@ -1539,7 +1566,8 @@ function createShadowBuilder({
   // profile's own temporary folder), and must be writable: a build writes every generation there.
   // Its identity is taken from the path mkdtemp returned, before anything follows a link, so a
   // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it is
-  // pinned (pinFolder) from before its grant until the builder holds its file in it, gets the
+  // pinned (pinFolder) from before its grant until the builder holds its file in it (proved by
+  // holdsOpenFile), gets the
   // owner-only access list before anything is written in it, and is used only when it is
   // still the folder mkdtemp made (the same file number, not a link) and still empty: another
   // account that TEMP lets write could swap or fill it before the grant. Before every build and
@@ -1583,10 +1611,15 @@ function createShadowBuilder({
         }
         // Opened in the same folder: one swapped in before the open would have another number.
         if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
-        // The held file, opened in the pinned folder, pins it from now on (Windows renames no
-        // folder that holds an open file); the pin also keeps every other program from listing it.
+        // The pin also keeps every other program from listing the folder, and the builder's own
+        // rename below from opening it: closed now.
         if (pin !== null) fs.closeSync(pin);
         pin = null;
+        // The held file lies in this folder (holdsOpenFile), so it pins the folder from now on
+        // (Windows renames no folder that holds an open file); and the folder whose rename failed
+        // is still the folder mkdtemp made.
+        if (windows && !holdsOpenFile(made)) throw new NotServed('base');
+        if (!sameBase(fs.lstatSync(made, { bigint: true }))) throw new NotServed('base');
         // Still empty but for the held file: another account that TEMP lets write could fill it
         // before the grant.
         const names = fs.readdirSync(made);

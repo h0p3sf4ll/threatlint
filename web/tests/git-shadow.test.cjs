@@ -911,6 +911,81 @@ describe('Feature: generations of the tool own git directory', () => {
     },
   );
 
+  // Another account that TEMP grants Modify can open the folder mkdtemp made for its attributes
+  // alone before the grant, which no share mode guards (the pin included), and keep that handle
+  // after it. Through it the account can turn the still empty folder into a junction to a folder
+  // of its own and back (FSCTL_SET_REPARSE_POINT; the file number stays): for the held file's open,
+  // so the held file lies in its folder, and for the listing, so the listing shows that folder's
+  // held file (the review of 4ac737b). Node cannot set a reparse point, so the stand-in for that
+  // account gives the two calls what the junction would; the folder mkdtemp made, the grant and the
+  // read-back are real.
+  it(
+    "Scenario: Given Windows and another account that turns the empty base into a junction to its own folder for the held file's open and the listing when the base is made then it is refused and nothing of the builder's is left",
+    {
+      skip:
+        !WINDOWS && 'a junction and the renaming of a folder that holds an open file of Windows',
+    },
+    async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const theirs = path.join(folder, 'their-folder');
+      fs.mkdirSync(theirs);
+      const open = fs.openSync;
+      const list = fs.readdirSync;
+      let base = null;
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (path.basename(String(file)) !== 'held') return open(file, ...rest);
+        base = path.dirname(String(file));
+        return open(path.join(theirs, 'held'), ...rest);
+      });
+      t.mock.method(fs, 'readdirSync', (file, ...rest) =>
+        base !== null && String(file) === base ? list(theirs, ...rest) : list(file, ...rest),
+      );
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        await assert.rejects(made.shadowFor(root), { name: 'NotServed', reason: 'base' });
+        assert.deepEqual(list(theirs), ['held']);
+        assert.deepEqual(list(parentOf()), []);
+      } finally {
+        made.close();
+      }
+    },
+  );
+
+  // Once the builder's pin is closed, another account that TEMP lets delete entries can open the
+  // base for deletion without sharing it; the builder's rename then fails with a sharing violation
+  // (EBUSY), which proves nothing about the held file. The stand-in opens the base so just before
+  // the builder's rename and closes it after.
+  it(
+    'Scenario: Given Windows and another account that holds the base open so that its rename fails with a sharing violation when the base is made then it is refused',
+    { skip: !WINDOWS && 'the sharing of an open folder of Windows' },
+    async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const rename = fs.renameSync;
+      const seen = [];
+      t.mock.method(fs, 'renameSync', (from, to) => {
+        seen.push([path.dirname(String(from)), path.basename(String(to))]);
+        const theirs = fs.openSync(from, fs.constants.O_RDONLY | 0x10000000);
+        try {
+          return rename(from, to);
+        } finally {
+          fs.closeSync(theirs);
+        }
+      });
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        await assert.rejects(made.shadowFor(root), { name: 'NotServed', reason: 'base' });
+        assert.equal(seen.length, 1);
+        assert.equal(seen[0][0], parentOf());
+        assert.match(seen[0][1], /^threatlint-git-shadow-[^-]+-[0-9a-f]{16}$/);
+        assert.deepEqual(fs.readdirSync(parentOf()), []);
+      } finally {
+        made.close();
+      }
+    },
+  );
+
   it('Scenario: Given Linux or macOS when the base is made then no access list is set (mkdtemp makes it 0700)', async () => {
     const root = handMadeRepository(folder);
     fs.mkdirSync(parentOf(), { recursive: true });
