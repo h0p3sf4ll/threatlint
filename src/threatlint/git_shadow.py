@@ -1535,9 +1535,11 @@ class ShadowBuilder:
             if classification.kind != "served":
                 raise NotServed(classification.reason)
             # A generation inside the work tree would be one of its files; a root inside the base
-            # is the builder's own.
+            # is the builder's own. Compared by real paths, as the base is spelled, so a root
+            # given in another spelling of the same folder (a link, an 8.3 short name) is found.
             base = self.base
-            if _inside(base, root) or _inside(root, base):
+            real = os.path.realpath(root)
+            if _inside(base, real) or _inside(real, base):
                 raise NotServed("shadow-inside-root")
             print_ = fingerprint(classification, self._user)
             key = os.path.normcase(root)

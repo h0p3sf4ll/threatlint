@@ -566,6 +566,35 @@ def test_given_a_reviewed_folder_spelled_through_a_link_to_a_folder_outside_the_
     assert made.work_tree == str(alias)
 
 
+# A link gives one folder a second spelling, as an 8.3 short name does on a volume that makes them;
+# the command line passes os.path.realpath of the root, but the builder does not rely on it.
+def test_given_a_reviewed_folder_spelled_through_a_link_that_holds_the_base_when_asked_then_it_is_not_served(
+    tmp_path,
+):
+    root = hand_made_repository(tmp_path / "real")
+    alias = tmp_path / "alias"
+    make_link(alias, root, "dir")
+    inside = git_shadow.ShadowBuilder(base=str(root), list_index=NO_ENTRIES)
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            inside.shadow_for(str(alias))
+        assert refused.value.reason == "shadow-inside-root"
+    finally:
+        inside.close()
+
+
+def test_given_a_reviewed_folder_inside_the_base_spelled_through_a_link_when_asked_then_it_is_not_served(
+    tmp_path, builder
+):
+    base = Path(builder.base)
+    hand_made_repository(base)
+    alias = tmp_path / "alias"
+    make_link(alias, base, "dir")
+    with pytest.raises(git_shadow.NotServed) as refused:
+        builder.shadow_for(str(alias / "repo"))
+    assert refused.value.reason == "shadow-inside-root"
+
+
 def test_given_a_folder_without_git_data_that_holds_the_base_when_asked_then_it_has_no_git_data(
     tmp_path,
 ):
