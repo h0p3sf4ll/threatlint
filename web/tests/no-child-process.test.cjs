@@ -677,6 +677,75 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
     // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.
     assert.ok(shell.includes('icacls'), JSON.stringify(shell));
   });
+
+  it("Scenario: Given the builder's read of any folder's access list into a file named access-list-<16 hex> in the run's temporary folder, closed by /L, when judged then it is allowed, and every other form of it is refused", () => {
+    const run = runGuarded([
+      "const fs = require('node:fs');",
+      "const os = require('node:os');",
+      "const path = require('node:path');",
+      "const made = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-'));",
+      "const outside = path.resolve(__dirname, '..', '..');",
+      "const into = path.join(made, 'access-list-0123456789abcdef');",
+      'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
+      // Any absolute folder may be read: the call writes only the file.
+      "out.temporary = judge('icacls', [made, '/save', into, '/L']);",
+      "out.outsideFolder = judge('icacls', [outside, '/save', into, '/L']);",
+      "out.root = judge('icacls', [path.parse(outside).root, '/save', into, '/L']);",
+      // The file must be inside the run's temporary folder, of that name, and the call closed by /L.
+      "out.fileOutside = judge('icacls', [made, '/save', path.join(outside, 'access-list-0123456789abcdef'), '/L']);",
+      "out.fileShortName = judge('icacls', [made, '/save', path.join(made, 'access-list-0123'), '/L']);",
+      "out.fileUpperHex = judge('icacls', [made, '/save', path.join(made, 'access-list-0123456789ABCDEF'), '/L']);",
+      "out.fileOtherName = judge('icacls', [made, '/save', path.join(made, 'list-0123456789abcdef'), '/L']);",
+      "out.fileRelative = judge('icacls', [made, '/save', 'access-list-0123456789abcdef', '/L']);",
+      "out.folderRelative = judge('icacls', ['made', '/save', into, '/L']);",
+      "out.unclosed = judge('icacls', [outside, '/save', into]);",
+      "out.tree = judge('icacls', [outside, '/save', into, '/T', '/L']);",
+      "out.restore = judge('icacls', [outside, '/restore', into, '/L']);",
+      "out.shell = judge(['icacls', made, '/save', into, '/L'].join(' '), [], true);",
+      'fs.rmSync(made, { recursive: true, force: true });',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { temporary, outsideFolder, root, ...others } = run.result;
+    assert.deepEqual(temporary, []);
+    assert.deepEqual(outsideFolder, []);
+    assert.deepEqual(root, []);
+    for (const [name, refused] of Object.entries(others))
+      assert.ok(refused.includes('icacls'), `${name}: ${JSON.stringify(refused)}`);
+  });
+});
+
+describe("Feature: whoami only as the git builder's read of the user's SID", () => {
+  it('Scenario: Given whoami by its absolute path under SystemRoot with exactly /user /fo csv /nh when judged then it is allowed, and every other whoami call is refused', () => {
+    const run = runGuarded([
+      "const path = require('node:path');",
+      "const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\\\Windows';",
+      "const whoami = path.join(root, 'System32', 'whoami.exe');",
+      "const words = ['/user', '/fo', 'csv', '/nh'];",
+      'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
+      'out.exact = judge(whoami, words);',
+      'out.upper = judge(whoami.toUpperCase(), words);',
+      "out.bareName = judge('whoami', words);",
+      "out.otherFolder = judge(path.join(root, 'whoami.exe'), words);",
+      "out.otherWords = judge(whoami, ['/all']);",
+      "out.fewerWords = judge(whoami, ['/user']);",
+      "out.moreWords = judge(whoami, [...words, '/priv']);",
+      "out.shell = judge([JSON.stringify(whoami), ...words].join(' '), [], true);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { exact, upper, ...others } = run.result;
+    if (process.platform === 'win32') {
+      assert.deepEqual(exact, []);
+      assert.deepEqual(upper, []);
+    } else {
+      // No SystemRoot on Linux or macOS: the builder never reads a SID there, so nothing is allowed.
+      assert.deepEqual(exact, ['whoami']);
+      assert.deepEqual(upper, ['whoami']);
+    }
+    for (const [name, refused] of Object.entries(others))
+      assert.ok(refused.includes('whoami'), `${name}: ${JSON.stringify(refused)}`);
+  });
 });
 
 describe('Feature: an allowed git cannot start other programs or reach the network', () => {
