@@ -664,9 +664,13 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   the base to a sibling name with a random part and requires the rename to
   fail with `EPERM`: Windows renames no folder that holds an open file,
   while an empty folder or a junction renames, and a sharing violation
-  (`EBUSY`) or a rename that succeeds refuses the base. Once the held file
-  is in the base, the base is never empty again and can never become a
-  junction. The access list is read back only once the builder
+  (`EBUSY`) or a rename that succeeds refuses the base. The command line,
+  which holds no pin, reads the folder of the held file from the file's own
+  handle (`GetFinalPathNameByHandleW` through ctypes) and requires it to be
+  the base's real path, so a link put in the base's place for the open (or,
+  before Python 3.12.4, a junction made of the folder itself) is refused.
+  Once the held file is in the base, the base is never empty again and can
+  never become a junction. The access list is read back only once the builder
   holds that file, so the folder read is that folder too, not one put in its
   place for the read alone. The command line reads the owner and the list
   through a handle it opens on the entry itself and requires the owner to

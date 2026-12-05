@@ -1476,7 +1476,8 @@ class ShadowBuilder:
         swap or fill it before the grant. Then the builder holds the file HELD_NAME open in it
         for its life: on Windows no folder that holds an open file can be renamed, so neither the
         base nor TEMP above it can be moved away and replaced while the builder lives; only then is
-        it read back (owner_only). Raises (and removes it) otherwise."""
+        it read back (owner_only), and on Windows the held file's own handle must name the base as
+        its folder (file_owner.open_file_folder). Raises (and removes it) otherwise."""
         held = None
         try:
             identity = os.lstat(made)
@@ -1500,6 +1501,18 @@ class ShadowBuilder:
             if not owner_only(made):
                 raise NotServed("base")
             real = os.path.realpath(made)
+            # On Windows the held file must lie in the base, read from its handle: another account
+            # that may delete entries of TEMP could rename the folder mkdtemp made away for the
+            # open alone, put a link to a folder of its own in its place, and put the folder back;
+            # before Python 3.12.4 an account that opened the empty folder for its attributes before
+            # the grant could turn it into a junction instead. The held file would then pin that
+            # account's folder, and the base, still empty, could later be swapped or turned into a
+            # junction for a generation's making. The folder that holds the file cannot be renamed
+            # while it is open, so the identity read below at that path is the folder that holds it.
+            if os.name == "nt":
+                holder = file_owner.open_file_folder(held)
+                if holder is None or not _same_path(holder, real):
+                    raise NotServed("base")
             if not self._same_base(identity, os.lstat(real)):
                 raise NotServed("base")
         except BaseException:

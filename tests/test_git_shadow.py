@@ -1170,6 +1170,45 @@ def test_given_the_base_being_made_when_its_access_list_is_read_back_then_the_bu
         made.close()
 
 
+@pytest.mark.skipif(not WINDOWS, reason="a junction and the final path of a handle are Windows's")
+@pytest.mark.parametrize("owner_only_mkdtemp", [True, False], ids=["mkdtemp", "icacls"])
+def test_given_windows_and_another_account_that_sends_the_held_files_open_into_its_own_folder_when_the_base_is_made_then_it_is_refused_and_nothing_of_the_builders_is_left(
+    tmp_path, monkeypatch, owner_only_mkdtemp
+):
+    """Another account that may delete entries of TEMP could rename the folder mkdtemp made away
+    for the held file's open alone, put a junction to a folder of its own in its place and put the
+    folder back; before Python 3.12.4 one that opened the empty folder for its attributes before
+    the grant could turn it into a junction instead (the review of 4ac737b). Either way the held
+    file lies in that account's folder and the base stays empty and unpinned. The stand-in opens
+    the held file where the junction would have sent it; the folder mkdtemp made and its read-back
+    are real."""
+    root = hand_made_repository(tmp_path)
+    theirs = tmp_path / "their-folder"
+    theirs.mkdir()
+    real_open = open
+
+    def through_their_junction(file, *args, **kwargs):
+        if os.path.basename(os.fspath(file)) == git_shadow.HELD_NAME:
+            return real_open(theirs / git_shadow.HELD_NAME, *args, **kwargs)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(git_shadow, "open", through_their_junction, raising=False)
+    (tmp_path / "protected-parent").mkdir()
+    made = git_shadow.ShadowBuilder(
+        base=str(tmp_path / "protected-parent"),
+        list_index=NO_ENTRIES,
+        mkdtemp_owner_only=owner_only_mkdtemp,
+    )
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            made.shadow_for(str(root))
+        assert refused.value.reason == "base"
+        assert os.listdir(theirs) == [git_shadow.HELD_NAME]
+        assert os.listdir(tmp_path / "protected-parent") == []
+    finally:
+        made.close()
+
+
 def test_given_a_python_whose_mkdtemp_is_owner_only_when_the_base_is_made_then_no_list_is_set(
     tmp_path,
 ):

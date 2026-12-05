@@ -115,3 +115,28 @@ def test_given_a_junction_to_an_owner_only_folder_when_judged_then_the_junction_
     assert owner in file_owner._windows_process_sids()
     assert not file_owner.owner_only_dacl(dacl or "")
     assert not file_owner.owner_only_folder(str(link))
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a junction and the final path of a handle are Windows's")
+def test_given_files_opened_in_a_plain_folder_and_through_a_junction_when_their_folder_is_read_from_the_handle_then_it_is_the_folder_that_holds_each(
+    tmp_path,
+):
+    import _winapi
+
+    plain = tmp_path / "plain"
+    target = tmp_path / "target"
+    plain.mkdir()
+    target.mkdir()
+    link = tmp_path / "link"
+    _winapi.CreateJunction(str(target), str(link))
+    with open(plain / "held", "xb") as direct, open(link / "held", "xb") as through:
+        assert file_owner.open_file_folder(direct) == os.path.realpath(plain)
+        # Opened through the junction, the file lies in the junction's target.
+        assert file_owner.open_file_folder(through) == os.path.realpath(target)
+        assert os.path.normcase(file_owner.open_file_folder(through)) != os.path.normcase(str(link))
+
+
+@pytest.mark.skipif(WINDOWS, reason="Linux and macOS have no call that names a handle's folder")
+def test_given_linux_or_macos_when_an_open_files_folder_is_asked_then_there_is_no_answer(tmp_path):
+    with open(tmp_path / "held", "xb") as held:
+        assert file_owner.open_file_folder(held) is None
