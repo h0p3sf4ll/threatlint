@@ -157,3 +157,35 @@ def test_given_an_access_list_of_the_shared_corpus_when_judged_then_it_is_privat
 ):
     user = case.get("user", PRIVATE_PARENT["user"])
     assert file_owner.private_dacl(case["sddl"], user) is case["private"]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="access lists and token SIDs of Windows")
+def test_given_a_folder_mkdtemp_made_and_a_junction_to_it_when_their_access_lists_are_read_then_each_is_its_own(
+    tmp_path,
+):
+    import _winapi
+    import tempfile
+
+    if sys.version_info < (3, 12, 4):
+        pytest.skip("mkdtemp gives no owner-only list before Python 3.12.4")
+    target = tempfile.mkdtemp(dir=tmp_path)
+    link = tmp_path / "link"
+    _winapi.CreateJunction(target, str(link))
+    assert file_owner.owner_only_dacl(file_owner.access_list(target) or "")
+    assert not file_owner.owner_only_dacl(file_owner.access_list(str(link)) or "")
+    assert file_owner.access_list(str(tmp_path / "nothing")) is None
+
+
+@pytest.mark.skipif(not WINDOWS, reason="access lists and token SIDs of Windows")
+def test_given_windows_when_the_user_sid_is_read_then_it_is_the_process_tokens_user():
+    user = file_owner.user_sid()
+    assert user is not None and user.startswith("S-1-")
+    assert user in file_owner._windows_process_sids()
+
+
+@pytest.mark.skipif(WINDOWS, reason="Linux and macOS have no access list or user SID to read")
+def test_given_linux_or_macos_when_an_access_list_or_the_user_sid_is_asked_then_there_is_none(
+    tmp_path,
+):
+    assert file_owner.access_list(str(tmp_path)) is None
+    assert file_owner.user_sid() is None

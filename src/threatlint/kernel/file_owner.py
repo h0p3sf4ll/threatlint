@@ -11,6 +11,10 @@ by children), read back as SDDL instead of trusting icacls's exit code. Every er
 an entry that cannot be read is nobody's. The Workbench reads the same access list with icacls
 /save (web/lib/git-shadow.cjs). open_file_folder names the folder that holds an open file, read
 from its handle on Windows, so the builder can prove its held file lies in its base.
+
+private_dacl judges whether a folder's access list lets nobody but the user, SYSTEM and
+Administrators write it (the parent of the base on Windows must be private); access_list reads a
+folder's list as SDDL without following a link, and user_sid the process token's user SID.
 """
 
 from __future__ import annotations
@@ -327,8 +331,37 @@ def open_file_folder(file) -> str | None:
     return os.path.dirname(path)
 
 
+def access_list(path: str) -> str | None:
+    """On Windows the access list of the entry at path as SDDL (D:...), read from a handle that
+    does not follow a link (a junction or a symbolic link is read as the link); None on Linux and
+    macOS or when it cannot be read."""
+    if not _WINDOWS:
+        return None
+    try:
+        return _windows_security(path, with_dacl=True)[1]
+    except OSError:
+        return None
+
+
+def user_sid() -> str | None:
+    """On Windows the process token's user SID as text (whether the process is elevated or not);
+    None on Linux and macOS or when it cannot be read."""
+    if not _WINDOWS:
+        return None
+    try:
+        return _windows_token_sids((_TOKEN_USER,))[0] or None
+    except (OSError, IndexError):
+        return None
+
+
 def _windows_process_sids() -> frozenset[str]:
     """The process token's user SID and default owner SID, as text."""
+    return frozenset(sid for sid in _windows_token_sids((_TOKEN_USER, _TOKEN_OWNER)) if sid)
+
+
+def _windows_token_sids(kinds: tuple[int, ...]) -> list[str | None]:
+    """The SIDs of the process token's TOKEN_USER or TOKEN_OWNER information, in the order of
+    kinds, as text (None where one cannot be written)."""
     api = _windows_api()
     ctypes, wintypes, kernel32, advapi32 = api
     token = wintypes.HANDLE()
@@ -337,8 +370,8 @@ def _windows_process_sids() -> frozenset[str]:
     ):
         raise OSError(ctypes.get_last_error(), "cannot open the process token")
     try:
-        found = set()
-        for kind in (_TOKEN_USER, _TOKEN_OWNER):
+        found = []
+        for kind in kinds:
             needed = wintypes.DWORD()
             advapi32.GetTokenInformation(token, kind, None, 0, ctypes.byref(needed))
             buffer = ctypes.create_string_buffer(max(needed.value, 1))
@@ -346,9 +379,7 @@ def _windows_process_sids() -> frozenset[str]:
                 raise OSError(ctypes.get_last_error(), "cannot read the process token")
             # TOKEN_USER and TOKEN_OWNER both start with the SID pointer.
             sid = ctypes.cast(buffer, ctypes.POINTER(wintypes.LPVOID))[0]
-            text = _sid_text(api, sid)
-            if text:
-                found.add(text)
-        return frozenset(found)
+            found.append(_sid_text(api, sid))
+        return found
     finally:
         kernel32.CloseHandle(token)

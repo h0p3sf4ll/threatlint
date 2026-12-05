@@ -1332,6 +1332,9 @@ def test_given_a_builder_when_it_closes_then_its_base_is_removed(tmp_path):
     assert not os.path.exists(base)
 
 
+@pytest.mark.skipif(
+    WINDOWS, reason="on Windows the base is made only in a private parent (rows below)"
+)
 def test_given_no_parent_named_when_the_base_is_made_then_it_lies_directly_in_the_temporary_folder():
     """Where a builder that is given no parent makes its base: in the temporary folder, made 0700
     by mkdtemp on Linux and macOS (the sticky bit of /tmp keeps other users from renaming it)."""
@@ -1344,6 +1347,268 @@ def test_given_no_parent_named_when_the_base_is_made_then_it_lies_directly_in_th
         assert os.path.basename(base).startswith("threatlint-git-shadow-")
         if not WINDOWS:
             assert stat.S_IMODE(os.lstat(base).st_mode) == 0o700
+    finally:
+        made.close()
+
+
+# --- the private parent of the base on Windows (the owner's decision of 2026-12-05) ------------
+
+FAKE_USER = "S-1-5-21-1000-2000-3000-1001"
+OWNER_ONLY_SDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
+# TEMP as measured on this machine: a sandbox group may write it and delete its entries.
+OPEN_SDDL = (
+    "D:PAI(A;OICI;0x1301ff;;;S-1-5-21-1000-2000-3000-1004)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    f"(A;OICI;FA;;;{FAKE_USER})"
+)
+
+
+def places_builder(temp: Path, home: Path, open_to_others=(), *, user=FAKE_USER, **options):
+    """A builder that takes the Windows rules with temp and home as its places, whose read of an
+    access list answers OPEN_SDDL for each folder of open_to_others and OWNER_ONLY_SDDL for every
+    other, and the folders it read."""
+    opened = {os.path.normcase(os.path.abspath(each)) for each in open_to_others}
+    reads: list[str] = []
+
+    def read_dacl(path: str) -> str:
+        reads.append(os.path.normcase(path))
+        return OPEN_SDDL if os.path.normcase(path) in opened else OWNER_ONLY_SDDL
+
+    options.setdefault("list_index", NO_ENTRIES)
+    made = git_shadow.ShadowBuilder(
+        windows=True,
+        places=lambda: (str(temp), str(home)),
+        read_dacl=read_dacl,
+        user_sid=lambda: user,
+        **options,
+    )
+    return made, reads
+
+
+def profile_with_temp(tmp_path: Path, *parts: str) -> tuple[Path, Path]:
+    """A made-up profile folder and a temporary folder at parts below it."""
+    home = tmp_path / "profile"
+    temp = home.joinpath(*parts) if parts else home / "Temp"
+    temp.mkdir(parents=True)
+    return home, temp
+
+
+def private_folder_of(home: Path) -> Path:
+    return home.joinpath(*git_shadow.PRIVATE_FOLDER)
+
+
+def same_folder(left: str | Path, right: str | Path) -> bool:
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
+
+
+def test_given_windows_and_a_private_temporary_folder_when_the_base_is_made_then_it_lies_there_and_no_private_folder_is_made(
+    tmp_path,
+):
+    home, temp = profile_with_temp(tmp_path, "AppData", "Local", "Temp")
+    made, reads = places_builder(temp, home)
+    try:
+        assert same_folder(os.path.dirname(made.base), temp)
+        assert not (home / ".threatlint").exists()
+        # Every folder from the temporary folder up to the profile folder, and none above it.
+        walked = [temp, temp.parent, temp.parent.parent, home]
+        assert reads == [os.path.normcase(os.path.abspath(each)) for each in walked]
+    finally:
+        made.close()
+
+
+@pytest.mark.parametrize(
+    "open_folder", ["temp", "local", "profile-parent-only"], ids=lambda name: name
+)
+def test_given_windows_and_a_folder_another_account_may_write_on_the_temporary_folders_way_up_when_the_base_is_made_then_only_one_up_to_the_profile_folder_moves_it(
+    tmp_path, open_folder
+):
+    home, temp = profile_with_temp(tmp_path, "AppData", "Local", "Temp")
+    named = {"temp": temp, "local": temp.parent, "profile-parent-only": tmp_path}[open_folder]
+    made, _reads = places_builder(temp, home, open_to_others=(named,))
+    try:
+        parent = os.path.dirname(made.base)
+        if open_folder == "profile-parent-only":
+            # The walk stops at the profile folder: a folder above it does not count.
+            assert same_folder(parent, temp)
+        else:
+            assert same_folder(parent, private_folder_of(home))
+            assert git_shadow.file_owner.owner_only_folder(str(private_folder_of(home)))
+    finally:
+        made.close()
+
+
+@pytest.mark.parametrize("root_open", [False, True], ids=["root-private", "root-open"])
+def test_given_windows_and_a_temporary_folder_outside_the_profile_folder_when_the_base_is_made_then_every_folder_up_to_the_drive_root_counts(
+    tmp_path, root_open
+):
+    home = tmp_path / "profile"
+    home.mkdir()
+    temp = tmp_path / "elsewhere" / "Temp"
+    temp.mkdir(parents=True)
+    anchor = Path(os.path.abspath(tmp_path)).anchor
+    made, reads = places_builder(temp, home, open_to_others=(anchor,) if root_open else ())
+    try:
+        expected = private_folder_of(home) if root_open else temp
+        assert same_folder(os.path.dirname(made.base), expected)
+        assert os.path.normcase(os.path.abspath(anchor)) in reads
+    finally:
+        made.close()
+
+
+@pytest.mark.parametrize("open_folder", ["profile", "threatlint"], ids=lambda name: name)
+def test_given_windows_and_neither_the_temporary_folder_nor_the_private_folder_private_when_the_base_is_made_then_it_is_refused_and_no_base_is_made(
+    tmp_path, open_folder
+):
+    home, temp = profile_with_temp(tmp_path)
+    top = home / ".threatlint"
+    if open_folder == "threatlint":
+        top.mkdir()
+    named = home if open_folder == "profile" else top
+    made, _reads = places_builder(temp, home, open_to_others=(temp, named))
+    try:
+        with pytest.raises(git_shadow.NotServed) as refused:
+            made.base
+        assert refused.value.reason == "base"
+        assert not private_folder_of(home).exists()
+        assert list(temp.iterdir()) == []
+        if open_folder == "profile":
+            assert not top.exists()
+    finally:
+        made.close()
+
+
+def test_given_windows_and_a_temporary_folder_that_is_a_link_when_the_base_is_made_then_it_lies_in_the_private_folder(
+    tmp_path,
+):
+    home, real_temp = profile_with_temp(tmp_path, "real-temp")
+    temp = home / "Temp"
+    make_link(temp, real_temp, "dir")
+    made, _reads = places_builder(temp, home)
+    try:
+        assert same_folder(os.path.dirname(made.base), private_folder_of(home))
+        assert list(real_temp.iterdir()) == []
+    finally:
+        made.close()
+
+
+def test_given_windows_and_the_private_folder_as_a_link_when_the_base_is_made_then_it_is_refused_and_nothing_is_written_through_it(
+    tmp_path,
+):
+    home, temp = profile_with_temp(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (home / ".threatlint").mkdir()
+    make_link(private_folder_of(home), elsewhere, "dir")
+    made, _reads = places_builder(temp, home, open_to_others=(temp,))
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.base
+        assert list(elsewhere.iterdir()) == []
+    finally:
+        made.close()
+
+
+def test_given_windows_and_the_private_folder_left_with_another_access_list_when_the_base_is_made_then_it_gets_the_owner_only_list_again_before_use(
+    tmp_path,
+):
+    home, temp = profile_with_temp(tmp_path)
+    private_folder_of(home).mkdir(parents=True)
+    granted: list[str] = []
+    answers = iter([False])
+
+    def owner_only(path: str) -> bool:
+        return next(answers, True) if same_folder(path, private_folder_of(home)) else True
+
+    made, _reads = places_builder(
+        temp,
+        home,
+        open_to_others=(temp,),
+        protect_folder=granted.append,
+        mkdtemp_owner_only=True,
+        owner_only=owner_only,
+    )
+    try:
+        assert same_folder(os.path.dirname(made.base), private_folder_of(home))
+        assert [os.path.normcase(each) for each in granted] == [
+            os.path.normcase(str(private_folder_of(home)))
+        ]
+    finally:
+        made.close()
+
+
+def test_given_windows_and_a_private_folder_that_cannot_be_made_owner_only_when_the_base_is_made_then_it_is_refused(
+    tmp_path,
+):
+    home, temp = profile_with_temp(tmp_path)
+    made, _reads = places_builder(
+        temp,
+        home,
+        open_to_others=(temp,),
+        protect_folder=lambda folder: None,
+        mkdtemp_owner_only=True,
+        owner_only=lambda path: False,
+    )
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.base
+        assert list(private_folder_of(home).iterdir()) == []
+    finally:
+        made.close()
+
+
+def test_given_windows_and_no_user_sid_when_the_base_is_made_then_it_is_refused(tmp_path):
+    home, temp = profile_with_temp(tmp_path)
+    made, reads = places_builder(temp, home, user=None)
+    try:
+        with pytest.raises(git_shadow.NotServed):
+            made.base
+        assert reads == []
+        assert list(temp.iterdir()) == []
+    finally:
+        made.close()
+
+
+def test_given_linux_or_macos_rules_when_the_base_is_made_then_no_place_or_access_list_is_read_and_it_lies_in_the_temporary_folder(
+    tmp_path,
+):
+    """Linux and macOS (and the hosted Workbench) are unchanged: mkdtemp makes the base 0700 in
+    the temporary folder, whose sticky bit keeps other users from renaming it."""
+    made = git_shadow.ShadowBuilder(
+        list_index=NO_ENTRIES,
+        windows=False,
+        places=lambda: pytest.fail("places read"),
+        read_dacl=lambda path: pytest.fail("access list read"),
+        user_sid=lambda: pytest.fail("user read"),
+    )
+    try:
+        assert os.path.normcase(os.path.dirname(made.base)) == os.path.normcase(
+            os.path.realpath(tempfile.gettempdir())
+        )
+    finally:
+        made.close()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="access lists of Windows")
+@pytest.mark.parametrize("temp_open", [False, True], ids=["temp-private", "temp-open"])
+def test_given_windows_and_the_real_access_lists_when_the_base_is_made_then_it_lies_in_the_temporary_folder_only_while_that_is_private(
+    tmp_path, temp_open
+):
+    """The real reader (file_owner.access_list, without following a link) and the real user SID;
+    the profile folder and the temporary folder are made owner-only by mkdtemp (Python 3.12.4 and
+    later), and the open temporary folder lets Users write it, as a sandbox group may on a
+    developer's machine."""
+    if sys.version_info < (3, 12, 4):
+        pytest.skip("mkdtemp gives no owner-only list before Python 3.12.4")
+    home = Path(tempfile.mkdtemp(dir=tmp_path))
+    temp = Path(tempfile.mkdtemp(dir=home))
+    if temp_open:
+        _icacls(str(temp), "/grant", "*S-1-5-32-545:(OI)(CI)M")
+    made = git_shadow.ShadowBuilder(list_index=NO_ENTRIES, places=lambda: (str(temp), str(home)))
+    try:
+        expected = private_folder_of(home) if temp_open else temp
+        assert same_folder(os.path.dirname(made.base), expected)
+        assert (home / ".threatlint").exists() is temp_open
+        if temp_open:
+            assert git_shadow.file_owner.owner_only_folder(str(private_folder_of(home)))
     finally:
         made.close()
 

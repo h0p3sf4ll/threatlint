@@ -1402,6 +1402,53 @@ def protect_folder(folder: str) -> None:
         )
 
 
+# The folder of the user's own that holds the base on Windows when the temporary folder is not
+# private, under the profile folder: <profile>\.threatlint\git-shadow. The Workbench's
+# PRIVATE_FOLDER is the same.
+PRIVATE_FOLDER = (".threatlint", "git-shadow")
+
+
+def default_places() -> tuple[str, str]:
+    """The two places the base may be made on Windows: the temporary folder and the user's
+    profile folder (the private folder lies under it)."""
+    import tempfile
+
+    return tempfile.gettempdir(), os.path.expanduser("~")
+
+
+def private_chain(folder: str, home: str, user: str, read_dacl) -> bool:
+    """Whether folder and each folder above it, up to the profile folder home or the drive root,
+    whichever comes first, is a plain folder (not a link) whose access list, read without
+    following a link (read_dacl), lets nobody but the user, SYSTEM and Administrators write it
+    (file_owner.private_dacl). The profile folder is found by its identity, so another spelling
+    of it (an 8.3 short name) stops the walk too. Any error answers False."""
+
+    def lstat_quietly(path: str) -> os.stat_result | None:
+        try:
+            return os.lstat(path)
+        except (OSError, ValueError):
+            return None
+
+    home_info = lstat_quietly(home)
+    current = os.path.abspath(folder)
+    while True:
+        info = lstat_quietly(current)
+        if info is None or is_link(info) or not stat.S_ISDIR(info.st_mode):
+            return False
+        try:
+            dacl = read_dacl(current)
+        except OSError:
+            return False
+        if dacl is None or not file_owner.private_dacl(dacl, user):
+            return False
+        if home_info is not None and os.path.samestat(info, home_info):
+            return True
+        above = os.path.dirname(current)
+        if above == current:
+            return True
+        current = above
+
+
 # The file each builder holds open in its base for its life (no generation has this name).
 HELD_NAME = "held"
 
@@ -1419,7 +1466,12 @@ class ShadowBuilder:
     tool calls a model may run at once build a root's generation once. list_index lists the
     generation's copy of the index (git ls-files -s -z through the generation alone); a test may
     give its own. On Windows the base is owner-only (mkdtemp_owner_only: Python's own mkdtemp
-    makes it so; otherwise protect_folder gives it the list), and owner_only reads it back."""
+    makes it so; otherwise protect_folder gives it the list), and owner_only reads it back.
+
+    The base is made in base when one is named (the tests and the benchmark name one), on Linux
+    and macOS in the temporary folder, and on Windows only in a private parent (private_parent):
+    places, read_dacl and user_sid stand in for default_places, file_owner.access_list and
+    file_owner.user_sid, and windows for the system, in the rows of that choice."""
 
     def __init__(
         self,
@@ -1430,8 +1482,17 @@ class ShadowBuilder:
         protect_folder=protect_folder,
         mkdtemp_owner_only: bool = _MKDTEMP_OWNER_ONLY,
         owner_only=None,
+        *,
+        windows: bool = _WINDOWS,
+        places=None,
+        read_dacl=None,
+        user_sid=None,
     ):
         self._parent = base
+        self._windows = windows
+        self._places = places
+        self._read_dacl = read_dacl
+        self._user_sid = user_sid
         self._base: str | None = None
         # The base's identity at its making (lstat of the path mkdtemp returned), and the file the
         # builder holds open in it.
@@ -1454,18 +1515,72 @@ class ShadowBuilder:
 
     @property
     def base(self) -> str:
-        """The builder's base folder, made at the first use; before every build and every
-        hand-out it must still be the folder made then (check_base), or NotServed is raised."""
+        """The builder's base folder, made at the first use in the parent named or the private
+        parent (private_parent); before every build and every hand-out it must still be the folder
+        made then (check_base), or NotServed is raised."""
         with self._lock:
             if self._base is None:
                 import atexit
                 import tempfile
 
-                made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=self._parent)
+                parent = self._parent if self._parent is not None else self._private_parent()
+                made = tempfile.mkdtemp(prefix="threatlint-git-shadow-", dir=parent)
                 self._base, self._identity, self._held = self._made_base(made)
                 atexit.register(_release_base, self._held, self._base)
             self._check_base()
             return self._base
+
+    def _private_parent(self) -> str | None:
+        """The folder the base is made in when no parent is named: None (mkdtemp's own, the
+        temporary folder) on Linux and macOS, where mkdtemp makes it 0700 and the sticky bit of
+        /tmp keeps other users from renaming it. On Windows a parent no account but the user,
+        SYSTEM and Administrators can write or delete entries in (private_chain): the temporary
+        folder if it is private, otherwise the private folder of the user's (private_folder).
+        Raises NotServed('base') when neither is."""
+        if not self._windows:
+            return None
+        temp, home = (self._places or default_places)()
+        user = (self._user_sid or file_owner.user_sid)()
+        read_dacl = self._read_dacl or file_owner.access_list
+        if not user:
+            raise NotServed("base")
+        if private_chain(temp, home, user, read_dacl):
+            return temp
+        return self._private_folder(home, user, read_dacl)
+
+    def _private_folder(self, home: str, user: str, read_dacl) -> str:
+        """<home>\\.threatlint\\git-shadow (PRIVATE_FOLDER), made once and checked before every
+        use: the profile folder must be private, .threatlint (made plain when it is missing, so it
+        takes the profile folder's entries) too, and the folder itself must be a plain folder (not
+        a link) whose access list, read back, is the owner-only one: made so by Python's own mkdir
+        with mode 0o700 from 3.12.4, otherwise (an older Python, or a folder left with another
+        list) by protect_folder. Raises NotServed('base') otherwise."""
+        top = os.path.join(home, PRIVATE_FOLDER[0])
+        folder = os.path.join(top, PRIVATE_FOLDER[1])
+        try:
+            if not private_chain(home, home, user, read_dacl):
+                raise NotServed("base")
+            if lstat_or_none(top) is None:
+                os.mkdir(top)
+            if not private_chain(top, home, user, read_dacl):
+                raise NotServed("base")
+            if lstat_or_none(folder) is None:
+                os.mkdir(folder, 0o700)
+            info = os.lstat(folder)
+            if is_link(info) or not stat.S_ISDIR(info.st_mode):
+                raise NotServed("base")
+            owner_only = self._owner_only or file_owner.owner_only_folder
+            if not owner_only(folder):
+                self._protect_folder(folder)
+                if not owner_only(folder):
+                    raise NotServed("base")
+            if not self._same_base(info, os.lstat(folder)):
+                raise NotServed("base")
+        except NotServed:
+            raise
+        except Exception as error:
+            raise NotServed("base") from error
+        return folder
 
     def _made_base(self, made: str) -> tuple[str, os.stat_result, object]:
         """The real path of the folder mkdtemp made and its identity, taken from the path mkdtemp

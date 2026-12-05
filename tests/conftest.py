@@ -212,17 +212,37 @@ def symlink():
     return create
 
 
+@pytest.fixture(scope="session")
+def _private_git_shadow_places(tmp_path_factory):
+    """A made-up profile folder and a temporary folder inside it, both owner-only (mkdtemp makes
+    them so on Windows from Python 3.12.4; an older Python gets the list from icacls), for the git
+    builder's places on Windows (git_shadow.default_places): its base is made only in a private
+    parent, so no test reads the developer's real profile folder or makes a folder in it."""
+    import tempfile
+
+    from threatlint import git_shadow
+
+    home = tempfile.mkdtemp(prefix="profile-", dir=tmp_path_factory.mktemp("git-shadow-places"))
+    temp = tempfile.mkdtemp(prefix="temp-", dir=home)
+    if os.name == "nt" and sys.version_info < (3, 12, 4):
+        for folder in (home, temp):
+            git_shadow.protect_folder(folder)
+    return temp, home
+
+
 @pytest.fixture(autouse=True)
-def _no_user_git_configuration(monkeypatch):
+def _no_user_git_configuration(monkeypatch, _private_git_shadow_places):
     """The command line's Bash tool reads the user's own core.autocrlf and core.eol once per process
     on Windows (agent_tools._user_line_endings) when it makes the builder of its own git
     directories: no test reads the developer's real git configuration, and none inherits a builder
     (or what it read) from another test; a builder a test made is closed, its folder removed. The
-    tests of that read call the reader with synthetic configuration files."""
-    from threatlint import agent_tools
+    tests of that read call the reader with synthetic configuration files. A builder that names no
+    parent takes the made-up private places (_private_git_shadow_places)."""
+    from threatlint import agent_tools, git_shadow
 
     monkeypatch.setattr(agent_tools, "_read_user_line_endings", lambda environ: ())
     monkeypatch.setattr(agent_tools, "_shadow_builder", None)
+    monkeypatch.setattr(git_shadow, "default_places", lambda: _private_git_shadow_places)
     yield
     if agent_tools._shadow_builder is not None:
         agent_tools._shadow_builder.close()
