@@ -1147,3 +1147,79 @@ def test_given_a_nul_byte_when_handed_to_a_step_then_the_environment_refuses_it_
 
     with pytest.raises(ValueError):
         subprocess.run([sys.executable, "-c", "pass"], env=env, timeout=60)
+
+
+# ── A failed SARIF conversion ───────────────────────────────────────────────────────────────────
+#
+# Known difference, pinned as it is today (owner decision 12, 2026-12-04): when to_sarif.py fails,
+# the composite action fails its step and the runner warns and goes on. Both stay as they are.
+
+FAILING_TO_SARIF = "import sys\nsys.exit(1)\n"
+
+
+@NEEDS_BASH
+def test_given_a_failing_to_sarif_when_the_action_converts_then_the_step_fails_and_writes_no_ready(
+    tmp_path,
+):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "to_sarif.py").write_text(FAILING_TO_SARIF, encoding="utf-8")
+    report = tmp_path / "report.md"
+    report.write_text("# Report\n", encoding="utf-8")
+    script = tmp_path / "sarif.sh"
+    script.write_text(_literal_block(ACTION, "id: sarif", "run: |"), encoding="utf-8", newline="\n")
+    env = _base_env(tmp_path)
+    env["PATH"] = str(_python3_shim(tmp_path)) + os.pathsep + env["PATH"]
+    env.update(
+        {
+            "TL_AGENT": AGENT,
+            "TL_SCRIPTS": scripts.as_posix(),
+            "TL_REPORT": report.as_posix(),
+            "TL_SARIF": (tmp_path / "report.sarif").as_posix(),
+            "TL_HEAD": SHA40,
+            "GITHUB_OUTPUT": (tmp_path / "github-output").as_posix(),
+        }
+    )
+
+    # GitHub runs a `shell: bash` step as bash --noprofile --norc -eo pipefail {0}.
+    command = [BASH, "--noprofile", "--norc", "-eo", "pipefail", str(script)]
+    result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)
+
+    # The fake to_sarif.py ran and its exit status 1 ended the step under -e.
+    assert (result.returncode, result.stdout, result.stderr) == (1, "", "")
+    output = tmp_path / "github-output"
+    assert not output.exists() or "ready" not in output.read_text(encoding="utf-8")
+
+
+@NEEDS_BASH
+def test_given_a_failing_to_sarif_when_the_runner_converts_then_it_warns_and_goes_on(tmp_path):
+    root = tmp_path / "threatlint"
+    (root / ".github" / "scripts").mkdir(parents=True)
+    (root / ".github" / "scripts" / "to_sarif.py").write_text(FAILING_TO_SARIF, encoding="utf-8")
+    text = RUNNER.read_text(encoding="utf-8")
+    first, last = _region(text, Copy(RUNNER, 'if [ "$TL_SARIF" = "true" ]', "fi"))
+    block = "\n".join(text.splitlines()[first : last + 1])
+    script = tmp_path / "sarif.sh"
+    body = f'set -euo pipefail\n{block}\necho "went on"\n'
+    script.write_text(body, encoding="utf-8", newline="\n")
+    env = _base_env(tmp_path)
+    env["PATH"] = str(_python3_shim(tmp_path)) + os.pathsep + env["PATH"]
+    env.update(
+        {
+            "TL_SARIF": "true",
+            "TL_ROOT": root.as_posix(),
+            "TL_AGENT": AGENT,
+            "report": (tmp_path / "report.md").as_posix(),
+            "sarif": (tmp_path / "report.sarif").as_posix(),
+            "head": SHA40,
+        }
+    )
+
+    result = subprocess.run(
+        [BASH, str(script)], capture_output=True, text=True, env=env, timeout=60
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == "went on\n"
+    expected = "threatlint: SARIF conversion failed; the Markdown report is still available\n"
+    assert result.stderr == expected
