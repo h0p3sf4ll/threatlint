@@ -663,42 +663,23 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   encoding; on Windows in any letter case. `git rev-parse --path-format`,
   which prints git's own canonical or relative spelling, is refused in both
   validators with the option sentence.
-- The command line's `run` command chooses the folder its review tools are
-  confined to without git (`_review_root` in `src/threatlint/cli.py`): the
-  working folder when it holds a `.git` entry, else the nearest folder above
-  it that holds one (found by lstat, as the builder's classification looks),
-  else the working folder. Before, `git rev-parse --show-toplevel` chose it
-  with the reviewed repository's own configuration, so a `core.worktree` in
-  `.git/config` made Read, Grep, Glob and Bash reach an enclosing folder, a
-  sibling repository or any absolute path. A user at the top level of an
-  honest repository gets the same folder as before, spelled as git spelled it
-  (the real path, with forward slashes on Windows). A user in a folder below
-  it gets the repository's top level, as before, except: a `core.worktree`,
-  `GIT_DIR`, `GIT_WORK_TREE` or `GIT_DISCOVERY_ACROSS_FILESYSTEM` no longer
-  moves it; where git refused the repository or was missing (a broken
-  `.git` folder), the folder was the working folder and is now the one that
-  holds the `.git` entry (the tools then refuse git there when the builder
-  cannot serve it); and a bare repository holds no `.git` entry, so the
-  search goes on above it. A folder above the working folder is taken only
-  as git's own discovery trusts it (`ensure_valid_ownership` in git's
-  `setup.c`), else the root is the working folder, as when git refused it:
-  the folder itself and its `.git` entry are the current user's own
-  (`src/threatlint/kernel/file_owner.py`: lstat's owner on Linux and macOS,
-  the entry's owner SID on Windows against the process token's user and
-  default owner; git's `safe.directory` rule, since any account can create
-  `C:\.git` or `/tmp/.git`); a `.git` that is, or leads to, a file has no
-  second hard link (a hard link keeps the owner of the file it names, so on
-  macOS, or on Linux without `fs.protected_hardlinks`, another account can
-  link the user's own file as `/tmp/.git`) and names with `gitdir:` a git
-  directory the user owns (a `.git` file that names no git directory is
-  refused, as git refused it); the folder is not the root of a file system,
-  volume or share; and the climb does not go up into a folder
-  `GIT_CEILING_DIRECTORIES` names (each entry put through the real path, as
-  git does, so `/tmp` stops at `/private/tmp` on macOS; entries after an
-  empty one are taken as written, as in git; on Windows a share, namespace
-  or device word is never looked up). The working folder
-  itself holding a `.git` entry is the folder the user named, whoever owns
-  it.
+- The command line's `run` command confines its review tools (Read, Grep,
+  Glob, Bash) to exactly the folder it is started in, chosen without git and
+  without searching the folders above it (`_review_root` in
+  `src/threatlint/cli.py`); started in a subfolder of a repository, the root
+  is that subfolder (the report is written there too unless `--output-dir`
+  names a folder), and git through the tools finds no repository there
+  (see the item on a folder without a `.git` of its own). A `.git` above
+  the folder never widens the root, whoever owns it, and a repository's
+  `core.worktree`, `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`
+  never move it; a user at a repository's top level gets the folder
+  `git rev-parse --show-toplevel` named before, spelled as git spelled it
+  (the real path, with forward slashes on Windows).
+- Approved by the owner on 2026-12-04: (a) the root rule of the item above;
+  (b) on Windows the builder's base stays in the temporary folder with an
+  owner-only access list; (c) the tool's configuration sets
+  `core.commitGraph=false`; (d) every generation's files are hashed and
+  compared with the record before every git start.
 - What changes for an honest repository: whatever its own configuration
   shaped is gone (filter and text-conversion drivers do not run, pretty
   aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
