@@ -611,10 +611,10 @@ describe('Feature: generations of the tool own git directory', () => {
   });
 
   const parentOf = () => path.join(folder, 'protected-parent');
-  const protectedBuilder = protect => {
+  const protectedBuilder = (protect, parent = parentOf()) => {
     fs.mkdirSync(parentOf(), { recursive: true });
     return shadow.createShadowBuilder({
-      base: parentOf(),
+      base: parent,
       listIndex: NO_ENTRIES,
       protectFolder: protect,
       // The grant is a stand-in here, so its read-back is too (the scenarios below read it).
@@ -623,19 +623,30 @@ describe('Feature: generations of the tool own git directory', () => {
     });
   };
 
-  it('Scenario: Given Windows when the base is made then it gets the owner-only access list once, before anything is written in it', async () => {
-    const root = handMadeRepository(folder);
-    const seen = [];
-    const made = protectedBuilder(base => seen.push([base, fs.readdirSync(base)]));
-    try {
-      const first = await made.shadowFor(root);
-      await made.shadowFor(root);
-      assert.deepEqual(seen, [[made.base, []]]);
-      assert.ok(shadow.inside(first.generation, made.base));
-    } finally {
-      made.close();
-    }
-  });
+  // The grant is given the path mkdtemp returned, in the parent's spelling (on GitHub's Windows
+  // runner the 8.3 name C:\Users\RUNNER~1\..., CI run 47473613699), and made.base is its native real
+  // path (C:\Users\runneradmin\...): the folders are compared by their real paths.
+  const otherSpelling = ' and the parent spelled otherwise than its real path, as an 8.3 name is';
+  for (const spelling of ['', otherSpelling])
+    it(
+      `Scenario: Given Windows${spelling} when the base is made then it gets the owner-only access list once, before anything is written in it`,
+      { skip: spelling !== '' && !WINDOWS ? 'two spellings of one folder on Windows only' : false },
+      async () => {
+        const root = handMadeRepository(folder);
+        const seen = [];
+        const parent = spelling ? parentOf().toUpperCase() : parentOf();
+        const made = protectedBuilder(base => seen.push([base, fs.readdirSync(base)]), parent);
+        try {
+          const first = await made.shadowFor(root);
+          await made.shadowFor(root);
+          const real = seen.map(([base, names]) => [fs.realpathSync.native(base), names]);
+          assert.deepEqual(real, [[made.base, []]]);
+          assert.ok(shadow.inside(first.generation, made.base));
+        } finally {
+          made.close();
+        }
+      },
+    );
 
   const failures = {
     'the grant fails': () => {

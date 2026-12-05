@@ -747,7 +747,9 @@ def test_given_a_python_whose_mkdtemp_is_not_owner_only_when_the_base_is_made_th
     try:
         first = made.shadow_for(str(root))
         made.shadow_for(str(root))
-        assert seen == [(made.base, [])]
+        # The grant is given mkdtemp's spelling of the folder (an 8.3 name where TEMP is spelled
+        # so, as on GitHub's Windows runner); made.base is its real path.
+        assert [(os.path.realpath(base), names) for base, names in seen] == [(made.base, [])]
         assert git_shadow._inside(first.generation, made.base)
     finally:
         made.close()
