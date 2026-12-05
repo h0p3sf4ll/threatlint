@@ -4,14 +4,18 @@ or starting a program.
 threatlint.kernel.file_owner.owner_only_folder answers whether a folder is the current user's
 own and nobody else's: on Windows an owner SID among the process token's and a protected access
 list of exactly SYSTEM, Administrators and OWNER RIGHTS (owner_only_dacl judges the SDDL); on
-Linux and macOS the effective user's, with no right for group or other. Only entries the test
+Linux and macOS the effective user's, with no right for group or other. private_dacl judges
+whether an access list lets nobody but the user, SYSTEM and Administrators write a folder, by the
+corpus tests/fixtures/private-parent-acl.json the Workbench suite reads too. Only entries the test
 makes in its own temporary folder are read.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -140,3 +144,16 @@ def test_given_files_opened_in_a_plain_folder_and_through_a_junction_when_their_
 def test_given_linux_or_macos_when_an_open_files_folder_is_asked_then_there_is_no_answer(tmp_path):
     with open(tmp_path / "held", "xb") as held:
         assert file_owner.open_file_folder(held) is None
+
+
+PRIVATE_PARENT = json.loads(
+    (Path(__file__).parent / "fixtures" / "private-parent-acl.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("case", PRIVATE_PARENT["cases"], ids=lambda case: case["id"])
+def test_given_an_access_list_of_the_shared_corpus_when_judged_then_it_is_private_only_when_nobody_else_may_write_it(
+    case,
+):
+    user = case.get("user", PRIVATE_PARENT["user"])
+    assert file_owner.private_dacl(case["sddl"], user) is case["private"]

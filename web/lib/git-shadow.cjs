@@ -1455,6 +1455,90 @@ function ownerOnlyDacl(sddl) {
   return JSON.stringify(entries) === JSON.stringify(OWNER_ONLY_ACES);
 }
 
+// The access list of a folder written as SDDL by icacls /save: D:, its flags, its entries, and
+// perhaps a system list (S:...) after them. git_shadow.py's file_owner._PRIVATE_DACL is the same.
+const PRIVATE_DACL = /^D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)((?:\([^()]*\))*)(?:S:[\s\S]*)?$/;
+// The rights a folder's access list may give nobody but the user, SYSTEM and Administrators: add a
+// file (0x2) or a folder (0x4), write extended attributes (0x10), delete an entry (0x40), write
+// attributes (0x100, which also turns an empty folder into a junction), delete (0x10000), change
+// the list (0x40000) or the owner (0x80000), and the generic all (0x10000000) and write
+// (0x40000000) rights (file_owner.WRITE_RIGHTS).
+const WRITE_RIGHTS =
+  0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000;
+// Each right SDDL writes as two letters (file_owner.SDDL_RIGHTS).
+const SDDL_RIGHTS = {
+  GA: 0x10000000,
+  GR: 0x80000000,
+  GW: 0x40000000,
+  GX: 0x20000000,
+  RC: 0x20000,
+  SD: 0x10000,
+  WD: 0x40000,
+  WO: 0x80000,
+  CC: 0x1,
+  DC: 0x2,
+  LC: 0x4,
+  SW: 0x8,
+  RP: 0x10,
+  WP: 0x20,
+  DT: 0x40,
+  LO: 0x80,
+  CR: 0x100,
+  FA: 0x1f01ff,
+  FR: 0x120089,
+  FW: 0x120116,
+  FX: 0x1200a0,
+  KA: 0xf003f,
+  KR: 0x20019,
+  KW: 0x20006,
+  KX: 0x20019,
+};
+// SYSTEM, Administrators, OWNER RIGHTS and CREATOR OWNER, by their SDDL names and as numbers.
+const ALLOWED_SIDS = ['SY', 'BA', 'OW', 'CO', 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-4', 'S-1-3-0'];
+const ALLOW_TYPES = ['A', 'OA', 'XA', 'ZA'];
+const DENY_TYPES = ['D', 'OD', 'XD'];
+
+/** The access mask an SDDL entry's rights field names, null when it cannot be read. */
+function sddlMask(rights) {
+  if (/^0[xX][0-9A-Fa-f]{1,8}$/.test(rights)) return Number.parseInt(rights, 16);
+  if (!rights || rights.length % 2) return null;
+  let mask = 0;
+  for (let start = 0; start < rights.length; start += 2) {
+    const bits = Object.hasOwn(SDDL_RIGHTS, rights.slice(start, start + 2))
+      ? SDDL_RIGHTS[rights.slice(start, start + 2)]
+      : undefined;
+    if (bits === undefined) return null;
+    mask = (mask | bits) >>> 0;
+  }
+  return mask;
+}
+
+/**
+ * Whether a folder's access list, written as SDDL, gives a right of WRITE_RIGHTS to nobody but
+ * user (the process's own SID), SYSTEM, Administrators, OWNER RIGHTS and CREATOR OWNER (and LA,
+ * the built-in Administrator account, when that account is the user). Every allow entry counts,
+ * the ones only children inherit too; deny entries are ignored. A list that cannot be read, no
+ * list at all (everyone may do everything), an entry of another type or a right that cannot be
+ * read is not private. The owner is not read: the list alone decides (file_owner.private_dacl).
+ */
+function privateDacl(sddl, user) {
+  const match = PRIVATE_DACL.exec(String(sddl).trim());
+  if (!match || match[1].includes('NO_ACCESS_CONTROL') || !user) return false;
+  const allowed = new Set([...ALLOWED_SIDS, String(user).toUpperCase()]);
+  if (String(user).endsWith('-500')) allowed.add('LA');
+  for (const entry of match[2].match(/\([^()]*\)/g) ?? []) {
+    const fields = entry.slice(1, -1).split(';');
+    if (fields.length !== 6 && fields.length !== 7) return false;
+    const [kind, , rights, , , sid] = fields;
+    if (DENY_TYPES.includes(kind)) continue;
+    if (!ALLOW_TYPES.includes(kind)) return false;
+    if (allowed.has(sid.toUpperCase())) continue;
+    const mask = sddlMask(rights);
+    if (mask === null || (mask & WRITE_RIGHTS) !== 0) return false;
+  }
+  return true;
+}
+
 /**
  * A folder's own access list as SDDL, read back with icacls /save (Node has no call that reads an
  * access list): icacls writes the folder's name and its list, UTF-16, into ACCESS_LIST_FILE in the
@@ -1785,6 +1869,7 @@ module.exports = {
   outsideFolderLink,
   createShadowBuilder,
   protectFolder,
+  privateDacl,
   inside,
   indexNameRefused,
   parseListing,

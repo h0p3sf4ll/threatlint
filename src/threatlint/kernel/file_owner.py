@@ -36,6 +36,101 @@ def owner_only_dacl(sddl: str) -> bool:
     return tuple(sorted(_ACE.findall(match.group(2)))) == OWNER_ONLY_ACES
 
 
+# The access list of a folder written as SDDL by icacls /save or by
+# ConvertSecurityDescriptorToStringSecurityDescriptorW: D:, its flags, its entries, and perhaps a
+# system list (S:...) after them. The Workbench's PRIVATE_DACL is the same.
+_PRIVATE_DACL = re.compile(
+    r"D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)((?:\([^()]*\))*)(?:S:.*)?", re.DOTALL
+)
+# The rights a folder's access list may give nobody but the user, SYSTEM and Administrators: add
+# a file (0x2) or a folder (0x4), write extended attributes (0x10), delete an entry (0x40), write
+# attributes (0x100, which also turns an empty folder into a junction), delete (0x10000), change
+# the list (0x40000) or the owner (0x80000), and the generic all (0x10000000) and write
+# (0x40000000) rights.
+WRITE_RIGHTS = (
+    0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000
+)
+# Each right SDDL writes as two letters (the directory-service letters name the same bits of a
+# file's mask: DC 0x2 is add-file, LC 0x4 add-folder, DT 0x40 delete-child, CR 0x100
+# write-attributes).
+SDDL_RIGHTS = {
+    "GA": 0x10000000,
+    "GR": 0x80000000,
+    "GW": 0x40000000,
+    "GX": 0x20000000,
+    "RC": 0x20000,
+    "SD": 0x10000,
+    "WD": 0x40000,
+    "WO": 0x80000,
+    "CC": 0x1,
+    "DC": 0x2,
+    "LC": 0x4,
+    "SW": 0x8,
+    "RP": 0x10,
+    "WP": 0x20,
+    "DT": 0x40,
+    "LO": 0x80,
+    "CR": 0x100,
+    "FA": 0x1F01FF,
+    "FR": 0x120089,
+    "FW": 0x120116,
+    "FX": 0x1200A0,
+    "KA": 0xF003F,
+    "KR": 0x20019,
+    "KW": 0x20006,
+    "KX": 0x20019,
+}
+# SYSTEM, Administrators, OWNER RIGHTS and CREATOR OWNER, by their SDDL names and as numbers.
+ALLOWED_SIDS = frozenset(("SY", "BA", "OW", "CO", "S-1-5-18", "S-1-5-32-544", "S-1-3-4", "S-1-3-0"))
+_ALLOW_TYPES = ("A", "OA", "XA", "ZA")
+_DENY_TYPES = ("D", "OD", "XD")
+
+
+def _sddl_mask(rights: str) -> int | None:
+    """The access mask an SDDL entry's rights field names, None when it cannot be read."""
+    if re.fullmatch(r"0[xX][0-9A-Fa-f]{1,8}", rights):
+        return int(rights, 16)
+    if not rights or len(rights) % 2:
+        return None
+    mask = 0
+    for start in range(0, len(rights), 2):
+        bits = SDDL_RIGHTS.get(rights[start : start + 2])
+        if bits is None:
+            return None
+        mask |= bits
+    return mask
+
+
+def private_dacl(sddl: str, user: str) -> bool:
+    """Whether a folder's access list, written as SDDL, gives a right of WRITE_RIGHTS to nobody
+    but user (the process's own SID), SYSTEM, Administrators, OWNER RIGHTS and CREATOR OWNER
+    (and LA, the built-in Administrator account, when that account is the user). Every allow
+    entry counts, the ones only children inherit too; deny entries are ignored. A list that
+    cannot be read, no list at all (everyone may do everything), an entry of another type or a
+    right that cannot be read is not private. The owner is not read: the list alone decides."""
+    match = _PRIVATE_DACL.fullmatch(sddl.strip())
+    if match is None or "NO_ACCESS_CONTROL" in match.group(1) or not user:
+        return False
+    allowed = {*ALLOWED_SIDS, user.upper()}
+    if user.endswith("-500"):
+        allowed.add("LA")
+    for entry in _ACE.findall(match.group(2)):
+        fields = entry[1:-1].split(";")
+        if len(fields) not in (6, 7):
+            return False
+        kind, _flags, rights, _object, _inherited, sid = fields[:6]
+        if kind in _DENY_TYPES:
+            continue
+        if kind not in _ALLOW_TYPES:
+            return False
+        if sid.upper() in allowed:
+            continue
+        mask = _sddl_mask(rights)
+        if mask is None or mask & WRITE_RIGHTS:
+            return False
+    return True
+
+
 def owner_only_folder(path: str) -> bool:
     """Whether the folder at path (a link is not followed) is the current user's own and no other
     principal may use it: on Windows its owner is one of the process's SIDs and its access list is

@@ -256,6 +256,21 @@ function allowListProblems({ core, extensions }) {
   return problems;
 }
 
+const PRIVATE_PARENT = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'private-parent-acl.json'),
+    'utf8',
+  ),
+);
+
+describe('Feature: whether an access list lets anyone else write a folder, held to the shared corpus', () => {
+  for (const testCase of PRIVATE_PARENT.cases)
+    it(`Scenario: Given the access list "${testCase.id}" when it is judged then it is private only when nobody else may write the folder`, () => {
+      const user = testCase.user ?? PRIVATE_PARENT.user;
+      assert.equal(shadow.privateDacl(testCase.sddl, user), testCase.private);
+    });
+});
+
 describe('Feature: the allow-list of the strict reader, held to the shared corpus', () => {
   const source = fs.readFileSync(require.resolve('../lib/git-shadow.cjs'), 'utf8');
 
