@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -151,98 +150,20 @@ def _run_flag_error(args: argparse.Namespace) -> str | None:
 
 
 def _review_root() -> str:
-    """The folder the review tools (Read, Grep, Glob, Bash) are confined to: the working folder
-    when it holds a .git entry, else the nearest folder above it that holds one (found by lstat,
-    as the git builder's classification looks: a folder, a gitfile or a link), else the working
-    folder as it is. Never git's own answer: git rev-parse --show-toplevel reads the reviewed
-    repository's configuration, whose core.worktree chose any folder (an enclosing folder, a
-    sibling repository). The real path, with forward slashes on Windows as git writes it, so an
-    honest repository gets the folder git named before, from its top level or below it.
+    """The folder the review tools (Read, Grep, Glob, Bash) are confined to: exactly the folder
+    the user runs threatlint run in, chosen without git and without any search upwards (the
+    owner's decision of 2026-12-04). Never git's own answer: git rev-parse --show-toplevel reads
+    the reviewed repository's configuration, whose core.worktree chose any folder (an enclosing
+    folder, a sibling repository), and a .git above the folder never widens it, whoever owns it.
 
-    A folder above the working folder is taken only as git's own discovery would trust it, else
-    the root is the working folder (as when git refused the repository): see _trusted_ancestor;
-    and the climb does not go up into a folder GIT_CEILING_DIRECTORIES names (each entry
-    put through the real path as git does, then compared as text)."""
+    Spelled as before: a folder that holds a .git entry (a repository's top level) by its real
+    path, with forward slashes on Windows, as git rev-parse --show-toplevel wrote it; any other
+    folder as Path.cwd() spells it, as when git found no repository there."""
     here = Path.cwd()
-    current = os.path.realpath(here)
-    ceilings = _ceiling_keys(os.environ.get("GIT_CEILING_DIRECTORIES", ""))
-    folder = current
-    while not os.path.lexists(os.path.join(folder, ".git")):
-        parent = os.path.dirname(folder)
-        if parent == folder or _text_key(parent) in ceilings:
-            return str(here)
-        folder = parent
-    if folder != current and not _trusted_ancestor(folder):
+    if not os.path.lexists(os.path.join(here, ".git")):
         return str(here)
+    folder = os.path.realpath(here)
     return folder.replace(os.sep, "/") if os.name == "nt" else folder
-
-
-def _trusted_ancestor(folder: str) -> bool:
-    """Whether a folder above the working folder that holds a .git entry is one git's discovery
-    would use (setup.c, ensure_valid_ownership; git's safe.directory rule: any account may create
-    C:\\.git or /tmp/.git, CVE-2022-24765). It is not the root of a file system, a volume or a
-    share; the folder itself (the work tree) and its .git entry (a link read as the link) are owned
-    by the current user; and where the .git entry is, or leads to, a file: that file has no second
-    hard link (a hard link keeps the owner of the file it names, so another account can link the
-    user's own file into a shared folder) and names, as 'gitdir: <path>' read by the builder's one
-    text rule, a git directory the current user owns. Every failure answers False."""
-    from .git_shadow import GIT_SPACE, NotServed, read_git_metadata, walked_metadata_path
-    from .kernel import file_owner
-
-    dot_git = os.path.join(folder, ".git")
-    if (
-        os.path.dirname(folder) == folder
-        or not file_owner.owned_by_current_user(folder)
-        or not file_owner.owned_by_current_user(dot_git)
-    ):
-        return False
-    try:
-        entry = walked_metadata_path(folder, ".git")
-        info = os.lstat(entry)
-        if entry != dot_git and not file_owner.owned_by_current_user(entry):
-            return False
-        if stat.S_ISDIR(info.st_mode):
-            return True
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            return False
-        text = read_git_metadata(entry)
-        if not text.startswith("gitdir:"):
-            return False
-        gitdir = walked_metadata_path(folder, text[len("gitdir:") :].strip(GIT_SPACE))
-        return file_owner.owned_by_current_user(gitdir)
-    except (NotServed, OSError, ValueError):
-        return False
-
-
-def _text_key(folder: str) -> str:
-    """A folder as text for comparison: normalised, without a trailing separator, and on Windows in
-    one letter case with backslashes. Nothing is looked up."""
-    return os.path.normcase(os.path.normpath(folder)).rstrip("\\/") or os.sep
-
-
-def _ceiling_keys(value: str) -> frozenset[str]:
-    """The absolute folders of GIT_CEILING_DIRECTORIES (os.pathsep-separated; git ignores a
-    relative entry), as text keys. As git does, each entry is put through the real path (a linked
-    spelling, /tmp for /private/tmp on macOS, names the folder it leads to) until an empty entry,
-    after which entries are taken as written. On Windows a share, namespace or device word is
-    never looked up: it is taken as written."""
-    from .kernel.windows_paths import _windows_refused
-
-    keys = set()
-    resolve = True
-    for entry in value.split(os.pathsep):
-        if not entry:
-            resolve = False
-            continue
-        if not os.path.isabs(entry):
-            continue
-        if resolve and not (os.name == "nt" and _windows_refused(entry)):
-            try:
-                entry = os.path.realpath(entry)
-            except (OSError, ValueError):
-                pass
-        keys.add(_text_key(entry))
-    return frozenset(keys)
 
 
 def cmd_run(args: argparse.Namespace) -> int:

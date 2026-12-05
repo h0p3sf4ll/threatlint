@@ -1,19 +1,15 @@
 """Who owns a file system entry, read without following a link and without starting a program.
 
-The review tools trust a folder only when the current user owns it: the command line's review root
-takes a folder above the working folder only when its .git entry is the user's own (git's
-safe.directory rule, CVE-2022-24765: any account may create C:\\.git or /tmp/.git). On Linux and
-macOS the owner is lstat's st_uid, compared with the effective user id. On Windows it is the owner
-SID of the entry itself (opened with FILE_FLAG_OPEN_REPARSE_POINT, so a junction or a symbolic link
-is read as the link), compared with the process token's user SID and its default owner SID (the
-Administrators group for an elevated process, which owns what that process creates). Every error
-answers False: an entry that cannot be read is nobody's.
-
-owner_only_folder checks the git builder's base the same way after its making: the user's own, and
-on Windows an access list of exactly the three entries Python's mkdtemp gives a folder since 3.12.4
-(protected, full control for SYSTEM, Administrators and OWNER RIGHTS, inherited by children), read
-back as SDDL instead of trusting icacls's exit code; on Linux and macOS no access for group or other.
-The Workbench reads the same access list with icacls /save (web/lib/git-shadow.cjs).
+owner_only_folder checks the git builder's base after its making. On Linux and macOS the owner is
+lstat's st_uid, compared with the effective user id, and neither group nor other may have any
+right. On Windows it is the owner SID of the entry itself (opened with FILE_FLAG_OPEN_REPARSE_POINT,
+so a junction or a symbolic link is read as the link), compared with the process token's user SID
+and its default owner SID (the Administrators group for an elevated process, which owns what that
+process creates), and the access list must be exactly the three entries Python's mkdtemp gives a
+folder since 3.12.4 (protected, full control for SYSTEM, Administrators and OWNER RIGHTS, inherited
+by children), read back as SDDL instead of trusting icacls's exit code. Every error answers False:
+an entry that cannot be read is nobody's. The Workbench reads the same access list with icacls
+/save (web/lib/git-shadow.cjs).
 """
 
 from __future__ import annotations
@@ -59,20 +55,6 @@ def owner_only_folder(path: str) -> bool:
     except OSError:
         return False
     return owner is not None and owner in _windows_process_sids() and owner_only_dacl(dacl or "")
-
-
-def owned_by_current_user(path: str) -> bool:
-    """Whether the entry at path itself (a link is not followed) is owned by the current user."""
-    if not _WINDOWS:
-        try:
-            return os.lstat(path).st_uid == os.geteuid()
-        except OSError:
-            return False
-    try:
-        owner = _windows_owner_sid(path)
-    except OSError:
-        return False
-    return owner is not None and owner in _windows_process_sids()
 
 
 def _windows_api():
@@ -156,11 +138,6 @@ def _sid_text(api, sid) -> str | None:
         return text.value
     finally:
         kernel32.LocalFree(ctypes.cast(text, wintypes.HLOCAL))
-
-
-def _windows_owner_sid(path: str) -> str | None:
-    """The owner SID of the entry at path, as text (S-1-5-...), a link read as the link."""
-    return _windows_security(path, with_dacl=False)[0]
 
 
 def _windows_security(path: str, *, with_dacl: bool) -> tuple[str | None, str | None]:
