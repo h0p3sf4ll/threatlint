@@ -1493,6 +1493,21 @@ describe('Feature: generations of the tool own git directory', () => {
     assert.ok(!fs.existsSync(base));
   });
 
+  // Where a builder that is given no parent makes its base: in the temporary folder, made 0700 by
+  // mkdtemp on Linux and macOS (the sticky bit of /tmp keeps other users from renaming it; the
+  // hosted Workbench's is the profile's own).
+  it('Scenario: Given no parent named when the base is made then it lies directly in the temporary folder', () => {
+    const made = shadow.createShadowBuilder({ listIndex: NO_ENTRIES });
+    try {
+      const { base } = made;
+      assert.equal(normcaseOf(path.dirname(base)), normcaseOf(fs.realpathSync.native(os.tmpdir())));
+      assert.ok(path.basename(base).startsWith('threatlint-git-shadow-'));
+      if (!WINDOWS) assert.equal(fs.lstatSync(base).mode & 0o777, 0o700);
+    } finally {
+      made.close();
+    }
+  });
+
   it('Scenario: Given the user line endings when a generation is built then they come before the repository values', async () => {
     const root = handMadeRepository(folder);
     const withUser = shadow.createShadowBuilder({

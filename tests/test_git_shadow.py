@@ -1332,6 +1332,22 @@ def test_given_a_builder_when_it_closes_then_its_base_is_removed(tmp_path):
     assert not os.path.exists(base)
 
 
+def test_given_no_parent_named_when_the_base_is_made_then_it_lies_directly_in_the_temporary_folder():
+    """Where a builder that is given no parent makes its base: in the temporary folder, made 0700
+    by mkdtemp on Linux and macOS (the sticky bit of /tmp keeps other users from renaming it)."""
+    made = git_shadow.ShadowBuilder(list_index=NO_ENTRIES)
+    try:
+        base = made.base
+        assert os.path.normcase(os.path.dirname(base)) == os.path.normcase(
+            os.path.realpath(tempfile.gettempdir())
+        )
+        assert os.path.basename(base).startswith("threatlint-git-shadow-")
+        if not WINDOWS:
+            assert stat.S_IMODE(os.lstat(base).st_mode) == 0o700
+    finally:
+        made.close()
+
+
 def test_given_the_users_line_endings_when_a_generation_is_built_then_they_come_before_the_repositorys(
     tmp_path,
 ):
