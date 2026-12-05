@@ -1701,8 +1701,9 @@ function createShadowBuilder({
   };
 
   // The base is made in parent (the tests and the benchmark name one), or at the first build in the
-  // private parent (privateParent: os.tmpdir() on Linux and macOS, in the hosted Workbench the
-  // profile's own temporary folder), and must be writable: a build writes every generation there.
+  // private parent (privateParent: os.tmpdir() on Linux and macOS, in the hosted Workbench's docker
+  // workers the profile's own temporary folder), and must be writable: a build writes every
+  // generation there.
   // Its identity is taken from the path mkdtemp returned, before anything follows a link, so a
   // folder swapped for a link (a junction) after mkdtemp is refused, not followed. On Windows it
   // gets the owner-only access list before anything is written in it, and is used only when it is
@@ -1764,11 +1765,13 @@ function createShadowBuilder({
   /**
    * The folder the base is made in when no parent is named: os.tmpdir() on Linux and macOS, where
    * mkdtemp makes the base 0700 and the sticky bit of /tmp keeps other users from renaming it (the
-   * hosted Workbench's is the profile's own). On Windows a parent no account but the user, SYSTEM
-   * and Administrators can write or delete entries in (privateChain): the temporary folder if it is
-   * private, otherwise the private folder of the user's (privateFolder), which the Workbench makes
-   * in either case, because it reads the temporary folder's list into it. Throws NotServed('base')
-   * when neither is private or the user's SID cannot be read.
+   * hosted Workbench's docker workers use the profile's own). On Windows a parent no account but
+   * the user, SYSTEM and Administrators can write or delete entries in (privateChain): the
+   * temporary folder if it is private, otherwise the private folder of the user's (privateFolder),
+   * which the Workbench makes in either case, because it reads the temporary folder's list into it.
+   * A process-mode profile worker on Windows takes this path too, its profile folder (USERPROFILE)
+   * ending the walk. Throws NotServed('base') when neither is private or the user's SID cannot be
+   * read.
    */
   function privateParent() {
     if (!windows) return os.tmpdir();

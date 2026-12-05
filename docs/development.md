@@ -617,10 +617,12 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   a short 8.3 name written long, so two spellings of one folder are one
   folder). On Linux and macOS the base is made with `mkdtemp` in the
   system's temporary folder, `0700`, and the sticky bit of `/tmp` keeps
-  other users from renaming it; in the hosted Workbench that is the
-  profile's own temporary folder (the profile worker sets `TMPDIR`, `TEMP`
-  and `TMP` to it before anything starts), where the clones also live,
-  each in a folder of its own.
+  other users from renaming it; in the hosted Workbench's docker workers
+  (Linux) that is the profile's own temporary folder (the profile worker
+  sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where the
+  clones also live, each in a folder of its own. A process-mode profile
+  worker (`THREATLINT_PROFILE_MODE=process`, loopback development) on
+  Windows follows the Windows rule below instead.
 - On Windows the base is made only in a private parent (the owner's answer
   of 2026-12-05, "Yes, private folder"): a folder that no account but the
   user, SYSTEM and Administrators can write or delete entries in. A folder
@@ -656,7 +658,18 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   use `C:\Users\<user>\.threatlint\git-shadow` there. A private folder
   made by an elevated run belongs to Administrators, so a later run that
   is not elevated cannot use it and gets the outside refusal until that
-  folder is removed (argued, not measured).
+  folder is removed (argued, not measured). A process-mode profile worker
+  of the hosted Workbench (`THREATLINT_PROFILE_MODE=process`, loopback
+  development, which runs on Windows too) gets `USERPROFILE` set to its
+  profile folder and `TEMP` to that folder's `tmp`, so on Windows it
+  follows this rule with the profile folder as the end of the walk: the
+  folders above it are not read, and when the profile folder is not
+  private every git tool of that worker gives the outside refusal (before
+  this rule they worked). The profile folder inherits the list of the
+  folder that holds it (by default `web/.web-state` in the checkout), so a
+  checkout under a folder others may write (one under a drive's root,
+  which inherits Authenticated Users' Modify, or one under a TEMP like
+  this machine's) refuses the git tools in such workers.
 - In that parent the base gets an owner-only access list before anything
   is written in it (no inherited entry; SYSTEM, Administrators and the
   folder's owner): Python's own `tempfile.mkdtemp` makes it so from 3.12.4,
