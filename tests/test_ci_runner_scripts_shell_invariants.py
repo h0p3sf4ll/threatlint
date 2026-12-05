@@ -5,10 +5,12 @@ ci/threatlint-run.sh (GitLab, Bitbucket, Jenkins), the resolve step of
 azure-pipelines/templates/threatlint-steps.yml check caller-supplied values with fixed patterns
 before any value reaches git, python3, npx or the output directory. Each reports in its own
 platform's format: "threatlint: " and exit 2, "::error::" and exit 1, "##vso[...]" and exit 1.
-The scenarios run the real shell text with Git Bash or a POSIX bash and stop before python3 and
-git, so they need no repository, no model and no network. The agent and skill staging blocks of
-all three are run against temporary folders. The text the three files share without a library is
-compared copy by copy, and the runner's prompt, which a model reads, is pinned by a golden.
+The scenarios run the real shell text with Git Bash or a POSIX bash. The validation scenarios stop
+before python3 and git, so they need no repository, no model and no network. The action's resolve
+step is also run to the end in a throwaway repository with a fake appsec_api.py, to read what it
+writes to $GITHUB_OUTPUT. The agent and skill staging blocks of all three are run against
+temporary folders. The text the three files share without a library is compared copy by copy, and
+the runner's prompt, which a model reads, is pinned by a golden.
 """
 
 import difflib
@@ -16,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 from typing import NamedTuple
@@ -782,3 +785,269 @@ def test_given_the_runner_prompt_block_when_composed_then_it_equals_the_signed_o
         "owner's sign-off. Once signed off, set RUNNER_PROMPT_GOLDENS to the new prompt and change "
         "the Azure copy in azure-pipelines/templates/threatlint-steps.yml the same way."
     )
+
+
+# ── The action's resolve step, run to the end ───────────────────────────────────────────────────
+#
+# The scenarios above stop before python3. These run the whole resolve step in a throwaway
+# repository, with a fake appsec_api.py and a python3 that is this interpreter, and read what the
+# step hands later steps through $GITHUB_OUTPUT.
+
+GIT = shutil.which("git")
+NEEDS_GIT = pytest.mark.skipif(
+    BASH is None or GIT is None,
+    reason="needs bash (Git Bash on Windows) and git to run the resolve step to the end",
+)
+FAKE_API = "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n"
+# Ref names a caller may pass as base or head, each created in the throwaway repository.
+REF_NAMES = ("fix#12", "feat+x", "feature/" + chr(0xE9) + "t" + chr(0xE9))
+PEEL_MESSAGE = "fix\n\nscripts=pr-tools"
+
+
+def _git_env(tmp_path):
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        "[user]\n\tname = Resolve Test\n\temail = resolve@example.invalid\n"
+        "[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n"
+        "[init]\n\tdefaultBranch = main\n",
+        encoding="utf-8",
+    )
+    env = _base_env(tmp_path)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(name, None)
+    env.update(
+        {
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            # The repository's parent stops git from finding any repository above it.
+            "GIT_CEILING_DIRECTORIES": str(tmp_path),
+        }
+    )
+    return env
+
+
+def _git(repo, env, *args):
+    return subprocess.run(
+        [GIT, *args], cwd=repo, env=env, capture_output=True, text=True, timeout=60, check=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def resolve_repo(tmp_path):
+    """Commits c0..c3 on main (HEAD is c3), a branch per REF_NAMES, and the refs callers pass."""
+    env = _git_env(tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, env, "init", "-q")
+    shas = {}
+    for number, message in enumerate(("first", "second", "third", PEEL_MESSAGE)):
+        _git(repo, env, "commit", "-q", "--allow-empty", "-m", message)
+        shas[f"c{number}"] = _git(repo, env, "rev-parse", "HEAD")
+    shas["tree"] = _git(repo, env, "rev-parse", "HEAD^{tree}")
+    for name in REF_NAMES:
+        _git(repo, env, "update-ref", f"refs/heads/{name}", shas["c1"])
+    _git(repo, env, "update-ref", "refs/pull/7/head", shas["c1"])
+    _git(repo, env, "update-ref", "refs/remotes/origin/main", shas["c1"])
+    # @{-1} names the branch checked out before the current one.
+    _git(repo, env, "checkout", "-q", "-b", "side", shas["c0"])
+    _git(repo, env, "checkout", "-q", "main")
+    return repo, shas
+
+
+def _python3_shim(tmp_path):
+    """A python3 first on PATH that runs this interpreter, under Git Bash on Windows too."""
+    shims = tmp_path / "bin"
+    shims.mkdir(exist_ok=True)
+    shim = shims / "python3"
+    executable = Path(sys.executable).as_posix()
+    shim.write_text(f'#!/bin/sh\nexec "{executable}" "$@"\n', encoding="utf-8", newline="\n")
+    shim.chmod(0o755)
+    return shims
+
+
+def _resolve_env(tmp_path, shas, **variables):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "appsec_api.py").write_text(FAKE_API, encoding="utf-8")
+    env = _git_env(tmp_path)
+    env["PATH"] = str(_python3_shim(tmp_path)) + os.pathsep + env["PATH"]
+    env.update(
+        {
+            # GitHub sets every env key of the step, so an empty input arrives as "".
+            "TL_AGENT": AGENT,
+            "TL_PROVIDER": "claude",
+            "TL_SEVERITY": "high",
+            "TL_GATE_MODE": "warn",
+            "TL_BASE": "",
+            "TL_HEAD": "",
+            "TL_FINDINGS": "",
+            "TL_MODEL": "",
+            "TL_TURNS": "25",
+            "TL_SCRIPTS": scripts.as_posix(),
+            "EVENT_PR_BASE": "",
+            "EVENT_PR_HEAD": "",
+            "EVENT_PR_NUMBER": "",
+            "EVENT_BEFORE": "",
+            "GITHUB_SHA": shas["c3"],
+            "RUNNER_TEMP": (tmp_path / "runner-temp").as_posix(),
+            "GITHUB_OUTPUT": (tmp_path / "github-output").as_posix(),
+        }
+    )
+    # A value naming a commit of the fixture (c0..c3, tree) stands for that commit's SHA.
+    env.update({key: shas.get(value, value) for key, value in variables.items()})
+    return env
+
+
+def _resolve_to_end(tmp_path, repo_and_shas, **variables):
+    repo, shas = repo_and_shas
+    script = tmp_path / "resolve.sh"
+    script.write_text(_resolve_step(), encoding="utf-8", newline="\n")
+    env = _resolve_env(tmp_path, shas, **variables)
+    result = subprocess.run(
+        [BASH, str(script)], capture_output=True, env=env, cwd=repo, timeout=60, check=False
+    )
+    output = tmp_path / "github-output"
+    written = output.read_bytes().decode("utf-8") if output.exists() else None
+    return result, written, env
+
+
+def _outputs(written):
+    """The name=value lines of $GITHUB_OUTPUT as (name, value) pairs, in order."""
+    return [tuple(line.split("=", 1)) for line in written.splitlines()]
+
+
+def _scripts_as_bash_sees_it(env):
+    command = [BASH, "-c", 'cd "$TL_SCRIPTS" && pwd']
+    found = subprocess.run(command, capture_output=True, env=env, timeout=60, check=True)
+    return found.stdout.decode("utf-8").rstrip("\n")
+
+
+@NEEDS_GIT
+def test_given_a_pull_request_event_when_the_resolve_step_runs_then_it_writes_eight_outputs_in_order(
+    tmp_path, resolve_repo
+):
+    _, shas = resolve_repo
+    event = {"EVENT_PR_BASE": "c0", "EVENT_PR_HEAD": "c2", "EVENT_PR_NUMBER": "7"}
+
+    result, written, env = _resolve_to_end(tmp_path, resolve_repo, **event)
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    temp = env["RUNNER_TEMP"]
+    assert written == (
+        f"scripts={_scripts_as_bash_sees_it(env)}\n"
+        "mode=pr-review\n"
+        f"base={shas['c0']}\n"
+        f"head={shas['c2']}\n"
+        "pr=7\n"
+        "gate=HIGH\n"
+        f"report={temp}/threatlint-{AGENT}.md\n"
+        f"sarif={temp}/threatlint-{AGENT}.sarif\n"
+    )
+    expected = f"Threatlint: agent={AGENT} mode=pr-review provider=claude range="
+    assert result.stdout.decode("utf-8") == f"{expected}{shas['c0']}..{shas['c2']}\n"
+
+
+BASE_PRECEDENCE = [
+    ({"TL_BASE": "c0", "EVENT_PR_BASE": "c1", "EVENT_BEFORE": "c1"}, "c0"),
+    ({"EVENT_PR_BASE": "c0", "EVENT_BEFORE": "c1"}, "c0"),
+    ({"EVENT_BEFORE": "c0"}, "c0"),
+    # Each fallback below is HEAD~1, which is c2.
+    ({}, "c2"),
+    ({"EVENT_BEFORE": "0" * 40}, "c2"),
+    ({"TL_BASE": "0" * 40}, "c2"),
+    ({"TL_BASE": "tree"}, "c2"),
+    ({"TL_BASE": "deadbeef" * 5}, "c2"),
+    # A base that names no commit is replaced by HEAD~1, not by the event's base.
+    ({"TL_BASE": "deadbeef" * 5, "EVENT_PR_BASE": "c0"}, "c2"),
+]
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("variables, expected", BASE_PRECEDENCE)
+def test_given_base_candidates_when_resolved_then_the_input_wins_then_the_pr_base_then_before_then_head_1(
+    tmp_path, resolve_repo, variables, expected
+):
+    _, shas = resolve_repo
+
+    result, written, _ = _resolve_to_end(tmp_path, resolve_repo, **variables)
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert dict(_outputs(written))["base"] == shas[expected]
+
+
+HEAD_PRECEDENCE = [
+    ({"TL_HEAD": "c0", "EVENT_PR_HEAD": "c1"}, "c0"),
+    ({"EVENT_PR_HEAD": "c1"}, "c1"),
+    ({}, "c3"),
+]
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("variables, expected", HEAD_PRECEDENCE)
+def test_given_head_candidates_when_resolved_then_the_input_wins_then_the_pr_head_then_github_sha(
+    tmp_path, resolve_repo, variables, expected
+):
+    _, shas = resolve_repo
+
+    result, written, _ = _resolve_to_end(tmp_path, resolve_repo, **variables)
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert dict(_outputs(written))["head"] == shas[expected]
+
+
+@NEEDS_GIT
+def test_given_a_repository_with_one_commit_when_no_base_resolves_then_base_is_head(tmp_path):
+    env = _git_env(tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, env, "init", "-q")
+    _git(repo, env, "commit", "-q", "--allow-empty", "-m", "only")
+    only = _git(repo, env, "rev-parse", "HEAD")
+
+    result, written, _ = _resolve_to_end(tmp_path, (repo, {"c3": only}))
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert dict(_outputs(written))["base"] == only
+
+
+@NEEDS_GIT
+def test_given_fail_on_severity_none_when_resolved_then_gate_is_empty_and_the_gate_step_is_skipped(
+    tmp_path, resolve_repo
+):
+    result, written, _ = _resolve_to_end(tmp_path, resolve_repo, TL_SEVERITY="none")
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert ("gate", "") in _outputs(written)
+    lines = ACTION.read_text(encoding="utf-8").splitlines()
+    gate = lines.index("    - name: Gate on severity threshold")
+    assert lines[gate + 1] == "      if: always() && steps.resolve.outputs.gate != ''"
+
+
+# Every valid git ref name and revision without whitespace a caller may pass as base or head.
+ACCEPTED_REFS = ["c0", "origin/main", "refs/pull/7/head", "@", "@{-1}", *REF_NAMES]
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("value", ACCEPTED_REFS)
+def test_given_a_ref_name_or_revision_as_base_and_head_when_resolved_then_both_are_written_as_given(
+    tmp_path, resolve_repo, value
+):
+    _, shas = resolve_repo
+    given = shas.get(value, value)
+
+    result, written, _ = _resolve_to_end(tmp_path, resolve_repo, TL_BASE=value, TL_HEAD=value)
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    outputs = _outputs(written)
+    assert [name for name, _ in outputs] == [
+        "scripts",
+        "mode",
+        "base",
+        "head",
+        "pr",
+        "gate",
+        "report",
+        "sarif",
+    ]
+    assert (dict(outputs)["base"], dict(outputs)["head"]) == (given, given)
+    assert result.stdout.decode("utf-8").endswith(f" range={given}..{given}\n")
