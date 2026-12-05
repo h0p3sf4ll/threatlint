@@ -1590,6 +1590,32 @@ def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then
     assert _ZWSP not in body
 
 
+# The owner's decision 6 (e) of Phase 8: a name that starts with a dot or a dash counts as a
+# mention in all four posters (whether GitLab or Bitbucket accept such a name could not be
+# checked offline). Each row is (text in the report, text posted).
+_DOT_DASH_MENTIONS = [
+    ("@.victim", "@" + _ZWSP + ".victim"),
+    ("@-victim", "@" + _ZWSP + "-victim"),
+    ("&#64;.victim", "&#64;" + _ZWSP + ".victim"),
+    ("&commat;-victim", "&commat;" + _ZWSP + "-victim"),
+    ("`@.inline`", "`@" + _ZWSP + ".inline`"),
+]
+_DOT_DASH_IDS = ["dot", "dash", "reference-before-dot", "named-reference-before-dash", "code-span"]
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("text,defused", _DOT_DASH_MENTIONS, ids=_DOT_DASH_IDS)
+def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_body_is_built_then_it_is_defused(
+    monkeypatch, poster, text, defused
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\nLeak cc {text}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\nLeak cc {defused}\n" in body
+
+
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
 @pytest.mark.parametrize(
     "heading",

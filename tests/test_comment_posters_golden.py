@@ -830,12 +830,12 @@ def _class_mutations(members):
 
 _GITHUB_STYLE = [
     *_LEAD,
-    *_class_mutations(["A-Z", "a-z", "0-9", "_", "&"]),
+    *_class_mutations(["A-Z", "a-z", "0-9", "_", ".", "&", "-"]),
     ("drop-escaped-underscore", "|\\\\_)", ")"),
 ]
 _BITBUCKET = [
     *_LEAD,
-    *_class_mutations(["A-Z", "a-z", "0-9", "_", "{", "&"]),
+    *_class_mutations(["A-Z", "a-z", "0-9", "_", "{", ".", "&", "-"]),
     ("drop-escaped-name-start", "|\\\\[_{])", ")"),
     ("escaped-underscore-only", "\\\\[_{]", "\\\\_"),
     ("escaped-brace-only", "\\\\[_{]", "\\\\{"),

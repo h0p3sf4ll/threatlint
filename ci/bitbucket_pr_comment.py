@@ -36,8 +36,9 @@ SECRET_VARIABLES = (
 # character. Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of
 # a name's or id's first character counts too: Bitbucket names may start with "_" and an account id starts with "{"
 # (@\_alice is drawn @_alice, @\{id} is drawn @{id}). The other three posters keep the same rule.
+# A name that starts with "." or "-" counts too (@.name, @-name).
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{&]|\\[_{])"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{.&-]|\\[_{])"
 )
 
 
