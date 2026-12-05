@@ -12,8 +12,9 @@
 #         import: threatlint-review@threatlint
 #
 # Imported pipelines are configured only through variables. In the importing repository set ANTHROPIC_API_KEY
-# (Secured), THREATLINT_REF (the reviewed ref), THREATLINT_CLONE_TOKEN (Secured, if the mirror is private), and
-# optionally TL_AGENT, TL_FAIL_ON, TL_GATE_MODE and BITBUCKET_ACCESS_TOKEN (Secured, for PR comments).
+# (Secured), THREATLINT_REF (the full commit SHA that the imported ref points to; any ref is accepted, and the step
+# prints the commit it fetched), THREATLINT_CLONE_TOKEN (Secured, if the mirror is private), and optionally TL_AGENT,
+# TL_FAIL_ON, TL_GATE_MODE and BITBUCKET_ACCESS_TOKEN (Secured, for PR comments).
 export: true
 
 definitions:
@@ -29,8 +30,8 @@ definitions:
             # The mirror is read with THREATLINT_CLONE_TOKEN (a repository access token with Repositories: Read). It is
             # sent as a header, so it never appears in a URL, and git takes the header from its environment
             # (GIT_CONFIG_*), so it never appears on a command line. The subshell ends with the fetch: later git
-            # commands, the runner and the agent do not inherit the header. Pin THREATLINT_REF to the same reviewed
-            # ref as the import.
+            # commands, the runner and the agent do not inherit the header.
+            # Pin THREATLINT_REF to the full commit SHA that the imported ref points to.
             - rm -rf .threatlint && git init -q .threatlint
             - |
               (
@@ -41,6 +42,8 @@ definitions:
                 git -C .threatlint fetch -q --depth 1 "https://bitbucket.org/${BITBUCKET_WORKSPACE}/${THREATLINT_REPO:-threatlint}.git" "${THREATLINT_REF:?Set THREATLINT_REF to the reviewed Threatlint ref}"
               )
             - git -C .threatlint checkout -q FETCH_HEAD
+            - |
+              echo "threatlint: THREATLINT_REF $THREATLINT_REF resolved to Threatlint commit $(git -C .threatlint rev-parse FETCH_HEAD)"
             - apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null
             - export TL_AGENT="${TL_AGENT:-appsec-code-reviewer}" TL_FAIL_ON="${TL_FAIL_ON:-high}" TL_GATE_MODE="${TL_GATE_MODE:-warn}"
             - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports

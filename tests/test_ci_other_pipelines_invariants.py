@@ -1055,3 +1055,49 @@ def test_given_a_clone_that_commits_threatlint_files_when_bitbucket_sets_up_then
     assert result.returncode == 0, result.stderr
     assert not planted.exists()
     assert [entry.name for entry in (clone / ".threatlint").iterdir()] == [".git"]
+
+
+# Stands in for git: rev-parse answers with a commit, every other command does nothing.
+FAKE_GIT_REV_PARSE = f"""\
+git() {{ case " $* " in *" rev-parse FETCH_HEAD "*) printf '%s\\n' {OTHER_SHA} ;; esac; }}
+"""
+
+
+# The owner's decision 5 (d) of Phase 8: the shared pipeline still accepts any THREATLINT_REF,
+# but prints the commit it resolved to, so the build log shows what ran.
+@NEEDS_BASH
+@pytest.mark.parametrize("ref", [SHA, "v1.2.3", "main"])
+def test_given_any_threatlint_ref_when_the_shared_pipeline_fetches_then_it_prints_the_commit(
+    tmp_path, ref
+):
+    commands = _bitbucket_items(BITBUCKET_SHARED, "script")
+    setup = commands[: next(n for n, command in enumerate(commands) if "apt-get" in command)]
+    env = {"BITBUCKET_WORKSPACE": "acme", "THREATLINT_REF": ref, "THREATLINT_CLONE_TOKEN": ""}
+
+    result = _run_bash(tmp_path, FAKE_GIT_REV_PARSE + _bitbucket_step(setup), env, _clone(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        f"threatlint: THREATLINT_REF {ref} resolved to Threatlint commit {OTHER_SHA}\n"
+    )
+
+
+# A plain YAML scalar that holds ": " or ends with ":" is read as a mapping, not as a command, and
+# Bitbucket rejects the step. This holds without PyYAML, which the CI tests do not have.
+@pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
+def test_given_a_bitbucket_file_when_read_then_every_plain_script_item_is_one_command(path):
+    items = _bitbucket_items(path, "script") + _bitbucket_items(path, "after-script")
+    # A `- |` item comes back as its block, which holds a line break.
+    plain = [item for item in items if "\n" not in item and item[:1] not in ("'", '"')]
+
+    assert plain, "no plain script items found"
+    assert [item for item in plain if ": " in item.split(" #")[0] or item.endswith(":")] == []
+
+
+def test_given_the_shared_pipeline_header_when_read_then_it_asks_for_the_commit_sha():
+    header = "\n".join(line for line in _lines(BITBUCKET_SHARED) if line.lstrip().startswith("#"))
+
+    assert "THREATLINT_REF (the reviewed ref)" not in header
+    assert "the same reviewed\n" not in header
+    assert "THREATLINT_REF (the full commit SHA" in header
+    assert "Pin THREATLINT_REF to the full commit SHA" in header

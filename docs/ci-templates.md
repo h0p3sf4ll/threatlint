@@ -201,7 +201,7 @@ Bitbucket Pipelines, Jenkins and [GitLab CI/CD](#gitlab-cicd) run the same share
 
 Bitbucket Pipelines has no "warning" status, so warn mode prints the findings and passes. Download the `threatlint-reports` artifact to read the report.
 
-On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them.
+On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them. Set `THREATLINT_REF` to the full commit SHA that the imported ref points to: the step accepts any ref, and prints the commit it fetched in the build log.
 
 ## Jenkins
 
