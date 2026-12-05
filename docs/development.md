@@ -660,11 +660,13 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   folder `mkdtemp` made. The pin does not stop another account that opened
   the still empty folder for its attributes alone before the grant (no
   share mode guards that access) from turning it into a junction for the
-  held file's open, so once the pin is closed the Workbench tries to rename
-  the base to a sibling name with a random part and requires the rename to
-  fail with `EPERM`: Windows renames no folder that holds an open file,
-  while an empty folder or a junction renames, and a sharing violation
-  (`EBUSY`) or a rename that succeeds refuses the base. The command line,
+  held file's open, so while the pin is still open the Workbench asks the
+  native real path of the base's entry `held` (libuv opens it with no
+  access and asks `GetFinalPathNameByHandleW`) and requires it to name that
+  entry in the base itself, under the parent's native real path, and the
+  entry to be the file it holds open (the same file number); only then is
+  the pin closed. A junction gives its target's path, an empty base gives
+  no entry, and the base is never renamed. The command line,
   which holds no pin, reads the folder of the held file from the file's own
   handle (`GetFinalPathNameByHandleW` through ctypes) and requires it to be
   the base's real path, so a link put in the base's place for the open (or,

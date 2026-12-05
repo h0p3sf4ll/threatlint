@@ -952,34 +952,158 @@ describe('Feature: generations of the tool own git directory', () => {
     },
   );
 
-  // Once the builder's pin is closed, another account that TEMP lets delete entries can open the
-  // base for deletion without sharing it; the builder's rename then fails with a sharing violation
-  // (EBUSY), which proves nothing about the held file. The stand-in opens the base so just before
-  // the builder's rename and closes it after.
+  // The second review of part 7: a proof made by renaming the base needs the pin closed, and in
+  // the moment between the pin's close and the rename another account that TEMP lets delete entries
+  // could swap in a folder of its own that holds an open file (or, perhaps, hold a named stream of
+  // the base open), so that the rename fails with EPERM although the held file lies in its folder.
+  // The stand-in gives the held file's open and the listing what the junction would, and makes a
+  // rename of the base fail with EPERM; the folder mkdtemp made, the grant and the read-back are
+  // real.
+  const renameFailsWithEperm = (t, base) => {
+    const rename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (base() !== null && String(from) === base())
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      return rename(from, to);
+    });
+  };
   it(
-    'Scenario: Given Windows and another account that holds the base open so that its rename fails with a sharing violation when the base is made then it is refused',
+    "Scenario: Given Windows and another account that sends the held file's open and the listing into its own folder and makes a rename of the base fail with EPERM when the base is made then it is refused and nothing of the builder's is left",
+    { skip: !WINDOWS && 'a junction and the sharing of an open folder of Windows' },
+    async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const theirs = path.join(folder, 'their-folder');
+      fs.mkdirSync(theirs);
+      const open = fs.openSync;
+      const list = fs.readdirSync;
+      let base = null;
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (path.basename(String(file)) !== 'held') return open(file, ...rest);
+        base = path.dirname(String(file));
+        return open(path.join(theirs, 'held'), ...rest);
+      });
+      t.mock.method(fs, 'readdirSync', (file, ...rest) =>
+        base !== null && String(file) === base ? list(theirs, ...rest) : list(file, ...rest),
+      );
+      renameFailsWithEperm(t, () => base);
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        await assert.rejects(made.shadowFor(root), { name: 'NotServed', reason: 'base' });
+        assert.deepEqual(list(theirs), ['held']);
+        assert.deepEqual(list(parentOf()), []);
+      } finally {
+        made.close();
+      }
+    },
+  );
+
+  // The junction may still be in place when the builder asks where its held file lies: the native
+  // real path then names that account's folder. The stand-in answers for the held file's path what
+  // the junction would.
+  it(
+    "Scenario: Given Windows and another account whose junction still sends the base to its own folder when the builder reads the held file's real path when the base is made then it is refused",
+    { skip: !WINDOWS && 'a junction and the sharing of an open folder of Windows' },
+    async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const theirs = path.join(folder, 'their-folder');
+      fs.mkdirSync(theirs);
+      const open = fs.openSync;
+      const list = fs.readdirSync;
+      const real = fs.realpathSync.native;
+      let base = null;
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (path.basename(String(file)) !== 'held') return open(file, ...rest);
+        base = path.dirname(String(file));
+        return open(path.join(theirs, 'held'), ...rest);
+      });
+      t.mock.method(fs, 'readdirSync', (file, ...rest) =>
+        base !== null && String(file) === base ? list(theirs, ...rest) : list(file, ...rest),
+      );
+      t.mock.method(fs.realpathSync, 'native', (file, ...rest) =>
+        base !== null && String(file) === path.join(base, 'held')
+          ? real(path.join(theirs, 'held'), ...rest)
+          : real(file, ...rest),
+      );
+      renameFailsWithEperm(t, () => base);
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        await assert.rejects(made.shadowFor(root), { name: 'NotServed', reason: 'base' });
+        assert.deepEqual(list(parentOf()), []);
+      } finally {
+        made.close();
+      }
+    },
+  );
+
+  // A file named held in the base proves nothing unless it is the file the builder holds open: the
+  // stand-in leaves a file of that name in the base while the builder's own held file lies in that
+  // account's folder.
+  it(
+    "Scenario: Given Windows and a file named held in the base that is not the builder's open file when the base is made then it is refused and nothing of the builder's is left",
+    { skip: !WINDOWS && 'a junction and the sharing of an open folder of Windows' },
+    async t => {
+      const root = handMadeRepository(folder);
+      fs.mkdirSync(parentOf(), { recursive: true });
+      const theirs = path.join(folder, 'their-folder');
+      fs.mkdirSync(theirs);
+      const open = fs.openSync;
+      let base = null;
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (path.basename(String(file)) !== 'held') return open(file, ...rest);
+        base = path.dirname(String(file));
+        fs.closeSync(open(file, 'wx'));
+        return open(path.join(theirs, 'held'), ...rest);
+      });
+      renameFailsWithEperm(t, () => base);
+      const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
+      try {
+        await assert.rejects(made.shadowFor(root), { name: 'NotServed', reason: 'base' });
+        assert.deepEqual(fs.readdirSync(parentOf()), []);
+      } finally {
+        made.close();
+      }
+    },
+  );
+
+  // So that nobody can swap the base between the proof and the pin's close, the builder asks where
+  // its held file lies while its pin is still open (nobody can then open the base to rename it), and
+  // never renames the base: a sharing violation another account causes cannot refuse an honest
+  // base.
+  it(
+    'Scenario: Given Windows when the base is made then the held file is proved in it while the pin is open and the base is never renamed',
     { skip: !WINDOWS && 'the sharing of an open folder of Windows' },
     async t => {
       const root = handMadeRepository(folder);
       fs.mkdirSync(parentOf(), { recursive: true });
+      const real = fs.realpathSync.native;
       const rename = fs.renameSync;
-      const seen = [];
-      t.mock.method(fs, 'renameSync', (from, to) => {
-        seen.push([path.dirname(String(from)), path.basename(String(to))]);
-        const theirs = fs.openSync(from, fs.constants.O_RDONLY | 0x10000000);
-        try {
-          return rename(from, to);
-        } finally {
-          fs.closeSync(theirs);
+      const pinned = [];
+      const renamed = [];
+      t.mock.method(fs.realpathSync, 'native', (file, ...rest) => {
+        if (path.basename(String(file)) === 'held') {
+          try {
+            fs.closeSync(
+              fs.openSync(path.dirname(String(file)), fs.constants.O_RDONLY | 0x10000000),
+            );
+            pinned.push('opened');
+          } catch (error) {
+            pinned.push(error.code);
+          }
         }
+        return real(file, ...rest);
+      });
+      t.mock.method(fs, 'renameSync', (from, to) => {
+        if (path.dirname(String(from)) === parentOf()) renamed.push(String(from));
+        return rename(from, to);
       });
       const made = shadow.createShadowBuilder({ base: parentOf(), listIndex: NO_ENTRIES });
       try {
-        await assert.rejects(made.shadowFor(root), { name: 'NotServed', reason: 'base' });
-        assert.equal(seen.length, 1);
-        assert.equal(seen[0][0], parentOf());
-        assert.match(seen[0][1], /^threatlint-git-shadow-[^-]+-[0-9a-f]{16}$/);
-        assert.deepEqual(fs.readdirSync(parentOf()), []);
+        await made.shadowFor(root);
+        assert.deepEqual(pinned, ['EBUSY']);
+        assert.deepEqual(renamed, []);
+        assert.deepEqual(fs.readdirSync(made.base).includes('held'), true);
       } finally {
         made.close();
       }
