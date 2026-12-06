@@ -173,6 +173,16 @@ The Bash and Grep tools of both runtimes never let git read a reviewed folder's 
 3. An option that would undo the isolation (one that starts a child git, names a git directory or prints the tool's own) is refused by name in both validators, with the existing option sentence, and gets a row in `tests/fixtures/git-isolation-validator-rows.json`; a vector with real git goes into `tests/test_inspection_git_isolation.py` with its positive control. No row there may stay open.
 4. A folder inside a larger repository is not served (decision 1 of the git isolation): a review of one folder of a monorepo gets no git history, blame or status through the tools. Serving it would let the model read the whole enclosing repository; that is the owner's decision, not a code change.
 
+## Publish a blog post
+
+The blog index at `/blog/` is built from one list, `marketing/blog/posts.json`. Nothing in it is written by hand.
+
+1. Write the post at `marketing/blog/<slug>/index.html`, starting from an existing post. Its `og:title`, `article:published_time`, author meta tag, canonical URL, byline date and read time, and the type that opens its kicker (`SECURITY BRIEFING · ...`) are what the index checks against.
+2. Add its entry to `posts.json`: `slug`, `date` (YYYY-MM-DD), `type`, `author`, `readMinutes`, `title`, the card's `summary` and `image` (`src`, `width`, `height`, and `"cover": true` for a portrait image cropped to the card). A new kind of post is a new key in `types`, and a new author a key in `authors`.
+3. Run `node docs-site/scripts/blog-archive.cjs` and commit what it changes. It groups the cards by month, newest first. It also writes the type buttons and the month menu, the filter rules at the end of `marketing/blog/blog.css`, and the post URLs in `marketing/sitemap.xml`.
+
+The marketing pages run no script (their CSP allows none), so the filter is CSS alone: `:has()` on the checked type button and the selected month, with one generated rule per type and month. Browsers without `:has()` show every post and hide the filter. The deploy workflow runs `node docs-site/scripts/blog-archive.cjs --check`. It fails when the generated parts are stale, when an entry disagrees with its page, or when a post folder has no entry. `web/tests/tooling-blog-archive.test.cjs` runs the same check.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.

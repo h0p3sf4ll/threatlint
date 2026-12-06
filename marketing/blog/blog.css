@@ -65,13 +65,50 @@
 .blog-index{max-width:900px;padding-top:70px;padding-bottom:80px}
 .blog-index h1{font-size:clamp(36px,5vw,56px);margin:16px 0 14px}
 .blog-index>p{font-size:17px;color:#a9bcc0;max-width:640px;line-height:1.8}
-.post-card{display:grid;grid-template-columns:240px 1fr;gap:26px;align-items:center;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(140deg,#10252e,#0a1a23);padding:22px;margin-top:34px;transition:border-color .2s,transform .2s}
+.post-card{display:grid;grid-template-columns:240px 1fr;gap:26px;align-items:center;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(140deg,#10252e,#0a1a23);padding:22px;margin-top:18px;transition:border-color .2s,transform .2s;counter-increment:blog-shown}
 .post-card:hover{border-color:rgba(140,229,199,.45);transform:translateY(-2px)}
 .post-card img{border-radius:12px;border:1px solid var(--line);display:block}
 .post-card img.post-card-cover{width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;object-position:top;background:#fff}
-.post-card h2{font-size:24px;line-height:1.25;margin:8px 0 8px}
+.post-card h3{font-size:24px;line-height:1.25;margin:8px 0 8px}
 .post-card p{font-size:14px;color:#a4b7ba;line-height:1.75;margin:0 0 12px}
 .post-card-meta{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
 .post-card-meta img{width:28px;height:28px;border-radius:50%;border:0}
-@media(max-width:760px){.post{padding-top:36px}.post-dek{font-size:16px}.run-steps>li{padding:20px 18px 8px 18px}.run-steps>li:before{position:static;display:block;margin-bottom:6px}.tldr{padding:22px 20px}.post-card{grid-template-columns:1fr}}
+/* Blog index: filter and month groups. Built from blog/posts.json by docs-site/scripts/blog-archive.cjs, which also
+   writes the per-type and per-month rules at the end of this file. No script runs here (the CSP allows none): the
+   filter is CSS, :has() on the checked type and the selected month. Browsers without :has() show every post. */
+.blog-filter{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:18px 32px;margin-top:38px;padding:20px 22px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.blog-filter fieldset{border:0;margin:0;padding:0;min-width:0}
+.blog-filter legend,.blog-filter-month label{display:block;padding:0;margin-bottom:10px;font-size:11px;letter-spacing:2px;font-weight:800;text-transform:uppercase;color:var(--muted)}
+.blog-chips{display:flex;flex-wrap:wrap;gap:8px}
+.blog-chips label{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:7px 14px;border:1px solid rgba(155,196,196,.29);border-radius:999px;font-size:13px;font-weight:700;color:#cfdcde;cursor:pointer;transition:border-color .2s,background .2s,color .2s}
+.blog-chips label:hover{border-color:rgba(140,229,199,.55);color:var(--text)}
+.blog-chips input:checked+label{background:var(--mint);border-color:var(--mint);color:#062019}
+.blog-chips input:focus-visible+label{outline:3px solid var(--mint);outline-offset:3px}
+.blog-filter-count{min-width:20px;padding:1px 7px;border-radius:999px;background:rgba(157,177,182,.16);font-size:11px;font-weight:800;text-align:center}
+.blog-chips input:checked+label .blog-filter-count{background:rgba(6,32,25,.16)}
+.blog-select{position:relative;display:block}
+.blog-select:after{content:"";position:absolute;right:16px;top:50%;width:7px;height:7px;margin-top:-6px;border-right:2px solid var(--mint);border-bottom:2px solid var(--mint);transform:rotate(45deg);pointer-events:none}
+.blog-select select{appearance:none;display:block;width:100%;min-width:220px;min-height:38px;padding:7px 42px 7px 14px;border:1px solid rgba(155,196,196,.29);border-radius:10px;background:#0a1a23;color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.blog-select select:hover{border-color:rgba(140,229,199,.55)}
+.blog-select option,.blog-select optgroup{background:#0a1a23;color:var(--text)}
+.blog-archive{display:flex;flex-direction:column;counter-reset:blog-shown}
+.blog-results{order:-1;margin:18px 2px 0;font-size:13px;color:var(--muted)}
+.blog-results-shown:before{content:counter(blog-shown);color:var(--text);font-weight:800}
+.month-group{margin-top:38px}
+.month-heading{display:flex;align-items:center;gap:14px;margin:0;font-size:12px;letter-spacing:2.3px;font-weight:800;text-transform:uppercase;color:var(--mint)}
+.month-heading:after{content:"";order:1;flex:1;height:1px;background:var(--line)}
+.month-heading small{order:2;font-size:11px;letter-spacing:1.4px;color:var(--muted)}
+.blog-index:has(.blog-chips input:not(#type-all):checked) .month-heading small{display:none}
+.blog-empty{display:none;margin:38px 0 0;padding:34px 24px;border:1px dashed var(--line);border-radius:var(--radius);text-align:center;color:var(--muted)}
+@supports not selector(:has(*)){.blog-filter,.blog-results{display:none}}
+@media(max-width:760px){.post{padding-top:36px}.post-dek{font-size:16px}.run-steps>li{padding:20px 18px 8px 18px}.run-steps>li:before{position:static;display:block;margin-bottom:6px}.tldr{padding:22px 20px}.post-card{grid-template-columns:1fr}.blog-filter{flex-direction:column;align-items:stretch}.blog-select select{min-width:0}}
 @media(max-width:700px){.fig-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:16px}.post-figure .fig-scroll img{min-width:720px;max-width:none;border:0;border-radius:0}.fig-scroll+figcaption:after{content:"Swipe sideways to see the whole diagram.";display:block;margin-top:4px;font-size:12px;color:var(--mint)}}
+/* blog-archive:start: generated by node docs-site/scripts/blog-archive.cjs from blog/posts.json; edit that file, not this block. */
+.blog-index:has(#type-security-briefing:checked) .post-card:not(.type-security-briefing),
+.blog-index:has(#type-security-briefing:checked) .month-group:not(.has-security-briefing),
+.blog-index:has(#type-product-tour:checked) .post-card:not(.type-product-tour),
+.blog-index:has(#type-product-tour:checked) .month-group:not(.has-product-tour),
+.blog-index:has(#blog-month [value="2026-12"]:checked) .month-group:not(#month-2026-12),
+.blog-index:has(#blog-month [value="2026-11"]:checked) .month-group:not(#month-2026-11){display:none}
+.blog-index:has(#type-product-tour:checked):has(#blog-month [value="2026-12"]:checked) .blog-empty{display:block}
+/* blog-archive:end */
