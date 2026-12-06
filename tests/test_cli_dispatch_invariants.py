@@ -49,6 +49,7 @@ TOP_LEVEL = [
     "redteam",
     "assure",
     "security-scanner",
+    "code-scan",
     "detect-xshell",
     "detect-2shell",
     "detect-4shell",
@@ -99,6 +100,7 @@ DISPATCH = {
         "threatlint.security_scanner.cli",
         "cmd_security_scanner",
     ),
+    "code-scan": (["code-scan"], "threatlint.cli", "_cmd_code_scan"),
     "detect-xshell": (
         ["detect-xshell", "scan"],
         "threatlint.detect_xshell.cli",
@@ -180,7 +182,7 @@ def test_given_plugins_are_disabled_when_the_parser_builds_then_the_top_level_na
     cli,
 ):
     assert _top_level(cli.build_parser()) == TOP_LEVEL
-    assert len(TOP_LEVEL) == 30
+    assert len(TOP_LEVEL) == 31
     assert set(DISPATCH) == set(TOP_LEVEL)
 
 
