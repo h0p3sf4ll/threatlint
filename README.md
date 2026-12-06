@@ -38,6 +38,10 @@ parallel workers, independent provider challenge and evidence-backed exploit cha
 
 - **Security scanner:** local SAST/secret patterns, selected IaC checks and dependency hygiene,
   with optional installed Semgrep and Trivy engines. Coverage and missing engines stay visible.
+- **Non-deterministic code scanning:** `threatlint code-scan` has a model read your source for
+  flaws that rules miss and adds the findings whose quoted code checks out to your existing
+  scanners' results, as merged JSON or SARIF. Results vary between runs, so it adds to
+  deterministic scanners rather than replacing them.
 - **Reviewed fixes:** inspect a supported change, apply it to the bound source snapshot and
   rescan. Explicit policies cover exact Python debug settings, recognized unsafe YAML loaders
   and disabled requests TLS verification. Other fixes remain recommendations; application tests still need to run.
@@ -89,6 +93,31 @@ vulnerabilities. Exit `1` means a finding met your threshold; a clean result is
 not a security approval.
 
 **Next:** [IDE setup and guard behavior](docs/ide.md).
+
+### Add a model to the scanners you already run
+
+Threatlint can scan code non-deterministically. Semgrep, Trivy, SonarQube and the built-in
+scanner give the same matches for the same code every time. A model reads the code instead:
+it can follow data across files and catch missing authorization or business-logic flaws that no
+rule describes. It can also miss them on the next run. Use it to add to your scanners, not to
+replace them.
+
+```bash
+threatlint security-scanner scan --repo . --engine semgrep > ../scan.json
+threatlint code-scan --repo . --provider claude-code --merge ../scan.json --output ../combined.json
+threatlint code-scan --provider claude --passes 3 --sarif threatlint-ai.sarif   # for GitHub code scanning
+```
+
+Each reported finding must quote code that exists in the file it names, or it is dropped. Merged
+results show which model findings another scanner also reported. `--passes` records how many
+independent runs found each flaw.
+
+> **Works better with security-cleared models.** General-purpose models sometimes decline or water
+> down vulnerability analysis of real code. Code scanning works better if you have Anthropic's
+> **Cyber Verification Program (CVP)**, OpenAI's **Daybreak**, or are using an **ablated local
+> model** (refusals removed) through LM Studio. See [model access](docs/code-scanning.md#model-access).
+
+**Next:** [Scan code with a model](docs/code-scanning.md).
 
 ### Use MCP or automate from a script
 
@@ -153,6 +182,7 @@ For Codex, local models, cloud providers, and client-specific setup, use the
 | Your question | Start here | The useful outcome |
 | --- | --- | --- |
 | "Where should I start securing this code?" | Guided mode → Security scanner | Ranked findings, visible coverage, supported fixes and a rescan |
+| "What are my scanners missing?" | `threatlint code-scan` | Model-reported, quote-checked findings added to your scanner results, with pass agreement |
 | "Could these findings combine?" | Repository risk → reviewed chain | A causal path with final impact, difficulty, evidence and preserved individual decisions |
 | "Are we improving?" | Metrics → repository progress | Historical observations, verified remediation and coverage context |
 | "What can go wrong in this feature?" | Threat model (optionally with design diagrams, data-flow/architecture diagrams, specs, and source as inputs) | Assets, trust boundaries, attack paths, priorities, and design-drift notes |
@@ -251,6 +281,7 @@ engineering handoff without overstating what was verified.
 | --- | --- |
 | Install for Claude, Copilot, Codex, or terminal use | [Setup](docs/setup.md) |
 | Review code visually or inspect authorized runtime evidence | [Workbench](docs/workbench.md) |
+| Add non-deterministic, model-driven findings to your existing scanners | [Code scanning](docs/code-scanning.md) |
 | Choose one of the 24 specialists | [Agent guide](docs/agents.md) |
 | Learn AI, agentic workflows, parallelism, and AppSec through practical exercises | [Learning path](docs/learning.md) |
 | See the architecture, data flows, and every agent and skill on one page | [Architecture](docs/architecture.md) |

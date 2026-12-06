@@ -93,6 +93,10 @@ threatlint run threat-model --provider codex --daybreak-blue
 
 This enables Daybreak for the run and selects `gpt-6-sol` unless you set `--model`. See the [headless Codex guide](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli). The direct `--provider daybreak` API route requires its own OpenAI API key; it is separate from the native Codex login route.
 
+## Models for code scanning
+
+[Model-driven code scanning](code-scanning.md) works better with a model that engages fully with security analysis of real code: Claude with Anthropic's Cyber Verification Program (CVP), OpenAI's Daybreak, or an ablated local model served through LM Studio. See [Model access](code-scanning.md#model-access).
+
 ## Model defaults
 
 The packaged Claude defaults for both security analysis and general assistance are `claude-opus-5-5`. Explicit Workbench or `--model` choices take precedence.

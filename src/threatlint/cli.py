@@ -342,6 +342,48 @@ def _add_install_parser(sub) -> None:
     )
 
 
+def _add_model_arguments(parser) -> None:
+    """The model-provider flags `run` and `code-scan` share, in this order: --model, --provider, --daybreak-blue,
+    --api-key, --bedrock-region and --base-url (run_context._resolve_provider reads them)."""
+    parser.add_argument(
+        "--model",
+        metavar="MODEL",
+        help="Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; "
+        f"{_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; "
+        "gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
+    )
+    parser.add_argument(
+        "--provider",
+        metavar="PROVIDER",
+        default="lmstudio",
+        choices=list(_RUN_PROVIDERS),
+        help="LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
+        "daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
+    )
+    parser.add_argument(
+        "--daybreak-blue",
+        action="store_true",
+        help="Enable approved Daybreak Blue access for --provider codex (uses gpt-6-sol unless --model is set)",
+    )
+    parser.add_argument(
+        "--api-key",
+        metavar="KEY",
+        dest="api_key",
+        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
+    )
+    parser.add_argument(
+        "--bedrock-region",
+        metavar="REGION",
+        help="Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)",
+    )
+    parser.add_argument(
+        "--base-url",
+        metavar="URL",
+        default="http://localhost:1234/v1",
+        help="LM Studio API base URL (default: http://localhost:1234/v1)",
+    )
+
+
 def _add_run_parser(sub) -> None:
     """`threatlint run MODE`."""
     _MODES = list(_MODE_TO_AGENT)
@@ -391,43 +433,7 @@ def _add_run_parser(sub) -> None:
     )
     p_run.add_argument("--base", metavar="SHA", help="Base commit SHA (security-review only)")
     p_run.add_argument("--head", metavar="SHA", help="Head commit SHA (security-review only)")
-    p_run.add_argument(
-        "--model",
-        metavar="MODEL",
-        help="Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; "
-        f"{_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; "
-        "gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
-    )
-    p_run.add_argument(
-        "--provider",
-        metavar="PROVIDER",
-        default="lmstudio",
-        choices=list(_RUN_PROVIDERS),
-        help="LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
-        "daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
-    )
-    p_run.add_argument(
-        "--daybreak-blue",
-        action="store_true",
-        help="Enable approved Daybreak Blue access for --provider codex (uses gpt-6-sol unless --model is set)",
-    )
-    p_run.add_argument(
-        "--api-key",
-        metavar="KEY",
-        dest="api_key",
-        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
-    )
-    p_run.add_argument(
-        "--bedrock-region",
-        metavar="REGION",
-        help="Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)",
-    )
-    p_run.add_argument(
-        "--base-url",
-        metavar="URL",
-        default="http://localhost:1234/v1",
-        help="LM Studio API base URL (default: http://localhost:1234/v1)",
-    )
+    _add_model_arguments(p_run)
     p_run.add_argument(
         "--output-dir",
         metavar="DIR",
@@ -616,6 +622,12 @@ def _add_security_scanner_parser(sub) -> None:
     add_security_scanner_parser(sub)
 
 
+def _add_code_scan_parser(sub) -> None:
+    from threatlint.code_scan import add_code_scan_parser  # noqa: PLC0415
+
+    add_code_scan_parser(sub, model_arguments=_add_model_arguments)
+
+
 def _add_detect_xshell_parser(sub) -> None:
     from threatlint.detect_xshell.cli import add_detect_xshell_parser  # noqa: PLC0415
 
@@ -667,6 +679,7 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("redteam",),), "_add_redteam_parser", "_cmd_redteam"),
     _Command((("assure",),), "_add_assure_parser", "_cmd_assure"),
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
+    _Command((("code-scan",),), "_add_code_scan_parser", "_cmd_code_scan"),
     _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
 )
 # The top-level help line of each fast row, keyed by its first name: a literal copy of the help= its
@@ -699,6 +712,7 @@ _TOP_LEVEL_HELP: dict[str, str] = {
     "redteam": "Runtime red-team assessment of an app built from its repo in an isolated ephemeral environment",
     "assure": "Gated assurance run: SAST then DAST/MAST with fail-fast disqualification",
     "security-scanner": "Scan SAST, dependency hygiene, secrets, and infrastructure",
+    "code-scan": "Scan code with a model: non-deterministic findings that add to your existing scanners",
     "detect-xshell": "Find *-2Shell (React2Shell, Next.js) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell) exposure in one repo or across every connected SCM",
 }
 # Built-in names a plugin may never claim, whether registered before or after the integration commands.
@@ -860,6 +874,45 @@ def _cmd_redteam(args: argparse.Namespace) -> int:
     from threatlint.redteam.cli import cmd_redteam
 
     return cmd_redteam(args)
+
+
+def _cmd_code_scan(args: argparse.Namespace) -> int:
+    from threatlint.code_scan import cmd_code_scan
+
+    def connect():
+        """The provider and model chosen as `run` chooses them: (run_pass, provenance), or None after printing why
+        the provider is unusable. _resolve_provider and _run_model are looked up at call time, so patches apply."""
+        resolved = _resolve_provider(args)
+        if resolved is None:
+            return None
+        provider, base_url, api_key = resolved
+        spec = model_providers.find(provider)
+        if spec is None:
+            print(_red("ERROR: Unknown model provider."))
+            return None
+        model = _default_run_model(provider, getattr(args, "model", ""))
+        daybreak_blue = getattr(args, "daybreak_blue", False)
+        if provider == "codex" and daybreak_blue and not model:
+            model = model_providers.DAYBREAK_OPENAI_MODEL
+        repo_root = str(Path(args.repo).resolve())
+
+        def run_pass(system_prompt: str, message: str) -> str:
+            return _run_model(
+                spec,
+                base_url,
+                model,
+                system_prompt,
+                message,
+                repo_root,
+                api_key,
+                (),
+                daybreak_blue=daybreak_blue,
+            )
+
+        label = spec.label or f"LM Studio ({base_url})"
+        return run_pass, {"provider": label, "model": model or "provider default"}
+
+    return cmd_code_scan(args, connect)
 
 
 def _cmd_orchestrator(args: argparse.Namespace) -> int:

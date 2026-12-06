@@ -47,7 +47,7 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **Deterministic**: gives the same answer every time for the same input. Scanners are deterministic, which makes them reliable and auditable, but also literal.
 
-**Non-deterministic**: may phrase or reason differently each time. AI models are non-deterministic. Threatlint uses scanners for *what* was found and AI for *what it means*, and makes the AI cite the code it relied on.
+**Non-deterministic**: may phrase or reason differently each time. AI models are non-deterministic. Threatlint uses scanners for *what* was found and AI for *what it means*, and makes the AI cite the code it relied on. Threatlint can also scan code non-deterministically: [`threatlint code-scan`](code-scanning.md) has a model look for vulnerabilities that rules miss, and adds the findings whose quoted code checks out to your existing scanners' results.
 
 **Rule / check**: one pattern a scanner looks for, such as "SQL built by joining strings". Each has an ID, such as `python.lang.security.audit.formatted-sql-query` or `CheckSQLInjection`.
 
