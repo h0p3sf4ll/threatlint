@@ -183,6 +183,12 @@ The blog index at `/blog/` is built from one list, `marketing/blog/posts.json`. 
 
 The marketing pages run no script (their CSP allows none), so the filter is CSS alone: `:has()` on the checked type button and the selected month, with one generated rule per type and month. Browsers without `:has()` show every post and hide the filter. The deploy workflow runs `node docs-site/scripts/blog-archive.cjs --check`. It fails when the generated parts are stale, when an entry disagrees with its page, or when a post folder has no entry. `web/tests/tooling-blog-archive.test.cjs` runs the same check.
 
+## Change the marketing site's menus
+
+Every marketing page outside `marketing/docs/` carries the same header and footer, so a menu change is the same edit in each page. The header has two menus: **Evaluate** (Why ThreatLint, Capabilities, FAQ, Contact) and **Open source** (Contribute, GitHub). Each is a native popover, because the pages run no script: its button opens the panel, and a click outside or Escape closes it. Each item has a title and one line on why to visit. On the page an item links to, give that item `aria-current="page"`.
+
+Point menu items at pages, not at sections of the homepage: a popover stays open after a link to the page you are already on. A new page also needs its URL in `marketing/sitemap.xml` and its path in the published list in `docs-site/scripts/verify-published.cjs`, with the same path in the copy of that list in `web/tests/tooling-misc-docs-invariants.test.cjs`.
+
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests for new behaviour.

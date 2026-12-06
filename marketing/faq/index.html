@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07131b">
+  <meta name="description" content="Where your code goes, what ThreatLint will and won't touch, which models it supports, and how it decides what matters.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ThreatLint FAQ: straight answers before you install anything">
+  <meta property="og:description" content="Where your code goes, what ThreatLint will and won't touch, which models it supports, and how it decides what matters.">
+  <meta property="og:url" content="https://threatlint.dev/faq/">
+  <meta property="og:site_name" content="ThreatLint">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href="https://threatlint.dev/faq/">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <title>FAQ: straight answers about ThreatLint</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="ambient-layer" aria-hidden="true"><div class="ambient ambient-one"></div><div class="ambient ambient-two"></div></div>
+
+  <header class="site-header">
+    <nav class="nav-shell container" aria-label="Primary">
+      <a class="brand" href="/" aria-label="ThreatLint home">
+        <img src="/assets/mark.svg" width="38" height="42" alt="">
+        <span>threat<span class="brand-light">lint</span><small>APPLICATION SECURITY</small></span>
+      </a>
+      <div class="nav-links">
+        <div class="nav-group">
+          <button class="nav-trigger" type="button" popovertarget="nav-evaluate">Evaluate <span class="nav-caret" aria-hidden="true"></span></button>
+          <div class="nav-panel" id="nav-evaluate" popover>
+            <p class="nav-panel-head" id="nav-evaluate-head">SIZE IT UP BEFORE YOU INSTALL ANYTHING</p>
+            <ul class="nav-items" aria-labelledby="nav-evaluate-head">
+              <li><a class="nav-item" href="/why/"><span class="cap-icon" aria-hidden="true">?</span><span><strong>Why ThreatLint</strong><small>437 findings in, one decision out. The case for evidence over volume.</small></span></a></li>
+              <li><a class="nav-item" href="/capabilities/"><span class="cap-icon" aria-hidden="true">⟡</span><span><strong>Capabilities</strong><small>Every scanner under one roof, 24 specialists on the evidence, fixes tuned at the source.</small></span></a></li>
+              <li><a class="nav-item" href="/faq/" aria-current="page"><span class="cap-icon" aria-hidden="true">Q</span><span><strong>FAQ</strong><small>Where your code goes, what it never touches, and other straight answers.</small></span></a></li>
+              <li><a class="nav-item" href="/contact/"><span class="cap-icon" aria-hidden="true">@</span><span><strong>Contact</strong><small>Questions, support or a security report. Reach the maintainer directly.</small></span></a></li>
+            </ul>
+          </div>
+        </div>
+        <a href="/#download">Download</a>
+        <a href="/blog/">Blog</a>
+        <a href="/docs/">Docs</a>
+        <div class="nav-group">
+          <button class="nav-trigger" type="button" popovertarget="nav-open-source">Open source <span class="nav-caret" aria-hidden="true"></span></button>
+          <div class="nav-panel" id="nav-open-source" popover>
+            <p class="nav-panel-head" id="nav-open-source-head">READ EVERY LINE. THEN HELP WRITE THE NEXT ONE.</p>
+            <ul class="nav-items" aria-labelledby="nav-open-source-head">
+              <li><a class="nav-item" href="/contribute/"><span class="cap-icon" aria-hidden="true">+</span><span><strong>Contribute</strong><small>Integrations, agents, detections and docs. Core maintainers wanted.</small></span></a></li>
+              <li><a class="nav-item" href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer"><span class="cap-icon" aria-hidden="true">&lt;/&gt;</span><span><strong>GitHub <span aria-hidden="true">↗</span></strong><small>MIT-licensed. Read every prompt, rule and test before you trust them.</small></span></a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <a class="nav-action nav-login" href="https://app.threatlint.dev">Log in <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="page-hero container" aria-labelledby="page-title">
+      <div class="eyebrow"><span class="status-indicator" aria-hidden="true"></span> FAQ</div>
+      <h1 id="page-title">Straight answers<br><span class="headline-accent">before you install anything.</span></h1>
+      <p class="page-lede">Where your code goes, what ThreatLint will and won't touch, and how it decides what matters. If your question isn't here, <a class="inline-link" href="/contact/">ask the maintainer</a>.</p>
+      <ul class="jump-links" aria-label="Jump to a topic">
+        <li><a href="#basics">The basics</a></li>
+        <li><a href="#your-code">Your code and data</a></li>
+        <li><a href="#how-it-works">How it works</a></li>
+        <li><a href="#getting-started">Getting started</a></li>
+      </ul>
+    </section>
+
+    <section class="faq-group container" id="basics" aria-labelledby="basics-title">
+      <div class="section-kicker">01 / THE BASICS</div>
+      <h2 id="basics-title">What it is, and what it isn't</h2>
+        <details class="faq-item"><summary>What is ThreatLint?</summary><div class="faq-answer"><p>An open-source application-security workbench. It brings your scanners' findings under one roof, has specialist AI reviewers read the code behind them, and hands back each finding as an engineering handoff: where it is, why it matters, a proposed fix and an acceptance check.</p><p>It runs in your editor, in pull requests and CI, from the command line or an MCP client, and in a web or desktop Workbench.</p></div></details>
+        <details class="faq-item"><summary>Is it free?</summary><div class="faq-answer"><p>ThreatLint is MIT-licensed open source. The desktop app is free and needs no account, and scanning needs no AI model at all.</p><p>For AI reviews you bring a model: a cloud provider you already use, or a local model through LM Studio. Any provider charges are between you and that provider.</p></div></details>
+        <details class="faq-item"><summary>Does it replace my scanners?</summary><div class="faq-answer"><p>No. Keep Semgrep, SonarQube, Trivy and whatever else your teams trust. Scanners stay the source of truth for <em>what</em> was found. ThreatLint uses AI for <em>what it means</em>: merging duplicates, ruling out what the code shows cannot happen, and proposing the fix and the scanner tuning.</p></div></details>
+        <details class="faq-item"><summary>How is this different from pasting code into a chatbot?</summary><div class="faq-answer"><p>A chatbot gives you an answer. ThreatLint gives you an answer you can audit:</p><ul><li>Every finding cites file and line, and missing evidence is stated as an unknown.</li><li>Proposed tests are labeled <strong>NOT RUN</strong> until someone runs them.</li><li>Severity, confidence and disposition are separate fields.</li><li>A false-positive verdict never suppresses anything by itself.</li><li>Scanner origin is preserved, so a decision can be traced back to the rule that raised it.</li></ul><p><a href="/why/">Read the full case</a>.</p></div></details>
+        <details class="faq-item"><summary>Is it a pentest or a compliance certification?</summary><div class="faq-answer"><p>No to both. Specialists plan exercises and review evidence, and live testing is limited to targets you are authorized to test. A compliance mapping is evidence for an auditor, not a pass. A model review is not proof of exploitability, and a clean result is not a security approval.</p></div></details>
+    </section>
+
+    <section class="faq-group container" id="your-code" aria-labelledby="your-code-title">
+      <div class="section-kicker">02 / YOUR CODE AND DATA</div>
+      <h2 id="your-code-title">Where your code goes and what it touches</h2>
+        <details class="faq-item"><summary>Does my code leave my machine?</summary><div class="faq-answer"><p>It depends on the model you choose, and you choose it.</p><ul><li><strong>Scans</strong> need no AI model and run where you run them.</li><li><strong>A cloud provider</strong> receives the source and evidence you send it.</li><li><strong>A local model</strong> through LM Studio keeps the model provider out of the loop. Plain HTTP is accepted only on loopback, and remote servers need HTTPS.</li></ul><p>Trackers and source providers you connect still contact their own services, even when the model is local.</p></div></details>
+        <details class="faq-item"><summary>Which models does it support?</summary><div class="faq-answer"><p>Claude, OpenAI, Google Gemini, Amazon Bedrock, GitHub Copilot, Codex, and local models through LM Studio. Claude can use your Claude Code login, an Anthropic API key or an Amazon Bedrock API key. <a href="/docs/model-providers/">Choose a model provider</a>.</p></div></details>
+        <details class="faq-item"><summary>Will it change my code or my scanner settings?</summary><div class="faq-answer"><p>Not on its own. Analysis is read-only: reviewers don't apply fixes, run the tests they propose, install dependencies or commit.</p><p>Scanner tuning is previewed, approved by you, and can be rolled back. Write-capable workflows such as ticket closure, PR comments, rule publishing and reviewed auto-fix are separate, opt-in, and each has its own scope. A finding or a downstream agent can't grant that authority.</p></div></details>
+        <details class="faq-item"><summary>What about prompt injection from the code it reads?</summary><div class="faq-answer"><p>Honest answer: repository content, findings and design documents are size-bounded and framed as untrusted data. That framing reduces ambiguity. It is <strong>not</strong> a security boundary by itself.</p><p>The real boundary is that analysis is read-only and write actions need separate authorization. If you are reviewing code you don't trust, run ThreatLint in a disposable VM or container.</p></div></details>
+        <details class="faq-item"><summary>Can it test my running application?</summary><div class="faq-answer"><p>Runtime scanning is a preview. It correlates an authorized live app with its source and needs an authorized target. Source-backed builds need an isolated Docker environment and test credentials, or an explicit anonymous-only choice. SSO and MFA get a manual handoff: nothing bypasses authentication.</p></div></details>
+    </section>
+
+    <section class="faq-group container" id="how-it-works" aria-labelledby="how-it-works-title">
+      <div class="section-kicker">03 / HOW IT WORKS</div>
+      <h2 id="how-it-works-title">How it decides what matters</h2>
+        <details class="faq-item"><summary>Do I need an AI model to use it?</summary><div class="faq-answer"><p>No. Scans need no AI model, and the <code>threatlint guard</code> pre-commit check is deterministic and offline. Add a model provider when you want AI reviews, threat models and finding triage.</p></div></details>
+        <details class="faq-item"><summary>What does a finding look like?</summary><div class="faq-answer"><p>An engineering handoff: an ID, severity and confidence, the file and line, why it matters, the next action, a suggested owner and effort, and an acceptance check that stays marked <strong>NOT RUN</strong> until someone runs it. When evidence is missing, the finding says so instead of guessing.</p></div></details>
+        <details class="faq-item"><summary>What do CONFIRMED, PLAUSIBLE and THEORETICAL mean?</summary><div class="faq-answer"><p>They say how strong the evidence is. <strong>CONFIRMED</strong>: the evidence establishes the claim with no unverified prerequisite. <strong>PLAUSIBLE</strong>: likely, with one unverified runtime condition or caller behavior between it and confirmed. <strong>THEORETICAL</strong>: possible given the pattern, but it depends on configuration or runtime behavior the source doesn't show. None of them is proof of exploitability.</p></div></details>
+        <details class="faq-item"><summary>What is an attack chain, and why can it rate higher?</summary><div class="faq-answer"><p>Two or more findings where what one gives an attacker is what the next one needs: an SSRF that reaches a metadata endpoint that hands over keys to an over-broad role, for example. A chain rates above its worst finding only when every link is CONFIRMED or PLAUSIBLE. One unverified link caps it, and each chain names the cheapest change that breaks it. <a href="/blog/attack-chain-prioritization/">Read the chain briefing</a>.</p></div></details>
+        <details class="faq-item"><summary>Are the 24 specialists separate AI models?</summary><div class="faq-answer"><p>No. They are 24 roles, each with its own instructions, skills and boundaries, running on the model you choose. That keeps them consistent and auditable, and it means output quality tracks the model. <a href="/capabilities/#specialists">See all 24</a>.</p></div></details>
+    </section>
+
+    <section class="faq-group container" id="getting-started" aria-labelledby="getting-started-title">
+      <div class="section-kicker">04 / GETTING STARTED</div>
+      <h2 id="getting-started-title">Install, report, contribute</h2>
+        <details class="faq-item"><summary>Where do I start?</summary><div class="faq-answer"><p>Pick the door that fits your day:</p><ul><li><a href="/#download">Download the desktop app</a> and scan a folder on your machine.</li><li><a href="https://app.threatlint.dev">Open the web workbench</a> and connect a repository.</li><li>Install the CLI and add the guard and agent instructions to a repository with <code>threatlint ide install</code>.</li></ul><p>The <a href="/docs/start-here/">guided setup</a> walks through every step and shows what success looks like.</p></div></details>
+        <details class="faq-item"><summary>Why does my computer warn me when I first open the app?</summary><div class="faq-answer"><p>The installers are not signed yet, so the first launch asks you to confirm the app. The <a href="/docs/setup/#install-the-desktop-app">install steps</a> cover each platform, and checksums are published with every build.</p></div></details>
+        <details class="faq-item"><summary>How do I report a vulnerability in ThreatLint?</summary><div class="faq-answer"><p>Please don't open a public issue. Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a> with the details and you'll get a private response.</p></div></details>
+        <details class="faq-item"><summary>How can I contribute?</summary><div class="faq-answer"><p>Integrations, specialist agents, detections, the Workbench, docs and tests all need hands, and regular contributors are invited to become core maintainers. <a href="/contribute/">See where to start</a>.</p></div></details>
+    </section>
+
+    <section class="closing container" aria-labelledby="closing-title">
+      <span class="section-kicker">STILL DECIDING?</span>
+      <h2 id="closing-title">Ask the person who builds it.</h2>
+      <p>No forms. One email reaches the maintainer.</p>
+      <div class="actions actions-center"><a class="button button-primary" href="/contact/">Contact <span aria-hidden="true">→</span></a><a class="button button-outline" href="/why/">Why ThreatLint <span aria-hidden="true">→</span></a></div>
+    </section>
+  </main>
+
+  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="/why/">Why ThreatLint</a><a href="/capabilities/">Capabilities</a><a href="/faq/">FAQ</a><a href="/contact/">Contact</a><a href="/#download">Download</a><a href="/blog/">Blog</a><a href="/contribute/">Contribute</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
+</body>
+</html>
