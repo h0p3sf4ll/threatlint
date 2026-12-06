@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Analysis proposes. Operations act.</title>
+<style>
+  :root {
+    --bg: #07131b; --panel: #0c202a; --surface: #13252e;
+    --text: #edf6f5; --muted: #9db1b6; --dim: #6f8a90;
+    --mint: #8ce5c7; --aqua: #81d7df; --amber: #f9cb8f; --red: #ff8f80;
+    --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 680px; background: var(--bg); }
+  body { font-family: Inter, "Segoe UI", sans-serif; color: var(--text); }
+  .frame { width: 1200px; height: 680px; padding: 34px 40px 28px; display: flex; flex-direction: column; }
+  .kicker { color: var(--mint); font-size: 14px; font-weight: 800; letter-spacing: 2px; }
+  h1 { font-size: 32px; font-weight: 800; margin-top: 10px; letter-spacing: -0.5px; }
+  h1 span { color: var(--amber); }
+  .grid { flex: 1; display: grid; grid-template-columns: 1fr 34px 1.25fr 64px 1fr; margin-top: 24px; align-items: stretch; }
+  .col { border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; }
+  .label { font-size: 12px; font-weight: 800; letter-spacing: 1.6px; margin-bottom: 4px; }
+  .sub { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+  .item { background: var(--surface); border-radius: 10px; padding: 9px 12px; font-size: 14.5px; line-height: 1.3; margin-bottom: 8px; }
+  .item small { display: block; color: var(--dim); font-size: 12.5px; margin-top: 2px; }
+  .in { border: 2px dashed var(--red); background: #1a1a1f; }
+  .in .label { color: var(--red); }
+  .an { border: 2px solid var(--mint); background: #0d2a2c; }
+  .an .label { color: var(--mint); }
+  .op { border: 2px solid var(--amber); background: #221e15; }
+  .op .label { color: var(--amber); }
+  .note { margin-top: auto; font-size: 13px; line-height: 1.4; color: var(--text); border-top: 1px solid rgba(255,143,128,.35); padding-top: 10px; }
+  .note b { color: var(--red); }
+  .flow { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 22px; }
+  .gate { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .bar { width: 10px; flex: 1; background: repeating-linear-gradient(to bottom, var(--amber) 0 14px, transparent 14px 22px); border-radius: 4px; }
+  .gate-text { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 800; letter-spacing: 2px; color: var(--amber); white-space: nowrap; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .out { font-family: var(--mono); font-size: 13px; color: var(--aqua); }
+  .nr { white-space: nowrap; display: inline-block; font-family: Inter, "Segoe UI", sans-serif; font-size: 10.5px; font-weight: 800; letter-spacing: 1px; padding: 2px 7px; border-radius: 99px; background: #5a4421; color: var(--amber); margin: 3px 4px 0 0; }
+  .deny { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; font-size: 13.5px; color: var(--muted); padding-top: 10px; border-top: 1px solid rgba(140,229,199,.3); }
+  .deny span::before { content: "✕ "; color: var(--red); font-weight: 800; }
+  .model { border: 1px solid #24343b; }
+  .model b { color: var(--aqua); font-weight: 700; }
+  .foot { margin-top: 16px; display: flex; justify-content: space-between; font-size: 14.5px; color: var(--muted); }
+  .foot strong { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="kicker">THE TOOL'S OWN THREAT MODEL</div>
+  <h1>Analysis agents propose. <span>Operational workflows act.</span></h1>
+
+  <div class="grid">
+    <section class="col in">
+      <div class="label">UNTRUSTED INPUT</div>
+      <div class="sub">Everything it reads is data, not instructions</div>
+      <div class="item">Repo source &amp; diffs</div>
+      <div class="item">Scanner output<small>SARIF · JSON · PDF · Semgrep · Trivy</small></div>
+      <div class="item">Design docs &amp; diagrams</div>
+      <div class="item">Tickets<small>Jira · Azure Boards · ServiceNow · GitHub</small></div>
+      <div class="note">Size-bounded and framed as untrusted. <b>That framing is not a security boundary by itself.</b> Hostile code goes in a disposable VM or container.</div>
+    </section>
+
+    <div class="flow">▶</div>
+
+    <section class="col an">
+      <div class="label">ANALYSIS · READ-ONLY</div>
+      <div class="sub">24 specialist roles on the model you choose</div>
+      <div class="two">
+        <div class="item"><span class="out">evidence</span><small>file:line, inspected path</small></div>
+        <div class="item"><span class="out">unknowns</span><small>stated, not guessed</small></div>
+        <div class="item"><span class="out">proposed fix</span><small>not applied</small></div>
+        <div class="item"><span class="out">regression test</span><small><span class="nr">NOT RUN</span> proposed only</small></div>
+      </div>
+      <div class="two" style="margin-top:4px">
+        <div class="item model"><b>Cloud provider</b><small>receives what you send it</small></div>
+        <div class="item model"><b>Local model</b><small>HTTP on loopback only; remote must be HTTPS</small></div>
+      </div>
+      <div class="item" style="margin-top:4px">Severity, confidence and disposition tracked separately<small>"high" doesn't mean "sure"; "sure" doesn't mean "fix today"</small></div>
+      <div class="deny"><span>writes to source</span><span>dependency installs</span><span>commits</span><span>running its own tests</span></div>
+    </section>
+
+    <div class="gate"><div class="bar"></div><div class="gate-text">SEPARATE AUTHORIZATION</div><div class="bar"></div></div>
+
+    <section class="col op">
+      <div class="label">OPERATIONAL · OPT-IN</div>
+      <div class="sub">Write-capable, each with its own scope</div>
+      <div class="item">Ticket resolution &amp; closure</div>
+      <div class="item">PR comments &amp; issues</div>
+      <div class="item">Rule publishing</div>
+      <div class="item">Reviewed auto-fix<small>supported patterns only, then rescan</small></div>
+      <div class="item">Runtime testing<small>authorized targets only · SSO/MFA = human handoff</small></div>
+      <div class="note" style="border-top-color: rgba(249,203,143,.35)">Each has its own controls. <b style="color: var(--amber)">A finding or downstream agent can't grant them.</b></div>
+    </section>
+  </div>
+
+  <div class="foot"><span><strong>A shared prompt is not a shared sandbox.</strong> Same instructions everywhere, separate runtimes and permissions.</span><span>MIT · threatlint</span></div>
+</div>
+</body>
+</html>
