@@ -1,0 +1,54 @@
+{
+  "types": {
+    "security-briefing": "Security briefing",
+    "product-tour": "Product tour"
+  },
+  "authors": {
+    "amelio-wright": {
+      "name": "Amelio Wright, MBA",
+      "avatar": "/assets/authors/amelio-wright.jpg"
+    }
+  },
+  "posts": [
+    {
+      "slug": "artex-agentic-attacks",
+      "date": "2026-12-05",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 8,
+      "title": "Meet ARTEX, the AI intern attackers hired. Give it nothing to find.",
+      "summary": "An open-source AI pentest platform went from GitHub to state-backed toolkits in about a month. What it is, how it works, who is using it, how to spot it in your logs, and what to fix first.",
+      "image": { "src": "/assets/blog/artex-job-posting.svg?v=2", "width": 960, "height": 360 }
+    },
+    {
+      "slug": "sample-report",
+      "date": "2026-11-29",
+      "type": "product-tour",
+      "author": "amelio-wright",
+      "readMinutes": 3,
+      "title": "One report, two readers: inside a ThreatLint finding review",
+      "summary": "Scanners produce alerts. Leaders need a decision and developers need a fix. Download a sample ThreatLint report and see how page one carries the decision and every page after it carries the evidence and the change to make.",
+      "image": { "src": "/blog/sample-report/page-1.png", "width": 1020, "height": 1320, "cover": true }
+    },
+    {
+      "slug": "attack-chain-prioritization",
+      "date": "2026-11-29",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 3,
+      "title": "True risk lives in the chain: prioritize remediation by attack path, not by finding",
+      "summary": "A medium and a low can add up to a critical. ThreatLint's chain analyst links findings into verified attack chains and names the one fix that breaks each, so remediation spend goes where the risk is.",
+      "image": { "src": "/assets/blog/chain-medium-low-critical.svg", "width": 960, "height": 360 }
+    },
+    {
+      "slug": "2shell-code-scanning",
+      "date": "2026-11-28",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 8,
+      "title": "PHP2Shell and the *-Shell family: find every exposure across your repositories in one scan",
+      "summary": "PHP2Shell puts every PHP app on an affected runtime at risk, whatever its framework. The briefing covers it alongside React2Shell, WP2Shell, Node2Shell, Java4Shell and the Log4Shell family, and how ThreatLint now checks every repository and branch your GitHub and Azure DevOps access covers.",
+      "image": { "src": "/assets/blog/php2shell-attack-path.svg", "width": 960, "height": 300 }
+    }
+  ]
+}
