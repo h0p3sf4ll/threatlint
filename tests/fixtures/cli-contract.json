@@ -2331,6 +2331,179 @@
   "aws": {
    "arguments": [],
    "commands": {
+    "ip-ranges": {
+     "arguments": [
+      {
+       "choices": null,
+       "default": null,
+       "dest": "region",
+       "flags": [
+        "--region"
+       ],
+       "help": "AWS region, repeatable (default: THREATLINT_AWS_REGION, then awsRegion in ~/.threatlint/org.json, then us-west-2)",
+       "hidden": false,
+       "kind": "AppendAction",
+       "metavar": "REGION",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "include_global",
+       "flags": [
+        "--include-global"
+       ],
+       "help": "Also include GLOBAL ranges (CloudFront edge, Route 53, Global Accelerator) that serve every region",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "service",
+       "flags": [
+        "--service"
+       ],
+       "help": "Only ranges a service uses, for example EC2 or S3; repeatable (default: all services). With --mine, adds to the services found in use",
+       "hidden": false,
+       "kind": "AppendAction",
+       "metavar": "SERVICE",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "both",
+        "resources",
+        "services"
+       ],
+       "default": null,
+       "dest": "mine",
+       "flags": [
+        "--mine"
+       ],
+       "help": "Only what your AWS account uses, read-only: your resources' public IPs and the ranges of the services it is found using (both, the default), or just resources or services",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": "?",
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "aws_profile",
+       "flags": [
+        "--aws-profile"
+       ],
+       "help": "AWS CLI profile for --mine (default: THREATLINT_AWS_PROFILE, then awsProfile in ~/.threatlint/org.json, then the AWS CLI default credentials)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "PROFILE",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "4",
+        "6",
+        "all"
+       ],
+       "default": "all",
+       "dest": "ip_version",
+       "flags": [
+        "--ip-version"
+       ],
+       "help": "Address family (default: all)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "collapse",
+       "flags": [
+        "--collapse"
+       ],
+       "help": "Merge adjacent and nested prefixes into the fewest CIDRs, for firewall rules",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "csv",
+        "json",
+        "text"
+       ],
+       "default": "text",
+       "dest": "format",
+       "flags": [
+        "--format"
+       ],
+       "help": "text: one CIDR per line (default); json; csv",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "input",
+       "flags": [
+        "--input"
+       ],
+       "help": "Read a saved copy of ip-ranges.json instead of downloading https://ip-ranges.amazonaws.com/ip-ranges.json",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "FILE",
+       "nargs": null,
+       "required": false,
+       "type": "Path"
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output",
+       "flags": [
+        "-o",
+        "--output"
+       ],
+       "help": "Write to FILE instead of standard output",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "FILE",
+       "nargs": null,
+       "required": false,
+       "type": "Path"
+      }
+     ],
+     "commands": {},
+     "defaults": {},
+     "description": "List the public IP ranges AWS publishes for every service in a region. Each range is both a destination of egress to AWS and a source of AWS-originated ingress. With --mine, list only what your AWS account uses: its own public addresses and the ranges of the services it runs.",
+     "epilog": null,
+     "exclusive": [],
+     "summary": "List every public AWS IP range (ingress and egress) the services of a region use"
+    },
     "login": {
      "arguments": [
       {

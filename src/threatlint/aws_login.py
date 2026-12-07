@@ -462,6 +462,8 @@ def caller_identity(profile: str) -> dict:
 
 
 def add_aws_parser(sub) -> None:
+    from threatlint.aws_ip_ranges import add_ip_ranges_parser  # noqa: PLC0415
+
     p = sub.add_parser("aws", help="Sign in to AWS IAM Identity Center for Parameter Store access")
     actions = p.add_subparsers(dest="aws_command", required=True)
     status = actions.add_parser(
@@ -492,6 +494,7 @@ def add_aws_parser(sub) -> None:
     login.add_argument(
         "--events", action="store_true", help="Emit bounded JSON progress for the local desktop"
     )
+    add_ip_ranges_parser(actions)
 
 
 def _ask(label: str, current: str, pattern: re.Pattern | None = None) -> str:
@@ -506,6 +509,10 @@ def _ask(label: str, current: str, pattern: re.Pattern | None = None) -> str:
 
 
 def cmd_aws(args) -> int:
+    if getattr(args, "aws_command", "") == "ip-ranges":
+        from threatlint.aws_ip_ranges import cmd_ip_ranges  # noqa: PLC0415
+
+        return cmd_ip_ranges(args)
     events = getattr(args, "events", False)
 
     def emit(value):
