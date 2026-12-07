@@ -10,6 +10,9 @@ The region defaults to the organization's (org_config.aws_region(): THREATLINT_A
 awsRegion in ~/.threatlint/org.json, then us-west-2). AWS lists a prefix once per service that uses it
 (AMAZON covers them all); the output lists each prefix once with every service that uses it.
 Collapsing merges adjacent and nested prefixes into the fewest CIDRs, for firewall rules.
+
+--mine narrows the list to one AWS account: its own public addresses and the published ranges of the
+services it is found using (see aws_account_ips).
 """
 
 from __future__ import annotations
@@ -53,11 +56,15 @@ class Range:
     regions: set[str] = field(default_factory=set)
     border_groups: set[str] = field(default_factory=set)
     services: set[str] = field(default_factory=set)
+    resources: set[str] = field(
+        default_factory=set
+    )  # With --mine: the account's resources using it.
 
     def merge(self, other: Range) -> None:
         self.regions |= other.regions
         self.border_groups |= other.border_groups
         self.services |= other.services
+        self.resources |= other.resources
 
     def as_dict(self) -> dict:
         return {
@@ -66,6 +73,7 @@ class Range:
             "regions": sorted(self.regions),
             "networkBorderGroups": sorted(self.border_groups),
             "services": sorted(self.services),
+            "resources": sorted(self.resources),
         }
 
 
@@ -220,6 +228,28 @@ def select(
     return sorted(chosen, key=lambda item: (item.network.version, item.network))
 
 
+def merge_ranges(*lists: list[Range]) -> list[Range]:
+    """One entry per prefix across the lists, sorted, with the metadata of every occurrence."""
+    merged: dict[Network, Range] = {}
+    for ranges in lists:
+        for item in ranges:
+            merged.setdefault(item.network, Range(item.network)).merge(item)
+    return sorted(merged.values(), key=lambda item: (item.network.version, item.network))
+
+
+def edge_regions(document: Document, regions: list[str]) -> list[str]:
+    """Every published region in the partitions of the selected regions, with GLOBAL for the commercial one."""
+    from threatlint.aws_account_ips import partition  # noqa: PLC0415
+
+    partitions = {partition(region) for region in regions if region != GLOBAL}
+    return sorted(
+        region
+        for region in document.regions()
+        if (region == GLOBAL and "aws" in partitions)
+        or (region != GLOBAL and partition(region) in partitions)
+    )
+
+
 def collapse(ranges: list[Range]) -> list[Range]:
     """The fewest CIDRs covering the ranges, each carrying the metadata of every prefix inside it."""
     result = []
@@ -247,13 +277,16 @@ def render(
     services: list[str] | None,
     ip_version: int | None,
     collapsed: bool,
+    discovery=None,
 ) -> str:
     if fmt == "text":
         return "".join(f"{item.network}\n" for item in ranges)
     if fmt == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\n")
-        writer.writerow(["prefix", "ip_version", "regions", "network_border_groups", "services"])
+        writer.writerow(
+            ["prefix", "ip_version", "regions", "network_border_groups", "services", "resources"]
+        )
         for item in ranges:
             writer.writerow(
                 [
@@ -262,34 +295,32 @@ def render(
                     " ".join(sorted(item.regions)),
                     " ".join(sorted(item.border_groups)),
                     " ".join(sorted(item.services)),
+                    "; ".join(sorted(item.resources)),
                 ]
             )
         return buffer.getvalue()
-    return (
-        json.dumps(
-            {
-                "source": source,
-                "syncToken": document.sync_token,
-                "createDate": document.create_date,
-                "regions": regions,
-                "services": sorted({service.upper() for service in services})
-                if services
-                else "all",
-                "ipVersion": ip_version or "all",
-                "collapsed": collapsed,
-                "counts": {
-                    "ipv4": sum(item.network.version == 4 for item in ranges),
-                    "ipv6": sum(item.network.version == 6 for item in ranges),
-                },
-                "prefixes": [item.as_dict() for item in ranges],
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    payload = {
+        "source": source,
+        "syncToken": document.sync_token,
+        "createDate": document.create_date,
+        "regions": regions,
+        "services": sorted({service.upper() for service in services}) if services else "all",
+        "ipVersion": ip_version or "all",
+        "collapsed": collapsed,
+        "counts": {
+            "ipv4": sum(item.network.version == 4 for item in ranges),
+            "ipv6": sum(item.network.version == 6 for item in ranges),
+        },
+        "prefixes": [item.as_dict() for item in ranges],
+    }
+    if discovery is not None:
+        payload["mine"] = discovery.as_dict()
+    return json.dumps(payload, indent=2) + "\n"
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
+
+MINE_MODES = ("both", "resources", "services")
 
 
 def add_ip_ranges_parser(actions) -> None:
@@ -297,7 +328,8 @@ def add_ip_ranges_parser(actions) -> None:
         "ip-ranges",
         help="List every public AWS IP range (ingress and egress) the services of a region use",
         description="List the public IP ranges AWS publishes for every service in a region. Each range is both "
-        "a destination of egress to AWS and a source of AWS-originated ingress.",
+        "a destination of egress to AWS and a source of AWS-originated ingress. With --mine, list only what "
+        "your AWS account uses: its own public addresses and the ranges of the services it runs.",
     )
     p.add_argument(
         "--region",
@@ -314,7 +346,22 @@ def add_ip_ranges_parser(actions) -> None:
         "--service",
         action="append",
         metavar="SERVICE",
-        help="Only ranges a service uses, for example EC2 or S3; repeatable (default: all services)",
+        help="Only ranges a service uses, for example EC2 or S3; repeatable (default: all services). "
+        "With --mine, adds to the services found in use",
+    )
+    p.add_argument(
+        "--mine",
+        nargs="?",
+        const="both",
+        choices=MINE_MODES,
+        help="Only what your AWS account uses, read-only: your resources' public IPs and the ranges of the "
+        "services it is found using (both, the default), or just resources or services",
+    )
+    p.add_argument(
+        "--aws-profile",
+        metavar="PROFILE",
+        help="AWS CLI profile for --mine (default: THREATLINT_AWS_PROFILE, then awsProfile in "
+        "~/.threatlint/org.json, then the AWS CLI default credentials)",
     )
     p.add_argument(
         "--ip-version",
@@ -361,17 +408,106 @@ def _regions(requested: list[str] | None, include_global: bool) -> list[str]:
     return regions + [GLOBAL] if include_global and GLOBAL not in regions else regions
 
 
-def cmd_ip_ranges(args: argparse.Namespace, opener=None) -> int:
+def _profile(requested: str | None) -> str | None:
+    from threatlint.org_config import aws_profile  # noqa: PLC0415
+    from threatlint.parameter_store import ParameterStoreError, validate_profile  # noqa: PLC0415
+
     try:
+        return validate_profile(requested or aws_profile())
+    except ParameterStoreError as exc:
+        raise IpRangesError(str(exc)) from exc
+
+
+def _mine(args, document: Document, regions: list[str], ip_version: int | None, run):
+    """The account's resource addresses and the ranges of the services it uses, merged."""
+    from threatlint.aws_account_ips import EDGE_SERVICES, AccountError, discover  # noqa: PLC0415
+
+    profile = _profile(args.aws_profile)
+    account_regions = [region for region in regions if region != GLOBAL]
+    try:
+        found = discover(
+            account_regions,
+            profile,
+            run,
+            resources=args.mine in ("both", "resources"),
+            services=args.mine in ("both", "services"),
+        )
+    except AccountError as exc:
+        raise IpRangesError(str(exc)) from exc
+    lists = []
+    if args.mine in ("both", "services"):
+        wanted = (
+            set(found.in_use) | {service.upper() for service in args.service or ()}
+        ) & document.services()
+        unknown = sorted({service.upper() for service in args.service or ()} - document.services())
+        if unknown:
+            select(
+                document, regions, unknown
+            )  # Raises the unknown-service error with the known list.
+        regional = sorted(wanted - EDGE_SERVICES)
+        edge = sorted(wanted & EDGE_SERVICES)
+        if regional:
+            lists.append(select(document, regions, regional, ip_version))
+        if edge:
+            lists.append(select(document, edge_regions(document, regions), edge, ip_version))
+    if args.mine in ("both", "resources"):
+        lists.append(
+            [
+                Range(address.network, {address.region}, resources={address.label()})
+                for address in found.addresses
+                if ip_version is None or address.network.version == ip_version
+            ]
+        )
+    return merge_ranges(*lists), found
+
+
+def _mine_summary(found, args) -> list[str]:
+    who = f"profile {found.profile}" if found.profile else "default AWS credentials"
+    lines = [f"Account {found.account or 'unknown'} ({who}), {', '.join(found.regions)}:"]
+    if args.mine in ("both", "resources"):
+        lines.append(f"  {len(found.addresses)} public addresses on your resources")
+    if args.mine in ("both", "services"):
+        used = ", ".join(sorted(found.in_use)) or "none found"
+        lines.append(f"  services in use with their own AWS ranges: {used}")
+        for service, reasons in sorted(found.unknown.items()):
+            lines.append(f"  not determined: {service} ({'; '.join(reasons)})")
+        if "AMAZON" not in {service.upper() for service in args.service or ()}:
+            lines.append(
+                "  services with no ranges of their own (Lambda, SQS, SNS, STS, ...) use the shared AMAZON "
+                "pool; add --service AMAZON to include it"
+            )
+    return lines
+
+
+def cmd_ip_ranges(args: argparse.Namespace, opener=None, run=None) -> int:
+    found = None
+    try:
+        if args.mine == "resources" and args.service:
+            raise IpRangesError(
+                "--service selects AWS service ranges; it does not apply to --mine resources."
+            )
+        if args.aws_profile and not args.mine:
+            raise IpRangesError("--aws-profile is used with --mine only.")
         regions = _regions(args.region, args.include_global)
         source = str(args.input) if args.input else URL
         document = parse(read_file(args.input) if args.input else fetch(opener))
         ip_version = None if args.ip_version == "all" else int(args.ip_version)
-        ranges = select(document, regions, args.service, ip_version)
+        if args.mine:
+            ranges, found = _mine(args, document, regions, ip_version, run)
+        else:
+            ranges = select(document, regions, args.service, ip_version)
         if args.collapse:
             ranges = collapse(ranges)
         output = render(
-            ranges, args.format, document, source, regions, args.service, ip_version, args.collapse
+            ranges,
+            args.format,
+            document,
+            source,
+            regions,
+            args.service,
+            ip_version,
+            args.collapse,
+            found,
         )
         if args.output:
             try:
@@ -398,5 +534,6 @@ def cmd_ip_ranges(args: argparse.Namespace, opener=None) -> int:
     )
     if args.output:
         summary += f"; written to {args.output}"
-    print(summary, file=sys.stderr)
+    for line in (_mine_summary(found, args) if found else []) + [summary]:
+        print(line, file=sys.stderr)
     return 0

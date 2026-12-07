@@ -288,7 +288,7 @@ def caller_identity(profile: str) -> dict:
 def add_aws_parser(sub) -> None:
     from threatlint.aws_ip_ranges import add_ip_ranges_parser  # noqa: PLC0415
 
-    p = sub.add_parser("aws", help="Sign in to AWS IAM Identity Center for Parameter Store access; list a region's AWS IP ranges")
+    p = sub.add_parser("aws", help="Sign in to AWS IAM Identity Center for Parameter Store access")
     actions = p.add_subparsers(dest="aws_command", required=True)
     status = actions.add_parser("status", help="List local SSO profiles and installed private browsers (no secrets)")
     status.add_argument("--json", action="store_true")

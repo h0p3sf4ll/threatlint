@@ -1,11 +1,15 @@
 """threatlint aws ip-ranges: region default, de-duplication, filters, collapsing, output, and download bounds."""
 
+import csv
 import io
+import ipaddress
 import json
+import types
 import urllib.error
 
 import pytest
 
+from threatlint import aws_account_ips as acct
 from threatlint import aws_ip_ranges as ipr
 from threatlint import cli
 
@@ -251,7 +255,9 @@ def test_json_output_with_collapse_and_global(saved, capsys):
         "regions": ["us-west-2"],
         "networkBorderGroups": ["us-west-2"],
         "services": ["AMAZON", "S3"],
+        "resources": [],
     }
+    assert "mine" not in payload
     assert any(
         item["prefix"] == "13.32.0.0/15" and item["regions"] == ["GLOBAL"]
         for item in payload["prefixes"]
@@ -265,8 +271,8 @@ def test_csv_output_to_a_file(saved, tmp_path, capsys):
     )
     assert code == 0 and out == "" and f"written to {target}" in err and "(S3)" in err
     assert target.read_text(encoding="utf-8") == (
-        "prefix,ip_version,regions,network_border_groups,services\n"
-        "3.5.76.0/23,4,us-west-2,us-west-2,AMAZON S3\n"
+        "prefix,ip_version,regions,network_border_groups,services,resources\n"
+        "3.5.76.0/23,4,us-west-2,us-west-2,AMAZON S3,\n"
     )
 
 
@@ -332,3 +338,284 @@ def test_aws_help_lists_ip_ranges(capsys):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["aws", "--help"])
     assert "ip-ranges" in capsys.readouterr().out
+
+
+# ── --mine: the account's own addresses and the services it uses ────────────────────────────────
+
+INTERFACES = {
+    "NetworkInterfaces": [
+        {
+            "NetworkInterfaceId": "eni-nat",
+            "InterfaceType": "nat_gateway",
+            "Description": "Interface for NAT Gateway nat-0abc123",
+            "Association": {"PublicIp": "15.181.112.10"},
+            "PrivateIpAddresses": [{"Association": {"PublicIp": "15.181.112.10"}}],
+        },
+        {
+            "NetworkInterfaceId": "eni-alb",
+            "InterfaceType": "interface",
+            "Description": "ELB app/shop-alb/50dc6c495c0c9188",
+            "Association": {"PublicIp": "52.10.0.5"},
+        },
+        {
+            "NetworkInterfaceId": "eni-web",
+            "InterfaceType": "interface",
+            "Description": "",
+            "Attachment": {"InstanceId": "i-0web"},
+            "Association": {"PublicIp": "54.200.1.2"},
+            "Ipv6Addresses": [{"Ipv6Address": "2600:1f14::10"}],
+            "TagSet": [{"Key": "Name", "Value": "web-1\x1b[31m"}],
+        },
+        {
+            "NetworkInterfaceId": "eni-fn",
+            "InterfaceType": "lambda",
+            "Description": "AWS Lambda VPC ENI-fn",
+            "PrivateIpAddresses": [{"PrivateIpAddress": "10.0.1.5"}],
+        },
+    ]
+}
+ADDRESSES = {
+    "Addresses": [
+        {
+            "PublicIp": "15.181.112.10",
+            "AllocationId": "eipalloc-nat",
+            "AssociationId": "eipassoc-1",
+        },
+        {
+            "PublicIp": "44.230.0.9",
+            "AllocationId": "eipalloc-spare",
+            "Tags": [{"Key": "Name", "Value": "spare"}],
+        },
+    ]
+}
+ACCOUNT = {
+    ("sts", "get-caller-identity"): {
+        "Account": "111122223333",
+        "Arn": "arn:aws:sts::111122223333:assumed-role/ReadOnly/me",
+    },
+    ("ec2", "describe-network-interfaces"): INTERFACES,
+    ("ec2", "describe-addresses"): ADDRESSES,
+    ("s3api", "list-buckets"): {"Buckets": [{"Name": "shop-assets"}]},
+    ("apigateway", "get-rest-apis"): acct.CallFailed("no permission to check"),
+    ("apigatewayv2", "get-apis"): {"Items": [{"ApiId": "abc"}]},
+    ("cloudfront", "list-distributions"): {"DistributionList": {"Items": [{"Id": "E1"}]}},
+    ("route53", "list-health-checks"): acct.CallFailed("no permission to check"),
+}
+
+
+def _account(answers=None, calls=None):
+    answers = {**ACCOUNT, **(answers or {})}
+
+    def run(args):
+        if calls is not None:
+            calls.append(args)
+        value = answers.get(tuple(args[:2]), {})
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    return run
+
+
+def _mine(argv, capsys, run=None, saved=None):
+    args = cli.build_parser().parse_args(["aws", "ip-ranges", "--input", str(saved), *argv])
+    code = ipr.cmd_ip_ranges(args, run=run or _account())
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_mine_lists_my_addresses_and_the_ranges_of_services_i_use(saved, capsys, monkeypatch):
+    monkeypatch.setenv("THREATLINT_AWS_PROFILE", "appsec")
+    code, out, err = _mine(["--mine"], capsys, saved=saved)
+    assert code == 0
+    assert (
+        out.splitlines()
+        == [
+            "3.5.76.0/23",  # S3: a bucket in the region
+            "13.32.0.0/15",  # CloudFront: distributions exist, so its edge (GLOBAL) ranges reach the origins
+            "15.181.112.0/22",  # EC2: the account has network interfaces
+            "15.181.112.10/32",  # the NAT gateway's Elastic IP
+            "44.230.0.9/32",  # an unassociated Elastic IP
+            "52.10.0.5/32",  # the load balancer
+            "54.200.1.2/32",  # the instance
+            "2600:1f14::/35",
+            "2600:1f14::10/128",
+        ]
+    )
+    # Not used, or not determined: only AMAZON, the health checkers, EC2 Instance Connect, other regions.
+    assert "3.5.78.0/23" not in out and "15.177.0.0/18" not in out and "52.95.0.0/20" not in out
+    assert "Account 111122223333 (profile appsec), us-west-2:" in err
+    assert "5 public addresses on your resources" in err
+    assert (
+        "services in use with their own AWS ranges: API_GATEWAY, CLOUDFRONT, CLOUDFRONT_ORIGIN_FACING, EC2, S3"
+        in err
+    )
+    assert (
+        "not determined: ROUTE53_HEALTHCHECKS (no permission to check (route53 list-health-checks))"
+        in err
+    )
+    assert "add --service AMAZON to include it" in err
+
+
+def test_mine_json_labels_every_resource_and_service(saved, capsys):
+    code, out, _ = _mine(["--mine", "--format", "json"], capsys, saved=saved)
+    payload = json.loads(out)
+    mine = payload["mine"]
+    assert code == 0 and mine["account"] == "111122223333" and mine["regions"] == ["us-west-2"]
+    assert mine["servicesInUse"]["API_GATEWAY"] == ["apigatewayv2 get-apis in us-west-2"]
+    assert (
+        "API_GATEWAY" not in mine["servicesUnknown"]
+    )  # One call found it; the denied one does not matter.
+    assert "DYNAMODB" in mine["servicesNotInUse"]
+    assert [
+        (item["address"], item["kind"], item["direction"], item["resource"], item["name"])
+        for item in mine["resources"]
+    ] == [
+        ("15.181.112.10/32", "NAT gateway", "egress", "nat-0abc123", ""),
+        ("44.230.0.9/32", "Elastic IP, unassociated", "not in use", "eipalloc-spare", "spare"),
+        ("52.10.0.5/32", "Application Load Balancer", "ingress", "shop-alb", ""),
+        ("54.200.1.2/32", "EC2 instance", "ingress and egress", "i-0web", "web-1[31m"),
+        ("2600:1f14::10/128", "EC2 instance", "ingress and egress", "i-0web", "web-1[31m"),
+    ]
+    nat = next(item for item in payload["prefixes"] if item["prefix"] == "15.181.112.10/32")
+    assert nat["resources"] == ["nat-0abc123 (NAT gateway, egress)"] and nat["services"] == []
+
+
+def test_mine_collapse_keeps_which_resource_sits_in_each_range(saved, capsys):
+    code, out, _ = _mine(["--mine", "--collapse", "--format", "csv"], capsys, saved=saved)
+    rows = {row["prefix"]: row for row in csv.DictReader(io.StringIO(out))}
+    assert code == 0 and "15.181.112.10/32" not in rows
+    assert rows["15.181.112.0/22"]["services"] == "EC2"
+    assert rows["15.181.112.0/22"]["resources"] == "nat-0abc123 (NAT gateway, egress)"
+
+
+def test_mine_resources_only_makes_no_service_calls(saved, capsys):
+    calls = []
+    code, out, err = _mine(["--mine", "resources"], capsys, run=_account(calls=calls), saved=saved)
+    assert code == 0 and out.splitlines()[0] == "15.181.112.10/32" and "3.5.76.0/23" not in out
+    assert {tuple(args[:2]) for args in calls} == {
+        ("sts", "get-caller-identity"),
+        ("ec2", "describe-network-interfaces"),
+        ("ec2", "describe-addresses"),
+    }
+    assert "services in use" not in err
+
+
+def test_mine_services_with_an_added_service(saved, capsys):
+    code, out, _ = _mine(
+        ["--mine", "services", "--service", "ec2_instance_connect"], capsys, saved=saved
+    )
+    assert code == 0 and "18.237.140.160/29" in out and "54.200.1.2/32" not in out
+
+
+@pytest.mark.parametrize(
+    "argv, message",
+    [
+        (["--mine", "resources", "--service", "S3"], "does not apply to --mine resources"),
+        (["--aws-profile", "appsec"], "--aws-profile is used with --mine only"),
+        (["--mine", "--aws-profile", "bad profile"], "Invalid AWS profile name"),
+    ],
+)
+def test_mine_option_errors(argv, message, saved, capsys):
+    code, out, err = _mine(argv, capsys, run=lambda args: pytest.fail("called AWS"), saved=saved)
+    assert code == 1 and out == "" and message in err
+
+
+def test_mine_signed_out_says_how_to_sign_in(saved, capsys):
+    run = _account({("sts", "get-caller-identity"): acct.CallFailed("x", signed_out=True)})
+    code, _, err = _mine(["--mine", "--aws-profile", "appsec"], capsys, run=run, saved=saved)
+    assert code == 1 and "Run `threatlint aws login --profile appsec`" in err
+
+
+def test_mine_needs_to_list_network_interfaces_for_resources(saved, capsys):
+    run = _account(
+        {("ec2", "describe-network-interfaces"): acct.CallFailed("no permission to check")}
+    )
+    code, _, err = _mine(["--mine"], capsys, run=run, saved=saved)
+    assert code == 1 and "ec2:DescribeNetworkInterfaces" in err
+    code, out, err = _mine(["--mine", "services"], capsys, run=run, saved=saved)
+    assert code == 0 and "not determined: EC2" in err and "15.181.112.0/22" not in out
+
+
+@pytest.mark.parametrize(
+    "stderr, reason, signed_out",
+    [
+        (
+            "Error when retrieving token from sso: Token has expired and refresh failed",
+            "sign-in",
+            True,
+        ),
+        ("The config profile (nope) could not be found", "sign-in", True),
+        (
+            "An error occurred (AccessDeniedException) when calling ListTables: User arn:aws:iam::1:x",
+            "no permission",
+            False,
+        ),
+        (
+            "An error occurred (UnauthorizedOperation) when calling DescribeAddresses",
+            "no permission",
+            False,
+        ),
+        (
+            "aws: error: argument operation: Invalid choice, valid choices are:",
+            "update AWS CLI",
+            False,
+        ),
+        ("Could not connect to the endpoint URL: https://efs.x", "unreachable", False),
+        ("something else entirely 111122223333", "the AWS call failed", False),
+    ],
+)
+def test_aws_errors_are_classified_without_echoing_aws_output(stderr, reason, signed_out):
+    failure = acct.classify(stderr)
+    assert reason in failure.reason and failure.signed_out is signed_out
+    assert "arn:" not in failure.reason and "111122223333" not in failure.reason
+
+
+def test_runner_uses_the_profile_json_output_and_no_pager(monkeypatch):
+    seen = []
+
+    def fake_run(command, **kwargs):
+        seen.append((command, kwargs["shell"], kwargs["timeout"], kwargs["env"]))
+        return types.SimpleNamespace(returncode=0, stdout='{"Account": "1"}', stderr="")
+
+    monkeypatch.setattr(acct.shutil, "which", lambda name: "/usr/bin/aws")
+    monkeypatch.setattr(acct.tls, "tool_env", lambda: {"PATH": "/usr/bin"})
+    monkeypatch.setattr(acct.subprocess, "run", fake_run)
+    assert acct.aws_runner("appsec")(["sts", "get-caller-identity"]) == {"Account": "1"}
+    assert seen == [
+        (
+            [
+                "/usr/bin/aws",
+                "sts",
+                "get-caller-identity",
+                "--output",
+                "json",
+                "--no-cli-pager",
+                "--profile",
+                "appsec",
+            ],
+            False,
+            120,
+            {"PATH": "/usr/bin"},
+        )
+    ]
+    monkeypatch.setattr(acct.shutil, "which", lambda name: None)
+    with pytest.raises(acct.AccountError, match="AWS CLI v2 was not found"):
+        acct.aws_runner(None)
+
+
+def test_edge_ranges_stay_in_the_partition():
+    network = ipaddress.ip_network
+    document = ipr.Document(
+        "1",
+        "now",
+        [
+            (network("13.32.0.0/15"), "GLOBAL", "CLOUDFRONT", "GLOBAL"),
+            (network("15.177.0.0/18"), "us-east-1", "ROUTE53_HEALTHCHECKS", "us-east-1"),
+            (network("52.80.0.0/16"), "cn-north-1", "ROUTE53_HEALTHCHECKS", "cn-north-1"),
+            (network("52.61.0.0/16"), "us-gov-west-1", "ROUTE53_HEALTHCHECKS", "us-gov-west-1"),
+        ],
+    )
+    assert ipr.edge_regions(document, ["us-west-2"]) == ["GLOBAL", "us-east-1"]
+    assert ipr.edge_regions(document, ["cn-northwest-1"]) == ["cn-north-1"]
+    assert ipr.edge_regions(document, ["us-gov-east-1"]) == ["us-gov-west-1"]
