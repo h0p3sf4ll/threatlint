@@ -328,20 +328,26 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
       Authorization: `Bearer ${credential.key}`,
       ...COPILOT_HEADERS,
     });
-    // Reviews need streaming /chat/completions with tool calls (some models are /responses-only);
-    // picker-enabled models are the ones the user's plan allows.
-    return (data.data || [])
-      .filter(
-        model =>
-          typeof model.id === 'string' &&
-          (model.capabilities?.type ?? 'chat') === 'chat' &&
-          (!Array.isArray(model.supported_endpoints) ||
-            model.supported_endpoints.includes('/chat/completions')) &&
-          model.capabilities?.supports?.tool_calls !== false &&
-          model.model_picker_enabled !== false &&
-          model.policy?.state !== 'disabled',
-      )
-      .map(model => ({ id: model.id, name: model.name || model.id }));
+    // Reviews need streaming /chat/completions with tool calls (some models are /responses-only),
+    // on a model the plan does not disable.
+    const usable = (data.data || []).filter(
+      model =>
+        typeof model.id === 'string' &&
+        (model.capabilities?.type ?? 'chat') === 'chat' &&
+        (!Array.isArray(model.supported_endpoints) ||
+          model.supported_endpoints.includes('/chat/completions')) &&
+        model.capabilities?.supports?.tool_calls !== false &&
+        model.policy?.state !== 'disabled',
+    );
+    // Paid plans mark the models they offer as picker-enabled. Copilot Free marks every model
+    // picker-disabled, so there the choice is the chat-picker models (those with a picker category)
+    // that its policy enables.
+    const picker = usable.filter(model => model.model_picker_enabled !== false);
+    return (
+      picker.length
+        ? picker
+        : usable.filter(model => model.policy?.state === 'enabled' && model.model_picker_category)
+    ).map(model => ({ id: model.id, name: model.name || model.id }));
   }
   throw new HttpError('Unknown model provider');
 }

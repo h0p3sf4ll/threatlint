@@ -33,7 +33,7 @@ Saving settings does not start a model request. Starting a review or chat sends 
 | OpenAI | An OpenAI API key. A ChatGPT-account sign-in does not provide this API key. |
 | Google Gemini | A Google AI Studio API key, such as `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). Threatlint uses Gemini's OpenAI-compatible endpoint, `https://generativelanguage.googleapis.com/v1beta/openai`. **Load models** lists the Gemini chat models your key can use. |
 | Codex | A signed-in Codex CLI: run `codex login` first. Leaving the model blank uses Codex's built-in default. |
-| GitHub Copilot | A supported GitHub token or `gh auth login`; available models and quotas depend on your account. |
+| GitHub Copilot | A supported GitHub token or `gh auth login`; available models and quotas depend on your account. With several `gh` accounts, Threatlint uses the active one (change it with `gh auth switch`). Reviews use Chat Completions, so models Copilot serves only through its Responses API are not listed. On Copilot Free, **Load models** lists the models the Free plan enables; one that needs premium requests fails once that quota is used up. |
 | Amazon Bedrock | A Bedrock API key, its region, and an exact Claude model or inference profile ID. |
 | Daybreak Blue · OpenAI | Approved Daybreak access plus an API key, or the Workbench's eligible signed-in Codex CLI fallback. |
 | Daybreak Blue · Amazon Bedrock | Approved access to `openai.gpt-daybreak-blue-5.6-sol` in `us-east-2`, with a Bedrock API key. |

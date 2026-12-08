@@ -564,6 +564,47 @@ describe('Model lists for the settings dropdown', () => {
       COPILOT_HEADERS['Copilot-Integration-Id'],
     );
   });
+  it('lists the policy-enabled picker models on Copilot Free, which marks every model picker-disabled', async () => {
+    const chat = { type: 'chat', supports: { tool_calls: true } };
+    const fetchImpl = async () =>
+      json({
+        data: [
+          {
+            id: 'gpt-4.1',
+            name: 'GPT-4.1',
+            model_picker_enabled: false,
+            model_picker_category: 'versatile',
+            policy: { state: 'enabled' },
+            capabilities: chat,
+          },
+          {
+            id: 'gpt-4.1-2025-04-14',
+            model_picker_enabled: false,
+            policy: { state: 'enabled' },
+            capabilities: chat,
+          },
+          {
+            id: 'claude-opus-5.5',
+            model_picker_enabled: false,
+            model_picker_category: 'powerful',
+            policy: { state: 'disabled' },
+            capabilities: chat,
+          },
+          { id: 'gpt-4o-mini', model_picker_enabled: false, capabilities: chat },
+          {
+            id: 'gpt-6-luna',
+            model_picker_enabled: false,
+            model_picker_category: 'versatile',
+            policy: { state: 'enabled' },
+            supported_endpoints: ['/responses'],
+            capabilities: chat,
+          },
+        ],
+      });
+    assert.deepEqual(await listModels('copilot', { key: 'gho' }, { fetchImpl }), [
+      { id: 'gpt-4.1', name: 'GPT-4.1' },
+    ]);
+  });
   it('explains a missing credential', async () => {
     await assert.rejects(listModels('copilot', { key: '' }), /gh auth login/);
     const dir = home();
