@@ -328,14 +328,18 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
       Authorization: `Bearer ${credential.key}`,
       ...COPILOT_HEADERS,
     });
-    // Reviews need streaming /chat/completions with tool calls (some models are /responses-only),
-    // on a model the plan does not disable.
-    const usable = (data.data || []).filter(
+    const models = (data.data || []).filter(model => typeof model?.id === 'string');
+    for (const model of models) {
+      const protocol = copilotModelProtocol(model);
+      if (protocol) copilotProtocols.set(model.id, protocol);
+      else copilotProtocols.delete(model.id);
+    }
+    // Reviews need a streamed chat model with tool calls, served through /chat/completions or (for
+    // /responses-only models) /responses, that the plan does not disable.
+    const usable = models.filter(
       model =>
-        typeof model.id === 'string' &&
         (model.capabilities?.type ?? 'chat') === 'chat' &&
-        (!Array.isArray(model.supported_endpoints) ||
-          model.supported_endpoints.includes('/chat/completions')) &&
+        copilotModelProtocol(model) !== null &&
         model.capabilities?.supports?.tool_calls !== false &&
         model.policy?.state !== 'disabled',
     );
@@ -352,6 +356,35 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
   throw new HttpError('Unknown model provider');
 }
 
+// The adapter protocol Copilot serves each model it has listed through, by model id: 'chat-completions', or
+// 'responses' for a model it serves only through its Responses API. Every Copilot model list refreshes it.
+const copilotProtocols = new Map();
+
+/** 'chat-completions' when Copilot serves the model there (or names no endpoints), 'responses' when only there, else null. */
+function copilotModelProtocol(model) {
+  const endpoints = model.supported_endpoints;
+  if (!Array.isArray(endpoints) || endpoints.includes('/chat/completions'))
+    return 'chat-completions';
+  return endpoints.includes('/responses') ? 'responses' : null;
+}
+
+/**
+ * The protocol a Copilot run uses for a model: 'responses' for a model Copilot serves only through its Responses
+ * API, otherwise 'chat-completions'. It answers from the last Copilot model list; for a model that list has not
+ * named (after a restart, or a headless run that never pressed Load models) it lists Copilot's models once with the
+ * run's key. A failed list leaves Chat Completions, whose own request then reports the failure.
+ */
+async function copilotProtocol(model, key, { fetchImpl = fetch } = {}) {
+  if (!copilotProtocols.has(model) && key) {
+    try {
+      await listModels('copilot', { key }, { fetchImpl });
+    } catch {
+      // The run's request reports a refused or unreachable Copilot with its own message.
+    }
+  }
+  return copilotProtocols.get(model) || 'chat-completions';
+}
+
 module.exports = {
   GEMINI_API,
   anthropicBaseUrl,
@@ -359,6 +392,7 @@ module.exports = {
   configuredKey,
   credentialSources,
   listModels,
+  copilotProtocol,
   claudeSettingsEnv,
   COPILOT_API,
   COPILOT_HEADERS,
