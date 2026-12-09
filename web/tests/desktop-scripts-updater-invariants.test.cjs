@@ -139,13 +139,17 @@ describe('Feature: desktop splash window isolation', () => {
           },
           isDestroyed: () => destroyed,
           close: () => {},
-          webContents: { send: (channel, payload) => sent.push([channel, plain(payload)]) },
+          webContents: {
+            send: (channel, payload) => sent.push([channel, plain(payload)]),
+            ipc: { once: () => {} },
+          },
         };
         created.push(window);
         return window;
       }
       const exports = runInVm('updater.cjs', {
         process,
+        setTimeout: () => {},
         require: name =>
           name === 'electron'
             ? { app: {}, BrowserWindow }
@@ -173,6 +177,65 @@ describe('Feature: desktop splash window isolation', () => {
     },
   );
 
+  it(
+    'Scenario: Given the app icon is clicked when the splash is created' +
+      ' then its window shows at once and painted waits for its first frame, at most 1.5 s',
+    async () => {
+      const windows = [];
+      const timers = [];
+      function BrowserWindow(options) {
+        const ipc = {};
+        const window = {
+          options,
+          ipc,
+          once: () => {},
+          loadFile: async () => {},
+          isDestroyed: () => false,
+          close: () => {},
+          webContents: {
+            send: () => {},
+            ipc: {
+              once: (channel, handler) => {
+                ipc[channel] = handler;
+              },
+            },
+          },
+        };
+        windows.push(window);
+        return window;
+      }
+      const exports = runInVm('updater.cjs', {
+        process,
+        setTimeout: (handler, delay) => timers.push({ handler, delay }),
+        require: name =>
+          name === 'electron'
+            ? { app: {}, BrowserWindow }
+            : require(name.startsWith('./') ? path.join(DESKTOP, name) : name),
+      });
+      const settled = promise =>
+        Promise.race([promise.then(() => true), new Promise(r => setImmediate(() => r(false)))]);
+
+      // The preload reports the first frame.
+      const drawn = exports.createSplash();
+      assert.equal(windows[0].options.show, true);
+      assert.equal(windows[0].options.backgroundColor, '#101617');
+      assert.deepEqual(Object.keys(windows[0].ipc), ['splash:painted']);
+      assert.deepEqual(
+        timers.map(timer => timer.delay),
+        [1500],
+      );
+      assert.equal(await settled(drawn.painted), false);
+      windows[0].ipc['splash:painted']();
+      assert.equal(await settled(drawn.painted), true);
+
+      // The first frame never comes: start-up goes on when the wait runs out.
+      const stuck = exports.createSplash();
+      assert.equal(await settled(stuck.painted), false);
+      timers[1].handler();
+      assert.equal(await settled(stuck.painted), true);
+    },
+  );
+
   it('Scenario: Given status text with markup when the splash shows it then it stays text', () => {
     const listeners = {};
     const elements = {};
@@ -196,6 +259,7 @@ describe('Feature: desktop splash window isolation', () => {
     };
     runInVm('splash-preload.cjs', {
       document: { getElementById: element },
+      window: { addEventListener: () => {} },
       require: name => {
         assert.equal(name, 'electron');
         return {
@@ -213,6 +277,36 @@ describe('Feature: desktop splash window isolation', () => {
     assert.deepEqual(elements.title.writes, [payload]);
     assert.deepEqual(elements.detail.writes, [`git: ${payload}`]);
   });
+
+  it(
+    'Scenario: Given the splash page when it has drawn its first frame' +
+      ' then the preload reports splash:painted once, and nothing sooner',
+    () => {
+      const pageEvents = {};
+      const frames = [];
+      const sent = [];
+      runInVm('splash-preload.cjs', {
+        document: { getElementById: () => ({}) },
+        window: {
+          addEventListener: (name, handler) => {
+            pageEvents[name] = handler;
+          },
+        },
+        requestAnimationFrame: callback => frames.push(callback),
+        require: () => ({
+          ipcRenderer: { on: () => {}, send: (...args) => sent.push(args) },
+        }),
+      });
+      assert.deepEqual(Object.keys(pageEvents), ['DOMContentLoaded']);
+      pageEvents.DOMContentLoaded();
+      // The first callback runs before the first frame is drawn, the second only after it.
+      frames.shift()();
+      assert.deepEqual(sent, []);
+      frames.shift()();
+      assert.deepEqual(sent, [['splash:painted']]);
+      assert.deepEqual(frames, []);
+    },
+  );
 
   it(
     'Scenario: Given splash.html when it is loaded' + ' then its CSP forbids every script source',
