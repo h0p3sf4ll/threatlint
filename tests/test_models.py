@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
+from test_ci_azure_per_agent_surface import composed_text
 
 from threatlint import cli, models
 
@@ -225,7 +226,8 @@ def test_scan_workflows_default_to_scan_model_and_auto_fix_to_general_model():
 
 def test_azure_prompt_pipelines_follow_the_policy():
     for path in sorted((ROOT / "azure-pipelines").glob("*.yml")):
-        text = path.read_text(encoding="utf-8")
+        # A wrapper of the internal per-agent template is read with the template written out.
+        text = composed_text(path)
         if "APPSEC_MODEL" not in text:
             continue
         expected = models.GENERAL_MODEL if path.stem == "auto-fix" else models.SCAN_MODEL

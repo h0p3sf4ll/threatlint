@@ -13,6 +13,10 @@ cross-check proves the reader parses each file the way PyYAML does. Each script 
 as its SHA-256, so that a change to any byte of a script is a change to the surface too; what the
 scripts do is pinned by tests/test_ci_azure_per_agent_scripts.py.
 
+A per-agent pipeline that is a thin wrapper over templates/internal-per-agent-job.yml is read
+through that template, the way Azure compiles it (see "Following a template" below), so the
+golden describes what a caller gets whichever file holds each line.
+
 To record a deliberate change, regenerate and review the diff:
 
     THREATLINT_UPDATE_AZURE_GOLDENS=1 PYTHONPATH=src py -3 -m pytest -q -p no:cacheprovider \
@@ -231,6 +235,169 @@ def load(path):
     return parse(Path(path).read_text(encoding="utf-8"))
 
 
+# --- Following a template ---------------------------------------------------------------------------
+# A per-agent pipeline may be a thin wrapper whose one job is the internal template below. Azure
+# compiles such a file by inserting the arguments the wrapper passes (or the template's defaults)
+# wherever the template says `${{ parameters.X }}`: a value that is a whole scalar replaces it, and
+# one inside text is inserted into that text, after YAML has read the block scalar, so the lines of a
+# multi-line value keep their own indentation. compose() does the same on the parsed documents.
+# The wrapper's own expressions stay as they are, so the composed pipeline can be compared with the
+# hand-written one it replaced. composed_text() writes the same composition as YAML text, for the
+# checks that read files as text; a scenario below proves both agree.
+#
+# Only the internal template is followed: templates/threatlint-job.yml, which chain-findings.yml
+# calls, loops with `${{ each }}`, which this reader does not evaluate, so that file is read as
+# written.
+
+INTERNAL_TEMPLATE = "templates/internal-per-agent-job.yml"
+FOLLOWED = (INTERNAL_TEMPLATE,)
+EXPRESSION = re.compile(r"\$\{\{\s*parameters\.(\w+)\s*\}\}")
+
+
+def _arguments(template, passed, where):
+    """The template's parameters: what the wrapper passes, else the template's default."""
+    declared = {parameter["name"]: parameter for parameter in template.get("parameters") or []}
+    unknown = sorted(set(passed) - set(declared))
+    if unknown:
+        raise YamlSubsetError(
+            f"{where}: passes parameters the template does not declare: {unknown}"
+        )
+    values = {}
+    for name, parameter in declared.items():
+        if name in passed:
+            values[name] = passed[name]
+        elif "default" in parameter:
+            values[name] = parameter["default"]
+        else:
+            raise YamlSubsetError(f"{where}: does not pass the required parameter {name}")
+    return values
+
+
+def _refuse_other_expressions(text):
+    if "${{" in EXPRESSION.sub("", text):
+        raise YamlSubsetError(f"an expression the reader does not evaluate: {text}")
+
+
+def insert(node, values):
+    """Azure's compile-time insertion of a template's parameters into its nodes."""
+    if isinstance(node, str):
+        _refuse_other_expressions(node)
+        whole = EXPRESSION.fullmatch(node)
+        if whole:
+            return values[whole[1]]
+        return EXPRESSION.sub(lambda found: _inserted(values[found[1]]), node)
+    if isinstance(node, dict):
+        for key in node:
+            _refuse_other_expressions(key)
+        return {key: insert(value, values) for key, value in node.items()}
+    if isinstance(node, list):
+        return [insert(item, values) for item in node]
+    return node
+
+
+def _inserted(value):
+    if not isinstance(value, str):
+        raise YamlSubsetError(f"a value that is not text inserted into text: {value!r}")
+    return value
+
+
+def _followed_jobs(document):
+    jobs = document.get("jobs") if isinstance(document, dict) else None
+    return [job for job in jobs or [] if isinstance(job, dict) and job.get("template") in FOLLOWED]
+
+
+def compose(path):
+    """The pipeline in the file, with each job that is the internal template expanded."""
+    path = Path(path)
+    document = load(path)
+    if not _followed_jobs(document):
+        return document
+    jobs = []
+    for job in document["jobs"]:
+        if not isinstance(job, dict) or job.get("template") not in FOLLOWED:
+            jobs.append(job)
+            continue
+        if set(job) - {"template", "parameters"}:
+            raise YamlSubsetError(f"{path.name}: a template job with keys of its own")
+        template = load(path.parent / job["template"])
+        where = f"{path.name} -> {job['template']}"
+        values = _arguments(template, job.get("parameters") or {}, where)
+        jobs.extend(insert(template["jobs"], values))
+    return {**document, "jobs": jobs}
+
+
+BLOCK_HEADER = re.compile(r"^ *(?:- )?(?:[^\s:#'\"][^:]*:[ \t]+)?\|[+-]?$")
+
+
+def _block_depths(lines):
+    """For each line, the indentation of the block scalar content it belongs to, or None."""
+    depths = [None] * len(lines)
+    number = 0
+    while number < len(lines):
+        header = lines[number]
+        number += 1
+        if not BLOCK_HEADER.match(header.rstrip()):
+            continue
+        depth, end = None, number
+        for following in range(number, len(lines)):
+            line = lines[following]
+            if not line.strip():
+                continue
+            if depth is None:
+                if _indent(line) <= _indent(header):
+                    break
+                depth = _indent(line)
+            if _indent(line) < depth:
+                break
+            end = following + 1
+        for inside in range(number, end):
+            depths[inside] = depth
+        number = end
+    return depths
+
+
+def _expand_lines(lines, values):
+    expanded = []
+    for line, depth in zip(lines, _block_depths(lines)):
+        if depth is None and line.lstrip().startswith("#"):
+            expanded.append(line)
+            continue
+        _refuse_other_expressions(line)
+
+        def value_text(found, depth=depth):
+            value = _inserted(values[found[1]])
+            if "\n" not in value:
+                return value
+            if depth is None:
+                raise YamlSubsetError(f"a multi-line value outside a block scalar: {line}")
+            first, *rest = value.split("\n")
+            return first + "".join("\n" + (" " * depth + more if more else "") for more in rest)
+
+        expanded.append(EXPRESSION.sub(value_text, line))
+    return expanded
+
+
+def composed_text(path):
+    """The file as YAML text, with the internal template written out in place of its job."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    document = parse(text)
+    followed = _followed_jobs(document)
+    if not followed:
+        return text
+    if document["jobs"] != followed or len(followed) != 1:
+        raise YamlSubsetError(f"{path.name}: text is composed only for a single template job")
+    (job,) = followed
+    template_text = (path.parent / job["template"]).read_text(encoding="utf-8")
+    where = f"{path.name} -> {job['template']}"
+    values = _arguments(parse(template_text), job.get("parameters") or {}, where)
+    lines = text.split("\n")
+    template_lines = template_text.split("\n")
+    head = lines[: lines.index("jobs:") + 1]
+    body = template_lines[template_lines.index("jobs:") + 1 :]
+    return "\n".join(head + _expand_lines(body, values))
+
+
 # --- The surface ------------------------------------------------------------------------------------
 
 
@@ -258,8 +425,8 @@ def documented_job_ids():
 
 
 def pipeline_document(stem):
-    """The pipeline a caller gets from azure-pipelines/<stem>.yml."""
-    return load(AZURE / f"{stem}.yml")
+    """The pipeline a caller gets from azure-pipelines/<stem>.yml, the internal template expanded."""
+    return compose(AZURE / f"{stem}.yml")
 
 
 def current_surface():
@@ -412,3 +579,148 @@ def test_given_an_azure_file_when_parsed_by_pyyaml_then_the_text_reader_agrees(r
 
 def test_given_the_azure_folder_when_listed_then_the_reader_covers_every_hand_written_file():
     assert {f"azure-pipelines/{stem}.yml" for stem in HAND_WRITTEN} <= set(READ_FILES)
+
+
+# --- Scenarios: following the internal template ------------------------------------------------------
+
+SPEC_TEMPLATE = """\
+# internal
+parameters:
+  - name: jobName
+    type: string
+  - name: model
+    type: string
+  - name: body
+    type: string
+  - name: options
+    type: string
+    default: '--quiet \\'
+  - name: when
+    type: string
+    default: always()
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    steps:
+      - script: |
+          run \\
+            ${{ parameters.options }}
+            --model "${{ parameters.model }}"
+          ${{ parameters.body }}
+          done
+        displayName: Run ${{ parameters.jobName }}
+        condition: ${{ parameters.when }}
+"""
+
+SPEC_WRAPPER = """\
+# usage note
+parameters:
+  - name: model
+    type: string
+    default: ''
+
+jobs:
+  - template: templates/internal-per-agent-job.yml
+    parameters:
+      jobName: Demo
+      model: ${{ parameters.model }}
+      options: |-
+        --quiet \\
+          --target "${{ parameters.model }}" \\
+      body: |-
+        if true; then
+          echo "x"
+
+        fi
+"""
+
+SPEC_COMPOSED = {
+    "parameters": [{"name": "model", "type": "string", "default": ""}],
+    "jobs": [
+        {
+            "job": "Demo",
+            "steps": [
+                {
+                    "script": (
+                        "run \\\n"
+                        "  --quiet \\\n"
+                        '  --target "${{ parameters.model }}" \\\n'
+                        '  --model "${{ parameters.model }}"\n'
+                        "if true; then\n"
+                        '  echo "x"\n'
+                        "\n"
+                        "fi\n"
+                        "done\n"
+                    ),
+                    "displayName": "Run Demo",
+                    "condition": "always()",
+                }
+            ],
+        }
+    ],
+}
+
+
+def _spec_files(tmp_path, wrapper=SPEC_WRAPPER, template=SPEC_TEMPLATE):
+    (tmp_path / "templates").mkdir(exist_ok=True)
+    (tmp_path / INTERNAL_TEMPLATE).write_text(template, encoding="utf-8")
+    path = tmp_path / "demo.yml"
+    path.write_text(wrapper, encoding="utf-8")
+    return path
+
+
+def test_given_a_wrapper_of_the_internal_template_when_composed_then_azure_insertion_is_emulated(
+    tmp_path,
+):
+    path = _spec_files(tmp_path)
+
+    composed = compose(path)
+
+    # Whole-scalar arguments replace the expression, text arguments are inserted, a multi-line one
+    # keeps its own indentation, a missing one takes the default, and the wrapper's own expressions
+    # stay for the renderer to fill in.
+    assert composed == SPEC_COMPOSED
+
+
+def test_given_a_wrapper_when_composed_as_text_then_the_text_reads_as_the_composed_pipeline(
+    tmp_path,
+):
+    path = _spec_files(tmp_path)
+
+    text = composed_text(path)
+
+    assert text.startswith("# usage note\nparameters:\n")
+    assert "# internal" not in text
+    assert parse(text) == compose(path) == SPEC_COMPOSED
+
+
+def test_given_a_file_that_is_not_a_wrapper_when_composed_then_it_is_read_as_written(tmp_path):
+    path = _spec_files(tmp_path, wrapper="jobs:\n  - template: templates/other.yml\n")
+
+    assert compose(path) == load(path)
+    assert composed_text(path) == path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "wrapper_change, template_change, message",
+    [
+        (("jobName: Demo", "jobName: Demo\n      extra: x"), None, "does not declare"),
+        (("      jobName: Demo\n", ""), None, "required parameter jobName"),
+        (None, ("condition: ${{ parameters.when }}", "condition: ${{ if true }}"), "evaluate"),
+    ],
+    ids=["undeclared-argument", "missing-argument", "conditional-insertion"],
+)
+def test_given_a_wrapper_azure_would_refuse_or_the_reader_cannot_follow_when_composed_then_it_fails(
+    tmp_path, wrapper_change, template_change, message
+):
+    wrapper, template = SPEC_WRAPPER, SPEC_TEMPLATE
+    if wrapper_change:
+        wrapper = wrapper.replace(*wrapper_change)
+    if template_change:
+        template = template.replace(*template_change)
+    path = _spec_files(tmp_path, wrapper, template)
+
+    with pytest.raises(YamlSubsetError, match=message):
+        compose(path)
+    with pytest.raises(YamlSubsetError, match=message):
+        composed_text(path)

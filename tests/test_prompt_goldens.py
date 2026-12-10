@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_ci_azure_per_agent_surface import INTERNAL_TEMPLATE, composed_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "prompt_surfaces.py"
@@ -427,7 +428,11 @@ def _ci_units() -> dict[tuple[str, str], str]:
         for job, body in _github_jobs(path.read_text(encoding="utf-8")).items():
             units[(path.relative_to(ROOT).as_posix(), job)] = body
     for path in sorted((ROOT / "azure-pipelines").rglob("*.yml")):
-        for job, body in _azure_jobs(path.read_text(encoding="utf-8")).items():
+        # The internal per-agent template is no entry point: each wrapper's job is read with
+        # the template written out, under the wrapper's path and job id.
+        if path == ROOT / "azure-pipelines" / INTERNAL_TEMPLATE:
+            continue
+        for job, body in _azure_jobs(composed_text(path)).items():
             units[(path.relative_to(ROOT).as_posix(), job)] = body
     for relative in (".github/actions/threatlint/action.yml", "ci/threatlint-run.sh"):
         units[(relative, "(file)")] = (ROOT / relative).read_text(encoding="utf-8")

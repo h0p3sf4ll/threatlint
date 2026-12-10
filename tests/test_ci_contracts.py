@@ -23,6 +23,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
+from test_ci_azure_per_agent_surface import composed_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<reviewed-commit-sha>"
@@ -45,6 +46,11 @@ class Variant:
     declares: tuple = ()
 
     def text(self):
+        # An Azure per-agent pipeline that wraps templates/internal-per-agent-job.yml is read
+        # with the template written out in place of its job, as Azure compiles it, so every
+        # contract and DRIFT row holds for what the caller runs, not for the wrapper's text.
+        if self.kind == "azure":
+            return composed_text(ROOT / self.path)
         return (ROOT / self.path).read_text(encoding="utf-8")
 
 
