@@ -1053,7 +1053,10 @@ REF_CHECK_ENV = {
     REUSABLE: ["TL_REF: ${{ inputs.threatlint-ref }}"],
     CHAT: ["TL_REF: ${{ inputs.threatlint-ref }}", "TL_INPUTS: ${{ toJSON(inputs) }}"],
 }
-STATUS_FUNCTION = re.compile(r"always\(|cancelled\(|failure\(")
+# GitHub matches context and function names in any case, and reads a secret through an index
+# (secrets['NAME']) or whole (toJSON(secrets)) as well as through a dot.
+STATUS_FUNCTION = re.compile(r"\b(?:always|cancelled|failure)\s*\(", re.IGNORECASE)
+SECRET = re.compile(r"\bsecrets\s*[.\[)}]", re.IGNORECASE)
 
 
 def ref_check_problems(name, workflows=WORKFLOWS):
@@ -1078,7 +1081,7 @@ def ref_check_problems(name, workflows=WORKFLOWS):
             for _, line in _block(step, step.index("        env:"), 8)[1:]
             if not line.lstrip().startswith("#")
         ]
-    if env != REF_CHECK_ENV[name] or [line for line in step if "secrets." in line]:
+    if env != REF_CHECK_ENV[name] or _secret_lines(step):
         problems.append(f"{name}: {REF_CHECK!r} reads {env} instead of {REF_CHECK_ENV[name]}")
     # What a job or the workflow sets reaches the check too: env (a secret in reach), defaults
     # (another shell), continue-on-error. YAML takes a job key after the steps list as well as
@@ -1091,14 +1094,14 @@ def ref_check_problems(name, workflows=WORKFLOWS):
             f"{name}: {job_id} has the job-level keys {job_keys}"
             f" instead of {REF_CHECK_JOB_KEYS[name]}"
         )
-    head = job[: job.index("    steps:")] if "    steps:" in job else job
     for key in ("env", "defaults"):
         if key in _keys(enumerate(lines), 0):
             problems.append(f"{name}: has a workflow-level {key}")
-    if [line for line in head if "secrets." in line]:
+    head = job[: job.index("    steps:")] if "    steps:" in job else job
+    if _secret_lines(head):
         problems.append(f"{name}: {job_id} holds a secret above its steps")
     if name == REUSABLE:
-        if [line for line in job if "secrets." in line]:
+        if _secret_lines(job):
             problems.append(f"{name}: {job_id} holds a secret")
         analyze = [line for _, line in _job(lines, "analyze")]
         if "    needs: plan" not in analyze:
@@ -1106,6 +1109,11 @@ def ref_check_problems(name, workflows=WORKFLOWS):
         if [line for line in analyze if STATUS_FUNCTION.search(line)]:
             problems.append(f"{name}: analyze runs whatever plan's result")
     return problems
+
+
+def _secret_lines(lines):
+    """The lines that read a secret, comment lines skipped."""
+    return [line for line in lines if not line.lstrip().startswith("#") and SECRET.search(line)]
 
 
 def _keys(numbered, column):
@@ -1304,6 +1312,28 @@ REF_CHECK_MUTATIONS = [
         ),
         "analyze runs whatever",
         id=f"{REUSABLE}-analyze-comment-then-always",
+    ),
+    # GitHub reads a secret through an index as well as a dot, and a function name in any case.
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace(
+            "          TL_AGENTS: ${{ inputs.agents }}\n",
+            "          TL_AGENTS: ${{ inputs.agents }}\n"
+            "          TL_KEY: ${{ secrets['ANTHROPIC_API_KEY'] }}\n",
+            1,
+        ),
+        "plan holds a secret",
+        id=f"{REUSABLE}-plan-secret-by-index",
+    ),
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace(
+            "    if: >-\n      github.event_name",
+            "    if: >-\n      Always() &&\n      github.event_name",
+            1,
+        ),
+        "analyze runs whatever",
+        id=f"{REUSABLE}-analyze-always-capitalised",
     ),
 ]
 
