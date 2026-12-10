@@ -259,12 +259,12 @@ RESOLVERS = {
 }
 
 
-# Defect, pinned as it is today: the mode lookup is a `python3 -` heredoc that runs while the
-# checkout is the working directory (the runner has not changed directory yet; the action and
-# the Azure template start in the checkout), so modules the checkout plants at its root run.
+# The mode lookup is a `python3 -I -` heredoc. It runs while the checkout is the working
+# directory (the runner has not changed directory yet; the action and the Azure template start in
+# the checkout), and isolated mode leaves that directory out of sys.path.
 @NEEDS_BASH_AND_GIT
 @pytest.mark.parametrize("which", sorted(RESOLVERS))
-def test_given_a_checkout_that_plants_stdlib_modules_when_the_mode_is_resolved_then_they_run(
+def test_given_a_checkout_that_plants_stdlib_modules_when_the_mode_is_resolved_then_none_of_them_runs(
     ci, which
 ):
     _plant(ci)
@@ -273,8 +273,23 @@ def test_given_a_checkout_that_plants_stdlib_modules_when_the_mode_is_resolved_t
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert _mode(which, result, ci) == "pr-review"
-    ran = sorted(path.name for path in ci["markers"].iterdir())
-    assert ran == [f"{name}.ran" for name in PLANTED_NAMES]
+    assert list(ci["markers"].iterdir()) == []
+
+
+# Isolated mode also ignores every PYTHON* variable, so PYTHONPATH cannot bring them back.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(RESOLVERS))
+def test_given_pythonpath_names_a_folder_of_planted_modules_when_the_mode_is_resolved_then_none_runs(
+    ci, which
+):
+    _plant(ci)
+    ci["env"]["PYTHONPATH"] = str(ci["checkout"])
+
+    result = RESOLVERS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _mode(which, result, ci) == "pr-review"
+    assert list(ci["markers"].iterdir()) == []
 
 
 @NEEDS_BASH_AND_GIT

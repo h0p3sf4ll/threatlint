@@ -60,7 +60,7 @@ die() { echo "threatlint: $*" >&2; exit 2; }
 [[ -z "$TL_BASE_SHA" || "$TL_BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "invalid base commit: TL_BASE_SHA must be a full commit SHA"
 [ -f "$TL_ROOT/.github/scripts/appsec_api.py" ] || die "Threatlint was not found at TL_ROOT=$TL_ROOT"
 
-mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
+mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
 module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
