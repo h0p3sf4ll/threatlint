@@ -875,6 +875,36 @@ def test_given_a_report_that_starts_with_its_tier_2_heading_when_posted_then_not
     assert "TIER 2" not in body
 
 
+ZWSP = chr(0x200B)
+GUID = "<0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9>"
+# Each mention form the posters defuse, and Azure's own: a name or <GUID> after "@", after "@"
+# written as a character reference, or after "@" and a backslash escape.
+MENTIONS = [
+    ("@", "alice"),
+    ("@", ".dotted"),
+    ("@", "-dashed"),
+    ("@", "&#97;lice"),
+    ("@", "\\_alice"),
+    ("&#64;", "bob"),
+    ("&#064", "bob"),
+    ("&#x40;", "carol"),
+    ("&commat;", "dave"),
+    ("@", GUID),
+    ("&#64;", GUID),
+    ("@", "\\" + GUID),
+]
+
+
+@pytest.mark.parametrize("lead, name", MENTIONS)
+def test_given_a_mention_in_the_report_when_posted_then_a_zero_width_space_follows_its_at(
+    tmp_path, monkeypatch, lead, name
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, f"# Review\n\nping {lead}{name} now\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert f"ping {lead}{ZWSP}{name} now" in body
+
+
 def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
     tmp_path, monkeypatch
 ):

@@ -234,6 +234,11 @@ steps:
         # Executive tier only; the full report stays in the pipeline artifact. The cut is the other
         # posters': a TIER 2 heading of any level and case, or a Technical heading.
         summary = re.split(r'(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical', report, maxsplit=1)[0][:60000]
+        # The posters' mention rule: an "@" (also &#64;, &#x40; or &commat;) before a name, a "." or "-",
+        # a character reference, a backslash escape or Azure's <GUID> gets a zero-width space, so the
+        # thread notifies no one.
+        mention = r'(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&<-]|\\[_.<-])'
+        summary = re.sub(mention, lambda match: match.group(0) + chr(0x200b), summary)
         run_url = f"{os.environ['SYSTEM_COLLECTIONURI']}{os.environ['SYSTEM_TEAMPROJECT']}/_build/results?buildId={os.environ['BUILD_BUILDID']}"
         # The marker lets threatlint_chat.py find this report when someone asks a question on the PR.
         body = (f"<!-- threatlint:report agent={agent} -->\n## 🛡️ Threatlint · {agent}\n\n{summary}\n\n---\n"
