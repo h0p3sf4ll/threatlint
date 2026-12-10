@@ -821,7 +821,15 @@ def _post_comment(tmp_path, monkeypatch, report_text):
     return sent[0]
 
 
-TECHNICAL_HEADINGS = ["## TIER 2 — TECHNICAL REVIEW", "# TIER 2", "## Technical appendix"]
+# A TIER 2 heading of any level, indented up to three spaces, in any case, as the posters cut.
+TECHNICAL_HEADINGS = [
+    "## TIER 2 — TECHNICAL REVIEW",
+    "# TIER 2",
+    "## Technical appendix",
+    "### TIER 2 — TECHNICAL REVIEW",
+    "   ## Tier 2: details",
+    "###### tier 2",
+]
 
 
 @pytest.mark.parametrize("heading", TECHNICAL_HEADINGS)
@@ -855,6 +863,16 @@ def test_given_an_azure_repos_pr_when_the_report_is_posted_then_one_executive_th
     assert "Proposed fixes are advisory and NOT APPLIED." in body
     assert "ado-job-token" not in body
     assert capsys.readouterr().out == "PR thread created (HTTP 201).\n"
+
+
+def test_given_a_report_that_starts_with_its_tier_2_heading_when_posted_then_nothing_of_it_is_posted(
+    tmp_path, monkeypatch
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, "### TIER 2\n\nsecret technical detail\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "secret technical detail" not in body
+    assert "TIER 2" not in body
 
 
 def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
