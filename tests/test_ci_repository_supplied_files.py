@@ -13,6 +13,7 @@ records where pip would start and never runs a real pip. No network, model or sc
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -579,17 +580,83 @@ OPENAI_SCRIPTS = {
         ACTION, "- name: Run Threatlint agent (OpenAI / GitHub Models)", "run: |"
     ),
 }
-_EXIT_TRAP = re.compile(r"\btrap\b[^;\n]*\b(?:EXIT|0)\b")
+_TRAP = re.compile(r"(?<![\w-])trap\b")
+_OPERATOR_CHARS = frozenset("();<>|&")
+_EXIT_SIGNALS = frozenset({"EXIT", "SIGEXIT", "0"})
+
+
+def _trap_words(text, following):
+    """The words of the shell command that starts `text`, up to its first operator (`;`, `&&`,
+    `|`, ...), with quotes removed. A quote left open, or a backslash at the end, continues the
+    command on the next line, as the shell does."""
+    following = iter(following)
+    while True:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = []
+        try:
+            for token in lexer:
+                if set(token) <= _OPERATOR_CHARS:
+                    return words
+                if token.strip():
+                    words.append(token)
+            return words
+        except ValueError:
+            more = next(following, None)
+            assert more is not None, f"the shell command never ends: {text!r}"
+            text += "\n" + more
+
+
+def _exit_traps(script):
+    """The action of every trap command in `script` that names EXIT or 0 among its signals."""
+    lines = script.splitlines()
+    actions = []
+    for number, line in enumerate(lines):
+        if line.lstrip().startswith("#"):
+            continue
+        for found in _TRAP.finditer(line):
+            arguments = _trap_words(line[found.start() :], lines[number + 1 :])[1:]
+            if arguments[:1] == ["--"]:
+                arguments = arguments[1:]
+            if _EXIT_SIGNALS & set(arguments[1:]):
+                actions.append(arguments[0])
+    return actions
+
+
+# The lister must not miss the forms a later cleanup trap would take: a quoted action that holds a
+# `;`, an action or a signal list over two lines, `--` before the action. A trap on other signals,
+# or an EXIT or 0 that belongs to the next command, is not listed.
+EXIT_TRAP_CASES = [
+    ("a quoted ; in the action", "trap 'a; b' EXIT\n", ["a; b"]),
+    ("0 for EXIT", 'trap "cleanup; exit" 0\n', ["cleanup; exit"]),
+    ("an action over two lines", "trap 'rm -f a\n  rm -f b' EXIT\n", ["rm -f a\n  rm -f b"]),
+    ("a continued signal list", "trap 'x' \\\n  EXIT\n", ["x"]),
+    ("-- before the action", "trap -- 'x' HUP EXIT\n", ["x"]),
+    (
+        "the pip line",
+        'd="$(mktemp -d)"; trap \'rm -rf "$d"\' EXIT; (cd "$d" && true)\n',
+        ['rm -rf "$d"'],
+    ),
+    ("other signals", "trap 'x' INT TERM\n", []),
+    ("an exit 0 after the trap", "trap 'x' INT; exit 0\n", []),
+    ("an EXIT in the next command", "trap 'x' INT && echo EXIT\n", []),
+    ("a comment", "  # trap 'x' EXIT\n", []),
+]
+
+
+@pytest.mark.parametrize(
+    ("script", "actions"),
+    [case[1:] for case in EXIT_TRAP_CASES],
+    ids=[case[0] for case in EXIT_TRAP_CASES],
+)
+def test_given_a_planted_script_when_its_exit_traps_are_listed_then_every_exit_trap_and_no_other_is_listed(
+    script, actions
+):
+    assert _exit_traps(script) == actions
 
 
 @pytest.mark.parametrize("which", sorted(OPENAI_SCRIPTS))
 def test_given_the_openai_script_when_its_exit_traps_are_listed_then_the_pip_folders_is_the_only_one(
     which,
 ):
-    code = [
-        line for line in OPENAI_SCRIPTS[which]().splitlines() if not line.lstrip().startswith("#")
-    ]
-
-    traps = [found for line in code for found in _EXIT_TRAP.findall(line)]
-
-    assert traps == ["trap 'rm -rf \"$pip_dir\"' EXIT"]
+    assert _exit_traps(OPENAI_SCRIPTS[which]()) == ['rm -rf "$pip_dir"']
