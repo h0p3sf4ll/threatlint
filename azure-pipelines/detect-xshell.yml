@@ -173,7 +173,7 @@ jobs:
             --provider "$PROVIDER" \
             --findings "$DETECTOR_REPORT" \
             --output "$REPORT_FILE" \
-            --model "$TL_MODEL"
+            --model="$TL_MODEL"
         displayName: Review *-Shell exposure (OpenAI / GitHub Models)
         workingDirectory: $(Pipeline.Workspace)/s/source
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')

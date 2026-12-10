@@ -30,6 +30,7 @@ To record a deliberate change, regenerate and review the diff:
         tests/test_ci_azure_per_agent_scripts.py
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -1095,8 +1096,12 @@ def test_given_a_target_branch_with_a_command_when_the_openai_pr_review_runs_the
 
 # --- Scenarios: caller values reach the scripts through the environment ------------------------------
 
-# Quotes of both kinds, a command substitution, a backtick command, a separator and a newline.
-HOSTILE = 'q\'uote "dq" $(touch pwned-paren) `touch pwned-tick` ; touch pwned-semi\nsecond line'
+# A leading dash that a separate argument would turn into an option, quotes of both kinds, a
+# command substitution, a backtick command, a separator and a newline.
+HOSTILE = (
+    '--output=elsewhere q\'uote "dq" $(touch pwned-paren) `touch pwned-tick` ; touch pwned-semi'
+    "\nsecond line"
+)
 HOSTILE_MARKERS = ("pwned-paren", "pwned-tick", "pwned-semi")
 # The free-text parameters each pipeline hands to a script (failOn, targetSeverity and deep are
 # lists or booleans, which Azure refuses at compile time unless they hold an allowed value).
@@ -1111,6 +1116,30 @@ TARGET_PARAMETER = {
     "red-team": "target",
     "threat-model": "target",
 }
+
+
+def attached(call, option):
+    """The values given as `<option>=<value>`, one argument, which argparse never reads as an
+    option of its own; a separate `<option>` argument is refused."""
+    assert option not in call, call
+    return [argument.partition("=")[2] for argument in call if argument.startswith(f"{option}=")]
+
+
+def provider_parser():
+    """appsec_api.py's argument parser, loaded from this checkout. The search path and the
+    modules it imports are put back as they were, so later tests see no trace of it."""
+    path, modules = list(sys.path), set(sys.modules)
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "appsec_api_for_argv", ROOT / ".github" / "scripts" / "appsec_api.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module._parse_args
+    finally:
+        sys.path[:] = path
+        for name in set(sys.modules) - modules:
+            del sys.modules[name]
 
 
 def hostile_values(stem):
@@ -1141,10 +1170,15 @@ def test_given_hostile_parameter_values_when_the_shell_steps_run_then_each_arriv
     (provider,) = [call for call in calls if call[1].endswith("appsec_api.py")]
     (gate,) = [call for call in calls if call[1].endswith("gate_report.py")]
     assert planted_markers(own.repo, tmp_path) == []
-    assert provider[provider.index("--model") + 1] == HOSTILE
+    assert attached(provider, "--model") == [HOSTILE]
     assert gate[gate.index("--severity") + 1] == HOSTILE
     if stem in TARGET_PARAMETER:
-        assert provider[provider.index("--target") + 1] == HOSTILE
+        assert attached(provider, "--target") == [HOSTILE]
+    # appsec_api.py's own parser reads the value whole: its leading --output= never moves the report.
+    _, parsed = provider_parser()(provider[2:])
+    assert parsed.model == HOSTILE
+    assert parsed.output == rendered.variables["REPORT_FILE"]
+    assert parsed.target == (HOSTILE if stem in TARGET_PARAMETER else "")
 
 
 @pytest.mark.parametrize("stem", PER_AGENT)
@@ -1258,7 +1292,7 @@ def test_given_a_target_that_names_a_secret_macro_when_red_team_runs_then_azure_
 
     assert f"Focus specifically on: {JOB_TOKEN}" in request["messages"][0]["content"]
     (call,) = outcome[openai.number]["calls"]
-    assert call[call.index("--target") + 1] == JOB_TOKEN
+    assert attached(call, "--target") == [JOB_TOKEN]
 
 
 def test_given_a_pr_build_when_the_claude_pr_review_runs_then_its_diff_base_is_the_pr_head(

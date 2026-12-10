@@ -70,7 +70,7 @@ jobs:
       target: ${{ parameters.frameworks }}
       openaiOptions: |-
         --provider "$PROVIDER" \
-          --target "$TL_TARGET" \
+          --target="$TL_TARGET" \
       system: You are an expert security compliance engineer. Apply aggressive posture.
       context: |-
         for fname in ['README.md', 'package.json', 'requirements.txt', 'go.mod']:

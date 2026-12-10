@@ -161,7 +161,7 @@ jobs:
             --base "$BASE" \
             --head "$BUILD_SOURCEVERSION" \
             --output "$REPORT_FILE" \
-            --model "$TL_MODEL"
+            --model="$TL_MODEL"
         displayName: Run PR security review (OpenAI / GitHub Models)
         workingDirectory: $(Pipeline.Workspace)/s/source
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')

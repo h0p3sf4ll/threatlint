@@ -25,7 +25,7 @@ call: ["pip", "install", "anthropic"]
 --- step 5: exit 0
 call: ["pip", "install", "openai"]
 --- step 6: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "cicd-audit", "--provider", "claude", "--output", "<agent-temp>/appsec-cicd-report.md", "--model", ""]
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "cicd-audit", "--provider", "claude", "--output", "<agent-temp>/appsec-cicd-report.md", "--model="]
 --- step 8: exit 0
 call: ["python3", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-cicd-report.md", "--output", "<agent-temp>/appsec-cicd.sarif", "--tool", "appsec-cicd-auditor", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
 --- step 10: exit 0
@@ -44,7 +44,7 @@ call: ["pip", "install", "anthropic"]
 --- step 5: exit 0
 call: ["pip", "install", "openai"]
 --- step 6: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "cicd-audit", "--provider", "claude", "--output", "<agent-temp>/appsec-cicd-report.md", "--model", ""]
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "cicd-audit", "--provider", "claude", "--output", "<agent-temp>/appsec-cicd-report.md", "--model="]
 --- step 8: exit 0
 --- step 10: exit 0
 stdout:

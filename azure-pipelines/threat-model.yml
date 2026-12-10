@@ -171,9 +171,9 @@ jobs:
           python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode threat-model \
             --provider "$PROVIDER" \
-            --target "$TL_TARGET" \
+            --target="$TL_TARGET" \
             --output "$REPORT_FILE" \
-            --model "$TL_MODEL" \
+            --model="$TL_MODEL" \
             $DEEP_FLAG
         displayName: Run threat model (OpenAI / GitHub Models)
         workingDirectory: $(Pipeline.Workspace)/s/source

@@ -25,7 +25,7 @@ call: ["pip", "install", "anthropic"]
 --- step 5: exit 0
 call: ["pip", "install", "openai"]
 --- step 6: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "threat-model", "--provider", "openai", "--target", "payments service", "--output", "<agent-temp>/appsec-threat-report.md", "--model", "custom-model-1", "--deep"]
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "threat-model", "--provider", "openai", "--target=payments service", "--output", "<agent-temp>/appsec-threat-report.md", "--model=custom-model-1", "--deep"]
 --- step 8: exit 0
 call: ["python3", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-threat-report.md", "--output", "<agent-temp>/appsec-threat.sarif", "--tool", "appsec-threat-modeler", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
 --- step 10: exit 0
@@ -44,7 +44,7 @@ call: ["pip", "install", "anthropic"]
 --- step 5: exit 0
 call: ["pip", "install", "openai"]
 --- step 6: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "threat-model", "--provider", "openai", "--target", "payments service", "--output", "<agent-temp>/appsec-threat-report.md", "--model", "custom-model-1", "--deep"]
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "threat-model", "--provider", "openai", "--target=payments service", "--output", "<agent-temp>/appsec-threat-report.md", "--model=custom-model-1", "--deep"]
 --- step 8: exit 0
 --- step 10: exit 0
 stdout:

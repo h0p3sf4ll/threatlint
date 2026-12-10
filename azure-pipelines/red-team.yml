@@ -71,7 +71,7 @@ jobs:
       target: ${{ parameters.target }}
       openaiOptions: |-
         --provider "$PROVIDER" \
-          --target "$TL_TARGET" \
+          --target="$TL_TARGET" \
       gateGuard: |-
         if [ -z "$GATE_SEVERITY" ] || [ ! -f "$REPORT_FILE" ]; then
           echo "Gate disabled or no report — skipping."; exit 0

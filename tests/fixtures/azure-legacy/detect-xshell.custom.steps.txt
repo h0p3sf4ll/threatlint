@@ -38,7 +38,7 @@ call: ["pip", "install", "anthropic"]
 --- step 8: exit 0
 call: ["pip", "install", "openai"]
 --- step 9: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "detect-xshell", "--provider", "openai", "--findings", "<agent-temp>/appsec-xshell-detector.md", "--output", "<agent-temp>/appsec-xshell-report.md", "--model", "custom-model-1"]
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "detect-xshell", "--provider", "openai", "--findings", "<agent-temp>/appsec-xshell-detector.md", "--output", "<agent-temp>/appsec-xshell-report.md", "--model=custom-model-1"]
 --- step 10: exit 0
 --- step 12: exit 0
 call: ["python3", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-xshell-report.md", "--output", "<agent-temp>/appsec-xshell.sarif", "--tool", "appsec-xshell-detector", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
@@ -62,7 +62,7 @@ call: ["pip", "install", "anthropic"]
 --- step 8: exit 0
 call: ["pip", "install", "openai"]
 --- step 9: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "detect-xshell", "--provider", "openai", "--findings", "<agent-temp>/appsec-xshell-detector.md", "--output", "<agent-temp>/appsec-xshell-report.md", "--model", "custom-model-1"]
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "detect-xshell", "--provider", "openai", "--findings", "<agent-temp>/appsec-xshell-detector.md", "--output", "<agent-temp>/appsec-xshell-report.md", "--model=custom-model-1"]
 --- step 10: exit 0
 --- step 12: exit 0
 call: ["python3", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-xshell-report.md", "--output", "<agent-temp>/appsec-xshell.sarif", "--tool", "appsec-xshell-detector", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
