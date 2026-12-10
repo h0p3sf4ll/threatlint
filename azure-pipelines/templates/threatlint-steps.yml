@@ -239,6 +239,8 @@ steps:
         # thread notifies no one.
         mention = r'(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&<-]|\\[_.<-])'
         summary = re.sub(mention, lambda match: match.group(0) + chr(0x200b), summary)
+        # An image ("![" or "<img", any case) gets one too, so it does not load when the thread is viewed.
+        summary = re.sub(r'!(?=\[)|<(?=(?i:img))', lambda match: match.group(0) + chr(0x200b), summary)
         run_url = f"{os.environ['SYSTEM_COLLECTIONURI']}{os.environ['SYSTEM_TEAMPROJECT']}/_build/results?buildId={os.environ['BUILD_BUILDID']}"
         # The marker lets threatlint_chat.py find this report when someone asks a question on the PR.
         body = (f"<!-- threatlint:report agent={agent} -->\n## 🛡️ Threatlint · {agent}\n\n{summary}\n\n---\n"

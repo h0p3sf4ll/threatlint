@@ -905,6 +905,32 @@ def test_given_a_mention_in_the_report_when_posted_then_a_zero_width_space_follo
     assert f"ping {lead}{ZWSP}{name} now" in body
 
 
+# A Markdown or HTML image loads when the thread is viewed; "![" and "<img" in any case get a
+# zero-width space after "!" or "<". A plain link stays a link.
+IMAGES = [
+    (
+        "![pixel](https://tracker.example.test/p.png)",
+        f"!{ZWSP}[pixel](https://tracker.example.test/p.png)",
+    ),
+    (
+        '<img src="https://tracker.example.test/p.png">',
+        f'<{ZWSP}img src="https://tracker.example.test/p.png">',
+    ),
+    ('<IMG SRC="x">', f'<{ZWSP}IMG SRC="x">'),
+    ("[a link](https://example.test/)", "[a link](https://example.test/)"),
+]
+
+
+@pytest.mark.parametrize("written, posted", IMAGES)
+def test_given_an_image_in_the_report_when_posted_then_it_does_not_load(
+    tmp_path, monkeypatch, written, posted
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, f"# Review\n\nsee {written} here\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert f"see {posted} here" in body
+
+
 def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
     tmp_path, monkeypatch
 ):
