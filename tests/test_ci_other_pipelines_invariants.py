@@ -793,6 +793,28 @@ def test_given_a_startup_file_in_the_user_site_when_the_comment_step_posts_then_
     assert "python3 -I - <<'PY'\n" in _comment_step()
 
 
+def test_given_the_steps_template_when_its_agent_and_comment_steps_are_read_then_the_agent_runs_bash_before_the_token_step():
+    # Residual, pinned as it is today: the Claude agent step may use Bash (--allowedTools
+    # "Read,Grep,Glob,Bash") and runs in the same job, as the same user, before the comment step,
+    # which holds SYSTEM_ACCESSTOKEN and the provider credentials. Its sys.path line and -I keep
+    # modules in s/, the user site and PYTHON* variables out of that program, but not a startup
+    # file (a sitecustomize.py or .pth) the agent could write into the interpreter's own
+    # site-packages, UsePythonVersion's tool cache, where the agent's user may write (not verified
+    # on a hosted image). Owner: the decision-9 Part 1 package (the agent's Bash tool, and whether
+    # it shares the user and the job with the token step). When that changes, this pin fails:
+    # update it there.
+    text = AZURE_STEPS.read_text(encoding="utf-8")
+    agent = text.index("displayName: 'Threatlint: run ${{ parameters.agent }} (Claude)'")
+    comment = text.index("displayName: 'Threatlint: comment on pull request'")
+
+    assert '--allowedTools "Read,Grep,Glob,Bash"' in text[:agent]
+    assert agent < comment
+    assert (
+        "SYSTEM_ACCESSTOKEN: $(System.AccessToken)" in text[comment : text.index("\n\n", comment)]
+    )
+    assert "jobs:" not in text and "pool:" not in text  # steps of one job, on one agent
+
+
 @NEEDS_BASH
 def test_given_an_argparse_module_in_the_working_directory_when_the_mode_is_resolved_then_it_is_not_imported(
     tmp_path,
@@ -1004,7 +1026,8 @@ def test_given_provider_credentials_in_the_report_when_posted_then_each_is_redac
     tmp_path, monkeypatch
 ):
     # A prompt-injected agent could echo its own credential into the report. The job token is not
-    # on the list: the agent's step never holds it. A value under 8 characters is left alone.
+    # on the list: it is not in the agent step's environment (the agent's route to it through a
+    # startup file is the residual pinned above). A value under 8 characters is left alone.
     for name, value in PROVIDER_CREDENTIALS.items():
         monkeypatch.setenv(name, value)
     leaks = " ".join(PROVIDER_CREDENTIALS.values())
