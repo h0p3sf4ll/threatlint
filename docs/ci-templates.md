@@ -105,6 +105,21 @@ jobs:
 
 Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 `.threatlint/`, supplies the action, scripts, and canonical agent/skill definitions.
+`threatlint-ref` is required, and its first job refuses anything but a 40-character
+lowercase commit SHA (`threatlint: threatlint-ref must be a reviewed 40-character commit
+SHA`) before any job that holds your secrets starts, as the GitLab template does.
+
+The check enforces an immutable 40-character commit SHA. It does not show that anyone
+reviewed that commit. You still need to check that the SHA is on a protected branch or a
+release tag of `threatlint-repository`, and that it equals the SHA on the `uses:` line. A
+commit that exists only in a fork can be served through the parent repository. zizmor's
+`impostor-commit` audit is one way to check.
+
+**Breaking change.** `threatlint-ref` used to default to `main`, so a caller who pinned only
+the `uses:` line still ran the action, scripts and agent definitions from a moving branch,
+with its secrets. A caller that omits `threatlint-ref` now fails at start-up with GitHub's
+missing-input error, and one that passes a branch or a tag fails in the first job. Set it
+to the same reviewed commit SHA as the `uses:` line.
 
 ### Inputs
 
@@ -124,7 +139,7 @@ Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 | `max-turns` | `max-turns` | `25` | Claude Code turn budget per agent. |
 | `timeout-minutes` | — | `30` | Per-agent job timeout. |
 | `runs-on` | — | `ubuntu-latest` | Runner label. |
-| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / `main` | Where to load Threatlint from (set this for forks/mirrors). |
+| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / required | Where to load Threatlint from (set the repository for forks/mirrors). `threatlint-ref` is a reviewed 40-character commit SHA, the same as the `uses:` line; anything else is refused before any job holds a secret. |
 
 ### Secrets and permissions
 
@@ -391,11 +406,27 @@ they do not apply patches or execute tests.
 
 Copy [the caller example](examples/github-pr-chat-caller.yml) to
 `.github/workflows/threatlint-chat.yml`; pin `uses:` and `threatlint-ref` to the same
-reviewed SHA and add the provider secret. If copying
+reviewed SHA and add the provider secret. A called workflow requires `threatlint-ref`, and
+its first step refuses anything but a 40-character lowercase commit SHA before Threatlint
+is checked out. An empty value is refused too, also when the call empties
+`threatlint-repository`. As with the reusable workflow, the check enforces an immutable
+commit SHA, not a reviewed one: check that the SHA is on a protected branch or a release
+tag of `threatlint-repository` and equals the `uses:` SHA. If copying
 [`threatlint-pr-chat.yml`](../.github/workflows/threatlint-pr-chat.yml) instead,
 include `threatlint_chat.py` and every sibling `_chat_*.py` module in
 `.github/scripts/` on the default branch. That copied workflow reads
-`THREATLINT_CHAT_PROVIDER` / `THREATLINT_CHAT_MODEL` repository variables.
+`THREATLINT_CHAT_PROVIDER` / `THREATLINT_CHAT_MODEL` repository variables. It has no
+inputs on its comment triggers, so it skips the ref check and loads the chat script from
+its own default branch, as before.
+
+Maintainers: on the first real run of a copied `threatlint-pr-chat.yml`, confirm that a
+`/threatlint` comment gets past the "Check threatlint-ref" step. That path depends on how
+GitHub renders `toJSON(inputs)` on comment triggers.
+
+**Breaking change.** `threatlint-ref` used to default to `main`, and an empty value fell back
+to the caller's default branch. A caller that omits it now fails at start-up with GitHub's
+missing-input error, and one that passes a branch, a tag or an empty value fails in the
+first step.
 
 - Triggers: `issue_comment` (pull requests only) and `pull_request_review_comment`, when the comment
   starts with `/threatlint` or mentions `@threatlint`.

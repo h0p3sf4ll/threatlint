@@ -95,6 +95,13 @@ VARIANTS = [
         CORE + ("max_turns",),
     ),
     Variant(
+        "github-pr-chat",
+        ".github/workflows/threatlint-pr-chat.yml",
+        "github",
+        ("no-agents",),
+        ("provider",),
+    ),
+    Variant(
         "azure-steps",
         "azure-pipelines/templates/threatlint-steps.yml",
         "azure",
@@ -760,10 +767,8 @@ DRIFT = {
     # and the GitLab, Bitbucket and Jenkins variants name h0p3sf4ll/threatlint.
     ("github-action", "upstream"): ["points at InfoSec-Actions/threatlint"],
     ("github-reusable", "upstream"): ["points at InfoSec-Actions/threatlint"],
+    ("github-pr-chat", "upstream"): ["points at InfoSec-Actions/threatlint"],
     ("azure-job", "upstream"): ["points at InfoSec-Actions/threatlint"],
-    # threatlint-ref defaults to a branch: a caller who pins only the `uses:` line still runs the
-    # action and agent definitions from main. It should have no default, as on GitLab.
-    ("github-reusable", "refs"): ["threatlint-ref defaults to main"],
     # The usage note pins the repository resource to a tag; the README says a commit SHA.
     ("azure-job", "refs"): ["refs/tags/<version> is not a commit"],
     # The import note offers a tag or a branch, and the step accepts any ref in THREATLINT_REF
@@ -881,7 +886,10 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
     listed = {variant.path for variant in VARIANTS}
 
     # A new CI file joins the table, and so every contract, before it ships.
-    assert on_disk == listed - {".github/workflows/threatlint-reusable.yml"}
+    assert on_disk == listed - {
+        ".github/workflows/threatlint-reusable.yml",
+        ".github/workflows/threatlint-pr-chat.yml",
+    }
     assert len(BY_NAME) == len(VARIANTS), "variant names must be unique"
 
 
@@ -1371,8 +1379,15 @@ MUTATIONS = [
         "git rev-parse HEAD~1",
         ["falls back to HEAD~1 without --quiet --verify"],
     ),
+    # threatlint-ref is required with no default; a branch default would be reported again.
+    (
+        "github-reusable",
+        "refs",
+        "        required: true\n",
+        "        default: main\n",
+        ["threatlint-ref defaults to main"],
+    ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
-    ("github-reusable", "refs", "        default: main\n", "", []),
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
 ]
 

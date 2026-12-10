@@ -52,13 +52,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # Set the APPSEC_PROVIDER repository variable to 'openai' or 'github-models' to switch
-      # providers without editing this file. Defaults to 'claude'.
       PROVIDER: ${{ vars.APPSEC_PROVIDER || 'claude' }}
-      # Minimum finding severity to open a GitHub issue for. Override with APPSEC_MIN_ISSUE_SEVERITY.
       MIN_ISSUE_SEVERITY: ${{ vars.APPSEC_MIN_ISSUE_SEVERITY || 'HIGH' }}
-      # Gate severity: fail the workflow if any finding at or above this level is found.
-      # Empty or unset falls back to CRITICAL, so the gate always runs. Default: CRITICAL (blocks only critical findings).
+      # Empty or unset falls back to CRITICAL, so the gate always runs.
       GATE_SEVERITY: ${{ vars.APPSEC_GATE_SEVERITY || 'CRITICAL' }}
       # warn (default): findings are annotated and the job stays green. fail: the job fails.
       GATE_MODE: ${{ vars.APPSEC_GATE_MODE || 'warn' }}
@@ -134,7 +130,7 @@ jobs:
             --head "${{ github.event.pull_request.head.sha }}" \
             --output "$REPORT_FILE"
 
-      # ─── Upload report artifact ───────────────────────────────────────────
+      # ─── Upload artifact ──────────────────────────────────────────────────
       - name: Upload PR security review report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -188,7 +184,7 @@ jobs:
             --severity "$GATE_SEVERITY" \
             --mode "$GATE_MODE"
 
-      # ─── Create GitHub issues for findings ────────────────────────────────
+      # ─── Create GitHub issues ─────────────────────────────────────────────
       - name: Create GitHub issues for findings
         if: always()
         env:
