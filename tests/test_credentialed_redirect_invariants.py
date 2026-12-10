@@ -699,8 +699,8 @@ def test_given_the_gitlab_poster_when_imported_then_its_opener_follows_no_redire
 def _azure_comment_python():
     """The inline Python of the Azure template's 'comment on pull request' step, dedented."""
     text = AZURE_STEPS.read_text(encoding="utf-8")
-    start = text.index("python3 - <<'PY'\n", text.index("commentOnPr, true")) + len(
-        "python3 - <<'PY'\n"
+    start = text.index("python3 -I - <<'PY'\n", text.index("commentOnPr, true")) + len(
+        "python3 -I - <<'PY'\n"
     )
     end = text.index("\n        PY\n", start) + 1
     return textwrap.dedent(text[start:end])

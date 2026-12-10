@@ -1719,8 +1719,8 @@ MUTATIONS = [
         [STDIN_PROBLEM],
     ),
     ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
-    # azure-steps: the mode heredoc without -I, and the comment heredoc without its guard line,
-    # each show one problem.
+    # azure-steps: the mode heredoc without -I, and the comment heredoc without -I and its guard
+    # line, each show one problem.
     (
         "azure-steps",
         "script-root",
@@ -1731,7 +1731,7 @@ MUTATIONS = [
     (
         "azure-steps",
         "script-root",
-        f"python3 - <<'PY'\n        {CHECKOUT_GUARD}\n",
+        f"python3 -I - <<'PY'\n        {CHECKOUT_GUARD}\n",
         "python3 - <<'PY'\n",
         [STDIN_PROBLEM],
     ),

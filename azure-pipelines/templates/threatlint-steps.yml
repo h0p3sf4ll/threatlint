@@ -226,10 +226,13 @@ steps:
         if [ "${BUILD_REPOSITORY_PROVIDER:-}" != "TfsGit" ]; then
           echo "PR comments are posted for Azure Repos only. Use the GitHub reusable workflow for GitHub-hosted PRs."; exit 0
         fi
-        python3 - <<'PY'
+        python3 -I - <<'PY'
         import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
-        # The line above takes the working directory, s/, off sys.path: a json.py or urllib/ the
-        # caller's checkout or the agent left there must not run with the job token.
+        # Isolated mode (-I) reads no user site (where a .pth file runs before this program) and no
+        # PYTHON* variable, and the line above takes the working directory, s/, and every folder
+        # under it off sys.path, so a json.py or urllib/ there is not imported. Neither covers a
+        # startup file written into the interpreter's own site-packages: the agent step before this
+        # one may run Bash as the same user (a recorded residual of the decision-9 package).
         import json, os, re, urllib.request
         report = open(os.environ['TL_REPORT'], encoding='utf-8', errors='replace').read()
         # The agent's provider credentials, in case a prompt-injected agent echoed one into the report,

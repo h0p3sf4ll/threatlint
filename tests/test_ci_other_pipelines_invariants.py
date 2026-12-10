@@ -637,7 +637,7 @@ def _comment_step():
 
 def _comment_python():
     body = _comment_step()
-    start = body.index("python3 - <<'PY'\n") + len("python3 - <<'PY'\n")
+    start = body.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
     return body[start : body.index("\nPY\n", start) + 1]
 
 
@@ -676,7 +676,7 @@ def test_given_an_azure_build_when_the_comment_step_runs_then_only_azure_repos_p
     result = _run_bash(tmp_path, fake + _comment_step(), env)
 
     assert result.returncode == 0, result.stderr
-    posted = calls.read_text(encoding="utf-8").splitlines() == ["-"]
+    posted = calls.read_text(encoding="utf-8").splitlines() == ["-I -"]
     assert posted is (message == "")
     assert result.stdout.strip() == message
 
@@ -726,9 +726,71 @@ def test_given_a_json_module_in_the_working_directory_when_the_comment_step_post
     # `python3 -` puts the working directory first on sys.path; the heredoc's first line takes it
     # off again, so a json.py in s/ (from the caller's checkout, or written by the agent, whose
     # Bash tool runs there) never runs with the job token in the step's env.
-    assert "python3 - <<'PY'\nimport os, sys; sys.path[:] = [p for p in sys.path" in _comment_step()
+    assert (
+        "python3 -I - <<'PY'\nimport os, sys; sys.path[:] = [p for p in sys.path" in _comment_step()
+    )
     assert not marker.exists()
     assert "URLError" in result.stderr
+
+
+def _user_site(base):
+    """The user site-packages folder this Python reads for PYTHONUSERBASE=base, or None."""
+    found = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import site; print(site.ENABLE_USER_SITE, site.getusersitepackages())",
+        ],
+        capture_output=True,
+        text=True,
+        env={"PYTHONUSERBASE": str(base), "PATH": os.environ.get("PATH", "")},
+        check=True,
+    ).stdout.strip()
+    enabled, _, folder = found.partition(" ")
+    return Path(folder) if enabled == "True" else None
+
+
+@NEEDS_BASH
+def test_given_a_startup_file_in_the_user_site_when_the_comment_step_posts_then_it_does_not_run(
+    tmp_path,
+):
+    # The agent step before this one may run Bash as the same user, and could leave a .pth file in
+    # the user site (~/.local/lib/python3.X/site-packages), which `python3 -` runs at start-up,
+    # before the program's first line, with the job token in the step's env. The step runs its
+    # program in isolated mode (-I), which reads no user site and no PYTHON* variable. Here
+    # PYTHONUSERBASE stands in for the agent's home.
+    base = tmp_path / "userbase"
+    user_site = _user_site(base)
+    if user_site is None:
+        pytest.skip("this Python reads no user site (a virtual environment)")
+    user_site.mkdir(parents=True)
+    marker = tmp_path / "startup-file-ran"
+    (user_site / "zz-planted.pth").write_text(
+        f"import os; open({str(marker)!r}, 'w').write(os.environ.get('SYSTEM_ACCESSTOKEN', ''))\n",
+        encoding="utf-8",
+    )
+    working = tmp_path / "s"
+    working.mkdir()
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n", encoding="utf-8")
+    env = {
+        "TL_PYTHON": sys.executable,
+        "PYTHONUSERBASE": str(base),
+        "TL_REPORT": report.as_posix(),
+        "TL_AGENT": AGENT,
+        "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
+        "SYSTEM_COLLECTIONURI": "file:///threatlint-test-no-such-collection/",
+        "SYSTEM_TEAMPROJECT": "shop",
+        "BUILD_BUILDID": "42",
+        "BUILD_REPOSITORY_ID": "repo-1",
+        **AZURE_PR,
+    }
+
+    result = _run_bash(tmp_path, REAL_PYTHON3 + _comment_step(), env, cwd=working)
+
+    assert not marker.exists()
+    assert "URLError" in result.stderr
+    assert "python3 -I - <<'PY'\n" in _comment_step()
 
 
 @NEEDS_BASH
