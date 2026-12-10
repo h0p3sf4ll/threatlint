@@ -61,21 +61,48 @@ BASE_ACTION = (
 FULL_ACTION = tuple(name for name in MODEL_WORKFLOWS if name not in BASE_ACTION)
 
 
-def _bash():
-    found = shutil.which("bash")
+def find_bash(which=shutil.which, windows=os.name == "nt"):
+    """Git Bash on Windows, else the bash on PATH, never the WSL launcher; None without one.
+
+    On Windows the System32 / WindowsApps bash.exe is the WSL launcher, not a shell for these
+    steps, and it can come first on PATH, so Git Bash is looked for beside git first.
+    """
+    if windows:
+        git = which("git")
+        # A share is never probed: only a local git is followed to its bash.
+        if git and not git.startswith(("\\\\", "//")):
+            for folder in list(Path(git).parents)[:3]:
+                if folder == Path(folder.anchor):
+                    break
+                for candidate in (folder / "usr" / "bin" / "bash.exe", folder / "bin" / "bash.exe"):
+                    if candidate.is_file():
+                        return str(candidate)
+    found = which("bash")
     if not found:
         return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
     lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
+    if windows and ("system32" in lowered or "windowsapps" in lowered):
         return None
     return found
 
 
-BASH = _bash()
-NEEDS_BASH = pytest.mark.skipif(
-    BASH is None, reason="needs bash (Git Bash on Windows) to run the workflow step's shell text"
-)
+def missing_bash(environ):
+    """Skip a scenario that needs bash, or fail it when the CI variable is set."""
+    if environ.get("CI", "").strip().lower() not in ("", "0", "false"):
+        pytest.fail("CI is set and no usable bash was found (Git Bash on Windows, never WSL)")
+    pytest.skip("needs bash (Git Bash on Windows) to run the workflow step's shell text")
+
+
+BASH = find_bash()
+
+
+@pytest.fixture
+def needs_bash():
+    if BASH is None:
+        missing_bash(os.environ)
+
+
+NEEDS_BASH = pytest.mark.usefixtures("needs_bash")
 
 
 def read(name):
@@ -1178,3 +1205,92 @@ def test_given_a_disarmed_ref_check_in_a_copy_when_read_then_it_is_reported(
     problems = ref_check_problems(name, tmp_path)
 
     assert [problem for problem in problems if expected in problem], problems
+
+
+# ── The bash that runs the workflow steps ──────────────────────────────────────────────────────
+#
+# The scenarios marked NEEDS_BASH run a step's shell text in tmp. On Windows the bash.exe in
+# System32 or WindowsApps starts WSL, which these tests never do, and it can come first on PATH, so
+# Git Bash is looked for next to git first. Without a usable bash the scenarios skip on a
+# developer's machine, and fail when the CI variable is set, where a silent skip would hide them.
+
+WSL_LAUNCHERS = [
+    "C:\\Windows\\System32\\bash.exe",
+    "C:\\Users\\dev\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe",
+]
+
+
+def _git_install(tmp_path, git, bash):
+    """A fake Git for Windows folder: `git` and `bash` relative to it, each an empty file."""
+    root = tmp_path / "Git"
+    for relative in (git, bash):
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_bytes(b"")
+    return root
+
+
+@pytest.mark.parametrize("launcher", WSL_LAUNCHERS, ids=["System32", "WindowsApps"])
+@pytest.mark.parametrize(
+    "git", ["cmd/git.exe", "bin/git.exe", "mingw64/bin/git.exe"], ids=["cmd", "bin", "mingw64"]
+)
+def test_given_windows_with_the_wsl_launcher_first_on_path_when_bash_is_found_then_git_bash_is_used(
+    tmp_path, launcher, git
+):
+    root = _git_install(tmp_path, git, "usr/bin/bash.exe")
+    which = {"git": str(root / git), "bash": launcher}.get
+
+    assert find_bash(which, windows=True) == str(root / "usr" / "bin" / "bash.exe")
+
+
+def test_given_windows_with_git_bash_only_under_bin_when_bash_is_found_then_it_is_used(tmp_path):
+    root = _git_install(tmp_path, "cmd/git.exe", "bin/bash.exe")
+    which = {"git": str(root / "cmd" / "git.exe"), "bash": WSL_LAUNCHERS[0]}.get
+
+    assert find_bash(which, windows=True) == str(root / "bin" / "bash.exe")
+
+
+@pytest.mark.parametrize("launcher", WSL_LAUNCHERS, ids=["System32", "WindowsApps"])
+def test_given_windows_with_only_the_wsl_launcher_when_bash_is_found_then_none_is_used(launcher):
+    which = {"bash": launcher}.get
+
+    assert find_bash(which, windows=True) is None
+
+
+def test_given_windows_with_git_but_no_bash_beside_it_when_bash_is_found_then_path_decides(
+    tmp_path,
+):
+    git = tmp_path / "Git" / "cmd" / "git.exe"
+    git.parent.mkdir(parents=True)
+    git.write_bytes(b"")
+    msys = "C:\\msys64\\usr\\bin\\bash.exe"
+
+    assert find_bash({"git": str(git), "bash": msys}.get, windows=True) == msys
+    assert find_bash({"git": str(git), "bash": WSL_LAUNCHERS[0]}.get, windows=True) is None
+
+
+def test_given_a_posix_system_when_bash_is_found_then_the_bash_on_path_is_used():
+    asked = []
+
+    def which(name):
+        asked.append(name)
+        return {"bash": "/usr/bin/bash", "git": "/usr/bin/git"}.get(name)
+
+    assert find_bash(which, windows=False) == "/usr/bin/bash"
+    assert asked == ["bash"]
+
+
+def test_given_no_bash_anywhere_when_bash_is_found_then_none_is_used():
+    assert find_bash(lambda name: None, windows=True) is None
+    assert find_bash(lambda name: None, windows=False) is None
+
+
+@pytest.mark.parametrize("value", ["true", "1", "yes"])
+def test_given_ci_is_set_when_bash_is_missing_then_the_scenario_fails(value):
+    with pytest.raises(pytest.fail.Exception, match="CI"):
+        missing_bash({"CI": value})
+
+
+@pytest.mark.parametrize("environ", [{}, {"CI": ""}, {"CI": "false"}, {"CI": "0"}])
+def test_given_ci_is_not_set_when_bash_is_missing_then_the_scenario_skips(environ):
+    with pytest.raises(pytest.skip.Exception):
+        missing_bash(environ)
