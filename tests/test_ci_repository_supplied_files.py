@@ -12,6 +12,7 @@ records where pip would start and never runs a real pip. No network, model or sc
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -544,3 +545,27 @@ def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written
     ran_in = Path(str(report) + ".cwd").read_text(encoding="utf-8")
     assert os.path.samefile(ran_in, ci["checkout"])
     assert list(ci["tmpdir"].iterdir()) == []
+
+
+# The pip line's EXIT trap removes its temporary folder. A second EXIT trap in the same script
+# would replace it and leave the folder behind, so it stays the script's only EXIT trap.
+OPENAI_SCRIPTS = {
+    "runner": lambda: RUNNER.read_text(encoding="utf-8"),
+    "action": lambda: _literal_block(
+        ACTION, "- name: Run Threatlint agent (OpenAI / GitHub Models)", "run: |"
+    ),
+}
+_EXIT_TRAP = re.compile(r"\btrap\b[^;\n]*\b(?:EXIT|0)\b")
+
+
+@pytest.mark.parametrize("which", sorted(OPENAI_SCRIPTS))
+def test_given_the_openai_script_when_its_exit_traps_are_listed_then_the_pip_folders_is_the_only_one(
+    which,
+):
+    code = [
+        line for line in OPENAI_SCRIPTS[which]().splitlines() if not line.lstrip().startswith("#")
+    ]
+
+    traps = [found for line in code for found in _EXIT_TRAP.findall(line)]
+
+    assert traps == ["trap 'rm -rf \"$pip_dir\"' EXIT"]
