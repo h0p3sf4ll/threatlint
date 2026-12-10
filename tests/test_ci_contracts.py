@@ -1050,12 +1050,6 @@ DRIFT = {
     # auto-fix pushes a branch, so it keeps the checkout credentials. It is the one write-enabled
     # pipeline, and it pastes caller parameters and the job token into its scripts.
     ("azure-auto-fix", "credentials"): ["checkout: self sets persistCredentials: true"],
-    ("azure-auto-fix", "env-only"): [
-        AZURE_MACROS,
-        "${{ parameters.findingIds }}",
-        "${{ parameters.model }}",
-        "${{ parameters.targetSeverity }}",
-    ],
 }
 for _name in LEGACY:
     _slug = LEGACY_REPORT_SLUGS[_name.removeprefix("azure-")]

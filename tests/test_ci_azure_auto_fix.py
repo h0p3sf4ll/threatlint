@@ -64,21 +64,23 @@ PR_CREATED = (
 )
 
 
-def _values(case):
+def _values(case, overrides=None):
     values = {}
     for declared in pipeline_document("auto-fix")["parameters"]:
         values[declared["name"]] = declared.get("default")
     values["anthropicApiKey"] = "test-anthropic-key"
     values.update(CASES[case])
+    values.update(overrides or {})
     return values
 
 
-def _rendered(tmp, head, case="defaults", **variables):
+def _rendered(tmp, head, case="defaults", overrides=None, **variables):
     temp = tmp / "agent-temp"
     temp.mkdir(parents=True, exist_ok=True)
     system = system_variables(temp.as_posix(), head)
     system.update(variables)
-    return render(pipeline_document("auto-fix"), "auto-fix", _values(case), system), temp
+    values = _values(case, overrides)
+    return render(pipeline_document("auto-fix"), "auto-fix", values, system), temp
 
 
 # --- The fix step -------------------------------------------------------------------------------------
@@ -185,6 +187,33 @@ def test_given_a_checkout_with_its_own_modules_when_the_auto_fix_step_runs_then_
         PLANTED, False
     )
     assert request is not None
+
+
+# Quotes that would close the Python string the value was pasted into, code after them, and a
+# newline. targetSeverity is a list Azure checks at compile time, so it is never free text.
+HOSTILE_IDS = "CR-1' + __import__('os').system('touch pwned-ids') + '\"\nCR-2"
+HOSTILE_MODEL = "m' or __import__('os').system('touch pwned-model') or '"
+
+
+def test_given_hostile_finding_ids_and_model_when_the_fix_step_runs_then_each_arrives_verbatim(
+    tmp_path,
+):
+    own = make_checkout(tmp_path / "fresh")
+    overrides = {"findingIds": HOSTILE_IDS, "model": HOSTILE_MODEL, "targetSeverity": "MEDIUM"}
+    rendered, temp = _rendered(tmp_path, own.head, "custom", overrides)
+    (temp / "appsec-reports").mkdir()
+    (temp / "appsec-reports" / "appsec-pr-report.md").write_text(REPORT, encoding="utf-8")
+    (step,) = claude_steps(rendered)
+
+    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in tmp_path.rglob("pwned-*")) == []
+    assert request["model"] == HOSTILE_MODEL
+    assert f"Focus only on these finding IDs: {HOSTILE_IDS}." in request["messages"][0]["content"]
+    assert step.env["TL_FINDING_IDS"] == HOSTILE_IDS
+    assert step.env["TL_TARGET_SEVERITY"] == "MEDIUM"
+    assert step.env["TL_MODEL"] == HOSTILE_MODEL
 
 
 # A reply that tries to set the branch the push and the pull request use, and to log an error.

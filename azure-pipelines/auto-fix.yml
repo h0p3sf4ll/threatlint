@@ -55,7 +55,7 @@ jobs:
           targetPath: $(Agent.TempDirectory)/appsec-reports
 
       - script: |
-          BRANCH="appsec/auto-fix-$(Build.BuildId)"
+          BRANCH="appsec/auto-fix-$BUILD_BUILDID"
           git checkout -b "$BRANCH"
           echo "##vso[task.setvariable variable=FIX_BRANCH]$BRANCH"
         displayName: Create fix branch
@@ -79,8 +79,8 @@ jobs:
               return os.path.isfile(path) and inside and not any(links)
 
           reports_dir = os.path.join(os.environ['AGENT_TEMPDIRECTORY'], 'appsec-reports')
-          finding_ids = '${{ parameters.findingIds }}'
-          target_severity = '${{ parameters.targetSeverity }}'
+          finding_ids = os.environ.get('TL_FINDING_IDS', '')
+          target_severity = os.environ.get('TL_TARGET_SEVERITY', '')
 
           report_content = ''
           for fpath in glob.glob(os.path.join(reports_dir, '*.md')):
@@ -136,7 +136,7 @@ jobs:
 
           client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
           message = client.messages.create(
-              model='${{ parameters.model }}' or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              model=os.environ.get('TL_MODEL', '') or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
               max_tokens=8192,
               system='You are an expert security engineer implementing security fixes.',
               messages=[{'role': 'user', 'content': prompt}]
@@ -155,6 +155,9 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           AGENT_TEMPDIRECTORY: $(Agent.TempDirectory)
+          TL_FINDING_IDS: ${{ parameters.findingIds }}
+          TL_TARGET_SEVERITY: ${{ parameters.targetSeverity }}
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
           STAGED=$(git diff --cached --name-only)
@@ -165,13 +168,13 @@ jobs:
           git config user.name "AppSec Auto-Fix"
           git commit -m "fix(appsec): automated remediation of security findings
 
-          Applied by appsec-auto-fix template (Build $(Build.BuildId)).
+          Applied by appsec-auto-fix template (Build $BUILD_BUILDID).
           Human review required before merge."
           echo "##vso[task.setvariable variable=HAS_CHANGES]true"
         displayName: Commit fixes
 
       - script: |
-          if [ "$(HAS_CHANGES)" != "true" ]; then
+          if [ "${HAS_CHANGES:-}" != "true" ]; then
             echo "No changes — skipping push and PR."; exit 0
           fi
           # FIX_BRANCH is the name the fix-branch step made, or the push stops.
@@ -183,7 +186,7 @@ jobs:
         condition: eq(variables['HAS_CHANGES'], 'true')
 
       - script: |
-          if [ "$(HAS_CHANGES)" != "true" ]; then exit 0; fi
+          if [ "${HAS_CHANGES:-}" != "true" ]; then exit 0; fi
           # Create the pull request via the Azure DevOps REST API.
           python3 - << 'PYEOF'
           import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]

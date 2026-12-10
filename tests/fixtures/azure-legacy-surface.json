@@ -419,27 +419,30 @@
             },
             {
               "displayName": "Create fix branch",
-              "script": "sha256:4443d2990b35c653ea28e4c569d86ff30361418176326306e5a2a4d72232e0ae"
+              "script": "sha256:0f576a9a5001a4b83285dfdb5bb0f2fb045e2b85c1673172b98a17d4765aba88"
             },
             {
               "displayName": "Apply AI-assisted fixes",
               "env": {
                 "AGENT_TEMPDIRECTORY": "$(Agent.TempDirectory)",
-                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}"
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "TL_FINDING_IDS": "${{ parameters.findingIds }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET_SEVERITY": "${{ parameters.targetSeverity }}"
               },
-              "script": "sha256:dea0964c65f778b49c73993be5532010a9d63ae36311bd646523317bf662d6ed",
+              "script": "sha256:02fab3581945bb430fa05a1e1f0ef0ae70282ac688653a27ea5fc4d096f98bbf",
               "target": {
                 "settableVariables": "none"
               }
             },
             {
               "displayName": "Commit fixes",
-              "script": "sha256:0e9db83de8fa235f31fc7ddf40cebe405622aa9ebaff95854d2ea6de17cd820a"
+              "script": "sha256:e4d02c3707a7cb6581cad3237e0bd2407ec20b0c0cfb06af5824bc12c5334561"
             },
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
               "displayName": "Push fix branch",
-              "script": "sha256:6d2c9bb99e849d519a268115786a35eef4b91bf1982af6dc85c43a742630b1cb"
+              "script": "sha256:1af3192d95a3a8091d629289700f69779a19e3d4f2c7f94942b386c867f9b777"
             },
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
@@ -448,7 +451,7 @@
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
                 "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
               },
-              "script": "sha256:88209df77ba328d394db8846b91a381cee8f4f934aa0d0f248c0e119957d888b"
+              "script": "sha256:a90ed4d99e47f621b7dd68983d1e273eff55b77facad537d01651d79da3765b4"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",
