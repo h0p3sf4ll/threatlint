@@ -40,8 +40,9 @@ jobs:
     timeoutInMinutes: 30
 
     steps:
+      # The job token is not kept in .git/config: only the push step holds it (see below).
       - checkout: self
-        persistCredentials: true
+        persistCredentials: false
         fetchDepth: 0
 
       - script: pip install anthropic
@@ -177,13 +178,46 @@ jobs:
           if [ "${HAS_CHANGES:-}" != "true" ]; then
             echo "No changes — skipping push and PR."; exit 0
           fi
+          python3 - << 'PYEOF'
+          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+          # The line above takes the working directory, the caller's checkout, off sys.path: a module
+          # it holds must not run with the job token in the environment.
+          import os, re, subprocess, sys, tempfile
+
           # FIX_BRANCH is the name the fix-branch step made, or the push stops.
-          if [[ ! "$FIX_BRANCH" =~ ^appsec/auto-fix-[0-9]+$ ]]; then
-            echo "##vso[task.logissue type=error]Unexpected fix branch name; nothing was pushed."; exit 1
-          fi
-          git push origin "$FIX_BRANCH"
+          branch = os.environ.get('FIX_BRANCH', '')
+          if not re.fullmatch(r'appsec/auto-fix-[0-9]+', branch):
+              print('##vso[task.logissue type=error]Unexpected fix branch name; nothing was pushed.')
+              sys.exit(1)
+          if os.environ.get('BUILD_REPOSITORY_PROVIDER') != 'TfsGit':
+              print('##vso[task.logissue type=error]auto-fix pushes and opens pull requests on Azure Repos only'
+                    ' (Build.Repository.Provider is not TfsGit); nothing was pushed. CHANGES.md is published as the'
+                    ' changes artifact.')
+              sys.exit(1)
+          token = os.environ.pop('SYSTEM_ACCESSTOKEN')
+          remote = os.environ['BUILD_REPOSITORY_URI']
+          ref = f'refs/heads/{branch}'
+          with tempfile.TemporaryDirectory() as clean:
+              # Earlier steps could write hooks, core.hooksPath, url.*.insteadOf or credential.helper
+              # into the checkout, ~/.gitconfig or the XDG config. The branch is copied into a fresh
+              # bare repository and pushed from there, with no system, user or checkout config, no
+              # hooks, and the token only in the push's own environment, as an extra header scoped to
+              # this repository's URL. GIT_CONFIG_COUNT needs git 2.31 or later.
+              env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+              env.update(HOME=clean, XDG_CONFIG_HOME=clean, GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+              bare = os.path.join(clean, 'push.git')
+              subprocess.run(['git', 'init', '-q', '--bare', '--template=', bare], env=env, check=True)
+              subprocess.run(['git', '-C', bare, 'fetch', '-q', '--no-tags', os.getcwd(), f'{ref}:{ref}'],
+                             env=env, check=True)
+              env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0=f'http.{remote}.extraheader',
+                         GIT_CONFIG_VALUE_0=f'AUTHORIZATION: bearer {token}')
+              subprocess.run(['git', '-C', bare, '-c', 'core.hooksPath=/dev/null', 'push', '--no-verify', '-q',
+                              remote, f'{ref}:{ref}'], env=env, check=True)
+          PYEOF
         displayName: Push fix branch
         condition: eq(variables['HAS_CHANGES'], 'true')
+        env:
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
       - script: |
           if [ "${HAS_CHANGES:-}" != "true" ]; then exit 0; fi
@@ -196,6 +230,11 @@ jobs:
 
           if not re.fullmatch(r'appsec/auto-fix-[0-9]+', os.environ.get('FIX_BRANCH', '')):
               print('##vso[task.logissue type=error]Unexpected fix branch name; nothing was proposed.')
+              sys.exit(1)
+          if os.environ.get('BUILD_REPOSITORY_PROVIDER') != 'TfsGit':
+              print('##vso[task.logissue type=error]auto-fix pushes and opens pull requests on Azure Repos only'
+                    ' (Build.Repository.Provider is not TfsGit); nothing was proposed. CHANGES.md is published as the'
+                    ' changes artifact.')
               sys.exit(1)
           build = os.environ['BUILD_BUILDID']
           url = (f"{os.environ['SYSTEM_TEAMFOUNDATIONCOLLECTIONURI']}{os.environ['SYSTEM_TEAMPROJECT']}"

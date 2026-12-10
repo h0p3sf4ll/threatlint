@@ -1049,7 +1049,6 @@ DRIFT = {
     ("azure-red-team", "defaults"): ["fail_on: '' instead of 'high'"],
     # auto-fix pushes a branch, so it keeps the checkout credentials. It is the one write-enabled
     # pipeline, and it pastes caller parameters and the job token into its scripts.
-    ("azure-auto-fix", "credentials"): ["checkout: self sets persistCredentials: true"],
 }
 for _name in LEGACY:
     _slug = LEGACY_REPORT_SLUGS[_name.removeprefix("azure-")]
@@ -1628,7 +1627,7 @@ MUTATIONS = [
         "script-root",
         CHECKOUT_GUARD + "\n",
         "",
-        [STDIN_PROBLEM, STDIN_PROBLEM],
+        [STDIN_PROBLEM, STDIN_PROBLEM, STDIN_PROBLEM],
     ),
     (
         "azure-pr-review",

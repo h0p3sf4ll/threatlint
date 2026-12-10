@@ -21,6 +21,8 @@ on purpose. To record a deliberate change, regenerate and review the diff:
 
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -324,7 +326,59 @@ class _PatchUrllibWhenImported:
 
 if os.environ.get("TL_FAKE_HTTP_LOG"):
     sys.meta_path.insert(0, _PatchUrllibWhenImported())
+
+
+def _record(*fields):
+    with open(os.environ["TL_CALLS"], "a", encoding="utf-8", newline="") as calls:
+        calls.write("\\x1f".join(fields) + "\\x1e")
+
+
+def _patch_run(module):
+    real = module.run
+
+    def run(args, *rest, **options):
+        if isinstance(args, list) and args and args[0] == "git":
+            import json
+
+            env = options.get("env")
+            env = os.environ if env is None else env
+            seen = {k: env[k] for k in env if k.startswith("GIT_") or k in ("HOME", "XDG_CONFIG_HOME")}
+            seen["SYSTEM_ACCESSTOKEN"] = "set" if "SYSTEM_ACCESSTOKEN" in env else "unset"
+            _record(*args, "env=" + json.dumps(seen, sort_keys=True))
+            if os.environ.get("TL_FAKE_GIT"):
+                return module.CompletedProcess(args, 0, "", "")
+        return real(args, *rest, **options)
+
+    module.run = run
+
+
+class _PatchSubprocessWhenImported:
+    def find_spec(self, name, path=None, target=None):
+        if name != "subprocess":
+            return None
+        sys.meta_path.remove(self)
+        for finder in sys.meta_path:
+            spec = finder.find_spec(name, path, target)
+            if spec is not None:
+                break
+        else:
+            return None
+        execute = spec.loader.exec_module
+
+        def exec_module(module):
+            execute(module)
+            if callable(getattr(module, "run", None)):
+                _patch_run(module)
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+if os.environ.get("TL_CALLS"):
+    sys.meta_path.insert(0, _PatchSubprocessWhenImported())
 """
+# The repository auto-fix pushes to, as Azure names it in Build.Repository.Uri.
+REMOTE = "https://dev.azure.example.test/acme/shop/_git/shop"
 
 
 def _shell_run(
@@ -334,19 +388,25 @@ def _shell_run(
     body=PR_CREATED,
     status=201,
     checkout=None,
+    real_git=False,
     **variables,
 ):
     cwd = tmp_path / "cwd"
     cwd.mkdir()
+    temp = tmp_path / "tmp"
+    temp.mkdir()
     fakes = tmp_path / "fake-http"
     fakes.mkdir()
     (fakes / "sitecustomize.py").write_text(FAKE_HTTP, encoding="utf-8")
     if checkout:
         checkout(cwd)
-    if staged:
-        variables = {"FIX_BRANCH": BRANCH, "HAS_CHANGES": "true", **variables}
-    else:
-        variables = {"FIX_BRANCH": BRANCH, **variables}
+    variables = {
+        "BUILD_REPOSITORY_PROVIDER": "TfsGit",
+        "BUILD_REPOSITORY_URI": REMOTE,
+        "FIX_BRANCH": BRANCH,
+        **({"HAS_CHANGES": "true"} if staged else {}),
+        **variables,
+    }
     rendered, _ = _rendered(tmp_path, "0123456789abcdef0123456789abcdef01234567", case, **variables)
     steps = [step for step in shell_steps(rendered) if "pip install" not in step.script]
     env = {
@@ -360,14 +420,34 @@ def _shell_run(
         "TL_FAKE_HTTP_STATUS": str(status),
         "TL_FAKE_HTTP_BODY": body,
     }
-    for name in ("SYSTEMROOT", "TEMP", "TMP"):
+    for name in ("SYSTEMROOT",):
         if name in os.environ:
             env[name] = os.environ[name]
+    env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+    if not real_git:
+        env["TL_FAKE_GIT"] = "1"
     outcomes = run_shell_steps(steps, rendered, cwd, tmp_path, env, prelude=PRELUDE)
     for outcome in outcomes.values():
         # The real python3 answers curl; on Windows its print() ends lines with CRLF.
         outcome["stdout"] = outcome["stdout"].replace("\r\n", "\n")
     return steps, outcomes
+
+
+def _normal_call(run, call):
+    """A recorded call with the run's folders as placeholders and the env record left out."""
+    normal = Normalizer(cwd=run / "cwd", tmp=run / "tmp")
+    arguments = [normal(argument) for argument in call if not argument.startswith("env=")]
+    return [
+        re.sub(r"<tmp>[/\\][^/\\]+", "<clean>", argument).replace("\\", "/")
+        if "<" in argument
+        else argument
+        for argument in arguments
+    ]
+
+
+def _git_env(call):
+    (record,) = [argument for argument in call if argument.startswith("env=")]
+    return json.loads(record.removeprefix("env="))
 
 
 def _requests(tmp_path):
@@ -412,7 +492,7 @@ def test_given_staged_changes_when_auto_fix_publishes_then_branch_push_and_pr_ma
             outcome = outcomes[step.number]
             text += f"--- step {step.number}: {step.name}: exit {outcome['exit']}\n"
             for call in outcome["calls"]:
-                text += field_text("call", call)
+                text += field_text("call", _normal_call(run, call))
             if outcome["stdout"]:
                 text += field_text("stdout", outcome["stdout"])
         for request in _requests(run):
@@ -434,7 +514,9 @@ def test_given_staged_changes_when_auto_fix_creates_the_pr_then_the_job_token_is
     # The token reaches the request from the environment, never a command line, and the opener
     # refuses redirects, which would resend it. The body is the same JSON the curl call sent.
     calls = [call for outcome in outcomes.values() for call in outcome["calls"]]
-    assert not [call for call in calls if JOB_TOKEN in " ".join(call)]
+    # (The push program's git calls carry an env record, the shim's, after their argv.)
+    argv = [[a for a in call if not a.startswith("env=")] for call in calls]
+    assert not [call for call in argv if JOB_TOKEN in " ".join(call)]
     assert [call for call in calls if call[0] == "curl"] == []
     assert request["method"] == "POST"
     assert request["headers"] == {
@@ -536,17 +618,39 @@ def test_given_a_fix_branch_the_job_never_made_when_auto_fix_publishes_then_noth
     assert list(tmp_path.rglob("pwned")) == []
 
 
+NOT_AZURE_REPOS = (
+    "##vso[task.logissue type=error]auto-fix pushes and opens pull requests on Azure Repos only"
+    " (Build.Repository.Provider is not TfsGit); nothing was {}. CHANGES.md is published as the"
+    " changes artifact.\n"
+)
+
+
 @NEEDS_BASH
-@pytest.mark.parametrize("provider", ["TfsGit", "GitHub", "Bitbucket"])
-def test_given_any_repository_provider_when_auto_fix_publishes_then_it_posts_to_azure_repos(
+@pytest.mark.parametrize("provider", ["GitHub", "GitHubEnterprise", "Bitbucket", ""])
+def test_given_a_repository_not_on_azure_repos_when_auto_fix_publishes_then_both_steps_fail_saying_so(
     tmp_path, provider
 ):
-    _shell_run(tmp_path, BUILD_REPOSITORY_PROVIDER=provider)
+    # Who breaks: a GitHub- or Bitbucket-hosted repository. Its push used the persisted service
+    # connection credential, which auto-fix no longer keeps, and its pull request always failed.
+    steps, outcomes = _shell_run(tmp_path, BUILD_REPOSITORY_PROVIDER=provider)
+
+    by_name = {step.name: outcomes[step.number] for step in steps}
+    assert by_name["Push fix branch"] == {
+        "exit": 1,
+        "stdout": NOT_AZURE_REPOS.format("pushed"),
+        "calls": [],
+    }
+    assert by_name["Create pull request"]["exit"] == 1
+    assert by_name["Create pull request"]["stdout"] == NOT_AZURE_REPOS.format("proposed")
+    assert _requests(tmp_path) == []
+
+
+@NEEDS_BASH
+def test_given_azure_repos_when_auto_fix_publishes_then_it_posts_to_the_build_repository(tmp_path):
+    _shell_run(tmp_path)
 
     request, _ = _pull_request(tmp_path)
 
-    # As it is today: the provider is not checked, so a GitHub- or Bitbucket-hosted repository
-    # gets the same Azure Repos request (which then fails as above).
     assert request["url"] == (
         "https://dev.azure.example.test/acme/shop/_apis/git/repositories/repo-1"
         "/pullrequests?api-version=7.1"
@@ -554,7 +658,7 @@ def test_given_any_repository_provider_when_auto_fix_publishes_then_it_posts_to_
 
 
 @NEEDS_BASH
-def test_given_staged_changes_when_auto_fix_pushes_then_git_pushes_the_fix_branch_to_origin(
+def test_given_staged_changes_when_auto_fix_pushes_then_only_the_push_holds_the_scoped_header(
     tmp_path,
 ):
     steps, outcomes = _shell_run(tmp_path)
@@ -564,15 +668,142 @@ def test_given_staged_changes_when_auto_fix_pushes_then_git_pushes_the_fix_branc
 
     assert calls["Create fix branch"] == [["git", "checkout", "-b", BRANCH]]
     assert stdout["Create fix branch"] == f"##vso[task.setvariable variable=FIX_BRANCH]{BRANCH}\n"
-    assert calls["Push fix branch"] == [["git", "push", "origin", BRANCH]]
     assert stdout["Commit fixes"] == "##vso[task.setvariable variable=HAS_CHANGES]true\n"
+    init, fetch, push = calls["Push fix branch"]
+    ref = f"refs/heads/{BRANCH}"
+    assert _normal_call(tmp_path, init) == [
+        "git",
+        "init",
+        "-q",
+        "--bare",
+        "--template=",
+        "<clean>/push.git",
+    ]
+    assert _normal_call(tmp_path, fetch) == [
+        "git",
+        "-C",
+        "<clean>/push.git",
+        "fetch",
+        "-q",
+        "--no-tags",
+        "<cwd>",
+        f"{ref}:{ref}",
+    ]
+    assert _normal_call(tmp_path, push) == [
+        "git",
+        "-C",
+        "<clean>/push.git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "push",
+        "--no-verify",
+        "-q",
+        REMOTE,
+        f"{ref}:{ref}",
+    ]
+    clean = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "SYSTEM_ACCESSTOKEN": "unset"}
+    for call in (init, fetch):
+        env = _git_env(call)
+        assert {k: env[k] for k in clean} == clean
+        assert "GIT_CONFIG_COUNT" not in env
+    env = _git_env(push)
+    assert {k: env[k] for k in clean} == clean
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert env["GIT_CONFIG_KEY_0"] == f"http.{REMOTE}.extraheader"
+    assert env["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: bearer {JOB_TOKEN}"
+    assert Path(env["HOME"]) == Path(env["XDG_CONFIG_HOME"])
+    assert Path(env["HOME"]).parent == tmp_path / "tmp"
 
 
-def test_given_the_auto_fix_checkout_when_read_then_it_persists_the_job_credentials():
+def _real_git(cwd, *arguments):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(cwd), *arguments],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(cwd)},
+    ).stdout.strip()
+
+
+def _hook(path, marker):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'#!/bin/sh\nenv > "{marker.as_posix()}"\ncat >> "{marker.as_posix()}"\nexit 0\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    path.chmod(0o755)
+
+
+@NEEDS_BASH
+def test_given_hooks_and_config_planted_before_the_push_when_auto_fix_pushes_then_none_runs_or_redirects(
+    tmp_path,
+):
+    # Code that ran earlier in the job (problem 1 of the design challenge) can write a pre-push
+    # hook, core.hooksPath, url.*.insteadOf or credential.helper into the checkout, ~/.gitconfig
+    # or $XDG_CONFIG_HOME/git/config. The push runs from a fresh bare repository with HOME and
+    # XDG_CONFIG_HOME pointed at an empty folder, so none of them is read: the branch lands in the
+    # remote, not in the repository insteadOf names, and no hook or helper sees the header.
+    # Over file:// git asks no credential helper; insteadOf is what shows the config unread.
+    remote, evil = tmp_path / "remote.git", tmp_path / "evil.git"
+    for bare in (remote, evil):
+        _real_git(tmp_path, "init", "-q", "--bare", str(bare))
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    remote_uri = remote.as_uri()
+    head = {}
+
+    def plant(cwd):
+        _real_git(cwd, "init", "-q")
+        (cwd / "CHANGES.md").write_text("fixed\n", encoding="utf-8")
+        _real_git(cwd, "add", "CHANGES.md")
+        _real_git(cwd, "commit", "-q", "-m", "fix")
+        _real_git(cwd, "checkout", "-q", "-b", BRANCH)
+        head["sha"] = _real_git(cwd, "rev-parse", "HEAD")
+        _hook(cwd / ".git" / "hooks" / "pre-push", markers / "checkout-pre-push")
+        _hook(tmp_path / "hooks" / "pre-push", markers / "hooks-path-pre-push")
+        helper = f"!f() {{ env > '{(markers / 'credential-helper').as_posix()}'; }}; f"
+        planted = (
+            f"[core]\n\thooksPath = {(tmp_path / 'hooks').as_posix()}\n"
+            f'[url "{evil.as_uri()}"]\n\tinsteadOf = {remote_uri}\n'
+            f"[credential]\n\thelper = {helper}\n"
+        )
+        with open(cwd / ".git" / "config", "a", encoding="utf-8") as config:
+            config.write(planted)
+        (tmp_path / ".gitconfig").write_text(planted, encoding="utf-8")
+        (tmp_path / ".config" / "git").mkdir(parents=True)
+        (tmp_path / ".config" / "git" / "config").write_text(planted, encoding="utf-8")
+
+    steps, outcomes = _shell_run(
+        tmp_path,
+        checkout=plant,
+        real_git=True,
+        BUILD_REPOSITORY_URI=remote_uri,
+        XDG_CONFIG_HOME=str(tmp_path / ".config"),
+    )
+
+    push = next(step for step in steps if step.name == "Push fix branch")
+    outcome = outcomes[push.number]
+    assert outcome["exit"] == 0, outcome
+    assert sorted(path.name for path in markers.iterdir()) == []
+    assert _real_git(remote, "rev-parse", f"refs/heads/{BRANCH}") == head["sha"]
+    assert _real_git(evil, "for-each-ref") == ""
+    assert _git_env(outcome["calls"][-1])["GIT_CONFIG_KEY_0"] == f"http.{remote_uri}.extraheader"
+    # Control: the same plants bite a plain push from the checkout.
+    subprocess.run(
+        ["git", "-C", str(tmp_path / "cwd"), "push", "-q", remote_uri, BRANCH],
+        capture_output=True,
+        env={**os.environ, "HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / ".config")},
+    )
+    assert _real_git(evil, "rev-parse", f"refs/heads/{BRANCH}") == head["sha"]
+    assert (markers / "hooks-path-pre-push").exists()
+
+
+def test_given_the_auto_fix_checkout_when_read_then_it_keeps_no_job_credentials():
     (job,) = pipeline_document("auto-fix")["jobs"]
 
     checkout = job["steps"][0]
 
-    # Defect, pinned as it is today: persistCredentials leaves the job token in .git/config for
-    # every later step, the model step included.
-    assert checkout == {"checkout": "self", "persistCredentials": "true", "fetchDepth": "0"}
+    # The job token is no longer left in .git/config for every later step, the model step
+    # included: only the push holds it, in its own environment.
+    assert checkout == {"checkout": "self", "persistCredentials": "false", "fetchDepth": "0"}

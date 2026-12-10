@@ -402,7 +402,7 @@
             {
               "checkout": "self",
               "fetchDepth": "0",
-              "persistCredentials": "true"
+              "persistCredentials": "false"
             },
             {
               "displayName": "Install Anthropic SDK",
@@ -442,7 +442,10 @@
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
               "displayName": "Push fix branch",
-              "script": "sha256:1af3192d95a3a8091d629289700f69779a19e3d4f2c7f94942b386c867f9b777"
+              "env": {
+                "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)"
+              },
+              "script": "sha256:db67623808c0ccbeda1cf81ed76887a3086a440f493310f1ced58214c2472201"
             },
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
@@ -451,7 +454,7 @@
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
                 "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
               },
-              "script": "sha256:a90ed4d99e47f621b7dd68983d1e273eff55b77facad537d01651d79da3765b4"
+              "script": "sha256:6560d7973935ed6a36daea81de4530f1d49e4f876e43ceadcc71f63e01f3eaa6"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",
