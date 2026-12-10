@@ -7,12 +7,15 @@ Every row of the table is also checked against the files it names: each name in 
 nothing and Refuses cells is defined at the top level of one of them (Python read with ast, JavaScript by its
 top-level function, const, let, var or class lines), so a renamed contract, table or lookup cannot leave a stale
 row. A name the row uses but its files do not define is listed in ELSEWHERE with where it is, and an entry that is
-no longer needed fails.
+no longer needed fails. The table's header is pinned cell for cell, every row must have that many cells, and
+every row must yield a checked name, so a renamed, dropped or short column fails instead of going unread.
 """
 
 import ast
 import re
 from pathlib import Path
+
+import pytest
 
 from threatlint.scm import registry
 
@@ -96,6 +99,17 @@ def test_given_the_section_when_read_then_it_never_says_an_unknown_id_never_reac
 # files.
 
 NAME_CELLS = ("Contract", "Table", "Returns nothing", "Refuses")
+# The table's header, cell for cell: a renamed, dropped or added column fails instead of leaving a
+# name cell unread.
+TABLE_HEADER = (
+    "Registry",
+    "File",
+    "Contract",
+    "Table",
+    "Returns nothing",
+    "Refuses",
+    "Conformance suite",
+)
 IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 JS_DEFINITION = re.compile(
@@ -114,20 +128,29 @@ ELSEWHERE = {
 
 
 def table_rows(text: str) -> list[dict[str, str]]:
-    """The section's table as one dict per row, keyed by the header cells."""
+    """The section's table as one dict per row, keyed by the header cells.
+
+    Raises ValueError when the header is not TABLE_HEADER or a row has another number of cells, so
+    no name cell can go unread.
+    """
     lines = [line.strip() for line in text.splitlines() if line.strip().startswith("|")]
-    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
-    return [
-        dict(zip(header, (cell.strip() for cell in line.strip("|").split("|"))))
-        for line in lines[2:]
-    ]
+    header = tuple(cell.strip() for cell in lines[0].strip("|").split("|"))
+    if header != TABLE_HEADER:
+        raise ValueError(f"the table header is {header}, not {TABLE_HEADER}")
+    rows = []
+    for line in lines[2:]:
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) != len(header):
+            raise ValueError(f"{len(cells)} cells, not {len(header)}: {line}")
+        rows.append(dict(zip(header, cells)))
+    return rows
 
 
 def checked_names(row: dict[str, str]) -> list[str]:
     return [
         token
         for cell in NAME_CELLS
-        for token in INLINE_CODE.findall(row.get(cell, ""))
+        for token in INLINE_CODE.findall(row[cell])
         if IDENTIFIER.match(token)
     ]
 
@@ -137,7 +160,7 @@ def row_files(row: dict[str, str]) -> list[str]:
     return [
         token
         for cell in ("File", *NAME_CELLS)
-        for token in INLINE_CODE.findall(row.get(cell, ""))
+        for token in INLINE_CODE.findall(row[cell])
         if "/" in token
     ]
 
@@ -296,6 +319,50 @@ def test_given_an_elsewhere_entry_when_its_evidence_is_read_then_the_name_is_whe
         "validate": ("web/contract.cjs", "adapter contract"),
     }
     assert elsewhere_without_evidence(tmp_path, elsewhere) == ["helper", "validate"]
+
+
+@pytest.mark.parametrize("column", ("File", *NAME_CELLS))
+def test_given_a_renamed_file_or_name_column_when_the_table_is_read_then_it_fails(column):
+    renamed = SYNTHETIC_SECTION.replace(f"| {column} |", f"| {column} (renamed) |", 1)
+    assert renamed != SYNTHETIC_SECTION
+    with pytest.raises(ValueError, match="header"):
+        table_rows(renamed)
+
+
+def test_given_a_dropped_name_column_when_the_table_is_read_then_it_fails():
+    dropped = SYNTHETIC_SECTION.replace("| Refuses |", "|", 1)
+    assert dropped != SYNTHETIC_SECTION
+    with pytest.raises(ValueError, match="header"):
+        table_rows(dropped)
+
+
+def test_given_a_row_with_fewer_cells_than_the_header_when_the_table_is_read_then_it_fails():
+    short = SYNTHETIC_SECTION.replace(" | `tests/t.py` |", " |", 1)
+    assert short != SYNTHETIC_SECTION
+    with pytest.raises(ValueError, match="cells"):
+        table_rows(short)
+
+
+@pytest.mark.parametrize("column", NAME_CELLS)
+def test_given_a_row_without_a_name_cell_when_its_names_are_read_then_it_fails(column):
+    row = dict(table_rows(SYNTHETIC_SECTION)[0])
+    del row[column]
+    with pytest.raises(KeyError):
+        checked_names(row)
+    with pytest.raises(KeyError):
+        row_files(row)
+
+
+def test_given_the_real_section_when_its_table_is_read_then_every_row_has_the_pinned_columns():
+    rows = table_rows(section())
+    assert rows
+    assert [row["Registry"] for row in rows if tuple(row) != TABLE_HEADER] == []
+
+
+def test_given_every_real_registry_row_when_its_names_are_read_then_each_row_yields_one_or_more():
+    rows = table_rows(section())
+    assert rows
+    assert [row["Registry"] for row in rows if not checked_names(row)] == []
 
 
 def test_given_every_registry_row_when_its_names_are_checked_then_each_is_defined_in_its_files():
