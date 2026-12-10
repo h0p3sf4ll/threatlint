@@ -104,7 +104,9 @@ VARIANTS = [
         "azure-steps",
         "azure-pipelines/templates/threatlint-steps.yml",
         "azure",
-        ("names-reports", "runs-claude", "validates-agent"),
+        # Its resolve and comment steps run in the default working directory, s/: it holds what the
+        # caller checked out there, and it is where the agent (Bash allowed) runs by default.
+        ("names-reports", "runs-claude", "validates-agent", "runs-in-checkout"),
         CORE + ("max_turns", "claude_version"),
     ),
     Variant(
@@ -963,6 +965,12 @@ DRIFT = {
     # publish it as a build artifact; only the runner-based variants use threatlint-reports/.
     ("github-action", "reports"): ["keeps reports under $RUNNER_TEMP"],
     ("azure-steps", "reports"): ["keeps reports under $AGENT_TEMPDIRECTORY"],
+    # Two `python3 -` heredocs run in s/, where the caller's checkout and the agent's writes land,
+    # so a module there runs first. The resolve step's mode heredoc loads appsec_api.py, whose
+    # imports come from s/: owner, the package isolation, which gives it -I. The comment step's
+    # heredoc imports json, os, re and urllib.request with SYSTEM_ACCESSTOKEN in its env, a token
+    # the agent's own step does not hold: owner, azure-2b step 9, which gives it the sys.path line.
+    ("azure-steps", "script-root"): [STDIN_PROBLEM, STDIN_PROBLEM],
     # The GitHub and Azure usage notes send callers to InfoSec-Actions/threatlint; pyproject.toml
     # and the GitLab, Bitbucket and Jenkins variants name h0p3sf4ll/threatlint.
     ("github-action", "upstream"): ["points at InfoSec-Actions/threatlint"],
@@ -1626,6 +1634,21 @@ MUTATIONS = [
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
     ("azure-auto-fix", "script-root", '| python3 -c "import', '| python3 -I -c "import', []),
     ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
+    # azure-steps has two such programs: either one fixed leaves the other.
+    (
+        "azure-steps",
+        "script-root",
+        'mode="$(python3 - "$TL_ROOT/',
+        'mode="$(python3 -I - "$TL_ROOT/',
+        [STDIN_PROBLEM],
+    ),
+    (
+        "azure-steps",
+        "script-root",
+        "python3 - <<'PY'\n        import json, os, re, urllib.request\n",
+        f"python3 - <<'PY'\n        {CHECKOUT_GUARD}\n        import json, os, re, urllib.request\n",
+        [STDIN_PROBLEM],
+    ),
 ]
 
 

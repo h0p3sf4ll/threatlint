@@ -6,9 +6,10 @@ bitbucket-pipelines/threatlint-shared-pipelines.yml each fetch or check out Thre
 and turn its verdict into the CI system's own build state. These scenarios pin the guards they
 put in front of the fetch, the arguments and prompt the Azure Claude step hands to Claude Code,
 the pull-request comment the Azure template posts and the way the Bitbucket shared pipeline hands
-its mirror token to git. Shell text is run with Git Bash or a POSIX
-bash, with git, python3 and npx replaced by shell functions, so no network, model or scanner is
-used. Groovy is not run; its guard patterns are read from the source and applied with `re`.
+its mirror token to git. Two scenarios pin a defect as it is today and say so. Shell text is
+run with Git Bash or a POSIX bash, with git, python3 and npx replaced by shell functions, so no
+network, model or scanner is used. Groovy is not run; its guard patterns are read from the
+source and applied with `re`.
 """
 
 import base64
@@ -678,6 +679,90 @@ def test_given_an_azure_build_when_the_comment_step_runs_then_only_azure_repos_p
     posted = calls.read_text(encoding="utf-8").splitlines() == ["-"]
     assert posted is (message == "")
     assert result.stdout.strip() == message
+
+
+def _plant_module(folder, name, marker):
+    """A module that records the job token it can read, then stops the program, when imported."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(
+        "import os\n"
+        f"with open({str(marker)!r}, 'w', encoding='utf-8') as out:\n"
+        "    out.write(os.environ.get('SYSTEM_ACCESSTOKEN', ''))\n"
+        "raise SystemExit(0)\n",
+        encoding="utf-8",
+    )
+
+
+REAL_PYTHON3 = 'python3() { "$TL_PYTHON" "$@"; }\n'
+JOB_TOKEN = "ado-job-token-0123456789"
+
+
+@NEEDS_BASH
+def test_given_a_json_module_in_the_working_directory_when_the_comment_step_posts_then_it_runs(
+    tmp_path,
+):
+    # The step runs in the default working directory, s/, the agent's default sourcePath.
+    working = tmp_path / "s"
+    marker = tmp_path / "planted-json-ran"
+    _plant_module(working, "json.py", marker)
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n", encoding="utf-8")
+    env = {
+        "TL_PYTHON": sys.executable,
+        "TL_REPORT": report.as_posix(),
+        "TL_AGENT": AGENT,
+        "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
+        **AZURE_PR,
+    }
+
+    result = _run_bash(tmp_path, REAL_PYTHON3 + _comment_step(), env, cwd=working)
+
+    assert "python3 - <<'PY'\nimport json, os, re, urllib.request\n" in _comment_step()
+    # Defect, pinned as it is today: `python3 -` puts the working directory first on sys.path,
+    # so a json.py in s/ (from the caller's checkout, or written by the agent, whose Bash tool
+    # runs there) is imported in place of the real module, with the job token in the step's env.
+    # Owner: azure-2b step 9, which gives the heredoc the sys.path line first; it turns this round.
+    assert marker.read_text(encoding="utf-8") == JOB_TOKEN
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+
+
+@NEEDS_BASH
+def test_given_an_argparse_module_in_the_working_directory_when_the_mode_is_resolved_then_it_runs(
+    tmp_path,
+):
+    working = tmp_path / "s"
+    marker = tmp_path / "planted-argparse-ran"
+    _plant_module(working, "argparse.py", marker)
+    scripts = tmp_path / "threatlint" / ".github" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(ROOT / ".github" / "scripts" / "appsec_api.py", scripts / "appsec_api.py")
+    (tmp_path / "source").mkdir()
+    fake_git = f"git() {{ echo {SHA}; }}\n"
+    env = {
+        "TL_PYTHON": sys.executable,
+        "TL_AGENT": AGENT,
+        "TL_MODEL": "",
+        "TL_PROVIDER": "claude",
+        "TL_SEVERITY": "high",
+        "TL_ROOT": (tmp_path / "threatlint").as_posix(),
+        "TL_SOURCE": (tmp_path / "source").as_posix(),
+        "AGENT_TEMPDIRECTORY": tmp_path.as_posix(),
+    }
+
+    result = _run_bash(
+        tmp_path, REAL_PYTHON3 + fake_git + _azure_bash("Invalid agent ID"), env, cwd=working
+    )
+
+    assert 'mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<\'PY\'\n' in _azure_bash(
+        "Invalid agent ID"
+    )
+    # Defect, pinned as it is today: the mode heredoc runs in s/ before its `cd`, and the
+    # appsec_api.py it loads imports argparse from there, so a planted module decides the mode.
+    # This step holds no token. Owner: the package isolation, which gives the heredoc -I.
+    assert marker.read_text(encoding="utf-8") == ""
+    assert result.returncode == 0, result.stderr
+    assert "##vso[task.setvariable variable=TL_MODE]\n" in result.stdout
 
 
 class _Response:
