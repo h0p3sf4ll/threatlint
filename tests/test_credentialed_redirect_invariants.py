@@ -14,6 +14,7 @@ import base64
 import http.client
 import importlib
 import ssl
+import sys
 import textwrap
 import threading
 import types
@@ -720,6 +721,8 @@ def _post_azure_comment(monkeypatch, tmp_path, collection):
     }
     for name, value in variables.items():
         monkeypatch.setenv(name, value)
+    # The program's first line rewrites sys.path in place: give it a copy to rewrite.
+    monkeypatch.setattr(sys, "path", list(sys.path))
     exec(
         compile(_azure_comment_python(), "threatlint-steps.yml:comment", "exec"),
         {"__name__": "__main__"},

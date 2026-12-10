@@ -1000,11 +1000,6 @@ DRIFT = {
     # publish it as a build artifact; only the runner-based variants use threatlint-reports/.
     ("github-action", "reports"): ["keeps reports under $RUNNER_TEMP"],
     ("azure-steps", "reports"): ["keeps reports under $AGENT_TEMPDIRECTORY"],
-    # The comment step's `python3 -` heredoc runs in s/, where the caller's checkout and the agent's
-    # writes land, so a module there runs first. It imports json, os, re and urllib.request with
-    # SYSTEM_ACCESSTOKEN in its env, a token the agent's own step does not hold: owner, azure-2b
-    # step 9, which gives it the sys.path line. (The resolve step's mode heredoc runs under -I.)
-    ("azure-steps", "script-root"): [STDIN_PROBLEM],
     # The GitHub and Azure usage notes send callers to InfoSec-Actions/threatlint; pyproject.toml
     # and the GitLab, Bitbucket and Jenkins variants name h0p3sf4ll/threatlint.
     ("github-action", "upstream"): ["points at InfoSec-Actions/threatlint"],
@@ -1693,21 +1688,21 @@ MUTATIONS = [
         [STDIN_PROBLEM],
     ),
     ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
-    # azure-steps: the mode heredoc without -I adds a second problem beside the comment heredoc's,
-    # and the comment heredoc with the guard line leaves none.
+    # azure-steps: the mode heredoc without -I, and the comment heredoc without its guard line,
+    # each show one problem.
     (
         "azure-steps",
         "script-root",
         'mode="$(python3 -I - "$TL_ROOT/',
         'mode="$(python3 - "$TL_ROOT/',
-        [STDIN_PROBLEM, STDIN_PROBLEM],
+        [STDIN_PROBLEM],
     ),
     (
         "azure-steps",
         "script-root",
-        "python3 - <<'PY'\n        import json, os, re, urllib.request\n",
-        f"python3 - <<'PY'\n        {CHECKOUT_GUARD}\n        import json, os, re, urllib.request\n",
-        [],
+        f"python3 - <<'PY'\n        {CHECKOUT_GUARD}\n",
+        "python3 - <<'PY'\n",
+        [STDIN_PROBLEM],
     ),
 ]
 

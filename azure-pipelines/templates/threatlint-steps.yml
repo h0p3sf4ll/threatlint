@@ -225,8 +225,11 @@ steps:
           echo "PR comments are posted for Azure Repos only. Use the GitHub reusable workflow for GitHub-hosted PRs."; exit 0
         fi
         python3 - <<'PY'
+        import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+        # The line above takes the working directory, s/, off sys.path: a json.py or urllib/ the
+        # caller's checkout or the agent left there must not run with the job token.
         import json, os, re, urllib.request
-        report = open(os.environ['TL_REPORT'], encoding='utf-8').read()
+        report = open(os.environ['TL_REPORT'], encoding='utf-8', errors='replace').read()
         agent = os.environ['TL_AGENT']
         # Executive tier only; the full report stays in the pipeline artifact.
         summary = re.split(r'\n#{1,2} .*TIER 2|\n#{1,2} Technical', report, maxsplit=1)[0][:60000]

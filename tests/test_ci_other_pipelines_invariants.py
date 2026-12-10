@@ -698,7 +698,7 @@ JOB_TOKEN = "ado-job-token-0123456789"
 
 
 @NEEDS_BASH
-def test_given_a_json_module_in_the_working_directory_when_the_comment_step_posts_then_it_runs(
+def test_given_a_json_module_in_the_working_directory_when_the_comment_step_posts_then_it_is_not_imported(
     tmp_path,
 ):
     # The step runs in the default working directory, s/, the agent's default sourcePath.
@@ -712,19 +712,23 @@ def test_given_a_json_module_in_the_working_directory_when_the_comment_step_post
         "TL_REPORT": report.as_posix(),
         "TL_AGENT": AGENT,
         "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
+        # A file: URL, which urllib answers locally: the program gets as far as its request
+        # without a network connection.
+        "SYSTEM_COLLECTIONURI": "file:///threatlint-test-no-such-collection/",
+        "SYSTEM_TEAMPROJECT": "shop",
+        "BUILD_BUILDID": "42",
+        "BUILD_REPOSITORY_ID": "repo-1",
         **AZURE_PR,
     }
 
     result = _run_bash(tmp_path, REAL_PYTHON3 + _comment_step(), env, cwd=working)
 
-    assert "python3 - <<'PY'\nimport json, os, re, urllib.request\n" in _comment_step()
-    # Defect, pinned as it is today: `python3 -` puts the working directory first on sys.path,
-    # so a json.py in s/ (from the caller's checkout, or written by the agent, whose Bash tool
-    # runs there) is imported in place of the real module, with the job token in the step's env.
-    # Owner: azure-2b step 9, which gives the heredoc the sys.path line first; it turns this round.
-    assert marker.read_text(encoding="utf-8") == JOB_TOKEN
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
+    # `python3 -` puts the working directory first on sys.path; the heredoc's first line takes it
+    # off again, so a json.py in s/ (from the caller's checkout, or written by the agent, whose
+    # Bash tool runs there) never runs with the job token in the step's env.
+    assert "python3 - <<'PY'\nimport os, sys; sys.path[:] = [p for p in sys.path" in _comment_step()
+    assert not marker.exists()
+    assert "URLError" in result.stderr
 
 
 @NEEDS_BASH
@@ -777,7 +781,12 @@ class _Response:
 
 def _post_comment(tmp_path, monkeypatch, report_text):
     report = tmp_path / "report.md"
-    report.write_text(report_text, encoding="utf-8")
+    if isinstance(report_text, bytes):
+        report.write_bytes(report_text)
+    else:
+        report.write_text(report_text, encoding="utf-8")
+    # The program's first line rewrites sys.path in place: give it a copy to rewrite.
+    monkeypatch.setattr(sys, "path", list(sys.path))
     environment = {
         "TL_REPORT": str(report),
         "TL_AGENT": AGENT,
@@ -846,6 +855,15 @@ def test_given_an_azure_repos_pr_when_the_report_is_posted_then_one_executive_th
     assert "Proposed fixes are advisory and NOT APPLIED." in body
     assert "ado-job-token" not in body
     assert capsys.readouterr().out == "PR thread created (HTTP 201).\n"
+
+
+def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
+    tmp_path, monkeypatch
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, b"# Review\n\nsummary \xff\xfe end\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "summary \ufffd\ufffd end" in body
 
 
 def test_given_a_long_executive_tier_when_posted_then_it_is_cut_at_60000_characters(
