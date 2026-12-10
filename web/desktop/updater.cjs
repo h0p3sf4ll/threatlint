@@ -20,7 +20,15 @@ const { prepareSource } = require('./update-source.cjs');
 const { prepareReleaseUpdate, NEW_APPIMAGE } = require('./release-update.cjs');
 
 const RELAUNCHED = '--threatlint-updated';
+// Longest wait for the splash's first frame before start-up goes on without it.
+const SPLASH_PAINT_WAIT_MS = 1500;
 
+/**
+ * The launch splash. Its window is shown the moment it is created, in the page's background colour, so a click on
+ * the app icon gets an answer at once. `painted` resolves once the page has drawn its first frame
+ * (splash-preload.cjs reports it), or after SPLASH_PAINT_WAIT_MS when it never does: main.cjs waits for it before
+ * any synchronous start-up work, which would otherwise hold the splash's first frame back until it ended.
+ */
 function createSplash() {
   const splash = new BrowserWindow({
     width: 440,
@@ -28,7 +36,7 @@ function createSplash() {
     frame: false,
     resizable: false,
     movable: true,
-    show: false,
+    show: true,
     backgroundColor: '#101617',
     alwaysOnTop: false,
     skipTaskbar: false,
@@ -40,7 +48,10 @@ function createSplash() {
       sandbox: true,
     },
   });
-  splash.once('ready-to-show', () => splash.show());
+  const painted = new Promise(resolve => {
+    splash.webContents.ipc.once('splash:painted', () => resolve());
+    setTimeout(resolve, SPLASH_PAINT_WAIT_MS);
+  });
   const ready = splash.loadFile(path.join(__dirname, 'splash.html'));
   const status = (title, detail = '') =>
     ready.then(() => {
@@ -48,6 +59,7 @@ function createSplash() {
     });
   return {
     window: splash,
+    painted,
     status,
     close: () => {
       if (!splash.isDestroyed()) splash.close();

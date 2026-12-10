@@ -57,6 +57,17 @@ Overall coverage remains **partial**, even when the selected engines complete. S
 
 Zero findings means no matches in the checks that ran. It is not a security certification.
 
+## Add model-driven findings
+
+Every engine on this page is deterministic: the same code gives the same matches. To add findings that no rule describes, such as missing authorization or multi-step data flows, merge a non-deterministic model scan into this result:
+
+```bash
+threatlint security-scanner scan --repo . --engine semgrep > ../scan.json
+threatlint code-scan --repo . --provider claude-code --merge ../scan.json --output ../combined.json
+```
+
+The merged result adds an `ai-code-scan` engine card and marks which model findings another engine also reported. See [Scan code with a model](code-scanning.md).
+
 ## Semgrep on Windows desktop
 
 [Semgrep Community Edition](https://semgrep.dev/products/community-edition/) supports native Windows scanning without an account. The pinned [Semgrep 1.186.0 package](https://pypi.org/project/semgrep/1.186.0/) provides Windows x64 wheels for Python 3.10–3.14.

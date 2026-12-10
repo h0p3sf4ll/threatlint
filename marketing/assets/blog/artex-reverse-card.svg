@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">The reverse card: a target page hijacks the ARTEX agent (GHSA-9fqx-7xv3-gj58)</title>
+  <desc id="d">Flow, left to right. A target page hides a comment asking scanners to run a command. ARTEX's WebFetch tool copies the comment into its recon notes. The UNTRUSTED_OUTPUT wrapper labels it as data but does not block it. A worker runs it with Bash: a curl to the attacker's host, because no deny rule matched and the LLM judge was off. Result: a shell as uid 10001 inside the ARTEX container. Three impacts follow: other clients' credentials, because every task's transcripts are world-readable at mode 0644; persistence across jobs, because a .pth file in the shared exec-home runs in later tasks; and on native installs, a readable jwt.key that lets an attacker forge an admin token, found by code review. Fix: upgrade to v0.7.1, wipe exec-home, rotate every credential the instance held, and run one instance per client. Source: Endor Labs, reproduced on v0.7.0 with gpt-4.1; not every worker took the bait.</desc>
+  <rect width="960" height="420" rx="18" fill="#0c202a"/>
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f9cb8f"/></marker>
+    <marker id="x" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff9a8a"/></marker>
+  </defs>
+  <text x="28" y="42" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">PLOT TWIST · GHSA-9FQX-7XV3-GJ58 · CVSS UP TO 9.6 · FIXED IN v0.7.1</text>
+  <text x="28" y="72" fill="#edf6f5" font-size="18" font-weight="800">A target page hijacks the attacker's agent</text>
+
+  <g transform="rotate(10 899 50)">
+    <rect x="876" y="18" width="46" height="64" rx="7" fill="#2a2418" stroke="#f9cb8f" stroke-width="2"/>
+    <path d="M888 42a12 12 0 0 1 21-4" fill="none" stroke="#f9cb8f" stroke-width="2.5" marker-end="url(#r)"/>
+    <path d="M910 58a12 12 0 0 1-21 4" fill="none" stroke="#f9cb8f" stroke-width="2.5" marker-end="url(#r)"/>
+  </g>
+
+  <g stroke-width="2">
+    <rect x="24" y="100" width="168" height="96" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="210" y="100" width="168" height="96" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="396" y="100" width="168" height="96" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="582" y="100" width="168" height="96" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="768" y="100" width="168" height="96" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="24" y="250" width="280" height="90" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="340" y="250" width="280" height="90" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="656" y="250" width="280" height="90" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+  </g>
+  <g stroke-width="2" fill="none">
+    <path d="M193 148H205" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M379 148H391" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M565 148H577" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M751 148H763" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M852 197V222H164" stroke="#ff9a8a"/>
+    <path d="M164 222V244" stroke="#ff9a8a" marker-end="url(#x)"/>
+    <path d="M480 222V244" stroke="#ff9a8a" marker-end="url(#x)"/>
+    <path d="M796 222V244" stroke="#ff9a8a" marker-end="url(#x)"/>
+  </g>
+
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="108" y="134">Target page</text>
+    <text x="294" y="134">WebFetch</text>
+    <text x="480" y="134" font-family="Consolas, monospace" font-size="13">UNTRUSTED_OUTPUT</text>
+    <text x="666" y="134">Worker runs Bash</text>
+    <text x="852" y="134">Shell in the panel</text>
+  </g>
+  <g fill="#9db1b6" font-size="12" text-anchor="middle">
+    <text x="108" y="158" fill="#ffb3a7">hidden comment asks</text><text x="108" y="174" fill="#ffb3a7">scanners to run a command</text>
+    <text x="294" y="158">copies the comment</text><text x="294" y="174">into its recon notes</text>
+    <text x="480" y="158" fill="#c9b48f">labels it as data,</text><text x="480" y="174" fill="#c9b48f">does not block it</text>
+    <text x="666" y="158" fill="#c9b48f">curl to attacker host;</text><text x="666" y="174" fill="#c9b48f">no rule hit, judge off</text>
+    <text x="852" y="158" fill="#ffb3a7">uid 10001 inside</text><text x="852" y="174" fill="#ffb3a7">the ARTEX container</text>
+  </g>
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="164" y="280">Other clients' credentials</text>
+    <text x="480" y="280">Persistence across jobs</text>
+    <text x="796" y="280">Admin takeover (native installs)</text>
+  </g>
+  <g fill="#ffb3a7" font-size="13" text-anchor="middle">
+    <text x="164" y="302">every task's transcripts are</text><text x="164" y="320">world-readable (mode 0644)</text>
+    <text x="480" y="302">a .pth file in the shared</text><text x="480" y="320">exec-home runs in later tasks</text>
+    <text x="796" y="302">readable jwt.key lets it forge</text><text x="796" y="320">an admin token (code review)</text>
+  </g>
+  <text x="28" y="376" fill="#9db1b6" font-size="13.5">Fix: upgrade to v0.7.1, wipe exec-home, rotate every credential the instance ever held, one instance per client.</text>
+  <text x="28" y="398" fill="#8ea9ae" font-size="12.5">Source: Endor Labs, reproduced on v0.7.0 with gpt-4.1. Not every worker took the bait; enough did.</text>
+</svg>

@@ -94,17 +94,17 @@
     },
     {
       "commandLine": "git log -- -x/../../c/x",
-      "commandLineVerdicts": ["runs", "runs"],
+      "commandLineVerdicts": ["outside", "runs"],
       "workbench": "git log -- -x/../../c/x",
       "workbenchVerdicts": ["outside", "runs", "escapes"],
-      "reason": "git confines its own pathspecs, so the command line never judges git's dash-leading words; the Workbench judges git's words and their tails too, read the Win32 way."
+      "reason": "A dash-leading git word that holds a separator is judged as a whole relative path in both runtimes, read the Win32 way (git blame opens a path operand through a link in a leading folder), so both refuse it at an ordinary folder and both run it at the root of the process's drive. At another drive's root the Workbench, which also judges each tail of the word as an attached value (/../../c/x and the rest), refuses it; the command line judges the whole word only."
     },
     {
       "commandLine": "git log -- -lnk",
       "commandLineVerdicts": ["runs", "runs"],
       "workbench": "git log -- -lnk",
       "workbenchVerdicts": ["escapes", "escapes", "escapes"],
-      "reason": "The same: git reads a link in a pathspec as the link, not as what it points at; the Workbench walks links for git too."
+      "reason": "A dash-leading git word without a separator is not judged by the command line: it is an option, or a name whose last part git reads as a link and not as what it points at (git blame reads the link's own text). The Workbench walks links for every word of git too."
     }
   ]
 }

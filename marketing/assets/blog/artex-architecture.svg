@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Inside one ARTEX instance</title>
+  <desc id="d">Two lanes. The brain: the operator gives a target and goal in plain language to the goals agent, which turns it into goal nodes and allow and deny scope. One planner reads the knowledge graph and issues intents. The knowledge graph in PostgreSQL holds assets, facts and findings, and feeds a reporter that writes repro steps and proof of concept. The hands: a toolbox of shell, nmap, curl, sqlmap, nuclei, ffuf, Chromium and MCP tools feeds three workers. Each worker claims one intent, and its command passes a guard with deny rules, then a recording proxy on port 8788 that logs every request and response, then reaches the target: apps, cloud and identity. Workers write results back to the graph, which wakes the planner. An LLM pool under everything runs frontier, open-weight or local models and fails over on quota, bad keys or rate limits. The guard's LLM judge and per-target approval gate ship switched off.</desc>
+  <rect width="960" height="500" rx="18" fill="#0c202a"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ce5c7"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f9cb8f"/></marker>
+  </defs>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">INSIDE ONE ARTEX INSTANCE · GO BACKEND · NEXT.JS CONSOLE ON :8787 · POSTGRESQL</text>
+  <g fill="#8ea9ae" font-size="12" font-weight="800" letter-spacing="2">
+    <text x="165" y="106">THE BRAIN: DECIDES</text>
+    <text x="20" y="280">THE HANDS: DOES</text>
+  </g>
+
+  <g stroke-width="2">
+    <rect x="20" y="118" width="120" height="80" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="165" y="118" width="140" height="80" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="330" y="118" width="140" height="80" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="495" y="118" width="160" height="80" rx="14" fill="#123a35" stroke="#8ce5c7"/>
+    <rect x="680" y="118" width="140" height="80" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="20" y="292" width="285" height="80" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="330" y="292" width="140" height="80" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="495" y="292" width="160" height="80" rx="14" fill="#2a2418" stroke="#f9cb8f"/>
+    <rect x="680" y="292" width="140" height="80" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="845" y="292" width="95" height="80" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="165" y="404" width="655" height="44" rx="12" fill="#10283a" stroke="#81d7df" stroke-dasharray="5 5"/>
+  </g>
+
+  <g stroke-width="2" fill="none">
+    <path d="M141 158H160" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M306 158H325" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M471 151H490" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M494 166H476" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M656 158H675" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M400 199V286" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M452 291L536 204" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M306 332H325" stroke="#8ce5c7" marker-end="url(#a)"/>
+    <path d="M471 332H490" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M656 332H675" stroke="#f9cb8f" marker-end="url(#r)"/>
+    <path d="M821 332H840" stroke="#f9cb8f" marker-end="url(#r)"/>
+  </g>
+  <g font-size="12" fill="#8ce5c7">
+    <text x="392" y="248" text-anchor="end">intents,</text>
+    <text x="392" y="262" text-anchor="end">up to 4 a round</text>
+    <text x="504" y="256">write-back</text>
+    <text x="504" y="270">wakes the planner</text>
+  </g>
+
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="80" y="150">Operator</text>
+    <text x="235" y="150">Goals agent</text>
+    <text x="400" y="150">Planner ×1</text>
+    <text x="575" y="150">Knowledge graph</text>
+    <text x="750" y="150">Reporter</text>
+    <text x="162" y="324">Toolbox</text>
+    <text x="400" y="324">Workers ×3</text>
+    <text x="575" y="324">Guard</text>
+    <text x="750" y="324">Recording proxy</text>
+    <text x="892" y="324">Target</text>
+  </g>
+  <g fill="#9db1b6" font-size="12" text-anchor="middle">
+    <text x="80" y="170" fill="#c9b48f">target + goal,</text><text x="80" y="186" fill="#c9b48f">plain language</text>
+    <text x="235" y="170">goal nodes, plus</text><text x="235" y="186">allow and deny scope</text>
+    <text x="400" y="170">reads the graph,</text><text x="400" y="186">issues intents</text>
+    <text x="575" y="170">assets, facts, findings</text><text x="575" y="186">in PostgreSQL</text>
+    <text x="750" y="170">repro steps and</text><text x="750" y="186">proof of concept</text>
+    <text x="162" y="344">shell, nmap, curl, sqlmap, nuclei,</text><text x="162" y="360">ffuf, Chromium, MCP</text>
+    <text x="400" y="344">each claims one intent,</text><text x="400" y="360">runs real commands</text>
+    <text x="575" y="344" fill="#c9b48f">deny rules on every</text><text x="575" y="360" fill="#c9b48f">tool call, nothing more</text>
+    <text x="750" y="344">:8788, logs every</text><text x="750" y="360">request and response</text>
+    <text x="892" y="344" fill="#ffb3a7">apps, cloud,</text><text x="892" y="360" fill="#ffb3a7">identity</text>
+  </g>
+  <text x="185" y="431" fill="#edf6f5" font-size="13" font-weight="700">LLM pool</text>
+  <text x="262" y="431" fill="#9db1b6" font-size="13">any model: frontier, open-weight or local · fails over on quota, bad key or rate limit</text>
+  <text x="28" y="480" fill="#c9b48f" font-size="13.5">The guard's LLM judge and per-target approval gate ship switched off. Scope is checked against ARTEX's own records, not each command.</text>
+</svg>

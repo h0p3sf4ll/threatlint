@@ -250,6 +250,11 @@ const CORPUS = [
   // git's options are judged too, every tail of a cluster included (/../../c/x is read the Win32
   // way, as the other rooted words given to git).
   ['git log -- -x/../../c/x', 'outside', 'runs', 'escapes'],
+  // The same with backslashes, naming nothing that exists (its tail ..\..\nothere climbs, read the
+  // Win32 way, as the command line reads the whole word); and a git word that does not start with
+  // '-', with backslashes and no slash, naming nothing that exists: not judged (no tail, no shape).
+  [String.raw`git log -- '-x\..\..\nothere'`, 'outside', 'runs', 'runs'],
+  [String.raw`git log -- 'src\..\..\nothere'`, 'runs', 'runs', 'runs'],
   // A dash-leading word that climbs with backslashes: a tail of its cluster (..\..\outside.txt)
   // climbs, after '--' or before it, whether or not the file it names exists.
   [String.raw`cat -- '-x\..\..\outside.txt'`, 'outside', 'outside', 'outside'],

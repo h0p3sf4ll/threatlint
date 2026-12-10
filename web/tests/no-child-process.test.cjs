@@ -602,6 +602,152 @@ describe('Feature: the guard never allows a tree kill, and hands out the process
   });
 });
 
+describe("Feature: icacls only as the git builder's owner-only grant on a folder in the run's temporary folder", () => {
+  it('Scenario: Given the exact grant or its reset, each closed by /L, its read-back with or without /L, or the explicit-copies form on a temporary folder when judged then it is allowed, and every other icacls call is refused', () => {
+    // The builder's grant, closed by /L (icacls then acts on the folder's own entry, never through
+    // a symbolic link).
+    const grant = [
+      '/inheritance:r',
+      '/grant:r',
+      '*S-1-5-18:(OI)(CI)F',
+      '*S-1-5-32-544:(OI)(CI)F',
+      '*S-1-3-4:(OI)(CI)F',
+    ];
+    const run = runGuarded([
+      "const fs = require('node:fs');",
+      "const os = require('node:os');",
+      "const path = require('node:path');",
+      "const made = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-'));",
+      `const grant = ${JSON.stringify(grant)};`,
+      "const closed = [...grant, '/L'];",
+      'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
+      "out.exact = judge('icacls', [made, ...closed]);",
+      "out.upper = judge('ICACLS', [made, ...closed]);",
+      "out.unclosed = judge('icacls', [made, ...grant]);",
+      "out.everyone = judge('icacls', [made, '/grant', 'Everyone:F']);",
+      "out.recursive = judge('icacls', [made, ...grant, '/T', '/L']);",
+      "out.short = judge('icacls', [made, ...grant.slice(0, 4), '/L']);",
+      "out.outside = judge('icacls', [path.resolve(__dirname, '..', '..'), ...closed]);",
+      "out.relative = judge('icacls', ['made', ...closed]);",
+      "out.absoluteFile = judge(path.join(made, 'icacls.exe'), [made, ...closed]);",
+      "out.shell = judge(['icacls', made, ...closed].join(' '), [], true);",
+      // The read-back: the folder's own access list saved into folder/access-list, nothing else.
+      "const saved = path.join(made, 'access-list');",
+      "out.readBack = judge('icacls', [made, '/save', saved]);",
+      "out.saveElsewhere = judge('icacls', [made, '/save', path.join(os.tmpdir(), 'access-list')]);",
+      "out.saveOtherName = judge('icacls', [made, '/save', path.join(made, 'other')]);",
+      "out.saveRelative = judge('icacls', [made, '/save', 'access-list']);",
+      "out.saveTree = judge('icacls', [made, '/save', saved, '/T']);",
+      "out.restore = judge('icacls', [made, '/restore', saved]);",
+      "out.saveOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/save', path.join(path.resolve(__dirname, '..', '..'), 'access-list')]);",
+      // The test-only form: one folder's inherited entries turned into explicit copies, nothing else.
+      "out.explicitCopies = judge('icacls', [made, '/inheritance:d']);",
+      "out.explicitTree = judge('icacls', [made, '/inheritance:d', '/T']);",
+      "out.explicitOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/inheritance:d']);",
+      "out.explicitRelative = judge('icacls', ['made', '/inheritance:d']);",
+      "out.inheritanceEnabled = judge('icacls', [made, '/inheritance:e']);",
+      // The grant's first call, closed by /L: every explicit entry of that one folder removed.
+      "out.reset = judge('icacls', [made, '/reset', '/L']);",
+      "out.resetUnclosed = judge('icacls', [made, '/reset']);",
+      "out.resetTree = judge('icacls', [made, '/reset', '/T', '/L']);",
+      "out.resetOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/reset', '/L']);",
+      "out.resetRelative = judge('icacls', ['made', '/reset', '/L']);",
+      "out.resetShell = judge(['icacls', made, '/reset', '/L'].join(' '), [], true);",
+      // /L closes a call once, and nothing comes after it; the read-back may end with it too.
+      "out.readBackOnEntry = judge('icacls', [made, '/save', saved, '/L']);",
+      "out.onEntryTwice = judge('icacls', [made, '/reset', '/L', '/L']);",
+      "out.onEntryThenTree = judge('icacls', [made, '/reset', '/L', '/T']);",
+      "out.onEntryAlone = judge('icacls', [made, '/L']);",
+      "out.explicitOnEntry = judge('icacls', [made, '/inheritance:d', '/L']);",
+      "out.everyoneOnEntry = judge('icacls', [made, '/grant', 'Everyone:F', '/L']);",
+      'fs.rmSync(made, { recursive: true, force: true });',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { exact, upper, shell, readBack, readBackOnEntry, explicitCopies, reset, ...others } =
+      run.result;
+    assert.deepEqual(exact, []);
+    assert.deepEqual(upper, []);
+    assert.deepEqual(readBack, []);
+    assert.deepEqual(readBackOnEntry, []);
+    assert.deepEqual(explicitCopies, []);
+    assert.deepEqual(reset, []);
+    for (const [name, refused] of Object.entries(others))
+      assert.deepEqual(refused, ['icacls'], name);
+    // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.
+    assert.ok(shell.includes('icacls'), JSON.stringify(shell));
+  });
+
+  it("Scenario: Given the builder's read of any folder's access list into a file named access-list-<16 hex> in the run's temporary folder, closed by /L, when judged then it is allowed, and every other form of it is refused", () => {
+    const run = runGuarded([
+      "const fs = require('node:fs');",
+      "const os = require('node:os');",
+      "const path = require('node:path');",
+      "const made = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-shadow-'));",
+      "const outside = path.resolve(__dirname, '..', '..');",
+      "const into = path.join(made, 'access-list-0123456789abcdef');",
+      'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
+      // Any absolute folder may be read: the call writes only the file.
+      "out.temporary = judge('icacls', [made, '/save', into, '/L']);",
+      "out.outsideFolder = judge('icacls', [outside, '/save', into, '/L']);",
+      "out.root = judge('icacls', [path.parse(outside).root, '/save', into, '/L']);",
+      // The file must be inside the run's temporary folder, of that name, and the call closed by /L.
+      "out.fileOutside = judge('icacls', [made, '/save', path.join(outside, 'access-list-0123456789abcdef'), '/L']);",
+      "out.fileShortName = judge('icacls', [made, '/save', path.join(made, 'access-list-0123'), '/L']);",
+      "out.fileUpperHex = judge('icacls', [made, '/save', path.join(made, 'access-list-0123456789ABCDEF'), '/L']);",
+      "out.fileOtherName = judge('icacls', [made, '/save', path.join(made, 'list-0123456789abcdef'), '/L']);",
+      "out.fileRelative = judge('icacls', [made, '/save', 'access-list-0123456789abcdef', '/L']);",
+      "out.folderRelative = judge('icacls', ['made', '/save', into, '/L']);",
+      "out.unclosed = judge('icacls', [outside, '/save', into]);",
+      "out.tree = judge('icacls', [outside, '/save', into, '/T', '/L']);",
+      "out.restore = judge('icacls', [outside, '/restore', into, '/L']);",
+      "out.shell = judge(['icacls', made, '/save', into, '/L'].join(' '), [], true);",
+      'fs.rmSync(made, { recursive: true, force: true });',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { temporary, outsideFolder, root, ...others } = run.result;
+    assert.deepEqual(temporary, []);
+    assert.deepEqual(outsideFolder, []);
+    assert.deepEqual(root, []);
+    for (const [name, refused] of Object.entries(others))
+      assert.ok(refused.includes('icacls'), `${name}: ${JSON.stringify(refused)}`);
+  });
+});
+
+describe("Feature: whoami only as the git builder's read of the user's SID", () => {
+  it('Scenario: Given whoami by its absolute path under SystemRoot with exactly /user /fo csv /nh when judged then it is allowed, and every other whoami call is refused', () => {
+    const run = runGuarded([
+      "const path = require('node:path');",
+      "const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\\\Windows';",
+      "const whoami = path.join(root, 'System32', 'whoami.exe');",
+      "const words = ['/user', '/fo', 'csv', '/nh'];",
+      'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
+      'out.exact = judge(whoami, words);',
+      'out.upper = judge(whoami.toUpperCase(), words);',
+      "out.bareName = judge('whoami', words);",
+      "out.otherFolder = judge(path.join(root, 'whoami.exe'), words);",
+      "out.otherWords = judge(whoami, ['/all']);",
+      "out.fewerWords = judge(whoami, ['/user']);",
+      "out.moreWords = judge(whoami, [...words, '/priv']);",
+      "out.shell = judge([JSON.stringify(whoami), ...words].join(' '), [], true);",
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    const { exact, upper, ...others } = run.result;
+    if (process.platform === 'win32') {
+      assert.deepEqual(exact, []);
+      assert.deepEqual(upper, []);
+    } else {
+      // No SystemRoot on Linux or macOS: the builder never reads a SID there, so nothing is allowed.
+      assert.deepEqual(exact, ['whoami']);
+      assert.deepEqual(upper, ['whoami']);
+    }
+    for (const [name, refused] of Object.entries(others))
+      assert.ok(refused.includes('whoami'), `${name}: ${JSON.stringify(refused)}`);
+  });
+});
+
 describe('Feature: an allowed git cannot start other programs or reach the network', () => {
   const REFUSED = [
     ['-c', 'alias.x=!semgrep', 'x'],
@@ -677,6 +823,7 @@ describe('Feature: an allowed git cannot start other programs or reach the netwo
       ['add', '--all'],
       ['blame', 'a.txt'],
       ['cat-file', '--batch'],
+      ['check-ignore', '-v', 'x.log'],
       ['commit', '--no-verify', '-q', '-m', 'x'],
       ['config', 'core.autocrlf', 'false'],
       ['diff', '--raw', '--no-renames', '-z'],
@@ -1851,13 +1998,7 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.equal(run.result.userName, '');
   });
 
-  it('Scenario: Given the review tools git table in a git env when it is judged then its signature programs, which name no program, are allowed, and any other value for them is still refused', () => {
-    const table = JSON.parse(
-      fs.readFileSync(
-        path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-env-table.json'),
-        'utf8',
-      ),
-    );
+  it('Scenario: Given a signature program in a git env when it is judged then it is refused, the null-device path the review tools once gave included', () => {
     const pairs = rows =>
       Object.assign(
         { GIT_CONFIG_COUNT: String(rows.length) },
@@ -1867,30 +2008,20 @@ describe('Feature: the suite policy names what a test may start and how it decla
         })),
       );
     const keys = ['gpg.program', 'gpg.openpgp.program', 'gpg.x509.program', 'gpg.ssh.program'];
-    const envs = {
-      table: pairs(table.config),
-      each: keys.map(key => pairs([[key, '/dev/null/|']])),
-      // A program, another path below the null device, and the allowed value for another key.
-      other: [
-        ...keys.map(key => pairs([[key, 'calc']])),
-        ...keys.map(key => pairs([[key, '/dev/null/x']])),
-        pairs([['core.sshCommand', '/dev/null/|']]),
-      ],
-    };
+    // The value the interim table gave, a program, and another path below the null device.
+    const envs = ['/dev/null/|', 'calc', '/dev/null/x'].flatMap(value =>
+      keys.map(key => pairs([[key, value]])),
+    );
     const run = runGuarded([
       "const judge = env => guard.verdict('git', ['status'], false, env).refused;",
       `const envs = ${JSON.stringify(envs)};`,
-      'out.table = judge(envs.table);',
-      'out.each = envs.each.map(judge);',
-      'out.other = envs.other.map(judge);',
+      'out.verdicts = envs.map(judge);',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.result.table, []);
-    assert.deepEqual(run.result.each, [[], [], [], []]);
     assert.deepEqual(
-      run.result.other,
-      envs.other.map(() => ['git']),
+      run.result.verdicts,
+      envs.map(() => ['git']),
     );
   });
 

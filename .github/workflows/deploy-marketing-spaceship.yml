@@ -42,6 +42,8 @@ jobs:
           cache-dependency-path: docs-site/package-lock.json
       - name: Build Docusaurus documentation
         run: npm --prefix docs-site ci --no-audit --no-fund && npm --prefix docs-site run build
+      - name: Check the blog archive matches blog/posts.json
+        run: node docs-site/scripts/blog-archive.cjs --check
       - name: Version the marketing stylesheets
         run: node docs-site/scripts/stamp-marketing-assets.cjs && node docs-site/scripts/stamp-marketing-assets.cjs --check
       - name: Validate assets and prepare deployment

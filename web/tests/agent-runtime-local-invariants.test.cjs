@@ -1,6 +1,8 @@
 'use strict';
 
 const { describe, it } = require('node:test');
+// On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
+require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const { EventEmitter } = require('node:events');
@@ -16,21 +18,17 @@ const OS_NULL = process.platform === 'win32' ? 'NUL' : '/dev/null';
 // On Windows every environment written for a child keeps the variable that stops a program
 // being started from its working folder (lib/program-search.cjs).
 const PROGRAM_SEARCH = process.platform === 'win32' ? ['NoDefaultCurrentDirectoryInExePath'] : [];
-// The variables the interim git table adds to every git the tools start (web/tests/tools.test.cjs
-// pins their values).
-const GIT_TABLE = JSON.parse(
-  fs.readFileSync(
-    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'git-env-table.json'),
-    'utf8',
-  ),
-);
-const GIT_TABLE_NAMES = [
+// The two network variables every git the tools start gets, and the two configuration pairs left of
+// the interim table of settings given through GIT_CONFIG_COUNT (no ignore or attributes file of the
+// user's own).
+const GIT_BUILDER_NAMES = [
+  'GIT_ALLOW_PROTOCOL',
+  'GIT_NO_LAZY_FETCH',
   'GIT_CONFIG_COUNT',
-  ...GIT_TABLE.config.flatMap((_, index) => [
-    `GIT_CONFIG_KEY_${index}`,
-    `GIT_CONFIG_VALUE_${index}`,
-  ]),
-  ...Object.keys(GIT_TABLE.environment),
+  'GIT_CONFIG_KEY_0',
+  'GIT_CONFIG_VALUE_0',
+  'GIT_CONFIG_KEY_1',
+  'GIT_CONFIG_VALUE_1',
 ];
 const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
 const NOT_PERMITTED =
@@ -816,15 +814,18 @@ describe('Feature: tool child processes get a minimal environment', () => {
         [
           'GIT_CONFIG_GLOBAL',
           'GIT_CONFIG_NOSYSTEM',
+          'GIT_DIR',
           'GIT_TERMINAL_PROMPT',
           'HOME',
           'LANG',
           'PATH',
           'RG_CONFIG_PATH',
           ...PROGRAM_SEARCH,
-          ...GIT_TABLE_NAMES,
+          ...GIT_BUILDER_NAMES,
         ].sort(),
       );
+      // The folder holds no .git: git searches no parent (the full isolation, step 6).
+      assert.equal(env.GIT_DIR, '.git');
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
       assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
       assert.equal(env.GIT_TERMINAL_PROMPT, '0');
@@ -853,14 +854,19 @@ describe('Feature: tool child processes get a minimal environment', () => {
         [
           'GIT_CONFIG_GLOBAL',
           'GIT_CONFIG_NOSYSTEM',
+          'GIT_DIR',
           'GIT_TERMINAL_PROMPT',
+          'GIT_WORK_TREE',
           'HOME',
           'LANG',
           'PATH',
           ...PROGRAM_SEARCH,
-          ...GIT_TABLE_NAMES,
+          ...GIT_BUILDER_NAMES,
         ].sort(),
       );
+      // An empty git directory of the tool's own and the folder (plan step 12).
+      assert.deepEqual(fs.readdirSync(env.GIT_DIR), []);
+      assert.equal(env.GIT_WORK_TREE, fs.realpathSync(repo));
       assert.equal(env.GIT_CONFIG_GLOBAL, OS_NULL);
       assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
       assert.equal(env.GIT_TERMINAL_PROMPT, '0');

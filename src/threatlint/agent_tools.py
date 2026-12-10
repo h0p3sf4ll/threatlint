@@ -10,10 +10,16 @@ import re
 import shlex
 import stat
 import subprocess
+import threading
 from pathlib import Path
 
 from threatlint.kernel.program_search import with_program_search
 from threatlint.kernel.python_path import child_pythonpath
+from threatlint.kernel.windows_paths import (
+    _WINDOWS_DRIVE,
+    _windows_drive_relative,
+    _windows_refused,
+)
 
 
 _TOOLS = [
@@ -149,54 +155,13 @@ _GIT_GREP_VALUE_LONG = (
     "after-context",
     "max-count",
 )
+# git blame options whose value is a file git opens: the shortest spelling git reads as each (a
+# shorter one is ambiguous, --ignore-rev is another option) and the whole name; -S takes one too.
+_GIT_BLAME_FILE_OPTIONS = (("--con", "--contents"), ("--ignore-revs", "--ignore-revs-file"))
+# Short blame options that take the rest of a cluster as their value.
+_GIT_BLAME_VALUE_LETTERS = "LCM"
 _OUTSIDE = "Access outside the selected repository is denied"
 _WINDOWS = os.name == "nt"
-# Reserved DOS device names (any case, with any extension, trailing spaces or a stream): which of
-# them Win32 opens as the device, and in which folder, differs between Windows versions.
-_WINDOWS_DEVICES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {
-        port + digit
-        for port in ("COM", "LPT")
-        for digit in "0123456789" + chr(0xB9) + chr(0xB2) + chr(0xB3)
-    }
-)
-_WINDOWS_DEVICE_STEMS = frozenset(name[:3] for name in _WINDOWS_DEVICES)
-# Two leading separators of either kind (a share, \\?\ or \\.\), or \??\: Windows reaches the
-# network or a device as soon as anything opens such a word.
-_WINDOWS_REFUSED_START = re.compile(r"[\\/]{2}|[\\/]\?\?(?:[\\/]|$)")
-_WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
-
-
-def _is_windows_device(part: str) -> bool:
-    if part[:3].upper() not in _WINDOWS_DEVICE_STEMS:
-        return False
-    name = re.split(r"[.:]", part.rstrip(". "), maxsplit=1)[0]
-    return name.rstrip(" ").upper() in _WINDOWS_DEVICES
-
-
-def _names_windows_device(parts: list[str]) -> bool:
-    """Win32 opens a reserved device name only as the last name of a path ("src\\con\\x" is an
-    ordinary path): the last part as written, or the last name the word itself leaves once "." and
-    ".." are applied ("NUL\\." opens <root>\\NUL). A name removed by "..", and the root's own
-    names, never count (the Workbench's namesWindowsDevice)."""
-    names: list[str] = []
-    for part in parts:
-        if part == "..":
-            if names:
-                names.pop()
-        elif part not in ("", "."):
-            names.append(part)
-    return _is_windows_device(parts[-1]) or bool(names) and _is_windows_device(names[-1])
-
-
-def _windows_refused(word: str) -> bool:
-    """Whether a word names a share, a namespace or a device on its text (see _windows_reading)."""
-    if _WINDOWS_REFUSED_START.match(word):
-        return True
-    return _names_windows_device(
-        re.split(r"[\\/]", word[2:] if _WINDOWS_DRIVE.match(word) else word)
-    )
 
 
 def _trimmed_windows_names(names: list[str], last_is_name: bool) -> list[str]:
@@ -264,14 +229,6 @@ def _windows_rooted_without_drive(word: str) -> bool:
     word through its mount table (/c/x is C:\\x, /tmp the user's temporary folder, / the Git
     installation). git reads it the Win32 way. The Workbench's windowsRootedWithoutDrive is the same."""
     return bool(re.match(r"[\\/](?![\\/])", word))
-
-
-def _windows_drive_relative(word: str) -> bool:
-    """Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32
-    program reads it from its working folder on that drive, which the checks can only assume, and
-    an MSYS2 program reads it another way again (it finds nothing where Win32 finds a file). The
-    Workbench's windowsDriveRelative is the same."""
-    return bool(re.match(r"[A-Za-z]:(?![\\/])", word))
 
 
 def _windows_climbs_above_volume(repo_root: str, word: str) -> bool:
@@ -457,15 +414,24 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
         form = _windows_reading(repo_root, argument) or argument
-    # git confines its own pathspecs to the repository, and its options are never judged.
-    if program == "git" and argument.startswith("-"):
+    # A git word that starts with "-" and holds a separator is judged as a whole relative path, as
+    # the Workbench's verifyCommandPaths judges it, for every subcommand: git blame reads the
+    # work-tree copy of a path operand HEAD's tree holds, and the system follows a link in a
+    # leading folder of it (git blame -- -d/secret.txt, with -d a link to a folder outside). One
+    # without a separator is an option, or a name git reads as a link and not as what it points
+    # at, and is not judged.
+    separated = "/" in argument or (_WINDOWS and "\\" in argument)
+    if program == "git" and argument.startswith("-") and not separated:
         return
     # Every other word, one that starts with "-" included (after "--" it is an operand the program
     # opens, cat -- -lnk), is judged as a path by the same test: it holds a slash, is "." or "..",
     # or names something that exists, a link included. The value attached to an option is not
     # judged here (the per-program option tables will judge it).
     looks_like_path = (
-        "/" in argument or argument in {".", ".."} or (Path(repo_root) / form).exists()
+        "/" in argument
+        or (program == "git" and argument.startswith("-") and separated)
+        or argument in {".", ".."}
+        or (Path(repo_root) / form).exists()
     )
     if looks_like_path:
         _check_path_word(repo_root, argument, form, program)
@@ -509,6 +475,122 @@ def _check_git_grep_pager(args: list[str]) -> None:
         raise ValueError("command not permitted — unsafe inspection option")
 
 
+def _git_blame_file_values(rest: list[str]) -> list[str]:
+    """The values git blame opens as files: those of --contents and --ignore-revs-file (by any
+    abbreviation git takes for them alone) and of -S, attached with '=', attached to -S in a short
+    cluster, or as the next word. A letter that takes the rest of a cluster as its value (-L, -C,
+    -M) ends the cluster, as git's option parser reads it. No '--' ends the scan: a revision
+    option such as --author takes a following '--' as its value and git keeps reading options, so
+    every word is judged, as the Workbench judges every word (a file literally named like such an
+    option, after a real '--', is refused when its value leads outside). A word taken as the next
+    value is still read as an option too: a revision option such as --author takes the next word
+    whatever it is, so 'git blame --author -S --contents=<file>' reads --contents as an option."""
+    values: list[str] = []
+    expect = False
+    for argument in rest:
+        if expect:
+            values.append(argument)
+            expect = False
+        if argument.startswith("--"):
+            name, equals, value = argument.partition("=")
+            if any(
+                name.startswith(shortest) and option.startswith(name)
+                for shortest, option in _GIT_BLAME_FILE_OPTIONS
+            ):
+                if equals:
+                    values.append(value)
+                else:
+                    expect = True
+        elif argument.startswith("-"):
+            for index, letter in enumerate(argument[1:], start=2):
+                if letter == "S":
+                    if argument[index:]:
+                        values.append(argument[index:])
+                    else:
+                        expect = True
+                    break
+                if letter in _GIT_BLAME_VALUE_LETTERS:
+                    break
+    return [value for value in values if value]
+
+
+def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
+    """A file git blame opens is judged for containment exactly as a path operand is (the
+    Workbench's verifyCommandPaths judges every value attached to an option)."""
+    if args[0] != "git" or args[1] != "blame":
+        return
+    for value in _git_blame_file_values(args[2:]):
+        form = value
+        if _WINDOWS:
+            reading = _windows_reading(repo_root, value)
+            if reading is None or _windows_link_reaches_share(repo_root, reading):
+                raise ValueError(_OUTSIDE)
+            form = reading
+        _check_path_word(repo_root, value, form, "git")
+
+
+# Words refused anywhere after git's subcommand, by their exact name (the per-program option tables
+# will take these over by name): --help makes git start git help, which opens a browser or man;
+# rev-parse --show-superproject-working-tree starts a git in the parent folder without the tool's
+# git directory and prints an enclosing repository's path; rev-parse --absolute-git-dir prints the
+# tool's own git directory (--git-dir is refused already). The Workbench's GIT_UNSAFE_FLAG
+# (web/lib/tools.cjs) refuses the same words.
+_GIT_REFUSED_WORDS = frozenset({"--help", "--show-superproject-working-tree", "--absolute-git-dir"})
+# Submodules, refused by name too: --submodule in every value (git log, show and diff) starts a
+# child git inside a submodule, which runs that submodule's own diff drivers whatever the tool's
+# configuration says (git's diff option parser takes no abbreviation of it, which
+# tests/test_inspection_git_isolation.py pins); --recurse-submodules (git grep, git ls-files)
+# searches a submodule, and git's option parser takes any unique abbreviation of it, so every prefix
+# down to --rec counts.
+_GIT_SUBMODULE_OPTION = "--submodule"
+_GIT_RECURSE_OPTION = "--recurse-submodules"
+# Signature requests are refused (decision 2 of the git isolation, the owner, 2026-12-03), not
+# answered from a signature program git cannot start: --show-signature (any word that starts
+# --show-sig) and a format (--pretty= or --format=, the only spellings git reads one from) with a %G
+# placeholder, an optional +, - or space modifier included. git log, show, shortlog and rev-list
+# also take a format elsewhere (shortlog --group=format:..., or that value as the next word), so for
+# them a %G placeholder in any word is refused.
+_GIT_SIGNATURE_OPTION = "--show-sig"
+_GIT_FORMAT_OPTIONS = ("--pretty=", "--format=")
+_GIT_SIGNATURE_PLACEHOLDER = re.compile(r"%[-+ ]?G")
+_GIT_FORMAT_SUBCOMMANDS = frozenset({"log", "show", "shortlog", "rev-list"})
+
+
+def _git_option_refused(argument: str) -> bool:
+    """Whether a word after git's subcommand is one of the options refused by name."""
+    name = argument.split("=", 1)[0]
+    return (
+        argument in _GIT_REFUSED_WORDS
+        or argument.startswith((_GIT_SUBMODULE_OPTION, _GIT_SIGNATURE_OPTION))
+        or (len(name) >= len("--rec") and _GIT_RECURSE_OPTION.startswith(name))
+        or (
+            argument.startswith(_GIT_FORMAT_OPTIONS)
+            and _GIT_SIGNATURE_PLACEHOLDER.search(argument) is not None
+        )
+    )
+
+
+def _check_git_options(args: list[str]) -> None:
+    """Refuse the git options refused by name (_git_option_refused), and a signature placeholder
+    in any word of a subcommand that takes a format."""
+    if args[0] != "git":
+        return
+    if any(_git_option_refused(argument) for argument in args[2:]):
+        raise ValueError(_UNSAFE_OPTION)
+    if args[1] in _GIT_FORMAT_SUBCOMMANDS and any(
+        _GIT_SIGNATURE_PLACEHOLDER.search(argument) for argument in args[2:]
+    ):
+        raise ValueError(_UNSAFE_OPTION)
+    # git rev-parse --path-format prints the tool's own git directory in git's canonical spelling
+    # (absolute) or relative to the folder; rev-parse takes no abbreviation of it. The Workbench's
+    # PROGRAM_DENY refuses the same.
+    if args[1] == "rev-parse" and any(
+        argument == "--path-format" or argument.startswith("--path-format=")
+        for argument in args[2:]
+    ):
+        raise ValueError(_UNSAFE_OPTION)
+
+
 def _harden_git(args: list[str]) -> list[str]:
     subcommand, *rest = args[1:]
     hardened = [
@@ -527,70 +609,253 @@ def _harden_git(args: list[str]) -> list[str]:
     return hardened + rest
 
 
-# The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
-# git the Bash tool starts gets this constant table of settings through GIT_CONFIG_COUNT,
-# GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
-# or a file outside it for these keys, and its argument list stays as it is (an environment pair
-# wins over every configuration file). The full isolation replaces it. tests/fixtures/
-# git-env-table.json holds the same table, and the Workbench's gitEnvironment (web/lib/tools.cjs)
-# gives the same one. Git older than 2.31 ignores the pairs.
-#
-# _NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
-# macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
-# Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
-# /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
-# when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
-# PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
-_NO_PROGRAM = "/dev/null/|"
-_GIT_CONFIG_TABLE: tuple[tuple[str, str], ...] = (
-    # No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
-    ("core.hooksPath", _NO_PROGRAM),
-    # Git for Windows only (others ignore it): no variable is taken from the programs git starts,
-    # so a child git keeps this table and the variables below.
-    ("core.unsetenvvars", ""),
-    # No signature program: git log --show-signature and the %G placeholders verify a signed
-    # commit or tag with the program these keys name.
-    ("gpg.program", _NO_PROGRAM),
-    ("gpg.openpgp.program", _NO_PROGRAM),
-    ("gpg.x509.program", _NO_PROGRAM),
-    ("gpg.ssh.program", _NO_PROGRAM),
-    # The output git's defaults give: the repository can no longer ask for signatures on a plain
-    # git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with
-    # its merge driver (log.diffMerges=remerge with -m).
-    ("log.showSignature", "false"),
-    ("format.pretty", "medium"),
-    ("log.diffMerges", "separate"),
-    # Submodules (the next two rows too): no child git inside a submodule diffs its change (it
-    # would run the submodule's own diff drivers), lists its commits, or searches its files; a
-    # submodule's .git file can name a repository outside the folder.
-    ("diff.submodule", "short"),
-    # No file outside the repository is read for these: an order file (the null device, since an
-    # empty value makes git fail; Git for Windows opens the exact text /dev/null as its null
-    # device), a mailmap, an ignore file and an attributes file (empty: none). The user's own
-    # ignore and attributes files under HOME are not read either.
-    ("diff.orderFile", "/dev/null"),
-    ("status.submoduleSummary", "false"),
-    ("submodule.recurse", "false"),
-    ("mailmap.file", ""),
+# The environment of every git the tools start (docs/development.md, "The git environment of the
+# review tools"). No transport: git never fetches a missing object from a promisor remote (whose
+# upload-pack program the repository names), and no protocol is allowed if anything else tries.
+# Each stops a lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL. The tool's own
+# git directory names no remote, so these are a constant second layer under it. The Workbench's
+# gitEnvironment (web/lib/tools.cjs) gives the same two.
+_GIT_NETWORK_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+
+# The two rows of the interim table of settings given through GIT_CONFIG_COUNT that stay: an empty
+# ignore and attributes file (none). The tool's own git directory replaced every other row, since git
+# reads no configuration and no hook of the repository's own .git; it does not replace these. With
+# both keys unset git reads the user's own HOME/.config/git/ignore and attributes (or
+# $XDG_CONFIG_HOME/git/...) for every repository and for the Grep tool's search outside one: an
+# ignore file hides untracked files and git check-ignore -v prints its path and lines, an attributes
+# file makes text files binary. An environment pair wins over every configuration file, the tool's
+# own included. Git older than 2.31 ignores the pairs. The Workbench's gitEnvironment gives the same.
+_GIT_USER_FILE_SETTINGS: tuple[tuple[str, str], ...] = (
     ("core.excludesFile", ""),
     ("core.attributesFile", ""),
-    # A folder shaped like a git directory is not taken as a repository unless git is told so:
-    # its own configuration could name a work tree outside it.
-    ("safe.bareRepository", "explicit"),
 )
-# No transport: git never fetches a missing object from a promisor remote (whose upload-pack
-# program the repository names), and no protocol is allowed if anything else tries. Each stops a
-# lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
-_GIT_TABLE_VARIABLES: dict[str, str] = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+_GIT_USER_FILE_PAIRS: dict[str, str] = {
+    "GIT_CONFIG_COUNT": str(len(_GIT_USER_FILE_SETTINGS)),
+    **{
+        f"GIT_CONFIG_{part}_{index}": text
+        for index, setting in enumerate(_GIT_USER_FILE_SETTINGS)
+        for part, text in zip(("KEY", "VALUE"), setting, strict=True)
+    },
+}
 
 
 def _git_environment(env: dict[str, str]) -> dict[str, str]:
-    """The environment every git the tools start gets: env and the git table."""
-    table = {"GIT_CONFIG_COUNT": str(len(_GIT_CONFIG_TABLE))}
-    for index, (key, value) in enumerate(_GIT_CONFIG_TABLE):
-        table[f"GIT_CONFIG_KEY_{index}"] = key
-        table[f"GIT_CONFIG_VALUE_{index}"] = value
-    return {**env, **table, **_GIT_TABLE_VARIABLES}
+    """The environment every git the tools start gets: env, the two configuration pairs that leave
+    the user's own ignore and attributes files unread, and the two network variables."""
+    return {**env, **_GIT_USER_FILE_PAIRS, **_GIT_NETWORK_VARIABLES}
+
+
+# The Bash tool's git reads no system or global configuration, as the Workbench's bashTool gives its
+# git: a user's own configuration can define drivers that the reviewed folder's .gitattributes
+# assigns (filter.lfs of Git for Windows, a text-conversion driver), which would then run.
+#
+# Decision 3 of the git isolation (the owner, 2026-12-03): on Windows the two keys a checkout's line
+# endings depend on, core.autocrlf and core.eol, are taken from the user's own system and global
+# configuration, read once per process and kept only as one of their closed values, so a checkout
+# made with the Git for Windows installer's core.autocrlf=true does not show every stat-dirty text
+# file as modified. They reach the tool's git through the configuration of the tool's own git
+# directory (git_shadow.config_text writes them before the repository's own values, so the
+# reviewed repository's own value still wins over them, as it did); GIT_CONFIG_GLOBAL is the null
+# device.
+_LINE_ENDING_VALUES = {
+    "core.autocrlf": {
+        **dict.fromkeys(("true", "yes", "on", "1"), "true"),
+        **dict.fromkeys(("false", "no", "off", "0"), "false"),
+        "input": "input",
+    },
+    "core.eol": {"lf": "lf", "crlf": "crlf", "native": "native"},
+}
+# The variables that say where the user's own configuration lives (Git for Windows also finds the
+# home folder from USERPROFILE, HOMEDRIVE and HOMEPATH, and a configuration in PROGRAMDATA).
+_USER_CONFIGURATION_VARIABLES = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "XDG_CONFIG_HOME",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "WINDIR",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
+)
+_USER_CONFIGURATION_CAP = 64 * 1024
+_READS_USER_LINE_ENDINGS = _WINDOWS
+_SHADOW_LOCK = threading.Lock()
+# The builder of the tool's own git directories for this process (git_shadow.ShadowBuilder), made
+# at the first git call with the user's line endings, which are read then, once.
+_shadow_builder = None
+
+
+def _read_user_line_endings(environ) -> tuple[tuple[str, str], ...]:
+    """core.autocrlf and core.eol as the user's system and global configuration set them, each only
+    as one of its closed values, the global one winning.
+
+    git reads no repository's configuration for it: GIT_DIR names an empty folder of the tool's own,
+    which git takes as no repository at all (so it neither searches the working folder's parents nor
+    reads a .git), and only values git reports in the system and global scopes are taken. A git that
+    cannot be started, times out or answers too much leaves both keys unset."""
+    import tempfile
+
+    env = {key: environ[key] for key in _USER_CONFIGURATION_VARIABLES if key in environ}
+    env.update(_temporary_folder(environ))
+    env.update({"GIT_TERMINAL_PROMPT": "0", **_GIT_NETWORK_VARIABLES})
+    pattern = r"^core\.(autocrlf|eol)$"
+    with tempfile.TemporaryDirectory(prefix="threatlint-git-") as empty:
+        env["GIT_DIR"] = empty
+        try:
+            result = subprocess.run(
+                ["git", "config", "-z", "--show-scope", "--get-regexp", pattern],
+                cwd=empty,
+                env=with_program_search(env),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=_TOOL_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ()
+    if result.returncode != 0 or len(result.stdout) > _USER_CONFIGURATION_CAP:
+        return ()
+    found: dict[str, str] = {}
+    fields = result.stdout.decode("utf-8", "replace").split("\0")
+    for scope, entry in zip(fields[0::2], fields[1::2], strict=False):
+        key, separator, value = entry.partition("\n")
+        key = key.lower()
+        if scope not in ("system", "global") or key not in _LINE_ENDING_VALUES:
+            continue
+        # A key without a value is git's true, which only core.autocrlf takes.
+        word = value.strip().lower() if separator else "true"
+        if word in _LINE_ENDING_VALUES[key]:
+            found[key] = _LINE_ENDING_VALUES[key][word]
+        else:
+            found.pop(key, None)
+    return tuple((key, found[key]) for key in _LINE_ENDING_VALUES if key in found)
+
+
+def _user_line_endings() -> tuple[tuple[str, str], ...]:
+    """The user's own line-ending keys for the tool's git: read on Windows only (decision 3)."""
+    return _read_user_line_endings(os.environ) if _READS_USER_LINE_ENDINGS else ()
+
+
+# The full git isolation (docs/development.md, "The tool's own git directory"): git started for a
+# folder that holds a .git gets GIT_DIR naming a small git directory the tool builds for it
+# (src/threatlint/git_shadow.py: the repository's objects through one alternates line, checked
+# copies of its refs, index and a few plain files, a configuration of the tool's own) and
+# GIT_WORK_TREE naming the folder, so git reads no configuration, hook, attribute driver or link
+# of the repository's own .git. A folder the builder cannot serve gets the outside refusal and no
+# git starts. The interim table of settings it replaced is gone but for the two rows about the
+# user's own ignore and attributes files, which it does not replace (_git_environment).
+
+
+def _shadow_builder_of_process():
+    """The process's builder, made at the first git call (git_shadow loads on first use)."""
+    global _shadow_builder
+    with _SHADOW_LOCK:
+        if _shadow_builder is None:
+            from threatlint import git_shadow
+
+            _shadow_builder = git_shadow.ShadowBuilder(user=_user_line_endings())
+        return _shadow_builder
+
+
+def _git_shadow_for(repo_root: str):
+    """The tool's own git directory for the folder (a git_shadow.Shadow), or None when the folder
+    holds no .git; raises ValueError with the outside refusal when the builder cannot serve it,
+    cannot write its git directory or fails in any other way (as the Workbench's gitShadowFor
+    catches every error): no raw text of an error reaches the model and the review goes on."""
+    try:
+        return _shadow_builder_of_process().shadow_for(os.path.realpath(repo_root))
+    except Exception as refused:
+        raise ValueError(_OUTSIDE) from refused
+
+
+def _git_location(repo_root: str) -> tuple[dict[str, str], object]:
+    """What git's environment gains for the folder, and the tool's own git directory (or None):
+    GIT_DIR and GIT_WORK_TREE for a folder that holds a .git; GIT_DIR=.git for one that does not
+    (the working folder is the root), so git searches neither the parents nor the folder itself as
+    a bare repository and finds none. Raises ValueError with the outside refusal otherwise."""
+    shadow = _git_shadow_for(repo_root)
+    return (shadow.env if shadow is not None else {"GIT_DIR": ".git"}), shadow
+
+
+# Decision 7 of the git isolation (the owner, 2026-12-03): git on Windows walks through a junction
+# when it lists or searches untracked files, so in a folder that holds a link to a folder outside it
+# (git_shadow.outside_folder_link, walked once per folder in this process) git status, git ls-files
+# and git grep get the outside refusal; every other subcommand runs. git on Linux and macOS takes a
+# symbolic link to a folder as one entry and does not walk it. The Workbench refuses the same.
+_UNTRACKED_WALKERS = frozenset({"status", "ls-files", "grep"})
+_REFUSES_LINKED_FOLDERS = _WINDOWS
+
+
+def _walks_a_link_outside(repo_root: str, subcommand: str) -> bool:
+    """Whether git's subcommand would walk a folder link of the root that leads outside it; a walk
+    that fails counts as one that does."""
+    if not (_REFUSES_LINKED_FOLDERS and subcommand in _UNTRACKED_WALKERS):
+        return False
+    try:
+        return _shadow_builder_of_process().links_outside(os.path.realpath(repo_root))
+    except Exception:
+        return True
+
+
+_C_QUOTED = {7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 34: '"', 92: "\\"}
+
+
+def _c_quoted(text: str) -> str:
+    """text as git's quote_c_style writes it between double quotes with core.quotePath on (git
+    check-ignore -v, a path with a byte outside printable ASCII): a double quote and a backslash
+    escaped, a control character by its letter or in octal, every byte of UTF-8 from 0x7f in
+    octal. The Workbench's cQuoted is the same."""
+    return "".join(
+        "\\" + _C_QUOTED[byte]
+        if byte in _C_QUOTED
+        else f"\\{byte:03o}"
+        if byte < 0x20 or byte >= 0x7F
+        else chr(byte)
+        for byte in text.encode("utf-8", "surrogatepass")
+    )
+
+
+def _as_read(text: str) -> str:
+    """text as the Bash tool reads git's UTF-8 bytes of it: _run_program decodes git's output in
+    the encoding a text stream gets by default (the locale's, or UTF-8 in UTF-8 mode)."""
+    import io
+
+    try:
+        return text.encode("utf-8").decode(io.TextIOWrapper(io.BytesIO()).encoding)
+    except (UnicodeError, LookupError):
+        return text
+
+
+def _generation_spellings(shadow) -> set[str]:
+    """Every spelling of the tool's own git directory git may print: as GIT_DIR names it, with
+    either separator, relative to the folder (git rev-parse --shared-index-path), C-quoted, and as
+    the Bash tool decodes git's bytes of each."""
+    spellings = {shadow.git_dir, shadow.generation}
+    try:
+        spellings.add(os.path.relpath(shadow.generation, shadow.work_tree))
+    except ValueError:
+        pass  # Windows: another drive, so git prints no relative path.
+    spellings |= {s.replace("\\", "/") for s in spellings} | {
+        s.replace("/", "\\") for s in spellings
+    }
+    spellings |= {_c_quoted(s) for s in spellings}
+    spellings |= {_as_read(s) for s in spellings}
+    return spellings
+
+
+def _without_generation(text: str, shadow) -> str:
+    """git's answer with the tool's own git directory written as .git, as git writes a repository's
+    own: a reply never holds the tool's temporary folder, in any spelling git prints of it
+    (_generation_spellings; on Windows in any letter case, since git may print the folder's
+    canonical case)."""
+    flags = re.IGNORECASE if _WINDOWS else 0
+    for spelling in sorted(_generation_spellings(shadow), key=len, reverse=True):
+        text = re.sub(re.escape(spelling), ".git", text, flags=flags)
+    return text
 
 
 def _validate_bash(repo_root: str, command: str) -> list[str]:
@@ -619,6 +884,8 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
         _check_file_list_option(args[0], argument)
         _check_bash_argument(repo_root, argument, args[0])
     _check_git_grep_pager(args)
+    _check_git_blame_files(repo_root, args)
+    _check_git_options(args)
     return _harden_git(args) if args[0] == "git" else args
 
 
@@ -677,8 +944,18 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env.update(_temporary_folder(os.environ))
     env["GIT_TERMINAL_PROMPT"] = "0"
     env = with_program_search(env)
+    shadow = None
     if args[0] == "git":
-        env = _git_environment(env)
+        try:
+            located, shadow = _git_location(repo_root)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        # The command passed the validator, so its second word is git's subcommand.
+        if _walks_a_link_outside(repo_root, shlex.split(command)[1]):
+            return f"Error: {_OUTSIDE}"
+        env = _git_environment(
+            {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, **located}
+        )
     try:
         result = _run_program(
             args,
@@ -693,7 +970,10 @@ def _tool_bash(repo_root: str, command: str) -> str:
         return "Error: command timed out"
     except OSError as exc:
         return f"Error: {exc}"
-    return (result.stdout + result.stderr)[:_MAX_TOOL_OUTPUT]
+    output = result.stdout + result.stderr
+    if shadow is not None:
+        output = _without_generation(output, shadow)
+    return output[:_MAX_TOOL_OUTPUT]
 
 
 def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn") -> str:

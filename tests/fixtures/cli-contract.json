@@ -2331,6 +2331,179 @@
   "aws": {
    "arguments": [],
    "commands": {
+    "ip-ranges": {
+     "arguments": [
+      {
+       "choices": null,
+       "default": null,
+       "dest": "region",
+       "flags": [
+        "--region"
+       ],
+       "help": "AWS region, repeatable (default: THREATLINT_AWS_REGION, then awsRegion in ~/.threatlint/org.json, then us-west-2)",
+       "hidden": false,
+       "kind": "AppendAction",
+       "metavar": "REGION",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "include_global",
+       "flags": [
+        "--include-global"
+       ],
+       "help": "Also include GLOBAL ranges (CloudFront edge, Route 53, Global Accelerator) that serve every region",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "service",
+       "flags": [
+        "--service"
+       ],
+       "help": "Only ranges a service uses, for example EC2 or S3; repeatable (default: all services). With --mine, adds to the services found in use",
+       "hidden": false,
+       "kind": "AppendAction",
+       "metavar": "SERVICE",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "both",
+        "resources",
+        "services"
+       ],
+       "default": null,
+       "dest": "mine",
+       "flags": [
+        "--mine"
+       ],
+       "help": "Only what your AWS account uses, read-only: your resources' public IPs and the ranges of the services it is found using (both, the default), or just resources or services",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": "?",
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "aws_profile",
+       "flags": [
+        "--aws-profile"
+       ],
+       "help": "AWS CLI profile for --mine (default: THREATLINT_AWS_PROFILE, then awsProfile in ~/.threatlint/org.json, then the AWS CLI default credentials)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "PROFILE",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "4",
+        "6",
+        "all"
+       ],
+       "default": "all",
+       "dest": "ip_version",
+       "flags": [
+        "--ip-version"
+       ],
+       "help": "Address family (default: all)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "collapse",
+       "flags": [
+        "--collapse"
+       ],
+       "help": "Merge adjacent and nested prefixes into the fewest CIDRs, for firewall rules",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "csv",
+        "json",
+        "text"
+       ],
+       "default": "text",
+       "dest": "format",
+       "flags": [
+        "--format"
+       ],
+       "help": "text: one CIDR per line (default); json; csv",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "input",
+       "flags": [
+        "--input"
+       ],
+       "help": "Read a saved copy of ip-ranges.json instead of downloading https://ip-ranges.amazonaws.com/ip-ranges.json",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "FILE",
+       "nargs": null,
+       "required": false,
+       "type": "Path"
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output",
+       "flags": [
+        "-o",
+        "--output"
+       ],
+       "help": "Write to FILE instead of standard output",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "FILE",
+       "nargs": null,
+       "required": false,
+       "type": "Path"
+      }
+     ],
+     "commands": {},
+     "defaults": {},
+     "description": "List the public IP ranges AWS publishes for every service in a region. Each range is both a destination of egress to AWS and a source of AWS-originated ingress. With --mine, list only what your AWS account uses: its own public addresses and the ranges of the services it runs.",
+     "epilog": null,
+     "exclusive": [],
+     "summary": "List every public AWS IP range (ingress and egress) the services of a region use"
+    },
     "login": {
      "arguments": [
       {
@@ -2691,6 +2864,241 @@
    "epilog": null,
    "exclusive": [],
    "summary": "Set up Bitbucket Cloud or Data Center credentials"
+  },
+  "code-scan": {
+   "arguments": [
+    {
+     "choices": null,
+     "default": null,
+     "dest": "paths",
+     "flags": [],
+     "help": "Files or folders to scan, relative to --repo (default: the whole repository)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "PATH",
+     "nargs": "*",
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": ".",
+     "dest": "repo",
+     "flags": [
+      "--repo"
+     ],
+     "help": "Repository to scan (default: current directory)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "DIR",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "model",
+     "flags": [
+      "--model"
+     ],
+     "help": "Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; claude-opus-5-5 for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "MODEL",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": [
+      "bedrock",
+      "claude",
+      "claude-code",
+      "codex",
+      "copilot",
+      "daybreak",
+      "daybreak-bedrock",
+      "gemini",
+      "lmstudio",
+      "openai"
+     ],
+     "default": "lmstudio",
+     "dest": "provider",
+     "flags": [
+      "--provider"
+     ],
+     "help": "LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "PROVIDER",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": false,
+     "dest": "daybreak_blue",
+     "flags": [
+      "--daybreak-blue"
+     ],
+     "help": "Enable approved Daybreak Blue access for --provider codex (uses gpt-6-sol unless --model is set)",
+     "hidden": false,
+     "kind": "StoreTrueAction",
+     "metavar": null,
+     "nargs": 0,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "api_key",
+     "flags": [
+      "--api-key"
+     ],
+     "help": "API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "KEY",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "bedrock_region",
+     "flags": [
+      "--bedrock-region"
+     ],
+     "help": "Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "REGION",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": "http://localhost:1234/v1",
+     "dest": "base_url",
+     "flags": [
+      "--base-url"
+     ],
+     "help": "LM Studio API base URL (default: http://localhost:1234/v1)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "URL",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": 1,
+     "dest": "passes",
+     "flags": [
+      "--passes"
+     ],
+     "help": "Independent model passes over the same snapshot; each finding records how many reported it (1\u20135, default 1)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": null,
+     "nargs": null,
+     "required": false,
+     "type": "int"
+    },
+    {
+     "choices": null,
+     "default": "",
+     "dest": "focus",
+     "flags": [
+      "--focus"
+     ],
+     "help": "Weaknesses or components to prioritise, for example 'authorization, SSRF'",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "TEXT",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "merge",
+     "flags": [
+      "--merge"
+     ],
+     "help": "Add the findings to this `threatlint security-scanner scan` JSON result",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "SCAN_JSON",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": "threatlint-code-scan.json",
+     "dest": "output",
+     "flags": [
+      "--output"
+     ],
+     "help": "JSON result to write (default: threatlint-code-scan.json in the current directory)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "FILE",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "sarif",
+     "flags": [
+      "--sarif"
+     ],
+     "help": "Also write SARIF 2.1.0 (one run per engine) for GitHub code scanning or another SARIF consumer",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "FILE",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": [
+      "critical",
+      "high",
+      "low",
+      "medium",
+      "none"
+     ],
+     "default": "none",
+     "dest": "fail_on",
+     "flags": [
+      "--fail-on"
+     ],
+     "help": "Exit 1 when a model finding meets this severity (default: none; model results vary between runs)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": null,
+     "nargs": null,
+     "required": false,
+     "type": null
+    }
+   ],
+   "commands": {},
+   "defaults": {},
+   "description": null,
+   "epilog": null,
+   "exclusive": [],
+   "summary": "Scan code with a model: non-deterministic findings that add to your existing scanners"
   },
   "detect-xshell": {
    "aliases": [

@@ -24,8 +24,12 @@ const { defaultModel } = require('../lib/model-policy.cjs');
 const { normalizeEffort } = require('../lib/effort.cjs');
 const { credentialSources } = require('../lib/model-catalog.cjs');
 const { loadPatched } = require('./helpers/patched-module.cjs');
+const { primeCopilotModels } = require('./helpers/copilot-models.cjs');
 const { unhandledRejectionsDuring, barrier } = require('./helpers/concurrent-probes.cjs');
 const { HttpError } = require('../lib/http.cjs');
+
+// Copilot runs look up how Copilot serves their model; the catalog already knows, so no request leaves the process.
+before(() => primeCopilotModels({ m: 'chat-completions', 'gpt-6-sol': 'responses' }));
 
 const WEB = path.resolve(__dirname, '..');
 const LIB = path.join(WEB, 'lib');
@@ -589,6 +593,18 @@ const dispatched = (provider, changes = {}) => ({
 });
 
 describe('Feature: runModel sends each provider to its own adapter', () => {
+  it('Scenario: Given Copilot settings for a model Copilot serves only through its Responses API when runModel runs then the Responses adapter is called with the Copilot key, host and headers and no access program', async () => {
+    const { pipeline, calls } = recordingPipeline();
+    const settings = providerRequest({ ...SESSION, provider: 'copilot', model: 'gpt-6-sol' });
+    assert.equal(await pipeline.runModel(runArgs(settings)), 'report from runResponses');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(pick(calls[0].args, [...ROUTED, 'provider']), {
+      ...dispatched('copilot', { model: 'gpt-6-sol' }),
+      headers: COPILOT_HEADERS,
+      provider: 'copilot',
+    });
+  });
+
   it('Scenario: Given session-key settings for each provider and no override when runModel runs then exactly its own adapter is called with its own arguments', async () => {
     for (const [provider, [runner, changes]] of Object.entries(DISPATCH)) {
       const { pipeline, calls } = recordingPipeline();

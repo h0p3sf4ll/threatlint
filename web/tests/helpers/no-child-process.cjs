@@ -58,6 +58,38 @@
  * one module and prints where it came from. The -c forms may follow the interpreter options -P and
  * -u, which the Workbench's own children pass.
  *
+ * icacls. The builder of the review tools' own git directory (web/lib/git-shadow.cjs
+ * protectFolder) gives its base folder an owner-only access list on Windows with two icacls calls,
+ * started by its bare name. Exactly those calls are allowed without permit(): icacls by its bare
+ * name, started directly (never in a shell string), the folder an absolute path inside the run's
+ * temporary folder, with first the folder, '/reset' and '/L' and nothing else (which removes every
+ * explicit entry of that one folder and lets it inherit its parent's; GitHub's Windows runner gives
+ * a new folder explicit copies of its parent's entries, which the grant alone keeps), then the
+ * folder, the five words of OWNER_ONLY_GRANT and '/L' and nothing else. Each changes that one
+ * folder's access list (no /T) and starts nothing. '/L' makes icacls act on the entry the folder's
+ * path names itself: icacls follows a symbolic link to a folder without it (measured; it never
+ * follows a junction), so neither call is allowed without it. The builder then reads that list back
+ * with a third call, also allowed: icacls by its bare name, started directly, with the folder,
+ * '/save' and the file 'access-list' directly in that folder (no /T), with or without a closing
+ * '/L', which writes that one folder's access list as SDDL into that file and changes nothing (the
+ * tests read lists that way too). The builder reads the lists of the folders it may make its base
+ * in, and of each folder above them, into its private folder (git-shadow.cjs readAccessListInto):
+ * icacls by its bare name, started directly, with an absolute folder (anywhere: the call only reads
+ * its list), '/save', a file named access-list-<16 hex digits> inside the run's temporary folder,
+ * and '/L', nothing else, which writes that folder's list into that one file and changes nothing.
+ * One test-only form is allowed too: icacls by its
+ * bare name, started directly, with the folder and '/inheritance:d' and nothing else (no /T), which
+ * turns that one folder's inherited entries into explicit copies of them, the state GitHub's
+ * Windows runner gives every folder made in its TEMP; git-shadow.test.cjs reproduces the runner's
+ * refused base with it. Any other icacls call is refused.
+ *
+ * whoami. The same builder reads the user's own SID once per builder on Windows
+ * (git-shadow.cjs currentUserSid): whoami started directly by its absolute path
+ * <SystemRoot>\System32\whoami.exe (SystemRoot as this process sees it), with exactly '/user',
+ * '/fo', 'csv' and '/nh', which prints the user's name and SID and changes nothing. Any other
+ * whoami call (a bare name, which PATH could resolve to another whoami, other words, one in a
+ * shell string) is refused.
+ *
  * Signals. Ending a process needs no new process, so the guard also wraps process.kill. A test may
  * send signal 0 (a probe that ends nothing) to any id; any signal to a child this guard let start
  * that has not exited (its id, or minus its id for its group: Playwright ends its browser's group
@@ -196,6 +228,108 @@ function pythonProblem(args) {
     `python ${args.slice(0, 3).join(' ')}, which is not the bundled md_to_pdf.py or the ` +
     'threatlint one-pager command, the only Python a test may run'
   );
+}
+
+// The owner-only access list git-shadow.cjs protectFolder gives the builder's base on Windows,
+// word for word (read in the commit that added this rule): no inherited entry, full control for
+// SYSTEM, Administrators and the folder's owner.
+const OWNER_ONLY_GRANT = Object.freeze([
+  '/inheritance:r',
+  '/grant:r',
+  '*S-1-5-18:(OI)(CI)F',
+  '*S-1-5-32-544:(OI)(CI)F',
+  '*S-1-3-4:(OI)(CI)F',
+]);
+
+// The file git-shadow.cjs readAccessList saves the base's access list into, directly in the base.
+const ACCESS_LIST_FILE = 'access-list';
+// The closing word of the builder's icacls calls: act on the entry the path names, not through a
+// symbolic link (see the header).
+const ON_THE_ENTRY = '/L';
+
+/** True for icacls's read-back form: the folder, '/save' and folder/access-list, nothing else. */
+function isReadBack(args) {
+  if (args.length !== 3 || args[1] !== '/save' || typeof args[2] !== 'string') return false;
+  if (!isAbsoluteEntry(args[2])) return false;
+  return path.resolve(args[2]) === path.resolve(String(args[0]), ACCESS_LIST_FILE);
+}
+
+// The file git-shadow.cjs readAccessListInto saves a folder's access list into, in its private
+// folder (see the header).
+const SAVED_LIST = /^access-list-[0-9a-f]{16}$/;
+
+/**
+ * True for the builder's read of a folder's list into its private folder: an absolute folder,
+ * '/save', a file named SAVED_LIST inside the run's temporary folder, and '/L', nothing else.
+ */
+function isSavedInto(args) {
+  if (args.length !== 4 || args[1] !== '/save' || args[3] !== ON_THE_ENTRY) return false;
+  const [folder, , file] = args.map(String);
+  if (!isAbsoluteEntry(folder) || !isAbsoluteEntry(file) || !SAVED_LIST.test(path.basename(file)))
+    return false;
+  return insideTemporary(file);
+}
+
+/** Whether a file's real location is inside the run's temporary folder (not the folder itself). */
+function insideTemporary(file) {
+  const real = realLocation(file);
+  const temporary = temporaryFolder();
+  const relative = real && temporary ? path.relative(temporary, real) : '';
+  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+// What git-shadow.cjs currentUserSid gives whoami (see the header).
+const WHOAMI_ARGS = Object.freeze(['/user', '/fo', 'csv', '/nh']);
+
+/**
+ * Why a whoami call is not the builder's read of the user's SID (see the header), or null: started
+ * directly by <SystemRoot>\System32\whoami.exe with exactly WHOAMI_ARGS.
+ */
+function whoamiProblem(file, args, direct) {
+  const refused = "whoami other than the git builder's read of the user's SID";
+  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+  if (!direct || !root || !isAbsoluteEntry(String(file))) return refused;
+  if (!samePath(String(file), path.join(root, 'System32', 'whoami.exe'))) return refused;
+  if (args.length !== WHOAMI_ARGS.length || args.some((word, at) => word !== WHOAMI_ARGS[at]))
+    return refused;
+  return null;
+}
+
+/**
+ * True for the test-only form that turns one folder's inherited entries into explicit copies: the
+ * folder and '/inheritance:d', nothing else (see the header).
+ */
+function isExplicitCopies(args) {
+  return args.length === 2 && args[1] === '/inheritance:d';
+}
+
+/**
+ * Why an icacls call is not the builder's owner-only grant (its /reset, then OWNER_ONLY_GRANT) or
+ * its read-back, nor the test-only explicit-copies form (see the header), or null. file is what the
+ * call starts, args its arguments.
+ */
+function icaclsProblem(file, args) {
+  const refused =
+    "icacls other than the git builder's owner-only grant on a folder in the run's temporary folder";
+  if (String(file).toLowerCase() !== 'icacls') return refused;
+  // The read of a folder's list into the private folder: the file is judged, not the folder.
+  if (isSavedInto(args)) return null;
+  // The builder's /reset and grant end with /L, its read-back may (see the header).
+  const closed = args.length > 2 && args[args.length - 1] === ON_THE_ENTRY;
+  const words = closed ? args.slice(0, -1) : args;
+  const grant =
+    closed &&
+    words.length === OWNER_ONLY_GRANT.length + 1 &&
+    OWNER_ONLY_GRANT.every((word, index) => words[index + 1] === word);
+  const reset = closed && words.length === 2 && words[1] === '/reset';
+  if (!grant && !reset && !isReadBack(words) && !isExplicitCopies(args)) return refused;
+  const folder = args[0];
+  if (!isAbsoluteEntry(folder)) return refused;
+  const real = realLocation(folder);
+  const temporary = temporaryFolder();
+  const relative = real && temporary ? path.relative(temporary, real) : '';
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return refused;
+  return null;
 }
 
 // A made-up interpreter is a stub: an empty file or a short script. A Python-named file larger
@@ -638,6 +772,21 @@ function install() {
         if (NEVER.has(command.name)) {
           reasons.push(NEVER.get(command.name));
           return true;
+        }
+        // The git builder's owner-only grant (see the header), without permit(); every other icacls
+        // call is refused, one in a shell string included.
+        if (command.name === 'icacls') {
+          const problem = command.direct
+            ? icaclsProblem(file, command.args)
+            : icaclsProblem('', command.args);
+          if (problem) reasons.push(problem);
+          return problem !== null;
+        }
+        // The git builder's read of the user's SID (see the header); every other whoami is refused.
+        if (command.name === 'whoami') {
+          const problem = whoamiProblem(file, command.args, command.direct);
+          if (problem) reasons.push(problem);
+          return problem !== null;
         }
         // A program named inside a shell string matches a name entry only. A file started directly
         // also matches an absolute entry by the path it spells or, spelled as a bare name no name

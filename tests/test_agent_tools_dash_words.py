@@ -62,7 +62,13 @@ CORPUS = [
     ("grep -rnF -e/../../ src", "outside"),
     # The same search written with the dots in brackets names no climb.
     ("grep -rn '[.][.]/[.][.]/[.][.]/etc/passwd' tests", "runs"),
-    # Inside the folder, options, and git, which confines its own pathspecs.
+    # A git word that starts with "-" and holds a slash is judged whole too, for every subcommand:
+    # git blame reads the work-tree copy of a path operand through a link in a leading folder.
+    ("git blame -- -up/outside.txt", "outside"),
+    ("git log -- -x/../../outside.txt", "outside"),
+    ("git blame -- -x/app.py", "runs"),
+    ("git log --since=2020/01/01", "runs"),
+    # Inside the folder, options, and a git word without a slash (a name git reads as a link).
     ("cat -- -in", "runs"),
     ("cat -- -notes", "runs"),
     ("cat -- -x/app.py", "runs"),

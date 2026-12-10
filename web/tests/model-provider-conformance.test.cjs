@@ -20,6 +20,10 @@ const { providerRequest, runModel } = require('../lib/pipeline.cjs');
 const { normalizeEffort } = require('../lib/effort.cjs');
 const { countMarkers } = require('./helpers/prompt-cache.cjs');
 const { loadPatched } = require('./helpers/patched-module.cjs');
+const { primeCopilotModels } = require('./helpers/copilot-models.cjs');
+
+// Copilot runs look up how Copilot serves their model; the catalog already knows, so no request leaves the process.
+before(() => primeCopilotModels({ m: 'chat-completions' }));
 
 const LIB = path.resolve(__dirname, '..', 'lib');
 const CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];

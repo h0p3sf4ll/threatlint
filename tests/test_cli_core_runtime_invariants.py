@@ -67,6 +67,7 @@ LATE_BUILT_INS = [
     "redteam",
     "assure",
     "security-scanner",
+    "code-scan",
     "detect-xshell",
     "detect-2shell",
     "detect-4shell",

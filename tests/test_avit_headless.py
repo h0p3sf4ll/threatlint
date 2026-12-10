@@ -775,7 +775,7 @@ def test_plain_avit_review_remains_report_only(monkeypatch, tmp_path):
         run_context, "_resolve_provider", lambda _args, **_kwargs: ("codex", "", "")
     )
     monkeypatch.setattr(cli, "_semgrep_version", lambda: "1.99")
-    monkeypatch.setattr(cli, "_git_output", lambda *_args: str(tmp_path))
+    monkeypatch.setattr(cli, "_review_root", lambda *_args: str(tmp_path))
     monkeypatch.setattr(cli, "_load_requested_avits", lambda *_args: ("AVIT", "finding"))
     monkeypatch.setattr(codex_cli, "run_agent", lambda *_args, **_kwargs: "# Report\n")
     monkeypatch.setattr(cli, "_save_report", lambda *_args: tmp_path / "report.md")

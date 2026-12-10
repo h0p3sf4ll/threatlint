@@ -402,13 +402,23 @@ CORPUS = [
     # it is an operand the program opens): it holds a slash, or names something that exists, a
     # link included (on the form Win32 reads, which an MSYS2 program follows for a word with
     # backslashes and no slash, and -x need not exist). One that leaves the folder is refused at
-    # every root, after "--" or before it. git confines its own pathspecs.
+    # every root, after "--" or before it. A git word that starts with "-" and holds a separator
+    # is judged as a whole relative path too (git blame opens a path operand through a link in a
+    # leading folder), read the Win32 way, so this one leaves an ordinary folder and stays inside
+    # a drive's root, as "git log -- ../c/x" does.
     ("cat -- -x/../../c/Windows/win.ini", "outside", "outside"),
     ("cat -- -x/../../../Windows/win.ini", "outside", "outside"),
     ("grep -rn x -- -x/../../c/Users", "outside", "outside"),
     ("head -n 1 -- -n/../../c/x", "outside", "outside"),
     ("cat -- -x/app.py", "runs", "runs"),
-    ("git log -- -x/../../c/x", "runs", "runs"),
+    ("git log -- -x/../../c/x", "outside", "runs"),
+    # The same with backslashes, a word that names nothing that exists: judged too, because it
+    # starts with "-" and holds a separator.
+    ("git log -- '-x\\..\\..\\nothere'", "outside", "runs"),
+    # A git word that does not start with "-" is judged as every other word (a slash, "." or "..",
+    # or something that exists): one with backslashes and no slash that names nothing is not
+    # judged, as in the Workbench, and git finds nothing there either.
+    ("git log -- 'src\\..\\..\\nothere'", "runs", "runs"),
     ("cat -- '-x\\..\\..\\outside.txt'", "outside", "outside"),
     ("head -n 1 -- '-nope\\..\\..\\outside.txt'", "outside", "outside"),
     ("grep -rn x -- '-x\\..\\..\\..\\Windows\\win.ini'", "outside", "outside"),

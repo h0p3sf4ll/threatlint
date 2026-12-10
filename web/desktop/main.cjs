@@ -219,6 +219,9 @@ else {
     .whenReady()
     .then(async () => {
       splash = createSplash();
+      // The PATH probe below and the Workbench's first require block this process for seconds on a cold
+      // start, and the splash cannot draw its first frame while they run: let it draw first.
+      await splash.painted;
       // Launched from Finder or the Dock, the app has a bare PATH; take the user's so Python, Semgrep, git, and node resolve.
       adoptUserPath({
         onLoginShell: found => {

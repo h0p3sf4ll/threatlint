@@ -311,9 +311,28 @@ async function runOpenAi({
   );
 }
 
+/** What to check when a Responses request fails or stops, by provider. */
+const RESPONSES_HINTS = Object.freeze({
+  daybreak: Object.freeze({
+    request: 'Check Daybreak Blue access, the OpenAI project API key, and model availability.',
+    stopped: 'Check Daybreak Blue access and the selected model.',
+  }),
+  'daybreak-bedrock': Object.freeze({
+    request: 'Check Bedrock Daybreak Blue access, the Bedrock API key, and region availability.',
+    stopped: 'Check Daybreak Blue access and the selected model.',
+  }),
+  copilot: Object.freeze({
+    request:
+      "Check Copilot access to the selected model, the GitHub token, and the plan's premium request quota.",
+    stopped: 'Check Copilot access and the selected model.',
+  }),
+});
+
 /** OpenAI's Daybreak access selector is a Responses API field, not a Chat Completions field.
  * Bedrock Daybreak uses the same API shape but must omit the OpenAI selector. The selector is sent only when
- * accessProgram is given (runModel passes it for daybreak alone); leaving it out sends none. */
+ * accessProgram is given (runModel passes it for daybreak alone); leaving it out sends none. Copilot serves some
+ * models only here, with its editor headers. A caller that names no provider gets the Daybreak wording its access
+ * program implies. */
 async function responsesTurn({
   baseUrl,
   model,
@@ -324,13 +343,18 @@ async function responsesTurn({
   signal,
   onEvent,
   accessProgram = '',
+  headers = {},
+  provider = '',
 }) {
   checkAbort(signal);
+  const hints = Object.hasOwn(RESPONSES_HINTS, provider)
+    ? RESPONSES_HINTS[provider]
+    : RESPONSES_HINTS[accessProgram ? 'daybreak' : 'daybreak-bedrock'];
   const response = await fetch(`${baseUrl}/responses`, {
     method: 'POST',
     signal,
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    headers: { 'Content-Type': 'application/json', ...headers, Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model,
       instructions: systemPrompt,
@@ -354,13 +378,7 @@ async function responsesTurn({
       'The model provider rate-limited this request or the plan quota is used up (HTTP 429). Wait, or choose another model or provider.',
     );
   if (!response.ok)
-    throw new Error(
-      `Model request failed (HTTP ${response.status}). ${
-        accessProgram
-          ? 'Check Daybreak Blue access, the OpenAI project API key, and model availability.'
-          : 'Check Bedrock Daybreak Blue access, the Bedrock API key, and region availability.'
-      }`,
-    );
+    throw new Error(`Model request failed (HTTP ${response.status}). ${hints.request}`);
   if (!response.body) throw new Error('The model returned no response stream');
   const decoder = new TextDecoder();
   let buffer = '',
@@ -386,9 +404,7 @@ async function responsesTurn({
       event.type === 'response.incomplete' ||
       event.type === 'error'
     ) {
-      throw new Error(
-        'The model stopped before completing the report. Check Daybreak Blue access and the selected model.',
-      );
+      throw new Error(`The model stopped before completing the report. ${hints.stopped}`);
     }
   }
   for await (const chunk of response.body) {
@@ -430,6 +446,8 @@ async function runResponses({
   maxIterations = DEFAULT_ITERATIONS,
   // Fails closed: a caller that leaves it out sends no access program (see responsesTurn).
   accessProgram = '',
+  headers = {},
+  provider = '',
 }) {
   const content = images.length
     ? [
@@ -454,6 +472,8 @@ async function runResponses({
       signal,
       onEvent,
       accessProgram,
+      headers,
+      provider,
     });
     // In stateless mode, replay every output item, including encrypted reasoning state.
     input.push(...turn.output);
