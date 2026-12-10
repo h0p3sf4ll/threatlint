@@ -390,8 +390,8 @@ def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs
 
 # `python3 -m` puts the working directory first on sys.path, so pip starts in a fresh empty
 # folder under TMPDIR: a pip/ package the checkout commits at its root is not found from there.
-# (A PYTHONPATH that names the checkout still reaches it.) -I is not used, because it would also
-# switch off the user site, where pip installs on agents without root.
+# PYTHONPATH is the other way to the checkout (next scenario). -I is not used, because it would
+# also switch off the user site, where pip installs on agents without root.
 @NEEDS_BASH_AND_GIT
 @pytest.mark.parametrize("which", sorted(PIP_STEPS))
 def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_in_an_empty_folder(
@@ -405,6 +405,26 @@ def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_i
     assert where.startswith(_as_bash_sees_it(ci, ci["tmpdir"]) + "/")
     assert where != _as_bash_sees_it(ci, ci["checkout"])
     assert listing == []
+
+
+# A pipeline may set PYTHONPATH to its workspace (a workflow env of ${{ github.workspace }}, a
+# GitLab variable of $CI_PROJECT_DIR, an Azure step variable), and Python reads PYTHONPATH before
+# site-packages. pip therefore starts without PYTHONPATH; the user site stays on.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pythonpath_names_a_checkout_with_a_planted_pip_when_pip_installs_the_client_then_it_does_not_run(
+    ci, which
+):
+    _plant_pip(ci)
+    ci["env"]["PYTHONPATH"] = str(ci["checkout"])
+
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, argv, listing = _pip_call(ci)
+    assert argv == PIP_ARGV
+    assert listing == []
+    assert list(ci["markers"].iterdir()) == []
 
 
 @NEEDS_BASH_AND_GIT

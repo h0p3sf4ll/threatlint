@@ -231,7 +231,7 @@ runs:
         TL_REPORT: ${{ steps.resolve.outputs.report }}
       run: |
         set -euo pipefail
-        pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -m pip install --quiet --disable-pip-version-check openai)
+        pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && env -u PYTHONPATH python3 -m pip install --quiet --disable-pip-version-check openai)
         args=(--mode "$TL_MODE" --provider "$TL_PROVIDER" --output "$TL_REPORT")
         [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
         [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")
