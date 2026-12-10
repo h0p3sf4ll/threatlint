@@ -427,7 +427,7 @@
                 "AGENT_TEMPDIRECTORY": "$(Agent.TempDirectory)",
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}"
               },
-              "script": "sha256:322ecd8be3df57118fb1324b7c8f4e436af7429d1201a7c001cc033747f0a3dc",
+              "script": "sha256:dea0964c65f778b49c73993be5532010a9d63ae36311bd646523317bf662d6ed",
               "target": {
                 "settableVariables": "none"
               }
@@ -439,7 +439,7 @@
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
               "displayName": "Push fix branch",
-              "script": "sha256:7904bc1cdd13953814cde63aefe84b45ed01053a63e17a19c8c1af3d4b8b61c9"
+              "script": "sha256:6d2c9bb99e849d519a268115786a35eef4b91bf1982af6dc85c43a742630b1cb"
             },
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
@@ -448,7 +448,7 @@
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
                 "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
               },
-              "script": "sha256:3a77ab5c95b6da3dff15cde1d66a52b296a0fef22c22da9f2ee210b62a2e313b"
+              "script": "sha256:88209df77ba328d394db8846b91a381cee8f4f934aa0d0f248c0e119957d888b"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",

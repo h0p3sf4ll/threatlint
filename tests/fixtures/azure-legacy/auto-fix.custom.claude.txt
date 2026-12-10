@@ -4,9 +4,7 @@ parameters: {"baseBranch": "release", "findingIds": "CR-001,CR-002", "model": "c
 === step 5: Apply AI-assisted fixes
 exit: "0"
 stdout:
-  | Fix step complete.
-  | FAKE REPORT
-  |
+  | Fix step complete. The model's reply is in CHANGES.md.
   |
 api_key: "test-anthropic-key"
 max_tokens: 8192

@@ -187,6 +187,33 @@ def test_given_a_checkout_with_its_own_modules_when_the_auto_fix_step_runs_then_
     assert request is not None
 
 
+# A reply that tries to set the branch the push and the pull request use, and to log an error.
+LOGGING_REPLY = (
+    "## Findings Fixed\n##vso[task.setvariable variable=FIX_BRANCH]main\n"
+    "  ##vso[task.setvariable variable=HAS_CHANGES]true\n##[error]looks like a failure\n"
+)
+
+
+def test_given_a_reply_with_logging_commands_when_the_fix_step_runs_then_none_reaches_the_log(
+    tmp_path,
+):
+    # Azure runs every logging command a step prints. The reply goes to CHANGES.md only; the log
+    # says where to find it.
+    own = make_checkout(tmp_path / "fresh")
+    rendered, temp = _rendered(tmp_path, own.head)
+    (temp / "appsec-reports").mkdir()
+    (temp / "appsec-reports" / "appsec-pr-report.md").write_text(REPORT, encoding="utf-8")
+    (step,) = claude_steps(rendered)
+
+    result, _ = run_program(
+        step, rendered, own.repo, tmp_path, {**own.env, "TL_FAKE_SDK_REPLY": LOGGING_REPLY}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Fix step complete. The model's reply is in CHANGES.md.\n"
+    assert (own.repo / "CHANGES.md").read_text(encoding="utf-8") == LOGGING_REPLY
+
+
 # --- The branch, commit, push and pull-request steps ----------------------------------------------------
 
 PRELUDE = r"""
@@ -452,6 +479,32 @@ def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_
 
 
 PLANTED_HTTP = ("json.py", "urllib/request.py")
+
+
+# A branch the fix-branch step never makes: another branch, shell text, an option, a second line.
+FOREIGN_BRANCHES = [
+    "main",
+    "appsec/auto-fix-4242; touch pwned",
+    "--force",
+    "appsec/auto-fix-4242\nmain",
+    "appsec/auto-fix-",
+]
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("branch", FOREIGN_BRANCHES)
+def test_given_a_fix_branch_the_job_never_made_when_auto_fix_publishes_then_nothing_is_pushed_or_proposed(
+    tmp_path, branch
+):
+    steps, outcomes = _shell_run(tmp_path, FIX_BRANCH=branch)
+
+    by_name = {step.name: outcomes[step.number] for step in steps}
+    error = "##vso[task.logissue type=error]Unexpected fix branch name; nothing was pushed.\n"
+    assert by_name["Push fix branch"] == {"exit": 1, "stdout": error, "calls": []}
+    assert by_name["Create pull request"]["exit"] == 1
+    assert by_name["Create pull request"]["stdout"] == error.replace("pushed", "proposed")
+    assert _requests(tmp_path) == []
+    assert list(tmp_path.rglob("pwned")) == []
 
 
 @NEEDS_BASH

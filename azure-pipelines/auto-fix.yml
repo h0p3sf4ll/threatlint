@@ -146,8 +146,8 @@ jobs:
               f.write(response)
           subprocess.run(['git', 'add', '-u'], check=True)
           subprocess.run(['git', 'add', 'CHANGES.md'], check=True)
-          print("Fix step complete.")
-          print(response[:2000])
+          # The reply is not printed: Azure would run any ##vso[ logging command in it.
+          print("Fix step complete. The model's reply is in CHANGES.md.")
           PYEOF
         displayName: Apply AI-assisted fixes
         target:
@@ -174,7 +174,11 @@ jobs:
           if [ "$(HAS_CHANGES)" != "true" ]; then
             echo "No changes — skipping push and PR."; exit 0
           fi
-          git push origin "$(FIX_BRANCH)"
+          # FIX_BRANCH is the name the fix-branch step made, or the push stops.
+          if [[ ! "$FIX_BRANCH" =~ ^appsec/auto-fix-[0-9]+$ ]]; then
+            echo "##vso[task.logissue type=error]Unexpected fix branch name; nothing was pushed."; exit 1
+          fi
+          git push origin "$FIX_BRANCH"
         displayName: Push fix branch
         condition: eq(variables['HAS_CHANGES'], 'true')
 
@@ -185,8 +189,11 @@ jobs:
           import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
           # The line above takes the working directory, the caller's checkout, off sys.path: a json.py
           # or urllib/ it holds must not run with the job token in the environment.
-          import json, os, sys, urllib.error, urllib.request
+          import json, os, re, sys, urllib.error, urllib.request
 
+          if not re.fullmatch(r'appsec/auto-fix-[0-9]+', os.environ.get('FIX_BRANCH', '')):
+              print('##vso[task.logissue type=error]Unexpected fix branch name; nothing was proposed.')
+              sys.exit(1)
           build = os.environ['BUILD_BUILDID']
           url = (f"{os.environ['SYSTEM_TEAMFOUNDATIONCOLLECTIONURI']}{os.environ['SYSTEM_TEAMPROJECT']}"
                  f"/_apis/git/repositories/{os.environ['BUILD_REPOSITORY_ID']}/pullrequests?api-version=7.1")

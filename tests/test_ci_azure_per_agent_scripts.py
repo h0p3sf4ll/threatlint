@@ -298,7 +298,7 @@ class _Messages:
     def create(self, **request):
         with open(os.environ["TL_FAKE_SDK_LOG"], "w", encoding="utf-8") as handle:
             json.dump({"api_key": self._api_key, **request}, handle)
-        return _Message("FAKE REPORT\\n")
+        return _Message(os.environ.get("TL_FAKE_SDK_REPLY", "FAKE REPORT\\n"))
 
 
 class Anthropic:
