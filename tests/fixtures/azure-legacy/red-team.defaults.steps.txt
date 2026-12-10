@@ -2,10 +2,10 @@
 parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "CRITICAL", "model": "", "provider": "claude", "target": "", "threatlintRepository": "threatlint"}
 
 === step 3: Install Anthropic SDK
-env: {}
+env: {"TL_MODEL": ""}
 
 === step 5: Install OpenAI SDK
-env: {}
+env: {"TL_MODEL": ""}
 
 === step 6: Run red team (OpenAI / GitHub Models)
 env: {"GH_TOKEN": "test-ado-job-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude", "TL_MODEL": "", "TL_TARGET": ""}

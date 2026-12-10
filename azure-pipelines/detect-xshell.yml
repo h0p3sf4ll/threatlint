@@ -92,11 +92,14 @@ jobs:
         displayName: Use Python 3.12
 
       - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
           if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
             echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
           fi
           python3 -m pip install --quiet "$TL_ROOT"
         displayName: Install Threatlint
+        env:
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
           args=(scan --path . --format markdown --output "$DETECTOR_REPORT")

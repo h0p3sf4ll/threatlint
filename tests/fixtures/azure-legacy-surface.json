@@ -27,7 +27,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -47,7 +50,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -214,7 +220,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -234,7 +243,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -505,7 +517,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -525,7 +540,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -692,7 +710,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -712,7 +733,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -884,7 +908,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -904,7 +931,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1077,7 +1107,10 @@
             },
             {
               "displayName": "Install Threatlint",
-              "script": "sha256:30d80652c122083a21ea18a475cbed2d1e4c4479254204f952d110ab8751c53d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:a93923236115c39e4fb3526f60e39dda803e71aa441430ca39ee80c44e31702a"
             },
             {
               "displayName": "Run deterministic *-Shell detector",
@@ -1300,7 +1333,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1320,7 +1356,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1487,7 +1526,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1506,7 +1548,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1672,7 +1717,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1692,7 +1740,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1864,7 +1915,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1884,7 +1938,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -2051,7 +2108,10 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -2072,7 +2132,10 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",

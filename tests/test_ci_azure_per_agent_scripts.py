@@ -751,6 +751,74 @@ def test_given_no_threatlint_checkout_when_the_first_script_runs_then_it_fails_n
         ), step.name
 
 
+MODEL_CHECK = re.compile(r'if \[\[ -n "\$TL_MODEL" && ! "\$TL_MODEL" =~ (\S+) \]\]')
+# A model name the provider never uses: a newline that starts a logging command, shell text, an
+# option, and more than 120 characters.
+REFUSED_MODELS = [
+    "gpt-4o\n##vso[task.setvariable variable=TL_ROOT]/tmp/elsewhere",
+    "m;touch pwned",
+    "x --dangerously-skip-permissions",
+    "m" * 121,
+]
+ACCEPTED_MODELS = ["", "claude-opus-5-5", "org/model_v1.2:latest@x", "-dash-first"]
+
+
+def _first_scripts(stem, rendered):
+    return [step for step in rendered.steps if step.name in FIRST_SCRIPTS.get(stem, SDK_INSTALLS)]
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_a_model_name_when_the_first_script_runs_then_only_the_steps_template_pattern_passes(
+    stem, tmp_path
+):
+    # The same check as templates/threatlint-steps.yml, before anything is installed or run.
+    own = fresh_checkout(tmp_path)
+    for model in REFUSED_MODELS + ACCEPTED_MODELS:
+        run = tmp_path / f"model-{len(model)}-{abs(hash(model))}"
+        rendered, _, _ = prepare(stem, "defaults", run, own, overrides={"model": model})
+        firsts = _first_scripts(stem, rendered)
+
+        outcomes = run_shell_steps(firsts, rendered, own.repo, run, own.env)
+
+        assert len(firsts) == len(FIRST_SCRIPTS.get(stem, SDK_INSTALLS))
+        for step in firsts:
+            outcome = outcomes[step.number]
+            if model in REFUSED_MODELS:
+                assert outcome == {
+                    "exit": 1,
+                    "stdout": "##vso[task.logissue type=error]Invalid model name\n",
+                    "calls": [],
+                }, (step.name, model)
+            else:
+                assert outcome["exit"] == 0, (step.name, model, outcome)
+                assert outcome["calls"], (step.name, model)
+        assert list(run.rglob("pwned")) == []
+
+
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_a_per_agent_pipeline_when_its_model_check_is_read_then_it_is_the_steps_template_one(
+    stem,
+):
+    steps_template = (ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml").read_text(
+        encoding="utf-8"
+    )
+    (reference,) = MODEL_CHECK.findall(steps_template)
+    rendered = render(
+        pipeline_document(stem),
+        stem,
+        parameter_values(pipeline_document(stem), stem, "defaults"),
+        {},
+    )
+
+    firsts = _first_scripts(stem, rendered)
+
+    assert reference == "^[A-Za-z0-9._:/@-]{1,120}$"
+    for step in firsts:
+        assert MODEL_CHECK.findall(step.script) == [reference], step.name
+        assert step.env["TL_MODEL"] == "", step.name
+
+
 WORK_ITEM_STEP = "Create ADO work items for findings"
 WORK_ITEM_WARNING = "##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.\n"
 

@@ -2,7 +2,7 @@
 parameters: {"createWorkItems": true, "failOn": "high", "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "threatlintRepository": "threatlint"}
 
 === step 4: Install Threatlint
-env: {}
+env: {"TL_MODEL": "custom-model-1"}
 
 === step 5: Run deterministic *-Shell detector
 env: {"TL_FAIL_ON": "high"}

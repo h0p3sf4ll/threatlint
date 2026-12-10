@@ -2,7 +2,7 @@
 parameters: {"createWorkItems": false, "failOn": "none", "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
 
 === step 4: Install Threatlint
-env: {}
+env: {"TL_MODEL": ""}
 
 === step 5: Run deterministic *-Shell detector
 env: {"TL_FAIL_ON": "none"}

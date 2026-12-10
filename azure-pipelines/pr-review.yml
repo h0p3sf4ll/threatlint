@@ -78,12 +78,15 @@ jobs:
       # ─── Claude (anthropics/claude-code-action not available in ADO;
       #     use Anthropic API directly via Python) ─────────────────────────
       - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
           if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
             echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
           fi
           pip install anthropic
         displayName: Install Anthropic SDK
         condition: eq('${{ parameters.provider }}', 'claude')
+        env:
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
           python3 - << 'PYEOF'
@@ -140,12 +143,15 @@ jobs:
 
       # ─── OpenAI / GitHub Models ──────────────────────────────────────────
       - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
           if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
             echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
           fi
           pip install openai
         displayName: Install OpenAI SDK
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+        env:
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
           BASE=$(git merge-base HEAD "origin/$SYSTEM_PULLREQUEST_TARGETBRANCH" 2>/dev/null || echo "HEAD~1")

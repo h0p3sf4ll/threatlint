@@ -2,10 +2,10 @@
 parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
 
 === step 3: Install Anthropic SDK
-env: {}
+env: {"TL_MODEL": ""}
 
 === step 5: Install OpenAI SDK
-env: {}
+env: {"TL_MODEL": ""}
 
 === step 6: Run PR security review (OpenAI / GitHub Models)
 env: {"GH_TOKEN": "test-ado-job-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude", "TL_MODEL": ""}
