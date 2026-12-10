@@ -97,13 +97,14 @@ _IMPORT_PIP = "import importlib.util as u; s = u.find_spec('pip'); s and __impor
 
 
 def _shim(tmp_path):
-    """python3 first on PATH. It fails closed: a call with any argument `pip` (or `-mpip`, or a
-    `pip.` submodule), whatever flags come before it, is recorded and answered with $PIP_STATUS,
+    """python3 first on PATH. It fails closed: a call with any argument `pip` or a `pip.`
+    submodule, or a flag cluster that ends in `mpip` or `mpip.<submodule>` (`-mpip`, `-Empip`,
+    `-sEmpip.__main__`), whatever flags come before it, is recorded and answered with $PIP_STATUS,
     so no real pip ever starts. Before answering, `pip` is imported with the single-letter flags
-    given before it (-E, -I, -s, ...) the way `-m` would find it (the working directory first
-    unless -I, then PYTHONPATH unless -E or -I, then site-packages), so a planted pip/ package runs
-    and writes its marker while a real pip only defines its functions. Only a call without `pip`
-    runs this interpreter."""
+    given before it (-E, -I, -s, ..., also when clustered as in -Em or -Empip) the way `-m` would
+    find it (the working directory first unless -I, then PYTHONPATH unless -E or -I, then
+    site-packages), so a planted pip/ package runs and writes its marker while a real pip only
+    defines its functions. Only a call without `pip` runs this interpreter."""
     shims = tmp_path / "bin"
     shims.mkdir()
     shim = shims / "python3"
@@ -113,16 +114,28 @@ def _shim(tmp_path):
         "flags=\n"
         'for arg in "$@"; do\n'
         '  case "$arg" in\n'
-        "  pip | -mpip | pip.*)\n"
-        '    { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
-        '    ls -A > "$PIP_LOG.listing"\n'
-        f'    "{executable}" -B $flags -c "{_IMPORT_PIP}"\n'
-        '    exit "${PIP_STATUS:-0}"\n'
+        # Long options are not passed on.
+        "  --*) continue ;;\n"
+        "  -?*)\n"
+        # The letters before the first option that takes a value (-m, -c, -X, -W) are flags, and
+        # only clusters of the lookup flags this fake models are passed on.
+        '    lead="${arg%%[cmWX]*}"\n'
+        '    case "$lead" in\n'
+        "    - | -*[!BEIPSqsu]*) ;;\n"
+        '    *) flags="$flags $lead" ;;\n'
+        "    esac\n"
+        '    case "$arg" in\n'
+        "    -*mpip | -*mpip.*) ;;\n"
+        "    *) continue ;;\n"
+        "    esac\n"
         "    ;;\n"
-        # Options that take a value (-m, -c, -X, -W) and long options are not passed on.
-        "  - | -*[!BEIPSqsu]*) ;;\n"
-        '  -?*) flags="$flags $arg" ;;\n'
+        "  pip | pip.*) ;;\n"
+        "  *) continue ;;\n"
         "  esac\n"
+        '  { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
+        '  ls -A > "$PIP_LOG.listing"\n'
+        f'  "{executable}" -B $flags -c "{_IMPORT_PIP}"\n'
+        '  exit "${PIP_STATUS:-0}"\n'
         "done\n"
         f'exec "{executable}" "$@"\n',
         encoding="utf-8",
@@ -394,8 +407,9 @@ def _pip_recorded(ci):
 
 # The fake python3 must model the lookup, or the scenarios below would pass whatever the steps do:
 # -E and -s ignore PYTHON* variables or the user site but not the working directory, so a planted
-# pip there still runs; -I leaves the working directory out. Whatever the flags before `pip`, the
-# call is recorded and answered with $PIP_STATUS. The argument is --version, so even a fake that
+# pip there still runs; -I leaves the working directory out. Whatever the flags before `pip`, and
+# whether they are clustered with -m and pip (-Em pip, -Empip, -mpip.__main__) or not, the call is
+# recorded and answered with $PIP_STATUS. The argument is --version, so even a fake that
 # let the call through would start no install.
 PIP_FORMS = [
     ("-m pip", ["pip.ran"]),
@@ -403,6 +417,11 @@ PIP_FORMS = [
     ("-s -E -m pip", ["pip.ran"]),
     ("-I -m pip", []),
     ("-mpip", ["pip.ran"]),
+    ("-Em pip", ["pip.ran"]),
+    ("-Empip", ["pip.ran"]),
+    ("-sEmpip", ["pip.ran"]),
+    ("-Impip", []),
+    ("-mpip.__main__", ["pip.ran"]),
 ]
 
 
@@ -435,6 +454,11 @@ PIP_FORMS_FROM_AN_EMPTY_FOLDER = [
     ("-E -m pip", []),
     ("-s -E -m pip", []),
     ("-I -m pip", []),
+    ("-Em pip", []),
+    ("-Empip", []),
+    ("-sEmpip", []),
+    ("-Impip", []),
+    ("-mpip.__main__", ["pip.ran"]),
 ]
 
 
