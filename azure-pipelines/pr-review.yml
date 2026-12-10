@@ -46,12 +46,25 @@ jobs:
     pool:
       vmImage: ubuntu-latest
     timeoutInMinutes: 25
+    # Read-only: a step whose output carries model, report or caller text could otherwise print
+    # ##vso[task.setvariable] and move the helpers (TL_ROOT), the report or the gate for every
+    # later step.
     variables:
-      REPORT_FILE: $(Agent.TempDirectory)/appsec-pr-report.md
-      PROVIDER: ${{ parameters.provider }}
-      GATE_SEVERITY: ${{ parameters.gateSeverity }}
-      GATE_MODE: ${{ parameters.gateMode }}
-      TL_ROOT: $(Pipeline.Workspace)/s/.threatlint
+      - name: REPORT_FILE
+        value: $(Agent.TempDirectory)/appsec-pr-report.md
+        readonly: true
+      - name: PROVIDER
+        value: ${{ parameters.provider }}
+        readonly: true
+      - name: GATE_SEVERITY
+        value: ${{ parameters.gateSeverity }}
+        readonly: true
+      - name: GATE_MODE
+        value: ${{ parameters.gateMode }}
+        readonly: true
+      - name: TL_ROOT
+        value: $(Pipeline.Workspace)/s/.threatlint
+        readonly: true
 
     steps:
       - checkout: self
@@ -118,6 +131,8 @@ jobs:
         displayName: Run PR security review (Claude)
         workingDirectory: $(Pipeline.Workspace)/s/source
         condition: eq('${{ parameters.provider }}', 'claude')
+        target:
+          settableVariables: none  # its output can carry model or caller text
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           REPORT_FILE: $(REPORT_FILE)
@@ -144,6 +159,8 @@ jobs:
         displayName: Run PR security review (OpenAI / GitHub Models)
         workingDirectory: $(Pipeline.Workspace)/s/source
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+        target:
+          settableVariables: none  # its output can carry model or caller text
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
@@ -187,6 +204,8 @@ jobs:
             --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
+        target:
+          settableVariables: none  # it prints the report's finding titles
 
       # ─── Create ADO work items (optional) ────────────────────────────────
       - script: |

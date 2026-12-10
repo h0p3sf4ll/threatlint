@@ -148,6 +148,8 @@ steps:
         npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" "${args[@]}" > "$TL_REPORT"
         echo "Report written: $(wc -c < "$TL_REPORT") bytes"
       displayName: 'Threatlint: run ${{ parameters.agent }} (Claude)'
+      target:
+        settableVariables: none  # the agent's output reaches the log
       env:
         ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
         TL_AGENT: ${{ parameters.agent }}
@@ -172,6 +174,8 @@ steps:
         cd "$TL_SOURCE"
         python3 "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}"
       displayName: 'Threatlint: run ${{ parameters.agent }} (${{ parameters.provider }})'
+      target:
+        settableVariables: none  # its output can carry model or caller text
       env:
         OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
         GH_TOKEN: ${{ parameters.githubToken }}
@@ -259,6 +263,8 @@ steps:
         python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
       displayName: 'Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+'
       condition: always()
+      target:
+        settableVariables: none  # it prints the report's finding titles
       env:
         TL_ROOT: ${{ parameters.threatlintPath }}
         TL_GATE_MODE: ${{ parameters.gateMode }}

@@ -150,6 +150,8 @@ jobs:
           print(response[:2000])
           PYEOF
         displayName: Apply AI-assisted fixes
+        target:
+          settableVariables: none  # its output can carry model or caller text
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           AGENT_TEMPDIRECTORY: $(Agent.TempDirectory)

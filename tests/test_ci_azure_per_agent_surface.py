@@ -466,6 +466,14 @@ def pipeline_document(stem, caller=None):
     return compose(AZURE / f"{stem}.yml", caller)
 
 
+def job_variables(job):
+    """A job's variables as {name: value}, written as a mapping or as a list of `- name:` items."""
+    declared = job.get("variables") or {}
+    if isinstance(declared, list):
+        return {item["name"]: item["value"] for item in declared}
+    return dict(declared)
+
+
 def current_surface():
     return {
         "files": {
@@ -553,7 +561,7 @@ def test_given_a_per_agent_pipeline_when_read_then_its_helpers_come_from_the_pin
         "path": "s/source",
     }
     assert job["steps"][1] == THREATLINT_CHECKOUT
-    assert job["variables"]["TL_ROOT"] == "$(Pipeline.Workspace)/s/.threatlint"
+    assert job_variables(job)["TL_ROOT"] == "$(Pipeline.Workspace)/s/.threatlint"
     for step in scripts:
         name = step["displayName"]
         helpers = re.findall(r"python3 (\"?[^\s\"]+\.py)", step["script"])
@@ -565,6 +573,24 @@ def test_given_a_per_agent_pipeline_when_read_then_its_helpers_come_from_the_pin
     if stem == "detect-xshell":
         (install,) = [step for step in scripts if step["displayName"] == "Install Threatlint"]
         assert install["script"].endswith('python3 -m pip install --quiet "$TL_ROOT"\n')
+
+
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_a_per_agent_pipeline_when_its_job_variables_are_read_then_each_is_read_only(stem):
+    # Azure runs every `##vso[task.setvariable variable=TL_ROOT]...` line a step prints, and the
+    # model's text, a report or a caller's value can carry one. A read-only variable keeps its
+    # value for every later step, so the helpers, the report and the gate stay where the job put
+    # them. The renderer does not run logging commands, so the declaration is pinned here and
+    # Azure's refusal is on the owner's preview checklist.
+    (job,) = pipeline_document(stem)["jobs"]
+
+    declared = job["variables"]
+
+    assert isinstance(declared, list)
+    assert {"TL_ROOT", "REPORT_FILE", "GATE_SEVERITY"} <= {item["name"] for item in declared}
+    for item in declared:
+        assert sorted(item) == ["name", "readonly", "value"], item
+        assert item["readonly"] == "true", item["name"]
 
 
 def test_given_chain_findings_usage_note_when_read_then_each_job_id_it_names_still_exists():

@@ -39,6 +39,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -57,6 +60,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:b90d60a438691db19bb825f70991c70d52db37c282eabca982358c49d975454b",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -82,7 +88,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -91,13 +100,33 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-api-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-api-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -197,6 +226,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -215,6 +247,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:d154737134d9837c490424e7e667f152c62dd09c00c5ee5bc3593a641215f684",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -240,7 +275,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -249,13 +287,33 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-auth-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-auth-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -357,7 +415,10 @@
                 "AGENT_TEMPDIRECTORY": "$(Agent.TempDirectory)",
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}"
               },
-              "script": "sha256:322ecd8be3df57118fb1324b7c8f4e436af7429d1201a7c001cc033747f0a3dc"
+              "script": "sha256:322ecd8be3df57118fb1324b7c8f4e436af7429d1201a7c001cc033747f0a3dc",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "displayName": "Commit fixes",
@@ -456,6 +517,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -474,6 +538,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:08cfdacc49b68fe48f69abc37f3a8660084f21e6be55de95afb026a248d4d306",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -499,7 +566,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -508,13 +578,33 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-cicd-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-cicd-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -614,6 +704,9 @@
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
               "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -632,6 +725,9 @@
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
               "script": "sha256:02bdc599eb3d719130a2d45ebeb3f08f0c64ebcb2330961eb73ac1762aaa788c",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -657,7 +753,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -666,13 +765,33 @@
             }
           ],
           "timeoutInMinutes": "25",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-compliance-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-compliance-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -777,6 +896,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -795,6 +917,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:f5ef4d01f40be4b9b86cd398cf007bf9e4d5f5264ea991706f741ab0f1ff6042",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -820,7 +945,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -829,13 +957,33 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-dep-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-dep-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -937,6 +1085,9 @@
                 "TL_FAIL_ON": "${{ parameters.failOn }}"
               },
               "script": "sha256:b1d638c1b735f76c5f86a6c565b6cc81c7a35941073bc9f4cfea2d4c8a80a7b0",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -953,7 +1104,10 @@
                 "REPORT_FILE": "$(REPORT_FILE)",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:9d0f2cfe87783d56d01ac26f0c1e32c244bdbb01a3cbfb5299648f046eee7350"
+              "script": "sha256:9d0f2cfe87783d56d01ac26f0c1e32c244bdbb01a3cbfb5299648f046eee7350",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -970,6 +1124,9 @@
                 "TL_MODEL": "${{ parameters.model }}"
               },
               "script": "sha256:712acc6509853d0809e47f29206e2866c7a0e334b6c68feccf489006b41fc9b3",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1000,7 +1157,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1009,14 +1169,38 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "DETECTOR_REPORT": "$(Agent.TempDirectory)/appsec-xshell-detector.md",
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-xshell-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "DETECTOR_REPORT",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-xshell-detector.md"
+            },
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-xshell-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -1128,6 +1312,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1146,6 +1333,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:5d8a553eb765a9e8d4cb1537813c0a548feec0ece9495742a6793aa8ac351774",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1171,7 +1361,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1180,13 +1373,33 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-iac-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-iac-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -1285,6 +1498,9 @@
                 "TL_MODEL": "${{ parameters.model }}"
               },
               "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1302,6 +1518,9 @@
                 "TL_MODEL": "${{ parameters.model }}"
               },
               "script": "sha256:b929a0efd75dea6a00c4ec0daa4548f6d9a8c7fbebfceb9edd27ee2beba7f13f",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1327,7 +1546,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:6168ae9456ddf1fa4773356331522be3fd834ac2755e36fdeaf84661758a6f0c"
+              "script": "sha256:6168ae9456ddf1fa4773356331522be3fd834ac2755e36fdeaf84661758a6f0c",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1336,13 +1558,33 @@
             }
           ],
           "timeoutInMinutes": "25",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-pr-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-pr-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -1442,6 +1684,9 @@
                 "TL_TARGET": "${{ parameters.target }}"
               },
               "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1460,6 +1705,9 @@
                 "TL_TARGET": "${{ parameters.target }}"
               },
               "script": "sha256:ff3d6fcc47c0d741a68d5ab19d0d3bbd39d15021530b1a1e287e4147589a4db1",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1485,7 +1733,10 @@
             {
               "condition": "always()",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:a5d32f1d58c6206268ea888829ae302e3f3e424b36142239bd3a441bd3aefb79"
+              "script": "sha256:a5d32f1d58c6206268ea888829ae302e3f3e424b36142239bd3a441bd3aefb79",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1494,13 +1745,33 @@
             }
           ],
           "timeoutInMinutes": "30",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-redteam-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-redteam-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -1605,6 +1876,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1623,6 +1897,9 @@
                 "TL_TARGET": ""
               },
               "script": "sha256:d46e3fccef7f46a6fbf1cf012bce0794d250983b6208704602ebf2ee77d97621",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1648,7 +1925,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1657,13 +1937,33 @@
             }
           ],
           "timeoutInMinutes": "20",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-secrets-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-secrets-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [
@@ -1764,6 +2064,9 @@
                 "TL_TARGET": "${{ parameters.target }}"
               },
               "script": "sha256:b90241eeced95bf9020dbed3e5b868ded3a3f2dca2a477cb3c7d100ad68b17f5",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1783,6 +2086,9 @@
                 "TL_TARGET": "${{ parameters.target }}"
               },
               "script": "sha256:2b4448acd9fa21c1cce3b71472c924b3c99ad07f4488273d82a7a3fc60fe63dd",
+              "target": {
+                "settableVariables": "none"
+              },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
@@ -1808,7 +2114,10 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "settableVariables": "none"
+              }
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1817,13 +2126,33 @@
             }
           ],
           "timeoutInMinutes": "30",
-          "variables": {
-            "GATE_MODE": "${{ parameters.gateMode }}",
-            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
-            "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-threat-report.md",
-            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
-          }
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-threat-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
         }
       ],
       "parameters": [

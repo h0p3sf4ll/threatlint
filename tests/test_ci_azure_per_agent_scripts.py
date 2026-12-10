@@ -40,7 +40,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from test_ci_azure_per_agent_surface import PER_AGENT, ROOT, UPDATE, pipeline_document
+from test_ci_azure_per_agent_surface import (
+    PER_AGENT,
+    ROOT,
+    UPDATE,
+    job_variables,
+    pipeline_document,
+)
 from test_ci_other_pipelines_invariants import BASH, NEEDS_BASH
 
 GOLDENS = ROOT / "tests" / "fixtures" / "azure-legacy"
@@ -142,7 +148,7 @@ def render(document, stem, values, system):
     """The job's script steps as the agent would start them."""
     (job,) = document["jobs"]
     variables = dict(system)
-    for name, value in (job.get("variables") or {}).items():
+    for name, value in job_variables(job).items():
         variables[name] = run_time(compile_time(value, values), system)
     # Every variable but a secret reaches scripts as an upper-case environment variable too.
     exported = {

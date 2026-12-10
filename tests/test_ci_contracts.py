@@ -874,6 +874,27 @@ def diff_base_problems(text):
     return ["falls back to HEAD~1 without --quiet --verify"] if unverified else []
 
 
+# A step that runs the model, or prints model, report or caller text. Azure runs every logging
+# command a step prints, so a `##vso[task.setvariable ...]` line in that text would change a job
+# variable for every later step (TL_ROOT, the report, the gate).
+SPEAKS_FOR_OTHERS = re.compile(
+    r"anthropic\.Anthropic\(|@anthropic-ai/claude-code|threatlint detect-xshell"
+    r"|python3 \"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
+)
+SETTABLE = re.compile(r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +settableVariables:")
+
+
+def settable_problems(text):
+    """An Azure step that runs the model or prints its, the report's or a caller's text names the
+    variables it may set (`target: settableVariables:`), none where it sets none."""
+    problems = []
+    for inline, block in nested_blocks(text, "script|bash", item=True):
+        if SPEAKS_FOR_OTHERS.search(f"{inline}\n{block}") and not SETTABLE.search(block):
+            name = re.search(r"(?m)^ *displayName:[ \t]*(\S.*)$", block)
+            problems.append(f"{_scalar(name[1]) if name else 'a step'} can set any variable")
+    return problems
+
+
 # --- Contracts: which variants each applies to, and its checker --------------------------------
 
 
@@ -954,6 +975,7 @@ CONTRACTS = {
     "script-root": (_everywhere, _script_root),
     "tools": (_everywhere, _tools),
     "diff-base": (_everywhere, lambda v, text: diff_base_problems(text)),
+    "settable": (_kind("azure"), lambda v, text: settable_problems(text)),
 }
 CASES = [
     (variant.name, contract)
@@ -1008,6 +1030,10 @@ DRIFT = {
     # directory, with SYSTEM_ACCESSTOKEN and the provider keys in its env, so a json.py there runs
     # first. Owner: the package isolation's P1-7b, which gives this line -I.
     ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
+    # The reply step runs threatlint_chat.py, which prints the model's answer, with no restriction
+    # on the variables it may set. Owner: the decision-9 Part 1 package (P1-7b), which owns this
+    # template; the per-agent pipelines and the steps template already restrict theirs.
+    ("azure-pr-chat", "settable"): ["Threatlint: reply to PR comment can set any variable"],
     # The detector's own threshold has no "low", and provider "none" runs the detector alone.
     ("azure-detect-xshell", "vocabulary"): [
         "fail_on: none|medium|high|critical",
@@ -1638,6 +1664,22 @@ MUTATIONS = [
         "git rev-parse HEAD~1",
         ["falls back to HEAD~1 without --quiet --verify"],
     ),
+    (
+        "azure-steps",
+        "settable",
+        "      condition: always()\n      target:\n        settableVariables: none",
+        "      condition: always()\n      timeoutInMinutes: 5",
+        [
+            "Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+ can set any variable"
+        ],
+    ),
+    (
+        "azure-red-team",
+        "settable",
+        "        condition: always()\n        target:\n          settableVariables: none",
+        "        condition: always()",
+        ["Gate on severity threshold can set any variable"],
+    ),
     # threatlint-ref is required with no default; a branch default would be reported again.
     (
         "github-reusable",
@@ -1909,6 +1951,51 @@ UNSEEN_PROGRAMS = {
     "a program in a here-string": ("python3 <<< 'import json'\n", STDIN_PROBLEM),
 }
 
+# Each kind of step that runs the model or prints its text, with no `target: settableVariables:`.
+UNLIMITED_STEPS = """\
+steps:
+  - script: |
+      python3 - << 'PYEOF'
+      client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+      PYEOF
+    displayName: Run review (Claude)
+  - script: |
+      python3 "$TL_ROOT/.github/scripts/appsec_api.py" --mode pr-review
+    displayName: Run review (OpenAI)
+    target:
+      container: host
+  - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate
+  - script: threatlint detect-xshell scan --path .
+    displayName: 'Detect'
+  - bash: npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt"
+    displayName: "Run Claude Code"
+  - bash: python3 "$TL_ROOT/.github/scripts/threatlint_chat.py" --platform azure-devops
+"""
+LIMITED_STEPS = """\
+steps:
+  - script: |
+      python3 - << 'PYEOF'
+      client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+      PYEOF
+    displayName: Run review (Claude)
+    target:
+      settableVariables: none
+  - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate
+    target:
+      container: host
+      settableVariables:
+        - GATE_RESULT
+  - script: |
+      if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then exit 1; fi
+      pip install anthropic
+    displayName: Install Anthropic SDK
+  - bash: |
+      spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
+    displayName: Resolve the mode
+"""
+
 
 BROKEN = {
     "an agent the registry does not know": (
@@ -2143,6 +2230,17 @@ BROKEN = {
         lambda: diff_base_problems('base="$(git rev-parse HEAD~1 2>/dev/null || echo "$head")"'),
         ["falls back to HEAD~1 without --quiet --verify"],
     ),
+    "steps that run the model or print its text with no limit on the variables they set": (
+        lambda: settable_problems(UNLIMITED_STEPS),
+        [
+            "Run review (Claude) can set any variable",
+            "Run review (OpenAI) can set any variable",
+            "Gate can set any variable",
+            "Detect can set any variable",
+            "Run Claude Code can set any variable",
+            "a step can set any variable",
+        ],
+    ),
 }
 
 
@@ -2219,6 +2317,9 @@ SOUND = {
     ),
     "helper scripts from the pinned checkout": lambda: script_root_problems(
         SOUND_AZURE + SOUND_RUNNER_STEP
+    ),
+    "model and report steps that name what they may set, and steps that only check for files": (
+        lambda: settable_problems(LIMITED_STEPS)
     ),
     "a verified fallback, a merge base, and HEAD~1 as a word": lambda: diff_base_problems(
         'base="$(git rev-parse --quiet --verify HEAD~1 || echo "$head")"\n'
