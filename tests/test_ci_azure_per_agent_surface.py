@@ -252,6 +252,8 @@ def load(path):
 INTERNAL_TEMPLATE = "templates/internal-per-agent-job.yml"
 FOLLOWED = (INTERNAL_TEMPLATE,)
 EXPRESSION = re.compile(r"\$\{\{\s*parameters\.(\w+)\s*\}\}")
+# Any compile-time `${{ }}` or runtime `$[ ]` expression (one level of brackets inside).
+OTHER_EXPRESSION = re.compile(r"\$\{\{.*?\}\}|\$\[(?:[^\[\]]|\[[^\[\]]*\])*\]", re.S)
 
 
 def _supplied(argument, caller):
@@ -293,7 +295,9 @@ def _arguments(template, passed, where, caller=None):
 
 
 def _refuse_other_expressions(text):
-    if "${{" in EXPRESSION.sub("", text):
+    """Only `${{ parameters.X }}` is evaluated: any other expression fails the read."""
+    rest = EXPRESSION.sub("", text)
+    if "${{" in rest or "$[" in rest:
         raise YamlSubsetError(f"an expression the reader does not evaluate: {text}")
 
 
@@ -303,7 +307,10 @@ def insert(node, values):
         _refuse_other_expressions(node)
         whole = EXPRESSION.fullmatch(node)
         if whole:
-            return values[whole[1]]
+            value = values[whole[1]]
+            if isinstance(value, str):
+                _refuse_other_expressions(value)
+            return value
         return EXPRESSION.sub(lambda found: _inserted(values[found[1]]), node)
     if isinstance(node, dict):
         for key in node:
@@ -317,6 +324,8 @@ def insert(node, values):
 def _inserted(value):
     if not isinstance(value, str):
         raise YamlSubsetError(f"a value that is not text inserted into text: {value!r}")
+    # The template's own lines are checked where they are read; a value is checked here.
+    _refuse_other_expressions(value)
     return value
 
 
@@ -605,6 +614,15 @@ def test_given_the_azure_folder_when_listed_then_the_reader_covers_every_hand_wr
 
 
 WRAPPED = tuple(stem for stem in PER_AGENT if _followed_jobs(load(AZURE / f"{stem}.yml")))
+MACRO_LIKE = re.compile(r"\$\([A-Za-z_][\w.]*\)")
+
+
+def azure_expansions(text):
+    """What Azure would expand in `text`: `$(Name)` macros, every `${{ }}` compile-time expression
+    (parameters, variables, conditionals) and every `$[ ]` runtime expression."""
+    found = MACRO_LIKE.findall(text)
+    found += OTHER_EXPRESSION.findall(text)
+    return found
 
 
 @pytest.mark.parametrize("stem", WRAPPED)
@@ -616,11 +634,29 @@ def test_given_a_wrapper_when_its_model_text_is_read_then_azure_has_nothing_to_e
 
     # Azure expands a $(Name) macro anywhere in a script, so text the model reads must hold none;
     # the only expressions in it are the wrapper's own parameters, where they stood before.
-    assert MACRO_LIKE.findall(model_text) == []
-    assert set(EXPRESSION.findall(model_text)) <= {"frameworks", "target"}
+    unexpected = [
+        found
+        for found in azure_expansions(model_text)
+        if EXPRESSION.fullmatch(found) is None
+        or EXPRESSION.fullmatch(found)[1] not in {"frameworks", "target"}
+    ]
+    assert unexpected == []
 
 
-MACRO_LIKE = re.compile(r"\$\([A-Za-z_][\w.]*\)")
+@pytest.mark.parametrize(
+    "value",
+    [
+        "${{ variables['System.AccessToken'] }}",
+        "${{ if eq(parameters.target, '') }}",
+        "$[ variables['System.AccessToken'] ]",
+        "$(System.AccessToken)",
+    ],
+    ids=["variables-expression", "conditional-expression", "runtime-expression", "macro"],
+)
+def test_given_model_text_with_an_expression_when_the_guard_reads_it_then_it_is_reported(value):
+    model_text = f"prompt = f'''Focus on {value}'''"
+
+    assert azure_expansions(model_text) == [value]
 
 
 def test_given_the_per_agent_pipelines_when_read_then_eight_wrap_the_internal_template():
@@ -779,6 +815,41 @@ def test_given_a_wrapper_azure_would_refuse_or_the_reader_cannot_follow_when_com
     with pytest.raises(YamlSubsetError, match=message):
         compose(path)
     with pytest.raises(YamlSubsetError, match=message):
+        composed_text(path)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "echo ${{ variables['System.AccessToken'] }}",
+        "${{ if eq(parameters.model, '') }}",
+        "echo $[ variables['System.AccessToken'] ]",
+    ],
+    ids=["variables-expression", "conditional-expression", "runtime-expression"],
+)
+def test_given_a_wrapper_value_with_another_expression_when_composed_then_it_is_refused(
+    tmp_path, value
+):
+    # The template's own lines are checked; a value the wrapper inserts must be checked too, or an
+    # expression the reader does not evaluate would reach the composed pipeline unseen.
+    wrapper = SPEC_WRAPPER.replace('  echo "x"', f"  {value}")
+    path = _spec_files(tmp_path, wrapper)
+
+    with pytest.raises(YamlSubsetError, match="does not evaluate"):
+        compose(path)
+    with pytest.raises(YamlSubsetError, match="does not evaluate"):
+        composed_text(path)
+
+
+def test_given_a_wrapper_scalar_value_with_another_expression_when_composed_then_it_is_refused(
+    tmp_path,
+):
+    wrapper = SPEC_WRAPPER.replace("jobName: Demo", "jobName: ${{ variables.name }}")
+    path = _spec_files(tmp_path, wrapper)
+
+    with pytest.raises(YamlSubsetError, match="does not evaluate"):
+        compose(path)
+    with pytest.raises(YamlSubsetError, match="does not evaluate"):
         composed_text(path)
 
 
