@@ -1,0 +1,386 @@
+"""Feature: the CI runners' own Python does not import modules from the reviewed checkout.
+
+ci/threatlint-run.sh (GitLab, Bitbucket, Jenkins), .github/actions/threatlint/action.yml and
+azure-pipelines/templates/threatlint-steps.yml start python3 while the reviewed checkout is the
+working directory and a provider key or token may be in the environment. For `python3 -` (a
+heredoc on stdin), `python3 -c` and `python3 -m`, Python puts the working directory first on
+sys.path, so a module the reviewed repository commits at its root (secrets.py, argparse.py, a
+pip/ package) would be imported in place of the standard one. These scenarios run the real shell
+text with Git Bash or a POSIX bash in a throwaway repository: the mode lookup with the real
+python3 behind a shim and a fake appsec_api.py, and the pip install line with a python3 that
+records where pip would start and never runs a real pip. No network, model or scanner is used.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER = ROOT / "ci" / "threatlint-run.sh"
+ACTION = ROOT / ".github" / "actions" / "threatlint" / "action.yml"
+AZURE_STEPS = ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml"
+REAL_API = ROOT / ".github" / "scripts" / "appsec_api.py"
+AGENT = "appsec-code-reviewer"
+PIP_ARGV = ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "openai"]
+
+
+def _bash():
+    found = shutil.which("bash")
+    if not found:
+        return None
+    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
+    lowered = found.lower()
+    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
+        return None
+    return found
+
+
+BASH = _bash()
+GIT = shutil.which("git")
+NEEDS_BASH_AND_GIT = pytest.mark.skipif(
+    BASH is None or GIT is None,
+    reason="needs bash (Git Bash on Windows) and git to run the CI shell text in a throwaway repository",
+)
+
+
+def _literal_block(path, marker, key):
+    """The dedented YAML block scalar of the first `key` line after the `marker` line."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == marker)
+    header = next(i for i in range(start, len(lines)) if lines[i].strip().lstrip("- ") == key)
+    indent = len(lines[header]) - len(lines[header].lstrip(" -"))
+    body = []
+    for line in lines[header + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        body.append(line)
+    return textwrap.dedent("\n".join(body)) + "\n"
+
+
+# The real appsec_api.py imports argparse, secrets and subprocess before it puts its own folder
+# first on sys.path. The fake keeps that import header, the mode table the lookup reads, and
+# writes a report when it is run as the OpenAI / GitHub Models entry point.
+def _fake_api():
+    lines = REAL_API.read_text(encoding="utf-8").splitlines()
+    header = lines[: next(i for i, line in enumerate(lines) if line.startswith("_SCRIPT_DIR ="))]
+    return (
+        "\n".join(header)
+        + "\n\n_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n\n"
+        + 'if __name__ == "__main__":\n'
+        + '    output = sys.argv[sys.argv.index("--output") + 1]\n'
+        + '    with open(output, "w", encoding="utf-8") as report:\n'
+        + '        report.write("REPORT\\n")\n'
+    )
+
+
+# Stands in for a module the reviewed repository commits at its root: it records that it ran.
+PLANTED = """\
+import os
+
+with open(os.path.join(os.environ["PLANTED_MARKERS"], __name__ + ".ran"), "w") as marker:
+    marker.write("ran")
+"""
+PLANTED_NAMES = ("argparse", "secrets")
+
+
+def _shim(tmp_path):
+    """python3 first on PATH: `-m pip` is recorded and answered with $PIP_STATUS, anything else
+    runs this interpreter, so no real pip ever starts."""
+    shims = tmp_path / "bin"
+    shims.mkdir()
+    shim = shims / "python3"
+    executable = Path(sys.executable).as_posix()
+    shim.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then\n'
+        '  { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
+        '  ls -A > "$PIP_LOG.listing"\n'
+        '  exit "${PIP_STATUS:-0}"\n'
+        "fi\n"
+        f'exec "{executable}" "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    shim.chmod(0o755)
+    return shims
+
+
+@pytest.fixture
+def ci(tmp_path):
+    """A checkout with two commits, a Threatlint root holding the fake appsec_api.py, an empty
+    TMPDIR, and the environment every scenario shares."""
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        "[user]\n\tname = Isolation Test\n\temail = isolation@example.invalid\n"
+        "[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n"
+        "[init]\n\tdefaultBranch = main\n",
+        encoding="utf-8",
+    )
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
+    for name in ("SYSTEMROOT", "TEMP", "TMP"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    tmpdir = tmp_path / "tmpdir"
+    tmpdir.mkdir()
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    root = tmp_path / "threatlint"
+    scripts = root / ".github" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "appsec_api.py").write_text(_fake_api(), encoding="utf-8")
+    env.update(
+        {
+            "PATH": str(_shim(tmp_path)) + os.pathsep + env["PATH"],
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(tmp_path),
+            "TMPDIR": tmpdir.as_posix(),
+            "PLANTED_MARKERS": str(markers),
+            "PIP_LOG": (tmp_path / "pip.log").as_posix(),
+        }
+    )
+    for args in (
+        ("init", "-q"),
+        ("commit", "-q", "--allow-empty", "-m", "one"),
+        ("commit", "-q", "--allow-empty", "-m", "two"),
+    ):
+        subprocess.run(
+            [GIT, *args], cwd=checkout, env=env, capture_output=True, timeout=60, check=True
+        )
+    return {
+        "tmp": tmp_path,
+        "env": env,
+        "checkout": checkout,
+        "tmpdir": tmpdir,
+        "markers": markers,
+        "root": root,
+        "scripts": scripts,
+    }
+
+
+def _plant(ci):
+    for name in PLANTED_NAMES:
+        (ci["checkout"] / f"{name}.py").write_text(PLANTED, encoding="utf-8")
+
+
+def _as_bash_sees_it(ci, path):
+    command = [BASH, "-c", 'cd "$1" && pwd', "pwd", Path(path).as_posix()]
+    found = subprocess.run(command, capture_output=True, env=ci["env"], timeout=60, check=True)
+    return found.stdout.decode("utf-8").rstrip("\n")
+
+
+def _run(ci, body, **variables):
+    """Run shell text as its own script, with the checkout as the working directory."""
+    script = ci["tmp"] / "step.sh"
+    script.write_text(body, encoding="utf-8", newline="\n")
+    env = dict(ci["env"], **variables)
+    return subprocess.run(
+        [BASH, str(script)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=ci["checkout"],
+        timeout=120,
+        check=False,
+    )
+
+
+def _runner(ci, **variables):
+    body = RUNNER.read_text(encoding="utf-8")
+    variables = {
+        "TL_AGENT": AGENT,
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        "TL_OUTPUT_DIR": (ci["tmp"] / "out").as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **variables)
+
+
+def _action_resolve(ci):
+    body = _literal_block(ACTION, "id: resolve", "run: |")
+    variables = {
+        # GitHub sets every env key of the step, so an empty input arrives as "".
+        "TL_AGENT": AGENT,
+        "TL_PROVIDER": "claude",
+        "TL_SEVERITY": "high",
+        "TL_GATE_MODE": "warn",
+        "TL_BASE": "",
+        "TL_HEAD": "",
+        "TL_FINDINGS": "",
+        "TL_MODEL": "",
+        "TL_TURNS": "25",
+        "TL_SCRIPTS": ci["scripts"].as_posix(),
+        "EVENT_PR_BASE": "",
+        "EVENT_PR_HEAD": "",
+        "EVENT_PR_NUMBER": "",
+        "EVENT_BEFORE": "",
+        "GITHUB_SHA": "c" * 40,
+        "RUNNER_TEMP": ci["tmp"].as_posix(),
+        "GITHUB_OUTPUT": (ci["tmp"] / "github-output").as_posix(),
+    }
+    return _run(ci, body, **variables)
+
+
+def _azure_resolve(ci):
+    body = _literal_block(AZURE_STEPS, "steps:", "bash: |")
+    variables = {
+        "TL_AGENT": AGENT,
+        "TL_MODEL": "",
+        "TL_PROVIDER": "openai",
+        "TL_SEVERITY": "high",
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        "AGENT_TEMPDIRECTORY": ci["tmp"].as_posix(),
+    }
+    return _run(ci, body, **variables)
+
+
+def _mode(which, result, ci):
+    if which == "runner":
+        return result.stdout.split(" mode=", 1)[1].split(" ", 1)[0]
+    if which == "action":
+        output = (ci["tmp"] / "github-output").read_text(encoding="utf-8")
+        return dict(line.split("=", 1) for line in output.splitlines())["mode"]
+    return result.stdout.split("variable=TL_MODE]", 1)[1].split("\n", 1)[0]
+
+
+RESOLVERS = {
+    "runner": lambda ci: _runner(ci, TL_DRY_RUN="1"),
+    "action": _action_resolve,
+    "azure": _azure_resolve,
+}
+
+
+# Defect, pinned as it is today: the mode lookup is a `python3 -` heredoc that runs while the
+# checkout is the working directory (the runner has not changed directory yet; the action and
+# the Azure template start in the checkout), so modules the checkout plants at its root run.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(RESOLVERS))
+def test_given_a_checkout_that_plants_stdlib_modules_when_the_mode_is_resolved_then_they_run(
+    ci, which
+):
+    _plant(ci)
+
+    result = RESOLVERS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _mode(which, result, ci) == "pr-review"
+    ran = sorted(path.name for path in ci["markers"].iterdir())
+    assert ran == [f"{name}.ran" for name in PLANTED_NAMES]
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(RESOLVERS))
+def test_given_a_clean_checkout_when_the_mode_is_resolved_then_it_names_the_agents_mode(ci, which):
+    result = RESOLVERS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _mode(which, result, ci) == "pr-review"
+    assert list(ci["markers"].iterdir()) == []
+
+
+# ── pip ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _runner_openai(ci, **variables):
+    return _runner(ci, TL_PROVIDER="openai", TL_SARIF="false", TL_FAIL_ON="none", **variables)
+
+
+def _action_openai(ci, **variables):
+    marker = "- name: Run Threatlint agent (OpenAI / GitHub Models)"
+    body = _literal_block(ACTION, marker, "run: |")
+    values = {
+        "TL_PROVIDER": "openai",
+        "TL_MODEL": "",
+        "TL_TARGET": "",
+        "TL_FINDINGS": "",
+        "TL_SCRIPTS": ci["scripts"].as_posix(),
+        "TL_MODE": "pr-review",
+        "TL_BASE": "b" * 40,
+        "TL_HEAD": "c" * 40,
+        "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **values)
+
+
+def _azure_openai(ci, **variables):
+    marker = "- ${{ if ne(parameters.provider, 'claude') }}:"
+    body = _literal_block(AZURE_STEPS, marker, "bash: |")
+    values = {
+        "TL_PROVIDER": "openai",
+        "TL_MODEL": "",
+        "TL_TARGET": "",
+        "TL_FINDINGS": "",
+        "TL_MODE": "pr-review",
+        "TL_BASE": "b" * 40,
+        "TL_HEAD": "c" * 40,
+        "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **values)
+
+
+PIP_STEPS = {"runner": _runner_openai, "action": _action_openai, "azure": _azure_openai}
+
+
+def _pip_call(ci):
+    """(working directory, argv, what that directory held) of the recorded pip call."""
+    log = Path(ci["env"]["PIP_LOG"])
+    where, *argv = log.read_text(encoding="utf-8").splitlines()
+    listing = Path(str(log) + ".listing").read_text(encoding="utf-8").split()
+    return where, argv, listing
+
+
+# Defect, pinned as it is today: `python3 -m pip` starts in the checkout (the runner after its cd,
+# the action and the Azure template from the step's working directory), so a pip/ package the
+# checkout commits at its root would run instead of pip.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_in_the_checkout(
+    ci, which
+):
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    where, argv, listing = _pip_call(ci)
+    assert argv == PIP_ARGV
+    assert where == _as_bash_sees_it(ci, ci["checkout"])
+    assert ".git" in listing
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pip_fails_when_the_openai_step_runs_then_it_exits_with_pips_status_and_no_report(
+    ci, which
+):
+    result = PIP_STEPS[which](ci, PIP_STATUS="3")
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert not (ci["tmp"] / "report.md").exists()
+    assert not (ci["tmp"] / "out" / f"threatlint-{AGENT}.md").exists()
+    # Nothing is left in the temporary folder.
+    assert list(ci["tmpdir"].iterdir()) == []
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written_and_tmp_is_clean(
+    ci, which
+):
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = ci["tmp"] / ("out/threatlint-" + AGENT + ".md" if which == "runner" else "report.md")
+    assert report.read_text(encoding="utf-8") == "REPORT\n"
+    assert list(ci["tmpdir"].iterdir()) == []
