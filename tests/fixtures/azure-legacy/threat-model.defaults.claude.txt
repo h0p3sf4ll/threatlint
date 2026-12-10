@@ -1,0 +1,87 @@
+# azure-pipelines/threat-model.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": false, "deep": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "target": ""}
+
+=== step 3: Run threat model (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "claude-opus-5-5"
+system: "You are an expert application security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | Target: auto-discover and select highest-risk component
+  |
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## README.md
+  | ```
+  | # Synthetic service
+  |
+  | ```
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  | ## requirements.txt
+  | ```
+  | flask==3.0.0
+  |
+  | ```
+  |
+  | ## go.mod
+  | ```
+  | module example.test/synthetic
+  |
+  | ```
+  |
+  | ## Dockerfile
+  | ```
+  | FROM python:3.12-slim
+  |
+  | ```
+  |
+  | ## docker-compose.yml
+  | ```
+  | services: {}
+  |
+  | ```
+  |
+  |
+  | You are performing a threat model of this repository. Produce a two-tier Markdown
+  | threat model: TIER 1 with Risk Posture, Finding Summary table (Severity/Count/CONFIRMED/
+  | PLAUSIBLE/THEORETICAL), Top Immediate Actions for Critical/High findings; TIER 2 with
+  | Scope, System Model, per-finding [TM-NNN] blocks (Severity, Confidence, STRIDE, OWASP,
+  | CWE, Preconditions, Attack Steps, Evidence file:line, Remediation with before/after
+  | code snippets, Validation step), Remediation Roadmap, Residual Risk.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |
