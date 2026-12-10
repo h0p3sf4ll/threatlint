@@ -1050,14 +1050,8 @@ DRIFT = {
     # auto-fix pushes a branch, so it keeps the checkout credentials. It is the one write-enabled
     # pipeline, and it pastes caller parameters and the job token into its scripts.
     ("azure-auto-fix", "credentials"): ["checkout: self sets persistCredentials: true"],
-    ("azure-auto-fix", "secrets"): ["$(System.AccessToken)"],
-    # "Create pull request" pipes the REST answer into `python3 -c` in the caller's checkout, whose
-    # .git/config holds the job token, so a json.py at its root runs first. Owner: azure-2b commit
-    # A1, which creates the pull request from a Python program instead.
-    ("azure-auto-fix", "script-root"): [INLINE_PROBLEM],
     ("azure-auto-fix", "env-only"): [
         AZURE_MACROS,
-        "${{ parameters.baseBranch }}",
         "${{ parameters.findingIds }}",
         "${{ parameters.model }}",
         "${{ parameters.targetSeverity }}",
@@ -1640,7 +1634,7 @@ MUTATIONS = [
         "script-root",
         CHECKOUT_GUARD + "\n",
         "",
-        [STDIN_PROBLEM, INLINE_PROBLEM],
+        [STDIN_PROBLEM, STDIN_PROBLEM],
     ),
     (
         "azure-pr-review",
@@ -1696,7 +1690,15 @@ MUTATIONS = [
     ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
-    ("azure-auto-fix", "script-root", '| python3 -c "import', '| python3 -I -c "import', []),
+    # The pull-request program alone without its guard line.
+    (
+        "azure-auto-fix",
+        "script-root",
+        f"python3 - << 'PYEOF'\n          {CHECKOUT_GUARD}\n          # The line above takes the"
+        " working directory, the caller's checkout, off sys.path: a json.py",
+        "python3 - << 'PYEOF'\n          # a json.py",
+        [STDIN_PROBLEM],
+    ),
     ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
     # azure-steps: the mode heredoc without -I adds a second problem beside the comment heredoc's,
     # and the comment heredoc with the guard line leaves none.

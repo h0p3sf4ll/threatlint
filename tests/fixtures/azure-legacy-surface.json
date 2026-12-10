@@ -444,7 +444,11 @@
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
               "displayName": "Create pull request",
-              "script": "sha256:9839ec377c791244e76300f4f923cd67ffe02dfa39226c1837dba7e9b464fee0"
+              "env": {
+                "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
+                "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
+              },
+              "script": "sha256:3a77ab5c95b6da3dff15cde1d66a52b296a0fef22c22da9f2ee210b62a2e313b"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",

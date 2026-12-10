@@ -6,9 +6,10 @@ renderer emulates Azure's expansion; it does not prove it):
 
 - the fix step's `python3 -` program runs with a fake anthropic module in a throwaway git
   repository, which records the model, system string and prompt, and shows what gets staged;
-- the branch, commit, push and pull-request steps run in bash with git and curl replaced by
-  functions that record their arguments. The curl fake behaves like `curl -s` without `-f`: it
-  prints the response body and exits 0 whatever the HTTP status.
+- the branch, commit, push and pull-request steps run in bash with git replaced by a function
+  that records its arguments, and the real python3 with a sitecustomize on PYTHONPATH that
+  answers each urllib request with a set status and body instead of sending it, and records
+  the method, URL, headers, body and whether the opener refuses redirects.
 
 The pull request is recorded as the JSON object the request body decodes to. Defects are pinned
 as they are today, each saying "Defect, pinned as it is today:"; a security fix changes the pin
@@ -205,13 +206,85 @@ curl() { _tl_record curl "$@"; printf '%s' "$FAKE_CURL_BODY"; }
 python3() { "$TL_PYTHON" "$@"; }
 """
 BRANCH = "appsec/auto-fix-4242"
+# Loaded by every python3 the steps start (PYTHONPATH): no request leaves the machine. Like
+# FIND_SHIM, it imports nothing at start-up that a program imports later (sitecustomize runs before
+# the working directory is on sys.path, so it would hide the checkout's own json.py or urllib/):
+# the first `import urllib.request` goes to the usual finders, and only then is open() patched.
+FAKE_HTTP = """\
+import os
+import sys
+
+
+def _open(self, request, data=None, timeout=None):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    import urllib.response
+
+    redirects = [h for h in self.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    refuses = bool(redirects) and all(
+        h.redirect_request(request, None, 302, "Found", {}, "https://elsewhere.example.test/")
+        is None
+        for h in redirects
+    )
+    record = {
+        "method": request.get_method(),
+        "url": request.full_url,
+        "headers": dict(request.header_items()),
+        "body": request.data.decode("utf-8"),
+        "refuses redirects": refuses,
+    }
+    with open(os.environ["TL_FAKE_HTTP_LOG"], "a", encoding="utf-8") as log:
+        log.write(json.dumps(record) + "\\n")
+    status = int(os.environ["TL_FAKE_HTTP_STATUS"])
+    body = io.BytesIO(os.environ["TL_FAKE_HTTP_BODY"].encode("utf-8"))
+    if status >= 300:
+        raise urllib.error.HTTPError(request.full_url, status, "refused", {}, body)
+    return urllib.response.addinfourl(body, {}, request.full_url, status)
+
+
+class _PatchUrllibWhenImported:
+    def find_spec(self, name, path=None, target=None):
+        if name != "urllib.request":
+            return None
+        sys.meta_path.remove(self)
+        for finder in sys.meta_path:
+            spec = finder.find_spec(name, path, target)
+            if spec is not None:
+                break
+        else:
+            return None
+        execute = spec.loader.exec_module
+
+        def exec_module(module):
+            execute(module)
+            if hasattr(module, "OpenerDirector"):
+                module.OpenerDirector.open = _open
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+if os.environ.get("TL_FAKE_HTTP_LOG"):
+    sys.meta_path.insert(0, _PatchUrllibWhenImported())
+"""
 
 
 def _shell_run(
-    tmp_path, case="defaults", staged="CHANGES.md\n", body=PR_CREATED, checkout=None, **variables
+    tmp_path,
+    case="defaults",
+    staged="CHANGES.md\n",
+    body=PR_CREATED,
+    status=201,
+    checkout=None,
+    **variables,
 ):
     cwd = tmp_path / "cwd"
     cwd.mkdir()
+    fakes = tmp_path / "fake-http"
+    fakes.mkdir()
+    (fakes / "sitecustomize.py").write_text(FAKE_HTTP, encoding="utf-8")
     if checkout:
         checkout(cwd)
     if staged:
@@ -226,6 +299,10 @@ def _shell_run(
         "FAKE_STAGED": staged,
         "FAKE_CURL_BODY": body,
         "TL_PYTHON": Path(sys.executable).as_posix(),
+        "PYTHONPATH": str(fakes),
+        "TL_FAKE_HTTP_LOG": str(tmp_path / "http.jsonl"),
+        "TL_FAKE_HTTP_STATUS": str(status),
+        "TL_FAKE_HTTP_BODY": body,
     }
     for name in ("SYSTEMROOT", "TEMP", "TMP"):
         if name in os.environ:
@@ -237,10 +314,30 @@ def _shell_run(
     return steps, outcomes
 
 
-def _pull_request(outcomes):
-    calls = [call for outcome in outcomes.values() for call in outcome["calls"]]
-    (curl,) = [call for call in calls if call[0] == "curl"]
-    return curl, json.loads(curl[curl.index("-d") + 1])
+def _requests(tmp_path):
+    log = tmp_path / "http.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def _pull_request(tmp_path):
+    (request,) = _requests(tmp_path)
+    return request, json.loads(request["body"])
+
+
+TODAYS_PULL_REQUEST = {
+    "title": "fix(appsec): automated security remediation (Build 4242)",
+    "description": (
+        "## Automated AppSec Remediation\n\nThis PR was automatically generated by the"
+        " appsec-auto-fix pipeline template.\n\n**Human review and approval is required"
+        " before merging.**\n\nSee CHANGES.md for a list of findings addressed.\n\n---\n"
+        "*Generated by threatlint appsec-auto-fix — Build 4242*"
+    ),
+    "sourceRefName": f"refs/heads/{BRANCH}",
+    "targetRefName": "refs/heads/main",
+    "isDraft": False,
+}
 
 
 @NEEDS_BASH
@@ -262,33 +359,34 @@ def test_given_staged_changes_when_auto_fix_publishes_then_branch_push_and_pr_ma
                 text += field_text("call", call)
             if outcome["stdout"]:
                 text += field_text("stdout", outcome["stdout"])
-        if staged:
-            text += field_text("pull request", _pull_request(outcomes)[1])
+        for request in _requests(run):
+            body = json.loads(request.pop("body"))
+            text += field_text("request", request)
+            text += field_text("pull request", body)
 
     compare_golden(f"auto-fix.{case}.steps.txt", text)
 
 
 @NEEDS_BASH
-def test_given_staged_changes_when_auto_fix_publishes_then_the_job_token_is_on_curls_argv(tmp_path):
+def test_given_staged_changes_when_auto_fix_creates_the_pr_then_the_job_token_is_only_in_its_header(
+    tmp_path,
+):
     _, outcomes = _shell_run(tmp_path)
 
-    curl, request = _pull_request(outcomes)
+    request, pull_request = _pull_request(tmp_path)
 
-    # Defect, pinned as it is today: the job token is pasted into curl's command line, where any
-    # process on the agent can read it.
-    assert f"Authorization: Bearer {JOB_TOKEN}" in curl
-    assert request == {
-        "title": "fix(appsec): automated security remediation (Build 4242)",
-        "description": (
-            "## Automated AppSec Remediation\n\nThis PR was automatically generated by the"
-            " appsec-auto-fix pipeline template.\n\n**Human review and approval is required"
-            " before merging.**\n\nSee CHANGES.md for a list of findings addressed.\n\n---\n"
-            "*Generated by threatlint appsec-auto-fix — Build 4242*"
-        ),
-        "sourceRefName": f"refs/heads/{BRANCH}",
-        "targetRefName": "refs/heads/main",
-        "isDraft": False,
+    # The token reaches the request from the environment, never a command line, and the opener
+    # refuses redirects, which would resend it. The body is the same JSON the curl call sent.
+    calls = [call for outcome in outcomes.values() for call in outcome["calls"]]
+    assert not [call for call in calls if JOB_TOKEN in " ".join(call)]
+    assert [call for call in calls if call[0] == "curl"] == []
+    assert request["method"] == "POST"
+    assert request["headers"] == {
+        "Authorization": f"Bearer {JOB_TOKEN}",
+        "Content-type": "application/json",
     }
+    assert request["refuses redirects"] is True
+    assert pull_request == TODAYS_PULL_REQUEST
 
 
 AZURE_ERRORS = {
@@ -299,46 +397,61 @@ AZURE_ERRORS = {
     409: '{"message": "TF401179: An active pull request for the source and target branch already'
     ' exists.", "typeKey": "GitPullRequestExistsException"}',
 }
+# Who sees the step fail now: the build service without Contribute to pull requests (401), a
+# repository that is not on Azure Repos (404), and a run whose branch already has an active pull
+# request (409). Each used to stay green with "PR created: ?".
+REFUSALS = {
+    401: "the build service may not create pull requests here (Contribute to pull requests)",
+    404: "the repository is not an Azure Repos Git repository of this project",
+    409: "an active pull request for this branch already exists",
+}
 
 
 @NEEDS_BASH
 @pytest.mark.parametrize("status", sorted(AZURE_ERRORS))
-def test_given_a_refused_pull_request_when_auto_fix_publishes_then_the_step_still_exits_0(
+def test_given_a_refused_pull_request_when_auto_fix_publishes_then_the_step_fails_saying_why(
     tmp_path, status
 ):
-    steps, outcomes = _shell_run(tmp_path, body=AZURE_ERRORS[status])
+    steps, outcomes = _shell_run(tmp_path, body=AZURE_ERRORS[status], status=status)
 
     step = next(step for step in steps if step.name == "Create pull request")
     outcome = outcomes[step.number]
 
-    # Defect, pinned as it is today: curl -s without -f prints the error body and exits 0, the
-    # parser finds no pullRequestId, and the step stays green (missing Contribute to pull requests
-    # permission, a repository that is not on Azure Repos, a pull request that already exists).
-    assert outcome["exit"] == 0
-    assert outcome["stdout"] == "PR created: ? \n"
+    assert outcome["exit"] == 1
+    assert outcome["stdout"] == (
+        f"##vso[task.logissue type=error]Pull request not created: HTTP {status},"
+        f" {REFUSALS[status]}.\n"
+    )
 
 
 @NEEDS_BASH
-def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_then_it_is_imported(
+def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_then_it_is_not_imported(
     tmp_path,
 ):
-    marker = tmp_path / "planted-json-ran"
+    # The pull request is created by a python3 - program whose first line takes the working
+    # directory, the caller's checkout, off sys.path: a json.py or urllib/ there never runs with
+    # the job token in the environment.
+    markers = {name: tmp_path / f"planted-{name.replace('/', '-')}-ran" for name in PLANTED_HTTP}
 
-    steps, outcomes = _shell_run(
-        tmp_path, checkout=lambda cwd: plant_module(cwd, "json.py", marker)
-    )
+    def plant(cwd):
+        for name, marker in markers.items():
+            plant_module(cwd, name, marker)
+
+    steps, outcomes = _shell_run(tmp_path, checkout=plant)
 
     step = next(step for step in steps if step.name == "Create pull request")
     outcome = outcomes[step.number]
-    assert 'python3 -c "import sys,json;' in step.script
-    # Defect, pinned as it is today: the step pipes the answer into `python3 -c`, which puts the
-    # working directory, the caller's checkout, first on sys.path. A json.py the checkout holds
-    # runs in place of the real module, in a job whose checkout persists the job token in
-    # .git/config. Owner: azure-2b commit A1, which creates the pull request from a Python program
-    # that does not read modules from the checkout; it turns this pin round.
-    assert marker.exists()
+    assert {name: marker.exists() for name, marker in markers.items()} == dict.fromkeys(
+        PLANTED_HTTP, False
+    )
     assert outcome["exit"] == 0
-    assert outcome["stdout"] == ""
+    assert outcome["stdout"] == (
+        "PR created: 17 https://dev.azure.example.test/acme/shop/_apis/git/repositories/repo-1"
+        "/pullRequests/17\n"
+    )
+
+
+PLANTED_HTTP = ("json.py", "urllib/request.py")
 
 
 @NEEDS_BASH
@@ -346,14 +459,13 @@ def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_
 def test_given_any_repository_provider_when_auto_fix_publishes_then_it_posts_to_azure_repos(
     tmp_path, provider
 ):
-    _, outcomes = _shell_run(tmp_path, BUILD_REPOSITORY_PROVIDER=provider)
+    _shell_run(tmp_path, BUILD_REPOSITORY_PROVIDER=provider)
 
-    curl, _ = _pull_request(outcomes)
+    request, _ = _pull_request(tmp_path)
 
     # As it is today: the provider is not checked, so a GitHub- or Bitbucket-hosted repository
     # gets the same Azure Repos request (which then fails as above).
-    url = next(argument for argument in curl if argument.startswith("https://"))
-    assert url == (
+    assert request["url"] == (
         "https://dev.azure.example.test/acme/shop/_apis/git/repositories/repo-1"
         "/pullrequests?api-version=7.1"
     )
