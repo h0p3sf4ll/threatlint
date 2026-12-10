@@ -271,10 +271,13 @@ BRANCH = "appsec/auto-fix-4242"
 # FIND_SHIM, it imports nothing at start-up that a program imports later (sitecustomize runs before
 # the working directory is on sys.path, so it would hide the checkout's own json.py or urllib/):
 # the first `import urllib.request` goes to the usual finders, and only then is open() patched.
+# The keys a planted configuration would use: credential helpers, url rewrites, the hooks folder.
+PROBED = "^(credential|url)[.]|^core[.]hookspath$"
 FAKE_HTTP = """\
 import os
 import sys
 
+PROBED = <PROBED>
 
 def _open(self, request, data=None, timeout=None):
     import io
@@ -347,6 +350,17 @@ def _patch_run(module):
             env = os.environ if env is None else env
             seen = {k: env[k] for k in env if k.startswith("GIT_") or k in ("HOME", "XDG_CONFIG_HOME")}
             seen["SYSTEM_ACCESSTOKEN"] = "set" if "SYSTEM_ACCESSTOKEN" in env else "unset"
+            if not os.environ.get("TL_FAKE_GIT") and "push" in args:
+                # What the push itself reads: the same repository, -c options and environment,
+                # asked for every credential, url and hooksPath setting and where each comes from.
+                probe = real(
+                    args[: args.index("push")]
+                    + ["config", "--show-origin", "--get-regexp", PROBED],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                _record("config-probe", probe.stdout)
             _record(*args, "env=" + json.dumps(seen, sort_keys=True))
             if os.environ.get("TL_FAKE_GIT"):
                 return module.CompletedProcess(args, 0, "", "")
@@ -379,7 +393,7 @@ class _PatchSubprocessWhenImported:
 
 if os.environ.get("TL_CALLS"):
     sys.meta_path.insert(0, _PatchSubprocessWhenImported())
-"""
+""".replace("<PROBED>", repr(PROBED))
 # The repository auto-fix pushes to, as Azure names it in Build.Repository.Uri.
 REMOTE = "https://dev.azure.example.test/acme/shop/_git/shop"
 
@@ -745,9 +759,19 @@ def test_given_hooks_and_config_planted_before_the_push_when_auto_fix_pushes_the
     # Code that ran earlier in the job (problem 1 of the design challenge) can write a pre-push
     # hook, core.hooksPath, url.*.insteadOf or credential.helper into the checkout, ~/.gitconfig
     # or $XDG_CONFIG_HOME/git/config. The push runs from a fresh bare repository with HOME and
-    # XDG_CONFIG_HOME pointed at an empty folder, so none of them is read: the branch lands in the
-    # remote, not in the repository insteadOf names, and no hook or helper sees the header.
-    # Over file:// git asks no credential helper; insteadOf is what shows the config unread.
+    # XDG_CONFIG_HOME pointed at an empty folder, so none of them is read.
+    # What each part proves:
+    # - the push's own configuration, read by `git config --show-origin` with the push's
+    #   repository, -c options and environment, holds no credential.*, no url.* and only the
+    #   command line's core.hooksPath=/dev/null: no planted helper, insteadOf or hooksPath is
+    #   configured for it, from any of the three places (over file:// git never asks a helper, so
+    #   only this listing can show the helper is not there);
+    # - the branch lands in the remote, not in the repository insteadOf names, and no hook marker
+    #   is written;
+    # - the controls show that git reads every plant from each of the three places when it runs
+    #   in the checkout, that a plain push from there is redirected by insteadOf and runs the
+    #   core.hooksPath hook, and that the checkout's own .git/hooks/pre-push runs where git looks
+    #   for hooks in .git/hooks (core.hooksPath overrides it in the plain push).
     remote, evil = tmp_path / "remote.git", tmp_path / "evil.git"
     for bare in (remote, evil):
         _real_git(tmp_path, "init", "-q", "--bare", str(bare))
@@ -788,18 +812,60 @@ def test_given_hooks_and_config_planted_before_the_push_when_auto_fix_pushes_the
     push = next(step for step in steps if step.name == "Push fix branch")
     outcome = outcomes[push.number]
     assert outcome["exit"] == 0, outcome
+    *_, probe, push_call = outcome["calls"]
+    assert probe == ["config-probe", "command line:\tcore.hookspath /dev/null\n"]
     assert sorted(path.name for path in markers.iterdir()) == []
     assert _real_git(remote, "rev-parse", f"refs/heads/{BRANCH}") == head["sha"]
     assert _real_git(evil, "for-each-ref") == ""
-    assert _git_env(outcome["calls"][-1])["GIT_CONFIG_KEY_0"] == f"http.{remote_uri}.extraheader"
-    # Control: the same plants bite a plain push from the checkout.
-    subprocess.run(
-        ["git", "-C", str(tmp_path / "cwd"), "push", "-q", remote_uri, BRANCH],
-        capture_output=True,
-        env={**os.environ, "HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / ".config")},
-    )
-    assert _real_git(evil, "rev-parse", f"refs/heads/{BRANCH}") == head["sha"]
+    assert _git_env(push_call)["GIT_CONFIG_KEY_0"] == f"http.{remote_uri}.extraheader"
+
+    # Controls, in the checkout with the job's HOME and XDG_CONFIG_HOME.
+    checkout_env = {
+        **os.environ,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "HOME": str(tmp_path),
+        "XDG_CONFIG_HOME": str(tmp_path / ".config"),
+    }
+
+    def in_checkout(*arguments):
+        return subprocess.run(
+            ["git", "-C", str(tmp_path / "cwd"), *arguments],
+            capture_output=True,
+            text=True,
+            env=checkout_env,
+        )
+
+    listed = in_checkout("config", "--show-origin", "--get-regexp", PROBED).stdout
+    places = {
+        (tmp_path / "cwd" / ".git" / "config").resolve(): "checkout",
+        (tmp_path / ".gitconfig").resolve(): "home",
+        (tmp_path / ".config" / "git" / "config").resolve(): "xdg",
+    }
+    read = {}
+    for line in listed.splitlines():
+        origin, entry = line.split("\t", 1)
+        path = origin.removeprefix("file:")
+        if path.startswith('"'):  # git quotes a path with backslashes in it, C-style
+            path = path[1:-1].replace("\\\\", "\\")
+        place = places[(tmp_path / "cwd" / path).resolve()]
+        read.setdefault(place, set()).add(entry.split(" ")[0])
+    planted_keys = {"core.hookspath", f"url.{evil.as_uri()}.insteadof", "credential.helper"}
+    assert read == dict.fromkeys(("checkout", "home", "xdg"), planted_keys), listed
+    # A plain push from the checkout is redirected and runs the core.hooksPath hook.
+    in_checkout("push", "-q", remote_uri, f"{BRANCH}:refs/heads/control-plain")
+    assert _real_git(evil, "rev-parse", "refs/heads/control-plain") == head["sha"]
     assert (markers / "hooks-path-pre-push").exists()
+    # The checkout's own pre-push hook runs where git looks in .git/hooks.
+    hooks = (tmp_path / "cwd" / ".git" / "hooks").as_posix()
+    in_checkout(
+        "-c",
+        f"core.hooksPath={hooks}",
+        "push",
+        "-q",
+        remote_uri,
+        f"{BRANCH}:refs/heads/control-hooks",
+    )
+    assert (markers / "checkout-pre-push").exists()
 
 
 def test_given_the_auto_fix_checkout_when_read_then_it_keeps_no_job_credentials():
