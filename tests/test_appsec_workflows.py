@@ -844,9 +844,15 @@ def _check_ref(tmp_path, body, variables):
     for variable in ("SYSTEMROOT", "TEMP", "TMP"):
         if variable in os.environ:
             env[variable] = os.environ[variable]
-    # GitHub runs a run step with no shell: key as bash -e {0} on a Linux runner.
+    # GitHub runs a run step with no shell: key as bash -e {0} on a Linux runner. The step runs in
+    # the tmp folder, never in the checkout that pytest started in.
     result = subprocess.run(
-        [BASH, "-e", str(script)], capture_output=True, text=True, env=env, timeout=60
+        [BASH, "-e", str(script)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
     )
     return result.returncode, result.stdout, result.stderr
 
