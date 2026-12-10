@@ -256,10 +256,12 @@ EXPRESSION = re.compile(r"\$\{\{\s*parameters\.(\w+)\s*\}\}")
 OTHER_EXPRESSION = re.compile(r"\$\{\{.*?\}\}|\$\[(?:[^\[\]]|\[[^\[\]]*\])*\]", re.S)
 
 
-def _supplied(argument, caller):
+def _supplied(argument, caller, where):
     """The value the template receives: a wrapper's own `${{ parameters.X }}` is the caller's X."""
     whole = EXPRESSION.fullmatch(argument) if isinstance(argument, str) else None
     if whole and caller is not None:
+        if whole[1] not in caller:
+            raise YamlSubsetError(f"{where}: passes parameters.{whole[1]}, which has no value")
         return caller[whole[1]]
     return argument
 
@@ -267,10 +269,11 @@ def _supplied(argument, caller):
 def _arguments(template, passed, where, caller=None):
     """The template's parameters: what the wrapper passes, else the template's default.
 
-    Azure refuses to compile a template call that gives an empty string to a parameter without a
-    default ("A value for the 'X' parameter must be provided"), so an argument that is '', or is
-    a wrapper parameter whose value in `caller` is '', counts as not passed. Whether Azure then
-    uses a non-empty default instead is not settled here: that case is refused too.
+    Azure may refuse to compile a template call that gives an empty string to a parameter
+    without a default ("A value for the 'X' parameter must be provided"); the owner's preview
+    checklist confirms it in a real project. The reader assumes it does: an argument that is '',
+    or is a wrapper parameter whose value in `caller` is '', counts as not passed. Whether Azure
+    then uses a non-empty default instead is not settled here: that case is refused too.
     """
     declared = {parameter["name"]: parameter for parameter in template.get("parameters") or []}
     unknown = sorted(set(passed) - set(declared))
@@ -280,7 +283,7 @@ def _arguments(template, passed, where, caller=None):
         )
     values = {}
     for name, parameter in declared.items():
-        empty = name in passed and _supplied(passed[name], caller) == ""
+        empty = name in passed and _supplied(passed[name], caller, where) == ""
         if name in passed and not empty:
             values[name] = passed[name]
         elif "default" not in parameter:
@@ -290,6 +293,8 @@ def _arguments(template, passed, where, caller=None):
         elif empty and parameter["default"] != "":
             raise YamlSubsetError(f"{where}: an empty {name} whose default is not empty")
         else:
+            # An empty argument keeps its expression text (the default is '' too), so the
+            # composed text stays byte-identical to the file the wrapper replaced.
             values[name] = passed[name] if empty else parameter["default"]
     return values
 
@@ -864,6 +869,15 @@ def test_given_an_empty_value_for_a_template_parameter_without_a_default_when_co
     assert compose(path, {"model": "custom-model-1"}) == SPEC_COMPOSED
 
 
+def test_given_caller_values_without_a_wrapper_parameter_when_composed_then_the_file_is_named(
+    tmp_path,
+):
+    path = _spec_files(tmp_path)
+
+    with pytest.raises(YamlSubsetError, match=r"demo\.yml .*parameters\.model, which has no value"):
+        compose(path, {})
+
+
 def test_given_an_empty_literal_for_a_template_parameter_without_a_default_when_composed_then_it_is_refused(
     tmp_path,
 ):
@@ -896,13 +910,21 @@ def _defaults(stem):
     }
 
 
+DOCUMENTED_CALLERS = {
+    "claude": {"anthropicApiKey": "test-anthropic-key"},
+    "openai": {"provider": "openai", "openaiApiKey": "test-openai-key"},
+}
+
+
+@pytest.mark.parametrize("provider", sorted(DOCUMENTED_CALLERS))
 @pytest.mark.parametrize("stem", WRAPPED)
 def test_given_a_wrapper_called_with_its_defaults_when_composed_then_every_template_parameter_has_a_value(
-    stem,
+    stem, provider
 ):
-    # The documented call passes anthropicApiKey alone: model, openaiApiKey and (in red-team)
-    # gateSeverity are then '', and the internal template must accept that.
-    caller = {**_defaults(stem), "anthropicApiKey": "test-anthropic-key"}
+    # A Claude caller passes anthropicApiKey alone, an OpenAI caller its provider and
+    # openaiApiKey: model, the other key and (in red-team) gateSeverity are then '', and the
+    # internal template must accept that.
+    caller = {**_defaults(stem), **DOCUMENTED_CALLERS[provider]}
 
     composed = compose(AZURE / f"{stem}.yml", caller)
 

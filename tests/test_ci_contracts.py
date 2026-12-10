@@ -889,7 +889,7 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
     # A new CI file joins the table, and so every contract, before it ships. The internal
     # per-agent template is the one exception: no caller names it, and every contract reads it
     # through each wrapper that composes it (next scenario).
-    assert on_disk == listed - {".github/workflows/threatlint-reusable.yml"} | {INTERNAL_PATH}
+    assert on_disk == (listed - {".github/workflows/threatlint-reusable.yml"}) | {INTERNAL_PATH}
     assert len(BY_NAME) == len(VARIANTS), "variant names must be unique"
 
 
@@ -906,7 +906,7 @@ WRAPPERS = (
 )
 
 
-def test_given_the_internal_per_agent_template_when_listed_then_each_wrapper_checks_it_as_its_job():
+def test_given_the_internal_per_agent_template_when_a_wrapper_is_read_then_each_contract_sees_the_whole_job():
     template = (ROOT / INTERNAL_PATH).read_text(encoding="utf-8")
     job = template[template.index("\njobs:\n") :]
 
