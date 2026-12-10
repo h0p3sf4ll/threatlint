@@ -581,6 +581,39 @@ def test_given_the_azure_folder_when_listed_then_the_reader_covers_every_hand_wr
     assert {f"azure-pipelines/{stem}.yml" for stem in HAND_WRITTEN} <= set(READ_FILES)
 
 
+WRAPPED = tuple(stem for stem in PER_AGENT if _followed_jobs(load(AZURE / f"{stem}.yml")))
+
+
+@pytest.mark.parametrize("stem", WRAPPED)
+def test_given_a_wrapper_when_its_model_text_is_read_then_azure_has_nothing_to_expand_in_it(stem):
+    (job,) = load(AZURE / f"{stem}.yml")["jobs"]
+    passed = job["parameters"]
+
+    model_text = "\n".join(passed[name] for name in ("system", "context", "prompt"))
+
+    # Azure expands a $(Name) macro anywhere in a script, so text the model reads must hold none;
+    # the only expressions in it are the wrapper's own parameters, where they stood before.
+    assert MACRO_LIKE.findall(model_text) == []
+    assert set(EXPRESSION.findall(model_text)) <= {"frameworks", "target"}
+
+
+MACRO_LIKE = re.compile(r"\$\([A-Za-z_][\w.]*\)")
+
+
+def test_given_the_per_agent_pipelines_when_read_then_eight_wrap_the_internal_template():
+    # detect-xshell, pr-review and threat-model keep steps of their own and stay hand-written.
+    assert WRAPPED == (
+        "api-security",
+        "auth-review",
+        "cicd-audit",
+        "compliance-check",
+        "dependency-audit",
+        "iac-review",
+        "red-team",
+        "secrets-scan",
+    )
+
+
 # --- Scenarios: following the internal template ------------------------------------------------------
 
 SPEC_TEMPLATE = """\

@@ -23,7 +23,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-from test_ci_azure_per_agent_surface import composed_text
+from test_ci_azure_per_agent_surface import INTERNAL_TEMPLATE, composed_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<reviewed-commit-sha>"
@@ -886,9 +886,44 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
 
     listed = {variant.path for variant in VARIANTS}
 
-    # A new CI file joins the table, and so every contract, before it ships.
-    assert on_disk == listed - {".github/workflows/threatlint-reusable.yml"}
+    # A new CI file joins the table, and so every contract, before it ships. The internal
+    # per-agent template is the one exception: no caller names it, and every contract reads it
+    # through each wrapper that composes it (next scenario).
+    assert on_disk == listed - {".github/workflows/threatlint-reusable.yml"} | {INTERNAL_PATH}
     assert len(BY_NAME) == len(VARIANTS), "variant names must be unique"
+
+
+INTERNAL_PATH = f"azure-pipelines/{INTERNAL_TEMPLATE}"
+WRAPPERS = (
+    "azure-api-security",
+    "azure-auth-review",
+    "azure-cicd-audit",
+    "azure-compliance-check",
+    "azure-dependency-audit",
+    "azure-iac-review",
+    "azure-red-team",
+    "azure-secrets-scan",
+)
+
+
+def test_given_the_internal_per_agent_template_when_listed_then_each_wrapper_checks_it_as_its_job():
+    template = (ROOT / INTERNAL_PATH).read_text(encoding="utf-8")
+    job = template[template.index("\njobs:\n") :]
+
+    wrappers = [
+        variant
+        for variant in VARIANTS
+        if f"- template: {INTERNAL_TEMPLATE}" in (ROOT / variant.path).read_text(encoding="utf-8")
+    ]
+
+    assert [variant.name for variant in wrappers] == list(WRAPPERS)
+    for variant in wrappers:
+        composed = variant.text()
+        # Each contract sees the whole job: every line of the template, the expressions filled in.
+        assert composed != (ROOT / variant.path).read_text(encoding="utf-8")
+        assert composed.count("\n") > job.count("\n"), variant.name
+        assert "${{ parameters.jobName }}" not in composed, variant.name
+        assert "python3 .github/scripts/appsec_api.py \\\n" in composed, variant.name
 
 
 def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():

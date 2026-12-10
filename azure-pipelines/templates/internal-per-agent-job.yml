@@ -1,0 +1,171 @@
+# threatlint/azure-pipelines/templates/internal-per-agent-job.yml
+# INTERNAL. Not a public template: do not call it from your own pipelines. Its parameters may
+# change in any release without notice. Call a per-agent pipeline (for example api-security.yml)
+# or templates/threatlint-job.yml instead.
+#
+# The job that the per-agent pipelines api-security, auth-review, cicd-audit, compliance-check,
+# dependency-audit, iac-review, red-team and secrets-scan share. Each of them passes its names,
+# the Python that reads its context files, the Python that builds its prompt and its system
+# string; Azure inserts them into the scripts below when it compiles the pipeline, so a change to
+# a shared step is made once, here. detect-xshell.yml, pr-review.yml, threat-model.yml and
+# auto-fix.yml stay hand-written: their steps differ.
+
+parameters:
+  # Passed through unchanged from the per-agent pipeline's own parameters.
+  - name: provider
+    type: string
+  - name: anthropicApiKey
+    type: string
+  - name: openaiApiKey
+    type: string
+  - name: githubToken
+    type: string
+  - name: model
+    type: string
+  - name: gateSeverity
+    type: string
+  - name: gateMode
+    type: string
+  - name: minIssueSeverity
+    type: string
+  - name: createWorkItems
+    type: boolean
+  # Fixed by each per-agent pipeline.
+  - name: jobName
+    type: string
+  - name: jobDisplayName
+    type: string
+  - name: timeoutInMinutes
+    type: number
+  - name: slug  # appsec-<slug>-report.md, appsec-<slug>.sarif, appsec-<slug>-report-<build>
+    type: string
+  - name: mode  # appsec_api.py --mode
+    type: string
+  - name: tool  # the SARIF tool name, the agent the mode stands for
+    type: string
+  - name: runTitle  # "Run <runTitle> (Claude)"
+    type: string
+  - name: reportTitle  # "Publish <reportTitle>"
+    type: string
+  - name: system  # the Claude system string
+    type: string
+  - name: context  # Python lines that add the review's files to `context`
+    type: string
+  - name: prompt  # Python lines that set `prompt`
+    type: string
+  - name: openaiOptions  # the appsec_api.py options between --mode and --output
+    type: string
+    default: '--provider "$PROVIDER" \'
+  - name: gateGuard  # the gate script's first lines: skip when there is nothing to gate
+    type: string
+    default: 'if [ ! -f "$(REPORT_FILE)" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi'
+  - name: gateCondition
+    type: string
+    default: and(always(), ne(variables['GATE_SEVERITY'], ''))
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    displayName: ${{ parameters.jobDisplayName }}
+    pool:
+      vmImage: ubuntu-latest
+    timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+    variables:
+      REPORT_FILE: $(Agent.TempDirectory)/appsec-${{ parameters.slug }}-report.md
+      PROVIDER: ${{ parameters.provider }}
+      GATE_SEVERITY: ${{ parameters.gateSeverity }}
+      GATE_MODE: ${{ parameters.gateMode }}
+
+    steps:
+      - checkout: self
+        fetchDepth: 0
+
+      - script: pip install anthropic
+        displayName: Install Anthropic SDK
+        condition: eq('${{ parameters.provider }}', 'claude')
+
+      - script: |
+          python3 - << 'PYEOF'
+          import os, subprocess
+          import anthropic
+
+          files = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout[:3000]
+          context = f"## Repository files\n```\n{files}\n```"
+          ${{ parameters.context }}
+
+          ${{ parameters.prompt }}
+
+          client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+          message = client.messages.create(
+              model='${{ parameters.model }}' or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              max_tokens=8192,
+              system='${{ parameters.system }}',
+              messages=[{'role': 'user', 'content': prompt}]
+          )
+          report = message.content[0].text
+          with open(os.environ['REPORT_FILE'], 'w') as f:
+              f.write(report)
+          print(f"Report written ({len(report):,} chars)")
+          PYEOF
+        displayName: Run ${{ parameters.runTitle }} (Claude)
+        condition: eq('${{ parameters.provider }}', 'claude')
+        env:
+          ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
+          REPORT_FILE: $(REPORT_FILE)
+
+      - script: pip install openai
+        displayName: Install OpenAI SDK
+        condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+
+      - script: |
+          python3 .github/scripts/appsec_api.py \
+            --mode ${{ parameters.mode }} \
+            ${{ parameters.openaiOptions }}
+            --output "$(REPORT_FILE)" \
+            --model "${{ parameters.model }}"
+        displayName: Run ${{ parameters.runTitle }} (OpenAI / GitHub Models)
+        condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+        env:
+          OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
+          GH_TOKEN: ${{ parameters.githubToken }}
+          PROVIDER: ${{ parameters.provider }}
+
+      - publish: $(REPORT_FILE)
+        artifact: appsec-${{ parameters.slug }}-report-$(Build.BuildId)
+        displayName: Publish ${{ parameters.reportTitle }}
+        condition: always()
+
+      - script: |
+          if [ -f "$(REPORT_FILE)" ]; then
+            python3 .github/scripts/to_sarif.py \
+              --report "$(REPORT_FILE)" \
+              --output "$(Agent.TempDirectory)/appsec-${{ parameters.slug }}.sarif" \
+              --tool "${{ parameters.tool }}" \
+              --commit-sha "$(Build.SourceVersion)"
+          fi
+        displayName: Convert report to SARIF
+        condition: always()
+
+      - task: PublishBuildArtifacts@1
+        displayName: Publish SARIF artifact
+        condition: always()
+        inputs:
+          pathToPublish: $(Agent.TempDirectory)/appsec-${{ parameters.slug }}.sarif
+          artifactName: CodeAnalysisLogs
+
+      - script: |
+          ${{ parameters.gateGuard }}
+          python3 .github/scripts/gate_report.py \
+            --report "$(REPORT_FILE)" --severity "$(GATE_SEVERITY)" --mode "$(GATE_MODE)"
+        displayName: Gate on severity threshold
+        condition: ${{ parameters.gateCondition }}
+
+      - script: |
+          if [ ! -f "$(REPORT_FILE)" ]; then exit 0; fi
+          python3 .github/scripts/create_ado_workitems.py \
+            --report "$(REPORT_FILE)" \
+            --min-severity "${{ parameters.minIssueSeverity }}" \
+            --org "$(System.TeamFoundationCollectionUri)" \
+            --project "$(System.TeamProject)" \
+            --token "$(System.AccessToken)" || true
+        displayName: Create ADO work items for findings
+        condition: and(always(), eq('${{ parameters.createWorkItems }}', 'true'))

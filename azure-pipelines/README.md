@@ -87,6 +87,12 @@ Analysis templates accept `provider` (`claude`, `openai`, `github-models`),
 `model`, and provider credentials (`anthropicApiKey`, `openaiApiKey`, `githubToken`).
 Check the chosen YAML for its additional inputs; these are not auto-fix parameters.
 
+`api-security.yml`, `auth-review.yml`, `cicd-audit.yml`, `compliance-check.yml`,
+`dependency-audit.yml`, `iac-review.yml`, `red-team.yml` and `secrets-scan.yml` share
+their job through [`templates/internal-per-agent-job.yml`](templates/internal-per-agent-job.yml).
+That template is **internal**: do not call it from your own pipelines, because its
+parameters may change in any release. Call the per-agent file, or a generic template.
+
 ## PR conversations
 
 Ask `/threatlint why is CR-002 high?` to discuss a report without applying a fix.
