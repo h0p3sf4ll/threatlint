@@ -1867,20 +1867,33 @@ BROKEN = {
         ),
         ["a python3 - program can import modules from the caller's checkout"],
     ),
-    "a heredoc program without the dash, with arguments or an unquoted delimiter": (
+    # One form per fixture, so that a form the checker stops seeing cannot hide behind another.
+    "a heredoc program without the dash": (
+        lambda: checkout_program_problems("python3 <<'PY'\nimport json\nPY\n"),
+        [STDIN_PROBLEM],
+    ),
+    "a heredoc program with arguments and an unquoted delimiter": (
         lambda: checkout_program_problems(
-            "python3 <<'PY'\nimport json\nPY\n"
             'mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<PY\nimport json\nPY\n)"\n'
         ),
         [STDIN_PROBLEM],
     ),
-    "a program piped into python3": (
-        lambda: checkout_program_problems("printf 'import json' | python3 -\ncat x.py | python3\n"),
+    "a program piped into python3 -": (
+        lambda: checkout_program_problems("printf 'import json' | python3 -\n"),
         [STDIN_PROBLEM],
     ),
-    "a python3 -c program that parses an answer in the caller's checkout": (
+    "a program piped into a bare python3": (
+        lambda: checkout_program_problems("cat x.py | python3\n"),
+        [STDIN_PROBLEM],
+    ),
+    "a python3 -c program that parses a piped answer": (
         lambda: checkout_program_problems(
             """curl -s "$URL" | python3 -c "import sys,json; print(json.load(sys.stdin))"\n"""
+        ),
+        [INLINE_PROBLEM],
+    ),
+    "a python3 -u -c program in a command substitution": (
+        lambda: checkout_program_problems(
             """author="$(python3 -u -c 'import json,os; print(1)')"\n"""
         ),
         [INLINE_PROBLEM],
