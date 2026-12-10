@@ -3,11 +3,11 @@
 The section is read as text and checked against src/threatlint/scm/registry.py itself, so a new lookup, or one that
 hands out an adapter for an id it does not own, cannot go undocumented. Nothing outside the repository is read.
 
-Every row of the table is also checked against the files it names: each name in its Table, Returns nothing and
-Refuses cells is defined at the top level of one of them (Python read with ast, JavaScript by its top-level
-function, const, let, var or class lines), so a renamed table or lookup cannot leave a stale row. A name the row
-uses but its files do not define is listed in ELSEWHERE with where it is, and an entry that is no longer needed
-fails.
+Every row of the table is also checked against the files it names: each name in its Contract, Table, Returns
+nothing and Refuses cells is defined at the top level of one of them (Python read with ast, JavaScript by its
+top-level function, const, let, var or class lines), so a renamed contract, table or lookup cannot leave a stale
+row. A name the row uses but its files do not define is listed in ELSEWHERE with where it is, and an entry that is
+no longer needed fails.
 """
 
 import ast
@@ -92,9 +92,10 @@ def test_given_the_section_when_read_then_it_never_says_an_unknown_id_never_reac
     assert "unknown id never falls through" not in " ".join(section().split())
 
 
-# Every row: the names in its Table, Returns nothing and Refuses cells are defined in its files.
+# Every row: the names in its Contract, Table, Returns nothing and Refuses cells are defined in its
+# files.
 
-NAME_CELLS = ("Table", "Returns nothing", "Refuses")
+NAME_CELLS = ("Contract", "Table", "Returns nothing", "Refuses")
 IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 JS_DEFINITION = re.compile(
@@ -126,17 +127,17 @@ def checked_names(row: dict[str, str]) -> list[str]:
     return [
         token
         for cell in NAME_CELLS
-        for token in INLINE_CODE.findall(row[cell])
+        for token in INLINE_CODE.findall(row.get(cell, ""))
         if IDENTIFIER.match(token)
     ]
 
 
 def row_files(row: dict[str, str]) -> list[str]:
-    """The File cell's path, then any path the name cells give for a name (`x` (in `path`))."""
+    """The File cell's path, then any path the name cells give for a name (`x` (`path`))."""
     return [
         token
         for cell in ("File", *NAME_CELLS)
-        for token in INLINE_CODE.findall(row[cell])
+        for token in INLINE_CODE.findall(row.get(cell, ""))
         if "/" in token
     ]
 
@@ -210,10 +211,10 @@ def elsewhere_without_evidence(root: Path, elsewhere) -> list[str]:
 SYNTHETIC_SECTION = """
 Intro prose.
 
-| Registry | File | Table | Returns nothing | Refuses | Conformance suite |
-| --- | --- | --- | --- | --- | --- |
-| Py | `pkg/registry.py` | `SCMS` | `find`, `for_checkout` (except for `'git'`); `None` | `get` | `tests/t.py` |
-| Js | `web/reg.cjs` | `ADAPTERS` | none | `entryFor` (in `web/vocab.cjs`); `missing` | `web/t.cjs` |
+| Registry | File | Contract | Table | Returns nothing | Refuses | Conformance suite |
+| --- | --- | --- | --- | --- | --- | --- |
+| Py | `pkg/registry.py` | `Spec` (`pkg/spec.py`) | `SCMS` | `find`, `for_checkout` (except for `'git'`); `None` | `get` | `tests/t.py` |
+| Js | `web/reg.cjs` | the comment above `ADAPTERS` | `ADAPTERS` | none | `entryFor` (in `web/vocab.cjs`); `missing` | `web/t.cjs` |
 
 After the table.
 """
@@ -229,6 +230,7 @@ def write_synthetic_sources(root, get_name="get"):
         f"def {get_name}(x):\n    return None\n",
         encoding="utf-8",
     )
+    (root / "pkg" / "spec.py").write_text("class Spec:\n    pass\n", encoding="utf-8")
     (root / "web" / "reg.cjs").write_text(
         "const ADAPTERS = Object.freeze({});\nfunction helper() {\n  const missing = 1;\n}\n",
         encoding="utf-8",
@@ -238,12 +240,12 @@ def write_synthetic_sources(root, get_name="get"):
     )
 
 
-def test_given_a_registry_table_when_its_rows_are_read_then_only_the_three_name_cells_are_checked():
+def test_given_a_registry_table_when_its_rows_are_read_then_only_the_name_cells_are_checked():
     rows = table_rows(SYNTHETIC_SECTION)
     assert [row["Registry"] for row in rows] == ["Py", "Js"]
-    assert checked_names(rows[0]) == ["SCMS", "find", "for_checkout", "None", "get"]
-    assert row_files(rows[0]) == ["pkg/registry.py"]
-    assert checked_names(rows[1]) == ["ADAPTERS", "entryFor", "missing"]
+    assert checked_names(rows[0]) == ["Spec", "SCMS", "find", "for_checkout", "None", "get"]
+    assert row_files(rows[0]) == ["pkg/registry.py", "pkg/spec.py"]
+    assert checked_names(rows[1]) == ["ADAPTERS", "ADAPTERS", "entryFor", "missing"]
     assert row_files(rows[1]) == ["web/reg.cjs", "web/vocab.cjs"]
 
 

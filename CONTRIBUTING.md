@@ -49,15 +49,15 @@ is proven with `npm --prefix web run render:proof -- --base <commit>` (see docs/
 
 Each registry in the table below is a closed, read-only table in code, and every integration of its kind is one row in it; the one open registry, for Python integration plugins, is described after the table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises and never falls through to another row. An id no row owns finds no row, except in the two Python source provider defaults named under the table. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
 
-| Registry | File | Table | Returns nothing | Refuses | Conformance suite |
-| --- | --- | --- | --- | --- | --- |
-| Source providers (Python) | `src/threatlint/scm/registry.py` | `SCMS` | `find`, `for_tool`, `for_checkout` (except for `'git'`); `for_hint` is a default and never returns nothing | `get` | `tests/test_scm_conformance.py` |
-| Model providers (Python) | `src/threatlint/model_providers.py` | `REGISTRY` | `find` | `get` | `tests/test_model_provider_conformance.py` |
-| Scanner engines | `src/threatlint/security_scanner/engines.py` | `ENGINES` | none | `engine_spec` | `tests/test_scanner_engine_conformance.py` |
-| Source providers (Workbench) | `web/lib/scm.cjs` | `ADAPTERS` | none | `scmAdapter` (private) | `web/tests/scm-adapter-conformance.test.cjs` |
-| Issue trackers | `web/lib/trackers/registry.cjs` | `ADAPTERS` | `adapterById`, `descriptorFor` | `adapterFor` (also checks the kind, the operation and the saved connection); `adapterWithoutStoredCheck` (the kind and operation checks only, for `reviewReference`, which computes the closure proof a tracked row stores, without the saved-connection check or the adapter's 409 refusals; never for an operation that sends a request, because `checkStored` is the saved-destination check) | `web/tests/tracker-adapter-conformance.test.cjs` |
-| Model providers (Workbench) | `web/lib/model-providers.cjs` | `ROUTES` | none | `modelProvider` | `web/tests/model-provider-conformance.test.cjs` |
-| Scan report sources | `web/lib/scan-sources.cjs` | `SCAN_SOURCES` | `sourceEntry` | `entryFor` (in `web/lib/scan-import/vocabulary.cjs`) | `web/tests/scan-source-catalog.test.cjs` |
+| Registry | File | Contract | Table | Returns nothing | Refuses | Conformance suite |
+| --- | --- | --- | --- | --- | --- | --- |
+| Source providers (Python) | `src/threatlint/scm/registry.py` | `ScmSpec` (`src/threatlint/scm/spec.py`) | `SCMS` | `find`, `for_tool`, `for_checkout` (except for `'git'`); `for_hint` is a default and never returns nothing | `get` | `tests/test_scm_conformance.py` |
+| Model providers (Python) | `src/threatlint/model_providers.py` | `ModelProvider`, above the table | `REGISTRY` | `find` | `get` | `tests/test_model_provider_conformance.py` |
+| Scanner engines | `src/threatlint/security_scanner/engines.py` | `EngineSpec`, above the table | `ENGINES` | none | `engine_spec` | `tests/test_scanner_engine_conformance.py` |
+| Source providers (Workbench) | `web/lib/scm.cjs` | the comment above `ADAPTERS` | `ADAPTERS` | none | `scmAdapter` (private) | `web/tests/scm-adapter-conformance.test.cjs` |
+| Issue trackers | `web/lib/trackers/registry.cjs` | the comment above `ADAPTERS` | `ADAPTERS` | `adapterById`, `descriptorFor` | `adapterFor` (also checks the kind, the operation and the saved connection); `adapterWithoutStoredCheck` (the kind and operation checks only, for `reviewReference`, which computes the closure proof a tracked row stores, without the saved-connection check or the adapter's 409 refusals; never for an operation that sends a request, because `checkStored` is the saved-destination check) | `web/tests/tracker-adapter-conformance.test.cjs` |
+| Model providers (Workbench) | `web/lib/model-providers.cjs` | the descriptor fields in the file's header comment | `ROUTES` | none | `modelProvider` | `web/tests/model-provider-conformance.test.cjs` |
+| Scan report sources | `web/lib/scan-sources.cjs` | the field list in the file's header comment | `SCAN_SOURCES` | `sourceEntry` | `entryFor` (in `web/lib/scan-import/vocabulary.cjs`) | `web/tests/scan-source-catalog.test.cjs` |
 
 Two lookups in `src/threatlint/scm/registry.py` give the GitHub adapter for an id it does not own. `for_checkout` maps dast's generic `'git'` to it, so a checkout uses the configured GitHub host's credential and its header stays scoped to that host. `for_hint` returns it for any id it does not find, for its hint text only: never read `credential` or `git_host` from what `for_hint` returns, take them from `for_checkout`.
 
