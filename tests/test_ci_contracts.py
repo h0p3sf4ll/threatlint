@@ -662,56 +662,183 @@ CHECKOUT_GUARD = (
     "import os, sys; sys.path[:] = [p for p in sys.path if p and not"
     " (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]"
 )
-# A python3 command, its single-letter options (-I, -c, -u, -Ic, ...) and what follows them.
-PYTHON3 = re.compile(r"\bpython3((?:[ \t]+-[A-Za-z]+)*)(?![\w.-])(.*)")
-QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)\"""")
-HEREDOC_START = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1""")
+# Every python3 command, python3.12 and the like too; its arguments are read as shell words.
+PYTHON3 = re.compile(r"(?<![\w.-])python3(?:\.\d+)?(?![\w.-])")
+# A redirection with its optional file descriptor: `<<'PY'`, `<<<`, `> out.json`, `2>/dev/null`.
+REDIRECTION = re.compile(r"\d*(?:<<<|<<-|<<|<>|>>|>&|<&|>\||<|>)|&>>?")
+# Outside quotes, these end a simple command (a pipe, a list, a subshell, a backtick, the line) or
+# a word.
+COMMAND_END = frozenset("|&;()`\n")
+WORD_END = frozenset(" \t\n|&;()<>`")
 STDIN_PROBLEM = "a python3 - program can import modules from the caller's checkout"
 INLINE_PROBLEM = "a python3 -c program can import modules from the caller's checkout"
 
 
-def _heredoc_body(lines, start, delimiter):
-    """The lines after `start` up to the one that holds only the delimiter."""
+def _word(text, at):
+    """The shell word that starts at `at`, its quotes and escapes removed, and where it ends."""
+    value = []
+    while at < len(text):
+        char = text[at]
+        if text.startswith("\\\n", at):
+            at += 2  # a continued line
+        elif char == "\\":
+            value.append(text[at + 1 : at + 2])
+            at += 2
+        elif char == "'":
+            end = text.find("'", at + 1)
+            end = len(text) if end < 0 else end
+            value.append(text[at + 1 : end])
+            at = end + 1
+        elif char == '"':
+            at += 1
+            while at < len(text) and text[at] != '"':
+                if text.startswith("\\\n", at):
+                    at += 2
+                    continue
+                if text[at] == "\\" and text[at + 1 : at + 2] in ("$", "`", '"', "\\"):
+                    at += 1
+                value.append(text[at])
+                at += 1
+            at += 1
+        elif text.startswith("$(", at):
+            start, depth = at, 0
+            while at < len(text):
+                depth += {"(": 1, ")": -1}.get(text[at], 0)
+                if text[at] == ")" and depth == 0:
+                    break
+                at += 1
+            value.append(text[start : at + 1])
+            at += 1
+        elif char in WORD_END:
+            break
+        else:
+            value.append(char)
+            at += 1
+    return "".join(value), at
+
+
+def _command(text, at):
+    """The words and redirections (operator, target, end) of the simple command at `at`, up to
+    the first operator, comment or line end outside quotes, and where it stops."""
+    words, redirections = [], []
+    while at < len(text):
+        redirection = REDIRECTION.match(text, at)
+        if text[at] in " \t":
+            at += 1
+        elif text.startswith("\\\n", at):
+            at += 2
+        elif redirection:
+            at = redirection.end()
+            while at < len(text) and text[at] in " \t":
+                at += 1
+            target, at = _word(text, at)
+            redirections.append((redirection[0].lstrip("0123456789"), target, at))
+        elif text[at] in COMMAND_END or text[at] == "#":
+            break
+        else:
+            word, at = _word(text, at)
+            words.append(word)
+    return words, redirections, at
+
+
+def _program(arguments):
+    """Where python3 with these arguments reads its program: ("c", code), ("stdin", ""), or
+    (None, "") for a script by path, a module (-m), no program (-V, --help) or -I.
+
+    Options are read from left to right as Python reads them: the letters after c, m, W or X in a
+    cluster are that option's value, and -W and -X take the next word when nothing is attached."""
+    isolated = False
+    at = 0
+    while at < len(arguments):
+        word = arguments[at]
+        if word == "-" or (word == "--" and at + 1 == len(arguments)):
+            break
+        if word.startswith("--") or not word.startswith("-"):
+            plain = word in ("--version", "--help", "--help-env", "--help-xoptions", "--help-all")
+            if word.startswith("--") and not plain and word != "--":
+                at += 2 if word == "--check-hash-based-pycs" else 1
+                continue
+            return None, ""  # a script by path, or no program at all
+        for column, letter in enumerate(word[1:], start=2):
+            value = word[column:]
+            if letter == "c":
+                code = value or (arguments[at + 1] if at + 1 < len(arguments) else "")
+                return (None, "") if isolated else ("c", code)
+            if letter in "mVh?":
+                return None, ""
+            if letter in "WX":
+                at += 0 if value else 1
+                break
+            isolated = isolated or letter == "I"
+        at += 1
+    return (None, "") if isolated else ("stdin", "")
+
+
+def _heredoc(text, start, delimiter):
+    """The heredoc body that starts at `start`, up to the line that holds only the delimiter,
+    and where that line ends."""
     body = []
-    for line in lines[start + 1 :]:
+    while start < len(text):
+        stop = text.find("\n", start)
+        stop = len(text) if stop < 0 else stop
+        line, start = text[start:stop], stop + 1
         if line.strip() == delimiter:
             break
         body.append(line)
-    return body
+    return "\n".join(body), min(start, len(text))
 
 
-def _guarded(program_lines):
-    code = [line.strip() for line in program_lines if line.strip()]
+def _in_comment(prefix):
+    """Whether a `#` that starts a word, outside quotes, comes before the end of `prefix`."""
+    quote = None
+    for column, char in enumerate(prefix):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (column == 0 or prefix[column - 1] in " \t"):
+            return True
+    return False
+
+
+def _guarded(program):
+    code = [line.strip() for line in program.splitlines() if line.strip()]
     return bool(code) and code[0].startswith(CHECKOUT_GUARD)
 
 
 def checkout_program_problems(text):
-    """Every program python3 reads from stdin (`python3 -`, `python3 <<X`, a pipe) or from -c in
-    the caller's checkout first takes the checkout off sys.path, or runs under -I, so that the
-    modules it imports cannot come from there. A script run by path (sys.path[0] is its own
-    folder) and -m (P1-7's rule) are not this checker's."""
-    problems = set()
-    lines = text.splitlines()
-    for number, line in enumerate(lines):
-        if line.lstrip().startswith("#"):
+    """Every program python3 reads from stdin (`python3 -`, `python3 <<X`, a pipe, a file, a
+    here-string) or from -c in the caller's checkout first takes the checkout off sys.path, or
+    runs under -I, so that the modules it imports cannot come from there. A script run by path
+    (sys.path[0] is its own folder) and -m (P1-7's rule) are not this checker's.
+
+    Each python3 on a line is read, continued lines joined, as far as the next operator outside
+    quotes; the text of a -c program and the body of a python3 heredoc are Python, not commands.
+    Each unguarded program is one problem."""
+    problems, read_until, python_bodies = [], 0, []
+    for match in PYTHON3.finditer(text):
+        start = match.start()
+        if start < read_until or any(first <= start < last for first, last in python_bodies):
             continue
-        for match in PYTHON3.finditer(line):
-            flags = match[1].replace("-", "").replace(" ", "").replace("\t", "")
-            rest = match[2].lstrip()
-            if "I" in flags or "m" in flags:
-                continue
-            if "c" in flags:
-                program = QUOTED.match(rest)
-                code = (program[1] if program[1] is not None else program[2]) if program else ""
-                if not _guarded(code.splitlines()):
-                    problems.add(INLINE_PROBLEM)
-                continue
-            reads_stdin = rest[:1] in ("", "<", "|", ")", ";", "&") or re.match(r"-(\s|$)", rest)
-            if not reads_stdin:
-                continue  # a script by path
-            heredoc = HEREDOC_START.search(rest)
-            if not heredoc or not _guarded(_heredoc_body(lines, number, heredoc[2])):
-                problems.add(STDIN_PROBLEM)
+        if _in_comment(text[text.rfind("\n", 0, start) + 1 : start]):
+            continue
+        words, redirections, read_until = _command(text, match.end())
+        stdin = None
+        for operator, target, end in redirections:
+            if operator in ("<<", "<<-"):
+                newline = text.find("\n", end)
+                body_start = len(text) if newline < 0 else newline + 1
+                stdin, body_end = _heredoc(text, body_start, target)
+                python_bodies.append((body_start, body_end))
+            elif operator == "<<<":
+                stdin = target
+            elif operator == "<":
+                stdin = None  # a file, which is no guarded program either
+        kind, code = _program(words)
+        if kind == "c" and not _guarded(code):
+            problems.append(INLINE_PROBLEM)
+        elif kind == "stdin" and not (stdin and _guarded(stdin)):
+            problems.append(STDIN_PROBLEM)
     return sorted(problems)
 
 
@@ -1691,6 +1818,57 @@ steps:
       TL_MODEL: ${{ parameters.values }}
 """
 
+# One unguarded program each, in a form that is easy to miss: after another command on its line, a
+# redirection before the heredoc, an option with a separate value, a continued line, option
+# letters that are a value, a versioned interpreter, a backtick substitution or a file on stdin.
+UNSEEN_PROGRAMS = {
+    "a -c program after a script by path on its line": (
+        'python3 "$TL_ROOT/x.py" | python3 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program after an isolated python3 on its line": (
+        'python3 -I --version && echo 1 | python3 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program after a guarded one on its line": (
+        f'python3 -c "{CHECKOUT_GUARD}; import os" && python3 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a heredoc program after a redirection of stdout": (
+        "python3 > out.json <<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a heredoc program after a redirection of stderr": (
+        "python3 2>/dev/null <<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c program after -X and its separate value": (
+        'python3 -X utf8 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a stdin program after -W and its separate value": (
+        "python3 -W ignore - <<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c program on a continued line": ('python3 \\\n  -c "import json"\n', INLINE_PROBLEM),
+    "a -c program after -W with its value attached": (
+        'python3 -Wmodule -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program attached to its option": ("python3 -cimport\\ json\n", INLINE_PROBLEM),
+    "a -c program whose first letter looks like -I": ("python3 -cIMPORT\n", INLINE_PROBLEM),
+    "a -c program run by a versioned python3": (
+        'python3.12 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a program piped into python3 in a backtick substitution": (
+        "x=`cat a.py | python3`\n",
+        STDIN_PROBLEM,
+    ),
+    "a program read from a file on stdin": ("python3 < prog.py\n", STDIN_PROBLEM),
+    "a program in a here-string": ("python3 <<< 'import json'\n", STDIN_PROBLEM),
+}
+
 
 BROKEN = {
     "an agent the registry does not know": (
@@ -1898,6 +2076,17 @@ BROKEN = {
         ),
         [INLINE_PROBLEM],
     ),
+    **{
+        name: (lambda text=text: checkout_program_problems(text), [problem])
+        for name, (text, problem) in UNSEEN_PROGRAMS.items()
+    },
+    "two unguarded programs, each reported": (
+        lambda: checkout_program_problems(
+            "python3 - <<'PY'\nimport json\nPY\npython3 - <<'PY'\nimport json\nPY\n"
+            'python3 -c "import json"\n'
+        ),
+        [STDIN_PROBLEM, STDIN_PROBLEM, INLINE_PROBLEM],
+    ),
     "helper scripts run from the caller's checkout": (
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
@@ -1972,6 +2161,20 @@ SOUND = {
             'python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT"\n'
             'python3 -m pip install --quiet "$TL_ROOT"\npython3 --version\n'
             "  # Not python3 -c, and not python3 - either.\n"
+        )
+    ),
+    "options with values, redirections, continued lines, comments and Python's own text": lambda: (
+        checkout_program_problems(
+            'python3 -X utf8 "$TL_ROOT/x.py"\npython3 -W ignore -m pip --version\n'
+            "python3 -Ic 'import json'\npython3 -X utf8 -I -c 'import json'\n"
+            'python3 > out.txt "$TL_ROOT/x.py"\n'
+            "python3 2>/dev/null -I - <<'PY'\nimport json\nPY\n"
+            'python3 \\\n  -I -c "import json"\n'
+            "python3 -V | python3 -I -c 'import json'\n"
+            "echo hi  # then python3 -c 'import json'\n"
+            'python3.12 "$TL_ROOT/x.py" | python3 -I -\n'
+            f'python3 -c "{CHECKOUT_GUARD}; import json" | python3 "$TL_ROOT/x.py"\n'
+            "python3 -I - <<'PY'\nimport subprocess\nsubprocess.run('python3 -c x', shell=True)\nPY\n"
         )
     ),
     "helper scripts from the pinned checkout": lambda: script_root_problems(
