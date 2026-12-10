@@ -7,9 +7,12 @@ renderer emulates Azure's expansion; it does not prove it):
 - the fix step's `python3 -` program runs with a fake anthropic module in a throwaway git
   repository, which records the model, system string and prompt, and shows what gets staged;
 - the branch, commit, push and pull-request steps run in bash with git replaced by a function
-  that records its arguments, and the real python3 with a sitecustomize on PYTHONPATH that
-  answers each urllib request with a set status and body instead of sending it, and records
-  the method, URL, headers, body and whether the opener refuses redirects.
+  that records its arguments, and the real python3 with a sitecustomize on PYTHONPATH. It
+  answers each urllib request with a set status and body instead of sending it, recording the
+  method, URL, headers, body and whether the opener refuses redirects; and it records each git
+  call the push program makes, with the git variables of its environment, and answers it
+  without running git, except in the one scenario that pushes with real git to local
+  repositories.
 
 The pull request is recorded as the JSON object the request body decodes to. Defects are pinned
 as they are today, each saying "Defect, pinned as it is today:"; a security fix changes the pin
