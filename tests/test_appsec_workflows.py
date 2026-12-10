@@ -132,11 +132,16 @@ def _indent(line):
 
 
 def _block(lines, first, column):
-    """Line `first` and every line nested deeper than `column` after it, 1-based numbers."""
+    """Line `first` and every line nested deeper than `column` after it, 1-based numbers.
+
+    A comment line never ends the block, at any column: YAML reads it as a comment wherever it
+    stands (a block scalar ends before a line indented less than its text), so a key after it
+    still belongs to the block.
+    """
     found = [(first + 1, lines[first])]
     for number in range(first + 1, len(lines)):
         line = lines[number]
-        if line.strip() and _indent(line) <= column:
+        if line.strip() and not line.lstrip().startswith("#") and _indent(line) <= column:
             break
         found.append((number + 1, line))
     while found and (not found[-1][1].strip() or found[-1][1].lstrip().startswith("#")):
@@ -1064,7 +1069,11 @@ def ref_check_problems(name, workflows=WORKFLOWS):
         problems.append(f"{name}: {REF_CHECK!r} has the keys {keys} instead of name, env and run")
     env = []
     if "        env:" in step:
-        env = [line.strip() for _, line in _block(step, step.index("        env:"), 8)[1:]]
+        env = [
+            line.strip()
+            for _, line in _block(step, step.index("        env:"), 8)[1:]
+            if not line.lstrip().startswith("#")
+        ]
     if env != REF_CHECK_ENV[name] or [line for line in step if "secrets." in line]:
         problems.append(f"{name}: {REF_CHECK!r} reads {env} instead of {REF_CHECK_ENV[name]}")
     # What a job or the workflow sets above the steps reaches the check too: env (a secret in
@@ -1114,6 +1123,15 @@ def _step_span(lines, name):
     return start, end
 
 
+def _after_ref_check(text, added):
+    """The ref check step, then a comment line at the step's column, then `added`."""
+    lines = text.splitlines(keepends=True)
+    _, end = _step_span(lines, REF_CHECK)
+    while not lines[end - 1].strip():
+        end -= 1
+    return "".join(lines[:end] + ["      # keep going\n", added] + lines[end:])
+
+
 def _ref_check_moved_after(text, target):
     lines = text.splitlines(keepends=True)
     start, end = _step_span(lines, REF_CHECK)
@@ -1150,6 +1168,33 @@ REF_CHECK_MUTATIONS = [
                     "          TL_REF: ${{ inputs.threatlint-ref }}\n",
                     "          TL_REF: ${{ inputs.threatlint-ref }}\n"
                     "          TL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n",
+                    1,
+                ),
+                "reads",
+            ),
+            # A comment line never ends a YAML block, so a key after one still belongs to the step.
+            (
+                "comment-then-continue-on-error",
+                lambda name, text: _after_ref_check(text, "        continue-on-error: true\n"),
+                "has the keys",
+            ),
+            (
+                "comment-then-if-false",
+                lambda name, text: _after_ref_check(text, "        if: false\n"),
+                "has the keys",
+            ),
+            (
+                "comment-then-shell",
+                lambda name, text: _after_ref_check(text, "        shell: true {0}\n"),
+                "has the keys",
+            ),
+            (
+                "comment-then-secret-in-step-env",
+                lambda name, text: text.replace(
+                    "          TL_REF: ${{ inputs.threatlint-ref }}\n",
+                    "          TL_REF: ${{ inputs.threatlint-ref }}\n"
+                    "        # keep going\n"
+                    "          TL_KEY: ${{ secrets['ANTHROPIC_API_KEY'] }}\n",
                     1,
                 ),
                 "reads",
@@ -1199,6 +1244,16 @@ REF_CHECK_MUTATIONS = [
         ),
         "analyze runs whatever",
         id=f"{REUSABLE}-analyze-always",
+    ),
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace(
+            "    if: >-\n      github.event_name",
+            "  # keep going\n    if: >-\n      always() &&\n      github.event_name",
+            1,
+        ),
+        "analyze runs whatever",
+        id=f"{REUSABLE}-analyze-comment-then-always",
     ),
 ]
 
