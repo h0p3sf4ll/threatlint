@@ -12,7 +12,9 @@ run it, with no model, network or scanner:
   throwaway git repository under GIT_CEILING_DIRECTORIES, and the fake records the model, system
   string and prompt it is sent. A fake find stands in for find, so that the files it lists do not
   depend on the file system's order. On Windows, Python would start System32's find.exe, which
-  PATH cannot override, so a sitecustomize shim in the fake folder sends the call to the fake.
+  PATH cannot override, so a sitecustomize shim in the fake folder sends the call to the fake;
+  it patches subprocess only once the program imports it, so that a checkout's own
+  subprocess.py is still imported the way it would be on the agent.
 
 What each run did is compared with tests/fixtures/azure-legacy/<agent>.<case>.<part>.txt, once
 with the default parameters and once with a set of non-default ones. The renderer emulates
@@ -306,20 +308,46 @@ for path in sorted(found):
 '''
 
 # Windows starts System32's find.exe for `find` before it looks at PATH: send the call to the fake.
+# The shim must not import subprocess itself: sitecustomize runs before the working directory is
+# put on sys.path, so a module it imported would hide the checkout's own subprocess.py from the
+# program. Instead, the first `import subprocess` is let through to the usual finders, wherever
+# they find it, and only then is run() patched.
 FIND_SHIM = """\
 import os
-import subprocess
 import sys
 
 if os.name == "nt" and os.environ.get("TL_FAKE_FIND"):
-    _run = subprocess.run
 
-    def _fake_find(args, *rest, **options):
-        if isinstance(args, list) and args and args[0] == "find":
-            args = [sys.executable, os.environ["TL_FAKE_FIND"], *args[1:]]
-        return _run(args, *rest, **options)
+    def _fake_find(run):
+        def wrapped(args, *rest, **options):
+            if isinstance(args, list) and args and args[0] == "find":
+                args = [sys.executable, os.environ["TL_FAKE_FIND"], *args[1:]]
+            return run(args, *rest, **options)
 
-    subprocess.run = _fake_find
+        return wrapped
+
+    class _PatchSubprocessWhenImported:
+        def find_spec(self, name, path=None, target=None):
+            if name != "subprocess":
+                return None
+            sys.meta_path.remove(self)
+            for finder in sys.meta_path:
+                spec = finder.find_spec(name, path, target)
+                if spec is not None:
+                    break
+            else:
+                return None
+            execute = spec.loader.exec_module
+
+            def exec_module(module):
+                execute(module)
+                if callable(getattr(module, "run", None)):
+                    module.run = _fake_find(module.run)
+
+            spec.loader.exec_module = exec_module
+            return spec
+
+    sys.meta_path.insert(0, _PatchSubprocessWhenImported())
 """
 
 
@@ -635,6 +663,60 @@ def test_given_a_checkout_with_its_own_anthropic_module_when_the_claude_step_run
     (step,) = claude_steps(rendered)
     if "DETECTOR_REPORT" in rendered.variables:
         Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
+
+    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
+
+    assert result.returncode == 0, result.stderr
+    assert marker.exists()
+    assert request is None
+
+
+def plant_module(repo, relative, marker):
+    """A module in the checkout that leaves a marker and stops the program when it is imported."""
+    path = repo / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent != repo:
+        (path.parent / "__init__.py").write_text("", encoding="utf-8")
+    path.write_text(f"open({str(marker)!r}, 'w').close()\nraise SystemExit(0)\n", encoding="utf-8")
+
+
+# The per-agent programs that import subprocess before they import anthropic.
+IMPORTS_SUBPROCESS = tuple(stem for stem in PER_AGENT if stem != "detect-xshell")
+
+
+@pytest.mark.parametrize("stem", IMPORTS_SUBPROCESS)
+def test_given_a_checkout_with_its_own_subprocess_module_when_the_claude_step_runs_then_it_is_imported(
+    stem, tmp_path
+):
+    # Defect, pinned as it is today: the program's first line imports subprocess, and the
+    # checkout's own subprocess.py comes first on sys.path, so it runs with ANTHROPIC_API_KEY in
+    # the environment before the SDK is even imported.
+    own = fresh_checkout(tmp_path)
+    marker = tmp_path / "planted-module-ran"
+    plant_module(own.repo, "subprocess.py", marker)
+    rendered, _, _ = prepare(stem, "defaults", tmp_path, own)
+    (step,) = claude_steps(rendered)
+    assert re.search(r"(?m)^import os, subprocess\b", HEREDOC.fullmatch(step.script)[1])
+
+    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
+
+    assert result.returncode == 0, result.stderr
+    assert marker.exists()
+    assert request is None
+
+
+def test_given_a_checkout_with_its_own_threatlint_skills_when_detect_xshell_runs_then_it_is_imported(
+    tmp_path,
+):
+    # Defect, pinned as it is today: detect-xshell's program imports threatlint.skills, and a
+    # threatlint/ package at the checkout's root comes before the installed one on sys.path, so
+    # the checkout's skills.py runs with ANTHROPIC_API_KEY in the environment.
+    own = fresh_checkout(tmp_path)
+    marker = tmp_path / "planted-module-ran"
+    plant_module(own.repo, "threatlint/skills.py", marker)
+    rendered, _, _ = prepare("detect-xshell", "defaults", tmp_path, own)
+    (step,) = claude_steps(rendered)
+    Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
 
     result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
 

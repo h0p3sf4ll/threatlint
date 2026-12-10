@@ -32,6 +32,7 @@ from test_ci_azure_per_agent_scripts import (
     field_text,
     git,
     make_checkout,
+    plant_module,
     render,
     run_program,
     run_shell_steps,
@@ -133,6 +134,29 @@ def test_given_no_report_when_the_auto_fix_step_runs_then_it_stops_before_the_mo
     assert request is None
     assert staged == []
     assert not (own.repo / "CHANGES.md").exists()
+
+
+@pytest.mark.parametrize("module", ["glob", "subprocess"])
+def test_given_a_checkout_with_its_own_stdlib_module_when_the_auto_fix_step_runs_then_it_is_imported(
+    tmp_path, module
+):
+    # Defect, pinned as it is today: the fix step's first line imports glob and subprocess, and
+    # the checkout's own glob.py or subprocess.py comes first on sys.path, so it runs with
+    # ANTHROPIC_API_KEY in the environment and the job token persisted in .git/config.
+    own = make_checkout(tmp_path / "fresh")
+    marker = tmp_path / "planted-module-ran"
+    plant_module(own.repo, f"{module}.py", marker)
+    rendered, temp = _rendered(tmp_path, own.head)
+    (temp / "appsec-reports").mkdir()
+    (temp / "appsec-reports" / "appsec-pr-report.md").write_text(REPORT, encoding="utf-8")
+    (step,) = claude_steps(rendered)
+    assert "\nimport os, glob, subprocess\n" in step.script
+
+    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
+
+    assert result.returncode == 0, result.stderr
+    assert marker.exists()
+    assert request is None
 
 
 # --- The branch, commit, push and pull-request steps ----------------------------------------------------
