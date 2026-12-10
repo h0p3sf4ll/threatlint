@@ -1,0 +1,1692 @@
+{
+  "chain-findings documents dependsOn": [
+    "AppsecSecretsScan",
+    "AppsecDetectXShell"
+  ],
+  "files": {
+    "azure-pipelines/api-security.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec API Security Review",
+          "job": "AppsecAPISecurityReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run API security review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:44fe26d00247b4609d8e0435d311c7eead6725c261ad20bcc2d97f042c54adc0"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run API security review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:f174d4c801d50550c2d796dc0a8785696534a593b5621872e5e621cdb5ecae81"
+            },
+            {
+              "artifact": "appsec-api-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish API security report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:911e3f0e38544c2b70dd853ed03029e1f9593ece1d71c09b0be2b98f9e1fb7f3"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-api.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-api-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/auth-review.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Auth Review",
+          "job": "AppsecAuthReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run auth review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:67e258dd2052c4ae93dd32c7400ea636a5bc026df9ffea9f55e4cdaf76fe2895"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run auth review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:16c245a4966ac9e3ac9c316a8ef507fc2b49f4126cf0e1f46bb49276922aa314"
+            },
+            {
+              "artifact": "appsec-auth-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish auth review report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:df4c0318e113102aea280081da1e11d6185b0bc130a25719b16267b72cb9965e"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-auth.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-auth-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/auto-fix.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Auto-Fix",
+          "job": "AppsecAutoFix",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "persistCredentials": "true"
+            },
+            {
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "ne('${{ parameters.reportArtifact }}', '')",
+              "displayName": "Download AppSec report artifact",
+              "inputs": {
+                "artifactName": "${{ parameters.reportArtifact }}",
+                "targetPath": "$(Agent.TempDirectory)/appsec-reports"
+              },
+              "task": "DownloadPipelineArtifact@2"
+            },
+            {
+              "displayName": "Create fix branch",
+              "script": "sha256:4443d2990b35c653ea28e4c569d86ff30361418176326306e5a2a4d72232e0ae"
+            },
+            {
+              "displayName": "Apply AI-assisted fixes",
+              "env": {
+                "AGENT_TEMPDIRECTORY": "$(Agent.TempDirectory)",
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}"
+              },
+              "script": "sha256:ebdfc338c44a5a9525216a9f25bf1f502d54a6ccd520afbf27961aaf593e2f11"
+            },
+            {
+              "displayName": "Commit fixes",
+              "script": "sha256:0e9db83de8fa235f31fc7ddf40cebe405622aa9ebaff95854d2ea6de17cd820a"
+            },
+            {
+              "condition": "eq(variables['HAS_CHANGES'], 'true')",
+              "displayName": "Push fix branch",
+              "script": "sha256:7904bc1cdd13953814cde63aefe84b45ed01053a63e17a19c8c1af3d4b8b61c9"
+            },
+            {
+              "condition": "eq(variables['HAS_CHANGES'], 'true')",
+              "displayName": "Create pull request",
+              "script": "sha256:9839ec377c791244e76300f4f923cd67ffe02dfa39226c1837dba7e9b464fee0"
+            },
+            {
+              "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish changes summary",
+              "publish": "CHANGES.md"
+            }
+          ],
+          "timeoutInMinutes": "30"
+        }
+      ],
+      "parameters": [
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "reportArtifact",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "findingIds",
+          "type": "string"
+        },
+        {
+          "default": "main",
+          "name": "baseBranch",
+          "type": "string"
+        },
+        {
+          "default": "HIGH",
+          "name": "targetSeverity",
+          "type": "string",
+          "values": [
+            "CRITICAL",
+            "HIGH",
+            "MEDIUM"
+          ]
+        }
+      ]
+    },
+    "azure-pipelines/cicd-audit.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec CI/CD Audit",
+          "job": "AppsecCICDAudit",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run CI/CD audit (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:c9d100ef3aca50f13431466912e1352402745c3a378b16dd13a066bee4715e1c"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run CI/CD audit (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:a915ff0fb7a440c33501da8ad2ed1784ce71f469a3391d79b5ae0eba269bf356"
+            },
+            {
+              "artifact": "appsec-cicd-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish CI/CD audit report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:45f4df133bb835bc0c8acfb591fe9d1ab95740efe04e55a2d2dee2dfe73a9d47"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-cicd.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-cicd-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/compliance-check.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Compliance Check",
+          "job": "AppsecComplianceCheck",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run compliance check (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:46a52d496715147894f3ac73f3eb7996dee044bb1fa042f47b8eebffbce0501d"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run compliance check (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:8b95e200275df450eb1cad666d461fa431688b336281697e643cf8fdf9ae7be2"
+            },
+            {
+              "artifact": "appsec-compliance-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish compliance report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:cbe8cfa260a6adb6c58248a15fdcd1205ff53e091d24f04a0d671826cbd53c8f"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-compliance.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "25",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-compliance-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "",
+          "name": "frameworks",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/dependency-audit.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Dependency Audit",
+          "job": "AppsecDependencyAudit",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run dependency audit (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:244b10647a4de3b9b7a2e2d3c4e65bc1272b9d89836bff449f80051842f29ae2"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run dependency audit (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:65dd15e57f292974385873d28ff2ce54b8831831be2756c564cfd159de54bc59"
+            },
+            {
+              "artifact": "appsec-dep-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish dependency audit report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:1d5f5d533114ced0f45a9a7353aec1edfd06af6910c6ca31ac732b033b7b7453"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-dep.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-dep-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/detect-xshell.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Detect *-Shell",
+          "job": "AppsecDetectXShell",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "1"
+            },
+            {
+              "displayName": "Use Python 3.12",
+              "inputs": {
+                "versionSpec": "3.12"
+              },
+              "task": "UsePythonVersion@0"
+            },
+            {
+              "displayName": "Install Threatlint",
+              "script": "sha256:37b7dff3797883709b6b351e174f52e272bab7cac38f3520630b1672c13d411c"
+            },
+            {
+              "displayName": "Run deterministic *-Shell detector",
+              "script": "sha256:e0ccdfb60326aa0b22d2524bfffae5fe3a882395ada473ee355903fc5697b97a"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Review *-Shell exposure (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "DETECTOR_REPORT": "$(DETECTOR_REPORT)",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:f834bcf2dbeef98e1a5263da539f73e1ee0f6c5d7612a3244e95c34869291b7d"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Review *-Shell exposure (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:2581d2dce3229270986f3c0aaccf265ba3fca2908e034602493bb73d3cc1edaf"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Select report of record",
+              "script": "sha256:53e9ff12ef6bed15541135d7fc8c075a27dd10b88a4ab898129c449579881a64"
+            },
+            {
+              "artifact": "appsec-xshell-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish *-Shell report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:d0afc9437194ed5d08edd74aea53c456f53f418a5302aff47c4aeab2e12375bf"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-xshell.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "DETECTOR_REPORT": "$(Agent.TempDirectory)/appsec-xshell-detector.md",
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-xshell-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models",
+            "none"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "none",
+          "name": "failOn",
+          "type": "string",
+          "values": [
+            "none",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/iac-review.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec IaC Review",
+          "job": "AppsecIaCReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run IaC review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:d79177efdd9fb74cf8adb4f831cde47018f3a4d76951a2b2fe444ea568ecae9a"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run IaC review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:b6ec392a5b1a6627cda8e5a8e8cd6adeb42c5e56b24a7f535b3a7765432f3cfe"
+            },
+            {
+              "artifact": "appsec-iac-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish IaC review report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:c107021ad190d5fea9e53f721e0a9075a08dc7b47d28ac711f64cab75994707b"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-iac.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-iac-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/pr-review.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec PR Security Review",
+          "job": "AppsecPRReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run PR security review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:fde0f20d4381ad95872561550a7bfff7aab806a9dd5545524e785d08ddebe022"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run PR security review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:4a5a9614a7542bea4fcaf8754a50659f7539f56bae1e3ca366e07050bceb751f"
+            },
+            {
+              "artifact": "appsec-pr-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish PR security review report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:6e768538ec0ffeb17412da900f264d88420d3c2d63b4012c8326581a434df949"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-pr.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:2a7c1e90b61153a024a789786553dee73d30140d28e86c0b43768a8efa582441"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "25",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-pr-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/red-team.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Red Team",
+          "job": "AppsecRedTeam",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run red team (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:454f224b1ba4673ff664e76b821332c887dcd6603c07231a9279da770ededd07"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run red team (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:6fe404095375f60a24b01cde983d71d01c5ed73c59282380e09e577b8eebeb38"
+            },
+            {
+              "artifact": "appsec-redteam-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish red team report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:9fc8631a3b42c1fe908be46d4c2af6a09a1508bdb18ea3827e0e47164566d078"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-redteam.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:78ce6aaa07f1a778af65b7793cebbf54b76b0505f01378e6ce5d2d84f0bc0651"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "30",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-redteam-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "CRITICAL",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "",
+          "name": "target",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/secrets-scan.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Secrets Scan",
+          "job": "AppsecSecretsScan",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run secrets scan (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:7360643a35488d1eb686b85ba65243cac6902663ba485b64ff7fb4cb926e8a78"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run secrets scan (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:f0a7e044ac6c387936c8e5fd9ef4f165698f5371a7a72d9b8791de86a787ac6f"
+            },
+            {
+              "artifact": "appsec-secrets-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish secrets scan report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:526825774a92345a758548c43f4f304bfab6fe482c57de30ec112525806cb582"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-secrets.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-secrets-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        }
+      ]
+    },
+    "azure-pipelines/threat-model.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Threat Model",
+          "job": "AppsecThreatModel",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Run threat model (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)"
+              },
+              "script": "sha256:5ad20cf9be3b1f3759ecae5de422ca0806de127b6f8dfe64da706d6fa660d9b2"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Run threat model (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}"
+              },
+              "script": "sha256:1ebfcd63e5ea62ab33a03aa0e4c3dc25744e23377dcd6979e8ca9657e4134ef7"
+            },
+            {
+              "artifact": "appsec-threat-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish threat model report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:d0d1b785e8968a20c679d31d320d248c2467741bb265702048ee94aa78f8c35f"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-threat.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+            }
+          ],
+          "timeoutInMinutes": "30",
+          "variables": {
+            "GATE_MODE": "${{ parameters.gateMode }}",
+            "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
+            "PROVIDER": "${{ parameters.provider }}",
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-threat-report.md"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "",
+          "name": "target",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "deep",
+          "type": "boolean"
+        }
+      ]
+    }
+  }
+}
