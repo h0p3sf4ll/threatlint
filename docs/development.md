@@ -127,6 +127,7 @@ Split by responsibility—not by an arbitrary line-count target.
 | Model provider rows (labels, key variables, hosts, protocols) | `model_providers.py` |
 | Source-control adapters (SCM Tool aliases, targets, credentials, Git header hosts, hints) | `scm/` (listed in `scm/registry.py`) |
 | Scanner engine registry (`security-scanner --engine`) | `ENGINES` in `security_scanner/engines.py` |
+| Model-driven code scan (prompt, quote checks, pass agreement, merge, SARIF) | `code_scan.py` (the provider is resolved in `cli._cmd_code_scan`) |
 | Report naming/export | `report_output.py` |
 | Bundle installation/removal | `installation.py` |
 | Terminal presentation | `terminal.py` |
@@ -367,24 +368,49 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
 
-## The git settings the review tools fix
+## The git environment of the review tools
 
 A reviewed folder can bring its own `.git` (a downloaded or unpacked folder),
-and git runs programs and reads files that it names. Until the full git
-isolation lands, every git the review tools start gets a constant table of
-settings through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<i>` and
-`GIT_CONFIG_VALUE_<i>`, plus `GIT_NO_LAZY_FETCH=1` and
-`GIT_ALLOW_PROTOCOL=none`. An environment pair wins over every configuration
-file, so the argument list each git starts with, which the Workbench echoes
-when a command fails, stays as it is. It is an interim layer: the full
-isolation replaces it.
+and git runs programs and reads files that it names. Every git the review
+tools start reads a git directory the tool chose (the tool's own git
+directory, below) and gets `GIT_NO_LAZY_FETCH=1` and `GIT_ALLOW_PROTOCOL=none`:
+git never fetches a missing object from a promisor remote, whose upload-pack
+program the repository names, and no protocol is allowed if anything else
+tries (each stops a lazy fetch alone; git older than 2.45 knows only
+`GIT_ALLOW_PROTOCOL`). The tool's own git directory names no remote, so the
+two variables are a constant second layer under it. It also gets two settings
+through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<i>` and `GIT_CONFIG_VALUE_<i>`:
+`core.excludesFile` and `core.attributesFile`, both empty (no file), the two
+rows of the interim table the tool's own git directory does not replace
+(below). The argument list each git starts with, which the Workbench echoes
+when a command fails, is main's.
 
 - Where it lives: `gitEnvironment` in `web/lib/tools.cjs` (the Bash tool's
   git and the Grep tool's `git grep --no-index`) and `_git_environment` in
   `src/threatlint/agent_tools.py` (the Bash tool's git; the command line's
   Grep tool starts `grep`). Programs that are not git keep their
-  environment. `tests/fixtures/git-env-table.json` holds the table, and both
-  suites compare their runtime with it.
+  environment.
+- The configuration git reads: both runtimes' Bash tools start git with
+  `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` naming the null device, so
+  a driver the user's own configuration defines (Git for Windows'
+  `filter.lfs`, a text-conversion driver) never runs for a file the reviewed
+  folder's `.gitattributes` assigns to it. So the command line's git, like
+  the Workbench's, no longer takes the user's global ignore file
+  (`core.excludesFile`), `core.quotePath`, `log.date` or Git for Windows'
+  `filter.lfs`, and a repository the user trusts only through a global
+  `safe.directory` gets git's `detected dubious ownership` error until the
+  tool names the git directory itself (`GIT_DIR`), since git checks
+  ownership only when it searches for the repository. On Windows the
+  command line reads `core.autocrlf` and `core.eol` once per process from
+  the user's own system and global configuration and keeps only their
+  closed values (`true`,
+  `false`, `input`; `lf`, `crlf`, `native`). That git gets `GIT_DIR` naming an
+  empty folder of the tool's own, so it reads no repository's configuration.
+  The values reach the tool's git in the configuration of the tool's own git
+  directory, before the repository's own values, so a checkout made with the
+  installer's `core.autocrlf=true` does not show every text file as modified,
+  and a repository's own value still wins (`_user_line_endings` in
+  `src/threatlint/agent_tools.py`). The Workbench does not read them.
 - The temporary folder: on Windows the command line's Bash tool gives every
   program it starts the user's own `TEMP` and `TMP`, each only when it names
   a folder by drive letter or share (the `PYTHONPATH` rule of
@@ -395,61 +421,342 @@ isolation replaces it.
   local user. The Workbench gets `TEMP` from Node, which adds it on Windows
   to an environment that lacks it; on Linux and macOS both runtimes leave
   git and `sort` to take `/tmp`.
-- The rows: no hook (`core.hooksPath`), no signature program
-  (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
-  `gpg.ssh.program`), git's own output defaults (`log.showSignature=false`,
-  `format.pretty=medium`, `log.diffMerges=separate`), no child git in a
-  submodule (`diff.submodule=short`, `status.submoduleSummary=false`,
-  `submodule.recurse=false`), no outside file (`diff.orderFile`,
-  `mailmap.file`, `core.excludesFile`, `core.attributesFile`), no folder
-  shaped like a git directory (`safe.bareRepository=explicit`), and on
-  Windows no variable taken from a child git (`core.unsetenvvars=`).
-- The values that name a path are the same text on every system.
-  `core.hooksPath` and the four signature programs are `/dev/null/|`: on
-  Linux and macOS (and for a Cygwin or MSYS2 git) `/dev/null` is a device,
-  so nothing exists below it; Git for Windows reads the text as
-  `\dev\null\|` on the drive of its working folder, and Windows forbids `|`
-  in a file name, so nothing exists there even in a drive's root. It holds a
-  separator, so git never searches `PATH` for it; an empty program name is
-  not used because Git for Windows looks for a file named `.exe` on `PATH`
-  for it. `diff.orderFile` is `/dev/null`, since an empty value makes git
-  fail: the null device on Linux and macOS, and on Windows the exact text
-  Git for Windows opens as its null device.
-- Each row has a test with real git in a scratch repository and a marker
-  script (or a made-up outside file): without the row git acts, with it
-  not. The Workbench suite's process guard gives every git
-  `core.hooksPath` and `log.showSignature=false` itself, so those two rows
-  are proven by the command line suite. Honest repositories (history, a
-  submodule, Git LFS-style filter settings) answer the same with and
-  without the table.
-- What the table does not close, each measured on Git for Windows 2.50.1:
-  a repository's filter programs (`filter.<driver>.clean`, `smudge` and
-  `process` with `.gitattributes`) still run on `git status`, `git diff`,
-  `git blame` and `git ls-files -m` of a changed file, and `git status`
-  still asks a submodule whether it is dirty, with that submodule's own
-  filters; text-conversion drivers run on `git blame` and `git status -v`;
-  links inside `.git` (`info/grafts`, `shallow`, `rebase-merge/*` linked to
-  an outside file) print that file; a crafted index entry (`../x`, or a path
-  below a link that leads outside) makes `git diff` and `git grep` print an
-  outside file; an alternates file or a `.git` file that names another
-  repository's objects or git directory serves them; `core.worktree` in
-  `.git/config` makes `git diff` and `git status` show an outside folder;
-  `include.path` makes git parse any file as configuration;
-  `blame.ignoreRevsFile` in `.git/config` makes `git blame` print the first
-  line of any file it names, `~` expanded with the `HOME` both runtimes pass
-  (git repeats a line it cannot parse: `fatal: invalid object name: <line>`),
-  and no row can reset that list; the full isolation closes it with
-  `--no-ignore-revs-file`. Options the model passes (`--remerge-diff`,
-  `--submodule=diff`, `--recurse-submodules`) undo a row, and the command
-  line's validator does not check a path attached to an option for
-  containment (it checks only, on Windows, for a link that reaches a share),
-  so `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` prints that
-  file's first line there; the Workbench's validator refuses it.
-- Git older than 2.31 ignores `GIT_CONFIG_COUNT`, so the table has no effect
-  there; nothing else changes for such a user, and the tools do not read
-  git's version. `safe.bareRepository` needs git 2.38 and
-  `GIT_NO_LAZY_FETCH` 2.45 (`GIT_ALLOW_PROTOCOL=none` stops a lazy fetch on
-  older git alone).
+- The interim table is gone but for two rows. Before the tool's own git
+  directory, every git
+  the tools started got 17 settings through `GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_<i>` and `GIT_CONFIG_VALUE_<i>`: no hook
+  (`core.hooksPath`), no signature program (`gpg.program`,
+  `gpg.openpgp.program`, `gpg.x509.program`, `gpg.ssh.program`), git's own
+  output defaults (`log.showSignature`, `format.pretty`, `log.diffMerges`),
+  no child git in a submodule (`diff.submodule`, `status.submoduleSummary`,
+  `submodule.recurse`), no outside file (`diff.orderFile`, `mailmap.file`,
+  `core.excludesFile`, `core.attributesFile`), no folder shaped like a git
+  directory (`safe.bareRepository`) and on Windows no variable taken from a
+  child git (`core.unsetenvvars`). git now reads no configuration and no hook
+  of the repository's own `.git` (and a folder without `.git` starts git
+  with `GIT_DIR=.git`, so git takes no folder as a repository by searching),
+  so each row only repeated git's defaults, and they were removed group by
+  group, with every vector of `tests/test_inspection_git_isolation.py`
+  proven still closed without them. Two rows stay: `core.excludesFile` and
+  `core.attributesFile`, empty. With either key unset git reads the user's
+  own ignore or attributes file under `HOME` (`~/.config/git/ignore` and
+  `attributes`, or under `$XDG_CONFIG_HOME`) for every repository, and the
+  Workbench's Grep tool reads the attributes file outside one, which the
+  tool's own git directory does not prevent: an ignore file hid untracked
+  files from `git status` and `git ls-files`, `git check-ignore -v` printed
+  that outside file's path and matching line to the model, and an
+  attributes file made text files binary (`Binary files ... differ`, and
+  the Grep tool's `-I` skipped them). The user-file rows of
+  `tests/test_inspection_git_isolation.py` and
+  `web/tests/agent-tools-git-isolation-wiring.test.cjs` prove each, with a
+  scratch `HOME`, plain git reading the file and the tool's git not.
+- Options the model passes outrank any configuration, so the validators
+  refuse the ones that would undo the isolation: `--submodule` in every
+  value and `--recurse-submodules` by every abbreviation, `--help`,
+  `git rev-parse --show-superproject-working-tree` and `--absolute-git-dir`,
+  and signature requests (decision 2: `--show-signature` by any word that
+  starts `--show-sig`, a `--pretty=` or `--format=` value with a `%G`
+  placeholder, and for git log, show, shortlog and rev-list a `%G`
+  placeholder in any word, as in `git shortlog --group=format:%G?`), each
+  with the existing option sentence. The per-program
+  option tables, when they land, take these refusals over by name. Both
+  validators judge the files `git blame` opens (`--contents`,
+  `--ignore-revs-file` and `-S`, attached with `=`, attached to `-S` or as
+  the next word) for containment as a path operand is judged, so
+  `git blame --ignore-revs-file=<outside file> HEAD -- a.txt` is refused in
+  both runtimes.
+
+## The tool's own git directory
+
+The full git isolation gives git a git directory of the tool's own instead
+of the reviewed folder's `.git`. For a folder that holds a `.git`, the
+builder (`src/threatlint/git_shadow.py`, mirrored by `web/lib/git-shadow.cjs`)
+writes a small folder under a temporary base of its own, outside every
+reviewed folder: one alternates line to the repository's object store,
+checked copies of its refs, index and a few plain files, and a configuration
+of the tool's own that keeps only an allow-list of the repository's keys with
+closed values. git then starts with `GIT_DIR` naming that folder and
+`GIT_WORK_TREE` naming the reviewed folder, and the argument list does not
+change. So git reads no configuration, hook, attribute driver, merge driver,
+`info/grafts`, rebase state or link of the repository's own `.git`.
+
+- What the builder copies, each only as a regular file (never through a
+  link) and bounded: `HEAD`; the refs, as one `packed-refs` file (the packed
+  refs overlaid by the loose ones, only names that pass git's ref-name rules)
+  and the symbolic refs as loose files, or a reftable repository's tables;
+  the index and its split-index files, keeping their times; `ORIG_HEAD`,
+  `FETCH_HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD` and `REVERT_HEAD`;
+  `shallow`; `info/exclude`; and the last 256 KiB of `logs/HEAD`. The
+  objects are not copied: one alternates line names the repository's own
+  store. Nothing else of `.git` reaches the copy: no configuration file, no
+  hook, no `info/grafts`, no rebase or bisect state, no other reflog. Both
+  builders read refs, `HEAD`, `packed-refs` and gitfiles by one text rule:
+  strict UTF-8 that keeps a byte-order mark, only space, tab, line feed and
+  carriage return trimmed, and one trailing carriage return removed from a
+  `packed-refs` line (the corpus holds byte rows for each).
+- The allow-list: the builder's own strict reader (never git's parser, no
+  includes) takes from `config` and, with the `worktreeConfig` extension,
+  `config.worktree` only `core.filemode`, `core.symlinks`, `core.ignorecase`,
+  `core.precomposeunicode`, `core.sparseCheckout`, `core.sparseCheckoutCone`,
+  `core.longpaths` (Git for Windows: without it a work-tree path of 260
+  characters or more is `Filename too long` and `git status` calls a modified
+  tree clean), `core.autocrlf` and `core.eol`, each only as one of its closed
+  values,
+  `core.repositoryFormatVersion` and the extensions it knows
+  (`objectFormat`, `refStorage`, `worktreeConfig`, `partialClone`,
+  `preciousObjects`; any other extension or a format version above 1 is not
+  served), and the tracking keys `remote.<name>.fetch`,
+  `branch.<name>.remote` and `branch.<name>.merge` in fixed forms. The
+  configuration the builder writes holds these, a signature program that
+  cannot exist, `core.multiPackIndex=false` and `core.commitGraph=false`
+  (below) and nothing else. `tests/fixtures/git-shadow-corpus.json`
+  lists the allow-list (`allowList`), and both suites fail when a builder's
+  list differs from it or a key has no reader row. A new key needs closed
+  values (a word list, never a path, a program or free text), a corpus row
+  and the owner's eye before it merges: a key the reader takes is a key the
+  reviewed repository controls.
+- The invariants, in both suites (`tests/test_agent_tools_git_invariants.py`,
+  `web/tests/agent-tools-git-invariants.test.cjs`): every git a tool starts
+  carries a `GIT_DIR` the tool set (the generation, `.git` for a folder
+  without one, the Grep tool's empty folder) with the environment of the one
+  builder (`_git_environment`, `gitEnvironment`: the two network variables
+  and only the two configuration pairs above), and the places in the tools'
+  sources that start a program are a closed list with reasons. Starting git
+  anywhere else, or without that builder, fails them.
+
+- Wired: the Bash tools of the command line (`_git_shadow_for` in
+  `src/threatlint/agent_tools.py`) and of the Workbench (`gitShadowFor` in
+  `web/lib/tools.cjs`). It replaced the interim table of settings (above).
+  The Workbench's Grep tool starts its `git grep --no-index` with `GIT_DIR`
+  naming an empty folder of the tool's own (made once per process in the
+  builder's base) and `GIT_WORK_TREE` naming the folder, so it reads no
+  repository's configuration and answers in every folder shape. The folder
+  is checked at every search (a plain, empty folder) and made again when it
+  is not; when the builder cannot make its base (no temporary folder, one
+  it cannot write, or on Windows no private parent), the Grep tool answers with the Bash tool's outside
+  refusal, never the error's own text.
+- Windows (decision 7): git walks through a junction when it lists or
+  searches untracked files, so in a folder that holds a link to a folder
+  outside it (a junction or a directory symbolic link anywhere in the work
+  tree, `.git` skipped; walked once per folder in a process, so a link made
+  later is not seen) `git status`, `git ls-files` and `git grep` get the
+  outside refusal; every other subcommand runs. Git for Windows does not walk
+  a directory symbolic link, but Node cannot tell one from a junction without
+  following it, so both count. Linux and macOS git does not follow a
+  symlinked folder there, and nothing is refused.
+- A folder the builder cannot serve (a `.git` link, a `.git` file other than
+  an honest linked worktree's, a link at `HEAD`, the index, `packed-refs`,
+  `refs` or the object store's folders, alternates that name a store, judged
+  as git reads them: git trims no line, so every line that is not exactly
+  empty and does not start with `#` names one, a line of a space, a tab or
+  U+00A0 included; an unknown format) gets the outside refusal
+  (`Error: Access outside the selected repository is denied` in the command
+  line, `Tool error: Command path is outside the repository` in the
+  Workbench) and no git starts; so does a folder whose git directory the
+  builder cannot write, and a repository that holds the builder's own
+  temporary folder.
+- The index's names: at each build the builder lists its copy of the index
+  once with `git ls-files -s -z` (git started for the generation alone, with
+  closed input, a 30-second limit and a 256 MiB cap on its answer) and does
+  not serve a folder whose index names a path that is empty or absolute,
+  has an empty, `.` or `..` part, has a part git reads as a name of `.git`
+  (`.git` in any letter case, `git~1`, `.git` followed by dots, spaces or a
+  stream name, or `.git` with a character macOS ignores inside), on Windows
+  holds a backslash, a colon or a device word, or lies below a folder link (a
+  junction or symbolic link) that leads outside the folder, nor one whose
+  index git cannot list or names a path that is not UTF-8 (in both tools on
+  every system: a name decoded with loss could not be looked up): such a name
+  would make `git diff` or `git grep` read a file outside the folder.
+- Submodules: when the listing shows submodule entries (mode `160000`), the
+  builder marks them skip-worktree in its copy of the index with one
+  `git update-index --skip-worktree -z --stdin` (again for the generation
+  alone, so the write reaches only the copy, which keeps the source index's
+  times), then lists the copy again with `git ls-files -t -s -z` and does not
+  serve the folder unless every submodule entry shows `S`: git prints
+  `Ignoring path` for a name it refuses to mark and still succeeds. git then
+  opens no submodule to compare its work tree, whatever
+  `.gitmodules` or an option such as `--ignore-submodules=none` says: no
+  child git runs the submodule's own filters. `git status` no longer lists a
+  submodule's new commits or modified content, `git diff` of the work tree
+  prints no `Subproject commit` lines, `git describe --dirty` adds no
+  `-dirty` for a submodule alone, and `git ls-files -v` prints `S` for a
+  submodule entry; committed pointer changes still show in `git log -p`,
+  `git show` and a diff of two revisions.
+- The object store: at each build one walk of the repository's `objects`
+  folder that follows nothing; a link or junction anywhere in it (a fan-out
+  folder, `info`, `pack`, a pack, index or loose object file) or anything
+  that is neither a plain folder nor a regular file means the folder is not
+  served, since git would read another store's objects through it. A link
+  made after a build is not seen until the next one. Of the files git opens
+  in the store, two name another path: a multi-pack-index (and its
+  incremental chain and bitmap) lists pack names that git joins to
+  `<store>/pack/` with any `..` kept, and a commit-graph chain line is
+  joined to `graph-<line>.graph` with any `..` kept (git 2.50.1 opens the
+  file such a line names). The tool's configuration sets
+  `core.multiPackIndex=false` and `core.commitGraph=false`, so git reads
+  neither (an honest repository's packs are still read through their own
+  indexes, and its history through its objects: a full `git log -- <path>`
+  over a long history is slower without the graph's Bloom filters). The
+  rest name no path: pack `.rev`, `.bitmap`, `.keep` and `.promisor` files
+  follow their pack's name, and `objects/info/packs` is read only by the
+  dumb HTTP transport; `info/grafts`,
+  `shallow` and the reflogs are read from the tool's own git directory,
+  where only `shallow` and `logs/HEAD` are copied, holding object ids.
+- A folder without a `.git` of its own starts git with `GIT_DIR=.git` (the
+  working folder is the reviewed folder), so git searches neither the parent
+  folders nor the folder itself as a bare repository: every command that
+  needs a repository answers `fatal: not a git repository: '.git'` (before,
+  `fatal: not a git repository (or any of the parent directories): .git`),
+  and `git diff <file> <file>` still compares two files. So a review of one
+  folder of a larger repository (a monorepo's package) gets no git history,
+  blame or status through the tools: the enclosing repository is outside the
+  selected folder. Select the repository's root to review with git.
+- Where the folder lives: a base folder of the builder's own, made at the
+  first git call and removed at exit. The builder checks that its base is
+  writable and that each reviewed folder and the base lie outside each
+  other, compared by their real paths (every link resolved, and on Windows
+  a short 8.3 name written long, so two spellings of one folder are one
+  folder). On Linux and macOS the base is made with `mkdtemp` in the
+  system's temporary folder, `0700`, and the sticky bit of `/tmp` keeps
+  other users from renaming it; in the hosted Workbench's docker workers
+  (Linux) that is the profile's own temporary folder (the profile worker
+  sets `TMPDIR`, `TEMP` and `TMP` to it before anything starts), where the
+  clones also live, each in a folder of its own. A process-mode profile
+  worker (`THREATLINT_PROFILE_MODE=process`, loopback development) on
+  Windows follows the Windows rule below instead.
+- On Windows the base is made only in a private parent (the owner's answer
+  of 2026-12-05, "Yes, private folder"): a folder that no account but the
+  user, SYSTEM and Administrators can write or delete entries in. A folder
+  is private when it is a plain folder (not a link or a junction) whose
+  access list, read without following a link, gives nobody else a right to
+  add a file or a folder, delete an entry or the folder, write its
+  attributes or extended attributes, or change its list or owner (an entry
+  only children inherit counts too; OWNER RIGHTS and CREATOR OWNER count as
+  the user; deny entries are ignored; a list that cannot be read is not
+  private), and the same holds for each folder above it up to the profile
+  folder or the drive root, whichever comes first. The candidates, in
+  order: the temporary folder (TEMP) if it is private; otherwise
+  `<profile>\.threatlint\git-shadow`, made once and checked at each
+  builder's first use: the profile folder and `.threatlint` (made plain
+  when it is missing, so it takes the profile folder's entries) must be
+  private, and the folder itself must carry the owner-only access list
+  the base gets (made so by Python's own `mkdir` with mode `0o700` from
+  3.12.4, otherwise, or when it was left with another list, by the two
+  `icacls` calls below). If neither is private, or the user's SID cannot be
+  read, every git tool gives the outside refusal. The command line reads
+  each list and its own SID through ctypes
+  (`src/threatlint/kernel/file_owner.py`). Node has no call for either: the
+  Workbench reads its SID with `whoami /user /fo csv /nh`, started by its
+  absolute path under `SystemRoot`, and each list with `icacls <folder>
+  /save <private folder>\access-list-<random> /L`; a list saved into a
+  folder another account may write could be rewritten before it is read,
+  so the Workbench makes and checks the private folder on every Windows
+  machine, TEMP private or not, and reads TEMP's list into it. On the
+  machine where this was measured TEMP lets a sandbox group and a machine
+  account write it and delete its entries, and `LOCALAPPDATA` gives an
+  AppContainer capability full control, so nothing under it is private;
+  the profile folder gives other SIDs at most traverse, so both runtimes
+  use `C:\Users\<user>\.threatlint\git-shadow` there. A private folder
+  made by an elevated run belongs to Administrators, so a later run that
+  is not elevated cannot use it and gets the outside refusal until that
+  folder is removed (argued, not measured). A process-mode profile worker
+  of the hosted Workbench (`THREATLINT_PROFILE_MODE=process`, loopback
+  development, which runs on Windows too) gets `USERPROFILE` set to its
+  profile folder and `TEMP` to that folder's `tmp`, so on Windows it
+  follows this rule with the profile folder as the end of the walk: the
+  folders above it are not read, and when the profile folder is not
+  private every git tool of that worker gives the outside refusal (before
+  this rule they worked). The profile folder inherits the list of the
+  folder that holds it (by default `web/.web-state` in the checkout), so a
+  checkout under a folder others may write (one under a drive's root,
+  which inherits Authenticated Users' Modify, or one under a TEMP like
+  this machine's) refuses the git tools in such workers.
+- In that parent the base gets an owner-only access list before anything
+  is written in it (no inherited entry; SYSTEM, Administrators and the
+  folder's owner): Python's own `tempfile.mkdtemp` makes it so from 3.12.4,
+  an older Python and the Workbench run `icacls` by its bare name through
+  the program-search rule, twice: `icacls <base> /reset` removes every
+  explicit entry first (`/inheritance:r` removes only inherited ones,
+  `/grant:r` replaces only the SIDs it names, and GitHub's Windows runner
+  gives a new folder explicit copies of its parent's entries, one of which
+  would stay), then the grant. Every `icacls` call ends with `/L`, so it
+  acts on the entry the path names: `icacls` follows a symbolic link to a
+  folder without it (it never follows a junction). The list is then read
+  back, not trusted from `mkdtemp` or `icacls`'s exit codes: the command
+  line reads the base's owner SID (one of the process token's) and its
+  access list as SDDL through ctypes, the Workbench reads the access list
+  with `icacls <base> /save <base>\access-list` (it reads no owner); the
+  list must be protected and hold exactly SYSTEM, Administrators and OWNER
+  RIGHTS with full control, and on Linux and macOS the base must be the
+  effective user's with no right for group or other. The base's identity
+  is taken from the path `mkdtemp` returned, before anything follows a
+  link; it is used only when it is still that folder and still empty, and
+  before every build and every hand-out it must still be that folder (the
+  same file number, not a link), or the tools give the outside refusal; it
+  is never rebuilt into a replacement. Because no other account may
+  rename, add or delete entries in a private parent, the timing guards of
+  parts 4, 6 and 7 are gone: the file `held` each builder kept open in its
+  base, the Workbench's exclusive-lock pin of the folder before its grant,
+  and the proofs that the held file lay in the base (the Workbench's
+  native real path, the command line's read of the file's handle). A base
+  that is refused is removed recursively; nobody else can write it or turn
+  it into a junction, so the removal follows no link another account
+  planted (`fs.rmSync` and the command line's `remove_tree` remove a link
+  they meet as a link).
+  Both builders record every folder and file of a generation from the bytes
+  they wrote (never read back), check before any git starts that the disk
+  holds exactly those, and check again after git has listed the index
+  (only git's own rewrite of the index for submodule entries may differ);
+  a generation that differs is never handed out. Before each later hand-out
+  (each git start) they compare the record again: a generation changed
+  since its build (a configuration, `info/attributes` or a hooks folder
+  added by another local account that can write there) is removed and
+  built anew, and git never reads it. The Workbench hashes each file in
+  chunks of 1 MiB.
+- Every spelling of the tool's folder in git's answer (the Workbench's
+  `Command failed` text included) is written `.git`, as git writes a
+  repository's own: `git rev-parse --git-common-dir` prints `.git`,
+  `--git-path info/exclude` prints `.git/info/exclude`, and the Workbench's
+  `git check-ignore -v` prints `.git/info/exclude:<line>:`. The spellings
+  replaced are the folder as `GIT_DIR` names it (the Workbench builds its
+  base from the native real path, the spelling git prints), with either
+  separator, relative to the reviewed folder (`git rev-parse
+  --shared-index-path`; git takes its working folder's final path, so the
+  Workbench also spells it from the folder's native real path, since
+  `fs.realpathSync` keeps an 8.3 short name such as GitHub's Windows runner's
+  `C:\Users\RUNNER~1`), C-quoted as git quotes a path with a non-ASCII byte,
+  and in the command line as it decodes git's bytes in the locale's
+  encoding; on Windows in any letter case. `git rev-parse --path-format`,
+  which prints git's own canonical or relative spelling, is refused in both
+  validators with the option sentence.
+- The command line's `run` command confines its review tools (Read, Grep,
+  Glob, Bash) to exactly the folder it is started in, chosen without git and
+  without searching the folders above it (`_review_root` in
+  `src/threatlint/cli.py`); started in a subfolder of a repository, the root
+  is that subfolder (the report is written there too unless `--output-dir`
+  names a folder, and its file name starts with the subfolder's name, for
+  example `src-main-...` instead of `repo-main-...`; with `--findings`, the
+  Semgrep tuning step reads each false-positive location relative to the
+  subfolder and refuses one outside it), and git through the tools finds no repository there
+  (see the item on a folder without a `.git` of its own). A `.git` above
+  the folder never widens the root, whoever owns it, and a repository's
+  `core.worktree`, `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`
+  never move it; a user at a repository's top level gets the folder
+  `git rev-parse --show-toplevel` named before, spelled as git spelled it
+  (the real path, with forward slashes on Windows).
+- Approved by the owner on 2026-12-04: (a) the root rule of the item above;
+  (b) on Windows the builder's base stays in the temporary folder with an
+  owner-only access list (replaced on 2026-12-05 by the private parent
+  above: the temporary folder only when it is private); (c) the tool's
+  configuration sets `core.commitGraph=false`; (d) every generation's files
+  are hashed and compared with the record before every git start.
+- What changes for an honest repository: whatever its own configuration
+  shaped is gone (filter and text-conversion drivers do not run, pretty
+  aliases, `log.date`, `core.quotePath`, a repository-set ignore file), a
+  damaged `.git/config` no longer makes every command fail, reflogs other
+  than `HEAD`'s and rebase or bisect state are not copied, and a repository
+  trusted through `safe.directory` no longer needs it, since git checks
+  ownership only when it searches for the repository.
 
 ## Rooted words in the review tools on Windows
 
@@ -484,14 +791,28 @@ is asked of the form Win32 reads, so `-x\..\..\x` is judged when the file it
 names exists, and where it does not an MSYS2 program, which reads such a word
 as Win32 does, finds nothing either. The command line judges the whole word
 only: the value attached to an option (`grep --file=../x`, `grep -e../x`) is
-not judged on its own and waits for the per-program option tables. The
+not judged on its own and waits for the per-program option tables, except
+the files `git blame --contents`, `--ignore-revs-file` and `-S` open, which
+it judges as path operands wherever they are written. The
 Workbench also judges every attached value and every tail of a short option
 cluster, after `--` too, so it refuses some words the command line runs
 (`cat -- -x/app.py`, a file under a folder named `-x`);
 `tests/fixtures/bash-word-runtime-differences.json` lists each such row and
-its reason. git reads a rooted or climbing word the Win32 way and confines
-its own pathspecs, so it keeps its verdicts, and the command line never
-judges git's options; `tests/test_agent_tools_rooted_words.py` measures each
+its reason. git reads a rooted or climbing word the Win32 way, so it keeps
+its verdicts. A git word that starts with `-` and holds a separator (`/`, and
+on Windows `\`) is judged in the command line as a whole relative path, for
+every subcommand, as the Workbench judges it (read the Win32 way, its links
+walked, refused outside the folder): `git blame` reads the work-tree copy of
+a path operand that `HEAD` holds, and the system follows a link in a leading
+folder of it, so `git blame -- -d/secret.txt` with `-d` a link to a folder
+outside printed that outside file. A dash-leading git word without a
+separator (an option, or `git log -- -lnk`, whose last part git reads as a
+link) is not judged, and the command line judges no other option of git. A
+git word that does not start with `-` is judged as every other word (it holds
+a slash, is `.` or `..`, or names something that exists), so one with
+backslashes and no slash that names nothing (`git log -- 'src\..\..\x'`) is
+not judged, in either runtime;
+`tests/test_agent_tools_rooted_words.py` measures each
 program on Windows, and both suites run a corpus through each validator with
 the root given as text (`tests/test_agent_tools_dash_words.py` runs the
 command line's Linux and macOS path on every system).

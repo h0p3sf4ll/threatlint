@@ -562,7 +562,7 @@ def wire(monkeypatch, tmp_path):
                 or "# R"
             ),
         )
-    monkeypatch.setattr(cli, "_git_output", lambda *a: str(tmp_path))
+    monkeypatch.setattr(cli, "_review_root", lambda *a: str(tmp_path))
     monkeypatch.setattr(cli, "_save_report", lambda *a: tmp_path / "report.md")
     return sent
 

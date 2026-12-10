@@ -33,7 +33,7 @@ Saving settings does not start a model request. Starting a review or chat sends 
 | OpenAI | An OpenAI API key. A ChatGPT-account sign-in does not provide this API key. |
 | Google Gemini | A Google AI Studio API key, such as `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). Threatlint uses Gemini's OpenAI-compatible endpoint, `https://generativelanguage.googleapis.com/v1beta/openai`. **Load models** lists the Gemini chat models your key can use. |
 | Codex | A signed-in Codex CLI: run `codex login` first. Leaving the model blank uses Codex's built-in default. |
-| GitHub Copilot | A supported GitHub token or `gh auth login`; available models and quotas depend on your account. |
+| GitHub Copilot | A supported GitHub token or `gh auth login`; available models and quotas depend on your account. With several `gh` accounts, Threatlint uses the active one (change it with `gh auth switch`). Models Copilot serves only through its Responses API (on paid plans, for example GPT-6 Sol and Grok) are listed and run through that API; Threatlint learns which ones from Copilot's model list. On Copilot Free, **Load models** lists the models the Free plan enables; one that needs premium requests fails once that quota is used up. |
 | Amazon Bedrock | A Bedrock API key, its region, and an exact Claude model or inference profile ID. |
 | Daybreak Blue · OpenAI | Approved Daybreak access plus an API key, or the Workbench's eligible signed-in Codex CLI fallback. |
 | Daybreak Blue · Amazon Bedrock | Approved access to `openai.gpt-daybreak-blue-5.6-sol` in `us-east-2`, with a Bedrock API key. |
@@ -92,6 +92,10 @@ threatlint run threat-model --provider codex --daybreak-blue
 ```
 
 This enables Daybreak for the run and selects `gpt-6-sol` unless you set `--model`. See the [headless Codex guide](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli). The direct `--provider daybreak` API route requires its own OpenAI API key; it is separate from the native Codex login route.
+
+## Models for code scanning
+
+[Model-driven code scanning](code-scanning.md) works better with a model that engages fully with security analysis of real code: Claude with Anthropic's Cyber Verification Program (CVP), OpenAI's Daybreak, or an ablated local model served through LM Studio. See [Model access](code-scanning.md#model-access).
 
 ## Model defaults
 

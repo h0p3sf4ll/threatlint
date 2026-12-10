@@ -38,7 +38,7 @@ when its cases are first listed (_appsec_api), and the kernel's reads of the can
 Tests a move will disturb: the renderers reach production code by name, so moving or renaming one of
 these breaks this file although behaviour is unchanged (fix it in the same commit): appsec_api.main,
 call_api, gather_repo_context, get_diff, get_changed_files, secrets and _MODE_TO_AGENT in the shipped
-CI runner; cli.build_parser, cmd_run, _resolve_provider, _git_output, _semgrep_version and _run_model;
+CI runner; cli.build_parser, cmd_run, _resolve_provider, _review_root, _semgrep_version and _run_model;
 run_agent's popen and codex/copilot options in codex_cli and copilot_cli; _open in agent_runner and
 claude_api; dast.step_review and the cli names it calls (_resolve_provider, _run_agent,
 _run_claude_api); installation.cmd_install and its module-level Path; run_context._MODE_TO_AGENT;
@@ -880,7 +880,7 @@ def _cli_capture(
         args = cli.build_parser().parse_args(argv)
         fakes = {
             "_resolve_provider": lambda _args: CLI_PROVIDERS[provider],
-            "_git_output": lambda *_args: CLI_REPO,
+            "_review_root": lambda *_args: CLI_REPO,
             "_semgrep_version": lambda: CLI_SEMGREP,
         }
         with _patched(cli, **fakes), boundary(seen):

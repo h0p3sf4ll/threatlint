@@ -7,6 +7,7 @@ const { promisify } = require('node:util');
 const { parse } = require('shell-quote');
 const { minimatch } = require('minimatch');
 const { withProgramSearch } = require('./program-search.cjs');
+const { WINDOWS_DRIVE, windowsReading, windowsDriveRelative } = require('./windows-paths.cjs');
 const execFileAsync = promisify(execFile);
 
 const GIT_COMMANDS = new Set([
@@ -51,101 +52,6 @@ function inside(root, candidate) {
   );
 }
 
-// Reserved DOS device names (any case, with any extension, trailing spaces or a stream): which of
-// them Win32 opens as the device, and in which folder, differs between Windows versions.
-const WINDOWS_DEVICES = new Set([
-  'CON',
-  'PRN',
-  'AUX',
-  'NUL',
-  'CONIN$',
-  'CONOUT$',
-  ...['COM', 'LPT'].flatMap(port =>
-    [...'0123456789', ...String.fromCharCode(0xb9, 0xb2, 0xb3)].map(digit => port + digit),
-  ),
-]);
-// Two leading separators of either kind (a share, \\?\ or \\.\), or \??\: Windows reaches the
-// network or a device as soon as anything opens such a word.
-const WINDOWS_REFUSED_START = /^(?:[\\/]{2}|[\\/]\?\?(?:[\\/]|$))/;
-const WINDOWS_DRIVE = /^[A-Za-z]:/;
-
-const isWindowsDevice = part =>
-  WINDOWS_DEVICES.has(
-    part
-      .replace(/[. ]+$/, '')
-      .split(/[.:]/, 1)[0]
-      .replace(/ +$/, '')
-      .toUpperCase(),
-  );
-
-/**
- * Win32 opens a reserved device name only as the last name of a path ('src\con\x' is an ordinary
- * path): the last part as written, or the last name the word itself leaves once '.' and '..' are
- * applied ('NUL\.' opens <root>\NUL). A name removed by '..', and the root's own names, never count.
- */
-function namesWindowsDevice(parts) {
-  const names = [];
-  for (const part of parts) {
-    if (part === '..') names.pop();
-    else if (part !== '' && part !== '.') names.push(part);
-  }
-  return isWindowsDevice(parts[parts.length - 1]) || isWindowsDevice(names.at(-1) ?? '');
-}
-
-/**
- * Win32's trimming of names (GetFullPathNameW): the last one loses every trailing dot and space,
- * any other one a single trailing dot; '.' and '..' stay.
- */
-function trimmedWindowsNames(names, lastIsName) {
-  return names.map((name, index) => {
-    if (name === '.' || name === '..') return name;
-    if (index === names.length - 1 && lastIsName) return name.replace(/[. ]+$/, '');
-    return name.endsWith('.') && !name.endsWith('..') ? name.slice(0, -1) : name;
-  });
-}
-
-// A colon and what follows it select a stream of the object named before it: that object is the
-// one every check looks at.
-const locatedWindowsNames = names => names.map(name => name.split(':', 1)[0]).filter(Boolean);
-
-/**
- * How a Win32 program started in `root` reads a path word, decided on its text alone and before
- * any file-system call, or null when the word is refused on its text: a share or a namespace word
- * reaches the network or a device when it is opened, and a reserved device name opens the device.
- * `form` is the absolute path GetFullPathNameW makes of the word: '.' and '..' applied, then the
- * names trimmed and cut at a colon; a drive-relative word is read from the root on the root's
- * drive, and from that drive's own root on another, as the started program has no folder of its
- * own there. `walk` keeps '.' and '..' as written, each part trimmed the same way, for the link
- * walk that follows links before a '..' (openedPath). Node's file calls skip Win32's trimming, so
- * the checks look up these texts, never the word itself. Tested against every row of
- * tests/fixtures/windows-path-words.json, which agent_tools.py _windows_reading also follows.
- */
-function windowsReading(root, word) {
-  if (WINDOWS_REFUSED_START.test(word)) return null;
-  const drive = WINDOWS_DRIVE.test(word) ? word.slice(0, 2) : '';
-  let parts = word.slice(drive.length).split(/[\\/]/);
-  const anchored = parts.length > 1 && parts[0] === '';
-  if (anchored) parts = parts.slice(1);
-  if (namesWindowsDevice(parts)) return null;
-  const rootDrive = WINDOWS_DRIVE.test(root) ? root.slice(0, 2) : '';
-  const onDrive = drive && (anchored || drive.toUpperCase() !== rootDrive.toUpperCase());
-  const endsInName = !(parts.length > 1 && parts[parts.length - 1] === '');
-  let walk = locatedWindowsNames(trimmedWindowsNames(parts, endsInName).filter(Boolean)).join('\\');
-  if (onDrive) walk = `${drive}\\${walk}`;
-  else if (anchored) walk = `\\${walk}`;
-  let base = root;
-  if (onDrive) base = `${drive}\\`;
-  else if (anchored) base = path.win32.parse(root).root;
-  const prefix = path.win32.parse(base).root;
-  const names = base.slice(prefix.length).split('\\').filter(Boolean);
-  for (const part of parts) {
-    if (part === '..') names.pop();
-    else if (part !== '' && part !== '.') names.push(part);
-  }
-  const form = prefix + locatedWindowsNames(trimmedWindowsNames(names, endsInName)).join('\\');
-  return { form, walk };
-}
-
 function safeResolvePath(repoPath, filePath) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) return null;
   // On Windows a share, namespace or device path is refused on its text, before realpath could
@@ -180,9 +86,18 @@ function safeResolvePath(repoPath, filePath) {
 
 const OUTPUT_OR_HOOK_FLAG =
   /^(-{1,2}(?:output|exec|ext-diff|textconv|config|files-from|pre|include|file-list|out)(?:=|$)|--(?:open|sort-files)|-[of]$)/;
-// --alternate-refs runs core.alternateRefsCommand from the repository's own configuration.
+// --alternate-refs runs core.alternateRefsCommand from the repository's own configuration. Refused
+// by their exact name anywhere after the subcommand (the per-program option tables will take these
+// over by name): --help makes git start git help, which opens a browser or man; rev-parse
+// --show-superproject-working-tree starts a git in the parent folder without the tool's git
+// directory and prints an enclosing repository's path; rev-parse --absolute-git-dir prints the
+// tool's own git directory. agent_tools.py _GIT_REFUSED_WORDS refuses the same words. --submodule in
+// every value (git log, show and diff) starts a child git inside a submodule, which runs that
+// submodule's own diff drivers whatever the tool's configuration says; git's diff option parser
+// takes no abbreviation of it (tests/test_inspection_git_isolation.py pins that). --recurse-submodules
+// is refused in PROGRAM_DENY by every abbreviation (agent_tools.py _git_option_refused).
 const GIT_UNSAFE_FLAG =
-  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate)|-[cC]$)/;
+  /^(?:--(?:git-dir|work-tree|upload-pack|receive-pack|exec-path|output|no-index|ext-diff|textconv|alternate|submodule)|-[cC]$|--(?:help|show-superproject-working-tree|absolute-git-dir)$)/;
 
 // Whether arg spells the long option, whole or as an abbreviation GNU getopt accepts (down to the
 // first letter), with or without an attached '=value'.
@@ -208,9 +123,30 @@ function clusterHas(arg, refused, valued) {
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
+  // --recurse-submodules (git grep, git ls-files) searches a submodule; git's option parser takes any
+  // unique abbreviation of it, so every prefix down to --rec counts.
+  // Signature requests are refused (decision 2 of the git isolation, the owner, 2026-12-03):
+  // --show-signature (any word that starts --show-sig) and a format (--pretty= or --format=) with a
+  // %G placeholder, an optional +, - or space modifier included (agent_tools.py
+  // _git_option_refused). git log, show, shortlog and rev-list also take a format elsewhere
+  // (shortlog --group=format:..., or that value as the next word), so for them a %G placeholder in
+  // any word is refused (agent_tools.py _check_git_options).
   git: rest =>
     !GIT_COMMANDS.has(rest[0]) ||
     rest.some(arg => GIT_UNSAFE_FLAG.test(arg)) ||
+    rest.some(
+      arg => abbreviates(arg, '--recurse-submodules') && arg.split('=', 1)[0].length >= 5,
+    ) ||
+    rest.some(
+      arg =>
+        arg.startsWith('--show-sig') || (/^--(?:pretty|format)=/.test(arg) && /%[-+ ]?G/.test(arg)),
+    ) ||
+    (['log', 'show', 'shortlog', 'rev-list'].includes(rest[0]) &&
+      rest.slice(1).some(arg => /%[-+ ]?G/.test(arg))) ||
+    // rev-parse --path-format prints the tool's own git directory in git's canonical spelling
+    // (absolute) or relative to the folder; rev-parse takes no abbreviation of it (agent_tools.py
+    // _check_git_options refuses the same).
+    (rest[0] === 'rev-parse' && rest.slice(1).some(arg => /^--path-format(?:=|$)/.test(arg))) ||
     (rest[0] === 'grep' && rest.some(arg => /^(?:-[^-]*O|--op)/.test(arg))),
   // find -files0-from (findutils 4.9+) reads its starting points from a list file; -follow walks
   // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too). On Windows the
@@ -400,14 +336,6 @@ function linkReachesShare(root, arg) {
  * way. agent_tools.py _windows_rooted_without_drive is the same.
  */
 const windowsRootedWithoutDrive = word => /^[\\/](?![\\/])/.test(word);
-
-/**
- * Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32 program
- * reads it from its working folder on that drive, which the checks can only assume, and an MSYS2
- * program reads it another way again (it finds nothing where Win32 finds a file). agent_tools.py
- * _windows_drive_relative is the same.
- */
-const windowsDriveRelative = word => /^[A-Za-z]:(?![\\/])/.test(word);
 
 /**
  * Whether a relative word (no drive, not rooted) has a '..' that goes above the drive or share root
@@ -623,77 +551,82 @@ function startProgram(program, args, options) {
   return started;
 }
 
-/**
- * The interim git isolation (docs/development.md, "The git settings the review tools fix"): every
- * git the tools start gets this constant table of settings through GIT_CONFIG_COUNT,
- * GIT_CONFIG_KEY_<i> and GIT_CONFIG_VALUE_<i>, so a reviewed folder's own .git cannot name a program
- * or a file outside it for these keys, and the argument list stays as it is (an environment pair
- * wins over every configuration file). The full isolation replaces it. tests/fixtures/
- * git-env-table.json holds the same table, and agent_tools.py _git_environment gives the same one.
- * Git older than 2.31 ignores the pairs.
- *
- * NO_PROGRAM names neither a program nor a folder that can hold one, on any system: on Linux and
- * macOS (and for a Cygwin or MSYS2 git) /dev/null is a device, so nothing exists below it; Git for
- * Windows reads it as \dev\null\| on the drive of its working folder (it maps only the exact text
- * /dev/null to its null device), and Windows forbids | in a file name, so nothing exists there even
- * when the reviewed folder is a drive's root. It holds a separator, so git never looks for it on
- * PATH: an empty program name is not inert on Windows, where git looks for a file named .exe there.
+/*
+ * The environment of every git the tools start (docs/development.md, "The git environment of the
+ * review tools"). No transport: git never fetches a missing object from a promisor remote (whose
+ * upload-pack program the repository names), and no protocol is allowed if anything else tries.
+ * Each stops a lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL. The tool's own
+ * git directory names no remote, so these are a constant second layer under it. agent_tools.py
+ * _git_environment gives the same two.
  */
-const NO_PROGRAM = '/dev/null/|';
-const GIT_CONFIG_TABLE = Object.freeze([
-  // No hook runs: git diff runs .git/hooks/post-index-change whenever it rewrites a stale index.
-  ['core.hooksPath', NO_PROGRAM],
-  // Git for Windows only (others ignore it): no variable is taken from the programs git starts, so
-  // a child git keeps this table and the variables below.
-  ['core.unsetenvvars', ''],
-  // No signature program: git log --show-signature and the %G placeholders verify a signed commit
-  // or tag with the program these keys name.
-  ['gpg.program', NO_PROGRAM],
-  ['gpg.openpgp.program', NO_PROGRAM],
-  ['gpg.x509.program', NO_PROGRAM],
-  ['gpg.ssh.program', NO_PROGRAM],
-  // The output git's defaults give: the repository can no longer ask for signatures on a plain
-  // git log (log.showSignature, a format.pretty holding %G), or for merges that are redone with its
-  // merge driver (log.diffMerges=remerge with -m).
-  ['log.showSignature', 'false'],
-  ['format.pretty', 'medium'],
-  ['log.diffMerges', 'separate'],
-  // Submodules (the next two rows too): no child git inside a submodule diffs its change (it would
-  // run the submodule's own diff drivers), lists its commits, or searches its files; a submodule's
-  // .git file can name a repository outside the folder.
-  ['diff.submodule', 'short'],
-  // No file outside the repository is read for these: an order file (the null device, since an
-  // empty value makes git fail; Git for Windows opens the exact text /dev/null as its null device),
-  // a mailmap, an ignore file and an attributes file (empty: none). The user's own ignore and
-  // attributes files under HOME are not read either.
-  ['diff.orderFile', '/dev/null'],
-  ['status.submoduleSummary', 'false'],
-  ['submodule.recurse', 'false'],
-  ['mailmap.file', ''],
+const GIT_NETWORK_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
+
+/*
+ * The two rows of the interim table of settings given through GIT_CONFIG_COUNT that stay: an empty
+ * ignore and attributes file (none). The tool's own git directory replaced every other row, since
+ * git reads no configuration and no hook of the repository's own .git; it does not replace these.
+ * With both keys unset git reads the user's own HOME/.config/git/ignore and attributes (or
+ * $XDG_CONFIG_HOME/git/...) for every repository and for the Grep tool's search outside one: an
+ * ignore file hides untracked files and git check-ignore -v prints its path and lines, an attributes
+ * file makes text files binary (the Grep tool's -I then skips them). An environment pair wins over
+ * every configuration file, the tool's own included. Git older than 2.31 ignores the pairs.
+ * agent_tools.py _git_environment gives the same.
+ */
+const GIT_USER_FILE_SETTINGS = Object.freeze([
   ['core.excludesFile', ''],
   ['core.attributesFile', ''],
-  // A folder shaped like a git directory is not taken as a repository unless git is told so: its
-  // own configuration could name a work tree outside it.
-  ['safe.bareRepository', 'explicit'],
 ]);
-// No transport: git never fetches a missing object from a promisor remote (whose upload-pack
-// program the repository names), and no protocol is allowed if anything else tries. Each stops a
-// lazy fetch alone; git older than 2.45 knows only GIT_ALLOW_PROTOCOL.
-const GIT_TABLE_VARIABLES = Object.freeze({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
+const GIT_USER_FILE_PAIRS = Object.freeze({
+  GIT_CONFIG_COUNT: String(GIT_USER_FILE_SETTINGS.length),
+  ...Object.fromEntries(
+    GIT_USER_FILE_SETTINGS.flatMap(([key, value], index) => [
+      [`GIT_CONFIG_KEY_${index}`, key],
+      [`GIT_CONFIG_VALUE_${index}`, value],
+    ]),
+  ),
+});
 
-/** The environment every git the tools start gets: env and the git table. */
+/**
+ * The environment every git the tools start gets: env, the two configuration pairs that leave the
+ * user's own ignore and attributes files unread, and the two network variables.
+ */
 function gitEnvironment(env) {
-  const table = { GIT_CONFIG_COUNT: String(GIT_CONFIG_TABLE.length) };
-  GIT_CONFIG_TABLE.forEach(([key, value], index) => {
-    table[`GIT_CONFIG_KEY_${index}`] = key;
-    table[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  return { ...env, ...table, ...GIT_TABLE_VARIABLES };
+  return { ...env, ...GIT_USER_FILE_PAIRS, ...GIT_NETWORK_VARIABLES };
+}
+
+/**
+ * The git directory the Grep tool's git starts with (plan step 12): an empty folder in the base of
+ * the process's builder of the tool's own git directories (git-shadow.cjs), made once per process,
+ * named with forward slashes. git takes an empty folder named by GIT_DIR as no repository, and git
+ * grep --no-index needs none, so it reads no configuration of the reviewed repository or of one
+ * that encloses the folder (before, it searched upwards for one) and answers in every folder shape,
+ * served or not. The builder removes its base at exit. The folder is checked at every use (a plain
+ * folder, not a link, and empty) and made again when it is not.
+ */
+let emptyGitDirectory = null;
+function isEmptyFolder(folder) {
+  try {
+    const info = fs.lstatSync(folder);
+    return !info.isSymbolicLink() && info.isDirectory() && fs.readdirSync(folder).length === 0;
+  } catch {
+    return false;
+  }
+}
+function emptyGitDir() {
+  if (emptyGitDirectory !== null && isEmptyFolder(emptyGitDirectory)) return emptyGitDirectory;
+  emptyGitDirectory = null;
+  const made = path.join(shadowBuilderOfProcess().base, 'empty-git-dir');
+  fs.rmSync(made, { recursive: true, force: true });
+  fs.mkdirSync(made, { recursive: true });
+  if (!isEmptyFolder(made)) throw new Error('the empty git directory is not empty');
+  emptyGitDirectory = made.split(path.sep).join('/');
+  return emptyGitDirectory;
 }
 
 // Git ships the same bounded native regex search on Windows and POSIX; no standalone grep is required.
-// Run fixed-size batches one after another so output stays bounded and ordered.
-async function grepBatches(root, flags, pattern, files, index = 0, result = '') {
+// Run fixed-size batches one after another so output stays bounded and ordered. gitDir is the
+// Grep tool's empty folder (emptyGitDir), made before the first batch.
+async function grepBatches(root, flags, pattern, files, gitDir, index = 0, result = '') {
   if (index >= files.length || result.length >= OUTPUT_LIMIT) return result;
   let stdout = '';
   try {
@@ -724,8 +657,8 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
-      env: gitEnvironment(
-        withProgramSearch({
+      env: gitEnvironment({
+        ...withProgramSearch({
           PATH: process.env.PATH,
           HOME: process.env.HOME,
           LANG: 'en_US.UTF-8',
@@ -733,12 +666,14 @@ async function grepBatches(root, flags, pattern, files, index = 0, result = '') 
           GIT_CONFIG_GLOBAL: osNull(),
           GIT_TERMINAL_PROMPT: '0',
         }),
-      ),
+        GIT_DIR: gitDir,
+        GIT_WORK_TREE: root,
+      }),
     }));
   } catch (error) {
     if (error.code !== 1) throw new Error(error.message.slice(0, 300));
   }
-  return grepBatches(root, flags, pattern, files, index + GREP_BATCH, result + stdout);
+  return grepBatches(root, flags, pattern, files, gitDir, index + GREP_BATCH, result + stdout);
 }
 
 async function grepTool(root, input) {
@@ -764,8 +699,18 @@ async function grepTool(root, input) {
     }
   }
   const flags = String(input.flags || '').includes('i') ? '-nHiE' : '-nHE';
+  // A folder the builder cannot make (no temporary folder, one that cannot be written) gets the
+  // outside refusal the Bash tool gives for it, never the error's own text (an error number and
+  // the temporary path). A folder with no file to search needs none.
+  let gitDir = null;
+  if (selected.length)
+    try {
+      gitDir = emptyGitDir();
+    } catch {
+      throw new Error('Command path is outside the repository');
+    }
   try {
-    const result = await grepBatches(root, flags, input.pattern, selected);
+    const result = await grepBatches(root, flags, input.pattern, selected, gitDir);
     return result.slice(0, OUTPUT_LIMIT) || '(no matches within inspection limits)';
   } catch (error) {
     return `Error: ${error.message}`;
@@ -793,6 +738,151 @@ function gitArguments(args) {
   ];
 }
 
+/*
+ * The full git isolation (docs/development.md, "The tool's own git directory"): git started for a
+ * folder that holds a .git gets GIT_DIR naming a small git directory the tool builds for it
+ * (git-shadow.cjs: the repository's objects through one alternates line, checked copies of its
+ * refs, index and a few plain files, a configuration of the tool's own) and GIT_WORK_TREE naming
+ * the folder, so git reads no configuration, hook, attribute driver or link of the repository's own
+ * .git. A folder the builder cannot serve gets the outside refusal and no git starts. The interim
+ * table of settings it replaced is gone but for the two rows about the user's own ignore and
+ * attributes files, which it does not replace (gitEnvironment).
+ */
+let shadowBuilder = null;
+
+/**
+ * The process's builder, made at the first git call (git-shadow.cjs loads on first use). Its base
+ * is a folder of its own in os.tmpdir(), which in the hosted Workbench is the profile's own
+ * temporary folder (profile-worker.cjs sets TMPDIR, TEMP and TMP before anything starts); on
+ * Windows only in a private parent (the temporary folder when nobody but the user, SYSTEM and
+ * Administrators may write it, otherwise <profile>\.threatlint\git-shadow); the builder checks
+ * that it is writable, and each call that the root and the base lie outside each other.
+ */
+function shadowBuilderOfProcess() {
+  if (shadowBuilder === null) shadowBuilder = require('./git-shadow.cjs').createShadowBuilder();
+  return shadowBuilder;
+}
+
+/**
+ * The tool's own git directory for root ({ gitDir, workTree, generation, env }), or null when the
+ * folder holds no .git; throws the outside refusal when the builder cannot serve it (or cannot
+ * write its git directory).
+ */
+async function gitShadowFor(root) {
+  try {
+    return await shadowBuilderOfProcess().shadowFor(root);
+  } catch {
+    throw new Error('Command path is outside the repository');
+  }
+}
+
+/**
+ * What git's environment gains for root, and the tool's own git directory (or null): GIT_DIR and
+ * GIT_WORK_TREE for a folder that holds a .git; GIT_DIR=.git for one that does not (the working
+ * folder is the root), so git searches neither the parents nor the folder itself as a bare
+ * repository and finds none. Throws the outside refusal otherwise.
+ */
+async function gitLocation(root) {
+  const shadow = await module.exports.gitShadowFor(root);
+  return { env: shadow ? shadow.env : { GIT_DIR: '.git' }, shadow };
+}
+
+/*
+ * Decision 7 of the git isolation (the owner, 2026-12-03): git on Windows walks through a junction
+ * when it lists or searches untracked files, so in a folder that holds a link to a folder outside it
+ * (git-shadow.cjs outsideFolderLink, walked once per folder in this process) git status, git
+ * ls-files and git grep get the outside refusal; every other subcommand runs. git on Linux and macOS
+ * takes a symbolic link to a folder as one entry and does not walk it. agent_tools.py refuses the
+ * same.
+ */
+const UNTRACKED_WALKERS = new Set(['status', 'ls-files', 'grep']);
+const REFUSES_LINKED_FOLDERS = process.platform === 'win32';
+
+/** Whether git's subcommand would walk a folder link of root that leads outside it. */
+async function walksALinkOutside(root, subcommand) {
+  return (
+    REFUSES_LINKED_FOLDERS &&
+    UNTRACKED_WALKERS.has(subcommand) &&
+    shadowBuilderOfProcess().linksOutside(root)
+  );
+}
+
+/**
+ * git's answer with the tool's own git directory written as .git, as git writes a repository's own:
+ * a reply, a failure's 'Command failed' text included, never holds the tool's temporary folder.
+ */
+function withoutGeneration(text, shadow) {
+  const flags = process.platform === 'win32' ? 'gi' : 'g';
+  return [...generationSpellings(shadow)]
+    .sort((left, right) => right.length - left.length)
+    .reduce(
+      (result, spelling) =>
+        result.replace(new RegExp(spelling.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), flags), '.git'),
+      text,
+    );
+}
+
+const C_QUOTED = new Map([
+  [7, 'a'],
+  [8, 'b'],
+  [9, 't'],
+  [10, 'n'],
+  [11, 'v'],
+  [12, 'f'],
+  [13, 'r'],
+  [34, '"'],
+  [92, '\\'],
+]);
+
+/**
+ * text as git's quote_c_style writes it between double quotes with core.quotePath on (git
+ * check-ignore -v, a path with a byte outside printable ASCII): a double quote and a backslash
+ * escaped, a control character by its letter or in octal, every byte of UTF-8 from 0x7f in octal.
+ * agent_tools.py _c_quoted is the same.
+ */
+function cQuoted(text) {
+  return [...Buffer.from(text, 'utf8')]
+    .map(byte => {
+      if (C_QUOTED.has(byte)) return `\\${C_QUOTED.get(byte)}`;
+      if (byte < 0x20 || byte >= 0x7f) return `\\${byte.toString(8).padStart(3, '0')}`;
+      return String.fromCharCode(byte);
+    })
+    .join('');
+}
+
+/**
+ * Every spelling of the tool's own git directory git may print: as GIT_DIR names it, with either
+ * separator, relative to the folder (git rev-parse --shared-index-path) and C-quoted (git
+ * check-ignore -v under a temporary folder with a non-ASCII name). agent_tools.py
+ * _generation_spellings is the same (it also adds the locale's reading of git's bytes).
+ * git spells the folder relative to its working folder's final path (long names, links followed),
+ * while the folder reaches the tools from fs.realpathSync, which keeps an 8.3 short name (GitHub's
+ * Windows runner: C:\Users\RUNNER~1): so relative to the folder's native real path too, the
+ * spelling agent_tools.py takes from os.path.realpath.
+ */
+function generationSpellings(shadow) {
+  const spellings = new Set([shadow.gitDir, shadow.generation]);
+  for (const folder of new Set([shadow.workTree, nativeRealPath(shadow.workTree)])) {
+    const relative = path.relative(folder, shadow.generation);
+    if (!path.isAbsolute(relative)) spellings.add(relative);
+  }
+  for (const spelling of [...spellings]) {
+    spellings.add(spelling.split('\\').join('/'));
+    spellings.add(spelling.split('/').join('\\'));
+  }
+  for (const spelling of [...spellings]) spellings.add(cQuoted(spelling));
+  return spellings;
+}
+
+/** folder's native real path, or folder itself when it cannot be read (gone since git ran). */
+function nativeRealPath(folder) {
+  try {
+    return fs.realpathSync.native(folder);
+  } catch {
+    return folder;
+  }
+}
+
 async function bashTool(root, input) {
   const parsed = parseReadCommand(input.command || input.cmd);
   if (!parsed)
@@ -808,14 +898,25 @@ async function bashTool(root, input) {
     GIT_CONFIG_GLOBAL: osNull(),
     RG_CONFIG_PATH: '',
   });
-  const { stdout, stderr } = await startProgram(parsed.program, args, {
-    cwd: root,
-    env: parsed.program === 'git' ? gitEnvironment(env) : env,
-    timeout: 30_000,
-    maxBuffer: 2 * 1024 * 1024,
-    windowsHide: true,
-  });
-  return (stdout + stderr).slice(0, OUTPUT_LIMIT);
+  const { env: located, shadow } =
+    parsed.program === 'git' ? await module.exports.gitLocation(root) : { env: {}, shadow: null };
+  if (parsed.program === 'git' && (await walksALinkOutside(root, parsed.args[0])))
+    throw new Error('Command path is outside the repository');
+  const hide = text => (shadow ? withoutGeneration(text, shadow) : text);
+  let output;
+  try {
+    output = await startProgram(parsed.program, args, {
+      cwd: root,
+      env: parsed.program === 'git' ? gitEnvironment({ ...env, ...located }) : env,
+      timeout: 30_000,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    });
+  } catch (error) {
+    if (shadow && typeof error?.message === 'string') error.message = hide(error.message);
+    throw error;
+  }
+  return hide(output.stdout + output.stderr).slice(0, OUTPUT_LIMIT);
 }
 
 const TOOLS = { Read: readTool, Glob: globTool, Grep: grepTool, Bash: bashTool };
@@ -836,6 +937,8 @@ function osNull() {
 
 module.exports = {
   executeTool,
+  gitLocation,
+  gitShadowFor,
   isCommandSafe,
   parseReadCommand,
   safeResolvePath,

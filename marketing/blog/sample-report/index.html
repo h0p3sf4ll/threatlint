@@ -29,15 +29,32 @@
         <span>threat<span class="brand-light">lint</span><small>APPLICATION SECURITY</small></span>
       </a>
       <div class="nav-links">
-        <a href="/#why">Why ThreatLint</a>
-        <a href="/#capabilities">Capabilities</a>
+        <div class="nav-group">
+          <button class="nav-trigger" type="button" popovertarget="nav-evaluate">Evaluate <span class="nav-caret" aria-hidden="true"></span></button>
+          <div class="nav-panel" id="nav-evaluate" popover>
+            <p class="nav-panel-head" id="nav-evaluate-head">SIZE IT UP BEFORE YOU INSTALL ANYTHING</p>
+            <ul class="nav-items" aria-labelledby="nav-evaluate-head">
+              <li><a class="nav-item" href="/why/"><span class="cap-icon" aria-hidden="true">?</span><span><strong>Why ThreatLint</strong><small>437 findings in, one decision out. The case for evidence over volume.</small></span></a></li>
+              <li><a class="nav-item" href="/capabilities/"><span class="cap-icon" aria-hidden="true">⟡</span><span><strong>Capabilities</strong><small>Every scanner under one roof, 24 specialists on the evidence, fixes tuned at the source.</small></span></a></li>
+              <li><a class="nav-item" href="/faq/"><span class="cap-icon" aria-hidden="true">Q</span><span><strong>FAQ</strong><small>Where your code goes, what it never touches, and other straight answers.</small></span></a></li>
+              <li><a class="nav-item" href="/contact/"><span class="cap-icon" aria-hidden="true">@</span><span><strong>Contact</strong><small>Questions, support or a security report. Reach the maintainer directly.</small></span></a></li>
+            </ul>
+          </div>
+        </div>
         <a href="/#download">Download</a>
         <a href="/blog/" aria-current="page">Blog</a>
         <a href="/docs/">Docs</a>
-        <a href="/#contribute">Contribute</a>
-        <a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <div class="nav-group">
+          <button class="nav-trigger" type="button" popovertarget="nav-open-source">Open source <span class="nav-caret" aria-hidden="true"></span></button>
+          <div class="nav-panel" id="nav-open-source" popover>
+            <p class="nav-panel-head" id="nav-open-source-head">READ EVERY LINE. THEN HELP WRITE THE NEXT ONE.</p>
+            <ul class="nav-items" aria-labelledby="nav-open-source-head">
+              <li><a class="nav-item" href="/contribute/"><span class="cap-icon" aria-hidden="true">+</span><span><strong>Contribute</strong><small>Integrations, agents, detections and docs. Core maintainers wanted.</small></span></a></li>
+              <li><a class="nav-item" href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer"><span class="cap-icon" aria-hidden="true">&lt;/&gt;</span><span><strong>GitHub <span aria-hidden="true">↗</span></strong><small>MIT-licensed. Read every prompt, rule and test before you trust them.</small></span></a></li>
+            </ul>
+          </div>
+        </div>
       </div>
-      <a class="nav-contact" href="mailto:amelio@threatlint.dev">Contact</a>
       <a class="nav-action nav-login" href="https://app.threatlint.dev">Log in <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -137,6 +154,6 @@
     </article>
   </main>
 
-  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="mailto:amelio@threatlint.dev">Support &amp; contact: amelio@threatlint.dev</a><a href="/blog/">Blog</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
+  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="/why/">Why ThreatLint</a><a href="/capabilities/">Capabilities</a><a href="/faq/">FAQ</a><a href="/contact/">Contact</a><a href="/#download">Download</a><a href="/blog/">Blog</a><a href="/contribute/">Contribute</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
 </body>
 </html>

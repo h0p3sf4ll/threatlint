@@ -1,0 +1,273 @@
+{
+  "description": "Access lists written as SDDL and whether a folder with that list is private: no allow entry grants a right to write, add an entry, delete, delete an entry, write attributes or extended attributes, or change the list or the owner (or the generic all and write rights) to anyone but the user, SYSTEM, the Administrators group, OWNER RIGHTS or CREATOR OWNER. Read by file_owner.private_dacl (tests/test_file_owner.py) and git-shadow.cjs privateDacl (web/tests/git-shadow.test.cjs). The measured rows are lists read on a Windows 11 machine with every SID that is not well known replaced by a made-up one of the same kind. A list that cannot be read is not private.",
+  "user": "S-1-5-21-1000-2000-3000-1001",
+  "cases": [
+    {
+      "id": "measured TEMP that grants a sandbox group and a machine account Modify and delete-child",
+      "sddl": "D:PAI(A;OICI;0x1301ff;;;S-1-5-21-1000-2000-3000-1004)(A;OICI;0x1301ff;;;S-1-5-21-4000-5000-6000-7000)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-1000-2000-3000-1001)",
+      "private": false
+    },
+    {
+      "id": "measured LOCALAPPDATA that gives an AppContainer capability full control, inherited",
+      "sddl": "D:AI(A;ID;FA;;;S-1-15-3-1111-2222-3333-4444-5555-6666-7777)(A;OICIIOID;GA;;;S-1-15-3-1111-2222-3333-4444-5555-6666-7777)(A;OICIID;FA;;;S-1-5-21-1000-2000-3000-1001)(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)",
+      "private": false
+    },
+    {
+      "id": "measured profile folder with a capability that may only traverse it",
+      "sddl": "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-1000-2000-3000-1001)(A;;0x100020;;;S-1-15-3-65536-1-2-3-4-5-6-7-8)",
+      "private": true
+    },
+    {
+      "id": "measured .threatlint folder that inherits the profile's entries",
+      "sddl": "D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-1000-2000-3000-1001)",
+      "private": true
+    },
+    {
+      "id": "measured C:\\Users that gives Users and Everyone read and execute only",
+      "sddl": "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)(A;;0x1200a9;;;WD)(A;OICIIO;GXGR;;;WD)(A;;0x100021;;;S-1-15-3-65536-9-8-7-6-5-4-3-2)",
+      "private": true
+    },
+    {
+      "id": "measured drive root that lets Authenticated Users add a folder, its integrity label after the list",
+      "sddl": "D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;OICIIO;SDGXGWGR;;;AU)(A;;LC;;;AU)(A;;0x1000a1;;;S-1-15-3-65536-2-3-4-5-6-7-8-9)S:P(ML;OINPIO;NW;;;HI)",
+      "private": false
+    },
+    {
+      "id": "the owner-only list the base gets",
+      "sddl": "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
+      "private": true
+    },
+    {
+      "id": "the owner-only list inherited by a folder made in a folder that has it",
+      "sddl": "D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;OW)",
+      "private": true
+    },
+    {
+      "id": "CREATOR OWNER inherit-only entry",
+      "sddl": "D:P(A;OICI;FA;;;SY)(A;OICIIO;FA;;;CO)(A;OICI;FA;;;S-1-5-21-1000-2000-3000-1001)",
+      "private": true
+    },
+    {
+      "id": "the four allowed SIDs written as numbers",
+      "sddl": "D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)(A;;FA;;;S-1-3-4)(A;OICIIO;FA;;;S-1-3-0)",
+      "private": true
+    },
+    {
+      "id": "the user's SID in lower case",
+      "sddl": "D:P(A;OICI;FA;;;s-1-5-21-1000-2000-3000-1001)",
+      "private": true
+    },
+    {
+      "id": "an empty list (nobody is granted anything)",
+      "sddl": "D:P",
+      "private": true
+    },
+    {
+      "id": "no list at all (everyone may do everything)",
+      "sddl": "D:NO_ACCESS_CONTROL",
+      "private": false
+    },
+    {
+      "id": "a deny entry for Everyone only",
+      "sddl": "D:P(D;OICI;FA;;;WD)(A;OICI;FA;;;S-1-5-21-1000-2000-3000-1001)",
+      "private": true
+    },
+    {
+      "id": "another user granted add-file (0x2)",
+      "sddl": "D:P(A;;0x2;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted add-subdirectory (0x4)",
+      "sddl": "D:P(A;;0x4;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted write-extended-attributes (0x10)",
+      "sddl": "D:P(A;;0x10;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted delete-child (0x40)",
+      "sddl": "D:P(A;;0x40;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted write-attributes (0x100)",
+      "sddl": "D:P(A;;0x100;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted delete (0x10000)",
+      "sddl": "D:P(A;;0x10000;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted write-DAC (0x40000)",
+      "sddl": "D:P(A;;0x40000;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted write-owner (0x80000)",
+      "sddl": "D:P(A;;0x80000;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted generic all (0x10000000)",
+      "sddl": "D:P(A;;0x10000000;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted generic write in upper-case hex (0X40000000)",
+      "sddl": "D:P(A;;0X40000000;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted GA",
+      "sddl": "D:P(A;;GA;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted GW",
+      "sddl": "D:P(A;;GW;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted SD (delete)",
+      "sddl": "D:P(A;;SD;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted WD (write-DAC)",
+      "sddl": "D:P(A;;WD;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted WO (write-owner)",
+      "sddl": "D:P(A;;WO;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted DC (add-file)",
+      "sddl": "D:P(A;;DC;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted LC (add-subdirectory)",
+      "sddl": "D:P(A;;LC;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted DT (delete-child)",
+      "sddl": "D:P(A;;DT;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted CR (write-attributes)",
+      "sddl": "D:P(A;;CR;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted RP (write-extended-attributes)",
+      "sddl": "D:P(A;;RP;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted FA",
+      "sddl": "D:P(A;;FA;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted FW",
+      "sddl": "D:P(A;;FW;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted KA",
+      "sddl": "D:P(A;;KA;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "another user granted read and execute only (FR, FX, GR, GX, RC, LO, CC, SW, WP)",
+      "sddl": "D:P(A;;FRFX;;;S-1-5-21-1000-2000-3000-1002)(A;;GRGX;;;BU)(A;;RCLOCCSWWP;;;WD)(A;;0x1200a9;;;AU)",
+      "private": true
+    },
+    {
+      "id": "Authenticated Users granted generic write to children only",
+      "sddl": "D:P(A;OICIIO;GW;;;AU)(A;OICI;FA;;;S-1-5-21-1000-2000-3000-1001)",
+      "private": false
+    },
+    {
+      "id": "Users granted add-file",
+      "sddl": "D:P(A;;0x2;;;BU)",
+      "private": false
+    },
+    {
+      "id": "Everyone granted full control",
+      "sddl": "D:P(A;;FA;;;WD)",
+      "private": false
+    },
+    {
+      "id": "all application packages granted generic all",
+      "sddl": "D:P(A;;GA;;;AC)",
+      "private": false
+    },
+    {
+      "id": "an object allow entry granting another user add-file",
+      "sddl": "D:P(OA;;0x2;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "a callback allow entry granting another user add-file",
+      "sddl": "D:P(XA;;0x2;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "an entry of a type the reader does not know",
+      "sddl": "D:P(AU;SA;FR;;;WD)",
+      "private": false
+    },
+    {
+      "id": "another user granted a right the reader does not know",
+      "sddl": "D:P(A;;QQ;;;S-1-5-21-1000-2000-3000-1002)",
+      "private": false
+    },
+    {
+      "id": "an owner and a group before the list",
+      "sddl": "O:SYG:SYD:P(A;;FA;;;SY)",
+      "private": false
+    },
+    {
+      "id": "an entry that is not closed",
+      "sddl": "D:P(A;OICI;FA;;;SY",
+      "private": false
+    },
+    {
+      "id": "an entry with too few fields",
+      "sddl": "D:P(A;OICI;FA;;SY)",
+      "private": false
+    },
+    {
+      "id": "no text",
+      "sddl": "",
+      "private": false
+    },
+    {
+      "id": "the built-in Administrator account as the user, written LA",
+      "user": "S-1-5-21-1000-2000-3000-500",
+      "sddl": "D:P(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)",
+      "private": true
+    },
+    {
+      "id": "LA when the user is not the built-in Administrator account",
+      "sddl": "D:P(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)",
+      "private": false
+    },
+    {
+      "id": "no user SID known",
+      "user": "",
+      "sddl": "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;S-1-5-21-1000-2000-3000-1001)",
+      "private": false
+    }
+  ]
+}

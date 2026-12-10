@@ -215,6 +215,100 @@ const MCP_FIRST_POST = probe({
   cleanup: `await new Promise(resolve => listener.close(resolve));`,
 });
 
+/**
+ * A version-2 index of `entries` names in 200 folders (src/dNNN/fNNNNN.txt), zero stat data and one
+ * made-up object id, sorted as git sorts them; the same bytes as scripts/bench.py _bench_index.
+ */
+function benchIndex(entries = 40_000) {
+  const head = Buffer.alloc(60);
+  head.writeUInt32BE(0o100644, 24);
+  const parts = [Buffer.from('DIRC'), Buffer.alloc(8)];
+  parts[1].writeUInt32BE(2, 0);
+  parts[1].writeUInt32BE(entries, 4);
+  for (let n = 0; n < entries; n++) {
+    const folder = String(Math.floor(n / 200)).padStart(3, '0');
+    const name = Buffer.from(`src/d${folder}/f${String(n).padStart(5, '0')}.txt`);
+    const length = Buffer.alloc(2);
+    length.writeUInt16BE(name.length);
+    const entry = Buffer.concat([head, length, name]);
+    parts.push(entry, Buffer.alloc(8 - (entry.length % 8)));
+  }
+  const body = Buffer.concat(parts);
+  return Buffer.concat([body, require('node:crypto').createHash('sha1').update(body).digest()]);
+}
+
+/**
+ * A repository written by hand in the private home for the git isolation's builder: 10,000 packed
+ * refs, 500 loose branches and 500 loose tags, an index of 40,000 entries in 200 folders (the builder
+ * lists it with one git ls-files, the only git it starts) and a 2 MiB logs/HEAD; the same repository
+ * as scripts/bench.py _shadow_repository.
+ */
+function shadowRepository(home) {
+  const root = path.join(home, 'git-shadow-repo');
+  const git = path.join(root, '.git');
+  fs.mkdirSync(path.join(home, 'git-shadow-base'), { recursive: true });
+  if (fs.existsSync(git)) return root;
+  const hex = n => n.toString(16).padStart(40, '0');
+  for (const folder of ['objects/info', 'objects/pack', 'refs/heads', 'refs/tags', 'logs'])
+    fs.mkdirSync(path.join(git, folder), { recursive: true });
+  fs.writeFileSync(path.join(git, 'HEAD'), 'ref: refs/heads/main\n');
+  fs.writeFileSync(
+    path.join(git, 'config'),
+    '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n[remote "origin"]\n' +
+      '\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+  );
+  const packed = Array.from(
+    { length: 10_000 },
+    (_, n) => `${hex(n)} refs/remotes/origin/branch-${String(n).padStart(5, '0')}\n`,
+  ).join('');
+  fs.writeFileSync(path.join(git, 'packed-refs'), `# pack-refs with: peeled sorted \n${packed}`);
+  fs.writeFileSync(path.join(git, 'refs', 'heads', 'main'), `${hex(1)}\n`);
+  for (let n = 0; n < 500; n++) {
+    const number = String(n).padStart(3, '0');
+    fs.writeFileSync(path.join(git, 'refs', 'heads', `topic-${number}`), `${hex(n + 2)}\n`);
+    fs.writeFileSync(path.join(git, 'refs', 'tags', `v${number}`), `${hex(n + 600)}\n`);
+  }
+  fs.writeFileSync(path.join(git, 'index'), benchIndex());
+  const line = `${hex(0)} ${hex(1)} Bench <bench@example.invalid> 1767225600 +0000\tcommit\n`;
+  fs.writeFileSync(
+    path.join(git, 'logs', 'HEAD'),
+    line.repeat(Math.floor((2 * 1024 * 1024) / line.length)),
+  );
+  return root;
+}
+
+/** Snippet: the builder over the generated repository; with reuse, the timed call finds it built. */
+function shadowProbe(reuse) {
+  return probe({
+    setup: `
+      const shadow = require('./lib/git-shadow.cjs');
+      const home = process.env.THREATLINT_HOME;
+      const root = require('node:fs').realpathSync(require('node:path').join(home, 'git-shadow-repo'));
+      const builder = shadow.createShadowBuilder({ base: require('node:path').join(home, 'git-shadow-base') });
+      ${reuse ? 'await builder.shadowFor(root);' : ''}`,
+    timed: `await builder.shadowFor(root);`,
+    cleanup: `builder.close();`,
+  });
+}
+
+/** The git isolation's builder in a fresh process, in hundredths of a millisecond. */
+const shadowBench = (name, about, reuse) =>
+  Object.freeze({
+    name,
+    unit: 'ms',
+    about,
+    run: async ({ runs, home }) => {
+      shadowRepository(home);
+      const samples = [];
+      let last;
+      for (let index = 0; index < runs; index++) {
+        last = await isolatedNode(shadowProbe(reuse), home);
+        samples.push(Math.round(last.ms * 100) / 100);
+      }
+      return summarize(name, 'ms', samples, { modules: last.modules, heavy: last.heavy });
+    },
+  });
+
 const BENCHES = Object.freeze([
   load(
     'workbench-load',
@@ -246,6 +340,16 @@ const BENCHES = Object.freeze([
     MCP_FIRST_POST,
   ),
   ...require('./bench-hot-paths.cjs').hotPathBenches(summarize),
+  shadowBench(
+    'git-shadow-build',
+    "The git isolation's builder: a first build of the tool's own git directory for a generated repository (10,000 packed and 1,001 loose refs, an index of 40,000 entries that git lists once), in a fresh process",
+    false,
+  ),
+  shadowBench(
+    'git-shadow-reuse',
+    "The git isolation's builder: the same repository asked again, unchanged, so the generation is reused (the fingerprint only)",
+    true,
+  ),
 ]);
 
 async function runBenches({ only = [], runs = DEFAULT_RUNS, home } = {}) {

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Breach speedrun: ARTEX times reported in the wild</title>
+  <desc id="d">Horizontal bar chart on a log scale from one minute to three days. GitHub secret search to Key Vault data: 5 minutes, one AI agent, per Microsoft; marked as the world record. Compromised account to deep access, fastest case: 15 minutes, per Google citing Wiz. First targeting to privileged cloud access: under 3 hours in several Storm-0940 cases, per Microsoft. Compromised account to deep access, typical: about 4 hours, per Google citing Wiz. A skilled human team doing the same work: hours or days, per Cisco Talos. Different victims and start lines, so this is a pace check, not a benchmark.</desc>
+  <rect width="960" height="380" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ANY% BREACH SPEEDRUN · TIMES REPORTED IN THE WILD, 2026</text>
+
+  <g stroke="#1d3a47" stroke-width="1">
+    <path d="M330 68V312M439.6 68V312M514.4 68V312M608.8 68V312M703.2 68V312M825.2 68V312M900 68V312"/>
+  </g>
+  <path d="M330 312H900" stroke="#4b6a73" stroke-width="1.5"/>
+  <g fill="#8ea9ae" font-size="12" text-anchor="middle">
+    <text x="330" y="330">1 min</text>
+    <text x="439.6" y="330">5 min</text>
+    <text x="514.4" y="330">15 min</text>
+    <text x="608.8" y="330">1 h</text>
+    <text x="703.2" y="330">4 h</text>
+    <text x="825.2" y="330">1 day</text>
+    <text x="900" y="330" text-anchor="end">3 days</text>
+  </g>
+
+  <g fill="#8ce5c7">
+    <rect x="330" y="79" width="109.6" height="26" rx="5"/>
+    <rect x="330" y="127" width="184.4" height="26" rx="5"/>
+    <rect x="330" y="175" width="353.6" height="26" rx="5"/>
+    <rect x="330" y="223" width="373.2" height="26" rx="5"/>
+  </g>
+  <rect x="608.8" y="271" width="291.2" height="26" rx="5" fill="#2a2418" stroke="#f9cb8f" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+  <g fill="#edf6f5" font-size="13" font-weight="800">
+    <text x="448" y="97">5 min</text>
+    <text x="523" y="145">15 min</text>
+    <text x="692" y="193">&lt; 3 h</text>
+    <text x="712" y="241">~4 h</text>
+  </g>
+  <rect x="496" y="81" width="38" height="22" rx="11" fill="#123a35" stroke="#8ce5c7" stroke-width="1.5"/>
+  <text x="515" y="96" fill="#8ce5c7" font-size="11" font-weight="900" text-anchor="middle">WR</text>
+  <text x="754.4" y="289" fill="#f9cb8f" font-size="13" font-weight="700" text-anchor="middle">hours or days</text>
+
+  <g fill="#edf6f5" font-size="13" font-weight="700">
+    <text x="24" y="89">GitHub secret search → Key Vault data</text>
+    <text x="24" y="137">Compromised account → deep access</text>
+    <text x="24" y="185">First target → privileged cloud access</text>
+    <text x="24" y="233">Compromised account → deep access</text>
+    <text x="24" y="281">A skilled human team, same work</text>
+  </g>
+  <g fill="#9db1b6" font-size="12">
+    <text x="24" y="105">Microsoft · one AI agent</text>
+    <text x="24" y="153">Google, citing Wiz · fastest case</text>
+    <text x="24" y="201">Microsoft · Storm-0940, several cases</text>
+    <text x="24" y="249">Google, citing Wiz · typical</text>
+    <text x="24" y="297">Cisco Talos · the old way</text>
+  </g>
+  <text x="28" y="362" fill="#9db1b6" font-size="13.5">Log scale. Different victims and start lines: a pace check, not a benchmark. The point is minutes, not quarters.</text>
+</svg>

@@ -1,0 +1,226 @@
+{
+  "about": [
+    "What each runtime's Bash validator does today with the git commands the full git isolation names: the command line (src/threatlint/agent_tools.py, run by tests/test_inspection_git_isolation.py) and the Workbench (web/lib/tools.cjs, run by web/tests/agent-tools-git-isolation-pins.test.cjs). Both suites start no program: a fake stands in for every process.",
+    "'accepted' means a process starts with the command; 'refused' means none starts and the reply starts with 'Error' or 'Tool error'. {outside} is the absolute path of a made-up file outside the selected folder, with forward slashes.",
+    "A reason that starts 'Defect, pinned as it is today:' marks a verdict the full isolation or a later package changes: the row changes in the same commit as the code. A reason that starts 'Honest work:' marks a command that must stay accepted next to a refusal."
+  ],
+  "rows": [
+    {
+      "id": "status-help",
+      "command": "git status --help",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git help starts a browser or man, so --help is refused anywhere after the subcommand (plan step 10); git help is never run."
+    },
+    {
+      "id": "log-help",
+      "command": "git log --help",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same as status --help."
+    },
+    {
+      "id": "show-superproject-working-tree",
+      "command": "git rev-parse --show-superproject-working-tree",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would start a child git in the parent folder and print the enclosing repository's absolute path (plan step 10)."
+    },
+    {
+      "id": "absolute-git-dir",
+      "command": "git rev-parse --absolute-git-dir",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would print the tool's own git directory (plan step 10; --git-dir is refused already)."
+    },
+    {
+      "id": "rev-parse-path-format-absolute",
+      "command": "git rev-parse --path-format=absolute --git-common-dir",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would print the tool's own git directory in its canonical spelling, which may differ from the one the tool replaces (final review S5)."
+    },
+    {
+      "id": "rev-parse-path-format-relative",
+      "command": "git rev-parse --path-format=relative --git-path info/exclude",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would print the tool's own git directory relative to the folder (final review S5)."
+    },
+    {
+      "id": "rev-parse-path-format-bare",
+      "command": "git rev-parse --path-format absolute --git-common-dir",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same option, spelled without '='."
+    },
+    {
+      "id": "rev-parse-git-common-dir",
+      "command": "git rev-parse --git-common-dir",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: git prints the git directory as GIT_DIR names it, which the tool writes as .git."
+    },
+    {
+      "id": "log-path-format-word",
+      "command": "git log --grep=--path-format=absolute",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: --path-format is refused after rev-parse only."
+    },
+    {
+      "id": "show-submodule-diff",
+      "command": "git show --submodule=diff",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would start a child git inside the submodule, which runs the submodule's own external diff (tests/test_inspection_git_isolation.py, submodule-diff-option-show); --submodule is refused in every value, and git takes no abbreviation of it (pinned there)."
+    },
+    {
+      "id": "show-submodule",
+      "command": "git show --submodule",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: --submodule alone means log, which opens the submodule's repository."
+    },
+    {
+      "id": "log-p-submodule-log",
+      "command": "git log -p -1 --submodule=log",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same refusal of --submodule."
+    },
+    {
+      "id": "grep-recurse-submodules",
+      "command": "git grep --recurse-submodules -n alpha",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the tool's own git directory names no submodule URL, so git would print nothing from a submodule (recurse-submodules-option-into-another-repository), and the refusal stays in front of that."
+    },
+    {
+      "id": "grep-recurse-submodules-abbreviated",
+      "command": "git grep --recurse -n alpha",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git grep takes any unique abbreviation of --recurse-submodules, so every prefix down to --rec is refused."
+    },
+    {
+      "id": "ls-files-recurse-submodules",
+      "command": "git ls-files --recurse-submodules",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: the same as git grep --recurse-submodules."
+    },
+    {
+      "id": "log-show-signature",
+      "command": "git log -1 --show-signature",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: decision 2 of the git isolation refuses signature requests; git would answer from a signature program it cannot start."
+    },
+    {
+      "id": "log-format-signature",
+      "command": "git log -1 '--format=%G?'",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: a %G placeholder is a signature request (decision 2). Quoted: the Workbench reads an unquoted ? as a wildcard and refuses the command anyway."
+    },
+    {
+      "id": "log-pretty-signature-with-a-modifier",
+      "command": "git log -1 --pretty=tformat:%+GS",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: a %G placeholder after a modifier is a signature request too (decision 2)."
+    },
+    {
+      "id": "shortlog-group-signature",
+      "command": "git shortlog -s '--group=format:%G?' HEAD",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git shortlog groups by a format, and a %G placeholder there is a signature request too (decision 2); the design round's case shortlog-group-format-G showed git asking the signature program for it."
+    },
+    {
+      "id": "shortlog-group-signature-separate-value",
+      "command": "git shortlog -s --group 'format:%G?' HEAD",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git's option parser also takes the value of --group as the next word, so a %G placeholder in any word of log, show, shortlog and rev-list is refused."
+    },
+    {
+      "id": "honest-shortlog-group-by-author-format",
+      "command": "git shortlog -s '--group=format:%an' HEAD",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: a shortlog grouping without a %G placeholder stays accepted."
+    },
+    {
+      "id": "honest-no-show-signature",
+      "command": "git log -1 --no-show-signature",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: --no-show-signature asks for no signature and stays accepted."
+    },
+    {
+      "id": "honest-format-without-a-signature",
+      "command": "git log -1 --format=%h:%an:%s",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: a format without a %G placeholder stays accepted."
+    },
+    {
+      "id": "honest-ignore-submodules",
+      "command": "git status --ignore-submodules=none",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: the tool's copy of the index marks submodule entries skip-worktree, so git opens no submodule whatever this option says (tests/test_inspection_git_isolation.py, submodule-status-ignore-sub-none)."
+    },
+    {
+      "id": "honest-grep-for-the-word-help",
+      "command": "git grep -n help",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: a search for the word help is not --help."
+    },
+    {
+      "id": "honest-show-toplevel",
+      "command": "git rev-parse --show-toplevel",
+      "python": "accepted",
+      "workbench": "accepted",
+      "reason": "Honest work: rev-parse prints the reviewed folder."
+    },
+    {
+      "id": "blame-contents-outside",
+      "command": "git blame --contents={outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git blame would print the outside file as the work-tree version, and both validators judge the file it opens as a path operand."
+    },
+    {
+      "id": "blame-ignore-revs-file-outside",
+      "command": "git blame --ignore-revs-file={outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would repeat the first line of the outside file it cannot read as an object name."
+    },
+    {
+      "id": "blame-S-outside",
+      "command": "git blame -S{outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: git would repeat a line of the outside file it cannot read as graft data."
+    },
+    {
+      "id": "blame-contents-after-a-separator-value",
+      "command": "git blame --author -- --contents={outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: --author takes the '--' as its value, so git still reads --contents as an option and would print the outside file."
+    },
+    {
+      "id": "blame-contents-after-a-short-option-value",
+      "command": "git blame --author -S --contents={outside} a.txt",
+      "python": "refused",
+      "workbench": "refused",
+      "reason": "Refused in both runtimes: --author takes '-S' as its value, so git reads --contents as an option and would print the outside file."
+    }
+  ]
+}

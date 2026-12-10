@@ -74,6 +74,8 @@ async function startMain(
     listenError = null,
     // What the login shell answers adoptUserPath on macOS and Linux; '' is a failed or timed-out probe.
     loginShell = '/home/me/bin',
+    // Settles when the splash has drawn its first frame (createSplash's painted).
+    splashPainted = Promise.resolve(),
   } = {},
 ) {
   const root = temporary(t);
@@ -224,6 +226,9 @@ async function startMain(
       createSplash: () => {
         state.events.push('splash');
         return {
+          painted: splashPainted.then(() => {
+            state.events.push('splashPainted');
+          }),
           status: () => {},
           close: () => {
             state.splashCloses += 1;
@@ -670,6 +675,30 @@ describe('Feature: desktop Workbench start-up and quit', () => {
         before('window', 'loadURL');
         assert.equal(state.events.includes('update'), packaged);
         if (packaged) before('update', 'clearCaches');
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the splash has not drawn its first frame when start-up begins' +
+      ' then nothing else runs until it has, so no blocking work holds the splash back',
+    async t => {
+      for (const packaged of [false, true]) {
+        let paint;
+        const splashPainted = new Promise(resolve => {
+          paint = resolve;
+        });
+        const { state } = await startMain(t, { packaged, splashPainted });
+        await settle();
+        assert.deepEqual(state.events, ['splash'], `packaged=${packaged}`);
+        paint();
+        await state.run();
+        const at = name => state.events.indexOf(name);
+        const label = `packaged=${packaged}: ${state.events.join(', ')}`;
+        assert.equal(at('splashPainted'), 1, label);
+        assert.ok(at('splashPainted') < at('adoptUserPath'), label);
+        assert.ok(at('adoptUserPath') < at('require:server'), label);
+        assert.equal(state.events.includes('update'), packaged, label);
       }
     },
   );

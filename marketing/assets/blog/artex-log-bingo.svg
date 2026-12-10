@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 530" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">ARTEX log bingo: behavioral signals to hunt</title>
+  <desc id="d">A three by three bingo card of ARTEX signals; three in a row means page incident response. Row one: user agent artex-enrich or norma, easy to change but still common, per Microsoft; Entra errors 7000215 or 7000222 for a bad or expired client secret, then a success from the same IP; one IP signing in as three or more service principals in an hour. Row two: w3wp, php-fpm or httpd spawning sh, bash, cmd.exe or PowerShell; free space, it didn't obfuscate, because it trades stealth for speed; web shells with counting names such as cl1217.jsp and z1219.jsp, written through the MySQL log path, per Google. Row three: /etc/shadow, .env and .aws/credentials read on one host within ten minutes; servers posting to rotating webhook.site URLs, 491 in one intrusion per Google; artex-probe files and ArtexProbe accounts with five-digit counters. The diagonal from top left to bottom right is daubed: bingo. Microsoft Defender flags the tool as Behavior:Win64/ArtexAI.</desc>
+  <rect width="960" height="530" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ARTEX LOG BINGO · THREE IN A ROW: PAGE INCIDENT RESPONSE</text>
+
+  <g stroke-width="1.5" fill="#10283a" stroke="#81d7df">
+    <rect x="24" y="68" width="288" height="118" rx="14"/>
+    <rect x="336" y="68" width="288" height="118" rx="14"/>
+    <rect x="648" y="68" width="288" height="118" rx="14"/>
+    <rect x="24" y="200" width="288" height="118" rx="14"/>
+    <rect x="336" y="200" width="288" height="118" rx="14" fill="#123a35" stroke="#8ce5c7" stroke-width="2"/>
+    <rect x="648" y="200" width="288" height="118" rx="14"/>
+    <rect x="24" y="332" width="288" height="118" rx="14"/>
+    <rect x="336" y="332" width="288" height="118" rx="14"/>
+    <rect x="648" y="332" width="288" height="118" rx="14"/>
+  </g>
+  <g fill="#f9cb8f" fill-opacity="0.55" stroke="#f9cb8f" stroke-width="2">
+    <circle cx="284" cy="96" r="18"/>
+    <circle cx="596" cy="228" r="18"/>
+    <circle cx="908" cy="360" r="18"/>
+  </g>
+  <text x="900" y="476" fill="#f9cb8f" font-size="14" font-weight="900" text-anchor="end" letter-spacing="2">BINGO!</text>
+
+  <g fill="#edf6f5" font-size="15" font-weight="700">
+    <text x="44" y="108">User agent artex-enrich/*</text><text x="44" y="128">or norma/*</text>
+    <text x="356" y="108">Entra 7000215 / 7000222,</text><text x="356" y="128">then a success, same IP</text>
+    <text x="668" y="108">One IP signs in as 3+</text><text x="668" y="128">service principals in an hour</text>
+    <text x="44" y="240">w3wp, php-fpm or httpd</text><text x="44" y="260">spawns a shell</text>
+    <text x="668" y="240">Web shells with counting</text><text x="668" y="260">names: cl1217.jsp, z1219.jsp</text>
+    <text x="44" y="372">/etc/shadow, .env and</text><text x="44" y="392">.aws/credentials in 10 min</text>
+    <text x="356" y="372">Servers posting to rotating</text><text x="356" y="392">webhook.site URLs</text>
+    <text x="668" y="372">artex-probe-NNNNN files,</text><text x="668" y="392">ArtexProbe accounts</text>
+  </g>
+  <g fill="#9db1b6" font-size="13">
+    <text x="44" y="162">Microsoft · easy to change, still common</text>
+    <text x="356" y="162">bad or expired client secret, then a hit</text>
+    <text x="668" y="162">the leaked-secret sweep</text>
+    <text x="44" y="294">sh, bash, cmd.exe or PowerShell</text>
+    <text x="668" y="294">Google · written via the MySQL log path</text>
+    <text x="44" y="426">3+ secret-file kinds on one host</text>
+    <text x="356" y="426">Google counted 491 in one intrusion</text>
+    <text x="668" y="426">Google · five-digit counters everywhere</text>
+  </g>
+  <g text-anchor="middle">
+    <text x="480" y="248" fill="#8ce5c7" font-size="18" font-weight="900" letter-spacing="2">FREE SPACE</text>
+    <text x="480" y="274" fill="#edf6f5" font-size="14" font-weight="700">It didn't obfuscate</text>
+    <text x="480" y="296" fill="#9db1b6" font-size="13">it trades stealth for speed</text>
+  </g>
+  <text x="28" y="482" fill="#9db1b6" font-size="13">Sources: Microsoft Threat Intelligence, Google Threat Intelligence Group. Names and user agents are leads;</text>
+  <text x="28" y="502" fill="#9db1b6" font-size="13">behavior is the durable signal. Microsoft Defender flags the tool as Behavior:Win64/ArtexAI.</text>
+</svg>

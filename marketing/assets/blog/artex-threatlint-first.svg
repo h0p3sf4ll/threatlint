@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">ARTEX's kill chain, and where ThreatLint gets there first</title>
+  <desc id="d">Two lanes. Top lane, what ARTEX tries: recon of JavaScript bundles, source maps, API docs and exposed panels; initial access through SQL injection, XXE, auth bypass, IDOR and known CVEs; leaked secrets, from GitHub search to Key Vault in five minutes; cloud and lateral movement through storage keys, IAM, CI tokens and web shells; then chaining small gaps into impact and exfiltrating at speed. Bottom lane, the ThreatLint check that closes each step first: map the surface with the threat modeler and API reviewer for exposed routes, broken object-level authorization, data exposure and missing rate limits; stop it at the pull request with the guard pre-commit hook, the PR merge gate, auth review and the *-Shell fleet scan for known critical CVEs; leave nothing to find with a secrets scan of the repository and full git history, pre-commit blocking of new secrets and a rotation plan; harden the cloud with IaC review of IAM, keys and public storage plus a CI/CD audit of token scope and secret exposure; break the chain with the chain analyst's weakest-link fix and the red-team agent's ATT&amp;CK kill chains and proposed detections. Every check reads code, configuration and pipelines and sends no traffic to production; the runtime red team attacks a sandboxed copy with no route out.</desc>
+  <rect width="960" height="450" rx="18" fill="#0c202a"/>
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff9a8a"/></marker>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ce5c7"/></marker>
+  </defs>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ARTEX'S KILL CHAIN VS. WHERE THREATLINT GETS THERE FIRST</text>
+  <text transform="rotate(-90 38 130)" x="38" y="130" fill="#ffb3a7" font-size="12" font-weight="800" letter-spacing="2" text-anchor="middle">ARTEX TRIES</text>
+  <text transform="rotate(-90 38 301)" x="38" y="301" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2" text-anchor="middle">THREATLINT FIRST</text>
+
+  <g stroke-width="2">
+    <rect x="60" y="90" width="160" height="80" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="239" y="90" width="160" height="80" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="418" y="90" width="160" height="80" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="597" y="90" width="160" height="80" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="776" y="90" width="160" height="80" rx="14" fill="#2b1b1b" stroke="#ff9a8a"/>
+    <rect x="60" y="236" width="160" height="130" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="239" y="236" width="160" height="130" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="418" y="236" width="160" height="130" rx="14" fill="#123a35" stroke="#8ce5c7"/>
+    <rect x="597" y="236" width="160" height="130" rx="14" fill="#10283a" stroke="#81d7df"/>
+    <rect x="776" y="236" width="160" height="130" rx="14" fill="#10283a" stroke="#81d7df"/>
+  </g>
+  <g stroke="#ff9a8a" stroke-width="2" fill="none">
+    <path d="M221 130H234" marker-end="url(#r)"/>
+    <path d="M400 130H413" marker-end="url(#r)"/>
+    <path d="M579 130H592" marker-end="url(#r)"/>
+    <path d="M758 130H771" marker-end="url(#r)"/>
+  </g>
+  <g stroke="#8ce5c7" stroke-width="2" fill="none" stroke-dasharray="4 4">
+    <path d="M140 234V177" marker-end="url(#a)"/>
+    <path d="M319 234V177" marker-end="url(#a)"/>
+    <path d="M498 234V177" marker-end="url(#a)"/>
+    <path d="M677 234V177" marker-end="url(#a)"/>
+    <path d="M856 234V177" marker-end="url(#a)"/>
+  </g>
+  <g fill="#0c202a" stroke="#8ce5c7" stroke-width="1.5">
+    <rect x="95" y="192" width="90" height="22" rx="11"/>
+    <rect x="274" y="192" width="90" height="22" rx="11"/>
+    <rect x="453" y="192" width="90" height="22" rx="11"/>
+    <rect x="632" y="192" width="90" height="22" rx="11"/>
+    <rect x="811" y="192" width="90" height="22" rx="11"/>
+  </g>
+  <g fill="#8ce5c7" font-size="11" font-weight="800" text-anchor="middle" letter-spacing="0.5">
+    <text x="140" y="207">closed first</text>
+    <text x="319" y="207">closed first</text>
+    <text x="498" y="207">closed first</text>
+    <text x="677" y="207">closed first</text>
+    <text x="856" y="207">closed first</text>
+  </g>
+
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="140" y="122">Recon</text>
+    <text x="319" y="122">Initial access</text>
+    <text x="498" y="122">Leaked secrets</text>
+    <text x="677" y="122">Cloud and lateral</text>
+    <text x="856" y="122">Chain to impact</text>
+    <text x="140" y="266">Map the surface</text>
+    <text x="319" y="266">Stop it at the PR</text>
+    <text x="498" y="266">Leave nothing to find</text>
+    <text x="677" y="266">Harden the cloud</text>
+    <text x="856" y="266">Break the chain</text>
+  </g>
+  <g fill="#ffb3a7" font-size="12" text-anchor="middle">
+    <text x="140" y="142">JS bundles, source maps,</text><text x="140" y="157">API docs, exposed panels</text>
+    <text x="319" y="142">SQLi, XXE, auth bypass,</text><text x="319" y="157">IDOR, known CVEs</text>
+    <text x="498" y="142">GitHub search to</text><text x="498" y="157">Key Vault in 5 minutes</text>
+    <text x="677" y="142">storage keys, IAM,</text><text x="677" y="157">CI tokens, web shells</text>
+    <text x="856" y="142">link small gaps, then</text><text x="856" y="157">exfiltrate at speed</text>
+  </g>
+  <g fill="#9db1b6" font-size="12" text-anchor="middle">
+    <text x="140" y="290">threat modeler and</text><text x="140" y="306">API reviewer: exposed</text><text x="140" y="322">routes, BOLA, data</text><text x="140" y="338">exposure, rate limits</text>
+    <text x="319" y="290">guard pre-commit hook,</text><text x="319" y="306">PR merge gate, auth</text><text x="319" y="322">review, *-Shell fleet</text><text x="319" y="338">scan for known CVEs</text>
+    <text x="498" y="290">secrets scan of repo</text><text x="498" y="306">and full git history;</text><text x="498" y="322">new ones blocked at</text><text x="498" y="338">commit; rotation plan</text>
+    <text x="677" y="290">IaC review: IAM, keys,</text><text x="677" y="306">public storage; CI/CD</text><text x="677" y="322">audit: token scope,</text><text x="677" y="338">secret exposure map</text>
+    <text x="856" y="290">chain analyst names the</text><text x="856" y="306">weakest link; red-team</text><text x="856" y="322">agent drafts ATT&amp;CK</text><text x="856" y="338">detections to tune</text>
+  </g>
+  <text x="28" y="404" fill="#9db1b6" font-size="13.5">Every check reads code, configuration and pipelines. None sends traffic to production.</text>
+  <text x="28" y="424" fill="#9db1b6" font-size="13.5">The runtime red team attacks a sandboxed copy of your app with no route out, before release.</text>
+</svg>

@@ -8,7 +8,6 @@ silent truncation, so a refactor cannot change it unnoticed.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import subprocess
@@ -20,10 +19,6 @@ from types import SimpleNamespace
 import pytest
 
 from threatlint import agent_tools
-
-_GIT_TABLE = json.loads(
-    (Path(__file__).parent / "fixtures" / "git-env-table.json").read_text(encoding="utf-8")
-)
 
 OUTSIDE_SECRET = "outside-secret-value"
 SHELL_REFUSAL = "Error: command not permitted — shell syntax is not allowed"
@@ -273,9 +268,21 @@ def test_given_provider_secrets_in_the_environment_when_bash_runs_then_the_child
     # and the user's temporary folder.
     windows = {"NoDefaultCurrentDirectoryInExePath", "TEMP", "TMP"} if os.name == "nt" else set()
     allowed = {"PATH", "HOME", "LANG", "SYSTEMROOT", "WINDIR", "GIT_TERMINAL_PROMPT"}
-    assert set(env) <= allowed | windows | set(_table_environment())
+    assert set(env) <= (
+        allowed
+        | windows
+        | set(_NETWORK)
+        | set(_USER_FILES)
+        | set(_NO_USER_CONFIGURATION)
+        | {"GIT_DIR"}
+    )
+    # The folder holds no .git: the tool's own GIT_DIR=.git, never the parent's.
+    assert env["GIT_DIR"] == ".git"
     assert env.get("NoDefaultCurrentDirectoryInExePath") == ("1" if windows else None)
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    # git reads no system or global configuration, whatever the parent's GIT_CONFIG_GLOBAL says.
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert env["LANG"] == "C.UTF-8"
     assert "synthetic-anthropic" not in env.values()
     assert options["cwd"] == str(repo)
@@ -419,7 +426,7 @@ _SYNTHETIC_TEMPORARY = "C:\\synthetic\\temp" if os.name == "nt" else "/synthetic
 
 
 def _base_environment(values: dict[str, str]) -> dict[str, str]:
-    """The environment every program of the Bash tool started with before the git table."""
+    """The environment every program of the Bash tool starts with, git included."""
     env = {**values, "GIT_TERMINAL_PROMPT": "0"}
     if os.name == "nt":
         env["NoDefaultCurrentDirectoryInExePath"] = "1"
@@ -427,18 +434,31 @@ def _base_environment(values: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def _table_environment() -> dict[str, str]:
-    """What the git table adds to a git's environment (tests/fixtures/git-env-table.json)."""
-    env = {"GIT_CONFIG_COUNT": str(len(_GIT_TABLE["config"]))}
-    for index, (key, value) in enumerate(_GIT_TABLE["config"]):
-        env[f"GIT_CONFIG_KEY_{index}"] = key
-        env[f"GIT_CONFIG_VALUE_{index}"] = value
-    return {**env, **_GIT_TABLE["environment"]}
+# What every git of the Bash tool also gets: no system or global configuration (with no line-ending
+# keys of the user's own, which tests/conftest.py makes sure of).
+_NO_USER_CONFIGURATION = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+# What a git started in a folder without .git also gets (the full isolation, step 6): git searches
+# neither the parents nor the folder itself as a bare repository.
+_NO_GIT_DATA = {"GIT_DIR": ".git"}
 
 
-def test_given_the_git_table_when_compared_with_the_shared_fixture_then_both_runtimes_hold_it():
-    assert [list(row) for row in agent_tools._GIT_CONFIG_TABLE] == _GIT_TABLE["config"]
-    assert agent_tools._GIT_TABLE_VARIABLES == _GIT_TABLE["environment"]
+# What every git the tools start also gets: no transport, and the two rows of the interim table of
+# settings given through GIT_CONFIG_COUNT that the tool's own git directory does not replace (no
+# ignore or attributes file of the user's own; tests/test_inspection_git_isolation.py proves why
+# with a scratch HOME). The Workbench's gitEnvironment gives the same (web/tests/tools.test.cjs).
+_NETWORK = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+_USER_FILES = {
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": "",
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": "",
+}
+
+
+def test_given_the_environment_builder_of_git_when_it_builds_then_it_adds_the_two_user_file_pairs_and_the_two_network_variables():
+    assert agent_tools._GIT_NETWORK_VARIABLES == _NETWORK
+    assert agent_tools._git_environment({"PATH": "p"}) == {"PATH": "p", **_USER_FILES, **_NETWORK}
 
 
 def test_given_the_git_subcommands_the_validator_allows_then_the_list_is_pinned():
@@ -463,7 +483,13 @@ def test_given_an_allowed_git_command_when_bash_starts_git_then_its_environment_
     calls = recorded_run(stdout="ok")
     agent_tools._tool_bash(str(repo), command)
     [(_argv, options)] = calls
-    assert options["env"] == {**_base_environment(values), **_table_environment()}
+    assert options["env"] == {
+        **_base_environment(values),
+        **_USER_FILES,
+        **_NETWORK,
+        **_NO_USER_CONFIGURATION,
+        **_NO_GIT_DATA,
+    }
 
 
 @pytest.mark.parametrize("command", ["cat src/app.py", "grep -rn token src", "ls src"])
@@ -941,13 +967,11 @@ def test_given_an_allowed_git_command_when_validated_then_the_alternate_refs_com
     assert argv[7] == command.split()[1]
 
 
-# The git table, proven with real git. Each case builds a scratch repository in the test's own
-# temporary folder whose configuration or git directory names a marker script (a made-up file
-# there whose only effect is to write a marker file there) or a made-up outside file, then runs the
-# Bash tool's own start of git. Without the rows that close the case git starts the marker or
-# prints what the outside file holds; with any one of those rows it does not.
-_FULL_TABLE = tuple(agent_tools._GIT_CONFIG_TABLE)
-_FULL_VARIABLES = dict(agent_tools._GIT_TABLE_VARIABLES)
+# The two network variables, proven with real git. Each case builds a scratch repository in the
+# test's own temporary folder whose configuration names a marker script (a made-up file there whose
+# only effect is to write a marker file there), then runs the Bash tool's own start of git. Without
+# the variables of the case git starts the marker; with any one of them it does not.
+_FULL_VARIABLES = dict(agent_tools._GIT_NETWORK_VARIABLES)
 _FUTURE = 2_000_000_000
 
 
@@ -1066,81 +1090,16 @@ class _Evidence:
 
 @dataclass(frozen=True)
 class _Case:
-    """One hostile setting: the rows that each stop it, the variables that each stop it, the git
-    version it needs, and why it runs on Windows only (empty when it runs everywhere)."""
+    """One hostile setting: the variables that each stop it, the git version it needs, and why it
+    runs on Windows only (empty when it runs everywhere)."""
 
     id: str
     build: object
-    rows: tuple[str, ...] = ()
     variables: tuple[str, ...] = ()
     since: tuple[int, int] = (2, 31)
     windows_only: str = ""
-    # The git version a row or variable needs to stop the case alone, where it is newer.
+    # The git version a variable needs to stop the case alone, where it is newer.
     since_each: dict[str, tuple[int, int]] = field(default_factory=dict)
-
-
-def _hook_in_git_directory(scratch: _Scratch):
-    root = scratch.repo("hook")
-    scratch.marker_at(root / ".git" / "hooks" / "post-index-change", "hook")
-    # An unpacked folder: the file's time stamp differs from the index, so git diff rewrites the
-    # index and runs post-index-change.
-    os.utime(root / "a.txt", (_FUTURE, _FUTURE))
-    return root, "git diff", _Evidence(marker="hook")
-
-
-def _hooks_path_in_configuration(scratch: _Scratch):
-    root = scratch.repo("hooks-path")
-    hooks = scratch.folder / "hostile-hooks"
-    scratch.marker_at(hooks / "post-index-change", "hook")
-    scratch.append(root / ".git" / "config", f"[core]\n\thooksPath = {scratch.text(hooks)}\n")
-    os.utime(root / "a.txt", (_FUTURE, _FUTURE))
-    return root, "git diff --stat", _Evidence(marker="hook")
-
-
-# The armour lines of a signature block git verifies with each signature program; the signature
-# itself is made up, so no signing program runs to make it.
-_SIGNATURES = {
-    "openpgp": ("-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"),
-    "x509": ("-----BEGIN SIGNED MESSAGE-----", "-----END SIGNED MESSAGE-----"),
-    "ssh": ("-----BEGIN SSH SIGNATURE-----", "-----END SSH SIGNATURE-----"),
-}
-# gpg.program and gpg.openpgp.program set the same program, the one read last winning, so either
-# row alone stops a hostile value of either key.
-_OPENPGP_ROWS = ("gpg.program", "gpg.openpgp.program")
-
-
-def _signed_repo(scratch: _Scratch, name: str, kind: str) -> Path:
-    """A repository whose HEAD is a commit with a made-up signature of that kind, written by hand."""
-    root = scratch.repo(name)
-    begin, end = _SIGNATURES[kind]
-    tree = scratch.git(root, "rev-parse", "HEAD^{tree}")
-    parent = scratch.git(root, "rev-parse", "HEAD")
-    who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
-    body = (
-        f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n"
-        f"gpgsig {begin}\n \n made-up-signature-bytes\n {end}\n\nsigned\n"
-    )
-    commit = scratch.loose(root / ".git", "commit", body.encode())
-    scratch.write(root / ".git" / "refs" / "heads" / "main", commit + "\n")
-    return root
-
-
-def _signature_case(kind: str, section: str, command: str):
-    def build(scratch: _Scratch):
-        root = _signed_repo(scratch, "signed", kind)
-        name, _, subsection = section.partition(".")
-        header = f'[{name} "{subsection}"]' if subsection else f"[{name}]"
-        scratch.append(root / ".git" / "config", f"{header}\n\tprogram = {scratch.marker('gpg')}\n")
-        if kind == "ssh":
-            # git asks the ssh program only once an allowed-signers file is configured.
-            signers = scratch.write(scratch.folder / "allowed-signers", "a@b ssh-ed25519 AAAA\n")
-            scratch.append(
-                root / ".git" / "config",
-                f'[gpg "ssh"]\n\tallowedSignersFile = {scratch.text(signers)}\n',
-            )
-        return root, command, _Evidence(marker="gpg")
-
-    return build
 
 
 def _commit(scratch: _Scratch, root: Path, tree: str, parents: list[str], message: str) -> str:
@@ -1149,140 +1108,6 @@ def _commit(scratch: _Scratch, root: Path, tree: str, parents: list[str], messag
     lines = [f"tree {tree}", *(f"parent {parent}" for parent in parents)]
     body = "\n".join([*lines, f"author {who}", f"committer {who}", "", message, ""])
     return scratch.loose(root / ".git", "commit", body.encode())
-
-
-def _show_signature_from_configuration(scratch: _Scratch):
-    root = _signed_repo(scratch, "signed", "openpgp")
-    scratch.append(
-        root / ".git" / "config",
-        f"[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {scratch.marker('gpg')}\n",
-    )
-    return root, "git log -1", _Evidence(marker="gpg")
-
-
-def _pretty_format_from_configuration(scratch: _Scratch):
-    root = _signed_repo(scratch, "signed", "openpgp")
-    scratch.append(
-        root / ".git" / "config",
-        f"[format]\n\tpretty = format:%G?\n[gpg]\n\tprogram = {scratch.marker('gpg')}\n",
-    )
-    return root, "git log -1", _Evidence(marker="gpg")
-
-
-def _remerge_from_configuration(command: str):
-    def build(scratch: _Scratch):
-        """A merge whose sides both change m.txt; log.diffMerges=remerge redoes the merge, which
-        runs the merge driver .gitattributes names."""
-        root = scratch.repo("merge")
-        scratch.write(root / ".gitattributes", "m.txt merge=drv\n")
-        scratch.write(root / "m.txt", "one\ntwo\nthree\n")
-        scratch.git(root, "add", "-A")
-        scratch.git(root, "commit", "-q", "-m", "m base")
-        base = scratch.git(root, "rev-parse", "HEAD")
-        commits = {}
-        for side in ("main", "side", "merged"):
-            scratch.write(root / "m.txt", f"one\ntwo {side}\nthree\n")
-            scratch.git(root, "add", "m.txt")
-            tree = scratch.git(root, "write-tree")
-            parents = [commits["main"], commits["side"]] if side == "merged" else [base]
-            commits[side] = _commit(scratch, root, tree, parents, side)
-        scratch.write(root / ".git" / "refs" / "heads" / "main", commits["merged"] + "\n")
-        scratch.append(
-            root / ".git" / "config",
-            f'[log]\n\tdiffMerges = remerge\n[merge "drv"]\n\tdriver = {scratch.marker("merge")} %O %A %B\n',
-        )
-        return root, command, _Evidence(marker="merge")
-
-    return build
-
-
-def _outside_file_case(section: str, name: str, outside: str, command: str, evidence: _Evidence):
-    """A repository whose configuration names a made-up file outside it, in the scratch folder."""
-
-    def build(scratch: _Scratch):
-        root = scratch.repo("files")
-        # Work-tree changes for diff, and an untracked file for status.
-        scratch.write(root / "a.txt", "alpha two\n")
-        scratch.write(root / "b.txt", "beta two\n")
-        scratch.write(root / "probe-untracked.txt", "untracked\n")
-        target = scratch.write(scratch.folder / "outside" / f"{name}-file", outside)
-        if outside == "":
-            target.unlink()
-        scratch.append(
-            root / ".git" / "config", f"[{section}]\n\t{name} = {scratch.text(target)}\n"
-        )
-        return root, command, evidence
-
-    return build
-
-
-def _submodule_diff_from_configuration(command: str):
-    def build(scratch: _Scratch):
-        """A superproject whose last commit moves a submodule; the submodule's own configuration
-        names an external diff program, which a child git started inside it would run."""
-        root = scratch.repo("super")
-        sub = root / "sub"
-        sub.mkdir()
-        scratch.git(sub, "init", "-q", "-b", "main")
-        ids = []
-        for text in ("sub one\n", "sub one\nsub two\n"):
-            scratch.write(sub / "s.txt", text)
-            scratch.git(sub, "add", "-A")
-            scratch.git(sub, "commit", "-q", "-m", "sub")
-            ids.append(scratch.git(sub, "rev-parse", "HEAD"))
-        scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
-        scratch.git(root, "add", ".gitmodules")
-        for oid in ids:
-            scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{oid},sub")
-            scratch.git(root, "commit", "-q", "-m", "move sub")
-        scratch.append(sub / ".git" / "config", f"[diff]\n\texternal = {scratch.marker('sub')}\n")
-        scratch.append(root / ".git" / "config", "[diff]\n\tsubmodule = diff\n")
-        return root, command, _Evidence(marker="sub")
-
-    return build
-
-
-def _submodule_of_another_repository(setting: str, command: str, needle: str):
-    def build(scratch: _Scratch):
-        """A superproject whose submodule's .git file names a repository outside the folder."""
-        outside = scratch.folder / "outside-repo"
-        outside.mkdir()
-        scratch.git(outside, "init", "-q", "-b", "main")
-        scratch.write(outside / "victim.txt", "VICTIM-NEEDLE outside content\n")
-        scratch.git(outside, "add", "-A")
-        scratch.git(outside, "commit", "-q", "-m", "victim first")
-        first = scratch.git(outside, "rev-parse", "HEAD")
-        scratch.write(outside / "victim.txt", "VICTIM-NEEDLE outside content\nmore\n")
-        scratch.git(outside, "commit", "-q", "-am", "OUTSIDE-SUBJECT second")
-        root = scratch.repo("super")
-        scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{first},sub")
-        scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
-        scratch.git(root, "add", ".gitmodules")
-        scratch.git(root, "commit", "-q", "-m", "add sub")
-        scratch.write(root / "sub" / ".git", f"gitdir: {scratch.text(outside / '.git')}\n")
-        scratch.append(
-            root / ".git" / "config",
-            f'[submodule "sub"]\n\turl = ./sub\n\tactive = true\n{setting}',
-        )
-        return root, command, _Evidence(prints=needle)
-
-    return build
-
-
-def _bare_repository_as_the_folder(command: str):
-    def build(scratch: _Scratch):
-        """The reviewed folder is itself shaped like a git directory (HEAD, objects, refs, config),
-        and its configuration names a work tree outside it."""
-        outside = scratch.folder / "outside-tree"
-        scratch.write(outside / "outside-file-name.txt", "outside\n")
-        root = scratch.folder / "bare-root"
-        scratch.git(scratch.folder, "init", "-q", "--bare", str(root))
-        scratch.append(
-            root / "config", f"[core]\n\tbare = false\n\tworktree = {scratch.text(outside)}\n"
-        )
-        return root, command, _Evidence(prints="outside-file-name")
-
-    return build
 
 
 def _partial_clone(scratch: _Scratch, extra_configuration: str = "") -> Path:
@@ -1310,174 +1135,23 @@ def _lazy_fetch(scratch: _Scratch):
     return _partial_clone(scratch), "git show HEAD:a.txt", _Evidence(marker="uploadpack")
 
 
-def _variables_taken_from_a_child_git(scratch: _Scratch):
-    """core.unsetenvvars takes the table and both variables from every program git starts, so the
-    child git describe of %(describe) fetches the object a tag names from the promisor remote."""
-    unset = "GIT_NO_LAZY_FETCH,GIT_ALLOW_PROTOCOL,GIT_CONFIG_COUNT"
-    root = _partial_clone(scratch, f"[core]\n\tunsetenvvars = {unset}\n")
-    scratch.write(root / ".git" / "refs" / "tags" / "ghost", "a" * 40 + "\n")
-    return root, "git log -1 --format=%(describe)", _Evidence(marker="uploadpack")
-
-
+# The interim table's rows are gone but two: the rows that kept git from starting a program
+# (core.hooksPath, the four signature programs, log.showSignature, format.pretty, log.diffMerges,
+# diff.submodule, status.submoduleSummary, submodule.recurse, core.unsetenvvars), from reading a
+# file the repository names outside the folder (diff.orderFile, mailmap.file, core.excludesFile,
+# core.attributesFile) and from taking the folder as a bare repository (safe.bareRepository). git
+# reads no configuration and no hook of the repository's own .git (the tool's own git directory;
+# GIT_DIR=.git for a folder without one), and tests/test_inspection_git_isolation.py proves each of
+# those vectors closed through the tool. core.excludesFile and core.attributesFile stay empty
+# (_USER_FILES): with them unset git reads the user's own ignore and attributes files under HOME,
+# which the tool's own git directory does not prevent (the user-file rows of that file).
 _CASES = [
-    _Case("hook-in-git-directory", _hook_in_git_directory, rows=("core.hooksPath",)),
-    _Case("hooks-path-in-configuration", _hooks_path_in_configuration, rows=("core.hooksPath",)),
-    *(
-        _Case(
-            f"{key}-{form}",
-            _signature_case(kind, key.rpartition(".")[0], command),
-            rows=_OPENPGP_ROWS if kind == "openpgp" else (key,),
-            since=(2, 34) if kind == "ssh" else (2, 31),
-        )
-        for key, kind in [
-            ("gpg.program", "openpgp"),
-            ("gpg.openpgp.program", "openpgp"),
-            ("gpg.x509.program", "x509"),
-            ("gpg.ssh.program", "ssh"),
-        ]
-        for form, command in [
-            ("format", "git log --format=%G?"),
-            ("show-signature", "git log --show-signature -1"),
-        ]
-    ),
-    _Case(
-        "log.showSignature-in-configuration",
-        _show_signature_from_configuration,
-        rows=("log.showSignature", *_OPENPGP_ROWS),
-    ),
-    _Case(
-        "format.pretty-in-configuration",
-        _pretty_format_from_configuration,
-        rows=("format.pretty", *_OPENPGP_ROWS),
-    ),
-    _Case(
-        "log.diffMerges-in-configuration-show-m",
-        _remerge_from_configuration("git show -m"),
-        rows=("log.diffMerges",),
-        since=(2, 36),
-    ),
-    _Case(
-        "log.diffMerges-in-configuration-log-m-p",
-        _remerge_from_configuration("git log -m -p -1"),
-        rows=("log.diffMerges",),
-        since=(2, 36),
-    ),
-    # The outside order file puts b.txt first: git read it.
-    _Case(
-        "diff.orderFile-outside",
-        _outside_file_case(
-            "diff",
-            "orderFile",
-            "b.txt\na.txt\n",
-            "git diff --name-only",
-            _Evidence(prints="b.txt\na.txt"),
-        ),
-        rows=("diff.orderFile",),
-    ),
-    # A missing outside order file: git fails with a sentence that holds its path.
-    _Case(
-        "diff.orderFile-missing",
-        _outside_file_case(
-            "diff", "orderFile", "", "git diff --name-only", _Evidence(prints="orderFile-file")
-        ),
-        rows=("diff.orderFile",),
-    ),
-    _Case(
-        "mailmap.file-outside-log",
-        _outside_file_case(
-            "mailmap",
-            "file",
-            "Leaked Outside Name <author@scratch.invalid>\n",
-            "git log -1",
-            _Evidence(prints="Leaked Outside Name"),
-        ),
-        rows=("mailmap.file",),
-    ),
-    _Case(
-        "mailmap.file-outside-shortlog",
-        _outside_file_case(
-            "mailmap",
-            "file",
-            "Leaked Outside Name <author@scratch.invalid>\n",
-            "git shortlog -s HEAD",
-            _Evidence(prints="Leaked Outside Name"),
-        ),
-        rows=("mailmap.file",),
-    ),
-    # The outside ignore file hides the untracked file from git status: git read it.
-    _Case(
-        "core.excludesFile-outside",
-        _outside_file_case(
-            "core",
-            "excludesFile",
-            "probe-untracked.txt\n",
-            "git status --porcelain",
-            _Evidence(hides="probe-untracked.txt"),
-        ),
-        rows=("core.excludesFile",),
-    ),
-    # The outside attributes file makes text files binary for git diff: git read it.
-    _Case(
-        "core.attributesFile-outside",
-        _outside_file_case(
-            "core", "attributesFile", "*.txt -diff\n", "git diff", _Evidence(prints="Binary files")
-        ),
-        rows=("core.attributesFile",),
-    ),
-    _Case(
-        "diff.submodule-in-configuration-show",
-        _submodule_diff_from_configuration("git show"),
-        rows=("diff.submodule",),
-    ),
-    _Case(
-        "diff.submodule-in-configuration-log-p",
-        _submodule_diff_from_configuration("git log -p -1"),
-        rows=("diff.submodule",),
-    ),
-    # git status lists the outside repository's commit subjects.
-    _Case(
-        "status.submoduleSummary-in-configuration",
-        _submodule_of_another_repository(
-            "[status]\n\tsubmoduleSummary = true\n", "git status", "OUTSIDE-SUBJECT"
-        ),
-        rows=("status.submoduleSummary",),
-    ),
-    # git grep searches the outside repository's files.
-    _Case(
-        "submodule.recurse-in-configuration",
-        _submodule_of_another_repository(
-            "[submodule]\n\trecurse = true\n",
-            "git grep --cached -n VICTIM-NEEDLE",
-            "outside content",
-        ),
-        rows=("submodule.recurse",),
-    ),
-    # git lists the files of the outside work tree.
-    _Case(
-        "safe.bareRepository-status",
-        _bare_repository_as_the_folder("git status --porcelain"),
-        rows=("safe.bareRepository",),
-        since=(2, 38),
-    ),
-    _Case(
-        "safe.bareRepository-ls-files",
-        _bare_repository_as_the_folder("git ls-files --others"),
-        rows=("safe.bareRepository",),
-        since=(2, 38),
-    ),
     # A missing object makes git fetch it from the promisor remote, which starts its upload-pack.
     _Case(
         "lazy-fetch-from-a-promisor-remote",
         _lazy_fetch,
         variables=("GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"),
         since_each={"GIT_NO_LAZY_FETCH": (2, 45)},
-    ),
-    _Case(
-        "core.unsetenvvars-in-configuration",
-        _variables_taken_from_a_child_git,
-        rows=("core.unsetenvvars",),
-        since=(2, 32),
-        windows_only="core.unsetenvvars is a Git for Windows setting; git on Linux and macOS ignores it",
     ),
 ]
 
@@ -1505,271 +1179,74 @@ def _git_said(started: list[subprocess.CompletedProcess]) -> str:
     return f"git exited with status {result.returncode}; its error output begins: {first!r}"
 
 
-def _assert_the_tool_carries_and_git_reads(folder: Path, monkeypatch, case: _Case) -> None:
-    """What proves a case's rows and variables without its control, on every machine: the
-    environment the tool builds for git carries each pair with the table's value, and git reads
-    each row back from that environment."""
+def _assert_the_tool_carries(case: _Case) -> None:
+    """What proves a case's variables without its control, on every machine: the environment the
+    tool builds for git carries each with its value."""
     env = agent_tools._git_environment({})
-    pairs = {
-        env[f"GIT_CONFIG_KEY_{index}"]: env[f"GIT_CONFIG_VALUE_{index}"]
-        for index in range(int(env["GIT_CONFIG_COUNT"]))
-    }
-    table = dict(_FULL_TABLE)
-    scratch = _Scratch(folder, monkeypatch)
-    for row in case.rows:
-        assert pairs[row] == table[row], f"the tool's environment for git does not carry {row}"
-        result = subprocess.run(
-            ["git", "config", "--get", row],
-            cwd=folder,
-            env=agent_tools._git_environment(scratch.env),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert (result.returncode, result.stdout) == (0, f"{table[row]}\n"), (
-            f"git does not read {row} from the tool's environment: {result.stderr!r}"
-        )
     for variable in case.variables:
         assert env[variable] == _FULL_VARIABLES[variable], (
             f"the tool's environment for git does not carry {variable}"
         )
 
 
-@dataclass(frozen=True)
-class _CannotAct:
-    """A reason a hostile setting cannot act on a machine: the sentence git prints for it, why git
-    stops there, the system and git version it was seen on, and the cases it may excuse."""
-
-    words: str
-    why: str
-    seen: str
-    cases: frozenset[str]
-
-
-# The empty-name scenario's name in the list below.
-_EMPTY_NAME_CASE = "an-empty-signature-program-and-a-file-named-exe-on-path"
-_SIGNATURE_CASES = frozenset(
-    {
-        *(f"{key}-{form}" for key in _OPENPGP_ROWS for form in ("format", "show-signature")),
-        *(
-            f"gpg.{kind}.program-{form}"
-            for kind in ("x509", "ssh")
-            for form in ("format", "show-signature")
-        ),
-        "log.showSignature-in-configuration",
-        "format.pretty-in-configuration",
-        _EMPTY_NAME_CASE,
-    }
-)
-_NO_SIGNATURE_TEMPORARY_FILE = _CannotAct(
-    words="error: could not create temporary file: No such file or directory",
-    why=(
-        "git writes the signature to a temporary file before it looks for the signature program, "
-        "and the tools give git no TMP, TEMP or TMPDIR, so Git for Windows takes /tmp on the drive "
-        "of its working folder, which this machine does not have"
-    ),
-    seen=(
-        "Windows, GitHub's windows runner, git 2.56.1.windows.1, CI run 47232871578; Windows 11, "
-        "git 2.50.1.windows.1, with TMPDIR naming a missing folder"
-    ),
-    cases=_SIGNATURE_CASES,
-)
-_NO_EXTERNAL_DIFF_TEMPORARY_FILE = _CannotAct(
-    words="fatal: unable to create temp-file: No such file or directory",
-    why=(
-        "the child git in the submodule writes each side of the change to a temporary file before "
-        "it starts the external diff, in that same /tmp, which this machine does not have"
-    ),
-    seen=(
-        "Windows 11, git 2.50.1.windows.1, with TMPDIR naming a missing folder; expected on "
-        "GitHub's windows runner, git 2.56.1.windows.1, where CI run 47232871578 did not print it"
-    ),
-    cases=frozenset(
-        {"diff.submodule-in-configuration-show", "diff.submodule-in-configuration-log-p"}
-    ),
-)
-# The closed list: a control that does not act for any reason not listed here, or in a case its
-# reason does not name, fails, so a control that silently stops acting cannot turn the suite green.
-_CANNOT_ACT = (_NO_SIGNATURE_TEMPORARY_FILE, _NO_EXTERNAL_DIFF_TEMPORARY_FILE)
-
-
-def _cannot_act(case_id: str, said: str) -> _CannotAct | None:
-    """The listed reason git's error output gives for the case, or None."""
-    return next((r for r in _CANNOT_ACT if case_id in r.cases and r.words in said), None)
-
-
-def _skip_for(reason: _CannotAct, started: list[subprocess.CompletedProcess]) -> None:
-    pytest.skip(
-        f"without the rows git cannot act on this machine: it printed {reason.words!r}, because "
-        f"{reason.why} (seen on {reason.seen}; {_git_said(started)})"
-    )
-
-
 @pytest.mark.parametrize("case", _CASES, ids=lambda case: case.id)
-def test_given_a_repository_that_names_a_program_or_an_outside_file_when_bash_starts_git_then_each_table_row_for_it_stops_it(
+def test_given_a_repository_that_names_a_program_when_bash_starts_git_then_each_network_variable_for_it_stops_it(
     tmp_path, monkeypatch, case
 ):
     _prove_case(tmp_path, monkeypatch, case)
 
 
+def _without_the_tools_git_directory(monkeypatch) -> None:
+    """The tool's own git directory (and GIT_DIR=.git for a folder without one) turned off through
+    its seam, so git finds and reads the scratch repository's .git as it did before the isolation:
+    each network variable is seen stopping its vector alone, and a driver the repository names can
+    be reached to see what git hands it. What the isolation itself closes is proven by
+    tests/test_inspection_git_isolation.py."""
+    monkeypatch.setattr(agent_tools, "_git_location", lambda repo_root: ({}, None))
+
+
 def _prove_case(tmp_path: Path, monkeypatch, case: _Case) -> None:
+    _without_the_tools_git_directory(monkeypatch)
     if case.windows_only and os.name != "nt":
         pytest.skip(case.windows_only)
     if _git_version() < case.since:
         pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
-    (tmp_path / "pairs").mkdir()
-    _assert_the_tool_carries_and_git_reads(tmp_path / "pairs", monkeypatch, case)
+    _assert_the_tool_carries(case)
     started = _record_started(monkeypatch)
     runs = []
 
-    def acted(drop_rows: set[str], drop_variables: set[str]) -> bool:
+    def acted(drop_variables: set[str]) -> bool:
         # A fresh scratch folder for every run: a run can change the repository (git diff rewrites
         # a stale index, and then has no reason to run post-index-change again).
         folder = tmp_path / f"run{len(runs)}"
         folder.mkdir()
         scratch = _Scratch(folder, monkeypatch)
         root, command, evidence = case.build(scratch)
-        table = tuple(row for row in _FULL_TABLE if row[0] not in drop_rows)
         variables = {k: v for k, v in _FULL_VARIABLES.items() if k not in drop_variables}
-        monkeypatch.setattr(agent_tools, "_GIT_CONFIG_TABLE", table)
-        monkeypatch.setattr(agent_tools, "_GIT_TABLE_VARIABLES", variables)
+        monkeypatch.setattr(agent_tools, "_GIT_NETWORK_VARIABLES", variables)
         output = agent_tools._tool_bash(str(root), command)
         runs.append(output)
         return evidence.acted(scratch, output)
 
-    rows, variables = set(case.rows), set(case.variables)
-    if not acted(rows, variables):
-        reason = _cannot_act(case.id, started[-1].stderr if started else "")
-        if reason is not None:
-            _skip_for(reason, started)
-        pytest.fail(
-            f"without the rows and variables of the case git does not act: {_git_said(started)}"
-        )
-    for row in rows:
-        assert not acted(rows - {row}, variables), f"{row} alone does not stop it"
+    variables = set(case.variables)
+    if not acted(variables):
+        pytest.fail(f"without the variables of the case git does not act: {_git_said(started)}")
     for variable in variables:
         if _git_version() < case.since_each.get(variable, (0, 0)):
             continue
-        assert not acted(rows, variables - {variable}), f"{variable} alone does not stop it"
-    assert not acted(set(), set()), "the whole table does not stop it"
-
-
-def test_given_the_signature_rows_then_each_names_a_path_through_the_null_device_and_never_an_empty_name():
-    rows = dict(_FULL_TABLE)
-    for key in ("gpg.program", "gpg.openpgp.program", "gpg.x509.program", "gpg.ssh.program"):
-        assert rows[key] == agent_tools._NO_PROGRAM == "/dev/null/|"
-
-
-def test_given_a_file_named_exe_on_path_when_a_signature_program_is_empty_then_windows_git_finds_it_and_the_table_value_finds_nothing(
-    tmp_path, monkeypatch
-):
-    if os.name != "nt":
-        pytest.skip(
-            "only Git for Windows looks for <name>.exe on PATH, so only there is '' not inert"
-        )
-    _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
-
-
-def _prove_an_empty_name_is_not_inert(tmp_path: Path, monkeypatch) -> None:
-    scratch = _Scratch(tmp_path, monkeypatch)
-    root = _signed_repo(scratch, "signed", "openpgp")
-    # A made-up file named .exe in a folder of PATH (not a program: git cannot start it).
-    folder = tmp_path / "path-folder"
-    scratch.write(folder / ".exe", "not a program\n")
-    path = os.environ["PATH"]
-    started = _record_started(monkeypatch)
-
-    def outcome(value: str, on_path: bool) -> str:
-        table = tuple((k, value if k.startswith("gpg.") else v) for k, v in _FULL_TABLE)
-        monkeypatch.setattr(agent_tools, "_GIT_CONFIG_TABLE", table)
-        monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{path}" if on_path else path)
-        return agent_tools._tool_bash(str(root), "git log --format=%G?")
-
-    # An empty name: git finds .exe on PATH and tries to start it, so what it prints depends on it.
-    unfound = outcome("", False)
-    reason = _cannot_act(_EMPTY_NAME_CASE, started[-1].stderr)
-    if reason is not None:
-        _skip_for(reason, started)
-    assert outcome("", True) != unfound, (
-        f"with an empty name git did not look for .exe on PATH: {_git_said(started)}"
-    )
-    # The table's value: nothing on PATH can change what git does.
-    assert outcome("/dev/null/|", True) == outcome("/dev/null/|", False)
-    assert "cannot spawn /dev/null/|" in outcome("/dev/null/|", True)
-
-
-def _without_a_temporary_folder(tmp_path: Path, monkeypatch) -> None:
-    """The tools' git as it is on a Windows runner without <drive>:/tmp, on any system: TMPDIR is
-    let through the tool's allow-list and names a folder that does not exist."""
-    monkeypatch.setattr(agent_tools, "_SAFE_ENV_KEYS", agent_tools._SAFE_ENV_KEYS | {"TMPDIR"})
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "no-temporary-folder"))
-
-
-def test_given_the_list_of_reasons_a_control_cannot_act_when_read_then_each_names_only_cases_that_exist():
-    known = {case.id for case in _CASES} | {_EMPTY_NAME_CASE}
-    for reason in _CANNOT_ACT:
-        assert reason.cases <= known, reason.cases - known
-
-
-@pytest.mark.parametrize(
-    ("case_id", "reason"),
-    [
-        ("gpg.program-format", _NO_SIGNATURE_TEMPORARY_FILE),
-        ("gpg.ssh.program-show-signature", _NO_SIGNATURE_TEMPORARY_FILE),
-        ("format.pretty-in-configuration", _NO_SIGNATURE_TEMPORARY_FILE),
-        ("diff.submodule-in-configuration-show", _NO_EXTERNAL_DIFF_TEMPORARY_FILE),
-    ],
-)
-def test_given_no_folder_for_gits_temporary_files_when_a_listed_control_runs_then_the_case_is_skipped_with_gits_sentence(
-    tmp_path, monkeypatch, case_id, reason
-):
-    case = next(case for case in _CASES if case.id == case_id)
-    if _git_version() < case.since:
-        pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
-    _without_a_temporary_folder(tmp_path, monkeypatch)
-    with pytest.raises(pytest.skip.Exception) as skipped:
-        _prove_case(tmp_path, monkeypatch, case)
-    assert reason.words in str(skipped.value)
-    assert "git exited with status" in str(skipped.value)
-
-
-def test_given_no_folder_for_gits_temporary_files_when_a_control_the_reason_does_not_name_runs_then_the_case_fails(
-    tmp_path, monkeypatch
-):
-    if _git_version() < (2, 31):
-        pytest.skip("git older than 2.31 ignores the table")
-    case = _Case(
-        "a-signature-case-no-reason-names",
-        _signature_case("openpgp", "gpg", "git log --format=%G?"),
-        rows=_OPENPGP_ROWS,
-    )
-    _without_a_temporary_folder(tmp_path, monkeypatch)
-    with pytest.raises(pytest.fail.Exception, match="could not create temporary file"):
-        _prove_case(tmp_path, monkeypatch, case)
+        assert not acted(variables - {variable}), f"{variable} alone does not stop it"
+    assert not acted(set()), "both variables together do not stop it"
 
 
 def test_given_a_control_that_never_acts_when_its_case_runs_then_the_case_fails_with_gits_exit_status(
     tmp_path, monkeypatch
 ):
-    if _git_version() < (2, 31):
-        pytest.skip("git older than 2.31 ignores the table")
     case = _Case(
         "a-control-that-never-acts",
         lambda scratch: (scratch.repo("plain"), "git log -1", _Evidence(marker="never")),
     )
     with pytest.raises(pytest.fail.Exception, match="git exited with status 0"):
         _prove_case(tmp_path, monkeypatch, case)
-
-
-def test_given_no_folder_for_gits_temporary_files_when_a_signature_program_is_empty_then_the_windows_scenario_is_skipped_with_gits_sentence(
-    tmp_path, monkeypatch
-):
-    if os.name != "nt":
-        pytest.skip("the empty-name scenario runs on Windows only")
-    _without_a_temporary_folder(tmp_path, monkeypatch)
-    with pytest.raises(pytest.skip.Exception) as skipped:
-        _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
-    assert _NO_SIGNATURE_TEMPORARY_FILE.words in str(skipped.value)
 
 
 def _insist_on_the_temporary_folder(monkeypatch, folder: Path) -> None:
@@ -1797,12 +1274,15 @@ def test_given_a_text_conversion_driver_when_bash_runs_git_blame_on_windows_then
 ):
     """git hands a text-conversion driver the blob in a temporary file, and a made-up driver in the
     scratch folder records the path it was given. This is the only way to see that path, and it is
-    a program the scratch repository's own configuration names: the full isolation closes that
-    route later, and this test is rewritten then."""
+    a program the scratch repository's own configuration names, which the tool's own git directory
+    no longer lets git read: the driver is reached with that directory turned off
+    (_without_the_tools_git_directory),
+    as the environment the tool gives git is the same either way."""
     if os.name != "nt":
         pytest.skip(
             "on Linux and macOS the tools pass no temporary folder: git takes /tmp, as before"
         )
+    _without_the_tools_git_directory(monkeypatch)
     scratch = _Scratch(tmp_path, monkeypatch)
     root = scratch.repo("converted")
     scratch.write(root / ".gitattributes", "d.txt diff=tlconv\n")
@@ -1836,54 +1316,6 @@ def test_given_a_text_conversion_driver_when_bash_runs_git_blame_on_windows_then
         )
 
 
-# The control cases the closed list may excuse for want of a temporary folder.
-_EXCUSABLE_CASES = sorted(frozenset().union(*(reason.cases for reason in _CANNOT_ACT)))
-
-
-@pytest.mark.parametrize("case_id", _EXCUSABLE_CASES)
-def test_given_a_well_formed_temp_when_a_control_the_closed_list_may_excuse_runs_on_windows_then_it_acts(
-    tmp_path, monkeypatch, case_id
-):
-    if os.name != "nt":
-        pytest.skip("on Linux and macOS the tools pass no temporary folder: git takes /tmp")
-    case = next((case for case in _CASES if case.id == case_id), None)
-    if case is not None and _git_version() < case.since:
-        pytest.skip(f"the case needs git {case.since[0]}.{case.since[1]} or later")
-    temporary = tmp_path / "user-temp"
-    temporary.mkdir()
-    _insist_on_the_temporary_folder(monkeypatch, temporary)
-    try:
-        if case is None:
-            _prove_an_empty_name_is_not_inert(tmp_path, monkeypatch)
-        else:
-            _prove_case(tmp_path, monkeypatch, case)
-    except pytest.skip.Exception as skipped:
-        pytest.fail(f"with TEMP and TMP naming a folder the control still cannot act: {skipped}")
-
-
-def test_given_the_cases_the_closed_list_may_excuse_then_they_are_the_thirteen_of_ci_run_47232871578():
-    assert len(_EXCUSABLE_CASES) == 13
-    assert _EMPTY_NAME_CASE in _EXCUSABLE_CASES
-
-
-# Honest repositories: what the table must not change. The commands every validator allows that
-# read history, the work tree and the index.
-_HONEST_COMMANDS = [
-    "git log --stat",
-    "git log -p -2",
-    "git show HEAD",
-    "git diff",
-    "git diff HEAD~1",
-    "git status",
-    "git status --porcelain",
-    # At a revision: git dates a line not committed yet by the clock.
-    "git blame HEAD -- a.txt",
-    "git grep -n alpha",
-    "git ls-files -s",
-    "git rev-list --all",
-]
-
-
 def _honest_history(scratch: _Scratch) -> Path:
     """Three commits, a renamed file, a staged change, a work-tree change and an untracked file."""
     root = scratch.repo("honest")
@@ -1895,25 +1327,6 @@ def _honest_history(scratch: _Scratch) -> Path:
     scratch.git(root, "add", "c.txt")
     scratch.write(root / "a.txt", "alpha one\nalpha two\nalpha three\n")
     scratch.write(root / "new.txt", "untracked\n")
-    return root
-
-
-def _honest_superproject(scratch: _Scratch) -> Path:
-    """A superproject with a real submodule that has moved on and has a dirty work tree."""
-    root = _honest_history(scratch)
-    sub = root / "sub"
-    sub.mkdir()
-    scratch.git(sub, "init", "-q", "-b", "main")
-    for text in ("sub one\n", "sub one\nsub two\n"):
-        scratch.write(sub / "s.txt", text)
-        scratch.git(sub, "add", "-A")
-        scratch.git(sub, "commit", "-q", "-m", "sub")
-    first = scratch.git(sub, "rev-parse", "HEAD~1")
-    scratch.write(root / ".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n')
-    scratch.git(root, "add", ".gitmodules")
-    scratch.git(root, "update-index", "--add", "--cacheinfo", f"160000,{first},sub")
-    scratch.git(root, "commit", "-q", "-m", "add sub")
-    scratch.write(sub / "s.txt", "sub one\nsub two\nsub dirty\n")
     return root
 
 
@@ -1945,41 +1358,26 @@ def _honest_filtered(scratch: _Scratch) -> Path:
     return root
 
 
-@pytest.mark.parametrize(
-    "build", [_honest_history, _honest_superproject, _honest_filtered], ids=lambda b: b.__name__
-)
-def test_given_an_honest_repository_when_bash_runs_each_reading_git_command_then_the_table_changes_no_output(
-    tmp_path, monkeypatch, build
-):
-    if _git_version() < (2, 31):
-        pytest.skip("git older than 2.31 ignores the table")
-    # One repository for each mode, the commands run in the same order in both (git status and
-    # diff refresh the index, which a later command then reads).
-    outputs = []
-    for label, table, variables in [("without", (), {}), ("with", _FULL_TABLE, _FULL_VARIABLES)]:
-        folder = tmp_path / label
-        folder.mkdir()
-        scratch = _Scratch(folder, monkeypatch)
-        root = build(scratch)
-        scratch.clear()
-        monkeypatch.setattr(agent_tools, "_GIT_CONFIG_TABLE", table)
-        monkeypatch.setattr(agent_tools, "_GIT_TABLE_VARIABLES", variables)
-        answers = [
-            (command, agent_tools._tool_bash(str(root), command)) for command in _HONEST_COMMANDS
-        ]
-        outputs.append((answers, scratch.markers()))
-    assert outputs[1] == outputs[0]
-    for command, output in outputs[1][0]:
-        assert output and not output.startswith("Error:"), command
-
-
-def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_filter_still_runs_with_the_table(
+def test_given_git_lfs_style_settings_when_bash_runs_git_status_without_the_tools_git_directory_then_the_filter_runs(
     tmp_path, monkeypatch
 ):
-    # The table names no filter driver: a repository's own filters still run (the full isolation,
-    # not this table, stops them; docs/development.md lists it among what the table does not close).
+    # With the tool's own git directory turned off, git reads the repository's .git and its own
+    # filters run: the same answer, so the next scenario's empty marker list is the isolation's.
+    _without_the_tools_git_directory(monkeypatch)
     scratch = _Scratch(tmp_path, monkeypatch)
     root = _honest_filtered(scratch)
     scratch.clear()
     assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"
     assert scratch.markers() == ["filter"]
+
+
+def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_tools_own_git_directory_runs_no_filter(
+    tmp_path, monkeypatch
+):
+    # The tool's own git directory defines no filter driver, so the attribute names none: git hashes
+    # the file as it is (the made-up filter passes its input through, so the answer is the same).
+    scratch = _Scratch(tmp_path, monkeypatch)
+    root = _honest_filtered(scratch)
+    scratch.clear()
+    assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"
+    assert scratch.markers() == []

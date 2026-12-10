@@ -27,15 +27,32 @@
         <span>threat<span class="brand-light">lint</span><small>APPLICATION SECURITY</small></span>
       </a>
       <div class="nav-links">
-        <a href="#why">Why ThreatLint</a>
-        <a href="#capabilities">Capabilities</a>
-        <a href="#download">Download</a>
+        <div class="nav-group">
+          <button class="nav-trigger" type="button" popovertarget="nav-evaluate">Evaluate <span class="nav-caret" aria-hidden="true"></span></button>
+          <div class="nav-panel" id="nav-evaluate" popover>
+            <p class="nav-panel-head" id="nav-evaluate-head">SIZE IT UP BEFORE YOU INSTALL ANYTHING</p>
+            <ul class="nav-items" aria-labelledby="nav-evaluate-head">
+              <li><a class="nav-item" href="/why/"><span class="cap-icon" aria-hidden="true">?</span><span><strong>Why ThreatLint</strong><small>437 findings in, one decision out. The case for evidence over volume.</small></span></a></li>
+              <li><a class="nav-item" href="/capabilities/"><span class="cap-icon" aria-hidden="true">⟡</span><span><strong>Capabilities</strong><small>Every scanner under one roof, 24 specialists on the evidence, fixes tuned at the source.</small></span></a></li>
+              <li><a class="nav-item" href="/faq/"><span class="cap-icon" aria-hidden="true">Q</span><span><strong>FAQ</strong><small>Where your code goes, what it never touches, and other straight answers.</small></span></a></li>
+              <li><a class="nav-item" href="/contact/"><span class="cap-icon" aria-hidden="true">@</span><span><strong>Contact</strong><small>Questions, support or a security report. Reach the maintainer directly.</small></span></a></li>
+            </ul>
+          </div>
+        </div>
+        <a href="/#download">Download</a>
         <a href="/blog/">Blog</a>
         <a href="/docs/">Docs</a>
-        <a href="#contribute">Contribute</a>
-        <a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <div class="nav-group">
+          <button class="nav-trigger" type="button" popovertarget="nav-open-source">Open source <span class="nav-caret" aria-hidden="true"></span></button>
+          <div class="nav-panel" id="nav-open-source" popover>
+            <p class="nav-panel-head" id="nav-open-source-head">READ EVERY LINE. THEN HELP WRITE THE NEXT ONE.</p>
+            <ul class="nav-items" aria-labelledby="nav-open-source-head">
+              <li><a class="nav-item" href="/contribute/"><span class="cap-icon" aria-hidden="true">+</span><span><strong>Contribute</strong><small>Integrations, agents, detections and docs. Core maintainers wanted.</small></span></a></li>
+              <li><a class="nav-item" href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer"><span class="cap-icon" aria-hidden="true">&lt;/&gt;</span><span><strong>GitHub <span aria-hidden="true">↗</span></strong><small>MIT-licensed. Read every prompt, rule and test before you trust them.</small></span></a></li>
+            </ul>
+          </div>
+        </div>
       </div>
-      <a class="nav-contact" href="mailto:amelio@threatlint.dev">Contact</a>
       <a class="nav-action nav-login" href="https://app.threatlint.dev">Log in <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -51,7 +68,7 @@
           <a class="button button-outline" href="#download">Download desktop app <span aria-hidden="true">↓</span></a>
         </div>
         <div class="hero-support"><span class="support-line"></span> Built for developers, AppSec teams, and the space between them.</div>
-        <p class="announce"><strong>New</strong> MobSF for mobile apps, the OWASP ABAP Code Scanner for SAP, CodeSonar and Datadog SAIST, tunable rulesets, Google Gemini, and GitLab, Bitbucket and Jenkins support. <a href="#one-roof">See the integrations <span aria-hidden="true">↓</span></a></p>
+        <p class="announce"><strong>New</strong> Seven steps under the hood: the Workbench starts 64% faster, 81 hardening fixes, and agents that report on one evidence scale. <a href="#whats-new">What changed <span aria-hidden="true">↓</span></a></p>
       </div>
       <div class="hero-visual" aria-label="Illustrative security review finding with evidence, impact, and next action">
         <div class="visual-chrome"><span class="chrome-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>THREATLINT / REVIEW</span><span class="chrome-right">EXAMPLE OUTPUT</span></div>
@@ -71,19 +88,19 @@
 
     <section class="featured-post container" aria-labelledby="featured-title">
       <div class="featured-media">
-        <a href="/blog/2shell-code-scanning/" tabindex="-1" aria-hidden="true"><img src="/assets/blog/php2shell-attack-path.svg" width="960" height="300" alt=""></a>
-        <ul class="featured-facts" aria-label="PHP2Shell at a glance">
-          <li><strong>9.2</strong><span>CVSS v4 score</span></li>
-          <li><strong>KEV</strong><span>on CISA's exploited list</span></li>
-          <li><strong>RCE</strong><span>no login needed</span></li>
+        <a href="/blog/artex-agentic-attacks/" tabindex="-1" aria-hidden="true"><img src="/assets/blog/artex-job-posting.svg?v=2" width="960" height="360" alt=""></a>
+        <ul class="featured-facts" aria-label="ARTEX at a glance">
+          <li><strong>5 min</strong><span>GitHub search to Key Vault data</span></li>
+          <li><strong>200+</strong><span>organizations hit by one crew</span></li>
+          <li><strong>0</strong><span>new techniques needed</span></li>
         </ul>
       </div>
       <div class="featured-copy">
         <div class="section-kicker">FEATURED BRIEFING</div>
-        <h2 id="featured-title"><a href="/blog/2shell-code-scanning/">PHP2Shell and the <span class="nowrap">*-Shell</span> family: find every exposure across your repositories in one scan</a></h2>
-        <p>PHP2Shell lets attackers run code through the PHP runtime itself, so every PHP app on an affected version is exposed. With React2Shell, WP2Shell, Node2Shell, Log4Shell, Spring4Shell, Text4Shell and Java4Shell, the *-Shell family covers most server stacks. ThreatLint checks every repository and branch your GitHub, GitLab, Azure DevOps and Bitbucket access covers, flags lines that have no fix, and tells you exactly what to upgrade.</p>
+        <h2 id="featured-title"><a href="/blog/artex-agentic-attacks/">Meet ARTEX, the AI intern attackers hired. Give it nothing to find.</a></h2>
+        <p>ARTEX is an open-source AI pentest platform: give it a target and a goal, and LLM agents plan, run real tools and keep receipts around the clock. Since late August 2026, state-backed and criminal crews have pointed it at hundreds of organizations. It invents nothing. It runs the classics at machine speed. See how it works, how to spot it in your logs, and what to fix before the agent finds it.</p>
         <div class="featured-byline"><img src="/assets/authors/amelio-wright.jpg" width="36" height="36" alt=""><span>By <a href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">Amelio Wright, MBA</a> · 8 min read</span></div>
-        <div class="actions"><a class="button button-primary" href="/blog/2shell-code-scanning/">Read the briefing <span aria-hidden="true">→</span></a><a class="button button-outline" href="/blog/2shell-code-scanning/#run-it">How to run it <span aria-hidden="true">→</span></a></div>
+        <div class="actions"><a class="button button-primary" href="/blog/artex-agentic-attacks/">Read the briefing <span aria-hidden="true">→</span></a><a class="button button-outline" href="/blog/artex-agentic-attacks/#log-bingo">Spot it in your logs <span aria-hidden="true">→</span></a></div>
         <p class="featured-contact">Questions or support: <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a></p>
       </div>
     </section>
@@ -95,8 +112,21 @@
       <div class="metric"><strong>Cloud <em>/</em> Local</strong><span>model options</span></div>
     </section>
 
+    <section class="section container whats-new" id="whats-new" aria-labelledby="whats-new-title">
+      <div class="section-intro"><div class="section-kicker">WHAT'S NEW</div><h2 id="whats-new-title">Seven steps under the hood.<br><span class="muted">Faster, safer, steadier.</span></h2><p>One program, measured before and after on the same machine. No new buttons: everything you already use got quicker and harder to break.</p></div>
+      <ol class="wn-grid">
+        <li><span class="step-index">01</span><h3>Safety net</h3><p>81 hardening fixes and snapshot tests, pinned before anything moved. Untrusted VS Code workspaces run nothing; CI gates fail closed.</p><p class="wn-gain"><span><b>Product</b>every later step proven safe</span><span><b>People</b>secure by default</span></p></li>
+        <li><span class="step-index">02</span><h3>One format</h3><p>Prettier across server, front end, tests and extensions. CI fails on unformatted code or a new lint violation.</p><p class="wn-gain"><span><b>Product</b>clean, reviewable diffs</span><span><b>People</b>logic reviews, not comma wars</span></p></li>
+        <li><span class="step-index">03</span><h3>Kernels and quick wins</h3><p>SDKs load on first use: 830 start-up modules became 255. An admin check went from 672 ms to 0.8 ms; a 40,000-finding overview from 18.5 s to 0.8 s.</p><p class="wn-gain"><span><b>Product</b>64% faster Workbench start</span><span><b>People</b>dashboards open instantly</span></p></li>
+        <li><span class="step-index">04</span><h3>Integration adapters</h3><p>Per-provider branches became adapters and registries for source control, trackers and model providers, for about 12 ms of start-up.</p><p class="wn-gain"><span><b>Product</b>a new integration is one file</span><span><b>People</b>your tools, sooner</span></p></li>
+        <li><span class="step-index">05</span><h3>Decomposition</h3><p>The largest modules split behind facades that keep their exports. <code>--help</code> builds from one line per command: 369 ms to 241 ms.</p><p class="wn-gain"><span><b>Product</b>smaller blast radius per change</span><span><b>People</b>a snappier CLI</span></p></li>
+        <li><span class="step-index">06</span><h3>Front end</h3><p>The activity log stopped re-reading itself: 6,001 reads became 2. A 500-event replay forces 1 layout instead of 572.</p><p class="wn-gain"><span><b>Product</b>smooth on huge runs</span><span><b>People</b>no jank while agents stream</span></p></li>
+        <li><span class="step-index">07</span><h3>Agents</h3><p>26 prompt fixes put findings on one severity and confidence scale, and a chain rates higher only when every link has evidence. Golden tests pin every Python prompt surface.</p><p class="wn-gain"><span><b>Product</b>consistent, comparable findings</span><span><b>People</b>verdicts you can defend</span></p></li>
+      </ol>
+    </section>
+
     <section class="section container" id="why" aria-labelledby="why-title">
-      <div class="section-intro"><div class="section-kicker">01 / THE PROBLEM</div><h2 id="why-title">More findings don't mean<br><span class="muted">better decisions.</span></h2><p>Security tools surface issues. Engineering teams still have to decide what is real, what matters, and how to fix it. ThreatLint is built to close that gap.</p></div>
+      <div class="section-intro"><div class="section-kicker">01 / THE PROBLEM</div><h2 id="why-title">More findings don't mean<br><span class="muted">better decisions.</span></h2><p>Security tools surface issues. Engineering teams still have to decide what is real, what matters, and how to fix it. ThreatLint is built to close that gap.</p><a class="section-more" href="/why/">Read the full case <span aria-hidden="true">→</span></a></div>
       <div class="outcome-grid">
         <article class="outcome-card"><span class="outcome-number">01</span><div class="outcome-icon" aria-hidden="true">⌕</div><h3>Find</h3><p>Connect scanner signals, source code, and design context to discover the issue behind the alert.</p><span class="outcome-bottom">From alerts to evidence <span aria-hidden="true">↗</span></span></article>
         <article class="outcome-card"><span class="outcome-number">02</span><div class="outcome-icon" aria-hidden="true">◇</div><h3>Explain</h3><p>Describe the attack path, conditions, and impact without pretending missing evidence is proof.</p><span class="outcome-bottom">From findings to clarity <span aria-hidden="true">↗</span></span></article>
@@ -113,21 +143,21 @@
         <li class="roof-stage roof-stage-result"><span class="roof-step">04</span><h3>The findings that matter</h3><p>A short, evidence-backed list with a proposed fix for each, plus scoped tuning that stops the noise at its source.</p></li>
       </ol>
       <div class="roof-why">
-        <p><strong>Why both?</strong> Scanners are deterministic: the same code gives the same results, which makes them reliable and auditable, but also literal and noisy. AI is not deterministic, but it can read context the way a reviewer does. ThreatLint keeps the scanners as the source of truth for <em>what</em> was found and uses AI for <em>what it means</em>. Every AI decision cites the code it relied on, and nothing changes in a scanner without your approval.</p>
+        <p><strong>Why both?</strong> Scanners are deterministic: the same code gives the same results, which makes them reliable and auditable, but also literal and noisy. AI is not deterministic, but it can read context the way a reviewer does. ThreatLint keeps the scanners as the source of truth for <em>what</em> was found and uses AI for <em>what it means</em>. Every AI decision cites the code it relied on, and nothing changes in a scanner without your approval. ThreatLint can also scan code non-deterministically: a model looks for flaws that no rule describes, and only findings that quote real code join your scanners' results, labelled as model-reported.</p>
       </div>
       <div class="roof-groups">
-        <div class="roof-group"><h3>Code scanning</h3><p>Semgrep · SonarQube and SonarCloud · CodeSonar · Datadog SAIST · OWASP ABAP Code Scanner · Trivy · MobSF for Android and iOS · any SARIF 2.1 tool</p></div>
+        <div class="roof-group"><h3>Code scanning</h3><p>Semgrep · SonarQube and SonarCloud · CodeSonar · Datadog SAIST · OWASP ABAP Code Scanner · Trivy · MobSF for Android and iOS · any SARIF 2.1 tool · ThreatLint's own model-driven code scan, non-deterministic by design</p></div>
         <div class="roof-group"><h3>DAST and findings platforms</h3><p>Invicti · DefectDojo · ServiceNow · scanner PDF reports</p></div>
         <div class="roof-group"><h3>Tune at the source</h3><p>Semgrep rule tuning · SonarQube exclusions and quality profiles · MobSF and OWASP ABAP rulesets · Trivy exceptions · CodeSonar and SAIST exception records</p></div>
         <div class="roof-group"><h3>Code and CI</h3><p>GitHub · GitLab.com and Self-Managed · Azure DevOps · Bitbucket Cloud and Data Center · GitHub Actions · GitLab CI/CD · Azure Pipelines · Bitbucket Pipelines · Jenkins</p></div>
         <div class="roof-group"><h3>Trackers</h3><p>Jira · Azure Boards · GitHub Issues · ServiceNow</p></div>
-        <div class="roof-group"><h3>Your choice of model</h3><p>Claude · OpenAI · Google Gemini · Amazon Bedrock · GitHub Copilot · Codex · local models through LM Studio</p></div>
+        <div class="roof-group"><h3>Your choice of model</h3><p>Claude · OpenAI · Google Gemini · Amazon Bedrock · GitHub Copilot · Codex · local models through LM Studio. Code scanning works best with Anthropic's CVP, OpenAI's Daybreak or an ablated local model</p></div>
       </div>
     </section>
 
     <section class="section section-capabilities" id="capabilities" aria-labelledby="capabilities-title">
       <div class="container">
-        <div class="section-intro"><div class="section-kicker">03 / CAPABILITIES</div><h2 id="capabilities-title">A security teammate<br><span class="muted">for the entire lifecycle.</span></h2><p>Use focused reviewers where the questions happen: during design, in the pull request, after a scan, and before closing a finding.</p></div>
+        <div class="section-intro"><div class="section-kicker">03 / CAPABILITIES</div><h2 id="capabilities-title">A security teammate<br><span class="muted">for the entire lifecycle.</span></h2><p>Use focused reviewers where the questions happen: during design, in the pull request, after a scan, and before closing a finding.</p><a class="section-more" href="/capabilities/">See every capability <span aria-hidden="true">→</span></a></div>
         <div class="capability-grid">
           <article class="capability"><div class="cap-icon" aria-hidden="true">&lt;/&gt;</div><h3>Review code in one place</h3><p>Connect a repository from GitHub, GitLab, Azure DevOps, or Bitbucket, run the scanners you already use, and prepare a specialist review from the same workflow.</p></article>
           <article class="capability"><div class="cap-icon" aria-hidden="true">⟡</div><h3>Choose focused expertise</h3><p>Find all 24 agents in grouped design, application security, AI and data, delivery, and verification workflows. Choose one specialist or prepare a coordinated review.</p></article>
@@ -186,7 +216,7 @@
           <h2 id="contribute-title">Security for every team,<br><span class="muted">not just the biggest budgets.</span></h2>
           <p>Enterprise AppSec programs run on multi-million-dollar budgets. Most teams have a fraction of that, and attackers never check the budget first. ThreatLint is open source and MIT-licensed. We are asking security developers to contribute, become core maintainers, and keep serious application security within reach of everyone.</p>
           <div class="actions"><a class="button button-primary" href="https://github.com/h0p3sf4ll/threatlint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Start contributing <span aria-hidden="true">↗</span></a><a class="button button-outline" href="https://github.com/h0p3sf4ll/threatlint/labels/good%20first%20issue" target="_blank" rel="noopener noreferrer">Find a first issue <span aria-hidden="true">↗</span></a></div>
-          <p class="contribute-contact">Want to go deeper? Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
+          <p class="contribute-contact">Want to go deeper? See <a href="/contribute/">where help matters most</a> or email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
         </div>
         <ul class="contribute-areas">
           <li><span class="cap-icon" aria-hidden="true">↔</span><div><h3>Integrations, all of them</h3><p>Semgrep and ServiceNow were only the starting point. Connect every scanner, tracker, source-control platform, CI system and model provider teams rely on.</p></div></li>
@@ -205,6 +235,6 @@
     </section>
   </main>
 
-  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="#download">Download</a><a href="mailto:amelio@threatlint.dev">Support &amp; contact: amelio@threatlint.dev</a><a href="/blog/">Blog</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/docs/agents.md" target="_blank" rel="noopener noreferrer">Agents</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contribute</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
+  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="/why/">Why ThreatLint</a><a href="/capabilities/">Capabilities</a><a href="/faq/">FAQ</a><a href="/contact/">Contact</a><a href="/#download">Download</a><a href="/blog/">Blog</a><a href="/contribute/">Contribute</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
 </body>
 </html>

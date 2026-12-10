@@ -97,7 +97,7 @@ def runners(monkeypatch, tmp_path):
     monkeypatch.setattr(claude_code, "run_agent", recorder("claude-code"))
     monkeypatch.setattr(codex_cli, "run_agent", recorder("codex"))
     monkeypatch.setattr(copilot_cli, "run_agent", recorder("copilot"))
-    monkeypatch.setattr(cli, "_git_output", lambda *a: str(tmp_path))
+    monkeypatch.setattr(cli, "_review_root", lambda *a: str(tmp_path))
     monkeypatch.setattr(cli, "_save_report", lambda *a: tmp_path / "report.md")
     return calls
 

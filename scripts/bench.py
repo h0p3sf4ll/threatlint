@@ -260,6 +260,86 @@ def _guard_scan(runs: int, home: str) -> dict:
     return summarize("guard-tree", "ms", samples, extra)
 
 
+# The git isolation's builder (threatlint.git_shadow) over a generated repository, in one process: a first
+# build of the tool's own git directory, then a reuse of it. web/scripts/bench.cjs times the Workbench's
+# builder over the same repository.
+_SHADOW_BENCH = """
+import sys, time
+from threatlint import git_shadow
+builder = git_shadow.ShadowBuilder(base=sys.argv[2])
+started = time.perf_counter()
+builder.shadow_for(sys.argv[1])
+built = time.perf_counter()
+builder.shadow_for(sys.argv[1])
+reused = time.perf_counter()
+builder.close()
+print(round((built - started) * 1000, 2), round((reused - built) * 1000, 2))
+"""
+
+
+def _bench_index(entries: int = 40_000) -> bytes:
+    """A version-2 index of entries names in 200 folders (src/dNNN/fNNNNN.txt), zero stat data and
+    one made-up object id, sorted as git sorts them."""
+    import hashlib
+    import struct
+
+    head = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes(20)
+    parts = [b"DIRC" + struct.pack(">II", 2, entries)]
+    for n in range(entries):
+        name = f"src/d{n // 200:03}/f{n:05}.txt".encode()
+        entry = head + struct.pack(">H", len(name)) + name
+        parts.append(entry + bytes(8 - len(entry) % 8))
+    body = b"".join(parts)
+    return body + hashlib.sha1(body).digest()
+
+
+def _shadow_repository(home: str) -> tuple[Path, dict]:
+    """A repository written by hand in the private home: 10,000 packed refs, 500 loose branches and
+    500 loose tags, an index of 40,000 entries in 200 folders (the builder lists it with one git
+    ls-files, the only git it starts) and a 2 MiB logs/HEAD."""
+    root = Path(home) / "git-shadow-repo"
+    git = root / ".git"
+    if not git.exists():
+        for folder in ("objects/info", "objects/pack", "refs/heads", "refs/tags"):
+            (git / folder).mkdir(parents=True, exist_ok=True)
+        (git / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+        (git / "config").write_bytes(
+            b'[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n[remote "origin"]\n'
+            b"\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        )
+        packed = "".join(f"{n:040x} refs/remotes/origin/branch-{n:05}\n" for n in range(10_000))
+        (git / "packed-refs").write_bytes(f"# pack-refs with: peeled sorted \n{packed}".encode())
+        (git / "refs" / "heads" / "main").write_bytes(f"{1:040x}\n".encode())
+        for n in range(500):
+            (git / "refs" / "heads" / f"topic-{n:03}").write_bytes(f"{n + 2:040x}\n".encode())
+            (git / "refs" / "tags" / f"v{n:03}").write_bytes(f"{n + 600:040x}\n".encode())
+        (git / "index").write_bytes(_bench_index())
+        line = f"{0:040x} {1:040x} Bench <bench@example.invalid> 1767225600 +0000\tcommit\n"
+        (git / "logs").mkdir()
+        (git / "logs" / "HEAD").write_bytes(line.encode() * (2 * 1024 * 1024 // len(line)))
+    index = (git / "index").stat().st_size
+    return root, {
+        "packedRefs": 10_000,
+        "looseRefs": 1001,
+        "indexEntries": 40_000,
+        "indexBytes": index,
+    }
+
+
+def _git_shadow(field: int, name: str) -> Callable[[int, str], dict]:
+    """One field of the builder's timing (0: a first build, 1: a reuse), in milliseconds."""
+
+    def run(runs: int, home: str) -> dict:
+        root, extra = _shadow_repository(home)
+        base = Path(home) / "git-shadow-base"
+        base.mkdir(exist_ok=True)
+        command = [sys.executable, "-c", _SHADOW_BENCH, str(root.resolve()), str(base)]
+        samples = [float(done.stdout.split()[field]) for _ms, done in _sampled(command, runs, home)]
+        return summarize(name, "ms", samples, extra)
+
+    return run
+
+
 @dataclass(frozen=True, slots=True)
 class Bench:
     name: str
@@ -319,6 +399,21 @@ BENCHES: tuple[Bench, ...] = (
         "ms",
         "threatlint guard over a generated tree: 300 Python files, 100 images, a big node_modules and .git",
         _guard_scan,
+    ),
+    Bench(
+        "git-shadow-build",
+        "ms",
+        "The git isolation's builder: a first build of the tool's own git directory for a generated "
+        "repository (10,000 packed and 1,001 loose refs, an index of 40,000 entries that git lists "
+        "once), in one process",
+        _git_shadow(0, "git-shadow-build"),
+    ),
+    Bench(
+        "git-shadow-reuse",
+        "ms",
+        "The git isolation's builder: the same repository asked again, unchanged, so the generation "
+        "is reused (the fingerprint only)",
+        _git_shadow(1, "git-shadow-reuse"),
     ),
 )
 

@@ -18,6 +18,8 @@
  * off (NoDefaultCurrentDirectoryInExePath) removed, because a shell such as Git Bash exports it.
  */
 const { describe, it } = require('node:test');
+// On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
+require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');

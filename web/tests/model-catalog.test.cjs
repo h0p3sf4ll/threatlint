@@ -8,6 +8,7 @@ const {
   resolveKey,
   configuredKey,
   listModels,
+  copilotProtocol,
   COPILOT_HEADERS,
 } = require('../lib/model-catalog.cjs');
 const { registerWorkspaceRoutes } = require('../lib/routes/workspace.cjs');
@@ -529,7 +530,7 @@ describe('Model lists for the settings dropdown', () => {
       ['gpt-5', 'o3'],
     );
   });
-  it('lists Copilot chat models with tool calling that the plan enables', async () => {
+  it('lists Copilot chat models with tool calling that the plan enables, Responses-only ones included', async () => {
     let seen;
     const fetchImpl = async (url, options) => {
       seen = { url, options };
@@ -556,6 +557,7 @@ describe('Model lists for the settings dropdown', () => {
     };
     assert.deepEqual(await listModels('copilot', { key: 'gho' }, { fetchImpl }), [
       { id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5' },
+      { id: 'gpt-6-sol', name: 'gpt-6-sol' },
     ]);
     assert.equal(seen.url, 'https://api.githubcopilot.com/models');
     assert.equal(seen.options.headers.Authorization, 'Bearer gho');
@@ -563,6 +565,106 @@ describe('Model lists for the settings dropdown', () => {
       seen.options.headers['Copilot-Integration-Id'],
       COPILOT_HEADERS['Copilot-Integration-Id'],
     );
+  });
+  it('lists the policy-enabled picker models on Copilot Free, which marks every model picker-disabled', async () => {
+    const chat = { type: 'chat', supports: { tool_calls: true } };
+    const fetchImpl = async () =>
+      json({
+        data: [
+          {
+            id: 'gpt-4.1',
+            name: 'GPT-4.1',
+            model_picker_enabled: false,
+            model_picker_category: 'versatile',
+            policy: { state: 'enabled' },
+            capabilities: chat,
+          },
+          {
+            id: 'gpt-4.1-2025-04-14',
+            model_picker_enabled: false,
+            policy: { state: 'enabled' },
+            capabilities: chat,
+          },
+          {
+            id: 'claude-opus-5.5',
+            model_picker_enabled: false,
+            model_picker_category: 'powerful',
+            policy: { state: 'disabled' },
+            capabilities: chat,
+          },
+          { id: 'gpt-4o-mini', model_picker_enabled: false, capabilities: chat },
+          {
+            id: 'gpt-6-luna',
+            model_picker_enabled: false,
+            model_picker_category: 'versatile',
+            policy: { state: 'enabled' },
+            supported_endpoints: ['/responses'],
+            capabilities: chat,
+          },
+        ],
+      });
+    assert.deepEqual(await listModels('copilot', { key: 'gho' }, { fetchImpl }), [
+      { id: 'gpt-4.1', name: 'GPT-4.1' },
+      { id: 'gpt-6-luna', name: 'gpt-6-luna' },
+    ]);
+  });
+  it('remembers how Copilot serves each listed model, and lists them once for a model it has not seen', async () => {
+    const chat = { type: 'chat', supports: { tool_calls: true } };
+    const requests = [];
+    const fetchImpl = async (url, options) => {
+      requests.push({ url, authorization: options.headers.Authorization });
+      return json({
+        data: [
+          { id: 'proto-chat', supported_endpoints: ['/chat/completions'], capabilities: chat },
+          {
+            id: 'proto-both',
+            supported_endpoints: ['/chat/completions', '/responses'],
+            capabilities: chat,
+          },
+          { id: 'proto-responses', supported_endpoints: ['/responses'], capabilities: chat },
+          { id: 'proto-legacy', capabilities: chat },
+          { id: 'proto-decisions', supported_endpoints: ['/v1/decisions'], capabilities: chat },
+        ],
+      });
+    };
+    assert.equal(await copilotProtocol('proto-responses', 'gho_run', { fetchImpl }), 'responses');
+    assert.deepEqual(requests, [
+      { url: 'https://api.githubcopilot.com/models', authorization: 'Bearer gho_run' },
+    ]);
+    for (const [model, protocol] of [
+      ['proto-chat', 'chat-completions'],
+      ['proto-both', 'chat-completions'],
+      ['proto-legacy', 'chat-completions'],
+      ['proto-responses', 'responses'],
+    ])
+      assert.equal(await copilotProtocol(model, 'gho_run', { fetchImpl }), protocol, model);
+    assert.equal(requests.length, 1, 'listed models are answered without another request');
+    assert.equal(
+      await copilotProtocol('proto-decisions', 'gho_run', { fetchImpl }),
+      'chat-completions',
+    );
+    assert.equal(
+      requests.length,
+      2,
+      'a model Copilot serves on neither endpoint is looked up again',
+    );
+  });
+  it('leaves Chat Completions when Copilot cannot list its models, or there is no key to ask with', async () => {
+    let asked = 0;
+    const refused = async () => {
+      asked++;
+      return { ok: false, status: 401, json: async () => ({}) };
+    };
+    assert.equal(
+      await copilotProtocol('proto-unlisted', 'gho', { fetchImpl: refused }),
+      'chat-completions',
+    );
+    assert.equal(asked, 1);
+    assert.equal(
+      await copilotProtocol('proto-unlisted', '', { fetchImpl: refused }),
+      'chat-completions',
+    );
+    assert.equal(asked, 1, 'no key, no request');
   });
   it('explains a missing credential', async () => {
     await assert.rejects(listModels('copilot', { key: '' }), /gh auth login/);

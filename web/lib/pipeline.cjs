@@ -14,7 +14,7 @@ const { runClaudeCode } = require('./claude-code.cjs');
 const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const servicenow = require('./servicenow.cjs');
-const { configuredKey } = require('./model-catalog.cjs');
+const { configuredKey, copilotProtocol } = require('./model-catalog.cjs');
 const { HTTP_PROTOCOLS, modelProvider, modelRule } = require('./model-providers.cjs');
 const { resolveModelRoute, NO_ADDRESS } = require('./model-route.cjs');
 const { defaultModel } = require('./model-policy.cjs');
@@ -38,8 +38,9 @@ const PROTOCOL_RUNNERS = Object.freeze(
   Object.assign(Object.create(null), {
     messages: runClaude,
     'chat-completions': runOpenAi,
-    // runResponses' error texts name Daybreak Blue, so another provider on the responses protocol needs its own
-    // messages there first (the access program itself is sent only for daybreak; see runModel).
+    // runResponses words its errors by provider (RESPONSES_HINTS in providers.cjs), so another provider on the
+    // responses protocol needs its own entry there first (the access program itself is sent only for daybreak).
+    // Copilot reaches it per model: see runModel.
     responses: runResponses,
     'claude-code': runClaudeCode,
     codex: runCodex,
@@ -149,6 +150,7 @@ function runModel({
     daybreakBlue: settings.daybreakBlue,
     // The Daybreak Blue access program is opt-in: only daybreak sends it, never another provider's host.
     accessProgram: settings.provider === 'daybreak' ? 'daybreak_blue' : '',
+    provider: settings.provider,
     execute: (name, input) => executeTool(name, input, repoPath),
   };
   // The resolved credential may come from the server environment, so no caller can strip it by value.
@@ -159,7 +161,7 @@ function runModel({
   const withoutCredentials = text =>
     credentials.reduce((value, credential) => value.split(credential).join('[REDACTED]'), text);
   return admitModel(
-    () => {
+    async () => {
       if (override)
         return override({
           ...args,
@@ -172,7 +174,7 @@ function runModel({
       // default client gets its key. The Daybreak Codex fallback (transport 'codex') runs on the Codex CLI.
       // settings.transport is only that fallback (set in model-route.cjs); the adapter is chosen by the protocol,
       // which the Python registry (src/threatlint/model_providers.py) calls protocol too.
-      const { protocol } = modelProvider(settings.provider);
+      const { id, protocol } = modelProvider(settings.provider);
       const codexTransport = settings.transport === 'codex';
       const runner = codexTransport ? runCodex : PROTOCOL_RUNNERS[protocol];
       // A registry protocol without a runner is a half-made change: refuse it instead of a raw TypeError.
@@ -185,6 +187,14 @@ function runModel({
         !(typeof settings.baseUrl === 'string' && settings.baseUrl)
       )
         throw new HttpError(NO_ADDRESS, 500);
+      // Copilot serves some models only through its Responses API; its model list says which (model-catalog.cjs).
+      // Responses is an HTTP protocol too, so the address check above covers it.
+      if (
+        id === 'copilot' &&
+        !codexTransport &&
+        (await copilotProtocol(settings.model, settings.key)) === 'responses'
+      )
+        return PROTOCOL_RUNNERS.responses(args);
       return runner(args);
     },
     { signal },
