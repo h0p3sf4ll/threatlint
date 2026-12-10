@@ -2,9 +2,16 @@
 
 The section is read as text and checked against src/threatlint/scm/registry.py itself, so a new lookup, or one that
 hands out an adapter for an id it does not own, cannot go undocumented. Nothing outside the repository is read.
+
+Every row of the table is also checked against the files it names: each name in its Table, Returns nothing and
+Refuses cells is defined at the top level of one of them (Python read with ast, JavaScript by its top-level
+function, const, let, var or class lines), so a renamed table or lookup cannot leave a stale row. A name the row
+uses but its files do not define is listed in ELSEWHERE with where it is, and an entry that is no longer needed
+fails.
 """
 
 import ast
+import re
 from pathlib import Path
 
 from threatlint.scm import registry
@@ -83,3 +90,217 @@ def test_given_the_hint_default_when_the_prose_names_it_then_it_forbids_its_cred
 
 def test_given_the_section_when_read_then_it_never_says_an_unknown_id_never_reaches_another_row():
     assert "unknown id never falls through" not in " ".join(section().split())
+
+
+# Every row: the names in its Table, Returns nothing and Refuses cells are defined in its files.
+
+NAME_CELLS = ("Table", "Returns nothing", "Refuses")
+IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
+INLINE_CODE = re.compile(r"`([^`\n]+)`")
+JS_DEFINITION = re.compile(
+    r"^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|^(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)"
+)
+CONTRACT_ENTRY = r"^\s*\*\s+{name}\b"
+
+# Names a row uses that its own files do not define, each with where it is. Closed and reviewed: an
+# entry fails once a row stops naming it, its row's files define it, or it is no longer where it says.
+ELSEWHERE = {
+    # The facade operation the Issue trackers row's adapterWithoutStoredCheck serves.
+    "reviewReference": ("web/lib/issue-trackers.cjs", "defined"),
+    # An adapter method: named in the adapter contract comment, defined by each adapter.
+    "checkStored": ("web/lib/trackers/registry.cjs", "adapter contract"),
+}
+
+
+def table_rows(text: str) -> list[dict[str, str]]:
+    """The section's table as one dict per row, keyed by the header cells."""
+    lines = [line.strip() for line in text.splitlines() if line.strip().startswith("|")]
+    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
+    return [
+        dict(zip(header, (cell.strip() for cell in line.strip("|").split("|"))))
+        for line in lines[2:]
+    ]
+
+
+def checked_names(row: dict[str, str]) -> list[str]:
+    return [
+        token
+        for cell in NAME_CELLS
+        for token in INLINE_CODE.findall(row[cell])
+        if IDENTIFIER.match(token)
+    ]
+
+
+def row_files(row: dict[str, str]) -> list[str]:
+    """The File cell's path, then any path the name cells give for a name (`x` (in `path`))."""
+    return [
+        token
+        for cell in ("File", *NAME_CELLS)
+        for token in INLINE_CODE.findall(row[cell])
+        if "/" in token
+    ]
+
+
+def defined_names(path: Path) -> set[str]:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix != ".py":
+        matches = (JS_DEFINITION.match(line) for line in text.splitlines())
+        return {match.group(1) or match.group(2) for match in matches if match}
+    names = set()
+
+    def targets(node):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, (ast.Tuple, ast.List)):
+            for element in node.elts:
+                targets(element)
+
+    for node in ast.parse(text).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                targets(target)
+        elif isinstance(node, ast.AnnAssign):
+            targets(node.target)
+    return names
+
+
+def row_definitions(root: Path, row: dict[str, str]) -> set[str]:
+    return set().union(*(defined_names(root / path) for path in row_files(row)))
+
+
+def undefined_names(root: Path, rows, elsewhere) -> list[tuple[str, str]]:
+    found = []
+    for row in rows:
+        defined = row_definitions(root, row)
+        found.extend(
+            (row["Registry"], name)
+            for name in checked_names(row)
+            if name not in defined and name not in elsewhere
+        )
+    return found
+
+
+def unneeded_elsewhere(root: Path, rows, elsewhere) -> list[str]:
+    """Entries no row names any more, or that a row naming them already defines."""
+    needed = {
+        name
+        for row in rows
+        for name in checked_names(row)
+        if name not in row_definitions(root, row)
+    }
+    return [name for name in elsewhere if name not in needed]
+
+
+def elsewhere_without_evidence(root: Path, elsewhere) -> list[str]:
+    """Entries whose name is not defined in, or not an adapter contract entry of, the file given."""
+    missing = []
+    for name, (path, how) in elsewhere.items():
+        if how == "defined":
+            present = name in defined_names(root / path)
+        else:
+            text = (root / path).read_text(encoding="utf-8")
+            present = re.search(CONTRACT_ENTRY.format(name=re.escape(name)), text, re.M) is not None
+        if not present:
+            missing.append(name)
+    return missing
+
+
+SYNTHETIC_SECTION = """
+Intro prose.
+
+| Registry | File | Table | Returns nothing | Refuses | Conformance suite |
+| --- | --- | --- | --- | --- | --- |
+| Py | `pkg/registry.py` | `SCMS` | `find`, `for_checkout` (except for `'git'`); `None` | `get` | `tests/t.py` |
+| Js | `web/reg.cjs` | `ADAPTERS` | none | `entryFor` (in `web/vocab.cjs`); `missing` | `web/t.cjs` |
+
+After the table.
+"""
+
+
+def write_synthetic_sources(root, get_name="get"):
+    (root / "pkg").mkdir()
+    (root / "web").mkdir()
+    (root / "pkg" / "registry.py").write_text(
+        "SCMS, _TOOLS = _index(())\n"
+        "def find(x):\n    return None\n"
+        "def for_checkout(x):\n    return None\n"
+        f"def {get_name}(x):\n    return None\n",
+        encoding="utf-8",
+    )
+    (root / "web" / "reg.cjs").write_text(
+        "const ADAPTERS = Object.freeze({});\nfunction helper() {\n  const missing = 1;\n}\n",
+        encoding="utf-8",
+    )
+    (root / "web" / "vocab.cjs").write_text(
+        "const entryFor = source => source;\n", encoding="utf-8"
+    )
+
+
+def test_given_a_registry_table_when_its_rows_are_read_then_only_the_three_name_cells_are_checked():
+    rows = table_rows(SYNTHETIC_SECTION)
+    assert [row["Registry"] for row in rows] == ["Py", "Js"]
+    assert checked_names(rows[0]) == ["SCMS", "find", "for_checkout", "None", "get"]
+    assert row_files(rows[0]) == ["pkg/registry.py"]
+    assert checked_names(rows[1]) == ["ADAPTERS", "entryFor", "missing"]
+    assert row_files(rows[1]) == ["web/reg.cjs", "web/vocab.cjs"]
+
+
+def test_given_python_and_javascript_sources_when_definitions_are_read_then_only_top_level_count(
+    tmp_path,
+):
+    write_synthetic_sources(tmp_path)
+    assert {"SCMS", "_TOOLS", "find", "for_checkout", "get"} <= defined_names(
+        tmp_path / "pkg" / "registry.py"
+    )
+    assert defined_names(tmp_path / "web" / "reg.cjs") == {"ADAPTERS", "helper"}
+    assert defined_names(tmp_path / "web" / "vocab.cjs") == {"entryFor"}
+
+
+def test_given_a_renamed_lookup_when_the_rows_are_checked_then_the_row_and_the_name_are_reported(
+    tmp_path,
+):
+    write_synthetic_sources(tmp_path, get_name="fetch")
+    rows = table_rows(SYNTHETIC_SECTION)
+    assert undefined_names(tmp_path, rows, {}) == [("Py", "None"), ("Py", "get"), ("Js", "missing")]
+    elsewhere = {"None": ("pkg/registry.py", "defined"), "missing": ("web/reg.cjs", "defined")}
+    assert undefined_names(tmp_path, rows, elsewhere) == [("Py", "get")]
+
+
+def test_given_an_elsewhere_entry_when_it_is_no_longer_needed_then_it_is_reported(tmp_path):
+    write_synthetic_sources(tmp_path)
+    rows = table_rows(SYNTHETIC_SECTION)
+    elsewhere = {
+        "find": ("pkg/registry.py", "defined"),
+        "gone": ("pkg/registry.py", "defined"),
+        "missing": ("web/reg.cjs", "defined"),
+    }
+    assert unneeded_elsewhere(tmp_path, rows, elsewhere) == ["find", "gone"]
+
+
+def test_given_an_elsewhere_entry_when_its_evidence_is_read_then_the_name_is_where_it_says(
+    tmp_path,
+):
+    write_synthetic_sources(tmp_path)
+    (tmp_path / "web" / "contract.cjs").write_text(
+        "/**\n * The adapter contract:\n *   checkStored(c)   Re-runs the rules.\n */\n",
+        encoding="utf-8",
+    )
+    elsewhere = {
+        "entryFor": ("web/vocab.cjs", "defined"),
+        "checkStored": ("web/contract.cjs", "adapter contract"),
+        "helper": ("web/vocab.cjs", "defined"),
+        "validate": ("web/contract.cjs", "adapter contract"),
+    }
+    assert elsewhere_without_evidence(tmp_path, elsewhere) == ["helper", "validate"]
+
+
+def test_given_every_registry_row_when_its_names_are_checked_then_each_is_defined_in_its_files():
+    assert undefined_names(ROOT, table_rows(section()), ELSEWHERE) == []
+
+
+def test_given_the_reviewed_elsewhere_list_when_checked_then_each_entry_is_needed_and_true():
+    rows = table_rows(section())
+    assert unneeded_elsewhere(ROOT, rows, ELSEWHERE) == []
+    assert elsewhere_without_evidence(ROOT, ELSEWHERE) == []
