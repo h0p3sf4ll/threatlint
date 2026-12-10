@@ -47,7 +47,7 @@ is proven with `npm --prefix web run render:proof -- --base <commit>` (see docs/
 
 ## Registries at a glance
 
-Every integration is a row in a closed, read-only table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises and never falls through to another row. An id no row owns finds no row, except in the two Python source provider defaults named under the table. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
+Each registry in the table below is a closed, read-only table in code, and every integration of its kind is one row in it; the one open registry, for Python integration plugins, is described after the table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises and never falls through to another row. An id no row owns finds no row, except in the two Python source provider defaults named under the table. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
 
 | Registry | File | Table | Returns nothing | Refuses | Conformance suite |
 | --- | --- | --- | --- | --- | --- |
@@ -63,7 +63,9 @@ Two lookups in `src/threatlint/scm/registry.py` give the GitHub adapter for an i
 
 `protocol` is the field that picks a model provider's runner in both languages (the values differ because the runners differ). In Python, `transport` means only HTTP plumbing (`src/threatlint/kernel/transport.py`). In the Workbench, `settings.transport` means only the Daybreak Codex fallback, which is also the public `transport` field of `/api/models` and of the MCP `list_models` tool.
 
-The "Add …" sections below are checklists. `tests/test_contributor_docs.py` and `tests/test_contributing_registries.py` check that the paths, commands, links and registry names in this file exist, but no test proves that a checklist is complete: a step one leaves out shows up only as a failing suite or a silent gap. When a suite fails on a file a guide does not name, add that file to the guide in the same change.
+The Python findings-management, scanning and secret-validation integrations form the one open registry, in `src/threatlint/integrations/__init__.py`. Its types are the keys of `KINDS` there, each with its own base class (`FindingsManagementPlatform`, `ScanningTool` and `SecretValidator`, in each type's `base.py`), built on `Integration` in `src/threatlint/integrations/common.py`. The built-ins (DefectDojo and SonarQube, from `_builtins`) register first; then the integration each installed package names under the `threatlint.integrations` entry-point group loads after them, unless `THREATLINT_DISABLE_PLUGINS=1` is set. A plugin that fails to load, has a type `KINDS` does not list, or reuses a registered name or command is skipped with a warning and never breaks the CLI, and every plugin runs with the user's privileges. To write one, follow [docs/integrations/authoring.md](docs/integrations/authoring.md); `tests/test_integration_registry.py` pins these rules.
+
+The "Add …" sections below are the integration guide: [Add a source or model provider](#add-a-source-or-model-provider), [Add an issue tracker](#add-an-issue-tracker), [Add a scanner engine](#add-a-scanner-engine) and [Add a scan report format](#add-a-scan-report-format), with [Add a specialist agent](#add-a-specialist-agent) for agents. They are checklists. `tests/test_contributor_docs.py` and `tests/test_contributing_registries.py` check that the paths, commands, links and registry names in this file exist, but no test proves that a checklist is complete: a step one leaves out shows up only as a failing suite or a silent gap. When a suite fails on a file a guide does not name, add that file to the guide in the same change.
 
 ## Add a source or model provider
 
