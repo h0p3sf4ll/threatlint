@@ -400,11 +400,20 @@ they do not apply patches or execute tests.
 
 Copy [the caller example](examples/github-pr-chat-caller.yml) to
 `.github/workflows/threatlint-chat.yml`; pin `uses:` and `threatlint-ref` to the same
-reviewed SHA and add the provider secret. If copying
+reviewed SHA and add the provider secret. A called workflow requires `threatlint-ref`, and
+its first step refuses anything but a 40-character lowercase commit SHA, an empty one
+included, before Threatlint is checked out. If copying
 [`threatlint-pr-chat.yml`](../.github/workflows/threatlint-pr-chat.yml) instead,
 include `threatlint_chat.py` and every sibling `_chat_*.py` module in
 `.github/scripts/` on the default branch. That copied workflow reads
-`THREATLINT_CHAT_PROVIDER` / `THREATLINT_CHAT_MODEL` repository variables.
+`THREATLINT_CHAT_PROVIDER` / `THREATLINT_CHAT_MODEL` repository variables. It has no
+inputs on its comment triggers, so it skips the ref check and loads the chat script from
+its own default branch, as before.
+
+**Breaking change.** `threatlint-ref` used to default to `main`, and an empty value fell back
+to the caller's default branch. A caller that omits it now fails at start-up with GitHub's
+missing-input error, and one that passes a branch, a tag or an empty value fails in the
+first step.
 
 - Triggers: `issue_comment` (pull requests only) and `pull_request_review_comment`, when the comment
   starts with `/threatlint` or mentions `@threatlint`.

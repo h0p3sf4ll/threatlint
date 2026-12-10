@@ -889,3 +889,60 @@ def test_given_anything_but_a_commit_sha_when_the_reusable_workflow_checks_the_r
     body = _ref_check(REUSABLE)
 
     assert _check_ref(tmp_path, body, {"TL_REF": ref}) == (1, REF_MESSAGE, "")
+
+
+# PR chat runs on comment triggers too, as a copied file, where the inputs context is empty and the
+# chat script comes from the repository's own default branch. That path keeps working. A call
+# always has a threatlint-repository (it defaults to the upstream), so an empty ref there is
+# refused as well.
+
+CHAT = "threatlint-pr-chat.yml"
+UPSTREAM = "InfoSec-Actions/threatlint"
+
+
+def test_given_the_pr_chat_workflow_when_threatlint_ref_is_declared_then_it_is_required():
+    block = _input(read(CHAT), "threatlint-ref")
+
+    assert "        required: true" in block
+    assert not [line for line in block if line.lstrip().startswith("default:")]
+
+
+def test_given_the_pr_chat_reply_job_when_read_then_it_checks_the_ref_before_the_checkout():
+    lines = read(CHAT).splitlines()
+    reply = [line for _, line in _job(lines, "reply")]
+    check = [line for _, line in _step(lines, "Check threatlint-ref")]
+
+    assert _job_names(read(CHAT)) == ["reply"]
+    assert _first_step(reply) == "      - name: Check threatlint-ref"
+    assert "          TL_REF: ${{ inputs.threatlint-ref }}" in check
+    assert "          TL_REPOSITORY: ${{ inputs.threatlint-repository }}" in check
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize(
+    "variables",
+    [{"TL_REF": SHA40, "TL_REPOSITORY": UPSTREAM}, {"TL_REF": "", "TL_REPOSITORY": ""}],
+    ids=["called-with-a-commit-sha", "copied-file-on-a-comment"],
+)
+def test_given_a_commit_sha_or_a_copied_file_when_pr_chat_checks_the_ref_then_it_passes(
+    tmp_path, variables
+):
+    assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (0, "", "")
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("repository", [UPSTREAM, ""], ids=["called", "no-repository"])
+@pytest.mark.parametrize("ref", NOT_A_SHA[1:], ids=[repr(ref) for ref in NOT_A_SHA[1:]])
+def test_given_a_ref_that_is_not_a_commit_sha_when_pr_chat_checks_it_then_it_refuses(
+    tmp_path, ref, repository
+):
+    variables = {"TL_REF": ref, "TL_REPOSITORY": repository}
+
+    assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (1, REF_MESSAGE, "")
+
+
+@NEEDS_BASH
+def test_given_a_call_with_an_empty_ref_when_pr_chat_checks_it_then_it_refuses(tmp_path):
+    variables = {"TL_REF": "", "TL_REPOSITORY": UPSTREAM}
+
+    assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (1, REF_MESSAGE, "")
