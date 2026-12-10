@@ -11,26 +11,37 @@
 # auto-fix.yml stay hand-written: their steps differ.
 
 parameters:
-  # Passed through unchanged from the per-agent pipeline's own parameters.
+  # Passed through unchanged from the per-agent pipeline's own parameters. Each has a default
+  # because a caller's value is often empty (model, the key of the provider not used, red-team's
+  # gateSeverity), and Azure refuses an empty value for a parameter that has none.
   - name: provider
     type: string
+    default: ''
   - name: anthropicApiKey
     type: string
+    default: ''
   - name: openaiApiKey
     type: string
+    default: ''
   - name: githubToken
     type: string
+    default: ''
   - name: model
     type: string
+    default: ''
   - name: gateSeverity
     type: string
+    default: ''
   - name: gateMode
     type: string
+    default: ''
   - name: minIssueSeverity
     type: string
+    default: ''
   - name: createWorkItems
     type: boolean
-  # Fixed by each per-agent pipeline.
+    default: false
+  # Fixed by each per-agent pipeline, which must pass each one that has no default.
   - name: jobName
     type: string
   - name: jobDisplayName

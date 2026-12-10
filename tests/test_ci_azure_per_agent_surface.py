@@ -254,8 +254,22 @@ FOLLOWED = (INTERNAL_TEMPLATE,)
 EXPRESSION = re.compile(r"\$\{\{\s*parameters\.(\w+)\s*\}\}")
 
 
-def _arguments(template, passed, where):
-    """The template's parameters: what the wrapper passes, else the template's default."""
+def _supplied(argument, caller):
+    """The value the template receives: a wrapper's own `${{ parameters.X }}` is the caller's X."""
+    whole = EXPRESSION.fullmatch(argument) if isinstance(argument, str) else None
+    if whole and caller is not None:
+        return caller[whole[1]]
+    return argument
+
+
+def _arguments(template, passed, where, caller=None):
+    """The template's parameters: what the wrapper passes, else the template's default.
+
+    Azure refuses to compile a template call that gives an empty string to a parameter without a
+    default ("A value for the 'X' parameter must be provided"), so an argument that is '', or is
+    a wrapper parameter whose value in `caller` is '', counts as not passed. Whether Azure then
+    uses a non-empty default instead is not settled here: that case is refused too.
+    """
     declared = {parameter["name"]: parameter for parameter in template.get("parameters") or []}
     unknown = sorted(set(passed) - set(declared))
     if unknown:
@@ -264,12 +278,17 @@ def _arguments(template, passed, where):
         )
     values = {}
     for name, parameter in declared.items():
-        if name in passed:
+        empty = name in passed and _supplied(passed[name], caller) == ""
+        if name in passed and not empty:
             values[name] = passed[name]
-        elif "default" in parameter:
-            values[name] = parameter["default"]
+        elif "default" not in parameter:
+            raise YamlSubsetError(
+                f"{where}: a value for the required parameter {name} must be provided"
+            )
+        elif empty and parameter["default"] != "":
+            raise YamlSubsetError(f"{where}: an empty {name} whose default is not empty")
         else:
-            raise YamlSubsetError(f"{where}: does not pass the required parameter {name}")
+            values[name] = passed[name] if empty else parameter["default"]
     return values
 
 
@@ -306,8 +325,12 @@ def _followed_jobs(document):
     return [job for job in jobs or [] if isinstance(job, dict) and job.get("template") in FOLLOWED]
 
 
-def compose(path):
-    """The pipeline in the file, with each job that is the internal template expanded."""
+def compose(path, caller=None):
+    """The pipeline in the file, with each job that is the internal template expanded.
+
+    With `caller`, the wrapper's own parameter values, an empty value is checked the way Azure
+    checks it (see _arguments); without it, only an argument written as '' is.
+    """
     path = Path(path)
     document = load(path)
     if not _followed_jobs(document):
@@ -321,7 +344,7 @@ def compose(path):
             raise YamlSubsetError(f"{path.name}: a template job with keys of its own")
         template = load(path.parent / job["template"])
         where = f"{path.name} -> {job['template']}"
-        values = _arguments(template, job.get("parameters") or {}, where)
+        values = _arguments(template, job.get("parameters") or {}, where, caller)
         jobs.extend(insert(template["jobs"], values))
     return {**document, "jobs": jobs}
 
@@ -424,9 +447,9 @@ def documented_job_ids():
     return [item.strip() for item in listed[1].split(",")]
 
 
-def pipeline_document(stem):
+def pipeline_document(stem, caller=None):
     """The pipeline a caller gets from azure-pipelines/<stem>.yml, the internal template expanded."""
-    return compose(AZURE / f"{stem}.yml")
+    return compose(AZURE / f"{stem}.yml", caller)
 
 
 def current_surface():
@@ -757,3 +780,59 @@ def test_given_a_wrapper_azure_would_refuse_or_the_reader_cannot_follow_when_com
         compose(path)
     with pytest.raises(YamlSubsetError, match=message):
         composed_text(path)
+
+
+def test_given_an_empty_value_for_a_template_parameter_without_a_default_when_composed_then_it_is_refused(
+    tmp_path,
+):
+    # SPEC_TEMPLATE's model has no default; the wrapper passes its own model, whose default is ''.
+    path = _spec_files(tmp_path)
+
+    with pytest.raises(YamlSubsetError, match="a value for the required parameter model"):
+        compose(path, {"model": ""})
+    assert compose(path, {"model": "custom-model-1"}) == SPEC_COMPOSED
+
+
+def test_given_an_empty_literal_for_a_template_parameter_without_a_default_when_composed_then_it_is_refused(
+    tmp_path,
+):
+    path = _spec_files(
+        tmp_path, wrapper=SPEC_WRAPPER.replace("model: ${{ parameters.model }}", "model: ''")
+    )
+
+    with pytest.raises(YamlSubsetError, match="a value for the required parameter model"):
+        compose(path)
+    with pytest.raises(YamlSubsetError, match="a value for the required parameter model"):
+        composed_text(path)
+
+
+def test_given_an_empty_value_for_a_parameter_whose_default_is_not_empty_when_composed_then_it_is_refused(
+    tmp_path,
+):
+    # Whether Azure would use '' or the default here is not settled, so the reader does not guess.
+    path = _spec_files(
+        tmp_path, wrapper=SPEC_WRAPPER.replace("jobName: Demo", "jobName: Demo\n      when: ''")
+    )
+
+    with pytest.raises(YamlSubsetError, match="an empty when whose default is not empty"):
+        compose(path)
+
+
+def _defaults(stem):
+    return {
+        parameter["name"]: parameter.get("default")
+        for parameter in load(AZURE / f"{stem}.yml")["parameters"]
+    }
+
+
+@pytest.mark.parametrize("stem", WRAPPED)
+def test_given_a_wrapper_called_with_its_defaults_when_composed_then_every_template_parameter_has_a_value(
+    stem,
+):
+    # The documented call passes anthropicApiKey alone: model, openaiApiKey and (in red-team)
+    # gateSeverity are then '', and the internal template must accept that.
+    caller = {**_defaults(stem), "anthropicApiKey": "test-anthropic-key"}
+
+    composed = compose(AZURE / f"{stem}.yml", caller)
+
+    assert composed == pipeline_document(stem)

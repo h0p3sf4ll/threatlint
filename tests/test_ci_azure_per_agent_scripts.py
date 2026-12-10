@@ -519,8 +519,13 @@ def golden_header(stem, case, values, part):
 
 
 def prepare(stem, case, tmp, checkout, pull_request=None, document=None):
-    document = document or pipeline_document(stem)
-    values = parameter_values(document, stem, case)
+    if document is None:
+        values = parameter_values(pipeline_document(stem), stem, case)
+        # Composed again with the caller's values: Azure refuses '' for a parameter of the internal
+        # template that has no default.
+        document = pipeline_document(stem, values)
+    else:
+        values = parameter_values(document, stem, case)
     temp = agent_temp(tmp)
     system = system_variables(temp.as_posix(), checkout.head, pull_request)
     return render(document, stem, values, system), values, temp
