@@ -1112,8 +1112,9 @@ def ref_check_problems(name, workflows=WORKFLOWS):
 
 
 def _secret_lines(lines):
-    """The lines that read a secret, comment lines skipped."""
-    return [line for line in lines if not line.lstrip().startswith("#") and SECRET.search(line)]
+    """The lines that read a secret. Comment lines are searched too: inside a run body a line
+    that starts with # is script text, and GitHub fills in its ${{ }} before the shell runs."""
+    return [line for line in lines if SECRET.search(line)]
 
 
 def _keys(numbered, column):
@@ -1159,6 +1160,14 @@ def _after_job_steps(name, text, added):
     while not lines[end - 1].strip():
         end -= 1
     return "".join(lines[:end] + [added] + lines[end:])
+
+
+def _in_ref_check_run(text, added):
+    """`added` as the first line of the ref check's run body."""
+    header = f"      - name: {REF_CHECK}\n"
+    start = text.index(header)
+    run = text.index("        run: |\n", start) + len("        run: |\n")
+    return text[:run] + added + text[run:]
 
 
 def _ref_check_moved_after(text, target):
@@ -1225,6 +1234,15 @@ REF_CHECK_MUTATIONS = [
                     "        # keep going\n"
                     "          TL_KEY: ${{ secrets['ANTHROPIC_API_KEY'] }}\n",
                     1,
+                ),
+                "reads",
+            ),
+            # GitHub fills in ${{ }} in run text before the shell reads it, so a secret on a bash
+            # comment line still lands in the step's script.
+            (
+                "secret-in-run-comment",
+                lambda name, text: _in_ref_check_run(
+                    text, "          # ${{ secrets.ANTHROPIC_API_KEY }}\n"
                 ),
                 "reads",
             ),
@@ -1324,6 +1342,27 @@ REF_CHECK_MUTATIONS = [
         ),
         "plan holds a secret",
         id=f"{REUSABLE}-plan-secret-by-index",
+    ),
+    # A comment line inside a run body is script text: the secret is filled in all the same.
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace(
+            "          python3 - <<'PY'\n",
+            "          # ${{ secrets.ANTHROPIC_API_KEY }}\n          python3 - <<'PY'\n",
+            1,
+        ),
+        "plan holds a secret",
+        id=f"{REUSABLE}-plan-secret-in-bash-comment",
+    ),
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace(
+            "          import json, os, re, sys\n",
+            "          import json, os, re, sys\n          # ${{ secrets.ANTHROPIC_API_KEY }}\n",
+            1,
+        ),
+        "plan holds a secret",
+        id=f"{REUSABLE}-plan-secret-in-python-comment",
     ),
     pytest.param(
         REUSABLE,
