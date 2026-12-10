@@ -76,13 +76,16 @@ jobs:
     steps:
       # A call loads the chat script from threatlint-repository at threatlint-ref, so only a
       # reviewed commit may be checked out. A copied file on its comment triggers has no inputs
-      # and loads the script from this repository's default branch, as before.
+      # and loads the script from this repository's default branch, as before. A caller can empty
+      # every input it passes, so a call is told apart by TL_INPUTS: GitHub fills in the declared
+      # defaults, so a call's object has keys, while a comment trigger gives {} or null.
       - name: Check threatlint-ref
         env:
           TL_REF: ${{ inputs.threatlint-ref }}
-          TL_REPOSITORY: ${{ inputs.threatlint-repository }}
+          TL_INPUTS: ${{ toJSON(inputs) }}
         run: |
-          if [ -n "$TL_REF" ] || [ -n "$TL_REPOSITORY" ]; then
+          case "${TL_INPUTS//[[:space:]]/}" in ''|'{}'|null) called= ;; *) called=1 ;; esac
+          if [ -n "$TL_REF" ] || [ -n "$called" ]; then
             case "$TL_REF" in *[!0123456789abcdef]*) false ;; *) [ "${#TL_REF}" -eq 40 ] ;; esac || { echo "::error::threatlint: threatlint-ref must be a reviewed 40-character commit SHA"; exit 1; }
           fi
 

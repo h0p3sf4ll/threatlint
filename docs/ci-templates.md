@@ -402,7 +402,8 @@ Copy [the caller example](examples/github-pr-chat-caller.yml) to
 `.github/workflows/threatlint-chat.yml`; pin `uses:` and `threatlint-ref` to the same
 reviewed SHA and add the provider secret. A called workflow requires `threatlint-ref`, and
 its first step refuses anything but a 40-character lowercase commit SHA, an empty one
-included, before Threatlint is checked out. If copying
+included (also when the call empties `threatlint-repository`), before Threatlint is
+checked out. If copying
 [`threatlint-pr-chat.yml`](../.github/workflows/threatlint-pr-chat.yml) instead,
 include `threatlint_chat.py` and every sibling `_chat_*.py` module in
 `.github/scripts/` on the default branch. That copied workflow reads

@@ -12,6 +12,7 @@ Bash or a POSIX bash against a fake converter.
 """
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -898,12 +899,28 @@ def test_given_anything_but_a_commit_sha_when_the_reusable_workflow_checks_the_r
 
 
 # PR chat runs on comment triggers too, as a copied file, where the inputs context is empty and the
-# chat script comes from the repository's own default branch. That path keeps working. A call
-# always has a threatlint-repository (it defaults to the upstream), so an empty ref there is
-# refused as well.
+# chat script comes from the repository's own default branch. That path keeps working. A caller
+# can empty every input it passes, so a call is told apart by toJSON(inputs): GitHub fills in the
+# declared defaults (provider is claude), so a call's object always has keys, while a comment
+# trigger gives {} or null. An empty ref in a call is refused, whatever the other inputs hold.
 
 CHAT = "threatlint-pr-chat.yml"
 UPSTREAM = "InfoSec-Actions/threatlint"
+
+
+def _call_inputs(ref, repository=UPSTREAM, provider="claude", model=""):
+    """toJSON(inputs) of a call, pretty-printed the way GitHub prints it."""
+    inputs = {
+        "provider": provider,
+        "model": model,
+        "threatlint-repository": repository,
+        "threatlint-ref": ref,
+    }
+    return json.dumps(inputs, indent=2)
+
+
+# toJSON(inputs) on a comment trigger: no inputs at all.
+NO_INPUTS = ["{}", "null", "", "{\n}"]
 
 
 def test_given_the_pr_chat_workflow_when_threatlint_ref_is_declared_then_it_is_required():
@@ -921,34 +938,50 @@ def test_given_the_pr_chat_reply_job_when_read_then_it_checks_the_ref_before_the
     assert _job_names(read(CHAT)) == ["reply"]
     assert _first_step(reply) == "      - name: Check threatlint-ref"
     assert "          TL_REF: ${{ inputs.threatlint-ref }}" in check
-    assert "          TL_REPOSITORY: ${{ inputs.threatlint-repository }}" in check
+    # A call is told apart by a value the caller cannot empty, not by threatlint-repository.
+    assert "          TL_INPUTS: ${{ toJSON(inputs) }}" in check
+    assert not [line for line in check if "TL_REPOSITORY" in line]
 
 
 @NEEDS_BASH
-@pytest.mark.parametrize(
-    "variables",
-    [{"TL_REF": SHA40, "TL_REPOSITORY": UPSTREAM}, {"TL_REF": "", "TL_REPOSITORY": ""}],
-    ids=["called-with-a-commit-sha", "copied-file-on-a-comment"],
-)
-def test_given_a_commit_sha_or_a_copied_file_when_pr_chat_checks_the_ref_then_it_passes(
-    tmp_path, variables
-):
+def test_given_a_call_with_a_commit_sha_when_pr_chat_checks_the_ref_then_it_passes(tmp_path):
+    variables = {"TL_REF": SHA40, "TL_INPUTS": _call_inputs(SHA40)}
+
     assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (0, "", "")
 
 
 @NEEDS_BASH
-@pytest.mark.parametrize("repository", [UPSTREAM, ""], ids=["called", "no-repository"])
+@pytest.mark.parametrize("inputs", NO_INPUTS, ids=[repr(inputs) for inputs in NO_INPUTS])
+def test_given_a_copied_file_on_a_comment_when_pr_chat_checks_the_ref_then_it_passes(
+    tmp_path, inputs
+):
+    variables = {"TL_REF": "", "TL_INPUTS": inputs}
+
+    assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (0, "", "")
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("called", [True, False], ids=["called", "no-inputs"])
 @pytest.mark.parametrize("ref", NOT_A_SHA[1:], ids=[repr(ref) for ref in NOT_A_SHA[1:]])
 def test_given_a_ref_that_is_not_a_commit_sha_when_pr_chat_checks_it_then_it_refuses(
-    tmp_path, ref, repository
+    tmp_path, ref, called
 ):
-    variables = {"TL_REF": ref, "TL_REPOSITORY": repository}
+    variables = {"TL_REF": ref, "TL_INPUTS": _call_inputs(ref) if called else "{}"}
 
     assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (1, REF_MESSAGE, "")
 
 
+EMPTY_REF_CALLS = {
+    "upstream-repository": _call_inputs(""),
+    "empty-repository": _call_inputs("", repository=""),
+    "every-input-empty": _call_inputs("", repository="", provider=""),
+    "compact-json": '{"provider":"claude","threatlint-ref":"","threatlint-repository":""}',
+}
+
+
 @NEEDS_BASH
-def test_given_a_call_with_an_empty_ref_when_pr_chat_checks_it_then_it_refuses(tmp_path):
-    variables = {"TL_REF": "", "TL_REPOSITORY": UPSTREAM}
+@pytest.mark.parametrize("inputs", EMPTY_REF_CALLS.values(), ids=EMPTY_REF_CALLS.keys())
+def test_given_a_call_with_an_empty_ref_when_pr_chat_checks_it_then_it_refuses(tmp_path, inputs):
+    variables = {"TL_REF": "", "TL_INPUTS": inputs}
 
     assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (1, REF_MESSAGE, "")
