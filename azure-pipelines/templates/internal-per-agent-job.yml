@@ -73,8 +73,8 @@ parameters:
   # openaiOptions and gateGuard are shell text inserted into a script as it is, so each value
   # keeps a layout. openaiOptions continues the appsec_api.py command: every line ends with a
   # backslash, and each line after the first starts with exactly two spaces, as the options
-  # around it do. gateGuard is the gate script's first whole lines, each after the first
-  # indented as the shell inside it needs.
+  # around it do. gateGuard is one or more whole shell lines run before the gate call; their
+  # indentation does not matter to the shell.
   - name: openaiOptions  # the appsec_api.py options between --mode and --output
     type: string
     default: '--provider "$PROVIDER" \'
