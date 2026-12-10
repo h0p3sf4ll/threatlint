@@ -1110,7 +1110,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:a93923236115c39e4fb3526f60e39dda803e71aa441430ca39ee80c44e31702a"
+              "script": "sha256:4774da7766fc28d067d0465d6caa93a50d3d16d94aa88f629cb77497b34d892d"
             },
             {
               "displayName": "Run deterministic *-Shell detector",

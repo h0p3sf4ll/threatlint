@@ -1646,8 +1646,8 @@ MUTATIONS = [
     (
         "azure-detect-xshell",
         "script-root",
-        'python3 -m pip install --quiet "$TL_ROOT"',
-        "python3 -c 'import pip; pip.main()' install --quiet \"$TL_ROOT\"",
+        'python3 -E -m pip install --quiet "$TL_ROOT"',
+        "python3 -E -c 'import pip; pip.main()' install --quiet \"$TL_ROOT\"",
         [INLINE_PROBLEM],
     ),
     (

@@ -572,7 +572,9 @@ def test_given_a_per_agent_pipeline_when_read_then_its_helpers_come_from_the_pin
         assert "pip install --quiet ." not in step["script"], name
     if stem == "detect-xshell":
         (install,) = [step for step in scripts if step["displayName"] == "Install Threatlint"]
-        assert install["script"].endswith('python3 -m pip install --quiet "$TL_ROOT"\n')
+        assert install["script"].endswith(
+            'cd "$pip_dir" && python3 -E -m pip install --quiet "$TL_ROOT"\n'
+        )
 
 
 @pytest.mark.parametrize("stem", PER_AGENT)

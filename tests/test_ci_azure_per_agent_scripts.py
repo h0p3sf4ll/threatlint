@@ -751,6 +751,44 @@ def test_given_no_threatlint_checkout_when_the_first_script_runs_then_it_fails_n
         ), step.name
 
 
+# python3 records its arguments, then the folder it starts in (as Windows writes it, in Git Bash)
+# and what that folder holds.
+RECORDS_ITS_FOLDER = (
+    PRELUDE
+    + 'python3() { _tl_record python3 "$@"; _tl_record folder "$(pwd -W 2>/dev/null || pwd)" $(ls -A); }\n'
+)
+
+
+@NEEDS_BASH
+def test_given_pip_modules_in_both_checkouts_when_detect_xshell_installs_threatlint_then_pip_starts_in_an_empty_folder(
+    tmp_path,
+):
+    # `python3 -m pip` puts its working directory first on sys.path, so a pip.py or pip/ there runs
+    # in place of pip. Whether Azure starts this step in s/ or in s/source (self's custom path) is
+    # not verified, so pip starts in an empty temporary folder, with -E for PYTHONPATH, wherever
+    # the step starts.
+    own = fresh_checkout(tmp_path)
+    marker = tmp_path / "planted-pip-ran"
+    for folder in (own.workspace / "s", own.repo):
+        plant_module(folder, "pip.py", marker)
+    rendered, _, _ = prepare("detect-xshell", "defaults", tmp_path, own)
+    (step,) = [step for step in rendered.steps if step.name == "Install Threatlint"]
+
+    outcome = run_shell_steps(
+        [step], rendered, own.repo, tmp_path, own.env, prelude=RECORDS_ITS_FOLDER
+    )[step.number]
+
+    threatlint = (own.workspace / "s" / ".threatlint").as_posix()
+    (python3, folder) = outcome["calls"]
+    assert outcome["exit"] == 0
+    assert python3 == ["python3", "-E", "-m", "pip", "install", "--quiet", threatlint]
+    assert folder[0] == "folder" and folder[2:] == []  # nothing in it
+    started = Path(folder[1])
+    assert started.resolve() not in {(own.workspace / "s").resolve(), own.repo.resolve()}
+    assert not started.exists()  # removed when the step ends
+    assert not marker.exists()
+
+
 MODEL_CHECK = re.compile(r'if \[\[ -n "\$TL_MODEL" && ! "\$TL_MODEL" =~ (\S+) \]\]')
 # A model name the provider never uses: a newline that starts a logging command, shell text, an
 # option, and more than 120 characters.
@@ -894,6 +932,9 @@ def test_given_a_checkout_with_its_own_modules_when_the_claude_step_runs_then_no
     markers = plant_modules(own.repo, tmp_path)
     rendered, _, _ = prepare(stem, "defaults", tmp_path, own)
     (step,) = claude_steps(rendered)
+    # A step without a workingDirectory (detect-xshell's) starts in s/, not in the checkout: the
+    # same modules wait there too, each leaving the same marker.
+    assert plant_modules(Path(step.cwd or own.repo), tmp_path) == markers
     if "DETECTOR_REPORT" in rendered.variables:
         Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
 

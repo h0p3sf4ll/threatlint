@@ -96,7 +96,10 @@ jobs:
           if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
             echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
           fi
-          python3 -m pip install --quiet "$TL_ROOT"
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install --quiet "$TL_ROOT"
         displayName: Install Threatlint
         env:
           TL_MODEL: ${{ parameters.model }}

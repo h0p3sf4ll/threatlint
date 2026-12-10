@@ -30,7 +30,7 @@ env: {}
 
 === report present
 --- step 4: exit 0
-call: ["python3", "-m", "pip", "install", "--quiet", "<workspace>/s/.threatlint"]
+call: ["python3", "-E", "-m", "pip", "install", "--quiet", "<workspace>/s/.threatlint"]
 --- step 5: exit 0
 call: ["threatlint", "detect-xshell", "scan", "--path", ".", "--format", "markdown", "--output", "<agent-temp>/appsec-xshell-detector.md"]
 --- step 6: exit 0
@@ -54,7 +54,7 @@ report afterwards:
 
 === report missing
 --- step 4: exit 0
-call: ["python3", "-m", "pip", "install", "--quiet", "<workspace>/s/.threatlint"]
+call: ["python3", "-E", "-m", "pip", "install", "--quiet", "<workspace>/s/.threatlint"]
 --- step 5: exit 0
 call: ["threatlint", "detect-xshell", "scan", "--path", ".", "--format", "markdown", "--output", "<agent-temp>/appsec-xshell-detector.md"]
 --- step 6: exit 0
