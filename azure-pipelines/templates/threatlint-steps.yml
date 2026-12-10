@@ -230,6 +230,13 @@ steps:
         # caller's checkout or the agent left there must not run with the job token.
         import json, os, re, urllib.request
         report = open(os.environ['TL_REPORT'], encoding='utf-8', errors='replace').read()
+        # The agent's provider credentials, in case a prompt-injected agent echoed one into the report,
+        # before the cut so that one across it cannot survive as a prefix. Not SYSTEM_ACCESSTOKEN: the
+        # agent's step never holds it.
+        for name in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GH_TOKEN'):
+            value = os.environ.get(name, '')
+            if len(value) >= 8:
+                report = report.replace(value, f'[REDACTED {name}]')
         agent = os.environ['TL_AGENT']
         # Executive tier only; the full report stays in the pipeline artifact. The cut is the other
         # posters': a TIER 2 heading of any level and case, or a Technical heading.
@@ -265,6 +272,9 @@ steps:
       env:
         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
         TL_AGENT: ${{ parameters.agent }}
+        ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
+        OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
+        GH_TOKEN: ${{ parameters.githubToken }}
 
   # ─── Gate ──────────────────────────────────────────────────────────────────
   - ${{ if ne(parameters.failOnSeverity, 'none') }}:

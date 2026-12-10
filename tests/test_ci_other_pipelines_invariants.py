@@ -931,6 +931,66 @@ def test_given_an_image_in_the_report_when_posted_then_it_does_not_load(
     assert f"see {posted} here" in body
 
 
+PROVIDER_CREDENTIALS = {
+    "ANTHROPIC_API_KEY": "sk-ant-test-0123456789",
+    "OPENAI_API_KEY": "sk-openai-test-0123456789",
+    "GH_TOKEN": "ghp_test0123456789",
+}
+
+
+def test_given_provider_credentials_in_the_report_when_posted_then_each_is_redacted(
+    tmp_path, monkeypatch
+):
+    # A prompt-injected agent could echo its own credential into the report. The job token is not
+    # on the list: the agent's step never holds it. A value under 8 characters is left alone.
+    for name, value in PROVIDER_CREDENTIALS.items():
+        monkeypatch.setenv(name, value)
+    leaks = " ".join(PROVIDER_CREDENTIALS.values())
+
+    request, _ = _post_comment(tmp_path, monkeypatch, f"# Review\n\nleaked {leaks} done\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    redacted = " ".join(f"[REDACTED {name}]" for name in PROVIDER_CREDENTIALS)
+    assert f"leaked {redacted} done" in body
+
+
+def test_given_a_credential_across_the_cut_when_posted_then_no_prefix_of_it_survives(
+    tmp_path, monkeypatch
+):
+    key = PROVIDER_CREDENTIALS["ANTHROPIC_API_KEY"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+
+    request, _ = _post_comment(tmp_path, monkeypatch, "x" * 59995 + key + "\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "x" * 59995 + "[REDA" in body
+    assert key[:5] not in body
+
+
+def test_given_a_short_credential_when_posted_then_it_is_left_as_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "abc1234")
+
+    request, _ = _post_comment(tmp_path, monkeypatch, "# Review\n\nversion abc1234\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "version abc1234" in body
+
+
+def test_given_the_comment_step_when_read_then_it_maps_the_provider_credentials_and_not_more():
+    text = AZURE_STEPS.read_text(encoding="utf-8")
+    block = text[text.index("displayName: 'Threatlint: comment on pull request'") :]
+    block = block[: block.index("\n\n")]
+
+    assert block.endswith(
+        "      env:\n"
+        "        SYSTEM_ACCESSTOKEN: $(System.AccessToken)\n"
+        "        TL_AGENT: ${{ parameters.agent }}\n"
+        "        ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}\n"
+        "        OPENAI_API_KEY: ${{ parameters.openaiApiKey }}\n"
+        "        GH_TOKEN: ${{ parameters.githubToken }}"
+    )
+
+
 def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
     tmp_path, monkeypatch
 ):
