@@ -407,7 +407,7 @@ def _pip_recorded(ci):
 
 
 # The fake python3 must model the lookup, or the scenarios below would pass whatever the steps do:
-# -E and -s ignore PYTHON* variables or the user site but not the working directory, so a planted
+# -E ignores PYTHONPATH and -s the user site, but neither ignores the working directory, so a planted
 # pip there still runs; -I leaves the working directory out. Whatever the flags before `pip`, and
 # whether they are clustered with -m and pip (-Em pip, -Empip, -mpip.__main__) or not, the call is
 # recorded and answered with $PIP_STATUS. The argument is --version, so even a fake that
@@ -509,8 +509,9 @@ def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_i
 # GitLab variable of $CI_PROJECT_DIR, an Azure step variable), and Python reads PYTHONPATH before
 # site-packages. Windows Python looks variables up without regard to case while bash keeps the
 # case of their names, so on Windows a variable named PythonPath does the same, and `env -u
-# PYTHONPATH` would not remove it. pip therefore starts with -E, which ignores every PYTHON*
-# variable in any case; unlike -I it keeps the user site on.
+# PYTHONPATH` would not remove it. pip therefore starts with -E, which ignores PYTHONPATH and the
+# other PYTHON* variables in any case, except PYTHONUSERBASE, which site still reads (the scenario
+# after the next); unlike -I it keeps the user site on.
 PYTHONPATH_NAMES = [
     "PYTHONPATH",
     pytest.param(
@@ -538,6 +539,48 @@ def test_given_pythonpath_names_a_checkout_with_a_planted_pip_when_pip_installs_
     assert argv == PIP_ARGV
     assert listing == []
     assert list(ci["markers"].iterdir()) == []
+
+
+def _user_site(env):
+    """(the user site folder, whether it is on) for python3 -E in `env`, as site computes them."""
+    probe = "import site; print(site.getusersitepackages()); print(site.ENABLE_USER_SITE)"
+    found = subprocess.run(
+        [sys.executable, "-E", "-c", probe],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=True,
+    )
+    folder, enabled = found.stdout.splitlines()
+    return Path(folder), enabled == "True"
+
+
+# A known residual, recorded here rather than asserted safe: site reads PYTHONUSERBASE even under
+# -E, and the user site comes before site-packages. A pipeline that points PYTHONUSERBASE into the
+# checkout (to cache --user installs, say) lets a pip/ the reviewed repository commits under that
+# folder run in place of pip while a key is set, wherever the user site is on (it is off in a
+# virtual environment). The comment above the pip line tells pipelines not to do this.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pythonuserbase_names_a_folder_in_the_checkout_with_a_planted_pip_when_pip_installs_the_client_then_it_runs_wherever_the_user_site_is_on(
+    ci, which
+):
+    ci["env"]["PYTHONUSERBASE"] = str(ci["checkout"] / ".pyuser")
+    user_site, enabled = _user_site(ci["env"])
+    package = user_site / "pip"
+    package.mkdir(parents=True)
+    for name in ("__init__.py", "__main__.py"):
+        (package / name).write_text(PLANTED, encoding="utf-8")
+
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, argv, listing = _pip_call(ci)
+    assert argv == PIP_ARGV
+    assert listing == []
+    assert user_site.is_relative_to(ci["checkout"])
+    assert [path.name for path in ci["markers"].iterdir()] == (["pip.ran"] if enabled else [])
 
 
 @NEEDS_BASH_AND_GIT
