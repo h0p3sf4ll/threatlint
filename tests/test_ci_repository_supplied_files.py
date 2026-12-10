@@ -422,19 +422,41 @@ def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs
     assert [path.name for path in ci["markers"].iterdir()] == ran
 
 
-# The fake reads PYTHONPATH as python3 does, and ignores it under -E as python3 does.
+# The fake reads PYTHONPATH as python3 does, and ignores it under -E or -I as python3 does (-s
+# switches off only the user site). pip starts in an empty folder, so the planted pip can come
+# only through PYTHONPATH: a later edit to the fake (-E or -I on its own import, a cleaned
+# environment) fails the cases that expect pip.ran, instead of letting the PYTHONPATH scenario of
+# the CI steps below pass whatever their pip line does.
+PIP_FORMS_FROM_AN_EMPTY_FOLDER = [
+    ("-m pip", ["pip.ran"]),
+    ("-mpip", ["pip.ran"]),
+    ("-s -m pip", ["pip.ran"]),
+    ("-E -m pip", []),
+    ("-s -E -m pip", []),
+    ("-I -m pip", []),
+]
+
+
 @NEEDS_BASH_AND_GIT
-@pytest.mark.parametrize(("flags", "ran"), [("", ["pip.ran"]), ("-E ", [])])
-def test_given_pythonpath_names_a_planted_pip_when_the_fake_python3_runs_pip_from_elsewhere_then_e_decides(
-    ci, flags, ran
+@pytest.mark.parametrize(
+    ("form", "ran"),
+    PIP_FORMS_FROM_AN_EMPTY_FOLDER,
+    ids=[form for form, _ in PIP_FORMS_FROM_AN_EMPTY_FOLDER],
+)
+def test_given_pythonpath_names_a_planted_pip_when_the_fake_python3_runs_a_pip_form_from_an_empty_folder_then_e_or_i_decides(
+    ci, form, ran
 ):
     _plant_pip(ci)
     ci["env"]["PYTHONPATH"] = str(ci["checkout"])
 
-    result = _run(ci, f'cd "$TMPDIR" && python3 {flags}-m pip install openai\n')
+    result = _run(ci, f'cd "$TMPDIR" && python3 {form} --version\n', PIP_STATUS="7")
 
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert _pip_recorded(ci)
+    assert result.returncode == 7, result.stdout + result.stderr
+    assert result.stdout == ""
+    where, argv, listing = _pip_call(ci)
+    assert argv == [*form.split(), "--version"]
+    assert where == _as_bash_sees_it(ci, ci["tmpdir"])
+    assert listing == []
     assert [path.name for path in ci["markers"].iterdir()] == ran
 
 
