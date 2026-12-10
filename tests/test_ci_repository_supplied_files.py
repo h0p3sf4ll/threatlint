@@ -360,12 +360,13 @@ def _pip_call(ci):
     return where, argv, listing
 
 
-# Defect, pinned as it is today: `python3 -m pip` starts in the checkout (the runner after its cd,
-# the action and the Azure template from the step's working directory), so a pip/ package the
-# checkout commits at its root would run instead of pip.
+# `python3 -m` puts the working directory first on sys.path, so pip starts in a fresh empty
+# folder under TMPDIR: a pip/ package the checkout commits at its root cannot run instead of pip.
+# -I is not used, because it would also switch off the user site, where pip installs on agents
+# without root.
 @NEEDS_BASH_AND_GIT
 @pytest.mark.parametrize("which", sorted(PIP_STEPS))
-def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_in_the_checkout(
+def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_in_an_empty_folder(
     ci, which
 ):
     result = PIP_STEPS[which](ci)
@@ -373,8 +374,9 @@ def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_i
     assert result.returncode == 0, result.stdout + result.stderr
     where, argv, listing = _pip_call(ci)
     assert argv == PIP_ARGV
-    assert where == _as_bash_sees_it(ci, ci["checkout"])
-    assert ".git" in listing
+    assert where.startswith(_as_bash_sees_it(ci, ci["tmpdir"]) + "/")
+    assert where != _as_bash_sees_it(ci, ci["checkout"])
+    assert listing == []
 
 
 @NEEDS_BASH_AND_GIT
