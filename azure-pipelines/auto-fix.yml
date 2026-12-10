@@ -153,6 +153,7 @@ jobs:
         displayName: Apply AI-assisted fixes
         target:
           settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           AGENT_TEMPDIRECTORY: $(Agent.TempDirectory)

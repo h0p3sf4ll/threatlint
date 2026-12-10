@@ -136,6 +136,7 @@ jobs:
         condition: and(succeeded(), eq('${{ parameters.provider }}', 'claude'))
         target:
           settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           REPORT_FILE: $(REPORT_FILE)
@@ -167,6 +168,7 @@ jobs:
         condition: and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))
         target:
           settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
@@ -212,6 +214,7 @@ jobs:
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
         target:
           settableVariables: none  # it prints the report's finding titles
+          commands: restricted  # Azure's restricted set of logging commands
 
       # ─── Create ADO work items (optional) ────────────────────────────────
       - script: |

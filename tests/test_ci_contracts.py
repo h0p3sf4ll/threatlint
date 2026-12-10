@@ -888,16 +888,27 @@ SPEAKS_FOR_OTHERS = re.compile(
     r"|python3 \"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
 )
 SETTABLE = re.compile(r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +settableVariables:")
+# settableVariables limits only ##vso[task.setvariable]; restricted mode refuses most other
+# logging commands (artifact uploads, endpoints and the like) for the step.
+RESTRICTED = re.compile(
+    r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +commands:[ \t]*restricted(?:[ \t]+#.*)?$"
+)
 
 
 def settable_problems(text):
     """An Azure step that runs the model or prints its, the report's or a caller's text names the
-    variables it may set (`target: settableVariables:`), none where it sets none."""
+    variables it may set (`target: settableVariables:`), none where it sets none, and runs in
+    restricted mode (`target: commands: restricted`)."""
     problems = []
     for inline, block in nested_blocks(text, "script|bash", item=True):
-        if SPEAKS_FOR_OTHERS.search(f"{inline}\n{block}") and not SETTABLE.search(block):
-            name = re.search(r"(?m)^ *displayName:[ \t]*(\S.*)$", block)
-            problems.append(f"{_scalar(name[1]) if name else 'a step'} can set any variable")
+        if not SPEAKS_FOR_OTHERS.search(f"{inline}\n{block}"):
+            continue
+        name = re.search(r"(?m)^ *displayName:[ \t]*(\S.*)$", block)
+        name = _scalar(name[1]) if name else "a step"
+        if not SETTABLE.search(block):
+            problems.append(f"{name} can set any variable")
+        if not RESTRICTED.search(block):
+            problems.append(f"{name} may run any logging command")
     return problems
 
 
@@ -1032,9 +1043,13 @@ DRIFT = {
     # first. Owner: the package isolation's P1-7b, which gives this line -I.
     ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
     # The reply step runs threatlint_chat.py, which prints the model's answer, with no restriction
-    # on the variables it may set. Owner: the decision-9 Part 1 package (P1-7b), which owns this
-    # template; the per-agent pipelines and the steps template already restrict theirs.
-    ("azure-pr-chat", "settable"): ["Threatlint: reply to PR comment can set any variable"],
+    # on the variables it may set or the logging commands it may run. Owner: the decision-9 Part 1
+    # package (P1-7b), which owns this template; the per-agent pipelines and the steps template
+    # already restrict theirs.
+    ("azure-pr-chat", "settable"): [
+        "Threatlint: reply to PR comment can set any variable",
+        "Threatlint: reply to PR comment may run any logging command",
+    ],
     # The detector's own threshold has no "low", and provider "none" runs the detector alone.
     ("azure-detect-xshell", "vocabulary"): [
         "fail_on: none|medium|high|critical",
@@ -1658,7 +1673,8 @@ MUTATIONS = [
         "      condition: always()\n      target:\n        settableVariables: none",
         "      condition: always()\n      timeoutInMinutes: 5",
         [
-            "Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+ can set any variable"
+            "Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+ can set any variable",
+            "Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+ may run any logging command",
         ],
     ),
     (
@@ -1666,7 +1682,22 @@ MUTATIONS = [
         "settable",
         "        condition: always()\n        target:\n          settableVariables: none",
         "        condition: always()",
-        ["Gate on severity threshold can set any variable"],
+        [
+            "Gate on severity threshold can set any variable",
+            "Gate on severity threshold may run any logging command",
+        ],
+    ),
+    # Restricted mode alone taken off the model steps: settableVariables stays.
+    (
+        "azure-pr-review",
+        "settable",
+        "\n          commands: restricted  # Azure's restricted set of logging commands",
+        "",
+        [
+            "Run PR security review (Claude) may run any logging command",
+            "Run PR security review (OpenAI / GitHub Models) may run any logging command",
+            "Gate on severity threshold may run any logging command",
+        ],
     ),
     # threatlint-ref is required with no default; a branch default would be reported again.
     (
@@ -2006,9 +2037,11 @@ steps:
     displayName: Run review (Claude)
     target:
       settableVariables: none
+      commands: restricted
   - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
     displayName: Gate
     target:
+      commands: restricted  # the agent's restricted set
       container: host
       settableVariables:
         - GATE_RESULT
@@ -2019,6 +2052,31 @@ steps:
   - bash: |
       spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
     displayName: Resolve the mode
+"""
+
+
+# Each limits the variables it sets, but not the logging commands it runs: commands: any, a
+# restricted that is only a comment, and restricted under another key than target.
+SETTABLE_ONLY_STEPS = """\
+steps:
+  - script: |
+      python3 - << 'PYEOF'
+      client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+      PYEOF
+    displayName: Run review (Claude)
+    target:
+      settableVariables: none
+      commands: any
+  - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate
+    target:
+      settableVariables: none  # commands: restricted
+  - script: python3 "$TL_ROOT/.github/scripts/appsec_api.py" --mode pr-review
+    displayName: Run review (OpenAI)
+    target:
+      settableVariables: none
+    env:
+      commands: restricted
 """
 
 
@@ -2259,11 +2317,25 @@ BROKEN = {
         lambda: settable_problems(UNLIMITED_STEPS),
         [
             "Run review (Claude) can set any variable",
+            "Run review (Claude) may run any logging command",
             "Run review (OpenAI) can set any variable",
+            "Run review (OpenAI) may run any logging command",
             "Gate can set any variable",
+            "Gate may run any logging command",
             "Detect can set any variable",
+            "Detect may run any logging command",
             "Run Claude Code can set any variable",
+            "Run Claude Code may run any logging command",
             "a step can set any variable",
+            "a step may run any logging command",
+        ],
+    ),
+    "model steps that limit the variables they set but not the logging commands they run": (
+        lambda: settable_problems(SETTABLE_ONLY_STEPS),
+        [
+            "Run review (Claude) may run any logging command",
+            "Gate may run any logging command",
+            "Run review (OpenAI) may run any logging command",
         ],
     ),
 }

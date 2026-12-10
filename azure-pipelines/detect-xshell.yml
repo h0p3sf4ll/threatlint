@@ -112,6 +112,7 @@ jobs:
         workingDirectory: $(Pipeline.Workspace)/s/source
         target:
           settableVariables: none  # it prints what it read in the caller's files
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           TL_FAIL_ON: ${{ parameters.failOn }}
 
@@ -163,6 +164,7 @@ jobs:
         condition: eq('${{ parameters.provider }}', 'claude')
         target:
           settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           DETECTOR_REPORT: $(DETECTOR_REPORT)
@@ -187,6 +189,7 @@ jobs:
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
         target:
           settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
@@ -231,6 +234,7 @@ jobs:
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
         target:
           settableVariables: none  # it prints the report's finding titles
+          commands: restricted  # Azure's restricted set of logging commands
 
       - script: |
           # Threatlint has no work-item writer (.github/scripts/create_ado_workitems.py never existed).

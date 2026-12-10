@@ -43,6 +43,7 @@
               },
               "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -67,6 +68,7 @@
               },
               "script": "sha256:72b1f3e0a34bea84975a0550edbbd9e28c6ceaaff9dcf2c21db72f6b4ae91ad0",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -96,6 +98,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -236,6 +239,7 @@
               },
               "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -260,6 +264,7 @@
               },
               "script": "sha256:1783fd0b012e6bab83a9d3d78dadd9e38df05c0c8234d9387989cd0f93271757",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -289,6 +294,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -432,6 +438,7 @@
               },
               "script": "sha256:02fab3581945bb430fa05a1e1f0ef0ae70282ac688653a27ea5fc4d096f98bbf",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -543,6 +550,7 @@
               },
               "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -567,6 +575,7 @@
               },
               "script": "sha256:947dab36a183b2fcf70fc57fb0d62de2c18201ba6363c97fd05ddc1496b5c453",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -596,6 +605,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -736,6 +746,7 @@
               },
               "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -760,6 +771,7 @@
               },
               "script": "sha256:a18b558185d197548fa80dc0a72ee09db02e995e89c3916502a78801ab484122",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -789,6 +801,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -934,6 +947,7 @@
               },
               "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -958,6 +972,7 @@
               },
               "script": "sha256:9da210783eadd535cae70fb5a8a9de9f8d618cc7441ccc872833c4b0d428957b",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -987,6 +1002,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -1129,6 +1145,7 @@
               },
               "script": "sha256:b1d638c1b735f76c5f86a6c565b6cc81c7a35941073bc9f4cfea2d4c8a80a7b0",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1149,6 +1166,7 @@
               },
               "script": "sha256:34a16b1451086bbb647f972d5fd671207eda6bfd64fe37c337bbeeb85d402351",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -1168,6 +1186,7 @@
               },
               "script": "sha256:7995dc912f094b59e4dd255f22b4295497407f1ca43461b7899cbf88ef3454ea",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1202,6 +1221,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -1359,6 +1379,7 @@
               },
               "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1383,6 +1404,7 @@
               },
               "script": "sha256:1f62aa581abc70b81287a6a300464b8d1ca9b1c0369b5ab4096d186b4205c4dc",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1412,6 +1434,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -1551,6 +1574,7 @@
               },
               "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1574,6 +1598,7 @@
               },
               "script": "sha256:e39c2b710f77c62fcf9e90b90c4e4746db2ab00ff2d5be003d6fa5371d78532a",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1603,6 +1628,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:6168ae9456ddf1fa4773356331522be3fd834ac2755e36fdeaf84661758a6f0c",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -1743,6 +1769,7 @@
               },
               "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1767,6 +1794,7 @@
               },
               "script": "sha256:3af517e13ca5c4716a9d80b4ce33cfa5f3c68ff96d5d86563568a7168dfb6031",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1796,6 +1824,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:a5d32f1d58c6206268ea888829ae302e3f3e424b36142239bd3a441bd3aefb79",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -1941,6 +1970,7 @@
               },
               "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1965,6 +1995,7 @@
               },
               "script": "sha256:8d619d41e526d03fb600e73f75d115d15f2672e56b3ac9efb01a8fda3a81a9f9",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -1994,6 +2025,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },
@@ -2135,6 +2167,7 @@
               },
               "script": "sha256:b90241eeced95bf9020dbed3e5b868ded3a3f2dca2a477cb3c7d100ad68b17f5",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -2160,6 +2193,7 @@
               },
               "script": "sha256:8d5333e097c82ab9af07ee4b9248ff1efa38765c991a8416e720d8165e18671b",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               },
               "workingDirectory": "$(Pipeline.Workspace)/s/source"
@@ -2189,6 +2223,7 @@
               "displayName": "Gate on severity threshold",
               "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
               "target": {
+                "commands": "restricted",
                 "settableVariables": "none"
               }
             },

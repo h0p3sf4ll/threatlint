@@ -130,8 +130,13 @@ into script text: `TL_MODEL` (the `model` parameter, which must match
 `frameworks`), `TL_DEEP` (threat-model's `deep`) and `TL_FAIL_ON`
 (detect-xshell's `failOn`). Job variables such as `TL_ROOT`, `REPORT_FILE` and
 the gate settings are read-only, and the steps that run the model or print its
-report may set no variables (`target: settableVariables: none`), so a logging
-command in model or report text cannot move them.
+report may set no variables (`target: settableVariables: none`) and run in
+restricted mode (`target: commands: restricted`), so a `##vso[task.setvariable]`
+line in model or report text cannot move those variables, and Azure refuses
+most other logging commands from those steps, such as artifact uploads. The
+model steps start only after the model name was accepted. These limits apply
+to logging commands only: they do not stop code that runs as the agent's user
+from changing files that later steps read.
 
 ### Migrating from an earlier per-agent template
 
