@@ -118,7 +118,9 @@ VARIANTS = [
         "azure-pr-chat",
         "azure-pipelines/templates/threatlint-pr-chat.yml",
         "azure",
-        ("no-agents",),
+        # Its step runs in the default working directory, which holds whatever the caller checked
+        # out there: the documented caller checks out only Threatlint, but nothing enforces it.
+        ("no-agents", "runs-in-checkout"),
         ("provider",),
     ),
     Variant(
@@ -652,25 +654,65 @@ def script_root_problems(text):
     return sorted(f"runs {script}" for script in scripts if not script.startswith(SCRIPT_ROOTS))
 
 
-# The first line of a `python3 -` program that runs in the caller's checkout. Python puts the
-# working directory first on sys.path for a program read from stdin, so without this line a module
-# the checkout holds (anthropic.py, subprocess.py, ...) runs in place of the real one, with the
-# step's API key in the environment.
+# The first line of a program that python3 reads from stdin or from -c in the caller's checkout.
+# For such a program Python puts the working directory first on sys.path, so without this line a
+# module the checkout holds (anthropic.py, subprocess.py, json.py, ...) runs in place of the real
+# one, with the step's API key or token within reach.
 CHECKOUT_GUARD = (
     "import os, sys; sys.path[:] = [p for p in sys.path if p and not"
     " (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]"
 )
-STDIN_PROGRAM = re.compile(r"python3 - *<< *'(\w+)'[ \t]*\n((?:.*\n)*?)[ \t]*\1[ \t]*$", re.M)
+# A python3 command, its single-letter options (-I, -c, -u, -Ic, ...) and what follows them.
+PYTHON3 = re.compile(r"\bpython3((?:[ \t]+-[A-Za-z]+)*)(?![\w.-])(.*)")
+QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)\"""")
+HEREDOC_START = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1""")
+STDIN_PROBLEM = "a python3 - program can import modules from the caller's checkout"
+INLINE_PROBLEM = "a python3 -c program can import modules from the caller's checkout"
+
+
+def _heredoc_body(lines, start, delimiter):
+    """The lines after `start` up to the one that holds only the delimiter."""
+    body = []
+    for line in lines[start + 1 :]:
+        if line.strip() == delimiter:
+            break
+        body.append(line)
+    return body
+
+
+def _guarded(program_lines):
+    code = [line.strip() for line in program_lines if line.strip()]
+    return bool(code) and code[0].startswith(CHECKOUT_GUARD)
 
 
 def checkout_program_problems(text):
-    """Every `python3 -` program that runs in the caller's checkout first takes the checkout off
-    sys.path, so that the modules it imports cannot come from there."""
-    for match in STDIN_PROGRAM.finditer(text):
-        lines = [line.strip() for line in match[2].splitlines() if line.strip()]
-        if not lines or lines[0] != CHECKOUT_GUARD:
-            return ["a python3 - program can import modules from the caller's checkout"]
-    return []
+    """Every program python3 reads from stdin (`python3 -`, `python3 <<X`, a pipe) or from -c in
+    the caller's checkout first takes the checkout off sys.path, or runs under -I, so that the
+    modules it imports cannot come from there. A script run by path (sys.path[0] is its own
+    folder) and -m (P1-7's rule) are not this checker's."""
+    problems = set()
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        if line.lstrip().startswith("#"):
+            continue
+        for match in PYTHON3.finditer(line):
+            flags = match[1].replace("-", "").replace(" ", "").replace("\t", "")
+            rest = match[2].lstrip()
+            if "I" in flags or "m" in flags:
+                continue
+            if "c" in flags:
+                program = QUOTED.match(rest)
+                code = (program[1] if program[1] is not None else program[2]) if program else ""
+                if not _guarded(code.splitlines()):
+                    problems.add(INLINE_PROBLEM)
+                continue
+            reads_stdin = rest[:1] in ("", "<", "|", ")", ";", "&") or re.match(r"-(\s|$)", rest)
+            if not reads_stdin:
+                continue  # a script by path
+            heredoc = HEREDOC_START.search(rest)
+            if not heredoc or not _guarded(_heredoc_body(lines, number, heredoc[2])):
+                problems.add(STDIN_PROBLEM)
+    return sorted(problems)
 
 
 def tool_problems(text, reference, required=False):
@@ -823,6 +865,10 @@ DRIFT = {
     ("gitlab-template", "env-only"): ["$[[ inputs.comment ]]"],
     # PR chat goes through appsec_api.py, which also knows lmstudio; the runner does not.
     ("azure-pr-chat", "vocabulary"): ["provider: claude|openai|github-models|lmstudio"],
+    # The allowedAuthors check reads the comment's author with `python3 -c` in the default working
+    # directory, with SYSTEM_ACCESSTOKEN and the provider keys in its env, so a json.py there runs
+    # first. Owner: the package isolation's P1-7b, which gives this line -I.
+    ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
     # The detector's own threshold has no "low", and provider "none" runs the detector alone.
     ("azure-detect-xshell", "vocabulary"): [
         "fail_on: none|medium|high|critical",
@@ -834,6 +880,10 @@ DRIFT = {
     # pipeline, and it pastes caller parameters and the job token into its scripts.
     ("azure-auto-fix", "credentials"): ["checkout: self sets persistCredentials: true"],
     ("azure-auto-fix", "secrets"): ["$(System.AccessToken)"],
+    # "Create pull request" pipes the REST answer into `python3 -c` in the caller's checkout, whose
+    # .git/config holds the job token, so a json.py at its root runs first. Owner: azure-2b commit
+    # A1, which creates the pull request from a Python program instead.
+    ("azure-auto-fix", "script-root"): [INLINE_PROBLEM],
     ("azure-auto-fix", "env-only"): [
         AZURE_MACROS,
         "${{ parameters.baseBranch }}",
@@ -1407,14 +1457,28 @@ MUTATIONS = [
         "script-root",
         'python3 "$TL_ROOT/.github/scripts/threatlint_chat.py"',
         "python3 .github/scripts/threatlint_chat.py",
-        ["runs .github/scripts/threatlint_chat.py"],
+        ["runs .github/scripts/threatlint_chat.py", INLINE_PROBLEM],
     ),
     (
         "azure-auto-fix",
         "script-root",
         CHECKOUT_GUARD + "\n",
         "",
-        ["a python3 - program can import modules from the caller's checkout"],
+        [STDIN_PROBLEM, INLINE_PROBLEM],
+    ),
+    (
+        "azure-pr-review",
+        "script-root",
+        "python3 - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
+        "python3 << 'PYEOF'\n",
+        [STDIN_PROBLEM],
+    ),
+    (
+        "azure-detect-xshell",
+        "script-root",
+        'python3 -m pip install --quiet "$TL_ROOT"',
+        "python3 -c 'import pip; pip.main()' install --quiet \"$TL_ROOT\"",
+        [INLINE_PROBLEM],
     ),
     (
         "azure-steps",
@@ -1433,6 +1497,8 @@ MUTATIONS = [
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("github-reusable", "refs", "        default: main\n", "", []),
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
+    ("azure-auto-fix", "script-root", '| python3 -c "import', '| python3 -I -c "import', []),
+    ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
 ]
 
 
@@ -1801,6 +1867,24 @@ BROKEN = {
         ),
         ["a python3 - program can import modules from the caller's checkout"],
     ),
+    "a heredoc program without the dash, with arguments or an unquoted delimiter": (
+        lambda: checkout_program_problems(
+            "python3 <<'PY'\nimport json\nPY\n"
+            'mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<PY\nimport json\nPY\n)"\n'
+        ),
+        [STDIN_PROBLEM],
+    ),
+    "a program piped into python3": (
+        lambda: checkout_program_problems("printf 'import json' | python3 -\ncat x.py | python3\n"),
+        [STDIN_PROBLEM],
+    ),
+    "a python3 -c program that parses an answer in the caller's checkout": (
+        lambda: checkout_program_problems(
+            """curl -s "$URL" | python3 -c "import sys,json; print(json.load(sys.stdin))"\n"""
+            """author="$(python3 -u -c 'import json,os; print(1)')"\n"""
+        ),
+        [INLINE_PROBLEM],
+    ),
     "helper scripts run from the caller's checkout": (
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
@@ -1864,6 +1948,17 @@ SOUND = {
     "a python3 - program that first takes the checkout off sys.path": lambda: (
         checkout_program_problems(
             f"python3 - << 'PYEOF'\n  {CHECKOUT_GUARD}\n  import anthropic\n  PYEOF\n"
+        )
+    ),
+    "guarded -c and heredoc programs, -I, scripts by path, -m and comments": lambda: (
+        checkout_program_problems(
+            f'curl -s "$URL" | python3 -c "{CHECKOUT_GUARD}; import json"\n'
+            f"python3 <<-PY\n\t{CHECKOUT_GUARD}\n\timport json\n\tPY\n"
+            "python3 -I -c 'import json'\nprintf 'import json' | python3 -I -\n"
+            "python3 -I - \"$TL_ROOT\" <<'PY'\nimport json\nPY\n"
+            'python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT"\n'
+            'python3 -m pip install --quiet "$TL_ROOT"\npython3 --version\n'
+            "  # Not python3 -c, and not python3 - either.\n"
         )
     ),
     "helper scripts from the pinned checkout": lambda: script_root_problems(
