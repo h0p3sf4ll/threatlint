@@ -1054,8 +1054,9 @@ REF_CHECK_ENV = {
     CHAT: ["TL_REF: ${{ inputs.threatlint-ref }}", "TL_INPUTS: ${{ toJSON(inputs) }}"],
 }
 # GitHub matches context and function names in any case, and reads a secret through an index
-# (secrets['NAME']) or whole (toJSON(secrets)) as well as through a dot.
-STATUS_FUNCTION = re.compile(r"\b(?:always|cancelled|failure)\s*\(", re.IGNORECASE)
+# (secrets['NAME']) or whole (toJSON(secrets)) as well as through a dot. Any of the four status
+# functions, success() included, drops the implicit success() that keeps analyze behind plan.
+STATUS_FUNCTION = re.compile(r"\b(?:always|success|cancelled|failure)\s*\(", re.IGNORECASE)
 SECRET = re.compile(r"\bsecrets\s*[.\[)}]", re.IGNORECASE)
 
 
@@ -1373,6 +1374,25 @@ REF_CHECK_MUTATIONS = [
         ),
         "analyze runs whatever",
         id=f"{REUSABLE}-analyze-always-capitalised",
+    ),
+    # GitHub adds its implicit success() only when the if names none of the four status
+    # functions, and success() is one of them: "success() || x" runs analyze after plan fails.
+    *(
+        pytest.param(
+            REUSABLE,
+            lambda name, text, prefix=prefix: text.replace(
+                "    if: >-\n      github.event_name",
+                f"    if: >-\n      {prefix} ||\n      github.event_name",
+                1,
+            ),
+            "analyze runs whatever",
+            id=f"{REUSABLE}-analyze-{label}",
+        )
+        for label, prefix in [
+            ("success-or", "success()"),
+            ("not-success-or", "!success()"),
+            ("success-capitalised-spaced", "Success ()"),
+        ]
     ),
 ]
 
