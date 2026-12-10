@@ -26,7 +26,7 @@ ACTION = ROOT / ".github" / "actions" / "threatlint" / "action.yml"
 AZURE_STEPS = ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml"
 REAL_API = ROOT / ".github" / "scripts" / "appsec_api.py"
 AGENT = "appsec-code-reviewer"
-PIP_ARGV = ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "openai"]
+PIP_ARGV = ["-E", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "openai"]
 
 
 def _bash():
@@ -443,14 +443,29 @@ def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_i
 
 # A pipeline may set PYTHONPATH to its workspace (a workflow env of ${{ github.workspace }}, a
 # GitLab variable of $CI_PROJECT_DIR, an Azure step variable), and Python reads PYTHONPATH before
-# site-packages. pip therefore starts without PYTHONPATH; the user site stays on.
+# site-packages. Windows Python looks variables up without regard to case while bash keeps the
+# case of their names, so on Windows a variable named PythonPath does the same, and `env -u
+# PYTHONPATH` would not remove it. pip therefore starts with -E, which ignores every PYTHON*
+# variable in any case; unlike -I it keeps the user site on.
+PYTHONPATH_NAMES = [
+    "PYTHONPATH",
+    pytest.param(
+        "PythonPath",
+        marks=pytest.mark.skipif(
+            os.name != "nt", reason="only Windows reads environment names without regard to case"
+        ),
+    ),
+]
+
+
 @NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("name", PYTHONPATH_NAMES)
 @pytest.mark.parametrize("which", sorted(PIP_STEPS))
 def test_given_pythonpath_names_a_checkout_with_a_planted_pip_when_pip_installs_the_client_then_it_does_not_run(
-    ci, which
+    ci, which, name
 ):
     _plant_pip(ci)
-    ci["env"]["PYTHONPATH"] = str(ci["checkout"])
+    ci["env"][name] = str(ci["checkout"])
 
     result = PIP_STEPS[which](ci)
 

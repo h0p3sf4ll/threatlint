@@ -118,7 +118,7 @@ if [ "$TL_PROVIDER" = "claude" ]; then
   npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_MAX_TURNS" \
     --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report"
 else
-  pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && env -u PYTHONPATH python3 -m pip install --quiet --disable-pip-version-check openai)
+  pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
   args=(--mode "$mode" --provider "$TL_PROVIDER" --output "$report")
   [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
   [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")
