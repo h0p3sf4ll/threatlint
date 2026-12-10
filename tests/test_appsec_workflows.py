@@ -6,9 +6,23 @@ generate them in this phase (decision 1). The copies are the model line, the act
 "Model review configuration" preflight job, the OpenAI setup steps, the SARIF steps and the gate
 step. A change across them stays a find-and-replace, and these scenarios prove it complete: every
 copy must equal the first one, apart from the differences recorded below, and a failure names the
-fragment, the file and the first line that differs. The scenarios read the workflow text only (the
-Tests job has no YAML parser), except the SARIF scenarios, which run the real convert step with Git
-Bash or a POSIX bash against a fake converter.
+fragment, the file and the first line that differs.
+
+The sections, in order:
+- Shared fragments: the copies above, compared across the fourteen files.
+- Prompt goldens: a SHA-256 per prompt and claude_args block, changed only after sign-off.
+- Expressions inside run: bodies: a closed list per file of the ${{ }} GitHub pastes into them.
+- The chain-findings trigger: the workflow_run name it waits for exists.
+- A failed SARIF conversion: the convert step fails, and is skipped without a report.
+- threatlint-ref of the reusable workflows: threatlint-reusable.yml and threatlint-pr-chat.yml
+  refuse anything but a 40-character commit SHA before a secret is in reach.
+- The ref checks cannot be disarmed silently: the structure of those checks, and mutations of it.
+- The bash that runs the workflow steps: Git Bash on Windows, never WSL; no silent skip under CI.
+
+The scenarios read the workflow text only (the Tests job has no YAML parser), with two
+exceptions marked NEEDS_BASH, which run a step's shell text with Git Bash or a POSIX bash inside
+a tmp folder, never in the checkout: the SARIF scenarios run the real convert step against a
+fake converter, and the threatlint-ref scenarios run each "Check threatlint-ref" step.
 """
 
 import hashlib
@@ -597,14 +611,15 @@ def test_given_the_goldens_when_listed_then_every_model_workflow_has_a_prompt_an
 def test_given_one_changed_byte_in_model_text_when_hashed_then_the_file_and_block_are_named(key):
     name = "appsec-pr-review.yml"
     text = read(name)
-    (number,) = [line for block, line in model_text_blocks(text) if block == key]
+    (key_line,) = [number for found, number in model_text_blocks(text) if found == key]
     lines = text.splitlines(keepends=True)
-    lines[number] = lines[number].replace("e", "E", 1)
+    # key_line is 1-based, so as a 0-based index it is the block's first line after the key.
+    lines[key_line] = lines[key_line].replace("e", "E", 1)
 
     problems = golden_problems({name: "".join(lines)})
 
     assert len(problems) == 1
-    assert problems[0].startswith(f"{name}:{number} {key}: sha256 ")
+    assert problems[0].startswith(f"{name}:{key_line} {key}: sha256 ")
 
 
 def test_given_a_re_indented_block_when_hashed_then_the_golden_still_holds():
