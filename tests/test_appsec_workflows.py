@@ -985,3 +985,196 @@ def test_given_a_call_with_an_empty_ref_when_pr_chat_checks_it_then_it_refuses(t
     variables = {"TL_REF": "", "TL_INPUTS": inputs}
 
     assert _check_ref(tmp_path, _ref_check(CHAT), variables) == (1, REF_MESSAGE, "")
+
+
+# ── The ref checks cannot be disarmed silently ─────────────────────────────────────────────────
+#
+# A "Check threatlint-ref" step refuses a ref only while it runs first in its job, every time,
+# under GitHub's default bash -e, with no secret in reach, and while the job that holds the
+# secrets waits for it. One added key (continue-on-error, if, shell), a move, or a job that stops
+# waiting would let a branch or a tag reach the secrets while every scenario above stays green, so
+# the structure is pinned from the text, and each mutation below, written to a copy in tmp, must
+# be reported.
+
+REF_CHECK = "Check threatlint-ref"
+REF_CHECK_JOB = {REUSABLE: "plan", CHAT: "reply"}
+REF_CHECK_ENV = {
+    REUSABLE: ["TL_REF: ${{ inputs.threatlint-ref }}"],
+    CHAT: ["TL_REF: ${{ inputs.threatlint-ref }}", "TL_INPUTS: ${{ toJSON(inputs) }}"],
+}
+STATUS_FUNCTION = re.compile(r"always\(|cancelled\(|failure\(")
+
+
+def ref_check_problems(name, workflows=WORKFLOWS):
+    """What would let the file's ref check be skipped, ignored or bypassed, from its text alone."""
+    lines = (workflows / name).read_text(encoding="utf-8").splitlines()
+    header = f"      - name: {REF_CHECK}"
+    if lines.count(header) != 1:
+        return [f"{name}: has {lines.count(header)} {REF_CHECK!r} steps instead of one"]
+    job_id = REF_CHECK_JOB[name]
+    job = [line for _, line in _job(lines, job_id)]
+    step = [line for _, line in _step(lines, REF_CHECK)]
+    problems = []
+    if _first_step(job) != header:
+        problems.append(f"{name}: {REF_CHECK!r} is not the first step of {job_id}")
+    keys = ["name", *_keys(enumerate(step[1:]), 8)]
+    if keys != ["name", "env", "run"]:
+        problems.append(f"{name}: {REF_CHECK!r} has the keys {keys} instead of name, env and run")
+    env = []
+    if "        env:" in step:
+        env = [line.strip() for _, line in _block(step, step.index("        env:"), 8)[1:]]
+    if env != REF_CHECK_ENV[name] or [line for line in step if "secrets." in line]:
+        problems.append(f"{name}: {REF_CHECK!r} reads {env} instead of {REF_CHECK_ENV[name]}")
+    # What a job or the workflow sets above the steps reaches the check too: env (a secret in
+    # reach), defaults (another shell), continue-on-error. reply's own if is fine: a skipped job
+    # checks nothing out. reply's last step holds the provider secrets; plan holds none at all.
+    head = job[: job.index("    steps:")] if "    steps:" in job else job
+    for key in ("env", "defaults", "continue-on-error"):
+        if key in _keys(enumerate(head), 4):
+            problems.append(f"{name}: {job_id} has a job-level {key}")
+    for key in ("env", "defaults"):
+        if key in _keys(enumerate(lines), 0):
+            problems.append(f"{name}: has a workflow-level {key}")
+    if [line for line in head if "secrets." in line]:
+        problems.append(f"{name}: {job_id} holds a secret above its steps")
+    if name == REUSABLE:
+        if [line for line in job if "secrets." in line]:
+            problems.append(f"{name}: {job_id} holds a secret")
+        analyze = [line for _, line in _job(lines, "analyze")]
+        if "    needs: plan" not in analyze:
+            problems.append(f"{name}: analyze does not need plan")
+        if [line for line in analyze if STATUS_FUNCTION.search(line)]:
+            problems.append(f"{name}: analyze runs whatever plan's result")
+    return problems
+
+
+def _keys(numbered, column):
+    """The mapping keys written at exactly `column`, as written; blank and comment lines skipped."""
+    return [
+        line.strip().split(":", 1)[0]
+        for _, line in numbered
+        if line.strip() and not line.lstrip().startswith("#") and _indent(line) == column
+    ]
+
+
+def _under_ref_check(text, added):
+    header = f"      - name: {REF_CHECK}\n"
+    return text.replace(header, header + added, 1)
+
+
+def _step_span(lines, name):
+    """Start and end (exclusive) of the step named `name` in keepends lines, blank lines after it
+    included."""
+    start = lines.index(f"      - name: {name}\n")
+    end = start + 1
+    while end < len(lines) and not (lines[end].strip() and _indent(lines[end]) <= 6):
+        end += 1
+    return start, end
+
+
+def _ref_check_moved_after(text, target):
+    lines = text.splitlines(keepends=True)
+    start, end = _step_span(lines, REF_CHECK)
+    moved = lines[start:end]
+    rest = lines[:start] + lines[end:]
+    _, after = _step_span(rest, target)
+    return "".join(rest[:after] + moved + rest[after:])
+
+
+_SECRET_ENV = "    env:\n      TL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n"
+REF_CHECK_MUTATIONS = [
+    *(
+        pytest.param(name, mutate, expected, id=f"{name}-{label}")
+        for name in (REUSABLE, CHAT)
+        for label, mutate, expected in [
+            (
+                "continue-on-error",
+                lambda name, text: _under_ref_check(text, "        continue-on-error: true\n"),
+                "has the keys",
+            ),
+            (
+                "if-false",
+                lambda name, text: _under_ref_check(text, "        if: false\n"),
+                "has the keys",
+            ),
+            (
+                "shell",
+                lambda name, text: _under_ref_check(text, "        shell: sh {0}\n"),
+                "has the keys",
+            ),
+            (
+                "secret-in-step-env",
+                lambda name, text: text.replace(
+                    "          TL_REF: ${{ inputs.threatlint-ref }}\n",
+                    "          TL_REF: ${{ inputs.threatlint-ref }}\n"
+                    "          TL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n",
+                    1,
+                ),
+                "reads",
+            ),
+            (
+                "moved-after-checkout",
+                lambda name, text: _ref_check_moved_after(
+                    text,
+                    {
+                        REUSABLE: "Check out Threatlint",
+                        CHAT: "Check out Threatlint (never the pull request head)",
+                    }[name],
+                ),
+                "is not the first step",
+            ),
+            (
+                "job-env",
+                lambda name, text: re.sub(
+                    r"(?m)^(  " + REF_CHECK_JOB[name] + r":\n(?:    .*\n)*?)(    steps:\n)",
+                    lambda match: match[1] + _SECRET_ENV + match[2],
+                    text,
+                    count=1,
+                ),
+                "job-level",
+            ),
+            (
+                "workflow-defaults-shell",
+                lambda name, text: text.replace(
+                    "\njobs:\n", "\ndefaults:\n  run:\n    shell: sh {0}\n\njobs:\n", 1
+                ),
+                "workflow-level",
+            ),
+        ]
+    ),
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace("    needs: plan\n", "", 1),
+        "analyze does not need plan",
+        id=f"{REUSABLE}-analyze-without-needs",
+    ),
+    pytest.param(
+        REUSABLE,
+        lambda name, text: text.replace(
+            "    if: >-\n      github.event_name",
+            "    if: >-\n      always() &&\n      github.event_name",
+            1,
+        ),
+        "analyze runs whatever",
+        id=f"{REUSABLE}-analyze-always",
+    ),
+]
+
+
+@pytest.mark.parametrize("name", [REUSABLE, CHAT])
+def test_given_a_ref_check_when_its_structure_is_read_then_nothing_can_disarm_it(name):
+    assert ref_check_problems(name) == []
+
+
+@pytest.mark.parametrize(("name", "mutate", "expected"), REF_CHECK_MUTATIONS)
+def test_given_a_disarmed_ref_check_in_a_copy_when_read_then_it_is_reported(
+    tmp_path, name, mutate, expected
+):
+    text = read(name)
+    mutated = mutate(name, text)
+    assert mutated != text
+    (tmp_path / name).write_text(mutated, encoding="utf-8", newline="\n")
+
+    problems = ref_check_problems(name, tmp_path)
+
+    assert [problem for problem in problems if expected in problem], problems
