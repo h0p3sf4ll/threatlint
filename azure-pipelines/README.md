@@ -79,9 +79,10 @@ Their parameters differ from the generic templates:
 | --- | --- | --- |
 | `gateSeverity` | `CRITICAL` | `failOnSeverity` defaults to `high`; per-agent empty string disables gating |
 | `gateMode` | `warn` | Same warn/fail choice |
-| `createWorkItems` | `false` | No generic equivalent; explicitly enable work-item creation |
+| `createWorkItems` | `false` | Not supported: `true` only logs a warning that no work items were created |
 | `minIssueSeverity` | `HIGH` | Work-item threshold, independent of gating |
 | `githubToken` | `$(System.AccessToken)` | Generic default is empty; override with a real GitHub token for GitHub Models |
+| `threatlintRepository` | `threatlint` | The alias of the Threatlint repository resource the job checks out |
 
 Analysis templates accept `provider` (`claude`, `openai`, `github-models`),
 `model`, and provider credentials (`anthropicApiKey`, `openaiApiKey`, `githubToken`).
@@ -92,6 +93,66 @@ Check the chosen YAML for its additional inputs; these are not auto-fix paramete
 their job through [`templates/internal-per-agent-job.yml`](templates/internal-per-agent-job.yml).
 That template is **internal**: do not call it from your own pipelines, because its
 parameters may change in any release. Call the per-agent file, or a generic template.
+
+### The Threatlint repository resource
+
+Each per-agent template checks out two repositories, as the generic job does:
+your source at `$(Pipeline.Workspace)/s/source` and Threatlint at
+`$(Pipeline.Workspace)/s/.threatlint` (`fetchDepth: 1`, no persisted credentials).
+The helpers (`appsec_api.py`, `gate_report.py`, the SARIF converter) and
+detect-xshell's package come from that pinned checkout, never from your
+repository. The pipeline that uses a template must therefore declare the
+resource, pinned to a reviewed commit:
+
+```yaml
+resources:
+  repositories:
+    - repository: threatlint            # or your alias, passed as threatlintRepository
+      type: github
+      name: InfoSec-Actions/threatlint
+      ref: <reviewed-commit-sha>
+      endpoint: <your-github-service-connection>
+
+jobs:
+  - template: azure-pipelines/pr-review.yml@threatlint
+    parameters:
+      anthropicApiKey: $(ANTHROPIC_API_KEY)
+```
+
+If the resource is missing, the first install step stops with
+`Threatlint was not found at <path>. Check out the Threatlint repository resource
+that the threatlintRepository parameter names (default: threatlint).`
+
+Caller values reach the scripts through each step's environment, never pasted
+into script text: `TL_MODEL` (the `model` parameter, which must match
+`^[A-Za-z0-9._:/@-]{1,120}$` or the first step fails with "Invalid model name"),
+`TL_TARGET` (red-team's `target`, threat-model's `target`, compliance-check's
+`frameworks`), `TL_DEEP` (threat-model's `deep`) and `TL_FAIL_ON`
+(detect-xshell's `failOn`). Job variables such as `TL_ROOT`, `REPORT_FILE` and
+the gate settings are read-only, and the steps that run the model or print its
+report may set no variables (`target: settableVariables: none`), so a logging
+command in model or report text cannot move them.
+
+### Migrating from an earlier per-agent template
+
+- **Resource alias.** The job checks out the resource named by
+  `threatlintRepository` (default `threatlint`). If you imported Threatlint
+  under another alias, pass it, for example `threatlintRepository: tl`;
+  otherwise Azure refuses the whole run when it is queued, because the job
+  checks out a repository alias the pipeline does not declare.
+- **Pin the resource.** A resource with no `ref`, or a branch `ref`, follows
+  that branch, so it picks up every Threatlint change as soon as it merges.
+  Pin `ref` to a reviewed commit SHA.
+- **Repository authorization.** The job now checks out a second repository.
+  The first run may pause until someone authorizes the pipeline to use the
+  resource (and, for an Azure Repos resource, the project's job-authorization
+  scope must allow it).
+- **Working directory.** Steps that read your repository run in
+  `$(Pipeline.Workspace)/s/source`; the report, SARIF and gate steps read only
+  the report and the Threatlint checkout. Scripts you copied from an older
+  template that run `.github/scripts/...` from your checkout no longer match.
+- **Work items.** `createWorkItems: true` never created work items (its writer
+  script never existed); it now logs a warning and maps no token.
 
 ## PR conversations
 
@@ -109,3 +170,21 @@ The current template does not apply the response as source patches; a generated
 PR is not proof of remediation. Review its inputs/credentials separately,
 authorize writes explicitly, and require human review. Keep it out of the
 minimal report-only setup.
+
+Its credential is scoped to the push:
+
+- the checkout keeps no credentials (`persistCredentials: false`), so the job
+  token is not in `.git/config` while the model step runs;
+- only the push and pull-request steps map `System.AccessToken`. The push copies
+  the fix branch into a fresh bare repository and pushes from there with no
+  system, user or checkout configuration, no hooks (`--no-verify`,
+  `core.hooksPath=/dev/null`), and the token as an extra header scoped to
+  `http.<Build.Repository.Uri>.extraheader` through `GIT_CONFIG_COUNT`, which
+  needs git 2.31 or later on the agent;
+- the model's reply is written to `CHANGES.md` only; it is not printed to the
+  log, and the fix step may set no pipeline variables;
+- pushing and opening the PR need an Azure Repos repository
+  (`Build.Repository.Provider` is `TfsGit`) and the build service's
+  **Contribute** and **Contribute to pull requests** permissions. Any other
+  provider, or a refused request (401, 404, 409), fails the step with an error
+  saying why.
