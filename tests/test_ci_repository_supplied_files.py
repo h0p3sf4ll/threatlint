@@ -91,28 +91,32 @@ with open(os.path.join(os.environ["PLANTED_MARKERS"], __name__ + ".ran"), "w") a
 PLANTED_NAMES = ("argparse", "secrets")
 
 # `python3 -c` puts the working directory first on sys.path, as `python3 -m` does, and reads
-# PYTHONPATH, so this import finds the same pip that `python3 -m pip` would run.
+# PYTHONPATH unless -E is given, so this import finds the same pip that `python3 -m pip` would run.
 _IMPORT_PIP = "import importlib.util as u; s = u.find_spec('pip'); s and __import__('pip')"
 
 
 def _shim(tmp_path):
-    """python3 first on PATH: `-m pip` is recorded, then `pip` is imported the way `-m` would
-    find it (the working directory first, then PYTHONPATH, then site-packages), so a planted pip/
-    package runs and writes its marker while a real pip only defines its functions, and the call
-    is answered with $PIP_STATUS. Anything else runs this interpreter, so no real pip ever
-    starts."""
+    """python3 first on PATH: `-m pip` and `-E -m pip` are recorded, then `pip` is imported the
+    way `-m` would find it (the working directory first, then PYTHONPATH unless -E is given, then
+    site-packages), so a planted pip/ package runs and writes its marker while a real pip only
+    defines its functions, and the call is answered with $PIP_STATUS. Anything else runs this
+    interpreter, so no real pip ever starts."""
     shims = tmp_path / "bin"
     shims.mkdir()
     shim = shims / "python3"
     executable = Path(sys.executable).as_posix()
     shim.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then\n'
+        'case "$1 $2 $3" in\n'
+        '"-m pip "* | "-E -m pip")\n'
+        "  flags=\n"
+        '  if [ "$1" = "-E" ]; then flags=-E; fi\n'
         '  { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
         '  ls -A > "$PIP_LOG.listing"\n'
-        f'  PYTHONDONTWRITEBYTECODE=1 "{executable}" -c "{_IMPORT_PIP}"\n'
+        f'  "{executable}" -B $flags -c "{_IMPORT_PIP}"\n'
         '  exit "${PIP_STATUS:-0}"\n'
-        "fi\n"
+        "  ;;\n"
+        "esac\n"
         f'exec "{executable}" "$@"\n',
         encoding="utf-8",
         newline="\n",
@@ -386,6 +390,36 @@ def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert [path.name for path in ci["markers"].iterdir()] == ["pip.ran"]
+
+
+# -E ignores PYTHON* variables but not the working directory, so the fake must still find it there.
+@NEEDS_BASH_AND_GIT
+def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs_pip_with_e_then_it_runs(
+    ci,
+):
+    _plant_pip(ci)
+
+    result = _run(ci, "python3 -E -m pip install openai\n")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [path.name for path in ci["markers"].iterdir()] == ["pip.ran"]
+    _, argv, _ = _pip_call(ci)
+    assert argv == ["-E", "-m", "pip", "install", "openai"]
+
+
+# The fake reads PYTHONPATH as python3 does, and ignores it under -E as python3 does.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize(("flags", "ran"), [("", ["pip.ran"]), ("-E ", [])])
+def test_given_pythonpath_names_a_planted_pip_when_the_fake_python3_runs_pip_from_elsewhere_then_e_decides(
+    ci, flags, ran
+):
+    _plant_pip(ci)
+    ci["env"]["PYTHONPATH"] = str(ci["checkout"])
+
+    result = _run(ci, f'cd "$TMPDIR" && python3 {flags}-m pip install openai\n')
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [path.name for path in ci["markers"].iterdir()] == ran
 
 
 # `python3 -m` puts the working directory first on sys.path, so pip starts in a fresh empty
