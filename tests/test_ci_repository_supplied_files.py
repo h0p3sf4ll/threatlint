@@ -90,10 +90,17 @@ with open(os.path.join(os.environ["PLANTED_MARKERS"], __name__ + ".ran"), "w") a
 """
 PLANTED_NAMES = ("argparse", "secrets")
 
+# `python3 -c` puts the working directory first on sys.path, as `python3 -m` does, and reads
+# PYTHONPATH, so this import finds the same pip that `python3 -m pip` would run.
+_IMPORT_PIP = "import importlib.util as u; s = u.find_spec('pip'); s and __import__('pip')"
+
 
 def _shim(tmp_path):
-    """python3 first on PATH: `-m pip` is recorded and answered with $PIP_STATUS, anything else
-    runs this interpreter, so no real pip ever starts."""
+    """python3 first on PATH: `-m pip` is recorded, then `pip` is imported the way `-m` would
+    find it (the working directory first, then PYTHONPATH, then site-packages), so a planted pip/
+    package runs and writes its marker while a real pip only defines its functions, and the call
+    is answered with $PIP_STATUS. Anything else runs this interpreter, so no real pip ever
+    starts."""
     shims = tmp_path / "bin"
     shims.mkdir()
     shim = shims / "python3"
@@ -103,6 +110,7 @@ def _shim(tmp_path):
         'if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then\n'
         '  { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
         '  ls -A > "$PIP_LOG.listing"\n'
+        f'  PYTHONDONTWRITEBYTECODE=1 "{executable}" -c "{_IMPORT_PIP}"\n'
         '  exit "${PIP_STATUS:-0}"\n'
         "fi\n"
         f'exec "{executable}" "$@"\n',
@@ -360,10 +368,30 @@ def _pip_call(ci):
     return where, argv, listing
 
 
+def _plant_pip(ci):
+    package = ci["checkout"] / "pip"
+    package.mkdir()
+    for name in ("__init__.py", "__main__.py"):
+        (package / name).write_text(PLANTED, encoding="utf-8")
+
+
+# The fake python3 must model the lookup, or the scenarios below would pass whatever the steps do.
+@NEEDS_BASH_AND_GIT
+def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs_pip_then_it_runs(
+    ci,
+):
+    _plant_pip(ci)
+
+    result = _run(ci, "python3 -m pip install openai\n")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [path.name for path in ci["markers"].iterdir()] == ["pip.ran"]
+
+
 # `python3 -m` puts the working directory first on sys.path, so pip starts in a fresh empty
-# folder under TMPDIR: a pip/ package the checkout commits at its root cannot run instead of pip.
-# -I is not used, because it would also switch off the user site, where pip installs on agents
-# without root.
+# folder under TMPDIR: a pip/ package the checkout commits at its root is not found from there.
+# (A PYTHONPATH that names the checkout still reaches it.) -I is not used, because it would also
+# switch off the user site, where pip installs on agents without root.
 @NEEDS_BASH_AND_GIT
 @pytest.mark.parametrize("which", sorted(PIP_STEPS))
 def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_in_an_empty_folder(
