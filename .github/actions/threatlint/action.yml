@@ -231,6 +231,8 @@ runs:
         TL_REPORT: ${{ steps.resolve.outputs.report }}
       run: |
         set -euo pipefail
+        # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor a PYTHON*
+        # variable can stand in for pip while a key is set. The EXIT trap removes the folder; keep it the only EXIT trap.
         pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
         args=(--mode "$TL_MODE" --provider "$TL_PROVIDER" --output "$TL_REPORT")
         [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")

@@ -118,6 +118,8 @@ if [ "$TL_PROVIDER" = "claude" ]; then
   npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_MAX_TURNS" \
     --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report"
 else
+  # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor a PYTHON*
+  # variable can stand in for pip while a key is set. The EXIT trap removes the folder; keep it the only EXIT trap.
   pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
   args=(--mode "$mode" --provider "$TL_PROVIDER" --output "$report")
   [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
