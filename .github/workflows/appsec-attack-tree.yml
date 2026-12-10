@@ -21,6 +21,7 @@ jobs:
     env:
       PROVIDER: ${{ vars.APPSEC_PROVIDER || 'claude' }}
       MIN_ISSUE_SEVERITY: ${{ vars.APPSEC_MIN_ISSUE_SEVERITY || 'HIGH' }}
+      # Empty or unset falls back to CRITICAL, so the gate always runs.
       GATE_SEVERITY: ${{ vars.APPSEC_GATE_SEVERITY || 'CRITICAL' }}
       # warn (default): findings are annotated and the job stays green. fail: the job fails.
       GATE_MODE: ${{ vars.APPSEC_GATE_MODE || 'warn' }}
@@ -114,7 +115,7 @@ jobs:
           sarif_file: /tmp/appsec-attack-tree.sarif
         continue-on-error: true
 
-      # ─── Gate: fail if leaf nodes ranked HIGH feasibility exist ───────────
+      # ─── Gate: warn (default) or fail on findings at or above threshold ─────
       - name: Gate on severity threshold
         if: always() && env.GATE_SEVERITY != ''
         run: |
