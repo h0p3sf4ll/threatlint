@@ -109,6 +109,7 @@ class Step:
     name: str
     script: str
     env: dict
+    cwd: str | None = None  # None: wherever the caller's bash starts
 
 
 @dataclass
@@ -119,7 +120,7 @@ class Rendered:
     steps: list = field(default_factory=list)
 
 
-def system_variables(agent_temp, source_version, pull_request=None):
+def system_variables(agent_temp, source_version, pull_request=None, workspace=None):
     found = {
         "Agent.TempDirectory": agent_temp,
         "Build.BuildId": "4242",
@@ -132,6 +133,8 @@ def system_variables(agent_temp, source_version, pull_request=None):
     if pull_request:
         found["System.PullRequest.TargetBranch"] = pull_request["target"]
         found["System.PullRequest.SourceCommitId"] = pull_request["source"]
+    if workspace:
+        found["Pipeline.Workspace"] = workspace
     return found
 
 
@@ -148,15 +151,21 @@ def render(document, stem, values, system):
         if name != "System.AccessToken"
     }
     rendered = Rendered(stem, variables, exported)
+    # A job whose checkouts name a path starts its scripts in $(Pipeline.Workspace)/s, the parent
+    # of those checkouts; a job with one plain `checkout: self` starts them in that checkout.
+    placed = any("checkout" in step and "path" in step for step in job["steps"])
+    default = run_time("$(Pipeline.Workspace)/s", variables) if placed else None
     for number, step in enumerate(job["steps"], 1):
         if "script" not in step:
             continue
+        folder = step.get("workingDirectory")
+        cwd = run_time(compile_time(folder, values), variables) if folder else default
         env = {
             name: run_time(compile_time(value, values), variables)
             for name, value in (step.get("env") or {}).items()
         }
         script = run_time(compile_time(step["script"], values), variables)
-        rendered.steps.append(Step(number, step["displayName"], script, env))
+        rendered.steps.append(Step(number, step["displayName"], script, env, cwd))
     return rendered
 
 
@@ -214,10 +223,15 @@ class Checkout:
     repo: Path
     head: str
     env: dict
+    workspace: Path  # $(Pipeline.Workspace): repo is s/source, a fake Threatlint s/.threatlint
 
 
 def make_checkout(tmp):
-    """Two commits with fixed authors and dates, so that their SHAs are the same everywhere."""
+    """Two commits with fixed authors and dates, so that their SHAs are the same everywhere.
+
+    The repository sits where a job with two checkouts puts `self` ($(Pipeline.Workspace)/s/source),
+    next to a stand-in for the Threatlint checkout (s/.threatlint) that holds empty helper scripts.
+    """
     tmp.mkdir(parents=True, exist_ok=True)
     env = base_env(tmp)
     stamp = "2026-01-01T00:00:00+00:00"
@@ -229,8 +243,12 @@ def make_checkout(tmp):
         GIT_AUTHOR_DATE=stamp,
         GIT_COMMITTER_DATE=stamp,
     )
-    repo = tmp / "source"
-    repo.mkdir()
+    repo = tmp / "s" / "source"
+    repo.mkdir(parents=True)
+    helpers = tmp / "s" / ".threatlint" / ".github" / "scripts"
+    helpers.mkdir(parents=True)
+    for name in ("appsec_api.py", "to_sarif.py", "gate_report.py"):
+        (helpers / name).write_text("", encoding="utf-8")
     git(repo, "init", "-q", "-b", "main", env=env)
     for relative, text in SOURCE_FILES.items():
         path = repo / relative
@@ -240,7 +258,7 @@ def make_checkout(tmp):
     git(repo, "commit", "-q", "-m", "Synthetic service", env=env)
     (repo / "src" / "app.py").write_text(CHANGED_APP, encoding="utf-8", newline="\n")
     git(repo, "commit", "-q", "-am", "Greet the reviewer", env=env)
-    return Checkout(repo, git(repo, "rev-parse", "HEAD", env=env), env)
+    return Checkout(repo, git(repo, "rev-parse", "HEAD", env=env), env, tmp)
 
 
 @pytest.fixture(scope="module")
@@ -404,7 +422,7 @@ def run_program(step, rendered, repo, tmp, env_base):
     result = subprocess.run(
         [sys.executable, "-"],
         input=program,
-        cwd=repo,
+        cwd=step.cwd or repo,
         env=env,
         capture_output=True,
         text=True,
@@ -440,6 +458,8 @@ def run_shell_steps(steps, rendered, repo, tmp, env_base, prelude=PRELUDE):
         exports = "".join(
             f"export {name}={shlex.quote(value)}\n" for name, value in step.env.items()
         )
+        if step.cwd:
+            exports = f"cd {shlex.quote(Path(step.cwd).as_posix())} || exit 99\n" + exports
         driver.append(
             f'export TL_CALLS={shlex.quote(base + ".calls")}\n: > "$TL_CALLS"\n'
             f"(\n{exports}{step.script}\n) > {shlex.quote(base + '.out')} 2> {shlex.quote(base + '.err')}\n"
@@ -528,7 +548,9 @@ def prepare(stem, case, tmp, checkout, pull_request=None, document=None, overrid
     else:
         values = parameter_values(document, stem, case)
     temp = agent_temp(tmp)
-    system = system_variables(temp.as_posix(), checkout.head, pull_request)
+    system = system_variables(
+        temp.as_posix(), checkout.head, pull_request, checkout.workspace.as_posix()
+    )
     return render(document, stem, values, system), values, temp
 
 
@@ -539,7 +561,9 @@ def claude_record(step, rendered, checkout, tmp):
             "# Deterministic detector\n\nNo findings.\n", encoding="utf-8"
         )
     result, request = run_program(step, rendered, checkout.repo, tmp, checkout.env)
-    normal = Normalizer(**{"agent-temp": temp, "checkout": checkout.repo})
+    normal = Normalizer(
+        **{"agent-temp": temp, "checkout": checkout.repo, "workspace": checkout.workspace}
+    )
     text = f"\n=== step {step.number}: {step.name}\n"
     text += field_text("exit", str(result.returncode))
     text += field_text("stdout", normal(result.stdout))
@@ -587,7 +611,13 @@ def shell_record(rendered, checkout, tmp):
         if state == "report present":
             report.write_text("# Report\n", encoding="utf-8")
         outcomes = run_shell_steps(steps, rendered, checkout.repo, run_tmp, checkout.env)
-        normal = Normalizer(**{"agent-temp": report.parent, "checkout": checkout.repo})
+        normal = Normalizer(
+            **{
+                "agent-temp": report.parent,
+                "checkout": checkout.repo,
+                "workspace": checkout.workspace,
+            }
+        )
         text += f"\n=== {state}\n"
         for step in steps:
             outcome = outcomes[step.number]
@@ -634,6 +664,54 @@ def test_given_a_per_agent_pipeline_when_its_shell_steps_run_with_fakes_then_arg
 
     assert "appsec_api.py" in text and "to_sarif.py" in text
     compare_golden(f"{stem}.{case}.steps.txt", text)
+
+
+def _layout_document(placed):
+    checkout = {"checkout": "self", **({"path": "s/source"} if placed else {})}
+    return {
+        "jobs": [
+            {
+                "job": "Demo",
+                "steps": [
+                    checkout,
+                    {"script": "pwd\n", "displayName": "Default"},
+                    {
+                        "script": "pwd\n",
+                        "displayName": "Placed",
+                        "workingDirectory": "$(Pipeline.Workspace)/s/source",
+                    },
+                ],
+            }
+        ]
+    }
+
+
+@pytest.mark.parametrize("placed", [True, False], ids=["checkout-with-path", "plain-checkout"])
+def test_given_a_job_layout_when_rendered_then_each_script_starts_where_azure_starts_it(
+    placed, tmp_path
+):
+    workspace = tmp_path / "ws"
+    (workspace / "s" / "source").mkdir(parents=True)
+    system = {"Pipeline.Workspace": workspace.as_posix()}
+
+    rendered = render(_layout_document(placed), "demo", {}, system)
+
+    default = (workspace / "s").as_posix() if placed else None
+    assert [step.cwd for step in rendered.steps] == [default, (workspace / "s/source").as_posix()]
+    if BASH:
+        outcomes = run_shell_steps(
+            rendered.steps,
+            rendered,
+            tmp_path,
+            tmp_path / "run",
+            {"PATH": os.environ.get("PATH", "")},
+        )
+        ends = [
+            outcomes[step.number]["stdout"].rstrip("\n").rsplit("/", 2)[-2:]
+            for step in rendered.steps
+        ]
+        assert ends[1] == ["s", "source"]
+        assert ends[0] == (["ws", "s"] if placed else [tmp_path.parent.name, tmp_path.name])
 
 
 WORK_ITEM_STEP = "Create ADO work items for findings"
