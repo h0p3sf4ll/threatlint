@@ -370,6 +370,8 @@ def run_program(step, rendered, repo, tmp, env_base):
         TL_FAKE_SDK_LOG=str(log),
         TL_FAKE_FIND=str(fakes / "find.py"),
         PATH=str(fakes / "bin") + os.pathsep + env_base["PATH"],
+        # The hosted agents run Linux with a UTF-8 locale: text I/O is UTF-8 there.
+        PYTHONUTF8="1",
     )
     result = subprocess.run(
         [sys.executable, "-"],
