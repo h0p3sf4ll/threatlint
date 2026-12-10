@@ -1045,6 +1045,10 @@ def test_given_a_call_with_an_empty_ref_when_pr_chat_checks_it_then_it_refuses(t
 
 REF_CHECK = "Check threatlint-ref"
 REF_CHECK_JOB = {REUSABLE: "plan", CHAT: "reply"}
+REF_CHECK_JOB_KEYS = {
+    REUSABLE: ["name", "runs-on", "timeout-minutes", "outputs", "steps"],
+    CHAT: ["name", "if", "runs-on", "timeout-minutes", "permissions", "steps"],
+}
 REF_CHECK_ENV = {
     REUSABLE: ["TL_REF: ${{ inputs.threatlint-ref }}"],
     CHAT: ["TL_REF: ${{ inputs.threatlint-ref }}", "TL_INPUTS: ${{ toJSON(inputs) }}"],
@@ -1076,13 +1080,18 @@ def ref_check_problems(name, workflows=WORKFLOWS):
         ]
     if env != REF_CHECK_ENV[name] or [line for line in step if "secrets." in line]:
         problems.append(f"{name}: {REF_CHECK!r} reads {env} instead of {REF_CHECK_ENV[name]}")
-    # What a job or the workflow sets above the steps reaches the check too: env (a secret in
-    # reach), defaults (another shell), continue-on-error. reply's own if is fine: a skipped job
-    # checks nothing out. reply's last step holds the provider secrets; plan holds none at all.
+    # What a job or the workflow sets reaches the check too: env (a secret in reach), defaults
+    # (another shell), continue-on-error. YAML takes a job key after the steps list as well as
+    # before it, so the job's keys are compared whole, in order, with the ones recorded: a new key
+    # fails until it is recorded here. reply's own if is fine: a skipped job checks nothing out.
+    # reply's last step holds the provider secrets; plan holds none at all.
+    job_keys = _keys(enumerate(job[1:]), 4)
+    if job_keys != REF_CHECK_JOB_KEYS[name]:
+        problems.append(
+            f"{name}: {job_id} has the job-level keys {job_keys}"
+            f" instead of {REF_CHECK_JOB_KEYS[name]}"
+        )
     head = job[: job.index("    steps:")] if "    steps:" in job else job
-    for key in ("env", "defaults", "continue-on-error"):
-        if key in _keys(enumerate(head), 4):
-            problems.append(f"{name}: {job_id} has a job-level {key}")
     for key in ("env", "defaults"):
         if key in _keys(enumerate(lines), 0):
             problems.append(f"{name}: has a workflow-level {key}")
@@ -1130,6 +1139,18 @@ def _after_ref_check(text, added):
     while not lines[end - 1].strip():
         end -= 1
     return "".join(lines[:end] + ["      # keep going\n", added] + lines[end:])
+
+
+def _after_job_steps(name, text, added):
+    """`added` written after the steps of the job that holds the ref check: job keys again."""
+    lines = text.splitlines(keepends=True)
+    start = lines.index(f"  {REF_CHECK_JOB[name]}:\n")
+    end = start + 1
+    while end < len(lines) and not (lines[end].strip() and _indent(lines[end]) <= 2):
+        end += 1
+    while not lines[end - 1].strip():
+        end -= 1
+    return "".join(lines[:end] + [added] + lines[end:])
 
 
 def _ref_check_moved_after(text, target):
@@ -1217,6 +1238,35 @@ REF_CHECK_MUTATIONS = [
                     lambda match: match[1] + _SECRET_ENV + match[2],
                     text,
                     count=1,
+                ),
+                "job-level",
+            ),
+            # YAML takes a job key written after the steps list as well as one before it.
+            (
+                "job-defaults-after-steps",
+                lambda name, text: _after_job_steps(
+                    name, text, "    defaults:\n      run:\n        shell: true {0}\n"
+                ),
+                "job-level",
+            ),
+            (
+                "job-continue-on-error-after-steps",
+                lambda name, text: _after_job_steps(name, text, "    continue-on-error: true\n"),
+                "job-level",
+            ),
+            (
+                "job-env-after-steps",
+                lambda name, text: _after_job_steps(
+                    name, text, "    env:\n      TL_KEY: ${{ secrets['ANTHROPIC_API_KEY'] }}\n"
+                ),
+                "job-level",
+            ),
+            (
+                "comment-then-job-env-after-steps",
+                lambda name, text: _after_job_steps(
+                    name,
+                    text,
+                    "  # keep going\n    env:\n      TL_KEY: ${{ secrets['ANTHROPIC_API_KEY'] }}\n",
                 ),
                 "job-level",
             ),
