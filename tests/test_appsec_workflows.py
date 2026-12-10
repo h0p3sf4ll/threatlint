@@ -11,6 +11,7 @@ Tests job has no YAML parser), except the SARIF scenarios, which run the real co
 Bash or a POSIX bash against a fake converter.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -372,6 +373,218 @@ def test_given_a_recorded_difference_that_is_gone_when_compared_then_it_must_be_
 
     assert len(problems) == 1
     assert "delete the recorded difference" in problems[0]
+
+
+# ── Text a model reads: prompt goldens ─────────────────────────────────────────────────────────
+#
+# The prompt: | and claude_args: | blocks of the model workflows are what the Claude steps hand
+# the model. They change only after the owner signs off on the exact diff. Each golden is the
+# SHA-256 of a block's value as GitHub hands it to the action (the literal block with its
+# indentation removed and one final newline), before GitHub replaces its ${{ }} expressions, so a
+# move that keeps the YAML value keeps the golden, and any other byte change fails.
+# scripts/prompt_surfaces.py does not carry these blocks: it renders what production code composes
+# and replaces canonical agent and skill text with markers, and these blocks are static workflow
+# text that no code composes, so a digest per block is the whole pin.
+
+SIGN_OFF = (
+    "Text a model reads changes only after the owner signs off on the exact diff (unified diff "
+    "and the composed prompt before and after); only then update PROMPT_GOLDENS."
+)
+MODEL_TEXT_KEYS = ("prompt", "claude_args")
+
+
+def model_text_blocks(text):
+    """Every prompt and claude_args block: {(key, line number): its value}, from text alone."""
+    lines = text.splitlines()
+    found = {}
+    for number, line in enumerate(lines):
+        match = re.fullmatch(rf"( *)({'|'.join(MODEL_TEXT_KEYS)}):[ \t]*(.*)", line)
+        if not match:
+            continue
+        column, key, indicator = len(match[1]), match[2], match[3]
+        block = []
+        for following in lines[number + 1 :]:
+            if following.strip() and _indent(following) <= column:
+                break
+            block.append(following)
+        while block and not block[-1].strip():
+            block.pop()
+        content = [row for row in block if row.strip()]
+        depth = _indent(content[0]) if content else 0
+        value = "".join(row[depth:] + "\n" for row in block)
+        # Only a clip literal block keeps the text as written; anything else is a change too.
+        found[(key, number + 1)] = value if indicator == "|" else f"{indicator}\n{value}"
+    return found
+
+
+def golden_problems(texts=None):
+    texts = texts or {}
+    seen = {}
+    lines = {}
+    for name in MODEL_WORKFLOWS:
+        for (key, number), value in model_text_blocks(texts.get(name) or read(name)).items():
+            digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+            seen.setdefault((name, key), []).append(digest)
+            lines.setdefault((name, key), []).append(number)
+    problems = []
+    for block in sorted(set(seen) | set(PROMPT_GOLDENS)):
+        found, expected = seen.get(block), PROMPT_GOLDENS.get(block)
+        if found != ([expected] if expected else None):
+            where = f"{block[0]}:{','.join(map(str, lines.get(block, [])))} {block[1]}"
+            problems.append(f"{where}: sha256 {found} instead of {expected}")
+    return problems
+
+
+PROMPT_GOLDENS = {
+    (
+        "appsec-api-security.yml",
+        "prompt",
+    ): "7917b648d97722fde8db40d571df029c2f02899154fc01b4c9f857479e0f50f1",
+    (
+        "appsec-api-security.yml",
+        "claude_args",
+    ): "4699cbe2f3af9b078a15551cfce65576b1cdf19289e091f68d15fa7b1288062f",
+    (
+        "appsec-attack-tree.yml",
+        "prompt",
+    ): "22d8d7c9f0c192efb41953bbafc03b264e96b7ee186bdd19dcc6e8081e11ebbe",
+    (
+        "appsec-attack-tree.yml",
+        "claude_args",
+    ): "90f9eb0f2715bcc6c04cb4fc1c81728b3003af27e999244569efbf54a6288a1e",
+    (
+        "appsec-auth-review.yml",
+        "prompt",
+    ): "f0562a6c15c9d87e7903615ef3d451955f4dcf4609b63a584365350963dd36da",
+    (
+        "appsec-auth-review.yml",
+        "claude_args",
+    ): "ea9245e1eedcce085ba665e75c7de3f3a74a657a56fe088443a9f30a64d3f175",
+    (
+        "appsec-chain-findings.yml",
+        "prompt",
+    ): "8859dce1de993cbd1cf25aceaf57bb752324a3f5292c9edaa9cd6119d529dab6",
+    (
+        "appsec-chain-findings.yml",
+        "claude_args",
+    ): "f9836f772a8b7c2f29541b50fe168c3cc6d760f7f025606c5561f3f98c8fe2b7",
+    (
+        "appsec-cicd-audit.yml",
+        "prompt",
+    ): "b777d1a1562c5f609dc8bd75dd639d9db4cd6d73789e259bee63a6353cad702b",
+    (
+        "appsec-cicd-audit.yml",
+        "claude_args",
+    ): "3bcf4a1180612b2592fe3272157ad96b8fba1f8047375e10be6dbc7ec2dce404",
+    (
+        "appsec-compliance-check.yml",
+        "prompt",
+    ): "d0ce58473e5c6b74002ca8d729d3d5325dc52716520ec3d46e00825d14282762",
+    (
+        "appsec-compliance-check.yml",
+        "claude_args",
+    ): "38969dec6a833bfdb5912c34e73ea43a9d0456cfdfd920f1a7ab276cda149110",
+    (
+        "appsec-dependency-audit.yml",
+        "prompt",
+    ): "d9ffdfc89cf55e17d06f04b9981404f89b5fece257859f6b23406242d22e9f6c",
+    (
+        "appsec-dependency-audit.yml",
+        "claude_args",
+    ): "9a5e5f39de6969cd7875c577b4e335d6bdda3461c02b053f7874dfc35839efe6",
+    (
+        "appsec-detect-xshell.yml",
+        "prompt",
+    ): "5bffec3005bfe5b4d8fd5c9859a383bcfe906c749e8c412318d527d4b644efeb",
+    (
+        "appsec-detect-xshell.yml",
+        "claude_args",
+    ): "feaad44101c54b8f8b0f630570f631b9235699ded90b16a5fb2e445c604b7ed6",
+    (
+        "appsec-iac-review.yml",
+        "prompt",
+    ): "773657d59ca1e3b1a80c7173de1f7f5e086eba4d1e3951ddf884f1c68c0e5110",
+    (
+        "appsec-iac-review.yml",
+        "claude_args",
+    ): "a2fd53e23dee3e9933ea234c8302da9ac3eb4f8fa84111eabc6cb67e2456455e",
+    (
+        "appsec-pr-review.yml",
+        "prompt",
+    ): "55f5a53b1de57099b435f9557bf4f954df2e6a7b81e774799a39ae6effc1cd07",
+    (
+        "appsec-pr-review.yml",
+        "claude_args",
+    ): "47e26222e469c157efcdd419b295768d5041ace1e8521de3abab72f81fa76fc0",
+    (
+        "appsec-red-team.yml",
+        "prompt",
+    ): "d5378040fa25b1b781e36051c7b980ce6b15218e0fd58f76a2a922177e58fc70",
+    (
+        "appsec-red-team.yml",
+        "claude_args",
+    ): "3d331c2e22c871e6ca26775928449cc100f43dad5c984dc96e77cc3ba38782bc",
+    (
+        "appsec-scheduled.yml",
+        "prompt",
+    ): "1686316606e16654d1a7c758bf1bf44c80680d228969972f28150936d9f22c9f",
+    (
+        "appsec-scheduled.yml",
+        "claude_args",
+    ): "98beb5b8ca6e64a53354b8a6328f4a706e2cef5b9247a3557faa7595660068ae",
+    (
+        "appsec-secrets-scan.yml",
+        "prompt",
+    ): "39ba2fb94789eaf9c1a2b427ce23ba34153a559422aabe554db0e9b34aae94d6",
+    (
+        "appsec-secrets-scan.yml",
+        "claude_args",
+    ): "87e4e8bec4d69ac16fe20df401839b0f1b5861c0db5649e3d3ff42611ce92e4c",
+    (
+        "appsec-threat-model.yml",
+        "prompt",
+    ): "b5069ff4f28b5e4dc0769fa1476d97827c66d01b9674d81cdd559ece04fc298f",
+    (
+        "appsec-threat-model.yml",
+        "claude_args",
+    ): "98beb5b8ca6e64a53354b8a6328f4a706e2cef5b9247a3557faa7595660068ae",
+}
+
+
+def test_given_the_model_workflows_when_their_model_text_is_hashed_then_it_equals_the_goldens():
+    problems = golden_problems()
+
+    assert problems == [], SIGN_OFF + "\n" + "\n".join(problems)
+
+
+def test_given_the_goldens_when_listed_then_every_model_workflow_has_a_prompt_and_its_arguments():
+    assert sorted(PROMPT_GOLDENS) == sorted(
+        (name, key) for name in MODEL_WORKFLOWS for key in MODEL_TEXT_KEYS
+    )
+
+
+@pytest.mark.parametrize("key", MODEL_TEXT_KEYS)
+def test_given_one_changed_byte_in_model_text_when_hashed_then_the_file_and_block_are_named(key):
+    name = "appsec-pr-review.yml"
+    text = read(name)
+    (number,) = [line for block, line in model_text_blocks(text) if block == key]
+    lines = text.splitlines(keepends=True)
+    lines[number] = lines[number].replace("e", "E", 1)
+
+    problems = golden_problems({name: "".join(lines)})
+
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{name}:{number} {key}: sha256 ")
+
+
+def test_given_a_re_indented_block_when_hashed_then_the_golden_still_holds():
+    name = "appsec-api-security.yml"
+    text = read(name)
+    # Every line at column 12, which holds both blocks, moves two columns right.
+    moved = re.sub(r"(?m)^( {12})(?=\S)", r"\1  ", text)
+
+    assert moved != text
+    assert golden_problems({name: moved}) == []
 
 
 # ── The chain-findings trigger ─────────────────────────────────────────────────────────────────
