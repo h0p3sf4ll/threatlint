@@ -447,7 +447,11 @@ def test_given_every_ci_entry_point_when_listed_then_the_composition_table_names
     assert sorted(units) == sorted(table)
     for key, body in units.items():
         entry = table[key]
-        installs = bool(re.search(r"pip install[^\n]*\s\.\s*$", body, re.MULTILINE))
+        # The package is installed from the checkout (".") or, in Azure, from the pinned
+        # Threatlint checkout ("$TL_ROOT").
+        installs = bool(
+            re.search(r"pip install[^\n]*\s(?:\.|\"\$TL_ROOT\")\s*$", body, re.MULTILINE)
+        )
         assert (entry.installs, entry.findings) == (installs, "--findings" in body), key
         assert KERNEL.ci_composition(entry).split(";")[0] in KERNEL.SURFACES
 

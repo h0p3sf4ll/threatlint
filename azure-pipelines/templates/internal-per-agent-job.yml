@@ -44,6 +44,9 @@ parameters:
   - name: target  # red-team's target, compliance-check's frameworks
     type: string
     default: ''
+  - name: threatlintRepository  # the alias of the Threatlint repository resource
+    type: string
+    default: threatlint
   # Fixed by each per-agent pipeline, which must pass each one that has no default.
   - name: jobName
     type: string
@@ -93,12 +96,22 @@ jobs:
       PROVIDER: ${{ parameters.provider }}
       GATE_SEVERITY: ${{ parameters.gateSeverity }}
       GATE_MODE: ${{ parameters.gateMode }}
+      TL_ROOT: $(Pipeline.Workspace)/s/.threatlint
 
     steps:
       - checkout: self
         fetchDepth: 0
+        path: s/source
+      - checkout: ${{ parameters.threatlintRepository }}
+        fetchDepth: 1
+        persistCredentials: false
+        path: s/.threatlint
 
-      - script: pip install anthropic
+      - script: |
+          if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
+            echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
+          fi
+          pip install anthropic
         displayName: Install Anthropic SDK
         condition: eq('${{ parameters.provider }}', 'claude')
 
@@ -139,6 +152,7 @@ jobs:
           print(f"Report written ({len(report):,} chars)")
           PYEOF
         displayName: Run ${{ parameters.runTitle }} (Claude)
+        workingDirectory: $(Pipeline.Workspace)/s/source
         condition: eq('${{ parameters.provider }}', 'claude')
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
@@ -146,17 +160,22 @@ jobs:
           TL_MODEL: ${{ parameters.model }}
           TL_TARGET: ${{ parameters.target }}
 
-      - script: pip install openai
+      - script: |
+          if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
+            echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
+          fi
+          pip install openai
         displayName: Install OpenAI SDK
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
 
       - script: |
-          python3 .github/scripts/appsec_api.py \
+          python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode ${{ parameters.mode }} \
             ${{ parameters.openaiOptions }}
             --output "$REPORT_FILE" \
             --model "$TL_MODEL"
         displayName: Run ${{ parameters.runTitle }} (OpenAI / GitHub Models)
+        workingDirectory: $(Pipeline.Workspace)/s/source
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
@@ -172,7 +191,7 @@ jobs:
 
       - script: |
           if [ -f "$REPORT_FILE" ]; then
-            python3 .github/scripts/to_sarif.py \
+            python3 "$TL_ROOT/.github/scripts/to_sarif.py" \
               --report "$REPORT_FILE" \
               --output "$AGENT_TEMPDIRECTORY/appsec-${{ parameters.slug }}.sarif" \
               --tool "${{ parameters.tool }}" \
@@ -190,7 +209,7 @@ jobs:
 
       - script: |
           ${{ parameters.gateGuard }}
-          python3 .github/scripts/gate_report.py \
+          python3 "$TL_ROOT/.github/scripts/gate_report.py" \
             --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: ${{ parameters.gateCondition }}

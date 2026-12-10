@@ -1,7 +1,7 @@
 # azure-pipelines/compliance-check.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": true, "frameworks": "PCI-DSS,HIPAA", "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai"}
+parameters: {"createWorkItems": true, "frameworks": "PCI-DSS,HIPAA", "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "threatlintRepository": "threatlint"}
 
-=== step 3: Run compliance check (Claude)
+=== step 4: Run compliance check (Claude)
 exit: "0"
 stdout:
   | Report written (12 chars)

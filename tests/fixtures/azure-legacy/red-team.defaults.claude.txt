@@ -1,7 +1,7 @@
 # azure-pipelines/red-team.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "CRITICAL", "model": "", "provider": "claude", "target": ""}
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "CRITICAL", "model": "", "provider": "claude", "target": "", "threatlintRepository": "threatlint"}
 
-=== step 3: Run red team (Claude)
+=== step 4: Run red team (Claude)
 exit: "0"
 stdout:
   | Report written (12 chars)

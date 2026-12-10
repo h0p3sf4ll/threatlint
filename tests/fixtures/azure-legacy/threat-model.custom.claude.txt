@@ -1,7 +1,7 @@
 # azure-pipelines/threat-model.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": true, "deep": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "target": "payments service"}
+parameters: {"createWorkItems": true, "deep": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "target": "payments service", "threatlintRepository": "threatlint"}
 
-=== step 3: Run threat model (Claude)
+=== step 4: Run threat model (Claude)
 exit: "0"
 stdout:
   | Report written (12 chars)

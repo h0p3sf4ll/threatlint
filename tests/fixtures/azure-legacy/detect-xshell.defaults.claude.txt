@@ -1,7 +1,7 @@
 # azure-pipelines/detect-xshell.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": false, "failOn": "none", "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude"}
+parameters: {"createWorkItems": false, "failOn": "none", "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
 
-=== step 6: Review *-Shell exposure (Claude)
+=== step 7: Review *-Shell exposure (Claude)
 exit: "0"
 stdout:
   | Report written (12 chars)

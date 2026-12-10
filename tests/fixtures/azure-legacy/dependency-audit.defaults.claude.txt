@@ -1,7 +1,7 @@
 # azure-pipelines/dependency-audit.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude"}
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
 
-=== step 3: Run dependency audit (Claude)
+=== step 4: Run dependency audit (Claude)
 exit: "0"
 stdout:
   | Report written (12 chars)

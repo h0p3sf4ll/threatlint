@@ -714,6 +714,37 @@ def test_given_a_job_layout_when_rendered_then_each_script_starts_where_azure_st
         assert ends[0] == (["ws", "s"] if placed else [tmp_path.parent.name, tmp_path.name])
 
 
+# The first script each path runs: the provider's SDK install, or detect-xshell's package install.
+FIRST_SCRIPTS = {"detect-xshell": ("Install Threatlint",)}
+SDK_INSTALLS = ("Install Anthropic SDK", "Install OpenAI SDK")
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_no_threatlint_checkout_when_the_first_script_runs_then_it_fails_naming_the_parameter(
+    stem, tmp_path
+):
+    own = fresh_checkout(tmp_path)
+    for helper in (own.workspace / "s" / ".threatlint" / ".github" / "scripts").iterdir():
+        helper.unlink()
+    rendered, _, _ = prepare(stem, "defaults", tmp_path, own)
+    firsts = [step for step in rendered.steps if step.name in FIRST_SCRIPTS.get(stem, SDK_INSTALLS)]
+
+    outcomes = run_shell_steps(firsts, rendered, own.repo, tmp_path, own.env)
+
+    assert len(firsts) == len(FIRST_SCRIPTS.get(stem, SDK_INSTALLS))
+    for step in firsts:
+        outcome = outcomes[step.number]
+        assert outcome["exit"] == 1, step.name
+        assert outcome["calls"] == [], step.name
+        assert outcome["stdout"] == (
+            "##vso[task.logissue type=error]Threatlint was not found at"
+            f" {(own.workspace / 's' / '.threatlint').as_posix()}. Check out the Threatlint"
+            " repository resource that the threatlintRepository parameter names"
+            " (default: threatlint).\n"
+        ), step.name
+
+
 WORK_ITEM_STEP = "Create ADO work items for findings"
 WORK_ITEM_WARNING = "##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.\n"
 

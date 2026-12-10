@@ -40,6 +40,9 @@ parameters:
   - name: frameworks
     type: string
     default: ''
+  - name: threatlintRepository
+    type: string
+    default: threatlint
 
 # The job is templates/internal-per-agent-job.yml, an internal template the per-agent
 # pipelines share: this file names the review and supplies its prompt and context files.
@@ -63,6 +66,7 @@ jobs:
       gateMode: ${{ parameters.gateMode }}
       minIssueSeverity: ${{ parameters.minIssueSeverity }}
       createWorkItems: ${{ parameters.createWorkItems }}
+      threatlintRepository: ${{ parameters.threatlintRepository }}
       target: ${{ parameters.frameworks }}
       openaiOptions: |-
         --provider "$PROVIDER" \

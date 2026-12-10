@@ -855,13 +855,6 @@ for _name in LEGACY:
         "keeps reports under $(Agent.TempDirectory)",
         "keeps reports under $AGENT_TEMPDIRECTORY",
     ]
-    # The scripts run from `checkout: self`, the caller's repository: there is no pinned
-    # Threatlint checkout, so these pipelines work only where .github/scripts exists.
-    DRIFT[(_name, "script-root")] = [
-        "runs .github/scripts/appsec_api.py",
-        "runs .github/scripts/gate_report.py",
-        "runs .github/scripts/to_sarif.py",
-    ]
 
 
 # --- The contracts, one scenario per variant and contract ---------------------------------------
@@ -941,7 +934,7 @@ def test_given_the_internal_per_agent_template_when_a_wrapper_is_read_then_each_
         assert composed != (ROOT / variant.path).read_text(encoding="utf-8")
         assert composed.count("\n") > job.count("\n"), variant.name
         assert "${{ parameters.jobName }}" not in composed, variant.name
-        assert "python3 .github/scripts/appsec_api.py \\\n" in composed, variant.name
+        assert 'python3 "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
 
 
 def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():

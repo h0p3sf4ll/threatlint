@@ -15,12 +15,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -31,12 +38,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959"
+              "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -48,7 +56,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:b53d875e91e5ae6926605a74d195470f050cbab4937b1df2817dca14fa91b71e"
+              "script": "sha256:b90d60a438691db19bb825f70991c70d52db37c282eabca982358c49d975454b",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-api-report-$(Build.BuildId)",
@@ -59,7 +68,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:f3f4e8553f90105de803c4761561d819f4563713c3e8450c3cead7ad1f066588"
+              "script": "sha256:f7114ef286caa2ff2362a5b4af6ebf15f1e78c5bf3b592394deb5191a599b360"
             },
             {
               "condition": "always()",
@@ -73,7 +82,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -86,7 +95,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-api-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-api-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -144,6 +154,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -158,12 +173,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -174,12 +196,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8"
+              "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -191,7 +214,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:fa99e6dade64478f72ea7d42190ae1ebe1153a8c745d9444a7806dbcfacb8a43"
+              "script": "sha256:d154737134d9837c490424e7e667f152c62dd09c00c5ee5bc3593a641215f684",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-auth-report-$(Build.BuildId)",
@@ -202,7 +226,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:04734d54f69d674497252c89fdf8dd5e2e85585c0e1bfc57773ebef3f40941b7"
+              "script": "sha256:3b28719a4fe24e6fb7bc31936b6fa00707a07f385290305a11e9a4b6f9743331"
             },
             {
               "condition": "always()",
@@ -216,7 +240,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -229,7 +253,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-auth-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-auth-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -287,6 +312,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -402,12 +432,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -418,12 +455,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014"
+              "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -435,7 +473,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:a53dabed17242cc71f39b8b8e7f885eab335018dfece6980ab4027689fe9d0cc"
+              "script": "sha256:08cfdacc49b68fe48f69abc37f3a8660084f21e6be55de95afb026a248d4d306",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-cicd-report-$(Build.BuildId)",
@@ -446,7 +485,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:a4108bf7c4b667f4ad5279b56c13d74258c665891ded497c16ceca25d4280c94"
+              "script": "sha256:4e02d77849bb9ff1488c038ebf7c22556ca41ce2225fa646e504bde5d9e41028"
             },
             {
               "condition": "always()",
@@ -460,7 +499,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -473,7 +512,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-cicd-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-cicd-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -531,6 +571,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -545,12 +590,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -561,12 +613,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736"
+              "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -578,7 +631,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:643a2f161deab518bfcb71ebcc334fd6c17e3c3aa209529982b077caebb04cc1"
+              "script": "sha256:02bdc599eb3d719130a2d45ebeb3f08f0c64ebcb2330961eb73ac1762aaa788c",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-compliance-report-$(Build.BuildId)",
@@ -589,7 +643,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:5df3d9b47f4ce73fad57de5c8b3caf042f900c6694d71a5bcf47c9fae600a191"
+              "script": "sha256:aaef33c540b63b5c4b6155c3498040a269be040e9da15dd51502b3f22602e8a3"
             },
             {
               "condition": "always()",
@@ -603,7 +657,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -616,7 +670,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-compliance-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-compliance-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -679,6 +734,11 @@
           "default": "",
           "name": "frameworks",
           "type": "string"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -693,12 +753,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -709,12 +776,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c"
+              "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -726,7 +794,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:a4b9de517107d01c535ef87bd148e78f5702e2f5705659c407eb73ee55a04d42"
+              "script": "sha256:f5ef4d01f40be4b9b86cd398cf007bf9e4d5f5264ea991706f741ab0f1ff6042",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-dep-report-$(Build.BuildId)",
@@ -737,7 +806,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:b98fda67887f83443b7c4247dafaea43863e7365c8ec1e9989ce7222e8ee1763"
+              "script": "sha256:0f77dda2083bb38777811a9b5b9ea76b5b00cb404f1c76498822b4f3785b9553"
             },
             {
               "condition": "always()",
@@ -751,7 +820,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -764,7 +833,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-dep-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-dep-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -822,6 +892,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -836,7 +911,14 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "1"
+              "fetchDepth": "1",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "displayName": "Use Python 3.12",
@@ -847,14 +929,15 @@
             },
             {
               "displayName": "Install Threatlint",
-              "script": "sha256:37b7dff3797883709b6b351e174f52e272bab7cac38f3520630b1672c13d411c"
+              "script": "sha256:30d80652c122083a21ea18a475cbed2d1e4c4479254204f952d110ab8751c53d"
             },
             {
               "displayName": "Run deterministic *-Shell detector",
               "env": {
                 "TL_FAIL_ON": "${{ parameters.failOn }}"
               },
-              "script": "sha256:b1d638c1b735f76c5f86a6c565b6cc81c7a35941073bc9f4cfea2d4c8a80a7b0"
+              "script": "sha256:b1d638c1b735f76c5f86a6c565b6cc81c7a35941073bc9f4cfea2d4c8a80a7b0",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -886,7 +969,8 @@
                 "PROVIDER": "${{ parameters.provider }}",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:24c710494cb45e855ca7d6a05f3fe551e03df724ee3ca86b79fa415d0a95528e"
+              "script": "sha256:712acc6509853d0809e47f29206e2866c7a0e334b6c68feccf489006b41fc9b3",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "always()",
@@ -902,7 +986,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:ca7ee08e01f20a10fb634655241aac88b92f74ec2932198024a70a4c8cda5ca6"
+              "script": "sha256:254599743491140fde2ab7f0e6e90f5a2c662ff50623e94f604952be18fefaeb"
             },
             {
               "condition": "always()",
@@ -916,7 +1000,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -930,7 +1014,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-xshell-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-xshell-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -1000,6 +1085,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -1014,12 +1104,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1030,12 +1127,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128"
+              "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1047,7 +1145,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:8924c1add62fe4e07c4746fed858813902189bd65a9abd8ce3c67826b5292bcc"
+              "script": "sha256:5d8a553eb765a9e8d4cb1537813c0a548feec0ece9495742a6793aa8ac351774",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-iac-report-$(Build.BuildId)",
@@ -1058,7 +1157,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:60f0d65f8578ff2b6bbb1a6b1d8abb81c1f65ab1ad4ca5cfee83c9b7585c7fba"
+              "script": "sha256:02c1a95362f4d3daf8ef494c54662cc4975d36ff8f15cc1faf4af37352360b5a"
             },
             {
               "condition": "always()",
@@ -1072,7 +1171,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1085,7 +1184,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-iac-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-iac-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -1143,6 +1243,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -1157,12 +1262,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1172,12 +1284,13 @@
                 "REPORT_FILE": "$(REPORT_FILE)",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651"
+              "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1188,7 +1301,8 @@
                 "PROVIDER": "${{ parameters.provider }}",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:95e8e7059c5aa3c0acd5ed3aba051c209cd953244b9b0065613aac7ae0e5d18c"
+              "script": "sha256:b929a0efd75dea6a00c4ec0daa4548f6d9a8c7fbebfceb9edd27ee2beba7f13f",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-pr-report-$(Build.BuildId)",
@@ -1199,7 +1313,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:87c404c97acbe0ba1ab1af311452efe938509033efb215f8bb7703b5624d076b"
+              "script": "sha256:e44ea77ec79f94ab5420952311e8d1edacf9d91820b8d5153c09a69c8b7c3f1c"
             },
             {
               "condition": "always()",
@@ -1213,7 +1327,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:a9cc86f048a8f2a346cfaf2a290071ba01a9b42eb9fc7a839d0f5a46d96f8ed3"
+              "script": "sha256:6168ae9456ddf1fa4773356331522be3fd834ac2755e36fdeaf84661758a6f0c"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1226,7 +1340,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-pr-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-pr-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -1284,6 +1399,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -1298,12 +1418,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1314,12 +1441,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203"
+              "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1331,7 +1459,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:7fedc9774a0689c1a2c181118ae79577b08b7b7d3069ae821dfd692ca356a691"
+              "script": "sha256:ff3d6fcc47c0d741a68d5ab19d0d3bbd39d15021530b1a1e287e4147589a4db1",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-redteam-report-$(Build.BuildId)",
@@ -1342,7 +1471,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:3fc578908f30912774799c6df202e9a975cfe15c496817a39c753518ef907ae8"
+              "script": "sha256:746a36b18aca1f5980881d7ca3a69675105c78966c6b6980d69d2c2a75522b84"
             },
             {
               "condition": "always()",
@@ -1356,7 +1485,7 @@
             {
               "condition": "always()",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:c747208e13d88450060b09c9fa8cb9bad13b314fdec04ebc7913b31c1625315b"
+              "script": "sha256:a5d32f1d58c6206268ea888829ae302e3f3e424b36142239bd3a441bd3aefb79"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1369,7 +1498,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-redteam-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-redteam-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -1432,6 +1562,11 @@
           "default": "",
           "name": "target",
           "type": "string"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -1446,12 +1581,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1462,12 +1604,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50"
+              "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1479,7 +1622,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:048d984a9d3012890aec0570cb27dc61b0908ce0bb9e32f0334433a0d881e324"
+              "script": "sha256:d46e3fccef7f46a6fbf1cf012bce0794d250983b6208704602ebf2ee77d97621",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-secrets-report-$(Build.BuildId)",
@@ -1490,7 +1634,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:dbbc48172a4ffd4ddb06386eb421f1ed41f4ac8a00e43b86040a0fd9ed5395b1"
+              "script": "sha256:f8a7f1345f75c49a66d1bf4c361b21b93de03100519b93432b4b79d311307cb7"
             },
             {
               "condition": "always()",
@@ -1504,7 +1648,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1517,7 +1661,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-secrets-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-secrets-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -1575,6 +1720,11 @@
           "default": "false",
           "name": "createWorkItems",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     },
@@ -1589,12 +1739,19 @@
           "steps": [
             {
               "checkout": "self",
-              "fetchDepth": "0"
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:b527c9c2fda2caedbe43d8266ffa5b71134a17d2de5c99bfad238db90587868d"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1606,12 +1763,13 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:b90241eeced95bf9020dbed3e5b868ded3a3f2dca2a477cb3c7d100ad68b17f5"
+              "script": "sha256:b90241eeced95bf9020dbed3e5b868ded3a3f2dca2a477cb3c7d100ad68b17f5",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:582544393a65497fc66153c845db0efdf6246efca4fe49a0884c7486288722d8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1624,7 +1782,8 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:9c25a2ab6c95883ca4915ea818ee9de089b54e319d8a8fac0763a34fe474215c"
+              "script": "sha256:2b4448acd9fa21c1cce3b71472c924b3c99ad07f4488273d82a7a3fc60fe63dd",
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
             },
             {
               "artifact": "appsec-threat-report-$(Build.BuildId)",
@@ -1635,7 +1794,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:7a186115ddc8b68e36aaa186ba160cd8fc597293a1be4f657b64092faf7d861b"
+              "script": "sha256:7fd958a14865e991bcf29b746df06db7aa03b43e954c7db7d1c38bb404762fb9"
             },
             {
               "condition": "always()",
@@ -1649,7 +1808,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1662,7 +1821,8 @@
             "GATE_MODE": "${{ parameters.gateMode }}",
             "GATE_SEVERITY": "${{ parameters.gateSeverity }}",
             "PROVIDER": "${{ parameters.provider }}",
-            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-threat-report.md"
+            "REPORT_FILE": "$(Agent.TempDirectory)/appsec-threat-report.md",
+            "TL_ROOT": "$(Pipeline.Workspace)/s/.threatlint"
           }
         }
       ],
@@ -1730,6 +1890,11 @@
           "default": "false",
           "name": "deep",
           "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
         }
       ]
     }

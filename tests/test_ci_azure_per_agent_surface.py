@@ -506,10 +506,65 @@ def test_given_the_surface_golden_when_read_then_it_records_each_part_of_every_p
         (job,) = recorded["jobs"]
         assert {"job", "displayName", "pool", "timeoutInMinutes", "steps"} <= set(job), path
         assert all("displayName" in step for step in job["steps"] if "checkout" not in step), path
+        # self first; a per-agent pipeline then checks out the pinned Threatlint resource.
         checkouts = [step for step in job["steps"] if "checkout" in step]
-        assert checkouts == job["steps"][:1], path
+        assert checkouts == job["steps"][: len(checkouts)], path
+        assert checkouts[0]["checkout"] == "self", path
+        assert len(checkouts) == (1 if path.endswith("/auto-fix.yml") else 2), path
         published = [step for step in job["steps"] if "publish" in step]
         assert published and all("artifact" in step for step in published), path
+
+
+SOURCE_FOLDER = "$(Pipeline.Workspace)/s/source"
+THREATLINT_CHECKOUT = {
+    "checkout": "${{ parameters.threatlintRepository }}",
+    "fetchDepth": "1",
+    "persistCredentials": "false",
+    "path": "s/.threatlint",
+}
+
+
+def _reads_the_repository(script):
+    """A script that reads the caller's files: a Claude program that builds context or a diff,
+    appsec_api.py, or the deterministic detector."""
+    if "threatlint detect-xshell" in script or re.search(r"python3 \S*appsec_api\.py", script):
+        return True
+    return "python3 - <<" in script and ("['git'" in script or "inside_checkout(" in script)
+
+
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_a_per_agent_pipeline_when_read_then_its_helpers_come_from_the_pinned_threatlint_checkout(
+    stem,
+):
+    document = pipeline_document(stem)
+    (job,) = document["jobs"]
+    declared = {parameter["name"]: parameter for parameter in document["parameters"]}
+    scripts = [step for step in job["steps"] if "script" in step]
+
+    assert declared["threatlintRepository"] == {
+        "name": "threatlintRepository",
+        "type": "string",
+        "default": "threatlint",
+    }
+    # self at s/source, then the Threatlint resource at s/.threatlint without credentials, both
+    # before any script runs.
+    assert {key: job["steps"][0][key] for key in ("checkout", "path")} == {
+        "checkout": "self",
+        "path": "s/source",
+    }
+    assert job["steps"][1] == THREATLINT_CHECKOUT
+    assert job["variables"]["TL_ROOT"] == "$(Pipeline.Workspace)/s/.threatlint"
+    for step in scripts:
+        name = step["displayName"]
+        helpers = re.findall(r"python3 (\"?[^\s\"]+\.py)", step["script"])
+        assert all(helper.startswith('"$TL_ROOT/.github/scripts/') for helper in helpers), name
+        # Only a step that reads the repository runs in it.
+        reads = _reads_the_repository(step["script"])
+        assert (step.get("workingDirectory") == SOURCE_FOLDER) is reads, name
+        assert "pip install --quiet ." not in step["script"], name
+    if stem == "detect-xshell":
+        (install,) = [step for step in scripts if step["displayName"] == "Install Threatlint"]
+        assert install["script"].endswith('python3 -m pip install --quiet "$TL_ROOT"\n')
 
 
 def test_given_chain_findings_usage_note_when_read_then_each_job_id_it_names_still_exists():

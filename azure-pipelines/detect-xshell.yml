@@ -44,6 +44,9 @@ parameters:
   - name: createWorkItems
     type: boolean
     default: false
+  - name: threatlintRepository
+    type: string
+    default: threatlint
 
 jobs:
   - job: AppsecDetectXShell
@@ -57,17 +60,27 @@ jobs:
       PROVIDER: ${{ parameters.provider }}
       GATE_SEVERITY: ${{ parameters.gateSeverity }}
       GATE_MODE: ${{ parameters.gateMode }}
+      TL_ROOT: $(Pipeline.Workspace)/s/.threatlint
 
     steps:
       - checkout: self
         fetchDepth: 1
+        path: s/source
+      - checkout: ${{ parameters.threatlintRepository }}
+        fetchDepth: 1
+        persistCredentials: false
+        path: s/.threatlint
 
       - task: UsePythonVersion@0
         inputs:
           versionSpec: '3.12'
         displayName: Use Python 3.12
 
-      - script: python3 -m pip install --quiet .
+      - script: |
+          if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
+            echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
+          fi
+          python3 -m pip install --quiet "$TL_ROOT"
         displayName: Install Threatlint
 
       - script: |
@@ -75,6 +88,7 @@ jobs:
           if [ -n "$TL_FAIL_ON" ] && [ "$TL_FAIL_ON" != "none" ]; then args+=(--fail-on "$TL_FAIL_ON"); fi
           threatlint detect-xshell "${args[@]}"
         displayName: Run deterministic *-Shell detector
+        workingDirectory: $(Pipeline.Workspace)/s/source
         env:
           TL_FAIL_ON: ${{ parameters.failOn }}
 
@@ -129,13 +143,14 @@ jobs:
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
 
       - script: |
-          python3 .github/scripts/appsec_api.py \
+          python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode detect-xshell \
             --provider "$PROVIDER" \
             --findings "$DETECTOR_REPORT" \
             --output "$REPORT_FILE" \
             --model "$TL_MODEL"
         displayName: Review *-Shell exposure (OpenAI / GitHub Models)
+        workingDirectory: $(Pipeline.Workspace)/s/source
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
@@ -157,7 +172,7 @@ jobs:
 
       - script: |
           if [ -f "$REPORT_FILE" ]; then
-            python3 .github/scripts/to_sarif.py \
+            python3 "$TL_ROOT/.github/scripts/to_sarif.py" \
               --report "$REPORT_FILE" \
               --output "$AGENT_TEMPDIRECTORY/appsec-xshell.sarif" \
               --tool "appsec-xshell-detector" \
@@ -175,7 +190,7 @@ jobs:
 
       - script: |
           if [ ! -f "$REPORT_FILE" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi
-          python3 .github/scripts/gate_report.py \
+          python3 "$TL_ROOT/.github/scripts/gate_report.py" \
             --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
