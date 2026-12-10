@@ -33,7 +33,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run API security review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -56,7 +56,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run API security review (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -226,7 +226,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run auth review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -249,7 +249,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run auth review (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -533,7 +533,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run CI/CD audit (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -556,7 +556,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run CI/CD audit (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -726,7 +726,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run compliance check (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -749,7 +749,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run compliance check (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -924,7 +924,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run dependency audit (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -947,7 +947,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run dependency audit (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -1147,7 +1147,7 @@
                 "REPORT_FILE": "$(REPORT_FILE)",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:84add62ea1d5c8eddfc71d2f8bd65bb7c64ea59f7ad16caf82e6681f796c9bd8",
+              "script": "sha256:34a16b1451086bbb647f972d5fd671207eda6bfd64fe37c337bbeeb85d402351",
               "target": {
                 "settableVariables": "none"
               }
@@ -1166,7 +1166,7 @@
                 "PROVIDER": "${{ parameters.provider }}",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:17c47435dc347ba0d95cb7c984692a4c3f81cc0cd1316ff4c84a3d03d22060aa",
+              "script": "sha256:7995dc912f094b59e4dd255f22b4295497407f1ca43461b7899cbf88ef3454ea",
               "target": {
                 "settableVariables": "none"
               },
@@ -1349,7 +1349,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run IaC review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -1372,7 +1372,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run IaC review (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -1542,7 +1542,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run PR security review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -1564,7 +1564,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run PR security review (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -1733,7 +1733,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run red team (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -1756,7 +1756,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run red team (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -1931,7 +1931,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run secrets scan (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -1954,7 +1954,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run secrets scan (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
@@ -2124,7 +2124,7 @@
               "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
             },
             {
-              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
               "displayName": "Run threat model (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
@@ -2148,7 +2148,7 @@
               "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
             },
             {
-              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
               "displayName": "Run threat model (OpenAI / GitHub Models)",
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",

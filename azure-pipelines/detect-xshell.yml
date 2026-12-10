@@ -126,7 +126,12 @@ jobs:
           # and every folder under it off sys.path: a module there (anthropic.py, subprocess.py) must
           # not run with the API key. Not python3 -I, which would also drop the user site, where pip
           # may have installed anthropic.
-          import os
+          import os, re
+          # Install Threatlint's model-name check, again: this step also runs after a failed step
+          # (the detector fails the job under failOn), so it cannot rely on succeeded().
+          if os.environ.get('TL_MODEL') and not re.fullmatch(r'[A-Za-z0-9._:/@-]{1,120}', os.environ['TL_MODEL']):
+              print('##vso[task.logissue type=error]Invalid model name')
+              sys.exit(1)
           import anthropic
           from threatlint.skills import agent_prompt
 
@@ -169,6 +174,8 @@ jobs:
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
 
       - script: |
+          # Install Threatlint's model-name check, again: this step also runs after a failed step.
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
           python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode detect-xshell \
             --provider "$PROVIDER" \

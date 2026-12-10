@@ -169,7 +169,7 @@ jobs:
           PYEOF
         displayName: Run ${{ parameters.runTitle }} (Claude)
         workingDirectory: $(Pipeline.Workspace)/s/source
-        condition: eq('${{ parameters.provider }}', 'claude')
+        condition: and(succeeded(), eq('${{ parameters.provider }}', 'claude'))
         target:
           settableVariables: none  # its output can carry model or caller text
         env:
@@ -197,7 +197,7 @@ jobs:
             --model="$TL_MODEL"
         displayName: Run ${{ parameters.runTitle }} (OpenAI / GitHub Models)
         workingDirectory: $(Pipeline.Workspace)/s/source
-        condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+        condition: and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))
         target:
           settableVariables: none  # its output can carry model or caller text
         env:

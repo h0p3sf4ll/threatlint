@@ -836,6 +836,190 @@ def test_given_a_model_name_when_the_first_script_runs_then_only_the_steps_templ
         assert list(run.rglob("pwned")) == []
 
 
+_CONDITION_TOKEN = re.compile(
+    r"\s*(?:'(?P<string>(?:[^']|'')*)'|variables\['(?P<variable>[^']+)'\]"
+    r"|(?P<function>[A-Za-z]+)\(|(?P<punctuation>[,)]))"
+)
+
+
+def condition_holds(text, variables, job_succeeded):
+    """A step's condition as Azure evaluates it when the step is about to start.
+
+    Only what these files use: string literals, variables['X'] (names ignore case; an undefined
+    one is ''), always(), succeeded() and failed() (the job's state so far), and(), or(), not(),
+    and eq(), ne() and in(), which compare strings ignoring case. Anything else is refused.
+    """
+    lookup = {name.lower(): value for name, value in variables.items()}
+    tokens, position = [], 0
+    while text[position:].strip():
+        found = _CONDITION_TOKEN.match(text, position)
+        assert found, f"a condition the emulator does not read: {text}"
+        position = found.end()
+        if found["string"] is not None:
+            tokens.append(("value", found["string"].replace("''", "'")))
+        elif found["variable"] is not None:
+            tokens.append(("value", lookup.get(found["variable"].lower(), "")))
+        elif found["function"]:
+            tokens.append(("function", found["function"]))
+        else:
+            tokens.append((found["punctuation"], None))
+
+    def truth(value):
+        return value if isinstance(value, bool) else value != ""
+
+    def same(left, right):
+        return str(left).lower() == str(right).lower()
+
+    functions = {
+        "always": lambda: True,
+        "succeeded": lambda: job_succeeded,
+        "failed": lambda: not job_succeeded,
+        "and": lambda *values: all(truth(value) for value in values),
+        "or": lambda *values: any(truth(value) for value in values),
+        "not": lambda value: not truth(value),
+        "eq": same,
+        "ne": lambda left, right: not same(left, right),
+        "in": lambda value, *options: any(same(value, option) for option in options),
+    }
+
+    def evaluate(at):
+        kind, value = tokens[at]
+        if kind == "value":
+            return value, at + 1
+        assert kind == "function" and value in functions, f"not emulated: {value} in {text}"
+        arguments, at = [], at + 1
+        while tokens[at][0] != ")":
+            argument, at = evaluate(at)
+            arguments.append(argument)
+            if tokens[at][0] == ",":
+                at += 1
+        return functions[value](*arguments), at + 1
+
+    result, end = evaluate(0)
+    assert end == len(tokens), f"a condition the emulator does not read: {text}"
+    return truth(result)
+
+
+# (condition, the job has succeeded so far, GATE_SEVERITY, holds)
+CONDITION_SAMPLES = [
+    ("always()", False, "", True),
+    ("succeeded()", False, "", False),
+    ("failed()", False, "", True),
+    ("and(succeeded(), eq('claude', 'Claude'))", True, "", True),
+    ("and(succeeded(), in('openai', 'openai', 'github-models'))", False, "", False),
+    ("in('none', 'openai', 'github-models')", True, "", False),
+    ("and(always(), ne(variables['GATE_SEVERITY'], ''))", False, "HIGH", True),
+    ("and(always(), ne(variables['gate_severity'], ''))", True, "", False),
+    ("and(always(), eq('False', 'true'))", True, "", False),
+    ("or(failed(), not(eq('it''s', 'it''s')))", True, "", False),
+]
+
+
+@pytest.mark.parametrize("condition, succeeded, gate, holds", CONDITION_SAMPLES)
+def test_given_a_step_condition_when_the_emulator_evaluates_it_then_it_reads_as_azure_does(
+    condition, succeeded, gate, holds
+):
+    assert condition_holds(condition, {"GATE_SEVERITY": gate}, succeeded) is holds
+
+
+def run_job(stem, rendered, values, own, tmp):
+    """Every step in order, each started only when its condition holds (succeeded() when it has
+    none), as the agent does: a Claude program runs with the fake SDK, any other script step with
+    the recording fakes, and any other step succeeds. Returns {name: outcome} for the steps that
+    started and the SDK requests made."""
+    (job,) = pipeline_document(stem, values)["jobs"]
+    scripts = {step.number: step for step in rendered.steps}
+    job_succeeded, started, requests = True, {}, []
+    for number, step in enumerate(job["steps"], 1):
+        condition = compile_time(step.get("condition", "succeeded()"), values)
+        if not condition_holds(condition, rendered.variables, job_succeeded):
+            continue
+        outcome = {"exit": 0, "stdout": "", "calls": []}
+        if number in scripts and HEREDOC.fullmatch(scripts[number].script):
+            run = tmp / f"program-{number}"
+            run.mkdir()
+            result, request = run_program(scripts[number], rendered, own.repo, run, own.env)
+            outcome = {"exit": result.returncode, "stdout": result.stdout, "calls": []}
+            requests += [request] if request is not None else []
+        elif number in scripts:
+            outcome = run_shell_steps([scripts[number]], rendered, own.repo, tmp, own.env)[number]
+        started[step.get("displayName", "")] = outcome
+        if outcome["exit"] and str(step.get("continueOnError", "false")).lower() != "true":
+            job_succeeded = False
+    return started, requests
+
+
+# A step that runs the model: the Claude program, or appsec_api.py with a mode.
+RUNS_THE_MODEL = re.compile(r"anthropic\.Anthropic\(|appsec_api\.py\" \\\n +--mode")
+# detect-xshell's model steps also start after its detector fails the job (failOn), so they check
+# the model name again themselves; every other per-agent job's model steps need succeeded().
+CHECKS_AGAIN = {"detect-xshell"}
+
+
+def _model_run(stem, provider, model, tmp_path):
+    own = fresh_checkout(tmp_path)
+    rendered, values, _ = prepare(
+        stem, "defaults", tmp_path, own, overrides={"model": model, "provider": provider}
+    )
+    if "DETECTOR_REPORT" in rendered.variables:
+        Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
+    model_steps = [step.name for step in rendered.steps if RUNS_THE_MODEL.search(step.script)]
+    started, requests = run_job(stem, rendered, values, own, tmp_path)
+    calls = [call for outcome in started.values() for call in outcome["calls"]]
+    provider_calls = [call for call in calls if any("appsec_api.py" in part for part in call)]
+    return model_steps, started, requests, provider_calls
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_a_refused_model_name_when_the_job_runs_then_no_model_is_called(
+    stem, provider, tmp_path
+):
+    # The model check sits in the first script of each path. Azure leaves out the implicit
+    # succeeded() of a step that has a condition of its own, so a model step's condition says
+    # succeeded() itself, or (detect-xshell) the step checks the model name again.
+    model_steps, started, requests, provider_calls = _model_run(
+        stem, provider, REFUSED_MODELS[0], tmp_path
+    )
+
+    assert len(model_steps) == 2, model_steps
+    assert requests == []
+    assert provider_calls == []
+    ran = {name: started[name] for name in model_steps if name in started}
+    if stem in CHECKS_AGAIN:
+        assert len(ran) == 1, ran
+        for outcome in ran.values():
+            assert outcome["exit"] == 1
+            assert outcome["stdout"] == "##vso[task.logissue type=error]Invalid model name\n"
+    else:
+        assert ran == {}
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_an_accepted_model_name_when_the_job_runs_then_the_providers_model_step_calls_it(
+    stem, provider, tmp_path
+):
+    # The walk above is not vacuous: with a name the check accepts, the provider's model step
+    # starts and calls the model.
+    model_steps, started, requests, provider_calls = _model_run(
+        stem, provider, "claude-opus-5-5", tmp_path
+    )
+
+    assert [name for name in model_steps if name in started] == [
+        name for name in model_steps if ("(Claude)" in name) is (provider == "claude")
+    ]
+    if provider == "claude":
+        assert [request["model"] for request in requests] == ["claude-opus-5-5"]
+        assert provider_calls == []
+    else:
+        assert requests == []
+        (call,) = provider_calls
+        assert "--model=claude-opus-5-5" in call
+
+
 @pytest.mark.parametrize("stem", PER_AGENT)
 def test_given_a_per_agent_pipeline_when_its_model_check_is_read_then_it_is_the_steps_template_one(
     stem,
@@ -1141,7 +1325,12 @@ def provider_parser():
 
 
 def hostile_values(stem):
-    return dict.fromkeys(FREE_TEXT | EXTRA_FREE_TEXT.get(stem, set()), HOSTILE)
+    values = dict.fromkeys(FREE_TEXT | EXTRA_FREE_TEXT.get(stem, set()), HOSTILE)
+    if stem in CHECKS_AGAIN:
+        # Its model steps check the name themselves and stop on this one: the model is a name the
+        # check accepts that starts with a dash.
+        values["model"] = ACCEPTED_MODELS[-1]
+    return values
 
 
 def planted_markers(*folders):
@@ -1167,14 +1356,15 @@ def test_given_hostile_parameter_values_when_the_shell_steps_run_then_each_arriv
     calls = [call for outcome in outcomes.values() for call in outcome["calls"]]
     (provider,) = [call for call in calls if call[1].endswith("appsec_api.py")]
     (gate,) = [call for call in calls if call[1].endswith("gate_report.py")]
+    model = hostile_values(stem)["model"]
     assert planted_markers(own.repo, tmp_path) == []
-    assert attached(provider, "--model") == [HOSTILE]
+    assert attached(provider, "--model") == [model]
     assert gate[gate.index("--severity") + 1] == HOSTILE
     if stem in TARGET_PARAMETER:
         assert attached(provider, "--target") == [HOSTILE]
     # appsec_api.py's own parser reads the value whole: its leading --output= never moves the report.
     _, parsed = provider_parser()(provider[2:])
-    assert parsed.model == HOSTILE
+    assert parsed.model == model
     assert parsed.output == rendered.variables["REPORT_FILE"]
     assert parsed.target == (HOSTILE if stem in TARGET_PARAMETER else "")
 
@@ -1193,7 +1383,7 @@ def test_given_hostile_parameter_values_when_the_claude_step_runs_then_each_arri
 
     assert result.returncode == 0, result.stderr
     assert planted_markers(own.repo, tmp_path) == []
-    assert request["model"] == HOSTILE
+    assert request["model"] == hostile_values(stem)["model"]
     if stem in TARGET_PARAMETER:
         assert HOSTILE in request["messages"][0]["content"]
 
