@@ -637,15 +637,10 @@ def test_given_a_wrapper_when_its_model_text_is_read_then_azure_has_nothing_to_e
 
     model_text = "\n".join(passed[name] for name in ("system", "context", "prompt"))
 
-    # Azure expands a $(Name) macro anywhere in a script, so text the model reads must hold none;
-    # the only expressions in it are the wrapper's own parameters, where they stood before.
-    unexpected = [
-        found
-        for found in azure_expansions(model_text)
-        if EXPRESSION.fullmatch(found) is None
-        or EXPRESSION.fullmatch(found)[1] not in {"frameworks", "target"}
-    ]
-    assert unexpected == []
+    # Azure expands a $(Name) macro anywhere in a script, and a caller's value pasted into the
+    # program could break out of its string: text the model reads holds no macro and no
+    # expression. Caller values (red-team's target, compliance-check's frameworks) come from env.
+    assert azure_expansions(model_text) == []
 
 
 @pytest.mark.parametrize(

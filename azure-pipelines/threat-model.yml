@@ -90,8 +90,8 @@ jobs:
                   with open(fname, errors='replace') as f:
                       context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
 
-          target = '${{ parameters.target }}' or 'auto-discover and select highest-risk component'
-          mode = 'AGGRESSIVE DEEP-DIVE ' if '${{ parameters.deep }}' == 'True' else ''
+          target = os.environ.get('TL_TARGET', '') or 'auto-discover and select highest-risk component'
+          mode = 'AGGRESSIVE DEEP-DIVE ' if os.environ.get('TL_DEEP', '').lower() == 'true' else ''
           prompt = f"""Target: {target}\n\n## Repository Context\n{context}\n\n
           You are performing a {mode}threat model of this repository. Produce a two-tier Markdown
           threat model: TIER 1 with Risk Posture, Finding Summary table (Severity/Count/CONFIRMED/
@@ -103,7 +103,7 @@ jobs:
 
           client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
           message = client.messages.create(
-              model='${{ parameters.model }}' or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              model=os.environ.get('TL_MODEL') or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
               max_tokens=8192,
               system='You are an expert application security engineer. Apply aggressive posture.',
               messages=[{'role': 'user', 'content': prompt}]
@@ -118,6 +118,9 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           REPORT_FILE: $(REPORT_FILE)
+          TL_MODEL: ${{ parameters.model }}
+          TL_TARGET: ${{ parameters.target }}
+          TL_DEEP: ${{ parameters.deep }}
 
       - script: pip install openai
         displayName: Install OpenAI SDK
@@ -125,13 +128,13 @@ jobs:
 
       - script: |
           DEEP_FLAG=""
-          if [ "${{ parameters.deep }}" = "True" ]; then DEEP_FLAG="--deep"; fi
+          case "$TL_DEEP" in [Tt][Rr][Uu][Ee]) DEEP_FLAG="--deep" ;; esac
           python3 .github/scripts/appsec_api.py \
             --mode threat-model \
             --provider "$PROVIDER" \
-            --target "${{ parameters.target }}" \
-            --output "$(REPORT_FILE)" \
-            --model "${{ parameters.model }}" \
+            --target "$TL_TARGET" \
+            --output "$REPORT_FILE" \
+            --model "$TL_MODEL" \
             $DEEP_FLAG
         displayName: Run threat model (OpenAI / GitHub Models)
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
@@ -139,6 +142,9 @@ jobs:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
           PROVIDER: ${{ parameters.provider }}
+          TL_MODEL: ${{ parameters.model }}
+          TL_TARGET: ${{ parameters.target }}
+          TL_DEEP: ${{ parameters.deep }}
 
       - publish: $(REPORT_FILE)
         artifact: appsec-threat-report-$(Build.BuildId)
@@ -146,12 +152,12 @@ jobs:
         condition: always()
 
       - script: |
-          if [ -f "$(REPORT_FILE)" ]; then
+          if [ -f "$REPORT_FILE" ]; then
             python3 .github/scripts/to_sarif.py \
-              --report "$(REPORT_FILE)" \
-              --output "$(Agent.TempDirectory)/appsec-threat.sarif" \
+              --report "$REPORT_FILE" \
+              --output "$AGENT_TEMPDIRECTORY/appsec-threat.sarif" \
               --tool "appsec-threat-modeler" \
-              --commit-sha "$(Build.SourceVersion)"
+              --commit-sha "$BUILD_SOURCEVERSION"
           fi
         displayName: Convert report to SARIF
         condition: always()
@@ -164,9 +170,9 @@ jobs:
           artifactName: CodeAnalysisLogs
 
       - script: |
-          if [ ! -f "$(REPORT_FILE)" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi
+          if [ ! -f "$REPORT_FILE" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi
           python3 .github/scripts/gate_report.py \
-            --report "$(REPORT_FILE)" --severity "$(GATE_SEVERITY)" --mode "$(GATE_MODE)"
+            --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
 

@@ -8,7 +8,7 @@ env: {}
 env: {}
 
 === step 5: Run API security review (OpenAI / GitHub Models)
-env: {"GH_TOKEN": "test-github-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "openai"}
+env: {"GH_TOKEN": "test-github-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "openai", "TL_MODEL": "custom-model-1", "TL_TARGET": ""}
 
 === step 7: Convert report to SARIF
 env: {}

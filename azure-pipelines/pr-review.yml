@@ -92,7 +92,7 @@ jobs:
 
           client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
           message = client.messages.create(
-              model=os.environ.get('APPSEC_MODEL', 'claude-opus-5-5') if '${{ parameters.model }}' == '' else '${{ parameters.model }}',
+              model=os.environ.get('APPSEC_MODEL', 'claude-opus-5-5') if os.environ.get('TL_MODEL', '') == '' else os.environ['TL_MODEL'],
               max_tokens=8192,
               system='You are an expert application security engineer. Apply aggressive posture.',
               messages=[{'role': 'user', 'content': prompt}]
@@ -107,6 +107,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           REPORT_FILE: $(REPORT_FILE)
+          TL_MODEL: ${{ parameters.model }}
 
       # ─── OpenAI / GitHub Models ──────────────────────────────────────────
       - script: pip install openai
@@ -114,20 +115,21 @@ jobs:
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
 
       - script: |
-          BASE=$(git merge-base HEAD origin/$(System.PullRequest.TargetBranch) 2>/dev/null || echo "HEAD~1")
+          BASE=$(git merge-base HEAD "origin/$SYSTEM_PULLREQUEST_TARGETBRANCH" 2>/dev/null || echo "HEAD~1")
           python3 .github/scripts/appsec_api.py \
             --mode pr-review \
             --provider "$PROVIDER" \
             --base "$BASE" \
-            --head "$(Build.SourceVersion)" \
-            --output "$(REPORT_FILE)" \
-            --model "${{ parameters.model }}"
+            --head "$BUILD_SOURCEVERSION" \
+            --output "$REPORT_FILE" \
+            --model "$TL_MODEL"
         displayName: Run PR security review (OpenAI / GitHub Models)
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
           PROVIDER: ${{ parameters.provider }}
+          TL_MODEL: ${{ parameters.model }}
 
       # ─── Upload report artifact ──────────────────────────────────────────
       - publish: $(REPORT_FILE)
@@ -137,12 +139,12 @@ jobs:
 
       # ─── SARIF upload to Azure DevOps Advanced Security ──────────────────
       - script: |
-          if [ -f "$(REPORT_FILE)" ]; then
+          if [ -f "$REPORT_FILE" ]; then
             python3 .github/scripts/to_sarif.py \
-              --report "$(REPORT_FILE)" \
-              --output "$(Agent.TempDirectory)/appsec-pr.sarif" \
+              --report "$REPORT_FILE" \
+              --output "$AGENT_TEMPDIRECTORY/appsec-pr.sarif" \
               --tool "appsec-code-reviewer" \
-              --commit-sha "$(Build.SourceVersion)"
+              --commit-sha "$BUILD_SOURCEVERSION"
           fi
         displayName: Convert report to SARIF
         condition: always()
@@ -156,14 +158,14 @@ jobs:
 
       # ─── Gate ────────────────────────────────────────────────────────────
       - script: |
-          if [ ! -f "$(REPORT_FILE)" ]; then
+          if [ ! -f "$REPORT_FILE" ]; then
             echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."
             exit 0
           fi
           python3 .github/scripts/gate_report.py \
-            --report "$(REPORT_FILE)" \
-            --severity "$(GATE_SEVERITY)" \
-            --mode "$(GATE_MODE)"
+            --report "$REPORT_FILE" \
+            --severity "$GATE_SEVERITY" \
+            --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
 

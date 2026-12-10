@@ -64,11 +64,12 @@ jobs:
       gateMode: ${{ parameters.gateMode }}
       minIssueSeverity: ${{ parameters.minIssueSeverity }}
       createWorkItems: ${{ parameters.createWorkItems }}
+      target: ${{ parameters.target }}
       openaiOptions: |-
         --provider "$PROVIDER" \
-          --target "${{ parameters.target }}" \
+          --target "$TL_TARGET" \
       gateGuard: |-
-        if [ -z "$(GATE_SEVERITY)" ] || [ ! -f "$(REPORT_FILE)" ]; then
+        if [ -z "$GATE_SEVERITY" ] || [ ! -f "$REPORT_FILE" ]; then
           echo "Gate disabled or no report — skipping."; exit 0
         fi
       gateCondition: always()
@@ -80,7 +81,7 @@ jobs:
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
       prompt: |-
-        target = '${{ parameters.target }}'
+        target = os.environ.get('TL_TARGET', '')
         focus = f"Focus specifically on: {target}" if target else ''
         prompt = f"""## Repository Context\n{context}\n\n{focus}
         You are performing an adversarial red-team analysis of this repository. Generate 5

@@ -8,7 +8,7 @@ env: {}
 env: {}
 
 === step 5: Run threat model (OpenAI / GitHub Models)
-env: {"GH_TOKEN": "test-ado-job-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude"}
+env: {"GH_TOKEN": "test-ado-job-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude", "TL_DEEP": "False", "TL_MODEL": "", "TL_TARGET": ""}
 
 === step 7: Convert report to SARIF
 env: {}

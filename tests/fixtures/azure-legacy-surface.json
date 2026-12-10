@@ -27,9 +27,11 @@
               "displayName": "Run API security review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:325652ba5e2e4f76360a5074032c3525c4cdf95c9338b93928b7c058e32c4e5a"
+              "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -42,9 +44,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:f174d4c801d50550c2d796dc0a8785696534a593b5621872e5e621cdb5ecae81"
+              "script": "sha256:b53d875e91e5ae6926605a74d195470f050cbab4937b1df2817dca14fa91b71e"
             },
             {
               "artifact": "appsec-api-report-$(Build.BuildId)",
@@ -55,7 +59,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:911e3f0e38544c2b70dd853ed03029e1f9593ece1d71c09b0be2b98f9e1fb7f3"
+              "script": "sha256:f3f4e8553f90105de803c4761561d819f4563713c3e8450c3cead7ad1f066588"
             },
             {
               "condition": "always()",
@@ -69,7 +73,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -166,9 +170,11 @@
               "displayName": "Run auth review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:d4bfb8b3d86befc1d650d98e6a971c570d8bc0b365e9f3bf125b10bacc59289a"
+              "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -181,9 +187,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:16c245a4966ac9e3ac9c316a8ef507fc2b49f4126cf0e1f46bb49276922aa314"
+              "script": "sha256:fa99e6dade64478f72ea7d42190ae1ebe1153a8c745d9444a7806dbcfacb8a43"
             },
             {
               "artifact": "appsec-auth-report-$(Build.BuildId)",
@@ -194,7 +202,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:df4c0318e113102aea280081da1e11d6185b0bc130a25719b16267b72cb9965e"
+              "script": "sha256:04734d54f69d674497252c89fdf8dd5e2e85585c0e1bfc57773ebef3f40941b7"
             },
             {
               "condition": "always()",
@@ -208,7 +216,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -406,9 +414,11 @@
               "displayName": "Run CI/CD audit (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:7e5529461736e06bd33408e244909586fb1fd0f41fdbf47c3596c53ae1f60f04"
+              "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -421,9 +431,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:a915ff0fb7a440c33501da8ad2ed1784ce71f469a3391d79b5ae0eba269bf356"
+              "script": "sha256:a53dabed17242cc71f39b8b8e7f885eab335018dfece6980ab4027689fe9d0cc"
             },
             {
               "artifact": "appsec-cicd-report-$(Build.BuildId)",
@@ -434,7 +446,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:45f4df133bb835bc0c8acfb591fe9d1ab95740efe04e55a2d2dee2dfe73a9d47"
+              "script": "sha256:a4108bf7c4b667f4ad5279b56c13d74258c665891ded497c16ceca25d4280c94"
             },
             {
               "condition": "always()",
@@ -448,7 +460,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -545,9 +557,11 @@
               "displayName": "Run compliance check (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:ece5cf468bf066d7339470ef4bc6b0949526060ae01ab2f54f39c313f1c951c9"
+              "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -560,9 +574,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:8b95e200275df450eb1cad666d461fa431688b336281697e643cf8fdf9ae7be2"
+              "script": "sha256:643a2f161deab518bfcb71ebcc334fd6c17e3c3aa209529982b077caebb04cc1"
             },
             {
               "artifact": "appsec-compliance-report-$(Build.BuildId)",
@@ -573,7 +589,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:cbe8cfa260a6adb6c58248a15fdcd1205ff53e091d24f04a0d671826cbd53c8f"
+              "script": "sha256:5df3d9b47f4ce73fad57de5c8b3caf042f900c6694d71a5bcf47c9fae600a191"
             },
             {
               "condition": "always()",
@@ -587,7 +603,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -689,9 +705,11 @@
               "displayName": "Run dependency audit (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:3cc9bdab0611ce849728be3cb7cebf8ae0886447b3e1c3ce8a5e23752d922f46"
+              "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -704,9 +722,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:65dd15e57f292974385873d28ff2ce54b8831831be2756c564cfd159de54bc59"
+              "script": "sha256:a4b9de517107d01c535ef87bd148e78f5702e2f5705659c407eb73ee55a04d42"
             },
             {
               "artifact": "appsec-dep-report-$(Build.BuildId)",
@@ -717,7 +737,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:1d5f5d533114ced0f45a9a7353aec1edfd06af6910c6ca31ac732b033b7b7453"
+              "script": "sha256:b98fda67887f83443b7c4247dafaea43863e7365c8ec1e9989ce7222e8ee1763"
             },
             {
               "condition": "always()",
@@ -731,7 +751,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -831,7 +851,10 @@
             },
             {
               "displayName": "Run deterministic *-Shell detector",
-              "script": "sha256:e0ccdfb60326aa0b22d2524bfffae5fe3a882395ada473ee355903fc5697b97a"
+              "env": {
+                "TL_FAIL_ON": "${{ parameters.failOn }}"
+              },
+              "script": "sha256:b1d638c1b735f76c5f86a6c565b6cc81c7a35941073bc9f4cfea2d4c8a80a7b0"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -844,9 +867,10 @@
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "DETECTOR_REPORT": "$(DETECTOR_REPORT)",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:eb3bbc137409ae085fd696cec636eddbdc2f23eabbe3460ea7e2101bd0de7c02"
+              "script": "sha256:9d0f2cfe87783d56d01ac26f0c1e32c244bdbb01a3cbfb5299648f046eee7350"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -859,14 +883,15 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:2581d2dce3229270986f3c0aaccf265ba3fca2908e034602493bb73d3cc1edaf"
+              "script": "sha256:24c710494cb45e855ca7d6a05f3fe551e03df724ee3ca86b79fa415d0a95528e"
             },
             {
               "condition": "always()",
               "displayName": "Select report of record",
-              "script": "sha256:53e9ff12ef6bed15541135d7fc8c075a27dd10b88a4ab898129c449579881a64"
+              "script": "sha256:ca77a49ffe6f659c485c7cb6ffceda1dc48acb1714013f6408fd58b85c1b0d8d"
             },
             {
               "artifact": "appsec-xshell-report-$(Build.BuildId)",
@@ -877,7 +902,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:d0afc9437194ed5d08edd74aea53c456f53f418a5302aff47c4aeab2e12375bf"
+              "script": "sha256:ca7ee08e01f20a10fb634655241aac88b92f74ec2932198024a70a4c8cda5ca6"
             },
             {
               "condition": "always()",
@@ -891,7 +916,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1001,9 +1026,11 @@
               "displayName": "Run IaC review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:89d5d539282486f273f9100291789f249dc59dfccd13e21031fd70f2985022c5"
+              "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1016,9 +1043,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:b6ec392a5b1a6627cda8e5a8e8cd6adeb42c5e56b24a7f535b3a7765432f3cfe"
+              "script": "sha256:8924c1add62fe4e07c4746fed858813902189bd65a9abd8ce3c67826b5292bcc"
             },
             {
               "artifact": "appsec-iac-report-$(Build.BuildId)",
@@ -1029,7 +1058,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:c107021ad190d5fea9e53f721e0a9075a08dc7b47d28ac711f64cab75994707b"
+              "script": "sha256:60f0d65f8578ff2b6bbb1a6b1d8abb81c1f65ab1ad4ca5cfee83c9b7585c7fba"
             },
             {
               "condition": "always()",
@@ -1043,7 +1072,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1140,9 +1169,10 @@
               "displayName": "Run PR security review (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:55793fafd923fd5a0c7bfbb8f176cada39677e1c838c27c1e49690ddd0e00f78"
+              "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1155,9 +1185,10 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4a5a9614a7542bea4fcaf8754a50659f7539f56bae1e3ca366e07050bceb751f"
+              "script": "sha256:95e8e7059c5aa3c0acd5ed3aba051c209cd953244b9b0065613aac7ae0e5d18c"
             },
             {
               "artifact": "appsec-pr-report-$(Build.BuildId)",
@@ -1168,7 +1199,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:6e768538ec0ffeb17412da900f264d88420d3c2d63b4012c8326581a434df949"
+              "script": "sha256:87c404c97acbe0ba1ab1af311452efe938509033efb215f8bb7703b5624d076b"
             },
             {
               "condition": "always()",
@@ -1182,7 +1213,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:2a7c1e90b61153a024a789786553dee73d30140d28e86c0b43768a8efa582441"
+              "script": "sha256:a9cc86f048a8f2a346cfaf2a290071ba01a9b42eb9fc7a839d0f5a46d96f8ed3"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1279,9 +1310,11 @@
               "displayName": "Run red team (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:27eb780ba939c4fe266d3c0d077148fc424522670a97aded7bae3ec9e88b3482"
+              "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1294,9 +1327,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:6fe404095375f60a24b01cde983d71d01c5ed73c59282380e09e577b8eebeb38"
+              "script": "sha256:7fedc9774a0689c1a2c181118ae79577b08b7b7d3069ae821dfd692ca356a691"
             },
             {
               "artifact": "appsec-redteam-report-$(Build.BuildId)",
@@ -1307,7 +1342,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:9fc8631a3b42c1fe908be46d4c2af6a09a1508bdb18ea3827e0e47164566d078"
+              "script": "sha256:3fc578908f30912774799c6df202e9a975cfe15c496817a39c753518ef907ae8"
             },
             {
               "condition": "always()",
@@ -1321,7 +1356,7 @@
             {
               "condition": "always()",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:78ce6aaa07f1a778af65b7793cebbf54b76b0505f01378e6ce5d2d84f0bc0651"
+              "script": "sha256:c747208e13d88450060b09c9fa8cb9bad13b314fdec04ebc7913b31c1625315b"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1423,9 +1458,11 @@
               "displayName": "Run secrets scan (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:8298ef2b9a84137ca672c775eeeb2e54eb8681cc4c1fe18200bfa50185bf0670"
+              "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1438,9 +1475,11 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
               },
-              "script": "sha256:f0a7e044ac6c387936c8e5fd9ef4f165698f5371a7a72d9b8791de86a787ac6f"
+              "script": "sha256:048d984a9d3012890aec0570cb27dc61b0908ce0bb9e32f0334433a0d881e324"
             },
             {
               "artifact": "appsec-secrets-report-$(Build.BuildId)",
@@ -1451,7 +1490,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:526825774a92345a758548c43f4f304bfab6fe482c57de30ec112525806cb582"
+              "script": "sha256:dbbc48172a4ffd4ddb06386eb421f1ed41f4ac8a00e43b86040a0fd9ed5395b1"
             },
             {
               "condition": "always()",
@@ -1465,7 +1504,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
@@ -1562,9 +1601,12 @@
               "displayName": "Run threat model (Claude)",
               "env": {
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
-                "REPORT_FILE": "$(REPORT_FILE)"
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_DEEP": "${{ parameters.deep }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:0a9d33096ff156e74406fd3e6222b3f1f8542f2d6dc8d1f5c48dacfd12e4cafd"
+              "script": "sha256:b90241eeced95bf9020dbed3e5b868ded3a3f2dca2a477cb3c7d100ad68b17f5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1577,9 +1619,12 @@
               "env": {
                 "GH_TOKEN": "${{ parameters.githubToken }}",
                 "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
-                "PROVIDER": "${{ parameters.provider }}"
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_DEEP": "${{ parameters.deep }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:1ebfcd63e5ea62ab33a03aa0e4c3dc25744e23377dcd6979e8ca9657e4134ef7"
+              "script": "sha256:9c25a2ab6c95883ca4915ea818ee9de089b54e319d8a8fac0763a34fe474215c"
             },
             {
               "artifact": "appsec-threat-report-$(Build.BuildId)",
@@ -1590,7 +1635,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:d0d1b785e8968a20c679d31d320d248c2467741bb265702048ee94aa78f8c35f"
+              "script": "sha256:7a186115ddc8b68e36aaa186ba160cd8fc597293a1be4f657b64092faf7d861b"
             },
             {
               "condition": "always()",
@@ -1604,7 +1649,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:91ec2529ce64c39a89ee6edca4abf10c6bcb4f181a529cc98077628548e669a3"
+              "script": "sha256:f4b056bbd025088fcb6e1007fc7d80e0e442e76aa744e40c8d238994f6a03084"
             },
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",

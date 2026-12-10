@@ -5,7 +5,7 @@ parameters: {"createWorkItems": true, "failOn": "high", "gateMode": "fail", "gat
 env: {}
 
 === step 4: Run deterministic *-Shell detector
-env: {}
+env: {"TL_FAIL_ON": "high"}
 
 === step 5: Install Anthropic SDK
 env: {}
@@ -14,7 +14,7 @@ env: {}
 env: {}
 
 === step 8: Review *-Shell exposure (OpenAI / GitHub Models)
-env: {"GH_TOKEN": "test-github-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "openai"}
+env: {"GH_TOKEN": "test-github-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "openai", "TL_MODEL": "custom-model-1"}
 
 === step 9: Select report of record
 env: {}

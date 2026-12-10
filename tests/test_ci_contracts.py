@@ -842,29 +842,19 @@ DRIFT = {
         "${{ parameters.targetSeverity }}",
     ],
 }
-# Template parameters the legacy Azure pipelines paste into their scripts, besides the one that
-# all of them paste (model, into the provider call).
-LEGACY_PASTED_PARAMETERS = {
-    "azure-compliance-check": ["frameworks"],
-    "azure-detect-xshell": ["failOn"],
-    "azure-red-team": ["target"],
-    "azure-threat-model": ["deep", "target"],
-}
 for _name in LEGACY:
     _slug = LEGACY_REPORT_SLUGS[_name.removeprefix("azure-")]
-    _pasted = sorted(["model", *LEGACY_PASTED_PARAMETERS.get(_name, [])])
     # They gate on gateSeverity, an upper-case level with no "none", defaulting to CRITICAL
     # (README, "Existing per-agent templates"); the generic templates use failOnSeverity: high.
     DRIFT.setdefault((_name, "defaults"), ["fail_on: 'CRITICAL' instead of 'high'"])
-    # Reports are appsec-<slug>-report.md and appsec-<slug>.sarif in the agent temp directory.
+    # Reports are appsec-<slug>-report.md and appsec-<slug>.sarif in the agent temp directory,
+    # spelled $(Agent.TempDirectory) where Azure reads it and $AGENT_TEMPDIRECTORY in scripts.
     DRIFT[(_name, "reports")] = [
         f"names a report appsec-{_slug}-report.md",
         f"names a report appsec-{_slug}.sarif",
         "keeps reports under $(Agent.TempDirectory)",
+        "keeps reports under $AGENT_TEMPDIRECTORY",
     ]
-    # Parameters and pipeline variables are pasted into the script text instead of reaching it
-    # through `env:`.
-    DRIFT[(_name, "env-only")] = [AZURE_MACROS, *(f"${{{{ parameters.{p} }}}}" for p in _pasted)]
     # The scripts run from `checkout: self`, the caller's repository: there is no pinned
     # Threatlint checkout, so these pipelines work only where .github/scripts exists.
     DRIFT[(_name, "script-root")] = [

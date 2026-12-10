@@ -518,9 +518,10 @@ def golden_header(stem, case, values, part):
     )
 
 
-def prepare(stem, case, tmp, checkout, pull_request=None, document=None):
+def prepare(stem, case, tmp, checkout, pull_request=None, document=None, overrides=None):
     if document is None:
         values = parameter_values(pipeline_document(stem), stem, case)
+        values.update(overrides or {})
         # Composed again with the caller's values: Azure refuses '' for a parameter of the internal
         # template that has no default.
         document = pipeline_document(stem, values)
@@ -848,18 +849,192 @@ def test_given_a_pr_build_when_the_openai_pr_review_runs_then_the_base_is_head_1
 
 
 @NEEDS_BASH
-def test_given_a_target_branch_with_a_command_when_the_openai_pr_review_runs_then_it_is_executed(
+def test_given_a_target_branch_with_a_command_when_the_openai_pr_review_runs_then_it_is_not_executed(
     tmp_path,
 ):
-    # Defect, pinned as it is today: the target branch is pasted into the script as a macro, inside
-    # a command substitution, so a branch name that holds a command runs it (git allows $ ( ) ;).
+    # Git allows $ ( ) ; and backticks in a branch name, and a pull request's author picks it. The
+    # step reads it from SYSTEM_PULLREQUEST_TARGETBRANCH, quoted, so it stays a name: no command
+    # in it runs, and the unknown branch falls back to HEAD~1 as any other does.
     own = fresh_checkout(tmp_path)
-    rendered, step = _pr_openai_step(tmp_path, own, "main$(touch pwned-by-branch)")
+    rendered, step = _pr_openai_step(
+        tmp_path, own, "main$(touch pwned-by-branch)`touch pwned-tick`"
+    )
 
     outcome = run_shell_steps([step], rendered, own.repo, tmp_path, own.env)[step.number]
 
     assert outcome["exit"] == 0
-    assert (own.repo / "pwned-by-branch").exists()
+    assert not (own.repo / "pwned-by-branch").exists()
+    assert not (own.repo / "pwned-tick").exists()
+    (call,) = outcome["calls"]
+    assert call[call.index("--base") + 1] == "HEAD~1"
+
+
+# --- Scenarios: caller values reach the scripts through the environment ------------------------------
+
+# Quotes of both kinds, a command substitution, a backtick command, a separator and a newline.
+HOSTILE = 'q\'uote "dq" $(touch pwned-paren) `touch pwned-tick` ; touch pwned-semi\nsecond line'
+HOSTILE_MARKERS = ("pwned-paren", "pwned-tick", "pwned-semi")
+# The free-text parameters each pipeline hands to a script (failOn, targetSeverity and deep are
+# lists or booleans, which Azure refuses at compile time unless they hold an allowed value).
+FREE_TEXT = {"model", "gateSeverity", "minIssueSeverity"}
+EXTRA_FREE_TEXT = {
+    "compliance-check": {"frameworks"},
+    "red-team": {"target"},
+    "threat-model": {"target"},
+}
+TARGET_PARAMETER = {
+    "compliance-check": "frameworks",
+    "red-team": "target",
+    "threat-model": "target",
+}
+
+
+def hostile_values(stem):
+    return dict.fromkeys(FREE_TEXT | EXTRA_FREE_TEXT.get(stem, set()), HOSTILE)
+
+
+def planted_markers(*folders):
+    return sorted(
+        str(path) for folder in folders for name in HOSTILE_MARKERS for path in folder.rglob(name)
+    )
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_hostile_parameter_values_when_the_shell_steps_run_then_each_arrives_verbatim(
+    stem, tmp_path
+):
+    own = fresh_checkout(tmp_path)
+    rendered, _, _ = prepare(stem, "custom", tmp_path, own, overrides=hostile_values(stem))
+    Path(rendered.variables["REPORT_FILE"]).write_text("# Report\n", encoding="utf-8")
+    if "DETECTOR_REPORT" in rendered.variables:
+        Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
+    steps = shell_steps(rendered)
+
+    outcomes = run_shell_steps(steps, rendered, own.repo, tmp_path, own.env)
+
+    calls = [call for outcome in outcomes.values() for call in outcome["calls"]]
+    (provider,) = [call for call in calls if call[1].endswith("appsec_api.py")]
+    (gate,) = [call for call in calls if call[1].endswith("gate_report.py")]
+    assert planted_markers(own.repo, tmp_path) == []
+    assert provider[provider.index("--model") + 1] == HOSTILE
+    assert gate[gate.index("--severity") + 1] == HOSTILE
+    if stem in TARGET_PARAMETER:
+        assert provider[provider.index("--target") + 1] == HOSTILE
+
+
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_hostile_parameter_values_when_the_claude_step_runs_then_each_arrives_verbatim(
+    stem, tmp_path
+):
+    own = fresh_checkout(tmp_path)
+    rendered, _, _ = prepare(stem, "custom", tmp_path, own, overrides=hostile_values(stem))
+    (step,) = claude_steps(rendered)
+    if "DETECTOR_REPORT" in rendered.variables:
+        Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
+
+    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
+
+    assert result.returncode == 0, result.stderr
+    assert planted_markers(own.repo, tmp_path) == []
+    assert request["model"] == HOSTILE
+    if stem in TARGET_PARAMETER:
+        assert HOSTILE in request["messages"][0]["content"]
+
+
+def without_tl_values(steps):
+    """The same steps with every TL_* value unset instead of mapped (empty)."""
+    return [
+        Step(
+            step.number,
+            step.name,
+            step.script,
+            {k: v for k, v in step.env.items() if not k.startswith("TL_")},
+        )
+        for step in steps
+    ]
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_empty_or_unset_parameter_values_when_the_shell_steps_run_then_the_argv_is_the_same(
+    stem, checkout, tmp_path
+):
+    # Scripts run without `set -u`: a TL_* value Azure leaves unset behaves as an empty one.
+    rendered, _, _ = prepare(stem, "defaults", tmp_path, checkout)
+    Path(rendered.variables["REPORT_FILE"]).write_text("# Report\n", encoding="utf-8")
+    steps = shell_steps(rendered)
+    assert any(name.startswith("TL_") for step in steps for name in step.env)
+
+    empty = run_shell_steps(steps, rendered, checkout.repo, tmp_path / "empty", checkout.env)
+    unset = run_shell_steps(
+        without_tl_values(steps), rendered, checkout.repo, tmp_path / "unset", checkout.env
+    )
+
+    assert unset == empty
+
+
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_empty_or_unset_parameter_values_when_the_claude_step_runs_then_the_request_is_the_same(
+    stem, checkout, tmp_path
+):
+    rendered, _, _ = prepare(stem, "defaults", tmp_path, checkout)
+    (step,) = claude_steps(rendered)
+    if "DETECTOR_REPORT" in rendered.variables:
+        Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
+    assert any(name.startswith("TL_") for name in step.env)
+
+    _, empty = run_program(step, rendered, checkout.repo, tmp_path / "empty", checkout.env)
+    (unset_step,) = without_tl_values([step])
+    _, unset = run_program(unset_step, rendered, checkout.repo, tmp_path / "unset", checkout.env)
+
+    assert unset == empty
+
+
+@pytest.mark.parametrize("deep", ["True", "true", "TRUE", "False", "false", ""])
+def test_given_deep_in_any_case_when_threat_model_runs_then_true_alone_means_deep(
+    deep, checkout, tmp_path
+):
+    # How Azure writes a boolean into an environment value is not settled, so any case of "true"
+    # is true; anything else is not.
+    rendered, _, _ = prepare("threat-model", "custom", tmp_path, checkout)
+    claude, openai = (
+        claude_steps(rendered)[0],
+        next(step for step in shell_steps(rendered) if "--mode threat-model" in step.script),
+    )
+    claude.env["TL_DEEP"] = openai.env["TL_DEEP"] = deep
+
+    _, request = run_program(claude, rendered, checkout.repo, tmp_path, checkout.env)
+    outcome = None
+    if BASH:
+        outcome = run_shell_steps([openai], rendered, checkout.repo, tmp_path, checkout.env)
+
+    expected = deep.lower() == "true"
+    assert ("AGGRESSIVE DEEP-DIVE threat model" in request["messages"][0]["content"]) is expected
+    if outcome is not None:
+        (call,) = outcome[openai.number]["calls"]
+        assert ("--deep" in call) is expected
+
+
+@NEEDS_BASH
+def test_given_a_target_that_names_a_secret_macro_when_red_team_runs_then_azure_still_expands_it(
+    checkout, tmp_path
+):
+    # Residual, pinned as it is today: Azure expands $(Name) macros in env values too, so a caller
+    # whose target is the text $(System.AccessToken) still sends the job token to the model and
+    # into the report. Moving values into env stops shell and Python injection, not this.
+    rendered, _, _ = prepare(
+        "red-team", "custom", tmp_path, checkout, overrides={"target": "$(System.AccessToken)"}
+    )
+    (claude,) = claude_steps(rendered)
+    openai = next(step for step in shell_steps(rendered) if "--mode red-team" in step.script)
+
+    _, request = run_program(claude, rendered, checkout.repo, tmp_path, checkout.env)
+    outcome = run_shell_steps([openai], rendered, checkout.repo, tmp_path, checkout.env)
+
+    assert f"Focus specifically on: {JOB_TOKEN}" in request["messages"][0]["content"]
+    (call,) = outcome[openai.number]["calls"]
+    assert call[call.index("--target") + 1] == JOB_TOKEN
 
 
 def test_given_a_pr_build_when_the_claude_pr_review_runs_then_its_diff_base_is_the_pr_head(

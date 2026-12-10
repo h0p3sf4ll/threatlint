@@ -41,6 +41,9 @@ parameters:
   - name: createWorkItems
     type: boolean
     default: false
+  - name: target  # red-team's target, compliance-check's frameworks
+    type: string
+    default: ''
   # Fixed by each per-agent pipeline, which must pass each one that has no default.
   - name: jobName
     type: string
@@ -74,7 +77,7 @@ parameters:
     default: '--provider "$PROVIDER" \'
   - name: gateGuard  # the gate script's first lines: skip when there is nothing to gate
     type: string
-    default: 'if [ ! -f "$(REPORT_FILE)" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi'
+    default: 'if [ ! -f "$REPORT_FILE" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi'
   - name: gateCondition
     type: string
     default: and(always(), ne(variables['GATE_SEVERITY'], ''))
@@ -125,7 +128,7 @@ jobs:
 
           client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
           message = client.messages.create(
-              model='${{ parameters.model }}' or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              model=os.environ.get('TL_MODEL') or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
               max_tokens=8192,
               system='${{ parameters.system }}',
               messages=[{'role': 'user', 'content': prompt}]
@@ -140,6 +143,8 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           REPORT_FILE: $(REPORT_FILE)
+          TL_MODEL: ${{ parameters.model }}
+          TL_TARGET: ${{ parameters.target }}
 
       - script: pip install openai
         displayName: Install OpenAI SDK
@@ -149,14 +154,16 @@ jobs:
           python3 .github/scripts/appsec_api.py \
             --mode ${{ parameters.mode }} \
             ${{ parameters.openaiOptions }}
-            --output "$(REPORT_FILE)" \
-            --model "${{ parameters.model }}"
+            --output "$REPORT_FILE" \
+            --model "$TL_MODEL"
         displayName: Run ${{ parameters.runTitle }} (OpenAI / GitHub Models)
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
           PROVIDER: ${{ parameters.provider }}
+          TL_MODEL: ${{ parameters.model }}
+          TL_TARGET: ${{ parameters.target }}
 
       - publish: $(REPORT_FILE)
         artifact: appsec-${{ parameters.slug }}-report-$(Build.BuildId)
@@ -164,12 +171,12 @@ jobs:
         condition: always()
 
       - script: |
-          if [ -f "$(REPORT_FILE)" ]; then
+          if [ -f "$REPORT_FILE" ]; then
             python3 .github/scripts/to_sarif.py \
-              --report "$(REPORT_FILE)" \
-              --output "$(Agent.TempDirectory)/appsec-${{ parameters.slug }}.sarif" \
+              --report "$REPORT_FILE" \
+              --output "$AGENT_TEMPDIRECTORY/appsec-${{ parameters.slug }}.sarif" \
               --tool "${{ parameters.tool }}" \
-              --commit-sha "$(Build.SourceVersion)"
+              --commit-sha "$BUILD_SOURCEVERSION"
           fi
         displayName: Convert report to SARIF
         condition: always()
@@ -184,7 +191,7 @@ jobs:
       - script: |
           ${{ parameters.gateGuard }}
           python3 .github/scripts/gate_report.py \
-            --report "$(REPORT_FILE)" --severity "$(GATE_SEVERITY)" --mode "$(GATE_MODE)"
+            --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: ${{ parameters.gateCondition }}
 
