@@ -22,6 +22,8 @@ from typing import Callable, NamedTuple
 
 import pytest
 
+from test_ci_contracts import script_bodies  # one reader of run: bodies
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SHA40 = "0123456789abcdef0123456789abcdef01234567"
@@ -585,6 +587,85 @@ def test_given_a_re_indented_block_when_hashed_then_the_golden_still_holds():
 
     assert moved != text
     assert golden_problems({name: moved}) == []
+
+
+# ── Expressions inside run: bodies ─────────────────────────────────────────────────────────────
+#
+# GitHub pastes each ${{ }} into a run: body before the shell starts, so a caller-supplied value
+# there is shell code. Caller values reach these scripts through env:, and the only expressions a
+# body may hold are values GitHub generates itself: a commit SHA or a pull request number. The list
+# per file is closed, so a new expression (an input, a branch name, comment text) fails until it is
+# reviewed and recorded. Bodies are read with tests/test_ci_contracts.py's script reader; unlike
+# its env-only contract, every line counts here, comments too, because GitHub expands those as
+# well.
+
+SAFE_RUN_EXPRESSIONS = {
+    "${{ github.sha }}",
+    "${{ github.event.pull_request.number }}",
+    "${{ github.event.pull_request.base.sha }}",
+    "${{ github.event.pull_request.head.sha }}",
+}
+_PR_NUMBER_AND_SHA = ["${{ github.event.pull_request.number }}", "${{ github.sha }}"]
+RUN_EXPRESSIONS = {
+    **{name: ["${{ github.sha }}"] for name in MODEL_WORKFLOWS},
+    "appsec-api-security.yml": _PR_NUMBER_AND_SHA,
+    "appsec-auth-review.yml": _PR_NUMBER_AND_SHA,
+    "appsec-dependency-audit.yml": _PR_NUMBER_AND_SHA,
+    "appsec-iac-review.yml": _PR_NUMBER_AND_SHA,
+    "appsec-pr-review.yml": [
+        "${{ github.event.pull_request.base.sha }}",
+        "${{ github.event.pull_request.head.sha }}",
+        "${{ github.event.pull_request.number }}",
+    ],
+    "appsec-auto-fix.yml": [],
+    "threatlint-reusable.yml": [],
+    "threatlint-pr-chat.yml": [],
+}
+
+
+def run_expressions(text):
+    found = set()
+    for body in script_bodies(text, "github"):
+        found.update(re.findall(r"\$\{\{.*?\}\}", body))
+    return sorted(found)
+
+
+def test_given_the_run_expression_files_when_listed_then_they_are_the_appsec_and_reusable_ones():
+    appsec = [path.name for path in WORKFLOWS.glob("appsec-*.yml")]
+
+    assert sorted(RUN_EXPRESSIONS) == sorted(
+        [*appsec, "threatlint-reusable.yml", "threatlint-pr-chat.yml"]
+    )
+
+
+@pytest.mark.parametrize("name", sorted(RUN_EXPRESSIONS))
+def test_given_a_workflow_when_its_run_bodies_are_read_then_only_recorded_expressions_appear(name):
+    assert run_expressions(read(name)) == RUN_EXPRESSIONS[name], (
+        f"{name}: pass caller values to run: bodies through env:, never as ${{{{ }}}}"
+    )
+
+
+def test_given_the_recorded_run_expressions_when_read_then_each_is_a_value_github_generates():
+    recorded = {expression for found in RUN_EXPRESSIONS.values() for expression in found}
+
+    assert recorded <= SAFE_RUN_EXPRESSIONS
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "          echo ${{ inputs.target }}",
+        "          # ${{ github.event.comment.body }}",
+        "          python3 x.py --base ${{ github.head_ref }} \\",
+    ],
+    ids=["command", "shell-comment", "continuation"],
+)
+def test_given_a_pasted_expression_when_run_bodies_are_read_then_it_is_found(line):
+    name = "appsec-scheduled.yml"
+    text = read(name).replace("        run: |\n", f"        run: |\n{line}\n", 1)
+    pasted = re.search(r"\$\{\{.*?\}\}", line)[0]
+
+    assert set(run_expressions(text)) - set(RUN_EXPRESSIONS[name]) == {pasted}
 
 
 # ── The chain-findings trigger ─────────────────────────────────────────────────────────────────
