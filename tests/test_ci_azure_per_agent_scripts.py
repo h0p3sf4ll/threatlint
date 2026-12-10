@@ -700,26 +700,102 @@ def test_given_a_checkout_with_its_own_modules_when_the_claude_step_runs_then_no
         assert re.search(r"(?m)^import os, subprocess\b", HEREDOC.fullmatch(step.script)[1])
 
 
-def test_given_a_context_file_that_links_outside_the_checkout_when_read_then_it_is_in_the_prompt(
-    tmp_path,
-):
-    # Defect, pinned as it is today: the context files are opened by name and links are followed,
-    # so a committed README.md that points anywhere puts that file into the prompt (and the report).
-    own = fresh_checkout(tmp_path)
-    outside = tmp_path / "outside.txt"
-    outside.write_text("OUTSIDE-THE-CHECKOUT\n", encoding="utf-8")
-    (own.repo / "README.md").unlink()
+# A context file each program reads, by name or from a `find` listing, and so a link it must refuse.
+CONTEXT_FILE = {
+    "api-security": "README.md",
+    "auth-review": "README.md",
+    "cicd-audit": ".github/workflows/ci.yml",
+    "compliance-check": "README.md",
+    "dependency-audit": "package.json",
+    "iac-review": "terraform/main.tf",
+    "red-team": "README.md",
+    "secrets-scan": "README.md",
+    "threat-model": "README.md",
+}
+SECRET_TEXT = "SECRET-OUTSIDE-THE-CHECKOUT"
+
+
+def replace_with_link(repo, relative, target, directory=False):
+    """`relative` in the checkout becomes a link to `target`; skips where links cannot be made."""
+    path = repo / relative
+    path.unlink()
     try:
-        (own.repo / "README.md").symlink_to(outside)
+        path.symlink_to(target, target_is_directory=directory)
     except OSError:
         pytest.skip("this account cannot create symbolic links (Windows without the privilege)")
-    rendered, _, _ = prepare("api-security", "defaults", tmp_path, own)
+
+
+def context_prompt(stem, tmp_path, own):
+    rendered, _, _ = prepare(stem, "defaults", tmp_path, own)
     (step,) = claude_steps(rendered)
-
     result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
-
     assert result.returncode == 0, result.stderr
-    assert "## README.md\n```\nOUTSIDE-THE-CHECKOUT\n" in request["messages"][0]["content"]
+    return request["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("stem", sorted(CONTEXT_FILE))
+def test_given_a_context_file_that_links_outside_the_checkout_when_read_then_it_is_not_in_the_prompt(
+    stem, tmp_path
+):
+    # A committed link would put any file on the agent (the job's environment, for one) into the
+    # prompt and the published report: it is skipped as if it were not there.
+    own = fresh_checkout(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    replace_with_link(own.repo, CONTEXT_FILE[stem], outside)
+
+    prompt = context_prompt(stem, tmp_path, own)
+
+    assert SECRET_TEXT not in prompt
+    assert f"## {CONTEXT_FILE[stem]}\n" not in prompt
+
+
+def test_given_a_context_file_that_links_inside_the_checkout_when_read_then_it_is_not_in_the_prompt(
+    tmp_path,
+):
+    # A link that stays inside is refused too: it could point into .git, whose config may hold
+    # the job's credentials.
+    own = fresh_checkout(tmp_path)
+    (own.repo / ".git" / "config").write_text(
+        f"[http]\n\textraheader = AUTHORIZATION: bearer {SECRET_TEXT}\n", encoding="utf-8"
+    )
+    replace_with_link(own.repo, "README.md", own.repo / ".git" / "config")
+
+    prompt = context_prompt("api-security", tmp_path, own)
+
+    assert SECRET_TEXT not in prompt
+    assert "## README.md\n" not in prompt
+
+
+def test_given_a_folder_that_links_outside_the_checkout_when_iac_review_lists_it_then_nothing_in_it_is_read(
+    tmp_path,
+):
+    own = fresh_checkout(tmp_path)
+    outside = tmp_path / "outside-folder"
+    outside.mkdir()
+    (outside / "main.tf").write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    for leftover in (own.repo / "terraform").rglob("*"):
+        if leftover.is_file():
+            leftover.unlink()
+    for folder in sorted((own.repo / "terraform").rglob("*"), reverse=True):
+        folder.rmdir()
+    (own.repo / "terraform").rmdir()
+    try:
+        (own.repo / "terraform").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links (Windows without the privilege)")
+
+    prompt = context_prompt("iac-review", tmp_path, own)
+
+    assert SECRET_TEXT not in prompt
+
+
+def test_given_ordinary_context_files_when_read_then_each_is_in_the_prompt(checkout, tmp_path):
+    # The goldens prove every prompt unchanged; this says so for the files the links replace.
+    for stem, relative in sorted(CONTEXT_FILE.items()):
+        prompt = context_prompt(stem, tmp_path / stem, checkout)
+
+        assert f"## {relative}\n```\n{SOURCE_FILES[relative]}" in prompt, stem
 
 
 def _pr_openai_step(tmp_path, own, target):

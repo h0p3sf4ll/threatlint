@@ -65,7 +65,7 @@ jobs:
                       'Pipfile', 'Pipfile.lock', 'poetry.lock', 'pyproject.toml',
                       'go.mod', 'go.sum', 'Cargo.toml', 'Cargo.lock',
                       'pom.xml', 'build.gradle', 'Gemfile', 'Gemfile.lock']:
-            if os.path.isfile(fname):
+            if inside_checkout(fname):
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
       prompt: |-

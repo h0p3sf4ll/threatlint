@@ -67,11 +67,11 @@ jobs:
                 capture_output=True, text=True
             )
             for fp in result.stdout.strip().split('\n')[:6]:
-                if fp and os.path.isfile(fp):
+                if fp and inside_checkout(fp):
                     with open(fp, errors='replace') as f:
                         context += f"\n\n## {fp}\n```\n{f.read(4000)}\n```"
         for fname in ['Jenkinsfile', '.gitlab-ci.yml']:
-            if os.path.isfile(fname):
+            if inside_checkout(fname):
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
       prompt: |-

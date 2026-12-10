@@ -76,7 +76,7 @@ jobs:
       context: |-
         for fname in ['README.md', 'package.json', 'requirements.txt', 'go.mod',
                       'docker-compose.yml', 'docker-compose.yaml']:
-            if os.path.isfile(fname):
+            if inside_checkout(fname):
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
       prompt: |-

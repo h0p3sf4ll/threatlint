@@ -29,7 +29,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:34773fcec2c2a8e03fed03d613895fb8c6c52ef61d4d699ec2f4c8dbd106fdf3"
+              "script": "sha256:325652ba5e2e4f76360a5074032c3525c4cdf95c9338b93928b7c058e32c4e5a"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -168,7 +168,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:05b7570ad8c450f0ba1610d7c3d891005d32e0cd44b3ce60fe50520e66792dc3"
+              "script": "sha256:d4bfb8b3d86befc1d650d98e6a971c570d8bc0b365e9f3bf125b10bacc59289a"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -319,7 +319,7 @@
                 "AGENT_TEMPDIRECTORY": "$(Agent.TempDirectory)",
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}"
               },
-              "script": "sha256:8f42484d598772d17ac726f48fc408ede2bae56df40eab35d8bc97aac08d0738"
+              "script": "sha256:322ecd8be3df57118fb1324b7c8f4e436af7429d1201a7c001cc033747f0a3dc"
             },
             {
               "displayName": "Commit fixes",
@@ -408,7 +408,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:83da81deadf400a85c7f4060083d9861c0fb43019fe280c32fac967ba79918bf"
+              "script": "sha256:7e5529461736e06bd33408e244909586fb1fd0f41fdbf47c3596c53ae1f60f04"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -547,7 +547,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:51dd381675c3dd7ac41065388a463876b8522d66bef7f738e8bc2488424385b5"
+              "script": "sha256:ece5cf468bf066d7339470ef4bc6b0949526060ae01ab2f54f39c313f1c951c9"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -691,7 +691,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:af8aa17a1ea5907477704314b5d93a02455e8bb863f5b3c1b1f07c93e992f25f"
+              "script": "sha256:3cc9bdab0611ce849728be3cb7cebf8ae0886447b3e1c3ce8a5e23752d922f46"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1003,7 +1003,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:16a7498edf484c33380145ad03e9704d4b6eb8b91b917c5c6f990b5cac5b3f12"
+              "script": "sha256:89d5d539282486f273f9100291789f249dc59dfccd13e21031fd70f2985022c5"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1281,7 +1281,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:4ff584123004ef24911a09dfc2a2ba6b3e1accb7caf3c6c4c4e67057148a9b91"
+              "script": "sha256:27eb780ba939c4fe266d3c0d077148fc424522670a97aded7bae3ec9e88b3482"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1425,7 +1425,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:a0d7c7b7a21a4063f65d1feded419b33ee4d34d0117b740f7bd7b78225718618"
+              "script": "sha256:8298ef2b9a84137ca672c775eeeb2e54eb8681cc4c1fe18200bfa50185bf0670"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1564,7 +1564,7 @@
                 "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
                 "REPORT_FILE": "$(REPORT_FILE)"
               },
-              "script": "sha256:ecadce36f724f824f77e1833b5e83c48eb589ce8e9e899b75cf19470aa802684"
+              "script": "sha256:0a9d33096ff156e74406fd3e6222b3f1f8542f2d6dc8d1f5c48dacfd12e4cafd"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",

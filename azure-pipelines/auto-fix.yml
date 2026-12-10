@@ -69,6 +69,15 @@ jobs:
           import os, glob, subprocess
           import anthropic
 
+          def inside_checkout(path):
+              # A file the checkout holds, neither a link nor under one: a committed link (README.md to
+              # /proc/self/environ, or into .git) would put that file into the prompt and the report.
+              here = os.path.realpath('.')
+              parts = os.path.normpath(path).split(os.sep)
+              links = [os.path.islink(os.path.join(*parts[:n])) for n in range(1, len(parts) + 1)]
+              inside = os.path.realpath(path).startswith(here + os.sep)
+              return os.path.isfile(path) and inside and not any(links)
+
           reports_dir = os.path.join(os.environ['AGENT_TEMPDIRECTORY'], 'appsec-reports')
           finding_ids = '${{ parameters.findingIds }}'
           target_severity = '${{ parameters.targetSeverity }}'
@@ -85,7 +94,7 @@ jobs:
           files = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout[:3000]
           source_context = ''
           for fname in ['package.json', 'requirements.txt', 'go.mod']:
-              if os.path.isfile(fname):
+              if inside_checkout(fname):
                   with open(fname, errors='replace') as f:
                       source_context += f"\n\n## {fname}\n```\n{f.read(2000)}\n```"
 

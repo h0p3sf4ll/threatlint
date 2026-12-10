@@ -63,7 +63,7 @@ jobs:
       context: |-
         for fname in ['README.md', 'openapi.yml', 'openapi.yaml', 'swagger.yml',
                       'swagger.yaml', 'api.yml', 'package.json']:
-            if os.path.isfile(fname):
+            if inside_checkout(fname):
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
       prompt: |-

@@ -62,7 +62,7 @@ jobs:
       system: You are an expert cloud and infrastructure security engineer. Apply aggressive posture.
       context: |-
         for fname in ['Dockerfile', 'docker-compose.yml', 'docker-compose.yaml']:
-            if os.path.isfile(fname):
+            if inside_checkout(fname):
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
         for d in ['terraform', 'infra', 'k8s', 'helm', 'deploy']:
@@ -71,7 +71,7 @@ jobs:
                 capture_output=True, text=True
             )
             for fp in result.stdout.strip().split('\n')[:4]:
-                if fp and os.path.isfile(fp):
+                if fp and inside_checkout(fp):
                     with open(fp, errors='replace') as f:
                         context += f"\n\n## {fp}\n```\n{f.read(3000)}\n```"
       prompt: |-

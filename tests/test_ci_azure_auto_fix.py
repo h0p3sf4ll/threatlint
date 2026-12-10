@@ -33,7 +33,9 @@ from test_ci_azure_per_agent_scripts import (
     git,
     make_checkout,
     PLANTED,
+    SECRET_TEXT,
     plant_modules,
+    replace_with_link,
     render,
     run_program,
     run_shell_steps,
@@ -80,8 +82,10 @@ def _rendered(tmp, head, case="defaults", **variables):
 # --- The fix step -------------------------------------------------------------------------------------
 
 
-def _fix_run(tmp_path, case="defaults", reports=True):
+def _fix_run(tmp_path, case="defaults", reports=True, change_checkout=None):
     own = make_checkout(tmp_path / "fresh")
+    if change_checkout:
+        change_checkout(own.repo)
     rendered, temp = _rendered(tmp_path, own.head, case)
     if reports:
         (temp / "appsec-reports").mkdir()
@@ -125,6 +129,26 @@ def test_given_a_model_reply_when_the_auto_fix_step_runs_then_only_changes_md_is
     assert staged == ["CHANGES.md"]
     assert (own.repo / "CHANGES.md").read_text(encoding="utf-8") == "FAKE REPORT\n"
     assert (own.repo / "src" / "app.py").read_text(encoding="utf-8") == "print('hello, reviewer')\n"
+
+
+def test_given_a_package_json_that_links_outside_the_checkout_when_the_fix_step_runs_then_it_is_not_in_the_prompt(
+    tmp_path,
+):
+    # The model's reply is committed and pushed as CHANGES.md: a linked package.json must not
+    # put a file from outside the checkout into the prompt it answers.
+    outside = tmp_path / "outside.txt"
+    outside.write_text(SECRET_TEXT + "\n", encoding="utf-8")
+
+    _, _, _, result, request, _ = _fix_run(
+        tmp_path,
+        change_checkout=lambda repo: replace_with_link(repo, "package.json", outside),
+    )
+
+    assert result.returncode == 0, result.stderr
+    prompt = request["messages"][0]["content"]
+    assert SECRET_TEXT not in prompt
+    assert "## package.json\n" not in prompt
+    assert "## requirements.txt\n```\nflask==3.0.0\n" in prompt
 
 
 def test_given_no_report_when_the_auto_fix_step_runs_then_it_stops_before_the_model(tmp_path):

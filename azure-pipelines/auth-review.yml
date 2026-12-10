@@ -62,7 +62,7 @@ jobs:
       system: You are an expert auth security engineer. Apply aggressive posture.
       context: |-
         for fname in ['README.md', 'package.json', 'requirements.txt']:
-            if os.path.isfile(fname):
+            if inside_checkout(fname):
                 with open(fname, errors='replace') as f:
                     context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
       prompt: |-

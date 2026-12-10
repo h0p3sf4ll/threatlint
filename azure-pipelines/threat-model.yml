@@ -73,11 +73,20 @@ jobs:
           import os, subprocess
           import anthropic
 
+          def inside_checkout(path):
+              # A file the checkout holds, neither a link nor under one: a committed link (README.md to
+              # /proc/self/environ, or into .git) would put that file into the prompt and the report.
+              here = os.path.realpath('.')
+              parts = os.path.normpath(path).split(os.sep)
+              links = [os.path.islink(os.path.join(*parts[:n])) for n in range(1, len(parts) + 1)]
+              inside = os.path.realpath(path).startswith(here + os.sep)
+              return os.path.isfile(path) and inside and not any(links)
+
           files = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout[:3000]
           context = f"## Repository files\n```\n{files}\n```"
           for fname in ['README.md', 'package.json', 'requirements.txt', 'go.mod', 'Dockerfile',
                         'docker-compose.yml', '.github/workflows']:
-              if os.path.isfile(fname):
+              if inside_checkout(fname):
                   with open(fname, errors='replace') as f:
                       context += f"\n\n## {fname}\n```\n{f.read(4000)}\n```"
 
