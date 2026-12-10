@@ -74,7 +74,7 @@ LEGACY = tuple(f"azure-{stem}" for stem in LEGACY_REPORT_SLUGS)
 
 def _legacy(stem):
     declares = ("provider", "gate", "fail_on")
-    traits = ("appsec-artifacts", "literal-mode")
+    traits = ("appsec-artifacts", "literal-mode", "runs-in-checkout")
     return Variant(f"azure-{stem}", f"azure-pipelines/{stem}.yml", "azure", traits, declares)
 
 
@@ -129,7 +129,10 @@ VARIANTS = [
         ("provider", "gate", "fail_on"),
     ),
     Variant(
-        "azure-auto-fix", "azure-pipelines/auto-fix.yml", "azure", ("appsec-artifacts", "no-agents")
+        "azure-auto-fix",
+        "azure-pipelines/auto-fix.yml",
+        "azure",
+        ("appsec-artifacts", "no-agents", "runs-in-checkout"),
     ),
     *(_legacy(stem) for stem in LEGACY_REPORT_SLUGS),
     Variant(
@@ -649,6 +652,27 @@ def script_root_problems(text):
     return sorted(f"runs {script}" for script in scripts if not script.startswith(SCRIPT_ROOTS))
 
 
+# The first line of a `python3 -` program that runs in the caller's checkout. Python puts the
+# working directory first on sys.path for a program read from stdin, so without this line a module
+# the checkout holds (anthropic.py, subprocess.py, ...) runs in place of the real one, with the
+# step's API key in the environment.
+CHECKOUT_GUARD = (
+    "import os, sys; sys.path[:] = [p for p in sys.path if p and not"
+    " (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]"
+)
+STDIN_PROGRAM = re.compile(r"python3 - *<< *'(\w+)'[ \t]*\n((?:.*\n)*?)[ \t]*\1[ \t]*$", re.M)
+
+
+def checkout_program_problems(text):
+    """Every `python3 -` program that runs in the caller's checkout first takes the checkout off
+    sys.path, so that the modules it imports cannot come from there."""
+    for match in STDIN_PROGRAM.finditer(text):
+        lines = [line.strip() for line in match[2].splitlines() if line.strip()]
+        if not lines or lines[0] != CHECKOUT_GUARD:
+            return ["a python3 - program can import modules from the caller's checkout"]
+    return []
+
+
 def tool_problems(text, reference, required=False):
     """The agent gets the same read-only tool list wherever Claude Code is started."""
     tools = set(re.findall(r'--allowedTools "([^"]*)"', text))
@@ -711,6 +735,14 @@ def _agent_pattern(variant, text):
     return agent_pattern_problems(text, reference, "validates-agent" in variant.traits)
 
 
+def _script_root(variant, text):
+    problems = script_root_problems(text)
+    if "runs-in-checkout" in variant.traits:
+        # Its scripts run in the caller's checkout: inline programs must not import from it.
+        problems += checkout_program_problems(text)
+    return problems
+
+
 def _tools(variant, text):
     reference = re.search(r'--allowedTools "([^"]*)"', runner_text())[1]
     return tool_problems(text, reference, "runs-claude" in variant.traits)
@@ -741,7 +773,7 @@ CONTRACTS = {
         _kind("github", "azure", "gitlab"),
         lambda v, text: undeclared_references(text, v.kind),
     ),
-    "script-root": (_everywhere, lambda v, text: script_root_problems(text)),
+    "script-root": (_everywhere, _script_root),
     "tools": (_everywhere, _tools),
     "diff-base": (_everywhere, lambda v, text: diff_base_problems(text)),
 }
@@ -1399,6 +1431,13 @@ MUTATIONS = [
         ["runs .github/scripts/threatlint_chat.py"],
     ),
     (
+        "azure-auto-fix",
+        "script-root",
+        CHECKOUT_GUARD + "\n",
+        "",
+        ["a python3 - program can import modules from the caller's checkout"],
+    ),
+    (
         "azure-steps",
         "tools",
         '--allowedTools "Read,Grep,Glob,Bash"',
@@ -1777,6 +1816,12 @@ BROKEN = {
         lambda: undeclared_references(BROKEN_GITLAB, "gitlab"),
         ["inputs.undeclared"],
     ),
+    "a python3 - program that imports from the caller's checkout": (
+        lambda: checkout_program_problems(
+            "python3 - << 'PYEOF'\nimport os, subprocess\nimport anthropic\nPYEOF\n"
+        ),
+        ["a python3 - program can import modules from the caller's checkout"],
+    ),
     "helper scripts run from the caller's checkout": (
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
@@ -1837,6 +1882,11 @@ SOUND = {
     ),
     "an Azure checkout that drops credentials": lambda: credential_problems(SOUND_AZURE, "azure"),
     "only declared parameters": lambda: undeclared_references(SOUND_AZURE, "azure"),
+    "a python3 - program that first takes the checkout off sys.path": lambda: (
+        checkout_program_problems(
+            f"python3 - << 'PYEOF'\n  {CHECKOUT_GUARD}\n  import anthropic\n  PYEOF\n"
+        )
+    ),
     "helper scripts from the pinned checkout": lambda: script_root_problems(
         SOUND_AZURE + SOUND_RUNNER_STEP
     ),

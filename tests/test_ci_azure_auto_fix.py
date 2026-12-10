@@ -32,7 +32,8 @@ from test_ci_azure_per_agent_scripts import (
     field_text,
     git,
     make_checkout,
-    plant_module,
+    PLANTED,
+    plant_modules,
     render,
     run_program,
     run_shell_steps,
@@ -136,16 +137,15 @@ def test_given_no_report_when_the_auto_fix_step_runs_then_it_stops_before_the_mo
     assert not (own.repo / "CHANGES.md").exists()
 
 
-@pytest.mark.parametrize("module", ["glob", "subprocess"])
-def test_given_a_checkout_with_its_own_stdlib_module_when_the_auto_fix_step_runs_then_it_is_imported(
-    tmp_path, module
+def test_given_a_checkout_with_its_own_modules_when_the_auto_fix_step_runs_then_none_is_imported(
+    tmp_path,
 ):
-    # Defect, pinned as it is today: the fix step's first line imports glob and subprocess, and
-    # the checkout's own glob.py or subprocess.py comes first on sys.path, so it runs with
-    # ANTHROPIC_API_KEY in the environment and the job token persisted in .git/config.
+    # The fix step imports glob and subprocess after start-up, then the SDK. Its first line takes
+    # the working directory, the caller's checkout, off sys.path, so the checkout's own
+    # anthropic.py, glob.py or subprocess.py never runs with ANTHROPIC_API_KEY in the environment
+    # (and, while the checkout persists them, the job's credentials in .git/config).
     own = make_checkout(tmp_path / "fresh")
-    marker = tmp_path / "planted-module-ran"
-    plant_module(own.repo, f"{module}.py", marker)
+    markers = plant_modules(own.repo, tmp_path)
     rendered, temp = _rendered(tmp_path, own.head)
     (temp / "appsec-reports").mkdir()
     (temp / "appsec-reports" / "appsec-pr-report.md").write_text(REPORT, encoding="utf-8")
@@ -155,8 +155,10 @@ def test_given_a_checkout_with_its_own_stdlib_module_when_the_auto_fix_step_runs
     result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
 
     assert result.returncode == 0, result.stderr
-    assert marker.exists()
-    assert request is None
+    assert {module: marker.exists() for module, marker in markers.items()} == dict.fromkeys(
+        PLANTED, False
+    )
+    assert request is not None
 
 
 # --- The branch, commit, push and pull-request steps ----------------------------------------------------

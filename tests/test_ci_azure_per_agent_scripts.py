@@ -652,30 +652,6 @@ def fresh_checkout(tmp):
     return make_checkout(tmp / "fresh")
 
 
-@pytest.mark.parametrize("stem", PER_AGENT)
-def test_given_a_checkout_with_its_own_anthropic_module_when_the_claude_step_runs_then_it_is_imported(
-    stem, tmp_path
-):
-    # Defect, pinned as it is today: `python3 -` puts the working directory, the caller's
-    # checkout, first on sys.path, so a module the checkout supplies is imported instead of the
-    # SDK, with ANTHROPIC_API_KEY in the environment.
-    own = fresh_checkout(tmp_path)
-    marker = tmp_path / "planted-module-ran"
-    (own.repo / "anthropic.py").write_text(
-        f"open({str(marker)!r}, 'w').close()\nraise SystemExit(0)\n", encoding="utf-8"
-    )
-    rendered, _, _ = prepare(stem, "defaults", tmp_path, own)
-    (step,) = claude_steps(rendered)
-    if "DETECTOR_REPORT" in rendered.variables:
-        Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
-
-    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
-
-    assert result.returncode == 0, result.stderr
-    assert marker.exists()
-    assert request is None
-
-
 def plant_module(repo, relative, marker):
     """A module in the checkout that leaves a marker and stops the program when it is imported."""
     path = repo / relative
@@ -685,49 +661,43 @@ def plant_module(repo, relative, marker):
     path.write_text(f"open({str(marker)!r}, 'w').close()\nraise SystemExit(0)\n", encoding="utf-8")
 
 
-# The per-agent programs that import subprocess before they import anthropic.
-IMPORTS_SUBPROCESS = tuple(stem for stem in PER_AGENT if stem != "detect-xshell")
+# Modules a caller's checkout could plant at its root: the SDK, standard modules the programs
+# import after start-up (subprocess, glob) and the package detect-xshell imports its prompt from.
+PLANTED = ("anthropic.py", "subprocess.py", "glob.py", "threatlint/skills.py")
 
 
-@pytest.mark.parametrize("stem", IMPORTS_SUBPROCESS)
-def test_given_a_checkout_with_its_own_subprocess_module_when_the_claude_step_runs_then_it_is_imported(
+def plant_modules(repo, tmp):
+    """Every module in PLANTED, each with its own marker; returns {module: marker}."""
+    markers = {}
+    for number, relative in enumerate(PLANTED):
+        markers[relative] = tmp / f"planted-module-{number}-ran"
+        plant_module(repo, relative, markers[relative])
+    return markers
+
+
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_a_checkout_with_its_own_modules_when_the_claude_step_runs_then_none_is_imported(
     stem, tmp_path
 ):
-    # Defect, pinned as it is today: the program's first line imports subprocess, and the
-    # checkout's own subprocess.py comes first on sys.path, so it runs with ANTHROPIC_API_KEY in
-    # the environment before the SDK is even imported.
+    # `python3 -` puts the working directory, the caller's checkout, first on sys.path. The
+    # program's first line takes it off again, so a module the checkout supplies never runs with
+    # ANTHROPIC_API_KEY in the environment: the SDK and the standard modules are imported instead.
     own = fresh_checkout(tmp_path)
-    marker = tmp_path / "planted-module-ran"
-    plant_module(own.repo, "subprocess.py", marker)
+    markers = plant_modules(own.repo, tmp_path)
     rendered, _, _ = prepare(stem, "defaults", tmp_path, own)
     (step,) = claude_steps(rendered)
-    assert re.search(r"(?m)^import os, subprocess\b", HEREDOC.fullmatch(step.script)[1])
+    if "DETECTOR_REPORT" in rendered.variables:
+        Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
 
     result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
 
     assert result.returncode == 0, result.stderr
-    assert marker.exists()
-    assert request is None
-
-
-def test_given_a_checkout_with_its_own_threatlint_skills_when_detect_xshell_runs_then_it_is_imported(
-    tmp_path,
-):
-    # Defect, pinned as it is today: detect-xshell's program imports threatlint.skills, and a
-    # threatlint/ package at the checkout's root comes before the installed one on sys.path, so
-    # the checkout's skills.py runs with ANTHROPIC_API_KEY in the environment.
-    own = fresh_checkout(tmp_path)
-    marker = tmp_path / "planted-module-ran"
-    plant_module(own.repo, "threatlint/skills.py", marker)
-    rendered, _, _ = prepare("detect-xshell", "defaults", tmp_path, own)
-    (step,) = claude_steps(rendered)
-    Path(rendered.variables["DETECTOR_REPORT"]).write_text("# Detector\n", encoding="utf-8")
-
-    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
-
-    assert result.returncode == 0, result.stderr
-    assert marker.exists()
-    assert request is None
+    assert {module: marker.exists() for module, marker in markers.items()} == dict.fromkeys(
+        PLANTED, False
+    )
+    assert request is not None
+    if stem != "detect-xshell":
+        assert re.search(r"(?m)^import os, subprocess\b", HEREDOC.fullmatch(step.script)[1])
 
 
 def test_given_a_context_file_that_links_outside_the_checkout_when_read_then_it_is_in_the_prompt(
