@@ -33,7 +33,9 @@ stdout:
   | Gate disabled or no report — skipping.
   |
 --- step 10: exit 0
-call: ["python3", ".github/scripts/create_ado_workitems.py", "--report", "<agent-temp>/appsec-redteam-report.md", "--min-severity", "CRITICAL", "--org", "https://dev.azure.example.test/acme/", "--project", "shop", "--token", "test-ado-job-token"]
+stdout:
+  | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
+  |
 report afterwards:
   | # Report
   |
@@ -51,4 +53,7 @@ stdout:
   | Gate disabled or no report — skipping.
   |
 --- step 10: exit 0
+stdout:
+  | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
+  |
 report afterwards: null

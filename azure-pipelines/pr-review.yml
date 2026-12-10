@@ -169,12 +169,7 @@ jobs:
 
       # ─── Create ADO work items (optional) ────────────────────────────────
       - script: |
-          if [ ! -f "$(REPORT_FILE)" ]; then exit 0; fi
-          python3 .github/scripts/create_ado_workitems.py \
-            --report "$(REPORT_FILE)" \
-            --min-severity "${{ parameters.minIssueSeverity }}" \
-            --org "$(System.TeamFoundationCollectionUri)" \
-            --project "$(System.TeamProject)" \
-            --token "$(System.AccessToken)" || true
+          # Threatlint has no work-item writer (.github/scripts/create_ado_workitems.py never existed).
+          echo "##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created."
         displayName: Create ADO work items for findings
         condition: and(always(), eq('${{ parameters.createWorkItems }}', 'true'))

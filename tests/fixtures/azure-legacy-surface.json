@@ -74,7 +74,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -213,7 +213,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -453,7 +453,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -592,7 +592,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "25",
@@ -736,7 +736,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -896,7 +896,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -1048,7 +1048,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -1187,7 +1187,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "25",
@@ -1326,7 +1326,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "30",
@@ -1470,7 +1470,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "20",
@@ -1609,7 +1609,7 @@
             {
               "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
               "displayName": "Create ADO work items for findings",
-              "script": "sha256:f29e238df32ab8ed0cf316c7d5107b870783a2f73e68c51043272c4adc76b4c7"
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
             }
           ],
           "timeoutInMinutes": "30",

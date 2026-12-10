@@ -842,8 +842,8 @@ DRIFT = {
         "${{ parameters.targetSeverity }}",
     ],
 }
-# Template parameters the legacy Azure pipelines paste into their scripts, besides the two that
-# all of them paste (model into the provider call, minIssueSeverity into the work-item step).
+# Template parameters the legacy Azure pipelines paste into their scripts, besides the one that
+# all of them paste (model, into the provider call).
 LEGACY_PASTED_PARAMETERS = {
     "azure-compliance-check": ["frameworks"],
     "azure-detect-xshell": ["failOn"],
@@ -852,7 +852,7 @@ LEGACY_PASTED_PARAMETERS = {
 }
 for _name in LEGACY:
     _slug = LEGACY_REPORT_SLUGS[_name.removeprefix("azure-")]
-    _pasted = sorted(["minIssueSeverity", "model", *LEGACY_PASTED_PARAMETERS.get(_name, [])])
+    _pasted = sorted(["model", *LEGACY_PASTED_PARAMETERS.get(_name, [])])
     # They gate on gateSeverity, an upper-case level with no "none", defaulting to CRITICAL
     # (README, "Existing per-agent templates"); the generic templates use failOnSeverity: high.
     DRIFT.setdefault((_name, "defaults"), ["fail_on: 'CRITICAL' instead of 'high'"])
@@ -862,9 +862,6 @@ for _name in LEGACY:
         f"names a report appsec-{_slug}.sarif",
         "keeps reports under $(Agent.TempDirectory)",
     ]
-    # The work-item step passes the job token as `--token "$(System.AccessToken)"`, a command
-    # line; the generic templates map it into the step's environment instead.
-    DRIFT[(_name, "secrets")] = ["$(System.AccessToken)"]
     # Parameters and pipeline variables are pasted into the script text instead of reaching it
     # through `env:`.
     DRIFT[(_name, "env-only")] = [AZURE_MACROS, *(f"${{{{ parameters.{p} }}}}" for p in _pasted)]
@@ -872,7 +869,6 @@ for _name in LEGACY:
     # Threatlint checkout, so these pipelines work only where .github/scripts exists.
     DRIFT[(_name, "script-root")] = [
         "runs .github/scripts/appsec_api.py",
-        "runs .github/scripts/create_ado_workitems.py",
         "runs .github/scripts/gate_report.py",
         "runs .github/scripts/to_sarif.py",
     ]

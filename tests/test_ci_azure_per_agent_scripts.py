@@ -635,6 +635,30 @@ def test_given_a_per_agent_pipeline_when_its_shell_steps_run_with_fakes_then_arg
     compare_golden(f"{stem}.{case}.steps.txt", text)
 
 
+WORK_ITEM_STEP = "Create ADO work items for findings"
+WORK_ITEM_WARNING = "##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.\n"
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_create_work_items_when_the_work_item_step_runs_then_it_warns_and_holds_no_token(
+    stem, checkout, tmp_path
+):
+    # The script it called, .github/scripts/create_ado_workitems.py, never existed in Threatlint,
+    # and `|| true` hid that. The step now says so, and the job token goes nowhere.
+    rendered, values, _ = prepare(stem, "custom", tmp_path, checkout)
+    (step,) = [step for step in rendered.steps if step.name == WORK_ITEM_STEP]
+    report = Path(rendered.variables["REPORT_FILE"])
+    report.write_text("# Report\n", encoding="utf-8")
+
+    outcome = run_shell_steps([step], rendered, checkout.repo, tmp_path, checkout.env)
+
+    assert values["createWorkItems"] is True
+    assert outcome[step.number] == {"exit": 0, "stdout": WORK_ITEM_WARNING, "calls": []}
+    assert JOB_TOKEN not in step.script
+    assert JOB_TOKEN not in json.dumps(step.env)
+
+
 def test_given_the_golden_folder_when_listed_then_it_holds_exactly_the_cases_run():
     expected = {f"{stem}.{case}.{part}.txt" for stem, case in CASES for part in ("claude", "steps")}
 

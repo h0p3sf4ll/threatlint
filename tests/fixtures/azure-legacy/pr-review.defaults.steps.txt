@@ -31,7 +31,9 @@ call: ["python3", ".github/scripts/to_sarif.py", "--report", "<agent-temp>/appse
 --- step 9: exit 0
 call: ["python3", ".github/scripts/gate_report.py", "--report", "<agent-temp>/appsec-pr-report.md", "--severity", "CRITICAL", "--mode", "warn"]
 --- step 10: exit 0
-call: ["python3", ".github/scripts/create_ado_workitems.py", "--report", "<agent-temp>/appsec-pr-report.md", "--min-severity", "HIGH", "--org", "https://dev.azure.example.test/acme/", "--project", "shop", "--token", "test-ado-job-token"]
+stdout:
+  | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
+  |
 report afterwards:
   | # Report
   |
@@ -49,4 +51,7 @@ stdout:
   | ##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated.
   |
 --- step 10: exit 0
+stdout:
+  | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
+  |
 report afterwards: null
