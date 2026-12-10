@@ -64,7 +64,8 @@ def _literal_block(path, marker, key):
 
 # The real appsec_api.py imports argparse, secrets and subprocess before it puts its own folder
 # first on sys.path. The fake keeps that import header, the mode table the lookup reads, and
-# writes a report when it is run as the OpenAI / GitHub Models entry point.
+# writes a report, and the folder it ran in, when it is run as the OpenAI / GitHub Models entry
+# point.
 def _fake_api():
     lines = REAL_API.read_text(encoding="utf-8").splitlines()
     header = lines[: next(i for i, line in enumerate(lines) if line.startswith("_SCRIPT_DIR ="))]
@@ -75,6 +76,8 @@ def _fake_api():
         + '    output = sys.argv[sys.argv.index("--output") + 1]\n'
         + '    with open(output, "w", encoding="utf-8") as report:\n'
         + '        report.write("REPORT\\n")\n'
+        + '    with open(output + ".cwd", "w", encoding="utf-8") as where:\n'
+        + "        where.write(os.getcwd())\n"
     )
 
 
@@ -398,4 +401,7 @@ def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written
     assert result.returncode == 0, result.stdout + result.stderr
     report = ci["tmp"] / ("out/threatlint-" + AGENT + ".md" if which == "runner" else "report.md")
     assert report.read_text(encoding="utf-8") == "REPORT\n"
+    # appsec_api.py itself still runs in the checkout, whatever folder pip started in.
+    ran_in = Path(str(report) + ".cwd").read_text(encoding="utf-8")
+    assert os.path.samefile(ran_in, ci["checkout"])
     assert list(ci["tmpdir"].iterdir()) == []
