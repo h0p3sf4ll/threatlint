@@ -60,7 +60,7 @@ die() { echo "threatlint: $*" >&2; exit 2; }
 [[ -z "$TL_BASE_SHA" || "$TL_BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "invalid base commit: TL_BASE_SHA must be a full commit SHA"
 [ -f "$TL_ROOT/.github/scripts/appsec_api.py" ] || die "Threatlint was not found at TL_ROOT=$TL_ROOT"
 
-mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
+mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
 module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
@@ -118,7 +118,10 @@ if [ "$TL_PROVIDER" = "claude" ]; then
   npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_MAX_TURNS" \
     --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report"
 else
-  python3 -m pip install --quiet --disable-pip-version-check openai
+  # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor PYTHONPATH can stand in for pip
+  # while a key is set. -E ignores the other PYTHON* variables too, except PYTHONUSERBASE, which site still reads so pip can
+  # install to the user site: never point PYTHONUSERBASE into the checkout. The EXIT trap removes the folder; keep it the only EXIT trap.
+  pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
   args=(--mode "$mode" --provider "$TL_PROVIDER" --output "$report")
   [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
   [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")

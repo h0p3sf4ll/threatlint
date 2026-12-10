@@ -10,6 +10,7 @@ Pull requests: Write in a secured variable, BITBUCKET_ACCESS_TOKEN by default. S
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://api.bitbucket.org/2.0"
+MAX_REPORT = 4 * 30000  # characters of the report read; the executive tier keeps 30000 of them
 _SLUG = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 SECRET_VARIABLES = (
     "ANTHROPIC_API_KEY",
@@ -34,9 +36,15 @@ SECRET_VARIABLES = (
 # character. Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of
 # a name's or id's first character counts too: Bitbucket names may start with "_" and an account id starts with "{"
 # (@\_alice is drawn @_alice, @\{id} is drawn @{id}). The other three posters keep the same rule.
+# A name that starts with "." or "-" counts too (@.name, @-name), escaped or not (@\.name is drawn @.name).
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{&]|\\[_{])"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_{.&-]|\\[_{.-])"
 )
+
+# Markdown and HTML images load as soon as a comment is viewed, so "![" and "<img" (any case) get a zero-width
+# space after the "!" or "<" and nothing loads without a click. Links, autolinks and bare URLs stay clickable.
+# Code spans and fences get it too. The four posters keep the same rule.
+_IMAGE = re.compile(r"!(?=\[)|<(?=(?i:img))")
 
 
 def neutralize(markdown: str) -> str:
@@ -45,8 +53,10 @@ def neutralize(markdown: str) -> str:
     An "@" written as an HTML character reference, or followed by one, gets it too (&#64;name, @&#97;lice), and so
     does an "@" before a backslash-escaped underscore or brace, which Markdown draws as "@_name" or "@{id}".
     Code fences get it too, so a fence the report fakes or leaves open cannot shield a mention.
+    An image ("![", "<img") gets a zero-width space too, so it does not load without a click.
     """
-    return _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)
+    text = _MENTION.sub(lambda match: match.group(0) + "\u200b", markdown)
+    return _IMAGE.sub(lambda match: match.group(0) + "\u200b", text)
 
 
 def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
@@ -114,8 +124,8 @@ def main(argv=None) -> int:
         )
         return 0
     try:
-        with open(args.report, encoding="utf-8") as handle:
-            report = handle.read()
+        with open(args.report, encoding="utf-8", errors="replace") as handle:
+            report = handle.read(MAX_REPORT)
     except OSError:
         print("No report; skipping the PR comment.")
         return 0
@@ -157,6 +167,8 @@ def main(argv=None) -> int:
         )
     except urllib.error.URLError as exc:
         print(f"Could not reach Bitbucket to post the PR comment: {exc.reason}", file=sys.stderr)
+    except (ValueError, OSError, http.client.HTTPException) as exc:
+        print(f"Could not post the PR comment: {type(exc).__name__}", file=sys.stderr)
     return 0  # A comment is a convenience; it never fails the build.
 
 

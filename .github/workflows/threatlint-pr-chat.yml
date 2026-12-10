@@ -15,7 +15,7 @@
 #   jobs:
 #     chat:
 #       uses: InfoSec-Actions/threatlint/.github/workflows/threatlint-pr-chat.yml@<full-commit-sha>
-#       with: { provider: claude, threatlint-ref: <same sha> }
+#       with: { provider: claude, threatlint-ref: <same full-commit-sha> }
 #       secrets: { ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} }
 # See docs/ci-templates.md → "Conversing with Threatlint on pull requests".
 
@@ -41,9 +41,9 @@ on:
         type: string
         default: InfoSec-Actions/threatlint
       threatlint-ref:
-        description: Ref of threatlint-repository. Pin to the same commit SHA as the uses line.
+        description: Reviewed 40-character commit SHA of threatlint-repository, the same SHA as the uses line. Anything else is refused.
         type: string
-        default: main
+        required: true
     secrets:
       ANTHROPIC_API_KEY:
         required: false
@@ -74,6 +74,21 @@ jobs:
       pull-requests: write
       issues: write
     steps:
+      # A call loads the chat script from threatlint-repository at threatlint-ref, so only a
+      # reviewed commit may be checked out. A copied file on its comment triggers has no inputs
+      # and loads the script from this repository's default branch, as before. A caller can empty
+      # every input it passes, so a call is told apart by TL_INPUTS: GitHub fills in the declared
+      # defaults, so a call's object has keys, while a comment trigger gives {} or null.
+      - name: Check threatlint-ref
+        env:
+          TL_REF: ${{ inputs.threatlint-ref }}
+          TL_INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          case "${TL_INPUTS//[[:space:]]/}" in ''|'{}'|null) called= ;; *) called=1 ;; esac
+          if [ -n "$TL_REF" ] || [ -n "$called" ]; then
+            case "$TL_REF" in *[!0123456789abcdef]*) false ;; *) [ "${#TL_REF}" -eq 40 ] ;; esac || { echo "::error::threatlint: threatlint-ref must be a reviewed 40-character commit SHA"; exit 1; }
+          fi
+
       - name: Check out Threatlint (never the pull request head)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

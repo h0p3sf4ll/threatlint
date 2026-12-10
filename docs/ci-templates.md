@@ -105,6 +105,21 @@ jobs:
 
 Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 `.threatlint/`, supplies the action, scripts, and canonical agent/skill definitions.
+`threatlint-ref` is required, and its first job refuses anything but a 40-character
+lowercase commit SHA (`threatlint: threatlint-ref must be a reviewed 40-character commit
+SHA`) before any job that holds your secrets starts, as the GitLab template does.
+
+The check enforces an immutable 40-character commit SHA. It does not show that anyone
+reviewed that commit. You still need to check that the SHA is on a protected branch or a
+release tag of `threatlint-repository`, and that it equals the SHA on the `uses:` line. A
+commit that exists only in a fork can be served through the parent repository. zizmor's
+`impostor-commit` audit is one way to check.
+
+**Breaking change.** `threatlint-ref` used to default to `main`, so a caller who pinned only
+the `uses:` line still ran the action, scripts and agent definitions from a moving branch,
+with its secrets. A caller that omits `threatlint-ref` now fails at start-up with GitHub's
+missing-input error, and one that passes a branch or a tag fails in the first job. Set it
+to the same reviewed commit SHA as the `uses:` line.
 
 ### Inputs
 
@@ -115,7 +130,7 @@ Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 | `model` | `model` | provider default (`claude-opus-5-5` for `claude`) | Model override, e.g. `claude-opus-5-5` or `gpt-4o`. |
 | `target` | `target` | `''` | Component, path, or objective; intended as analysis scope, not overriding instructions. |
 | — | `findings-file` | `''` | SARIF/JSON/Markdown evidence for `appsec-fp-reviewer` and specialist agents. |
-| — | `base` / `head` | PR base/head; push `before`/`GITHUB_SHA`; otherwise `HEAD~1`/`GITHUB_SHA` | Diff range; base falls back to `HEAD` if no parent exists. |
+| — | `base` / `head` | PR base/head; push `before`/`GITHUB_SHA`; otherwise `HEAD~1`/`GITHUB_SHA` | Diff range; base falls back to `HEAD` if no parent exists. A value with a control character or whitespace, or starting with `-`, fails the step with an error annotation; every other ref name or revision is accepted. Pass only trusted refs or commit SHAs, never a pull request title, comment or other free text: shell metacharacters such as `;`, `&` and `$(` are valid in ref names, pass this check and reach the agent's prompt. |
 | `fail-on-severity` | `fail-on-severity` | `high` | Gate threshold: `none`, `low`, `medium`, `high`, `critical`. |
 | `gate-mode` | `gate-mode` | `warn` | `warn` annotates findings at or above the threshold and keeps the job green; `fail` fails the job. |
 | `upload-sarif` | `upload-sarif` | `true` | Upload to GitHub Code Scanning (category `threatlint-<agent>`). |
@@ -124,7 +139,7 @@ Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 | `max-turns` | `max-turns` | `25` | Claude Code turn budget per agent. |
 | `timeout-minutes` | — | `30` | Per-agent job timeout. |
 | `runs-on` | — | `ubuntu-latest` | Runner label. |
-| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / `main` | Where to load Threatlint from (set this for forks/mirrors). |
+| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / required | Where to load Threatlint from (set the repository for forks/mirrors). `threatlint-ref` is a reviewed 40-character commit SHA, the same as the `uses:` line; anything else is refused before any job holds a secret. |
 
 ### Secrets and permissions
 
@@ -197,11 +212,11 @@ Bitbucket Pipelines, Jenkins and [GitLab CI/CD](#gitlab-cicd) run the same share
 
 1. Copy the step from [`bitbucket-pipelines/bitbucket-pipelines.example.yml`](../bitbucket-pipelines/bitbucket-pipelines.example.yml) into your `bitbucket-pipelines.yml`, and set `THREATLINT_REF` to a reviewed Threatlint commit.
 2. Add `ANTHROPIC_API_KEY` as a **Secured** repository variable.
-3. Optional PR comments: add a repository access token with **Pull requests: Write** as the Secured variable `BITBUCKET_ACCESS_TOKEN`. A comment never fails the build.
+3. Optional PR comments: add a repository access token with **Pull requests: Write** as the Secured variable `BITBUCKET_ACCESS_TOKEN`. A comment never fails the build. The step starts the runner with `env -u BITBUCKET_ACCESS_TOKEN` (the shared pipeline also removes `THREATLINT_CLONE_TOKEN`), so the runner and the agent don't inherit the token; only the after-script that posts the comment does. This hides the token from honest code only: the agent runs as the same user in the same container, and a process there can still read the step shell's environment. Give the token no more than **Pull requests: Write** on this repository.
 
 Bitbucket Pipelines has no "warning" status, so warn mode prints the findings and passes. Download the `threatlint-reports` artifact to read the report.
 
-On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them.
+On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them. Set `THREATLINT_REF` to the full commit SHA that the imported ref points to: the step accepts any ref, and prints the commit it fetched in the build log.
 
 ## Jenkins
 
@@ -264,7 +279,7 @@ The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DI
 | `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | The provider | Masked |
 | `THREATLINT_GITLAB_TOKEN` | Optional merge-request note | Masked. A project access token with the **`api`** scope and the **Reporter** role |
 
-`CI_JOB_TOKEN` can't write merge-request notes, so the note needs its own token. Create it in the project's **Settings → Access tokens** with the Reporter role, only the `api` scope, and an expiry date. [`ci/gitlab_mr_comment.py`](../ci/gitlab_mr_comment.py) sends it only to an `https` `CI_API_V4_URL`, doesn't follow redirects and never prints it. It updates its earlier note instead of adding another, and skips with exit 0 outside a merge-request pipeline, without a token, or when the API URL isn't `https`. It keeps the report's executive tier only, defuses quick actions (`/merge`, `/approve`) and `@` mentions in the report text, and redacts known credential values. The token is unset before the agent runs; only the note step sees it. A note never fails the job.
+`CI_JOB_TOKEN` can't write merge-request notes, so the note needs its own token. Create it in the project's **Settings → Access tokens** with the Reporter role, only the `api` scope, and an expiry date. [`ci/gitlab_mr_comment.py`](../ci/gitlab_mr_comment.py) sends it only to an `https` `CI_API_V4_URL`, doesn't follow redirects and never prints it. It updates its earlier note instead of adding another, and skips with exit 0 outside a merge-request pipeline, without a token, or when the API URL isn't `https`. It keeps the report's executive tier only, defuses quick actions (`/merge`, `/approve`) and `@` mentions in the report text, and redacts known credential values. The job unsets the token before the runner starts, so the runner and the agent don't inherit it; only `after_script`, which posts the note, receives it. This hides the token from honest code only: the agent runs as the same user in the same container, and a process there can still read the job shell's environment (for example in `/proc`). Keep the token to the `api` scope and the Reporter role on this project. A note never fails the job.
 
 **Masked or Protected?** Mark both variables **Masked** (or **Masked and hidden**). GitLab passes a **Protected** variable only to pipelines on protected branches and tags, so a merge request from an unprotected branch runs without it: the job fails without the provider key, and the note is skipped without the token. An unprotected variable can be read by anyone who can push a branch and edit `.gitlab-ci.yml` in it, so keep Developer access tight or review only protected branches. Merge requests from forks run in the fork's project by default and get none of your variables.
 
@@ -391,11 +406,27 @@ they do not apply patches or execute tests.
 
 Copy [the caller example](examples/github-pr-chat-caller.yml) to
 `.github/workflows/threatlint-chat.yml`; pin `uses:` and `threatlint-ref` to the same
-reviewed SHA and add the provider secret. If copying
+reviewed SHA and add the provider secret. A called workflow requires `threatlint-ref`, and
+its first step refuses anything but a 40-character lowercase commit SHA before Threatlint
+is checked out. An empty value is refused too, also when the call empties
+`threatlint-repository`. As with the reusable workflow, the check enforces an immutable
+commit SHA, not a reviewed one: check that the SHA is on a protected branch or a release
+tag of `threatlint-repository` and equals the `uses:` SHA. If copying
 [`threatlint-pr-chat.yml`](../.github/workflows/threatlint-pr-chat.yml) instead,
 include `threatlint_chat.py` and every sibling `_chat_*.py` module in
 `.github/scripts/` on the default branch. That copied workflow reads
-`THREATLINT_CHAT_PROVIDER` / `THREATLINT_CHAT_MODEL` repository variables.
+`THREATLINT_CHAT_PROVIDER` / `THREATLINT_CHAT_MODEL` repository variables. It has no
+inputs on its comment triggers, so it skips the ref check and loads the chat script from
+its own default branch, as before.
+
+Maintainers: on the first real run of a copied `threatlint-pr-chat.yml`, confirm that a
+`/threatlint` comment gets past the "Check threatlint-ref" step. That path depends on how
+GitHub renders `toJSON(inputs)` on comment triggers.
+
+**Breaking change.** `threatlint-ref` used to default to `main`, and an empty value fell back
+to the caller's default branch. A caller that omits it now fails at start-up with GitHub's
+missing-input error, and one that passes a branch, a tag or an empty value fails in the
+first step.
 
 - Triggers: `issue_comment` (pull requests only) and `pull_request_review_comment`, when the comment
   starts with `/threatlint` or mentions `@threatlint`.

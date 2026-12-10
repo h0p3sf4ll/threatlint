@@ -123,6 +123,7 @@ jobs:
       # configuration preflight is enabled (PROVIDER is 'none' otherwise).
       PROVIDER: ${{ needs.configuration.outputs.enabled == 'true' && (vars.APPSEC_PROVIDER || 'claude') || 'none' }}
       MIN_ISSUE_SEVERITY: ${{ vars.APPSEC_MIN_ISSUE_SEVERITY || 'HIGH' }}
+      # Empty or unset falls back to CRITICAL, so the gate always runs.
       GATE_SEVERITY: ${{ vars.APPSEC_GATE_SEVERITY || 'CRITICAL' }}
       # warn (default): findings are annotated and the job stays green. fail: the job fails.
       GATE_MODE: ${{ vars.APPSEC_GATE_MODE || 'warn' }}

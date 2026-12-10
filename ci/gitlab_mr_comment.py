@@ -11,6 +11,7 @@ Skips quietly outside a merge-request pipeline or without a token, and never fai
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -41,9 +42,15 @@ _SLASH_LINE = re.compile(r"^(\s*)/")
 # Markdown drops the backslash of an escaped punctuation character, so an "@" before a backslash escape of a name's
 # first character counts too: GitLab user and group paths may start with "_" (@\_alice is drawn @_alice). The other
 # three posters keep the same rule.
+# A name that starts with "." or "-" counts too (@.name, @-name), escaped or not (@\.name is drawn @.name).
 _MENTION = re.compile(
-    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_&]|\\_)"
+    r"(?:@|&#0*64(?![0-9]);?|&#[xX]0*40(?![0-9A-Fa-f]);?|&commat;)(?=[A-Za-z0-9_.&-]|\\[_.-])"
 )
+
+# Markdown and HTML images load as soon as a comment is viewed, so "![" and "<img" (any case) get a zero-width
+# space after the "!" or "<" and nothing loads without a click. Links, autolinks and bare URLs stay clickable.
+# Code spans and fences get it too. The four posters keep the same rule.
+_IMAGE = re.compile(r"!(?=\[)|<(?=(?i:img))")
 
 
 def marker_for(agent: str) -> str:
@@ -57,7 +64,8 @@ def neutralize(markdown: str) -> str:
     instead, so code stays readable. Either way no line starts with "/", even if GitLab's own fence detection disagrees
     with ours. For the same reason every "@" gets a zero-width space, in fences too, also an "@" written as an HTML
     character reference or followed by one (&#64;name, @&#97;lice), and an "@" before a backslash-escaped underscore,
-    which Markdown draws as "@_name".
+    which Markdown draws as "@_name". An image ("![", "<img") gets a zero-width space too, so it does not
+    load without a click.
     """
     lines, fenced = [], False
     for line in markdown.split("\n"):
@@ -68,22 +76,25 @@ def neutralize(markdown: str) -> str:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\u200b/", line, count=1))
         else:
             lines.append(_SLASH_LINE.sub(lambda m: m.group(1) + "\\/", line, count=1))
-    return _MENTION.sub(lambda match: match.group(0) + "\u200b", "\n".join(lines))
+    text = _MENTION.sub(lambda match: match.group(0) + "\u200b", "\n".join(lines))
+    return _IMAGE.sub(lambda match: match.group(0) + "\u200b", text)
 
 
-def redact(text: str, environ=os.environ) -> str:
+def redact(text: str, environ=os.environ, names=SECRET_VARIABLES) -> str:
     """Replace the values of known credential variables, in case a prompt-injected agent echoed one into the report."""
-    for name in SECRET_VARIABLES:
+    for name in names:
         value = environ.get(name, "")
         if len(value) >= 8:
             text = text.replace(value, f"[REDACTED {name}]")
     return text
 
 
-def body_for(report: str, agent: str, run_url: str, environ=os.environ) -> str:
+def body_for(
+    report: str, agent: str, run_url: str, environ=os.environ, names=SECRET_VARIABLES
+) -> str:
     # Executive tier only; the full report and SARIF stay in the job artifacts.
     # Redact before the cut, so a credential that crosses it cannot survive as a prefix.
-    report = redact(report, environ)
+    report = redact(report, environ, names)
     summary = re.split(
         r"(?:^|\n) {0,3}#{1,6}[ \t]+.*(?i:TIER 2)|\n#{1,2} Technical", report, maxsplit=1
     )[0][:MAX_SUMMARY]
@@ -159,7 +170,7 @@ class GitLab:
                 if (
                     not isinstance(note, dict)
                     or note.get("system")
-                    or marker not in str(note.get("body", ""))
+                    or not str(note.get("body", "")).startswith(marker)
                 ):
                     continue
                 author = note.get("author")
@@ -219,7 +230,7 @@ def main(argv=None) -> int:
         if run_url.startswith(("https://", "http://")) and not re.search(r"[\s()<>]", run_url)
         else ""
     )
-    body = body_for(report, args.agent, run_url, env)
+    body = body_for(report, args.agent, run_url, env, SECRET_VARIABLES + (args.token_variable,))
     gitlab = GitLab(api, project_id, mr_iid, token)
     try:
         note_id = gitlab.find_note(marker_for(args.agent), gitlab.current_user_id())
@@ -245,7 +256,7 @@ def main(argv=None) -> int:
         )
     except urllib.error.URLError as exc:
         print(f"Could not reach GitLab to post the MR comment: {exc.reason}", file=sys.stderr)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, http.client.HTTPException) as exc:
         print(f"Could not post the MR comment: {type(exc).__name__}", file=sys.stderr)
     return 0  # A comment is a convenience; it never fails the build.
 

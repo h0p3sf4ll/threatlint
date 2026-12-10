@@ -85,7 +85,7 @@ steps:
       if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
         echo "##vso[task.logissue type=error]Threatlint was not found at threatlintPath. Add 'checkout: threatlint' with a matching path."; exit 1
       fi
-      mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
+      mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
       import importlib.util, sys
       spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
       module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
@@ -163,7 +163,7 @@ steps:
   - ${{ if ne(parameters.provider, 'claude') }}:
     - bash: |
         set -euo pipefail
-        python3 -m pip install --quiet --disable-pip-version-check openai
+        pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
         args=(--mode "$TL_MODE" --provider "$TL_PROVIDER" --output "$TL_REPORT")
         [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
         [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")

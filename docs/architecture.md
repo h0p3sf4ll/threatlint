@@ -78,10 +78,41 @@ tests and actual runner configuration determine what a particular entry point en
 | Design evidence | Bounded extraction and multimodal context; not document instruction execution | [design_inputs.py](../src/threatlint/design_inputs.py), [design-inputs.cjs](../web/lib/design-inputs.cjs) |
 | Model configuration | Provider defaults, explicit overrides, environment/organization policy | [models.py](../src/threatlint/models.py), [model-policy.cjs](../web/lib/model-policy.cjs) |
 | Reports | Persistence, conversion, parsing, and format warnings | [report_output.py](../src/threatlint/report_output.py), [report-writer.cjs](../web/lib/report-writer.cjs), [reports.cjs](../web/lib/reports.cjs) |
-| CI and conversations | Snapshot-oriented CI analysis and supplied-evidence chat | [.github/scripts/](../.github/scripts/), [azure-pipelines/](../azure-pipelines/), [teams-app/](../teams-app/) |
+| CI and conversations | Snapshot-oriented CI analysis and supplied-evidence chat | [.github/scripts/](../.github/scripts/), [GitHub action](../.github/actions/threatlint/), [reusable workflow](../.github/workflows/threatlint-reusable.yml), [azure-pipelines/](../azure-pipelines/), [gitlab-ci/](../gitlab-ci/), [bitbucket-pipelines/](../bitbucket-pipelines/), [jenkins/](../jenkins/) with [vars/](../vars/), the shared runner and comment posters in [ci/](../ci/), [teams-app/](../teams-app/) |
 | Offline guard | Model-free patterns, alternatives, severity threshold | [guard/](../src/threatlint/guard/), [IDE guide](ide.md) |
-| Integrations and operational work | Findings adapters, authorized write-back, queue/runtime execution | [integrations/](../src/threatlint/integrations/), [AVIT guide](avit-integration.md), [runtime guide](runtime-redteam.md) |
+| Integrations and operational work | Findings adapters, source-control, tracker, model-provider, scanner-engine and report-source registries, authorized write-back, queue/runtime execution | [integrations/](../src/threatlint/integrations/), [scm/](../src/threatlint/scm/), [model_providers.py](../src/threatlint/model_providers.py), [engines.py](../src/threatlint/security_scanner/engines.py), [scm.cjs](../web/lib/scm.cjs), [trackers/](../web/lib/trackers/), [model-providers.cjs](../web/lib/model-providers.cjs), [scan-sources.cjs](../web/lib/scan-sources.cjs), [AVIT guide](avit-integration.md), [runtime guide](runtime-redteam.md) |
 | Portfolio analysis | Loadouts, vReports, ownership, local metrics | [sidekick/](../src/threatlint/sidekick/), [metrics.cjs](../web/lib/metrics.cjs) |
+
+## Layers, ports and registries
+
+Each runtime is layered, and a test that reads its import graph enforces the layers:
+[test_architecture.py](../tests/test_architecture.py) for the Python package and
+[architecture.test.cjs](../web/tests/architecture.test.cjs) for the Workbench server. The layers,
+rules, allowlists and permitted cycles are written once, in
+[Layers and the architecture tests](development.md#layers-and-the-architecture-tests). The
+browser's frozen kernel namespace and its sinks, pinned by
+[ui-kernel-architecture.test.cjs](../web/tests/ui-kernel-architecture.test.cjs), are in
+[The front-end kernel](development.md#the-front-end-kernel). The CI integrations have no import
+graph test: [test_ci_contracts.py](../tests/test_ci_contracts.py) reads each CI system's copy of
+the job as text and compares it with the shared runner, and its `VARIANTS` list is in effect the
+catalogue of those copies.
+
+Integrations plug in through registries. Each closed registry is a literal table in code with
+its lookups, its contract and a conformance suite, all listed once in
+[Registries at a glance](../CONTRIBUTING.md#registries-at-a-glance), which also describes the one
+open registry: Python integration plugins, loaded from entry points
+([authoring guide](integrations/authoring.md)). Profile runtimes and install targets are not
+ports: neither has a contract, a registry or a conformance suite.
+
+Catalogues are data files that the code reads, or that tests compare the code with:
+
+| Catalogue | Read by | Kept in step by |
+| --- | --- | --- |
+| [integrations.json](../src/threatlint/data/integrations.json) | No product code: the registries cite it in comments, and it never drives dispatch | [integration-catalog-drift.test.cjs](../web/tests/integration-catalog-drift.test.cjs), [test_integration_catalog.py](../tests/test_integration_catalog.py) |
+| [agent-skills.json](../src/threatlint/data/agent-skills.json), [agent-contracts.json](../src/threatlint/data/agent-contracts.json) | [skills.py](../src/threatlint/skills.py), [installation.py](../src/threatlint/installation.py), [agents.cjs](../web/lib/agents.cjs) and the CI script [appsec_api.py](../src/threatlint/data/scripts/appsec_api.py) | The Workbench refuses to start unless the contracts name exactly the agents in agent-skills.json; [test_skills.py](../tests/test_skills.py) |
+| [agent-roles.json](../src/threatlint/data/agent-roles.json) | [agents.cjs](../web/lib/agents.cjs) only | The same Workbench start-up check; [test_agents_skills_commands_invariants.py](../tests/test_agents_skills_commands_invariants.py) |
+| The mirrors under `.claude/`, `.agents/`, `.codex/` and `.github/` | The assistants and CI jobs of this checkout | `python3 scripts/agent_mirrors.py --check` ([agent_mirrors.py](../scripts/agent_mirrors.py)) |
+| [mcp-tools.md](mcp-tools.md) | Readers of the MCP tool reference | `npm --prefix web run docs:mcp:check` |
 
 ## Execution controls
 

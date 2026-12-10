@@ -629,6 +629,72 @@ def test_given_the_bitbucket_poster_when_it_opens_a_request_then_it_refuses_redi
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere.test/") is None
 
 
+GITLAB_TOKEN = "synthetic-gl-token-0123456789"
+
+
+@pytest.fixture
+def gitlab_poster(monkeypatch, tmp_path):
+    """ci/gitlab_mr_comment.py imported fresh, with a merge-request pipeline's variables and a report."""
+    import sys
+
+    monkeypatch.syspath_prepend(str(CI_SCRIPTS))
+    saved = sys.modules.pop("gitlab_mr_comment", None)
+    for name in ("CI_JOB_URL", "CI_PIPELINE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
+    monkeypatch.setenv("CI_PROJECT_ID", "42")
+    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.example.test/api/v4")
+    monkeypatch.setenv("THREATLINT_GITLAB_TOKEN", GITLAB_TOKEN)
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n\nExecutive summary\n", encoding="utf-8")
+    try:
+        module = importlib.import_module("gitlab_mr_comment")
+        yield module, ["--report", str(report), "--agent", "appsec-code-reviewer"]
+    finally:
+        sys.modules.pop("gitlab_mr_comment", None)
+        if saved is not None:
+            sys.modules["gitlab_mr_comment"] = saved
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_given_a_redirect_when_the_gitlab_note_is_posted_then_the_token_stays_put(
+    servers, gitlab_poster, capsys, status
+):
+    start, seen, route_https = servers
+    module, argv = gitlab_poster
+    elsewhere = start("elsewhere", lambda _path: (200, None, b"[]"))
+    start("origin", lambda path: (status, elsewhere + "/landed", b"redirect-body-marker"))
+    route_https("origin")
+
+    assert module.main(argv) == 0
+
+    notes = "/api/v4/projects/42/merge_requests/7/notes"
+    query = "?sort=asc&order_by=created_at&per_page=100&page=1"
+    # The token travels as PRIVATE-TOKEN, so the recorded Authorization header is empty.
+    assert seen["origin"] == [("GET", "/api/v4/user", None), ("GET", notes + query, None)]
+    assert seen["elsewhere"] == []
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == (
+        f"GitLab refused the MR comment (HTTP {status}); "
+        "check the token's api scope, Reporter role and expiry.\n"
+    )
+
+
+def test_given_the_gitlab_poster_when_imported_then_its_opener_follows_no_redirect(gitlab_poster):
+    module, _argv = gitlab_poster
+
+    redirecting = [
+        handler
+        for handler in module._OPENER.handlers
+        if isinstance(handler, urllib.request.HTTPRedirectHandler)
+    ]
+
+    assert len(redirecting) == 1
+    assert type(redirecting[0]) is module._NoRedirect
+    assert redirecting[0].redirect_request(None, None, 302, "Found", {}, "https://x.test/") is None
+
+
 def _azure_comment_python():
     """The inline Python of the Azure template's 'comment on pull request' step, dedented."""
     text = AZURE_STEPS.read_text(encoding="utf-8")

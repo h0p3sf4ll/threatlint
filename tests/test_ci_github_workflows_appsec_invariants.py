@@ -652,6 +652,108 @@ def test_given_a_backslash_that_starts_no_name_when_the_pr_summary_is_built_then
     assert ZERO_WIDTH_SPACE not in comment
 
 
+# The owner's decision 6 (e) of Phase 8: a name that starts with a dot or a dash counts as a
+# mention in all four posters, so "@.alice" and "@-alice" get the same zero-width space. Each row
+# is (text in the report, text filed). Markdown drops the backslash before a dot or a dash, so
+# "@\.alice" is drawn "@.alice" and gets the same zero-width space.
+DOT_DASH_MENTIONS = [
+    ("@.alice", "@" + ZERO_WIDTH_SPACE + ".alice"),
+    ("@-alice", "@" + ZERO_WIDTH_SPACE + "-alice"),
+    ("&#64;.alice", "&#64;" + ZERO_WIDTH_SPACE + ".alice"),
+    ("&commat;-alice", "&commat;" + ZERO_WIDTH_SPACE + "-alice"),
+    ("`@.inline`", "`@" + ZERO_WIDTH_SPACE + ".inline`"),
+    ("@\\.alice", "@" + ZERO_WIDTH_SPACE + "\\.alice"),
+    ("@\\-alice", "@" + ZERO_WIDTH_SPACE + "\\-alice"),
+    ("&#64;\\.alice", "&#64;" + ZERO_WIDTH_SPACE + "\\.alice"),
+    ("`@\\-inline`", "`@" + ZERO_WIDTH_SPACE + "\\-inline`"),
+]
+DOT_DASH_IDS = [
+    "dot",
+    "dash",
+    "reference-before-dot",
+    "named-reference-before-dash",
+    "code-span",
+    "escaped-dot",
+    "escaped-dash",
+    "reference-before-escaped-dot",
+    "escaped-dash-in-code-span",
+]
+
+
+def _dot_dash_mentions(text):
+    """The at-signs before a name that starts with a dot or a dash, as Markdown draws it."""
+    return re.findall(r"@(?=[.-])", _rendered(text))
+
+
+@pytest.mark.parametrize("text,defused", DOT_DASH_MENTIONS, ids=DOT_DASH_IDS)
+def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_its_issue_is_filed_then_it_is_defused(
+    monkeypatch, text, defused
+):
+    title, body = _filed_issue(monkeypatch, f"Leak by {text}", f"Evidence: {text}\n")
+
+    assert title == f"[HIGH] CR-001: Leak by {defused}"
+    assert body.endswith(f"\n\n---\n\nEvidence: {defused}\n")
+    assert _dot_dash_mentions(title + body) == []
+
+
+@pytest.mark.parametrize("text,defused", DOT_DASH_MENTIONS, ids=DOT_DASH_IDS)
+def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_pr_summary_is_built_then_it_is_defused(
+    text, defused
+):
+    module = load_script("post_pr_comment")
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {text}\n"
+
+    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
+
+    assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
+    assert _dot_dash_mentions(comment) == []
+
+
+# The owner's decision 6 (d) of Phase 8: what loads without a click is defused in all four
+# posters. A zero-width space after "!" before "[" and after "<" before "img" (any case) stops an
+# image from loading when the issue or comment is viewed; code spans get it too. Links stay
+# clickable (the link scenario above). Each row is (text in the report, text filed).
+IMAGES = [
+    (
+        "![chart](https://t.example.test/p.png)",
+        "!" + ZERO_WIDTH_SPACE + "[chart](https://t.example.test/p.png)",
+    ),
+    ("![chart][pixel]", "!" + ZERO_WIDTH_SPACE + "[chart][pixel]"),
+    (
+        '<img src="https://t.example.test/p.png">',
+        "<" + ZERO_WIDTH_SPACE + 'img src="https://t.example.test/p.png">',
+    ),
+    (
+        '<IMG SRC="https://t.example.test/p.png">',
+        "<" + ZERO_WIDTH_SPACE + 'IMG SRC="https://t.example.test/p.png">',
+    ),
+    ("`![chart](p.png)`", "`!" + ZERO_WIDTH_SPACE + "[chart](p.png)`"),
+]
+IMAGE_IDS = ["image", "reference-image", "html-img", "html-img-upper-case", "image-in-code-span"]
+
+
+@pytest.mark.parametrize("text,defused", IMAGES, ids=IMAGE_IDS)
+def test_given_a_finding_with_an_image_when_its_issue_is_filed_then_it_does_not_load_without_a_click(
+    monkeypatch, text, defused
+):
+    title, body = _filed_issue(monkeypatch, "Tracking pixel", f"Evidence: {text}\n")
+
+    assert title == "[HIGH] CR-001: Tracking pixel"
+    assert body.endswith(f"\n\n---\n\nEvidence: {defused}\n")
+
+
+@pytest.mark.parametrize("text,defused", IMAGES, ids=IMAGE_IDS)
+def test_given_a_top_issue_with_an_image_when_the_pr_summary_is_built_then_it_does_not_load_without_a_click(
+    text, defused
+):
+    module = load_script("post_pr_comment")
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {text}\n"
+
+    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
+
+    assert f"- **[CR-001]** Leak {defused}" in comment.split("\n")
+
+
 def _sarif_uploads(text):
     return [step for step in steps("\n".join(jobs(text).values())) if "upload-sarif@" in step]
 

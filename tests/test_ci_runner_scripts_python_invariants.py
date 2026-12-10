@@ -9,6 +9,7 @@ monkeypatched run helpers, fake modules and temporary files. No network, git rem
 import ast
 import hashlib
 import html
+import http.client
 import importlib
 import importlib.util
 import io
@@ -1040,15 +1041,33 @@ def _report(tmp_path, data):
     return ["--report", str(report), "--agent", "appsec-code-reviewer"]
 
 
-# Defect, pinned as it is today: the Bitbucket poster reads the report as strict UTF-8, so one
-# invalid byte raises instead of returning 0; only the pipeline's "|| true" keeps the build green.
-def test_given_a_report_with_invalid_utf8_when_bitbucket_posts_then_it_raises(bitbucket, tmp_path):
+# The Bitbucket poster reads the report as GitLab does: an invalid byte becomes a replacement
+# character, so the comment is still posted and the poster exits 0.
+def test_given_a_report_with_invalid_utf8_when_bitbucket_posts_then_it_replaces_the_byte(
+    bitbucket, tmp_path
+):
     argv = _report(tmp_path, b"# Review\n\nbad byte \xff here\n")
 
-    with pytest.raises(UnicodeDecodeError):
-        bitbucket.module.main(argv)
+    assert bitbucket.module.main(argv) == 0
 
-    assert bitbucket.sent == []
+    (request,) = bitbucket.sent
+    assert "bad byte \ufffd here" in json.loads(request.data)["content"]["raw"]
+
+
+def test_given_a_report_longer_than_the_read_cap_when_bitbucket_posts_then_it_reads_120000_characters(
+    bitbucket, monkeypatch, tmp_path
+):
+    seen = []
+    body_for = bitbucket.module.body_for
+    monkeypatch.setattr(
+        bitbucket.module,
+        "body_for",
+        lambda report, *rest: seen.append(report) or body_for(report, *rest),
+    )
+
+    assert bitbucket.module.main(_report(tmp_path, b"y" * 150000)) == 0
+
+    assert [len(report) for report in seen] == [120000]
 
 
 def test_given_a_report_with_invalid_utf8_when_gitlab_posts_then_it_replaces_the_byte(
@@ -1101,6 +1120,213 @@ def test_given_bitbucket_refuses_when_the_comment_is_posted_then_the_build_is_no
     err = capsys.readouterr().err
     assert message in err
     assert "synthetic-bb-token-123" not in err
+
+
+GITLAB_MARKER = "<!-- threatlint:report agent=appsec-code-reviewer -->"
+GITLAB_NOTES = "https://gitlab.example.test/api/v4/projects/42/merge_requests/7/notes"
+
+
+class _GitLabNotes:
+    """A fake notes API for project 42, merge request !7. The token belongs to user 5; with
+    answers_user=False the /user lookup fails, as it does for a token without read_user."""
+
+    def __init__(self, notes=(), answers_user=True):
+        self.notes, self.answers_user, self.calls = [dict(n) for n in notes], answers_user, []
+
+    def __call__(self, request, timeout):
+        method, url = request.get_method(), request.full_url
+        self.calls.append((method, url.split("?")[0]))
+        if url.endswith("/api/v4/user"):
+            if not self.answers_user:
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+            return io.BytesIO(b'{"id": 5}')
+        if method == "GET":
+            return io.BytesIO(json.dumps(self.notes).encode())
+        body = json.loads(request.data)["body"]
+        if method == "POST":
+            self.notes.append({"id": 201, "body": body, "author": {"id": 5}, "system": False})
+            return io.BytesIO(b'{"id": 201}')
+        note = next(n for n in self.notes if n["id"] == int(url.rsplit("/", 1)[1]))
+        if note["author"]["id"] != 5:
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        note["body"] = body
+        return io.BytesIO(json.dumps(note).encode())
+
+
+@pytest.fixture
+def gitlab(monkeypatch):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module("gitlab_mr_comment")
+    for name in (
+        "CI_JOB_URL",
+        "CI_PIPELINE_URL",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "CI_JOB_TOKEN",
+        "TEAM_GL_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
+    monkeypatch.setenv("CI_PROJECT_ID", "42")
+    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.example.test/api/v4")
+    monkeypatch.setenv("THREATLINT_GITLAB_TOKEN", "synthetic-gl-token-123")
+    return module
+
+
+def _note(note_id, body, author):
+    return {"id": note_id, "body": body, "author": {"id": author}, "system": False}
+
+
+def test_given_the_token_user_is_unknown_when_gitlab_finds_its_note_then_it_tries_any_marker_note_then_posts(
+    gitlab, monkeypatch, tmp_path, capsys
+):
+    """Without the token's user id, find_note accepts a marker note by anyone; GitLab refuses the
+    PUT on someone else's note (403) and the poster adds a note of its own instead."""
+    foreign = _note(8, f"{GITLAB_MARKER}\nby someone else", author=99)
+    api = _GitLabNotes([foreign], answers_user=False)
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
+
+    assert api.calls == [
+        ("GET", "https://gitlab.example.test/api/v4/user"),
+        ("GET", GITLAB_NOTES),
+        ("PUT", f"{GITLAB_NOTES}/8"),
+        ("POST", GITLAB_NOTES),
+    ]
+    assert api.notes[0] == foreign
+    out, err = capsys.readouterr()
+    assert out == "MR comment posted (note 201).\n"
+    assert err == "Could not update note 8 (HTTP 403); adding a new one.\n"
+
+
+# GitLab redacts the value of the variable --token-variable names, as Bitbucket does, so a
+# custom-named token that the report echoes is not posted in clear.
+def test_given_a_custom_token_variable_echoed_when_gitlab_posts_then_its_value_is_redacted(
+    gitlab, monkeypatch, tmp_path
+):
+    value = "synthetic-team-gl-token-456"
+    monkeypatch.delenv("THREATLINT_GITLAB_TOKEN")
+    monkeypatch.setenv("TEAM_GL_TOKEN", value)
+    api = _GitLabNotes()
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+    argv = _report(tmp_path, f"# Review\n\nLeaked {value}\n".encode())
+
+    assert gitlab.main(argv + ["--token-variable", "TEAM_GL_TOKEN"]) == 0
+
+    (posted,) = [note["body"] for note in api.notes]
+    assert value not in posted
+    assert "Leaked [REDACTED TEAM_GL_TOKEN]" in posted
+
+
+# GitLab updates only a note that starts with its marker, as every note it writes does, so its
+# own note for another agent that quotes this agent's marker is left alone.
+def test_given_its_note_for_another_agent_quotes_the_marker_when_gitlab_posts_then_it_adds_a_note(
+    gitlab, monkeypatch, tmp_path
+):
+    other = _note(
+        6, f"<!-- threatlint:report agent=appsec-other-agent -->\nquoted: {GITLAB_MARKER}", 5
+    )
+    api = _GitLabNotes([other])
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
+
+    assert ("PUT", f"{GITLAB_NOTES}/6") not in api.calls
+    assert ("POST", GITLAB_NOTES) in api.calls
+    assert api.notes[0] == other
+    assert api.notes[1]["body"].startswith(GITLAB_MARKER)
+
+
+def test_given_its_note_starts_with_the_marker_when_gitlab_posts_again_then_it_updates_that_note(
+    gitlab, monkeypatch, tmp_path
+):
+    own = _note(6, f"{GITLAB_MARKER}\n## Threatlint · appsec-code-reviewer\n\nold", 5)
+    api = _GitLabNotes([own])
+    monkeypatch.setattr(gitlab, "_urlopen", api)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n\nSummary\n")) == 0
+
+    assert api.calls[-1] == ("PUT", f"{GITLAB_NOTES}/6")
+    assert len(api.notes) == 1 and "Summary" in api.notes[0]["body"]
+
+
+def _fail_in_getresponse(monkeypatch, failure):
+    """Every HTTPS request gets as far as getresponse(), which raises failure; no socket opens.
+
+    urllib wraps an OSError from sending the request in URLError, but not one from
+    getresponse(), and never an http.client.HTTPException that is not an OSError."""
+
+    class Connection(http.client.HTTPConnection):
+        def __init__(self, host, timeout=None, **_tls):
+            super().__init__(host, timeout=timeout)
+
+        def request(self, *_args, **_kwargs):
+            pass
+
+        def getresponse(self):
+            raise failure
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
+
+
+_HTTP_EXCEPTIONS = [http.client.BadStatusLine("garbage"), http.client.LineTooLong("header line")]
+
+
+# An http.client.HTTPException that is not an OSError is reported by its type name, as GitLab
+# reports other failures, and the Bitbucket poster exits 0.
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exits_0(
+    bitbucket, monkeypatch, tmp_path, capsys, failure
+):
+    # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
+    module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
+    _fail_in_getresponse(monkeypatch, failure)
+
+    assert module.main(_report(tmp_path, b"# Review\n")) == 0
+
+    name = type(failure).__name__
+    assert capsys.readouterr().err == f"Could not post the PR comment: {name}\n"
+
+
+# GitLab reports the same exceptions by their type name, as it reports other failures, and
+# exits 0.
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+def test_given_an_http_exception_when_gitlab_posts_then_it_reports_it_and_exits_0(
+    gitlab, monkeypatch, tmp_path, capsys, failure
+):
+    _fail_in_getresponse(monkeypatch, failure)
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n")) == 0
+
+    name = type(failure).__name__
+    assert capsys.readouterr().err == f"Could not post the MR comment: {name}\n"
+
+
+# A TimeoutError raised in getresponse() is not a URLError; the Bitbucket poster reports it by
+# its type name, as GitLab does, and exits 0.
+def test_given_a_timeout_in_getresponse_when_bitbucket_posts_then_it_reports_it_and_exits_0(
+    bitbucket, monkeypatch, tmp_path, capsys
+):
+    # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
+    module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
+    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
+
+    assert module.main(_report(tmp_path, b"# Review\n")) == 0
+
+    assert capsys.readouterr().err == "Could not post the PR comment: TimeoutError\n"
+
+
+def test_given_a_timeout_in_getresponse_when_gitlab_posts_then_it_reports_it_and_exits_0(
+    gitlab, monkeypatch, tmp_path, capsys
+):
+    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
+
+    assert gitlab.main(_report(tmp_path, b"# Review\n")) == 0
+
+    assert capsys.readouterr().err == "Could not post the MR comment: TimeoutError\n"
 
 
 @pytest.mark.parametrize(
@@ -1361,6 +1587,99 @@ def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then
     body = module.body_for(f"# Review\n\n{_NOT_A_MENTION}\n", "appsec-code-reviewer", "", {})
 
     assert f"\n{_NOT_A_MENTION}\n" in body
+    assert _ZWSP not in body
+
+
+# The owner's decision 6 (e) of Phase 8: a name that starts with a dot or a dash counts as a
+# mention in all four posters (whether GitLab or Bitbucket accept such a name could not be
+# checked offline). Markdown drops the backslash before a dot or a dash, so "@\.victim" is drawn
+# "@.victim" and gets the same zero-width space. Each row is (text in the report, text posted).
+_DOT_DASH_MENTIONS = [
+    ("@.victim", "@" + _ZWSP + ".victim"),
+    ("@-victim", "@" + _ZWSP + "-victim"),
+    ("&#64;.victim", "&#64;" + _ZWSP + ".victim"),
+    ("&commat;-victim", "&commat;" + _ZWSP + "-victim"),
+    ("`@.inline`", "`@" + _ZWSP + ".inline`"),
+    ("@\\.victim", "@" + _ZWSP + "\\.victim"),
+    ("@\\-victim", "@" + _ZWSP + "\\-victim"),
+    ("&#64;\\.victim", "&#64;" + _ZWSP + "\\.victim"),
+    ("`@\\-inline`", "`@" + _ZWSP + "\\-inline`"),
+]
+_DOT_DASH_IDS = [
+    "dot",
+    "dash",
+    "reference-before-dot",
+    "named-reference-before-dash",
+    "code-span",
+    "escaped-dot",
+    "escaped-dash",
+    "reference-before-escaped-dot",
+    "escaped-dash-in-code-span",
+]
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("text,defused", _DOT_DASH_MENTIONS, ids=_DOT_DASH_IDS)
+def test_given_a_name_that_starts_with_a_dot_or_a_dash_when_the_body_is_built_then_it_is_defused(
+    monkeypatch, poster, text, defused
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\nLeak cc {text}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\nLeak cc {defused}\n" in body
+    assert re.search(r"@(?=[A-Za-z0-9_{.-])", _rendered(body)) is None
+
+
+# The owner's decision 6 (d) of Phase 8: what loads without a click is defused in all four
+# posters. A zero-width space after "!" before "[" and after "<" before "img" (any case) stops an
+# image from loading when the comment is viewed; code spans and fences get it too. Links,
+# autolinks and bare URLs stay clickable. Each row is (text in the report, text posted).
+_IMAGES = [
+    (
+        "![chart](https://t.example.test/p.png)",
+        "!" + _ZWSP + "[chart](https://t.example.test/p.png)",
+    ),
+    ("![chart][pixel]", "!" + _ZWSP + "[chart][pixel]"),
+    (
+        '<img src="https://t.example.test/p.png">',
+        "<" + _ZWSP + 'img src="https://t.example.test/p.png">',
+    ),
+    (
+        '<IMG SRC="https://t.example.test/p.png">',
+        "<" + _ZWSP + 'IMG SRC="https://t.example.test/p.png">',
+    ),
+    ("`![chart](p.png)`", "`!" + _ZWSP + "[chart](p.png)`"),
+]
+_IMAGE_IDS = ["image", "reference-image", "html-img", "html-img-upper-case", "image-in-code-span"]
+_LINKS = (
+    "[advisory](https://cve.example.test/1) <https://cve.example.test/2>"
+    " https://cve.example.test/3 Fix it! [see](https://cve.example.test/4)"
+)
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+@pytest.mark.parametrize("text,defused", _IMAGES, ids=_IMAGE_IDS)
+def test_given_an_image_when_the_body_is_built_then_it_does_not_load_without_a_click(
+    monkeypatch, poster, text, defused
+):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\nSee {text}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\nSee {defused}\n" in body
+
+
+@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
+def test_given_links_when_the_body_is_built_then_they_stay_clickable(monkeypatch, poster):
+    monkeypatch.syspath_prepend(str(CI))
+    module = importlib.import_module(poster)
+
+    body = module.body_for(f"# Review\n\n{_LINKS}\n", "appsec-code-reviewer", "", {})
+
+    assert f"\n{_LINKS}\n" in body
     assert _ZWSP not in body
 
 

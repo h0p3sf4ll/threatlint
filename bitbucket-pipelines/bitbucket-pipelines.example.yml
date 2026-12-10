@@ -18,11 +18,12 @@ definitions:
           depth: full          # diff-scoped agents compare against the PR destination branch
         script:
           - export THREATLINT_REF="${THREATLINT_REF:-<reviewed-commit-sha>}"
-          - git init -q .threatlint && git -C .threatlint fetch -q --depth 1 https://github.com/h0p3sf4ll/threatlint.git "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
+          - rm -rf .threatlint && git init -q .threatlint && git -C .threatlint fetch -q --depth 1 https://github.com/h0p3sf4ll/threatlint.git "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
           - apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null   # Claude Code needs Node.js
           - export TL_AGENT="${TL_AGENT:-appsec-code-reviewer}" TL_FAIL_ON="${TL_FAIL_ON:-high}" TL_GATE_MODE="${TL_GATE_MODE:-warn}"
           - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports
-          - bash .threatlint/ci/threatlint-run.sh
+          # The runner and the agent never need the comment token; after-script still receives it.
+          - env -u BITBUCKET_ACCESS_TOKEN bash .threatlint/ci/threatlint-run.sh
         after-script:
           - python3 .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
         artifacts:

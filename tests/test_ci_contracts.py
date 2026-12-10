@@ -101,6 +101,13 @@ VARIANTS = [
         CORE + ("max_turns",),
     ),
     Variant(
+        "github-pr-chat",
+        ".github/workflows/threatlint-pr-chat.yml",
+        "github",
+        ("no-agents",),
+        ("provider",),
+    ),
+    Variant(
         "azure-steps",
         "azure-pipelines/templates/threatlint-steps.yml",
         "azure",
@@ -965,20 +972,17 @@ DRIFT = {
     # publish it as a build artifact; only the runner-based variants use threatlint-reports/.
     ("github-action", "reports"): ["keeps reports under $RUNNER_TEMP"],
     ("azure-steps", "reports"): ["keeps reports under $AGENT_TEMPDIRECTORY"],
-    # Two `python3 -` heredocs run in s/, where the caller's checkout and the agent's writes land,
-    # so a module there runs first. The resolve step's mode heredoc loads appsec_api.py, whose
-    # imports come from s/: owner, the package isolation, which gives it -I. The comment step's
-    # heredoc imports json, os, re and urllib.request with SYSTEM_ACCESSTOKEN in its env, a token
-    # the agent's own step does not hold: owner, azure-2b step 9, which gives it the sys.path line.
-    ("azure-steps", "script-root"): [STDIN_PROBLEM, STDIN_PROBLEM],
+    # The comment step's `python3 -` heredoc runs in s/, where the caller's checkout and the agent's
+    # writes land, so a module there runs first. It imports json, os, re and urllib.request with
+    # SYSTEM_ACCESSTOKEN in its env, a token the agent's own step does not hold: owner, azure-2b
+    # step 9, which gives it the sys.path line. (The resolve step's mode heredoc runs under -I.)
+    ("azure-steps", "script-root"): [STDIN_PROBLEM],
     # The GitHub and Azure usage notes send callers to InfoSec-Actions/threatlint; pyproject.toml
     # and the GitLab, Bitbucket and Jenkins variants name h0p3sf4ll/threatlint.
     ("github-action", "upstream"): ["points at InfoSec-Actions/threatlint"],
     ("github-reusable", "upstream"): ["points at InfoSec-Actions/threatlint"],
+    ("github-pr-chat", "upstream"): ["points at InfoSec-Actions/threatlint"],
     ("azure-job", "upstream"): ["points at InfoSec-Actions/threatlint"],
-    # threatlint-ref defaults to a branch: a caller who pins only the `uses:` line still runs the
-    # action and agent definitions from main. It should have no default, as on GitLab.
-    ("github-reusable", "refs"): ["threatlint-ref defaults to main"],
     # The usage note pins the repository resource to a tag; the README says a commit SHA.
     ("azure-job", "refs"): ["refs/tags/<version> is not a commit"],
     # The import note offers a tag or a branch, and the step accepts any ref in THREATLINT_REF
@@ -1084,8 +1088,13 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
 
     # A new CI file joins the table, and so every contract, before it ships. The internal
     # per-agent template is the one exception: no caller names it, and every contract reads it
-    # through each wrapper that composes it (next scenario).
-    assert on_disk == (listed - {".github/workflows/threatlint-reusable.yml"}) | {INTERNAL_PATH}
+    # through each wrapper that composes it (next scenario). The two reusable workflows are
+    # variants that live outside the folders searched above.
+    reusable_workflows = {
+        ".github/workflows/threatlint-reusable.yml",
+        ".github/workflows/threatlint-pr-chat.yml",
+    }
+    assert on_disk == (listed - reusable_workflows) | {INTERNAL_PATH}
     assert len(BY_NAME) == len(VARIANTS), "variant names must be unique"
 
 
@@ -1629,25 +1638,33 @@ MUTATIONS = [
         "git rev-parse HEAD~1",
         ["falls back to HEAD~1 without --quiet --verify"],
     ),
+    # threatlint-ref is required with no default; a branch default would be reported again.
+    (
+        "github-reusable",
+        "refs",
+        "        required: true\n",
+        "        default: main\n",
+        ["threatlint-ref defaults to main"],
+    ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
-    ("github-reusable", "refs", "        default: main\n", "", []),
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
     ("azure-auto-fix", "script-root", '| python3 -c "import', '| python3 -I -c "import', []),
     ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
-    # azure-steps has two such programs: either one fixed leaves the other.
+    # azure-steps: the mode heredoc without -I adds a second problem beside the comment heredoc's,
+    # and the comment heredoc with the guard line leaves none.
     (
         "azure-steps",
         "script-root",
-        'mode="$(python3 - "$TL_ROOT/',
         'mode="$(python3 -I - "$TL_ROOT/',
-        [STDIN_PROBLEM],
+        'mode="$(python3 - "$TL_ROOT/',
+        [STDIN_PROBLEM, STDIN_PROBLEM],
     ),
     (
         "azure-steps",
         "script-root",
         "python3 - <<'PY'\n        import json, os, re, urllib.request\n",
         f"python3 - <<'PY'\n        {CHECKOUT_GUARD}\n        import json, os, re, urllib.request\n",
-        [STDIN_PROBLEM],
+        [],
     ),
 ]
 

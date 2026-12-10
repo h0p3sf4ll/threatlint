@@ -343,9 +343,16 @@ def test_given_the_pr_chat_when_it_checks_out_code_then_it_never_takes_the_pull_
     )
     assert value(checkout, "sparse-checkout", 10) == ".github/scripts"
     assert value(checkout, "persist-credentials", 10) == "false"
-    assert [value(step, "run", 8) for step in run] == [
-        "python3 .threatlint/.github/scripts/threatlint_chat.py --platform github"
+    # The ref check runs first and only reads its two environment values
+    # (tests/test_appsec_workflows.py runs it); the chat script is the one program started.
+    assert [value(step, "name", 8) for step in run] == [
+        "Check threatlint-ref",
+        "Answer the question",
     ]
+    assert not re.search(r"python|git |\.threatlint/", value(run[0], "run", 8))
+    assert value(run[1], "run", 8) == (
+        "python3 .threatlint/.github/scripts/threatlint_chat.py --platform github"
+    )
     assert mapping(value(job, "permissions", 4)) == {
         "contents": "read",
         "pull-requests": "write",

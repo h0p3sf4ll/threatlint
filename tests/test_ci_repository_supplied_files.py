@@ -1,0 +1,705 @@
+"""Feature: the CI runners' own Python does not import modules from the reviewed checkout.
+
+ci/threatlint-run.sh (GitLab, Bitbucket, Jenkins), .github/actions/threatlint/action.yml and
+azure-pipelines/templates/threatlint-steps.yml start python3 while the reviewed checkout is the
+working directory and a provider key or token may be in the environment. For `python3 -` (a
+heredoc on stdin), `python3 -c` and `python3 -m`, Python puts the working directory first on
+sys.path, so a module the reviewed repository commits at its root (secrets.py, argparse.py, a
+pip/ package) would be imported in place of the standard one. These scenarios run the real shell
+text with Git Bash or a POSIX bash in a throwaway repository: the mode lookup with the real
+python3 behind a shim and a fake appsec_api.py, and the pip install line with a python3 that
+records where pip would start and never runs a real pip. No network, model or scanner is used.
+"""
+
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER = ROOT / "ci" / "threatlint-run.sh"
+ACTION = ROOT / ".github" / "actions" / "threatlint" / "action.yml"
+AZURE_STEPS = ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml"
+REAL_API = ROOT / ".github" / "scripts" / "appsec_api.py"
+AGENT = "appsec-code-reviewer"
+PIP_ARGV = ["-E", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "openai"]
+
+
+def _bash():
+    found = shutil.which("bash")
+    if not found:
+        return None
+    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
+    lowered = found.lower()
+    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
+        return None
+    return found
+
+
+BASH = _bash()
+GIT = shutil.which("git")
+NEEDS_BASH_AND_GIT = pytest.mark.skipif(
+    BASH is None or GIT is None,
+    reason="needs bash (Git Bash on Windows) and git to run the CI shell text in a throwaway repository",
+)
+
+
+def _literal_block(path, marker, key):
+    """The dedented YAML block scalar of the first `key` line after the `marker` line."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == marker)
+    header = next(i for i in range(start, len(lines)) if lines[i].strip().lstrip("- ") == key)
+    indent = len(lines[header]) - len(lines[header].lstrip(" -"))
+    body = []
+    for line in lines[header + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        body.append(line)
+    return textwrap.dedent("\n".join(body)) + "\n"
+
+
+# The real appsec_api.py imports argparse, secrets and subprocess before it puts its own folder
+# first on sys.path. The fake keeps that import header, the mode table the lookup reads, and
+# writes a report, and the folder it ran in, when it is run as the OpenAI / GitHub Models entry
+# point.
+def _fake_api():
+    lines = REAL_API.read_text(encoding="utf-8").splitlines()
+    header = lines[: next(i for i, line in enumerate(lines) if line.startswith("_SCRIPT_DIR ="))]
+    return (
+        "\n".join(header)
+        + "\n\n_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n\n"
+        + 'if __name__ == "__main__":\n'
+        + '    output = sys.argv[sys.argv.index("--output") + 1]\n'
+        + '    with open(output, "w", encoding="utf-8") as report:\n'
+        + '        report.write("REPORT\\n")\n'
+        + '    with open(output + ".cwd", "w", encoding="utf-8") as where:\n'
+        + "        where.write(os.getcwd())\n"
+    )
+
+
+# Stands in for a module the reviewed repository commits at its root: it records that it ran.
+PLANTED = """\
+import os
+
+with open(os.path.join(os.environ["PLANTED_MARKERS"], __name__ + ".ran"), "w") as marker:
+    marker.write("ran")
+"""
+PLANTED_NAMES = ("argparse", "secrets")
+
+# `python3 -c` puts the working directory first on sys.path, as `python3 -m` does, and reads
+# PYTHONPATH unless -E or -I is given, so this import finds the same pip that `python3 -m pip` would run.
+_IMPORT_PIP = "import importlib.util as u; s = u.find_spec('pip'); s and __import__('pip')"
+
+
+def _shim(tmp_path):
+    """python3 first on PATH. It fails closed: a call with any argument `pip` or a `pip.`
+    submodule, or a flag cluster that ends in `mpip` or `mpip.<submodule>` (`-mpip`, `-Empip`,
+    `-sEmpip.__main__`), whatever flags come before it, is recorded and answered with $PIP_STATUS,
+    so no real pip ever starts. Before answering, `pip` is imported with the single-letter flags
+    given before it (-E, -I, -s, ..., also when clustered as in -Em or -Empip) the way `-m` would
+    find it (the working directory first unless -I, then PYTHONPATH unless -E or -I, then
+    site-packages), so a planted pip/ package runs and writes its marker while a real pip only
+    defines its functions. Only a call without `pip` runs this interpreter."""
+    shims = tmp_path / "bin"
+    shims.mkdir()
+    shim = shims / "python3"
+    executable = Path(sys.executable).as_posix()
+    shim.write_text(
+        "#!/bin/sh\n"
+        "flags=\n"
+        'for arg in "$@"; do\n'
+        '  case "$arg" in\n'
+        # Long options are not passed on.
+        "  --*) continue ;;\n"
+        "  -?*)\n"
+        # The letters before the first option that takes a value (-m, -c, -X, -W) are flags, and
+        # only clusters of the lookup flags this fake models are passed on.
+        '    lead="${arg%%[cmWX]*}"\n'
+        '    case "$lead" in\n'
+        "    - | -*[!BEIPSqsu]*) ;;\n"
+        '    *) flags="$flags $lead" ;;\n'
+        "    esac\n"
+        '    case "$arg" in\n'
+        "    -*mpip | -*mpip.*) ;;\n"
+        "    *) continue ;;\n"
+        "    esac\n"
+        "    ;;\n"
+        "  pip | pip.*) ;;\n"
+        "  *) continue ;;\n"
+        "  esac\n"
+        '  { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
+        '  ls -A > "$PIP_LOG.listing"\n'
+        f'  "{executable}" -B $flags -c "{_IMPORT_PIP}"\n'
+        '  exit "${PIP_STATUS:-0}"\n'
+        "done\n"
+        f'exec "{executable}" "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    shim.chmod(0o755)
+    return shims
+
+
+@pytest.fixture
+def ci(tmp_path):
+    """A checkout with two commits, a Threatlint root holding the fake appsec_api.py, an empty
+    TMPDIR, and the environment every scenario shares."""
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        "[user]\n\tname = Isolation Test\n\temail = isolation@example.invalid\n"
+        "[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n"
+        "[init]\n\tdefaultBranch = main\n",
+        encoding="utf-8",
+    )
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
+    for name in ("SYSTEMROOT", "TEMP", "TMP"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    tmpdir = tmp_path / "tmpdir"
+    tmpdir.mkdir()
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    root = tmp_path / "threatlint"
+    scripts = root / ".github" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "appsec_api.py").write_text(_fake_api(), encoding="utf-8")
+    env.update(
+        {
+            "PATH": str(_shim(tmp_path)) + os.pathsep + env["PATH"],
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(tmp_path),
+            "TMPDIR": tmpdir.as_posix(),
+            "PLANTED_MARKERS": str(markers),
+            "PIP_LOG": (tmp_path / "pip.log").as_posix(),
+        }
+    )
+    for args in (
+        ("init", "-q"),
+        ("commit", "-q", "--allow-empty", "-m", "one"),
+        ("commit", "-q", "--allow-empty", "-m", "two"),
+    ):
+        subprocess.run(
+            [GIT, *args], cwd=checkout, env=env, capture_output=True, timeout=60, check=True
+        )
+    return {
+        "tmp": tmp_path,
+        "env": env,
+        "checkout": checkout,
+        "tmpdir": tmpdir,
+        "markers": markers,
+        "root": root,
+        "scripts": scripts,
+    }
+
+
+def _plant(ci):
+    for name in PLANTED_NAMES:
+        (ci["checkout"] / f"{name}.py").write_text(PLANTED, encoding="utf-8")
+
+
+def _as_bash_sees_it(ci, path):
+    command = [BASH, "-c", 'cd "$1" && pwd', "pwd", Path(path).as_posix()]
+    found = subprocess.run(command, capture_output=True, env=ci["env"], timeout=60, check=True)
+    return found.stdout.decode("utf-8").rstrip("\n")
+
+
+def _run(ci, body, **variables):
+    """Run shell text as its own script, with the checkout as the working directory."""
+    script = ci["tmp"] / "step.sh"
+    script.write_text(body, encoding="utf-8", newline="\n")
+    env = dict(ci["env"], **variables)
+    return subprocess.run(
+        [BASH, str(script)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=ci["checkout"],
+        timeout=120,
+        check=False,
+    )
+
+
+def _runner(ci, **variables):
+    body = RUNNER.read_text(encoding="utf-8")
+    variables = {
+        "TL_AGENT": AGENT,
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        "TL_OUTPUT_DIR": (ci["tmp"] / "out").as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **variables)
+
+
+def _action_resolve(ci):
+    body = _literal_block(ACTION, "id: resolve", "run: |")
+    variables = {
+        # GitHub sets every env key of the step, so an empty input arrives as "".
+        "TL_AGENT": AGENT,
+        "TL_PROVIDER": "claude",
+        "TL_SEVERITY": "high",
+        "TL_GATE_MODE": "warn",
+        "TL_BASE": "",
+        "TL_HEAD": "",
+        "TL_FINDINGS": "",
+        "TL_MODEL": "",
+        "TL_TURNS": "25",
+        "TL_SCRIPTS": ci["scripts"].as_posix(),
+        "EVENT_PR_BASE": "",
+        "EVENT_PR_HEAD": "",
+        "EVENT_PR_NUMBER": "",
+        "EVENT_BEFORE": "",
+        "GITHUB_SHA": "c" * 40,
+        "RUNNER_TEMP": ci["tmp"].as_posix(),
+        "GITHUB_OUTPUT": (ci["tmp"] / "github-output").as_posix(),
+    }
+    return _run(ci, body, **variables)
+
+
+def _azure_resolve(ci):
+    body = _literal_block(AZURE_STEPS, "steps:", "bash: |")
+    variables = {
+        "TL_AGENT": AGENT,
+        "TL_MODEL": "",
+        "TL_PROVIDER": "openai",
+        "TL_SEVERITY": "high",
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        "AGENT_TEMPDIRECTORY": ci["tmp"].as_posix(),
+    }
+    return _run(ci, body, **variables)
+
+
+def _mode(which, result, ci):
+    if which == "runner":
+        return result.stdout.split(" mode=", 1)[1].split(" ", 1)[0]
+    if which == "action":
+        output = (ci["tmp"] / "github-output").read_text(encoding="utf-8")
+        return dict(line.split("=", 1) for line in output.splitlines())["mode"]
+    return result.stdout.split("variable=TL_MODE]", 1)[1].split("\n", 1)[0]
+
+
+RESOLVERS = {
+    "runner": lambda ci: _runner(ci, TL_DRY_RUN="1"),
+    "action": _action_resolve,
+    "azure": _azure_resolve,
+}
+
+
+# The mode lookup is a `python3 -I -` heredoc. It runs while the checkout is the working
+# directory (the runner has not changed directory yet; the action and the Azure template start in
+# the checkout), and isolated mode leaves that directory out of sys.path.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(RESOLVERS))
+def test_given_a_checkout_that_plants_stdlib_modules_when_the_mode_is_resolved_then_none_of_them_runs(
+    ci, which
+):
+    _plant(ci)
+
+    result = RESOLVERS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _mode(which, result, ci) == "pr-review"
+    assert list(ci["markers"].iterdir()) == []
+
+
+# Isolated mode also ignores every PYTHON* variable, so PYTHONPATH cannot bring them back.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(RESOLVERS))
+def test_given_pythonpath_names_a_folder_of_planted_modules_when_the_mode_is_resolved_then_none_runs(
+    ci, which
+):
+    _plant(ci)
+    ci["env"]["PYTHONPATH"] = str(ci["checkout"])
+
+    result = RESOLVERS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _mode(which, result, ci) == "pr-review"
+    assert list(ci["markers"].iterdir()) == []
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(RESOLVERS))
+def test_given_a_clean_checkout_when_the_mode_is_resolved_then_it_names_the_agents_mode(ci, which):
+    result = RESOLVERS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _mode(which, result, ci) == "pr-review"
+    assert list(ci["markers"].iterdir()) == []
+
+
+# ── pip ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _runner_openai(ci, **variables):
+    return _runner(ci, TL_PROVIDER="openai", TL_SARIF="false", TL_FAIL_ON="none", **variables)
+
+
+def _action_openai(ci, **variables):
+    marker = "- name: Run Threatlint agent (OpenAI / GitHub Models)"
+    body = _literal_block(ACTION, marker, "run: |")
+    values = {
+        "TL_PROVIDER": "openai",
+        "TL_MODEL": "",
+        "TL_TARGET": "",
+        "TL_FINDINGS": "",
+        "TL_SCRIPTS": ci["scripts"].as_posix(),
+        "TL_MODE": "pr-review",
+        "TL_BASE": "b" * 40,
+        "TL_HEAD": "c" * 40,
+        "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **values)
+
+
+def _azure_openai(ci, **variables):
+    marker = "- ${{ if ne(parameters.provider, 'claude') }}:"
+    body = _literal_block(AZURE_STEPS, marker, "bash: |")
+    values = {
+        "TL_PROVIDER": "openai",
+        "TL_MODEL": "",
+        "TL_TARGET": "",
+        "TL_FINDINGS": "",
+        "TL_MODE": "pr-review",
+        "TL_BASE": "b" * 40,
+        "TL_HEAD": "c" * 40,
+        "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **values)
+
+
+PIP_STEPS = {"runner": _runner_openai, "action": _action_openai, "azure": _azure_openai}
+
+
+def _pip_call(ci):
+    """(working directory, argv, what that directory held) of the recorded pip call."""
+    log = Path(ci["env"]["PIP_LOG"])
+    where, *argv = log.read_text(encoding="utf-8").splitlines()
+    listing = Path(str(log) + ".listing").read_text(encoding="utf-8").split()
+    return where, argv, listing
+
+
+def _plant_pip(ci):
+    package = ci["checkout"] / "pip"
+    package.mkdir()
+    for name in ("__init__.py", "__main__.py"):
+        (package / name).write_text(PLANTED, encoding="utf-8")
+
+
+def _pip_recorded(ci):
+    """Whether the fake python3 recorded a pip call. A scenario that expects pip to run asserts
+    this, so a pip line the fake failed to recognise fails the scenario instead of passing."""
+    return Path(ci["env"]["PIP_LOG"]).is_file()
+
+
+# The fake python3 must model the lookup, or the scenarios below would pass whatever the steps do:
+# -E ignores PYTHONPATH and -s the user site, but neither ignores the working directory, so a planted
+# pip there still runs; -I leaves the working directory out. Whatever the flags before `pip`, and
+# whether they are clustered with -m and pip (-Em pip, -Empip, -mpip.__main__) or not, the call is
+# recorded and answered with $PIP_STATUS. The argument is --version, so even a fake that
+# let the call through would start no install.
+PIP_FORMS = [
+    ("-m pip", ["pip.ran"]),
+    ("-E -m pip", ["pip.ran"]),
+    ("-s -E -m pip", ["pip.ran"]),
+    ("-I -m pip", []),
+    ("-mpip", ["pip.ran"]),
+    ("-Em pip", ["pip.ran"]),
+    ("-Empip", ["pip.ran"]),
+    ("-sEmpip", ["pip.ran"]),
+    ("-Impip", []),
+    ("-mpip.__main__", ["pip.ran"]),
+]
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize(("form", "ran"), PIP_FORMS, ids=[form for form, _ in PIP_FORMS])
+def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs_a_pip_form_then_it_records_it_and_no_real_pip_starts(
+    ci, form, ran
+):
+    _plant_pip(ci)
+
+    result = _run(ci, f"python3 {form} --version\n", PIP_STATUS="7")
+
+    assert result.returncode == 7, result.stdout + result.stderr
+    assert result.stdout == ""
+    where, argv, _ = _pip_call(ci)
+    assert argv == [*form.split(), "--version"]
+    assert where == _as_bash_sees_it(ci, ci["checkout"])
+    assert [path.name for path in ci["markers"].iterdir()] == ran
+
+
+# The fake reads PYTHONPATH as python3 does, and ignores it under -E or -I as python3 does (-s
+# switches off only the user site). pip starts in an empty folder, so the planted pip can come
+# only through PYTHONPATH: a later edit to the fake (-E or -I on its own import, a cleaned
+# environment) fails the cases that expect pip.ran, instead of letting the PYTHONPATH scenario of
+# the CI steps below pass whatever their pip line does.
+PIP_FORMS_FROM_AN_EMPTY_FOLDER = [
+    ("-m pip", ["pip.ran"]),
+    ("-mpip", ["pip.ran"]),
+    ("-s -m pip", ["pip.ran"]),
+    ("-E -m pip", []),
+    ("-s -E -m pip", []),
+    ("-I -m pip", []),
+    ("-Em pip", []),
+    ("-Empip", []),
+    ("-sEmpip", []),
+    ("-Impip", []),
+    ("-mpip.__main__", ["pip.ran"]),
+]
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize(
+    ("form", "ran"),
+    PIP_FORMS_FROM_AN_EMPTY_FOLDER,
+    ids=[form for form, _ in PIP_FORMS_FROM_AN_EMPTY_FOLDER],
+)
+def test_given_pythonpath_names_a_planted_pip_when_the_fake_python3_runs_a_pip_form_from_an_empty_folder_then_e_or_i_decides(
+    ci, form, ran
+):
+    _plant_pip(ci)
+    ci["env"]["PYTHONPATH"] = str(ci["checkout"])
+
+    result = _run(ci, f'cd "$TMPDIR" && python3 {form} --version\n', PIP_STATUS="7")
+
+    assert result.returncode == 7, result.stdout + result.stderr
+    assert result.stdout == ""
+    where, argv, listing = _pip_call(ci)
+    assert argv == [*form.split(), "--version"]
+    assert where == _as_bash_sees_it(ci, ci["tmpdir"])
+    assert listing == []
+    assert [path.name for path in ci["markers"].iterdir()] == ran
+
+
+# `python3 -m` puts the working directory first on sys.path, so pip starts in a fresh empty
+# folder under TMPDIR: a pip/ package the checkout commits at its root is not found from there.
+# PYTHONPATH is the other way to the checkout (next scenario). -I is not used, because it would
+# also switch off the user site, where pip installs on agents without root.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_in_an_empty_folder(
+    ci, which
+):
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    where, argv, listing = _pip_call(ci)
+    assert argv == PIP_ARGV
+    assert where.startswith(_as_bash_sees_it(ci, ci["tmpdir"]) + "/")
+    assert where != _as_bash_sees_it(ci, ci["checkout"])
+    assert listing == []
+
+
+# A pipeline may set PYTHONPATH to its workspace (a workflow env of ${{ github.workspace }}, a
+# GitLab variable of $CI_PROJECT_DIR, an Azure step variable), and Python reads PYTHONPATH before
+# site-packages. Windows Python looks variables up without regard to case while bash keeps the
+# case of their names, so on Windows a variable named PythonPath does the same, and `env -u
+# PYTHONPATH` would not remove it. pip therefore starts with -E, which ignores PYTHONPATH and the
+# other PYTHON* variables in any case, except PYTHONUSERBASE, which site still reads (the scenario
+# after the next); unlike -I it keeps the user site on.
+PYTHONPATH_NAMES = [
+    "PYTHONPATH",
+    pytest.param(
+        "PythonPath",
+        marks=pytest.mark.skipif(
+            os.name != "nt", reason="only Windows reads environment names without regard to case"
+        ),
+    ),
+]
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("name", PYTHONPATH_NAMES)
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pythonpath_names_a_checkout_with_a_planted_pip_when_pip_installs_the_client_then_it_does_not_run(
+    ci, which, name
+):
+    _plant_pip(ci)
+    ci["env"][name] = str(ci["checkout"])
+
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, argv, listing = _pip_call(ci)
+    assert argv == PIP_ARGV
+    assert listing == []
+    assert list(ci["markers"].iterdir()) == []
+
+
+def _user_site(env):
+    """(the user site folder, whether it is on) for python3 -E in `env`, as site computes them."""
+    probe = "import site; print(site.getusersitepackages()); print(site.ENABLE_USER_SITE)"
+    found = subprocess.run(
+        [sys.executable, "-E", "-c", probe],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=True,
+    )
+    folder, enabled = found.stdout.splitlines()
+    return Path(folder), enabled == "True"
+
+
+# A known residual, recorded here rather than asserted safe: site reads PYTHONUSERBASE even under
+# -E, and the user site comes before site-packages. A pipeline that points PYTHONUSERBASE into the
+# checkout (to cache --user installs, say) lets a pip/ the reviewed repository commits under that
+# folder run in place of pip while a key is set, wherever the user site is on (it is off in a
+# virtual environment). The comment above the pip line tells pipelines not to do this.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pythonuserbase_names_a_folder_in_the_checkout_with_a_planted_pip_when_pip_installs_the_client_then_it_runs_wherever_the_user_site_is_on(
+    ci, which
+):
+    ci["env"]["PYTHONUSERBASE"] = str(ci["checkout"] / ".pyuser")
+    user_site, enabled = _user_site(ci["env"])
+    package = user_site / "pip"
+    package.mkdir(parents=True)
+    for name in ("__init__.py", "__main__.py"):
+        (package / name).write_text(PLANTED, encoding="utf-8")
+
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, argv, listing = _pip_call(ci)
+    assert argv == PIP_ARGV
+    assert listing == []
+    assert user_site.is_relative_to(ci["checkout"])
+    assert [path.name for path in ci["markers"].iterdir()] == (["pip.ran"] if enabled else [])
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pip_fails_when_the_openai_step_runs_then_it_exits_with_pips_status_and_no_report(
+    ci, which
+):
+    result = PIP_STEPS[which](ci, PIP_STATUS="3")
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert _pip_recorded(ci)
+    assert not (ci["tmp"] / "report.md").exists()
+    assert not (ci["tmp"] / "out" / f"threatlint-{AGENT}.md").exists()
+    # Nothing is left in the temporary folder.
+    assert list(ci["tmpdir"].iterdir()) == []
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written_and_tmp_is_clean(
+    ci, which
+):
+    result = PIP_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _pip_recorded(ci)
+    report = ci["tmp"] / ("out/threatlint-" + AGENT + ".md" if which == "runner" else "report.md")
+    assert report.read_text(encoding="utf-8") == "REPORT\n"
+    # appsec_api.py itself still runs in the checkout, whatever folder pip started in.
+    ran_in = Path(str(report) + ".cwd").read_text(encoding="utf-8")
+    assert os.path.samefile(ran_in, ci["checkout"])
+    assert list(ci["tmpdir"].iterdir()) == []
+
+
+# The pip line's EXIT trap removes its temporary folder. A second EXIT trap in the same script
+# would replace it and leave the folder behind, so it stays the script's only EXIT trap.
+OPENAI_SCRIPTS = {
+    "runner": lambda: RUNNER.read_text(encoding="utf-8"),
+    "action": lambda: _literal_block(
+        ACTION, "- name: Run Threatlint agent (OpenAI / GitHub Models)", "run: |"
+    ),
+}
+_TRAP = re.compile(r"(?<![\w-])trap\b")
+_OPERATOR_CHARS = frozenset("();<>|&")
+_EXIT_SIGNALS = frozenset({"EXIT", "SIGEXIT", "0"})
+
+
+def _trap_words(text, following):
+    """The words of the shell command that starts `text`, up to its first operator (`;`, `&&`,
+    `|`, ...), with quotes removed. A quote left open, or a backslash at the end, continues the
+    command on the next line, as the shell does."""
+    following = iter(following)
+    while True:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = []
+        try:
+            for token in lexer:
+                if set(token) <= _OPERATOR_CHARS:
+                    return words
+                if token.strip():
+                    words.append(token)
+            return words
+        except ValueError:
+            more = next(following, None)
+            assert more is not None, f"the shell command never ends: {text!r}"
+            text += "\n" + more
+
+
+def _exit_traps(script):
+    """The action of every trap command in `script` that names EXIT or 0 among its signals."""
+    lines = script.splitlines()
+    actions = []
+    for number, line in enumerate(lines):
+        if line.lstrip().startswith("#"):
+            continue
+        for found in _TRAP.finditer(line):
+            arguments = _trap_words(line[found.start() :], lines[number + 1 :])[1:]
+            if arguments[:1] == ["--"]:
+                arguments = arguments[1:]
+            if _EXIT_SIGNALS & set(arguments[1:]):
+                actions.append(arguments[0])
+    return actions
+
+
+# The lister must not miss the forms a later cleanup trap would take: a quoted action that holds a
+# `;`, an action or a signal list over two lines, `--` before the action. A trap on other signals,
+# or an EXIT or 0 that belongs to the next command, is not listed.
+EXIT_TRAP_CASES = [
+    ("a quoted ; in the action", "trap 'a; b' EXIT\n", ["a; b"]),
+    ("0 for EXIT", 'trap "cleanup; exit" 0\n', ["cleanup; exit"]),
+    ("an action over two lines", "trap 'rm -f a\n  rm -f b' EXIT\n", ["rm -f a\n  rm -f b"]),
+    ("a continued signal list", "trap 'x' \\\n  EXIT\n", ["x"]),
+    ("-- before the action", "trap -- 'x' HUP EXIT\n", ["x"]),
+    (
+        "the pip line",
+        'd="$(mktemp -d)"; trap \'rm -rf "$d"\' EXIT; (cd "$d" && true)\n',
+        ['rm -rf "$d"'],
+    ),
+    ("other signals", "trap 'x' INT TERM\n", []),
+    ("an exit 0 after the trap", "trap 'x' INT; exit 0\n", []),
+    ("an EXIT in the next command", "trap 'x' INT && echo EXIT\n", []),
+    ("a comment", "  # trap 'x' EXIT\n", []),
+]
+
+
+@pytest.mark.parametrize(
+    ("script", "actions"),
+    [case[1:] for case in EXIT_TRAP_CASES],
+    ids=[case[0] for case in EXIT_TRAP_CASES],
+)
+def test_given_a_planted_script_when_its_exit_traps_are_listed_then_every_exit_trap_and_no_other_is_listed(
+    script, actions
+):
+    assert _exit_traps(script) == actions
+
+
+@pytest.mark.parametrize("which", sorted(OPENAI_SCRIPTS))
+def test_given_the_openai_script_when_its_exit_traps_are_listed_then_the_pip_folders_is_the_only_one(
+    which,
+):
+    assert _exit_traps(OPENAI_SCRIPTS[which]()) == ['rm -rf "$pip_dir"']

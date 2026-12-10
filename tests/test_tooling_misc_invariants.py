@@ -2,7 +2,8 @@
 
 scripts/check-org-references.sh and the .githooks that call it keep organisation terms out of
 tracked files, staged changes, commit messages and CI ranges. The post-* hooks rebuild the desktop
-app only when asked to. scripts/update-app-server.sh, the nginx and systemd files and
+app only when asked to; their four copies stay identical, and they are run only in throwaway
+folders with a fake node, never in a real checkout. scripts/update-app-server.sh, the nginx and systemd files and
 .dockerignore carry the production deploy's safety checks. The organisation check runs the real
 script with Git Bash or a POSIX bash against a throwaway Git repository with a synthetic
 blocklist; the deploy files are only read, never run.
@@ -14,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -359,6 +361,113 @@ def test_given_skip_or_no_node_modules_when_a_post_hook_runs_then_no_sync_starts
 
     assert result.returncode == 0
     assert not (work / "web" / "release").exists()
+
+
+def test_given_the_four_post_hooks_when_read_as_bytes_then_they_are_identical():
+    # One file copied four times, with no shared script (owner decision, 2026-12-04).
+    first, *others = [(HOOKS / hook).read_bytes() for hook in SYNC_HOOKS]
+
+    assert first.startswith(b"#!/bin/sh\n")
+    assert others == [first] * len(others), "change all four .githooks/post-* files together"
+
+
+def _hook_env(tmp_path):
+    """A hook environment with no inherited repository and no skip, and a fake node first on PATH.
+
+    The fake node records its working folder and arguments, then exits at once. The real one must
+    never run here: `node scripts/desktop-sync.cjs ensure` rebuilds the desktop app.
+    """
+    env = _env(tmp_path)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "THREATLINT_SKIP_DESKTOP_SYNC"):
+        env.pop(name, None)
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
+    fakes = tmp_path / "fake-bin"
+    fakes.mkdir()
+    record = (tmp_path / "node-argv").as_posix()
+    node = fakes / "node"
+    node.write_text(
+        f"#!/bin/sh\nprintf '%s|%s\\n' \"${{PWD##*/}}\" \"$*\" > '{record}.tmp'\n"
+        f"mv '{record}.tmp' '{record}'\nexit 0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    node.chmod(0o755)
+    env["PATH"] = str(fakes) + os.pathsep + env["PATH"]
+    return env
+
+
+def _node_is_the_fake(env, cwd):
+    found = subprocess.run(
+        [BASH, "-c", "command -v node"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    return found.returncode == 0 and found.stdout.strip().endswith("/fake-bin/node")
+
+
+def _run_hook(hook, cwd, env):
+    return subprocess.run(
+        [BASH, hook.as_posix()],
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+
+
+@NEEDS_SHELL
+@pytest.mark.parametrize("hook", SYNC_HOOKS)
+def test_given_node_modules_and_node_when_a_post_hook_runs_then_the_sync_starts_in_the_background(
+    tmp_path, hook
+):
+    env = _hook_env(tmp_path)
+    work = tmp_path / "repo"
+    work.mkdir()
+    _git(work, env, "init", "-q")
+    (work / ".githooks").mkdir()
+    shutil.copy2(HOOKS / hook, work / ".githooks" / hook)
+    (work / "web" / "node_modules").mkdir(parents=True)
+    _write(work / "web" / "scripts" / "desktop-sync.cjs", "// harmless fake for the hook test\n")
+    if not _node_is_the_fake(env, work):
+        pytest.skip(
+            "bash does not resolve node to the fake first on PATH; the real node must not run"
+        )
+
+    result = _run_hook(work / ".githooks" / hook, work, env)
+
+    assert result.returncode == 0, result.stderr
+    record = tmp_path / "node-argv"
+    log = work / "web" / "release" / "desktop-sync.log"
+    deadline = time.monotonic() + 30
+    while not (record.exists() and log.exists()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert log.exists()
+    assert record.read_text(encoding="utf-8") == "web|scripts/desktop-sync.cjs ensure\n"
+
+
+@NEEDS_SHELL
+@pytest.mark.parametrize("hook", SYNC_HOOKS)
+def test_given_a_folder_outside_any_repository_when_a_post_hook_runs_then_it_exits_0(
+    tmp_path, hook
+):
+    env = _hook_env(tmp_path)
+    plain = tmp_path / "plain"
+    (plain / "web" / "node_modules").mkdir(parents=True)
+    copied = tmp_path / "hooks" / hook
+    copied.parent.mkdir()
+    shutil.copy2(HOOKS / hook, copied)
+
+    result = _run_hook(copied, plain, env)
+
+    # post-checkout's exit status becomes git checkout's, so a failed rev-parse must still exit 0.
+    assert result.returncode == 0
+    assert not (plain / "web" / "release").exists()
+    assert not (tmp_path / "node-argv").exists()
 
 
 @pytest.mark.skipif(GIT is None, reason="needs git to read the index modes")
