@@ -91,32 +91,38 @@ with open(os.path.join(os.environ["PLANTED_MARKERS"], __name__ + ".ran"), "w") a
 PLANTED_NAMES = ("argparse", "secrets")
 
 # `python3 -c` puts the working directory first on sys.path, as `python3 -m` does, and reads
-# PYTHONPATH unless -E is given, so this import finds the same pip that `python3 -m pip` would run.
+# PYTHONPATH unless -E or -I is given, so this import finds the same pip that `python3 -m pip` would run.
 _IMPORT_PIP = "import importlib.util as u; s = u.find_spec('pip'); s and __import__('pip')"
 
 
 def _shim(tmp_path):
-    """python3 first on PATH: `-m pip` and `-E -m pip` are recorded, then `pip` is imported the
-    way `-m` would find it (the working directory first, then PYTHONPATH unless -E is given, then
-    site-packages), so a planted pip/ package runs and writes its marker while a real pip only
-    defines its functions, and the call is answered with $PIP_STATUS. Anything else runs this
-    interpreter, so no real pip ever starts."""
+    """python3 first on PATH. It fails closed: a call with any argument `pip` (or `-mpip`, or a
+    `pip.` submodule), whatever flags come before it, is recorded and answered with $PIP_STATUS,
+    so no real pip ever starts. Before answering, `pip` is imported with the single-letter flags
+    given before it (-E, -I, -s, ...) the way `-m` would find it (the working directory first
+    unless -I, then PYTHONPATH unless -E or -I, then site-packages), so a planted pip/ package runs
+    and writes its marker while a real pip only defines its functions. Only a call without `pip`
+    runs this interpreter."""
     shims = tmp_path / "bin"
     shims.mkdir()
     shim = shims / "python3"
     executable = Path(sys.executable).as_posix()
     shim.write_text(
         "#!/bin/sh\n"
-        'case "$1 $2 $3" in\n'
-        '"-m pip "* | "-E -m pip")\n'
-        "  flags=\n"
-        '  if [ "$1" = "-E" ]; then flags=-E; fi\n'
-        '  { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
-        '  ls -A > "$PIP_LOG.listing"\n'
-        f'  "{executable}" -B $flags -c "{_IMPORT_PIP}"\n'
-        '  exit "${PIP_STATUS:-0}"\n'
-        "  ;;\n"
-        "esac\n"
+        "flags=\n"
+        'for arg in "$@"; do\n'
+        '  case "$arg" in\n'
+        "  pip | -mpip | pip.*)\n"
+        '    { pwd; printf "%s\\n" "$@"; } > "$PIP_LOG"\n'
+        '    ls -A > "$PIP_LOG.listing"\n'
+        f'    "{executable}" -B $flags -c "{_IMPORT_PIP}"\n'
+        '    exit "${PIP_STATUS:-0}"\n'
+        "    ;;\n"
+        # Options that take a value (-m, -c, -X, -W) and long options are not passed on.
+        "  - | -*[!BEIPSqsu]*) ;;\n"
+        '  -?*) flags="$flags $arg" ;;\n'
+        "  esac\n"
+        "done\n"
         f'exec "{executable}" "$@"\n',
         encoding="utf-8",
         newline="\n",
@@ -379,32 +385,41 @@ def _plant_pip(ci):
         (package / name).write_text(PLANTED, encoding="utf-8")
 
 
-# The fake python3 must model the lookup, or the scenarios below would pass whatever the steps do.
+def _pip_recorded(ci):
+    """Whether the fake python3 recorded a pip call. A scenario that expects pip to run asserts
+    this, so a pip line the fake failed to recognise fails the scenario instead of passing."""
+    return Path(ci["env"]["PIP_LOG"]).is_file()
+
+
+# The fake python3 must model the lookup, or the scenarios below would pass whatever the steps do:
+# -E and -s ignore PYTHON* variables or the user site but not the working directory, so a planted
+# pip there still runs; -I leaves the working directory out. Whatever the flags before `pip`, the
+# call is recorded and answered with $PIP_STATUS. The argument is --version, so even a fake that
+# let the call through would start no install.
+PIP_FORMS = [
+    ("-m pip", ["pip.ran"]),
+    ("-E -m pip", ["pip.ran"]),
+    ("-s -E -m pip", ["pip.ran"]),
+    ("-I -m pip", []),
+    ("-mpip", ["pip.ran"]),
+]
+
+
 @NEEDS_BASH_AND_GIT
-def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs_pip_then_it_runs(
-    ci,
+@pytest.mark.parametrize(("form", "ran"), PIP_FORMS, ids=[form for form, _ in PIP_FORMS])
+def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs_a_pip_form_then_it_records_it_and_no_real_pip_starts(
+    ci, form, ran
 ):
     _plant_pip(ci)
 
-    result = _run(ci, "python3 -m pip install openai\n")
+    result = _run(ci, f"python3 {form} --version\n", PIP_STATUS="7")
 
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert [path.name for path in ci["markers"].iterdir()] == ["pip.ran"]
-
-
-# -E ignores PYTHON* variables but not the working directory, so the fake must still find it there.
-@NEEDS_BASH_AND_GIT
-def test_given_a_planted_pip_in_the_working_directory_when_the_fake_python3_runs_pip_with_e_then_it_runs(
-    ci,
-):
-    _plant_pip(ci)
-
-    result = _run(ci, "python3 -E -m pip install openai\n")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert [path.name for path in ci["markers"].iterdir()] == ["pip.ran"]
-    _, argv, _ = _pip_call(ci)
-    assert argv == ["-E", "-m", "pip", "install", "openai"]
+    assert result.returncode == 7, result.stdout + result.stderr
+    assert result.stdout == ""
+    where, argv, _ = _pip_call(ci)
+    assert argv == [*form.split(), "--version"]
+    assert where == _as_bash_sees_it(ci, ci["checkout"])
+    assert [path.name for path in ci["markers"].iterdir()] == ran
 
 
 # The fake reads PYTHONPATH as python3 does, and ignores it under -E as python3 does.
@@ -419,6 +434,7 @@ def test_given_pythonpath_names_a_planted_pip_when_the_fake_python3_runs_pip_fro
     result = _run(ci, f'cd "$TMPDIR" && python3 {flags}-m pip install openai\n')
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert _pip_recorded(ci)
     assert [path.name for path in ci["markers"].iterdir()] == ran
 
 
@@ -484,6 +500,7 @@ def test_given_pip_fails_when_the_openai_step_runs_then_it_exits_with_pips_statu
     result = PIP_STEPS[which](ci, PIP_STATUS="3")
 
     assert result.returncode == 3, result.stdout + result.stderr
+    assert _pip_recorded(ci)
     assert not (ci["tmp"] / "report.md").exists()
     assert not (ci["tmp"] / "out" / f"threatlint-{AGENT}.md").exists()
     # Nothing is left in the temporary folder.
@@ -498,6 +515,7 @@ def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written
     result = PIP_STEPS[which](ci)
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert _pip_recorded(ci)
     report = ci["tmp"] / ("out/threatlint-" + AGENT + ".md" if which == "runner" else "report.md")
     assert report.read_text(encoding="utf-8") == "REPORT\n"
     # appsec_api.py itself still runs in the checkout, whatever folder pip started in.
