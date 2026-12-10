@@ -34,6 +34,7 @@ from test_ci_azure_per_agent_scripts import (
     make_checkout,
     PLANTED,
     SECRET_TEXT,
+    plant_module,
     plant_modules,
     replace_with_link,
     render,
@@ -206,9 +207,13 @@ python3() { "$TL_PYTHON" "$@"; }
 BRANCH = "appsec/auto-fix-4242"
 
 
-def _shell_run(tmp_path, case="defaults", staged="CHANGES.md\n", body=PR_CREATED, **variables):
+def _shell_run(
+    tmp_path, case="defaults", staged="CHANGES.md\n", body=PR_CREATED, checkout=None, **variables
+):
     cwd = tmp_path / "cwd"
     cwd.mkdir()
+    if checkout:
+        checkout(cwd)
     if staged:
         variables = {"FIX_BRANCH": BRANCH, "HAS_CHANGES": "true", **variables}
     else:
@@ -311,6 +316,29 @@ def test_given_a_refused_pull_request_when_auto_fix_publishes_then_the_step_stil
     # permission, a repository that is not on Azure Repos, a pull request that already exists).
     assert outcome["exit"] == 0
     assert outcome["stdout"] == "PR created: ? \n"
+
+
+@NEEDS_BASH
+def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_then_it_is_imported(
+    tmp_path,
+):
+    marker = tmp_path / "planted-json-ran"
+
+    steps, outcomes = _shell_run(
+        tmp_path, checkout=lambda cwd: plant_module(cwd, "json.py", marker)
+    )
+
+    step = next(step for step in steps if step.name == "Create pull request")
+    outcome = outcomes[step.number]
+    assert 'python3 -c "import sys,json;' in step.script
+    # Defect, pinned as it is today: the step pipes the answer into `python3 -c`, which puts the
+    # working directory, the caller's checkout, first on sys.path. A json.py the checkout holds
+    # runs in place of the real module, in a job whose checkout persists the job token in
+    # .git/config. Owner: azure-2b commit A1, which creates the pull request from a Python program
+    # that does not read modules from the checkout; it turns this pin round.
+    assert marker.exists()
+    assert outcome["exit"] == 0
+    assert outcome["stdout"] == ""
 
 
 @NEEDS_BASH
