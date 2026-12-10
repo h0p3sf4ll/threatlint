@@ -811,8 +811,14 @@ def _in_comment(prefix):
 
 
 def _guarded(program):
+    """The program's first line of code is the guard, alone or followed by `;` and further
+    statements, none of which mentions sys.path. Anything else after it on the line could put the
+    checkout back: `<GUARD> + ['']`, `<GUARD> if 0 else list(sys.path)`, `; sys.path.insert(0, '')`."""
     code = [line.strip() for line in program.splitlines() if line.strip()]
-    return bool(code) and code[0].startswith(CHECKOUT_GUARD)
+    if not code or not code[0].startswith(CHECKOUT_GUARD):
+        return False
+    rest = code[0][len(CHECKOUT_GUARD) :].strip()
+    return not rest or (rest.startswith(";") and "sys.path" not in rest)
 
 
 def checkout_program_problems(text):
@@ -1949,6 +1955,35 @@ UNSEEN_PROGRAMS = {
     ),
     "a program read from a file on stdin": ("python3 < prog.py\n", STDIN_PROBLEM),
     "a program in a here-string": ("python3 <<< 'import json'\n", STDIN_PROBLEM),
+    "a heredoc program with no space after its dash": (
+        "python3 -<<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c program after -W and its separate value": (
+        'python3 -W ignore -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program after -X with its value attached": (
+        'python3 -Xutf8 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a stdin program after a redirection of stderr": (
+        "python3 2>/dev/null - <<PY\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    # The guard counts only as a whole line, or with further statements after a `;`.
+    "a heredoc guard that adds the working directory back": (
+        f"python3 - <<'PY'\n{CHECKOUT_GUARD} + ['']\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c guard that keeps sys.path as it was": (
+        f'python3 -c "{CHECKOUT_GUARD} if 0 else list(sys.path); import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c guard followed by a statement that puts the checkout back": (
+        f"python3 -c \"{CHECKOUT_GUARD}; sys.path.insert(0, ''); import json\"\n",
+        INLINE_PROBLEM,
+    ),
 }
 
 # Each kind of step that runs the model or prints its text, with no `target: settableVariables:`.

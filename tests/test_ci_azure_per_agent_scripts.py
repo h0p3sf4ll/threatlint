@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -966,9 +967,13 @@ SECRET_TEXT = "SECRET-OUTSIDE-THE-CHECKOUT"
 
 
 def replace_with_link(repo, relative, target, directory=False):
-    """`relative` in the checkout becomes a link to `target`; skips where links cannot be made."""
+    """`relative` in the checkout, a file or (`directory`) a folder and all it holds, becomes a
+    link to `target`; skips where links cannot be made."""
     path = repo / relative
-    path.unlink()
+    if directory:
+        shutil.rmtree(path)
+    else:
+        path.unlink()
     try:
         path.symlink_to(target, target_is_directory=directory)
     except OSError:
@@ -1024,16 +1029,9 @@ def test_given_a_folder_that_links_outside_the_checkout_when_iac_review_lists_it
     outside = tmp_path / "outside-folder"
     outside.mkdir()
     (outside / "main.tf").write_text(SECRET_TEXT + "\n", encoding="utf-8")
-    for leftover in (own.repo / "terraform").rglob("*"):
-        if leftover.is_file():
-            leftover.unlink()
-    for folder in sorted((own.repo / "terraform").rglob("*"), reverse=True):
-        folder.rmdir()
-    (own.repo / "terraform").rmdir()
-    try:
-        (own.repo / "terraform").symlink_to(outside, target_is_directory=True)
-    except OSError:
-        pytest.skip("this account cannot create symbolic links (Windows without the privilege)")
+    replace_with_link(own.repo, "terraform", outside, directory=True)
+    # The fake find walks into a linked starting folder (real find would not), so main.tf is
+    # listed: what keeps it out of the prompt is the step's own check.
 
     prompt = context_prompt("iac-review", tmp_path, own)
 
