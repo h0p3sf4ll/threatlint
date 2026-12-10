@@ -785,3 +785,107 @@ def test_given_no_report_when_a_model_workflow_converts_then_the_step_passes_wit
 
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert not (workspace / "called").exists()
+
+
+# ── threatlint-ref of the reusable workflows (owner decision 3 (c)) ─────────────────────────────
+#
+# The reusable workflows check out Threatlint (its action, scripts and agent definitions) from
+# threatlint-repository at threatlint-ref, in a job that holds the caller's secrets. A branch or a
+# tag there runs moving, unreviewed code with those secrets even when the caller pins `uses:`, so
+# the ref is required and must be a 40-character commit SHA, refused with GitLab's wording before
+# any job or step that holds a secret.
+
+REUSABLE = "threatlint-reusable.yml"
+REF_MESSAGE = "::error::threatlint: threatlint-ref must be a reviewed 40-character commit SHA\n"
+NOT_A_SHA = [
+    "",
+    "main",
+    "v1.2.3",
+    "<reviewed-commit-sha>",
+    SHA40.upper(),
+    SHA40[:39],
+    SHA40 + "0",
+    SHA40[:39] + "g",
+    SHA40 + " ",
+    " " + SHA40[1:],
+    SHA40[:39] + "\n",
+    SHA40[:39] + chr(0xE9),
+    "refs/heads/main",
+]
+
+
+def _input(text, name):
+    lines = text.splitlines()
+    return [line for _, line in _block(lines, lines.index(f"      {name}:"), 6)]
+
+
+def _job_names(text):
+    lines = text.splitlines()
+    start = lines.index("jobs:")
+    return [m[1] for line in lines[start:] if (m := re.fullmatch(r"  ([\w-]+):", line))]
+
+
+def _first_step(job):
+    """The first line of a job's first step, comments above it skipped."""
+    after = job[job.index("    steps:") + 1 :]
+    return next(line for line in after if not line.lstrip().startswith("#"))
+
+
+def _ref_check(name):
+    """The run body of the file's "Check threatlint-ref" step."""
+    step = _step(read(name).splitlines(), "Check threatlint-ref")
+    return _run_body("\n".join(line for _, line in step))
+
+
+def _check_ref(tmp_path, body, variables):
+    script = tmp_path / "check.sh"
+    script.write_text(body, encoding="utf-8", newline="\n")
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp_path.as_posix(), **variables}
+    for variable in ("SYSTEMROOT", "TEMP", "TMP"):
+        if variable in os.environ:
+            env[variable] = os.environ[variable]
+    # GitHub runs a run step with no shell: key as bash -e {0} on a Linux runner.
+    result = subprocess.run(
+        [BASH, "-e", str(script)], capture_output=True, text=True, env=env, timeout=60
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
+def test_given_the_reusable_workflow_when_threatlint_ref_is_declared_then_it_is_required():
+    block = _input(read(REUSABLE), "threatlint-ref")
+
+    assert "        required: true" in block
+    assert not [line for line in block if line.lstrip().startswith("default:")]
+
+
+def test_given_the_reusable_workflow_when_its_jobs_are_read_then_plan_checks_the_ref_first():
+    lines = read(REUSABLE).splitlines()
+    plan = [line for _, line in _job(lines, "plan")]
+    analyze = [line for _, line in _job(lines, "analyze")]
+    first = _step(lines, "Check threatlint-ref")
+
+    assert _job_names(read(REUSABLE)) == ["plan", "analyze"]
+    # The first step of plan, a job that holds no secret.
+    assert _first_step(plan) == "      - name: Check threatlint-ref"
+    assert not [line for line in plan if "secrets." in line]
+    assert "          TL_REF: ${{ inputs.threatlint-ref }}" in [line for _, line in first]
+    # analyze needs plan and has no status function, so a failed check skips it.
+    assert "    needs: plan" in analyze
+    assert not [line for line in analyze if re.search(r"always\(|cancelled\(|failure\(", line)]
+
+
+@NEEDS_BASH
+def test_given_a_commit_sha_when_the_reusable_workflow_checks_the_ref_then_it_passes(tmp_path):
+    body = _ref_check(REUSABLE)
+
+    assert _check_ref(tmp_path, body, {"TL_REF": SHA40}) == (0, "", "")
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("ref", NOT_A_SHA, ids=[repr(ref) for ref in NOT_A_SHA])
+def test_given_anything_but_a_commit_sha_when_the_reusable_workflow_checks_the_ref_then_it_refuses(
+    tmp_path, ref
+):
+    body = _ref_check(REUSABLE)
+
+    assert _check_ref(tmp_path, body, {"TL_REF": ref}) == (1, REF_MESSAGE, "")

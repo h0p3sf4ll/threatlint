@@ -105,6 +105,15 @@ jobs:
 
 Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 `.threatlint/`, supplies the action, scripts, and canonical agent/skill definitions.
+`threatlint-ref` is required, and its first job refuses anything but a 40-character
+lowercase commit SHA (`threatlint: threatlint-ref must be a reviewed 40-character commit
+SHA`) before any job that holds your secrets starts, as the GitLab template does.
+
+**Breaking change.** `threatlint-ref` used to default to `main`, so a caller who pinned only
+the `uses:` line still ran the action, scripts and agent definitions from a moving branch,
+with its secrets. A caller that omits `threatlint-ref` now fails at start-up with GitHub's
+missing-input error, and one that passes a branch or a tag fails in the first job. Set it
+to the same reviewed commit SHA as the `uses:` line.
 
 ### Inputs
 
@@ -124,7 +133,7 @@ Pin `uses:` and `threatlint-ref` to the **same SHA**. The second checkout, at
 | `max-turns` | `max-turns` | `25` | Claude Code turn budget per agent. |
 | `timeout-minutes` | — | `30` | Per-agent job timeout. |
 | `runs-on` | — | `ubuntu-latest` | Runner label. |
-| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / `main` | Where to load Threatlint from (set this for forks/mirrors). |
+| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / required | Where to load Threatlint from (set the repository for forks/mirrors). `threatlint-ref` is a reviewed 40-character commit SHA, the same as the `uses:` line; anything else is refused before any job holds a secret. |
 
 ### Secrets and permissions
 

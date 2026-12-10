@@ -68,9 +68,9 @@ on:
         type: string
         default: InfoSec-Actions/threatlint
       threatlint-ref:
-        description: Ref of threatlint-repository. Pin to the same commit SHA as the uses line.
+        description: Reviewed 40-character commit SHA of threatlint-repository, the same SHA as the uses line. Anything else is refused.
         type: string
-        default: main
+        required: true
     secrets:
       ANTHROPIC_API_KEY:
         required: false
@@ -92,6 +92,14 @@ jobs:
     outputs:
       agents: ${{ steps.parse.outputs.agents }}
     steps:
+      # analyze checks out Threatlint at this ref and holds the secrets, so only a reviewed
+      # commit may reach it; a branch or a tag would run moving code.
+      - name: Check threatlint-ref
+        env:
+          TL_REF: ${{ inputs.threatlint-ref }}
+        run: |
+          case "$TL_REF" in *[!0123456789abcdef]*) false ;; *) [ "${#TL_REF}" -eq 40 ] ;; esac || { echo "::error::threatlint: threatlint-ref must be a reviewed 40-character commit SHA"; exit 1; }
+
       - name: Parse agent list
         id: parse
         env:
