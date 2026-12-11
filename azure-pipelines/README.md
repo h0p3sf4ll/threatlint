@@ -133,9 +133,10 @@ the gate settings are read-only, and the steps that run the model or print its
 report may set no variables (`target: settableVariables: none`) and run in
 restricted mode (`target: commands: restricted`), so a `##vso[task.setvariable]`
 line in model or report text cannot move those variables, and Azure refuses
-most other logging commands from those steps, such as artifact uploads. The
-model steps start only after the model name was accepted. These limits apply
-to logging commands only: they do not stop code that runs as the agent's user
+most other logging commands from those steps, such as artifact uploads. A
+model step stops before calling the model unless the model name was accepted
+(in detect-xshell the step itself checks the name). These limits apply to
+logging commands only: they do not stop code that runs as the agent's user
 from changing files that later steps read.
 
 ### Migrating from an earlier per-agent template

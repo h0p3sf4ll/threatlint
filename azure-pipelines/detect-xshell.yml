@@ -123,10 +123,10 @@ jobs:
       - script: |
           python3 - << 'PYEOF'
           import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
-          # The line above takes the working directory (s/, with the caller's checkout in s/source)
-          # and every folder under it off sys.path: a module there (anthropic.py, subprocess.py) must
-          # not run with the API key. Not python3 -I, which would also drop the user site, where pip
-          # may have installed anthropic.
+          # The line above takes the working directory (s/ or s/source: where Azure starts a step
+          # that sets no workingDirectory is not verified) and every folder under it off sys.path:
+          # a module there (anthropic.py, subprocess.py) must not run with the API key. Not
+          # python3 -I, which would also drop the user site, where pip may have installed anthropic.
           import os, re
           # Install Threatlint's model-name check, again: this step also runs after a failed step
           # (the detector fails the job under failOn), so it cannot rely on succeeded().

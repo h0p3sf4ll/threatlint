@@ -797,10 +797,10 @@ def test_given_the_steps_template_when_its_agent_and_comment_steps_are_read_then
     # Residual, pinned as it is today: the Claude agent step may use Bash (--allowedTools
     # "Read,Grep,Glob,Bash") and runs in the same job, as the same user, before the comment step,
     # which holds SYSTEM_ACCESSTOKEN and the provider credentials. Its sys.path line and -I keep
-    # modules in s/, the user site and PYTHON* variables out of that program, but not a startup
-    # file (a sitecustomize.py or .pth) the agent could write into the interpreter's own
-    # site-packages, UsePythonVersion's tool cache, where the agent's user may write (not verified
-    # on a hosted image). Owner: the decision-9 Part 1 package (the agent's Bash tool, and whether
+    # modules in s/, the user site and PYTHON* variables out of that program, but not the
+    # interpreter's own files in UsePythonVersion's tool cache, where the agent's user may write
+    # (not verified on a hosted image): a startup file (a sitecustomize.py or .pth) added to its
+    # site-packages, or the interpreter or a standard-library module replaced. Owner: the decision-9 Part 1 package (the agent's Bash tool, and whether
     # it shares the user and the job with the token step). When that changes, this pin fails:
     # update it there.
     text = AZURE_STEPS.read_text(encoding="utf-8")
@@ -1026,8 +1026,9 @@ def test_given_provider_credentials_in_the_report_when_posted_then_each_is_redac
     tmp_path, monkeypatch
 ):
     # A prompt-injected agent could echo its own credential into the report. The job token is not
-    # on the list: it is not in the agent step's environment (the agent's route to it through a
-    # startup file is the residual pinned above). A value under 8 characters is left alone.
+    # on the list: it is not in the agent step's environment (the agent's route to it through the
+    # interpreter's files in the tool cache is the residual pinned above). A value under 8
+    # characters is left alone. Only verbatim copies are caught.
     for name, value in PROVIDER_CREDENTIALS.items():
         monkeypatch.setenv(name, value)
     leaks = " ".join(PROVIDER_CREDENTIALS.values())
