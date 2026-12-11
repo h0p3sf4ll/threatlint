@@ -232,20 +232,38 @@ def semgrep_matches(
         )
     repository = project_names(target)[0]
     product = "sast" if kind == "secrets" else kind
-    exact_only = context.get("line_source") == "scanner_snippet"
-    findings = (
+    exact_only = context.get("line_source") in ("scanner_snippet", "work_notes")
+    # A scanner AVIT groups every occurrence of one excerpt in a file; its work notes list
+    # each line, and every one is a separate Semgrep finding that must be triaged with it.
+    lines = [int(line)]
+    if context.get("line_source") == "work_notes":
+        lines = [int(n) for n in context.get("lines", line).split(",") if n.strip().isdigit()]
+    rows = [
         row
         for status in ("open", "ignored")
         for row in scoped_findings(
             token, dep, product, repository, branch, rule, query=query, status=status
         )
-    )
-    matches = _location_match(findings, path, int(line), same_path, exact_only=exact_only)
+    ]
+    matches = _all_line_matches(rows, path, lines, same_path, exact_only=exact_only)
     if kind == "secrets" and not matches:
         product = "secrets"
         rule_hash = context.get("rule_hash_id", "") or None
-        findings = scoped_findings(token, dep, product, repository, branch, rule_hash, query=query)
-        matches = _location_match(
-            findings, path, int(line), same_path, exact_only=exact_only, secrets=True
+        rows = list(scoped_findings(token, dep, product, repository, branch, rule_hash, query=query))
+        matches = _all_line_matches(
+            rows, path, lines, same_path, exact_only=exact_only, secrets=True
         )
     return {**dep, "project": repository, "product": product}, matches
+
+
+def _all_line_matches(rows, path, lines, same_path, *, exact_only, secrets=False):
+    """Union of the findings at each scanner line, each line resolved as strictly as one."""
+    seen, matches = set(), []
+    for number in lines:
+        for row in _location_match(
+            rows, path, number, same_path, exact_only=exact_only, secrets=secrets
+        ):
+            if row["id"] not in seen:
+                seen.add(row["id"])
+                matches.append(row)
+    return matches

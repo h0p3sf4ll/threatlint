@@ -9,6 +9,8 @@ MAX_FIELD_CHARS = 4000
 SKIPPED_FIELDS = frozenset(
     {"sys_tags", "sys_mod_count", "sys_domain", "sys_domain_path", "sys_class_name"}
 )
+REDACTED_SNIPPET = re.compile(r"\s*Code snippet redacted because it contained a secret\.?\s*$", re.I)
+WORK_NOTE_LINES = re.compile(r"^\s*Lines?:\s*([0-9][0-9, ]*)\s*$", re.M)
 CONTEXT_FIELDS = {
     "scm_tool": ("SCM Tool", ("scmtool", "scm", "sourcecontrol", "scmprovider")),
     "organization": (
@@ -53,6 +55,9 @@ def flatten(
     snippet = (raw.get("display_value") or raw.get("value")) if isinstance(raw, dict) else raw
     if "u_code_snippet" in fields and isinstance(snippet, str) and snippet.strip():
         fields["u_code_snippet"] = snippet.rstrip("\r\n")[:MAX_FIELD_CHARS]
+    # The scanner replaces Secrets excerpts with a placeholder; it is not source text.
+    if REDACTED_SNIPPET.match(fields.get("u_code_snippet", "")):
+        fields.pop("u_code_snippet")
     return {name: value for name, value in fields.items() if value}
 
 
@@ -95,4 +100,17 @@ def avit_context(
             value = next((by_name[name] for name in names if by_name.get(name)), "")
         if value:
             context[key] = value.strip()
+    if not context.get("line"):
+        lines = work_note_lines(fields.get("work_notes", ""))
+        if lines:
+            context["line"], context["lines"] = lines[0], ",".join(lines)
+            context["line_source"] = "work_notes"
     return context
+
+
+def work_note_lines(notes: str) -> list[str]:
+    """Scanner line numbers from the newest "Lines: 34, 70, ..." work note (Secrets AVITs carry no line field)."""
+    match = WORK_NOTE_LINES.search(notes or "")
+    if not match:
+        return []
+    return list(dict.fromkeys(n for n in re.findall(r"\d+", match.group(1)) if int(n) > 0))
