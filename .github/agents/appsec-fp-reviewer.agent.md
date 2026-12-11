@@ -68,7 +68,7 @@ proof of a fixed vulnerability: locate the original symbol and inspect the repla
 Ask only for missing input that prevents progress; do not invent findings to fill a report.
 
 Report total input findings, unique findings, duplicates, reviewed findings, unreviewed findings,
-and malformed records. Keep an original-to-FP-ID mapping and reconcile all counts. Group duplicate
+and malformed records. Keep an original-to-FR-ID mapping and reconcile all counts. Group duplicate
 root causes but retain every original ID and affected location. If input exceeds the available
 context or time, state exactly what remains unreviewed.
 
@@ -115,15 +115,15 @@ paragraph. Do not describe all FPs as vulnerabilities or conservative true posit
 **Finding Summary**: table of TRUE POSITIVE / FALSE POSITIVE counts (identify conservative defaults within TP), followed by
 the input/unique/duplicate/unreviewed accounting. Separate severity from disposition.
 
-**Priority Actions**: table with priority, FP ID/original ID, decision, required action, business
+**Priority Actions**: table with priority, FR ID/original ID, decision, required action, business
 impact, suggested owner, effort, and acceptance criterion. Genuine high-impact fixes come before
 cosmetic scanner tuning. Include conservative interim action for unresolved high-impact items.
 
 ### TIER 2 — DETAILED FINDINGS
 
-For each unique finding use:
+For each unique finding use the template below. FR-NNN is the finding's number in this review, not its disposition:
 
-#### [FP-NNN] — Descriptive security finding title
+#### [FR-NNN] — Descriptive security finding title
 
 **Original finding**: original ID(s), rule ID, scanner/version, and affected path/range, separated by semicolons (e.g. `AVIT000000095938462; javascript.express.security.audit.xss.direct-response-write; Semgrep 1.99; src/routes/view.js:42`). Use one AVIT per finding.
 **Disposition**: TRUE POSITIVE | FALSE POSITIVE

@@ -637,7 +637,7 @@ const AGENTS = [
   }),
   agent('appsec-code-reviewer', 'Code review', 'Review', 'CR'),
   agent('appsec-secrets-scanner', 'Secrets', 'Review', 'SS'),
-  agent('appsec-fp-reviewer', 'Finding review', 'Triage', 'FP'),
+  agent('appsec-fp-reviewer', 'Finding review', 'Triage', 'FR'),
 ];
 
 const SKILLS = [
@@ -747,7 +747,7 @@ const CLI_API = Object.freeze({
  */
 const FINDINGS_SESSION = { id: 'proof-session', repoPath: '/repos/render-proof', reportCount: 2 };
 const FP_FINDING = {
-  id: 'FP-001',
+  id: 'FR-001',
   title: `Hostile finding title ${PAYLOAD}`,
   severity: 'LOW',
   disposition: 'FALSE POSITIVE',

@@ -402,11 +402,11 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
     'Scenario: Given a Semgrep false positive naming one AVIT, when its dialog opens without ' +
       'ServiceNow, then the target is pre-filled, the AVIT section shows and the status warns',
     async () => {
-      const report = fpReport([['FP-2', SEMGREP_BODY, { evidence: ['src/app.js:12'] }]]);
+      const report = fpReport([['FR-2', SEMGREP_BODY, { evidence: ['src/app.js:12'] }]]);
       const f = await openFpReport(report);
       buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
       assert.equal(f.node('fp-action-dialog').open, true);
-      assert.equal(f.node('fp-action-title').textContent, 'FP-2 · FP-2 noise');
+      assert.equal(f.node('fp-action-title').textContent, 'FR-2 · FR-2 noise');
       assert.equal(
         f.node('fp-action-summary').textContent,
         'ServiceNow AVIT0000001 · FALSE POSITIVE · confidence HIGH',
@@ -432,7 +432,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
       'dialog opens, then no AVIT is chosen, the AVIT section hides and the status is plain',
     async () => {
       const body = '**Scanner origin**: semgrep\nOriginal finding: AVIT0000001 AVIT0000002; a.b.c';
-      const f = await openFpReport(fpReport([['FP-3', body]]), { snowSaved: SNOW });
+      const f = await openFpReport(fpReport([['FR-3', body]]), { snowSaved: SNOW });
       buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
       assert.equal(
         f.node('fp-action-summary').textContent,
@@ -457,7 +457,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
           deployment: { slug: 'acme', name: 'Acme' },
         },
       };
-      const report = fpReport([['FP-2', SEMGREP_BODY, { evidence: ['src/app.js:12'] }]]);
+      const report = fpReport([['FR-2', SEMGREP_BODY, { evidence: ['src/app.js:12'] }]]);
       const f = await openFpReport(report, { answers });
       buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
       f.node('fp-semgrep-deployment').value = ' acme-dep ';
@@ -467,7 +467,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
       assert.deepEqual(plain(posts(f, '/api/semgrep/false-positive/matches').map(i => i.body)), [
         {
           reportId: 'r2',
-          findingId: 'FP-2',
+          findingId: 'FR-2',
           target: {
             rule: 'js.lang.rule-id',
             repo: 'payments-api',
@@ -504,7 +504,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
         },
         '/api/semgrep/false-positive/ignore': { triaged: 1 },
       };
-      const report = fpReport([['FP-2', SEMGREP_BODY, { evidence: ['src/app.js:12'] }]]);
+      const report = fpReport([['FR-2', SEMGREP_BODY, { evidence: ['src/app.js:12'] }]]);
       const f = await openFpReport(report, { answers, confirm: true });
       buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
       f.node('fp-semgrep-find').click();
@@ -537,7 +537,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
           substate: 'Pending',
         },
       };
-      const report = fpReport([['FP-2', SEMGREP_BODY]]);
+      const report = fpReport([['FR-2', SEMGREP_BODY]]);
       const f = await openFpReport(report, { answers, confirm: true, snowSaved: SNOW });
       buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
       f.node('fp-close-avit').click();
@@ -549,7 +549,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
       assert.deepEqual(plain(posts(f, '/api/servicenow/close-false-positive').map(i => i.body)), [
         {
           reportId: 'r2',
-          findingId: 'FP-2',
+          findingId: 'FR-2',
           servicenow: { instance: 'https://acme.service-now.com', clientId: '', clientSecret: '' },
         },
       ]);
@@ -568,9 +568,9 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
     async () => {
       const target = '**Scanner target**: {"rule":"R-1","path":"src/a.js"}';
       const report = fpReport([
-        ['FP-S', '**Scanner origin**: SonarQube'],
-        ['FP-C', `**Scanner origin**: codesonar\n${target}`],
-        ['FP-M', `**Scanner origin**: mobsf\n${target}`],
+        ['FR-S', '**Scanner origin**: SonarQube'],
+        ['FR-C', `**Scanner origin**: codesonar\n${target}`],
+        ['FR-M', `**Scanner origin**: mobsf\n${target}`],
       ]);
       const f = await openFpReport(report);
       for (const button of buttonsIn(f.node('report-findings'), 'Tune source scanner…')) {
@@ -578,7 +578,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
         await f.flush();
       }
       assert.deepEqual(f.confirmations, [
-        'Mark the exact SonarQube issue referenced by FP-S as a false positive?',
+        'Mark the exact SonarQube issue referenced by FR-S as a false positive?',
         'Prepare a 90-day CodeSonar false-positive exception for R-1 in src/a.js? Nothing changes in CodeSonar until you apply it there.',
         'Save a 90-day MobSF exception for R-1 in src/a.js? Future Workbench scans skip it while that file stays exactly as reviewed.',
       ]);
@@ -601,7 +601,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
           detail: 'Trivy exception prepared.',
         },
       };
-      const f = await openFpReport(fpReport([['FP-T', body]]), { answers, confirm: true });
+      const f = await openFpReport(fpReport([['FR-T', body]]), { answers, confirm: true });
       const anchors = [];
       const make = f.document.createElement.bind(f.document);
       f.document.createElement = tag => {
@@ -612,7 +612,7 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
       buttonIn(f.node('report-findings'), 'Tune source scanner…').click();
       await f.flush();
       assert.deepEqual(plain(posts(f, '/api/triage/scanner-tuning').map(i => i.body)), [
-        { reportId: 'r2', findingId: 'FP-T', confirm: true },
+        { reportId: 'r2', findingId: 'FR-T', confirm: true },
       ]);
       assert.equal(anchors.length, 1);
       assert.equal(anchors[0].download, 'trivy-exception.yaml');
@@ -840,16 +840,16 @@ describe('Feature: the report reader links, filters and hands off findings', () 
       'then each origin gets its tuning action and an unknown scanner gets advice instead',
     async () => {
       const report = fpReport([
-        ['FP-1', '**Scanner origin**: SonarQube'],
-        ['FP-2', '**Scanner origin**: trivy'],
-        ['FP-3', '**Scanner origin**: codesonar'],
-        ['FP-4', '**Scanner origin**: datadog-saist'],
-        ['FP-5', '**Scanner origin**: owasp-abap'],
-        ['FP-6', '**Scanner origin**: mobsfscan'],
-        ['FP-7', '**Scanner origin**: Semgrep Pro'],
-        ['FP-8', 'No origin line.'],
-        ['FP-9', '**Scanner origin**: checkmarx'],
-        ['FP-10', '**Scanner origin**: trivy', { disposition: 'TRUE POSITIVE' }],
+        ['FR-1', '**Scanner origin**: SonarQube'],
+        ['FR-2', '**Scanner origin**: trivy'],
+        ['FR-3', '**Scanner origin**: codesonar'],
+        ['FR-4', '**Scanner origin**: datadog-saist'],
+        ['FR-5', '**Scanner origin**: owasp-abap'],
+        ['FR-6', '**Scanner origin**: mobsfscan'],
+        ['FR-7', '**Scanner origin**: Semgrep Pro'],
+        ['FR-8', 'No origin line.'],
+        ['FR-9', '**Scanner origin**: checkmarx'],
+        ['FR-10', '**Scanner origin**: trivy', { disposition: 'TRUE POSITIVE' }],
       ]);
       const f = await openFpReport(report);
       const action = card => {
@@ -882,7 +882,7 @@ describe('Feature: the report reader links, filters and hands off findings', () 
     'Scenario: Given a SonarQube report whose finding names no origin, when it renders, then ' +
       'the report source makes it a source-scanner tuning',
     async () => {
-      const report = { ...fpReport([['FP-1', 'No origin line.']]), source: { tool: 'sonar' } };
+      const report = { ...fpReport([['FR-1', 'No origin line.']]), source: { tool: 'sonar' } };
       const f = await openFpReport(report);
       assert.equal(buttonsIn(f.node('report-findings'), 'Tune source scanner…').length, 1);
     },

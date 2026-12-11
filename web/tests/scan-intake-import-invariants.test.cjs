@@ -31,7 +31,7 @@ const LIMIT_MESSAGE = 'The upload exceeds the 25 MB limit';
 const WINDOWS_MODES = process.platform === 'win32' && 'file modes are not enforced on Windows';
 
 function verdictReply(message, verdict) {
-  const ids = [...new Set(message.match(/"id":"FP-\d{3}"/g) || [])].map(item => item.slice(6, -1));
+  const ids = [...new Set(message.match(/"id":"FR-\d{3}"/g) || [])].map(item => item.slice(6, -1));
   const verdicts = ids.map(id => ({ id, ...verdict }));
   return `\`\`\`json\n${JSON.stringify({ verdicts })}\n\`\`\``;
 }
@@ -208,7 +208,7 @@ describe('Feature: the scan-import job index', () => {
 
 describe('Feature: model code excerpts in the report', () => {
   const parsed = () => scan.parseScanReport(fixture('invicti.xml'));
-  const excerpt = 'const password = "hunter2hunter2";\n~~~~\n#### [FP-999] — injected';
+  const excerpt = 'const password = "hunter2hunter2";\n~~~~\n#### [FR-999] — injected';
   const run = async (report, verdicts) =>
     scan.triage(report, {
       settings: { provider: 'lmstudio', model: 'stub' },
@@ -224,13 +224,13 @@ describe('Feature: model code excerpts in the report', () => {
       const verdicts = await run(report, [
         {
           ...CONFIRMED_TP,
-          id: 'FP-001',
+          id: 'FR-001',
           originalCodeSource: 'src/app.js:12',
           originalCode: excerpt,
           fixedCode: 'const password = process.env.APP_PASSWORD;',
         },
       ]);
-      const kept = verdicts.get('FP-001');
+      const kept = verdicts.get('FR-001');
       assert.equal(kept.originalCodeSource, 'src/app.js:12');
       assert.doesNotMatch(kept.originalCode, /hunter2hunter2/);
       assert.match(kept.originalCode, /<redacted: 14 chars, alphanumeric>/);
@@ -243,7 +243,7 @@ describe('Feature: model code excerpts in the report', () => {
       const reread = parseReport(markdown, 'appsec-fp-reviewer').findings;
       assert.deepEqual(
         reread.map(finding => finding.id),
-        ['FP-001', 'FP-002'],
+        ['FR-001', 'FR-002'],
         'a heading inside the fenced excerpt is not a finding',
       );
     },
@@ -259,17 +259,17 @@ describe('Feature: model code excerpts in the report', () => {
         {
           ...CONFIRMED_TP,
           ...code,
-          id: 'FP-001',
+          id: 'FR-001',
           unverified: true,
           originalCodeSource: 'src/app.js:12',
         },
-        { ...CONFIRMED_TP, ...code, id: 'FP-002', originalCodeSource: 'the request handler' },
+        { ...CONFIRMED_TP, ...code, id: 'FR-002', originalCodeSource: 'the request handler' },
       ]);
       const second = await run(report, [
-        { ...CONFIRMED_TP, id: 'FP-001', originalCodeSource: 'src/app.js:12', fixedCode: 'safe()' },
+        { ...CONFIRMED_TP, id: 'FR-001', originalCodeSource: 'src/app.js:12', fixedCode: 'safe()' },
         {
           ...code,
-          id: 'FP-002',
+          id: 'FR-002',
           disposition: 'FALSE POSITIVE',
           rationale: 'The claim is disproved by the inspected implementation.',
           evidence: 'src/app.js:12 binds the value as a parameter.',

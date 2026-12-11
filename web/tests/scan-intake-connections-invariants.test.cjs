@@ -240,7 +240,7 @@ describe('Feature: scanner requests keep the token on the validated host', () =>
           : reply(undefined),
       );
       const connection = { url: SONAR, token: 'squ_token_0123' };
-      const options = { disposition: 'FALSE POSITIVE', summary: 'FP-001' };
+      const options = { disposition: 'FALSE POSITIVE', summary: 'FR-001' };
       await scanners.resolveSonar(connection, 'SONAR-AYxExampleKey01', options, { fetchImpl });
       const hotspot = 'SONAR-HOTSPOT-AYxExampleKey02';
       await scanners.resolveSonar(connection, hotspot, options, { fetchImpl });

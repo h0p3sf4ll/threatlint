@@ -268,7 +268,7 @@ const INITIALS = {
   'appsec-cicd-auditor': 'CI',
   'appsec-api-security-reviewer': 'AR',
   'appsec-auth-reviewer': 'AU',
-  'appsec-fp-reviewer': 'FP',
+  'appsec-fp-reviewer': 'FR',
   'appsec-compliance-checker': 'CC',
   'appsec-attack-tree': 'AT',
   'appsec-red-team': 'RT',

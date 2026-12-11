@@ -213,7 +213,7 @@ function createScannerBatch({ store, reports, override, integrations = {} }) {
             : ''),
       };
       const guidance = [
-        `Use finding ID FP-001 and write the Original finding line exactly as: **Original finding**: ${reference}; <rule>; <tool>; <path:line>.`,
+        `Use finding ID FR-001 and write the Original finding line exactly as: **Original finding**: ${reference}; <rule>; <tool>; <path:line>.`,
         'For a Semgrep SAST/Secrets FALSE POSITIVE, include complete **Tuned rule**: YAML and **Tuned rule fixtures**: code blocks preserving the base rule and prior exclusions, with ruleid and ok examples. No placeholder rules or claims of passed tests; the shared executor validates them before completion.',
         'Never write any secret, key, token, password, or connection-string value; refer to it by path:line and key name, and use [REDACTED] in excerpts.',
       ].join('\n');

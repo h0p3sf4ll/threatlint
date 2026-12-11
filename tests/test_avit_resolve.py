@@ -46,7 +46,7 @@ LABELS = [
 ]
 REPORT = f"""# FP Review
 
-#### [FP-001] — AWS key placeholder in terraform.tfvars
+#### [FR-001] — AWS key placeholder in terraform.tfvars
 
 **Original finding**: {AVIT}; generic.secrets.aws-access-key; Semgrep Secrets; src/aisp/nonprod/resources/ap-south-1/s3/kubecost-aps1-metricsbucket/terraform.tfvars:12
 **Disposition**: FALSE POSITIVE
@@ -1715,17 +1715,17 @@ def test_a_renamed_repository_whose_branch_was_deleted_falls_back_to_the_default
 
 
 def test_verdict_is_found_under_an_unbracketed_finding_heading():
-    report = REPORT.replace("#### [FP-001] —", "## FP-001 —")
+    report = REPORT.replace("#### [FR-001] —", "## FR-001 —")
     verdict = ar.verdict_for(report, AVIT)
     assert (verdict["id"], verdict["disposition"], verdict["title"]) == (
-        "FP-001",
+        "FR-001",
         "FALSE POSITIVE",
         "AWS key placeholder in terraform.tfvars",
     )
 
 
 def test_a_single_finding_report_without_a_finding_id_heading_uses_its_original_finding_line():
-    report = REPORT.replace("#### [FP-001] — AWS key placeholder in terraform.tfvars", "## Finding")
+    report = REPORT.replace("#### [FR-001] — AWS key placeholder in terraform.tfvars", "## Finding")
     assert ar.verdict_for(report, AVIT)["disposition"] == "FALSE POSITIVE"
     two = (
         report

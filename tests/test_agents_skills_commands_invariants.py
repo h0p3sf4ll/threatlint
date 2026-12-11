@@ -790,7 +790,7 @@ def test_given_the_verify_fix_command_when_read_then_every_agent_finding_prefix_
         for path in (DATA / "agents").glob("*.md")
         for prefix in re.findall(r"\b([A-Z][A-Z0-9]*)-NNN\b", path.read_text(encoding="utf-8"))
     }
-    assert {"TM", "CR", "CC", "DELTA", "FP", "TS"} <= prefixes
+    assert {"TM", "CR", "CC", "DELTA", "FR", "TS"} <= prefixes
     ids = [*examples, *(f"{prefix}-001" for prefix in sorted(prefixes))]
     assert [value for value in ids if not re.fullmatch(FINDING_ID, value)] == []
 

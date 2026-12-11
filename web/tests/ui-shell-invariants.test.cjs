@@ -1370,7 +1370,7 @@ describe('Feature: destructive actions wait for the user to confirm', () => {
         findings: [
           {
             ...falsePositive,
-            id: 'FP-1',
+            id: 'FR-1',
             title: 'Trivy noise',
             body:
               '**Scanner origin**: trivy\n**Scanner target**: ' +
@@ -1378,7 +1378,7 @@ describe('Feature: destructive actions wait for the user to confirm', () => {
           },
           {
             ...falsePositive,
-            id: 'FP-2',
+            id: 'FR-2',
             title: 'Semgrep noise',
             evidence: ['src/app.js:12'],
             body:

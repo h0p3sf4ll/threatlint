@@ -20,7 +20,7 @@ const { createWorkbench } = require('../server.js');
       JSON.stringify({
         verdicts: [
           {
-            id: 'FP-001',
+            id: 'FR-001',
             disposition: 'TRUE POSITIVE',
             rationale: 'Synthetic fixture review',
             evidence: 'src/query.js:2',

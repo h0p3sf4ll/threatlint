@@ -24,7 +24,7 @@
  "page": {
   "false_positive": true,
   "disposition": "FALSE POSITIVE",
-  "id": "FP-002",
+  "id": "FR-002",
   "title": "Scanner flags a query that already binds the identifier",
   "avit": "",
   "severity": "INFO",
@@ -61,7 +61,7 @@
    ],
    [
     "Blast radius of any suppression",
-    "No suppression is approved. A blanket exclusion for execute() or the API directory would also hide genuine defects such as FP-001. The proposed distinction must retain detection of concatenation, formatting, unsafe wrappers, and mismatched placeholder usage."
+    "No suppression is approved. A blanket exclusion for execute() or the API directory would also hide genuine defects such as FR-001. The proposed distinction must retain detection of concatenation, formatting, unsafe wrappers, and mismatched placeholder usage."
    ],
    [
     "Before a rule change",
@@ -70,7 +70,7 @@
   ],
   "footer": "No vulnerability was confirmed. Any scanner suppression requires validated fixtures and scanner-owner approval."
  },
- "info": "<< /Title (FP-002 False Positive summary) /Producer (Threatlint) >>",
+ "info": "<< /Title (FR-002 False Positive summary) /Producer (Threatlint) >>",
  "stream": [
   [
    "BT",
@@ -95,8 +95,8 @@
    "/F2 9.00 Tf",
    "0.110 0.150 0.130 rg",
    "0.00 Tc",
-   "542.49 747.80 Td",
-   "(FP-002) Tj",
+   "541.99 747.80 Td",
+   "(FR-002) Tj",
    "ET"
   ],
   [
@@ -523,7 +523,7 @@
    "0.150 0.190 0.170 rg",
    "0.00 Tc",
    "315.00 411.16 Td",
-   "(the API directory would also hide genuine defects such as FP-001.) Tj",
+   "(the API directory would also hide genuine defects such as FR-001.) Tj",
    "ET"
   ],
   [

@@ -30,12 +30,12 @@ Input: 2; unique: 2; duplicates: 0; reviewed: 2; unreviewed: 0.
 
 | Priority | Finding / original ID | Action | Suggested owner | Effort | Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| P1 | FP-001 / scanner-17 | Bind the identifier rather than interpolate it into SQL | API engineering | Small, one function plus tests | Query text stays constant for all input |
-| P2 | FP-002 / scanner-18 | Obtain the original rule and test a narrow exclusion | Scanner owner | Small to medium | Proven-safe query is quiet; unsafe near-misses still detected |
+| P1 | FR-001 / scanner-17 | Bind the identifier rather than interpolate it into SQL | API engineering | Small, one function plus tests | Query text stays constant for all input |
+| P2 | FR-002 / scanner-18 | Obtain the original rule and test a narrow exclusion | Scanner owner | Small to medium | Proven-safe query is quiet; unsafe near-misses still detected |
 
 ## TIER 2 — DETAILED FINDINGS
 
-#### [FP-001] — Customer lookup builds SQL from request input
+#### [FR-001] — Customer lookup builds SQL from request input
 
 **Original finding**: scanner-17; example.sql-query-construction
 **Disposition**: TRUE POSITIVE
@@ -95,7 +95,7 @@ and the supplied identifier is passed separately as a bound parameter.
 negative, and tenant-isolation tests pass; and the original scanner finding is re-evaluated against
 the patched revision. A suggested patch alone is not closure evidence.
 
-#### [FP-002] — Scanner flags a query that already binds the identifier
+#### [FR-002] — Scanner flags a query that already binds the identifier
 
 **Original finding**: scanner-18; example.sql-query-construction
 **Disposition**: FALSE POSITIVE
@@ -124,7 +124,7 @@ rule, its language/mode, and scanner version. Propose the narrowest constraint t
 constant statement plus real parameter binding from dynamically constructed statement text.
 
 **Coverage and Blast Radius**: No suppression is approved. A blanket exclusion for `execute()` or
-the API directory would also hide genuine defects such as FP-001. The proposed distinction must
+the API directory would also hide genuine defects such as FR-001. The proposed distinction must
 retain detection of concatenation, formatting, unsafe wrappers, and mismatched placeholder usage.
 
 ### Rule Regression Tests
@@ -152,7 +152,7 @@ Re-evaluate the exception when the rule, driver, or wrapper semantics change.
 
 | Proposal | Scope | TPs retained | Potential false negatives | Validation | Approval |
 | --- | --- | --- | --- | --- | --- |
-| FP-002 rule constraint | Only proven parameter-bound calls, pending rule review | Must include FP-001 and unsafe near-misses | Overbroad wrapper or placeholder assumptions | NOT RUN | Blocked on original rule and regression corpus |
+| FR-002 rule constraint | Only proven parameter-bound calls, pending rule review | Must include FR-001 and unsafe near-misses | Overbroad wrapper or placeholder assumptions | NOT RUN | Blocked on original rule and regression corpus |
 
 ### Systemic Root Causes
 
@@ -164,9 +164,9 @@ the original rule. These are separate engineering tasks with separate acceptance
 
 | Order | Action | Suggested owner | Acceptance evidence | Status |
 | --- | --- | --- | --- | --- |
-| 1 | Implement FP-001 binding proposal in a reviewed change | API engineering | Reviewed patch and regression output | NOT RUN |
+| 1 | Implement FR-001 binding proposal in a reviewed change | API engineering | Reviewed patch and regression output | NOT RUN |
 | 2 | Obtain original rule/version and a representative fixture corpus | Scanner owner | Rule artifact and documented expectations | Blocked |
-| 3 | Review a narrow FP-002 rule proposal | Scanner owner + AppSec | Engine validation and retained TP detections | NOT RUN |
+| 3 | Review a narrow FR-002 rule proposal | Scanner owner + AppSec | Engine validation and retained TP detections | NOT RUN |
 
 ### Limitations and Open Questions
 

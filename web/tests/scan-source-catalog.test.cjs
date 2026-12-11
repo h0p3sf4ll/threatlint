@@ -311,13 +311,13 @@ describe('Feature: every source:format pair conforms to its catalog entry', () =
     const key = pairKey(pair);
     const golden = GOLDEN.pairs[key];
     const item = sourceEntry(pair.source);
-    it(`Scenario: Given the ${key} fixture, when it is read with hint auto, then it detects as that pair and extracts consecutive FP ids by severity with every required field`, async () => {
+    it(`Scenario: Given the ${key} fixture, when it is read with hint auto, then it detects as that pair and extracts consecutive FR ids by severity with every required field`, async () => {
       const detected = await scan.readReport(await pair.build(), 'auto');
       assert.deepEqual([detected.source, detected.format], [pair.source, pair.format]);
       const parsed = scan.extract(detected);
       const rank = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
       parsed.findings.forEach((finding, index) => {
-        assert.equal(finding.id, `FP-${String(index + 1).padStart(3, '0')}`);
+        assert.equal(finding.id, `FR-${String(index + 1).padStart(3, '0')}`);
         for (const field of ['rule', 'title', 'severity', 'location'])
           assert.equal(typeof finding[field], 'string', field);
         assert.ok(Array.isArray(finding.files));

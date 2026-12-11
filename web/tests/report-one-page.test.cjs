@@ -16,7 +16,7 @@ usePython();
 const REVIEW = [
   '# Finding Review: Example deployment',
   '',
-  '#### [FP-001] — Debug mode is enabled',
+  '#### [FR-001] — Debug mode is enabled',
   '',
   '**Severity**: HIGH',
   '**Disposition**: TRUE POSITIVE',
@@ -37,7 +37,7 @@ const REVIEW = [
   '+DEBUG = False',
   '```',
   '',
-  '#### [FP-002] — Candidate missing deployment evidence',
+  '#### [FR-002] — Candidate missing deployment evidence',
   '',
   '**Severity**: CRITICAL',
   '**Disposition**: TRUE POSITIVE',
@@ -53,7 +53,7 @@ const REVIEW = [
 
 test('the default one-page summary covers the most severe genuine finding', () => {
   const { findings } = parseReport(REVIEW, 'appsec-fp-reviewer');
-  assert.equal(primaryFinding(findings).id, 'FP-001');
+  assert.equal(primaryFinding(findings).id, 'FR-001');
   assert.equal(
     primaryFinding([
       { id: 'A-1', disposition: 'FALSE POSITIVE', severity: 'CRITICAL' },
@@ -82,15 +82,15 @@ test('a saved report downloads a one-page PDF for the default or selected findin
     assert.match(response.headers.get('content-type'), /application\/pdf/);
     assert.match(
       response.headers.get('content-disposition'),
-      /ONE PAGER SUMMARY\] FP-001-threatlint-review\.pdf/,
+      /ONE PAGER SUMMARY\] FR-001-threatlint-review\.pdf/,
     );
     const pdf = Buffer.from(await response.arrayBuffer());
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
     assert.equal(pdf.toString('latin1').split('/Type /Page ').length - 1, 1);
-    const other = await fetch(url + '?finding=FP-002');
+    const other = await fetch(url + '?finding=FR-002');
     assert.equal(other.status, 200);
-    assert.match(other.headers.get('content-disposition'), /FP-002-threatlint-review\.pdf/);
-    assert.equal((await fetch(url + '?finding=FP-999')).status, 404);
+    assert.match(other.headers.get('content-disposition'), /FR-002-threatlint-review\.pdf/);
+    assert.equal((await fetch(url + '?finding=FR-999')).status, 404);
     assert.equal(
       (await fetch(url.replace('/onepager', '/pptx'))).status,
       404,

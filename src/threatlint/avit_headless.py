@@ -277,7 +277,7 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
     if target.get("renamed_to"):
         prompt += f"\nThe repository is now named {target['renamed_to']}; the AVIT retains its original repository name.\n"
     prompt += (
-        f"\nUse finding ID FP-001 and write its Original finding line exactly as: "
+        f"\nUse finding ID FR-001 and write its Original finding line exactly as: "
         f"**Original finding**: {avit}; <rule or vulnerability>; <scanner>; <path:line>. "
         "Never reproduce a secret, key, token, password, or connection-string value; "
         "use [REDACTED] in excerpts. " + (_SCA_GUIDANCE if kind == "sca" else _RULE_GUIDANCE)

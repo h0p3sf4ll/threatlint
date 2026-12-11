@@ -25,7 +25,7 @@
  "page": {
   "false_positive": false,
   "disposition": "TRUE POSITIVE",
-  "id": "FP-001",
+  "id": "FR-001",
   "title": "SQL injection in LedgerController.Index: request region is formatted into SQL text through a static field",
   "avit": "AVIT000000000000001",
   "severity": "CRITICAL",

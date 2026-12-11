@@ -599,8 +599,8 @@
         : `${spec.label} reference`;
       $('scanner-post-reference').placeholder =
         post.tool === 'dojo'
-          ? 'DOJO-123 or FP-001=DOJO-123'
-          : 'AYxExampleKey01 or FP-001=AYxExampleKey01';
+          ? 'DOJO-123 or FR-001=DOJO-123'
+          : 'AYxExampleKey01 or FR-001=AYxExampleKey01';
       $('scanner-post-reference-note').textContent = native
         ? 'Leave blank to post each imported finding to itself.'
         : 'One reference for the whole upload, or finding-id=reference pairs.';

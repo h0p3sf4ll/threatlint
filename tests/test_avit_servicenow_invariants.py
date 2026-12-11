@@ -60,7 +60,7 @@ HEADLESS_KEYS = {
 
 def _report(disposition: str) -> str:
     return (
-        "# FP Review\n\n#### [FP-001] — Literal query in synthetic handler\n\n"
+        "# FP Review\n\n#### [FR-001] — Literal query in synthetic handler\n\n"
         f"**Original finding**: {AVIT}; python.synthetic.rule; Semgrep; src/app.py:12\n"
         f"**Disposition**: {disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n"
         "**Evidence**: `src/app.py:12` passes a bound value.\n"

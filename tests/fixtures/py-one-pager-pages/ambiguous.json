@@ -25,7 +25,7 @@
  "page": {
   "false_positive": false,
   "disposition": "AMBIGUOUS",
-  "id": "FP-003",
+  "id": "FR-003",
   "title": "Upload path may escape the storage folder",
   "avit": "",
   "severity": "HIGH",
@@ -70,7 +70,7 @@
   ],
   "footer": "Analysis only: no code was changed and the proposed tests were not run."
  },
- "info": "<< /Title (FP-003 Ambiguous summary) /Producer (Threatlint) >>",
+ "info": "<< /Title (FR-003 Ambiguous summary) /Producer (Threatlint) >>",
  "stream": [
   [
    "BT",
@@ -95,8 +95,8 @@
    "/F2 9.00 Tf",
    "0.110 0.150 0.130 rg",
    "0.00 Tc",
-   "542.49 747.80 Td",
-   "(FP-003) Tj",
+   "541.99 747.80 Td",
+   "(FR-003) Tj",
    "ET"
   ],
   [

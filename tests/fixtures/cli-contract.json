@@ -5519,7 +5519,7 @@
      "flags": [
       "--finding"
      ],
-     "help": "Summarize this finding ID (for example FP-001)",
+     "help": "Summarize this finding ID (for example FR-001)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": null,

@@ -508,7 +508,7 @@ plus its specialist skills. Assignments come from
 | --- | --- |
 | **Use it when** | A SARIF file, Semgrep JSON, scanner PDF, ServiceNow AVIT, or a backlog of findings to adjudicate. |
 | **Give it** | Scanner artifact plus the source it points to; optional DAST sandbox evidence. |
-| **You get** | FP-NNN findings report: per-finding verdict, original-ID mapping, proposed code fix, narrow Semgrep tuning with fixtures, remediation plan. |
+| **You get** | FR-NNN findings report: per-finding verdict, original-ID mapping, proposed code fix, narrow Semgrep tuning with fixtures, remediation plan. |
 | **Run it** | `/fp-review` |
 | **Skills** | Shared + [Finding triage](#threatlint-finding-triage), [Semgrep tuning](#threatlint-semgrep-tuning), [Runtime validation](#threatlint-runtime-validation) |
 | **Guardrails** | Ambiguous stays open. A false-positive verdict never authorizes an untested suppression. |

@@ -14,7 +14,7 @@ from threatlint import semgrep_platform as sp
 
 _REAL_KEYRING = sp._keyring
 
-REPORT = """#### [FP-001] — safe
+REPORT = """#### [FR-001] — safe
 **Original finding**: AVIT000000041277488; js.rule; Semgrep Code; a.js:10
 **Disposition**: FALSE POSITIVE
 

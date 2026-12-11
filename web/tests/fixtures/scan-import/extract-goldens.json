@@ -62,7 +62,7 @@
           "description": "The q parameter is reflected without encoding.",
           "files": [],
           "location": "https://shop.example.test/search?q=%3Cscript%3E",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "originalId": "11111111-aaaa-bbbb-cccc-000000000002",
@@ -109,7 +109,7 @@
           "description": "",
           "files": [],
           "location": "https://shop.example.test/",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "invicti",
@@ -159,7 +159,7 @@
           "description": "The id parameter appears to be injectable.",
           "files": [],
           "location": "https://api.example.test/orders?id=1",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "originalId": "22222222-aaaa-bbbb-cccc-000000000002",
@@ -201,7 +201,7 @@
           "description": "",
           "files": [],
           "location": "https://api.example.test/",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "invicti",
@@ -249,7 +249,7 @@
           "description": "The target website lacks an HSTS policy.\nImpact:\nTraffic can be downgraded to HTTP.",
           "files": [],
           "location": "https://shop.example.test/account",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "invicti",
@@ -294,7 +294,7 @@
             }
           ],
           "location": "AndroidManifest.xml",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "originalId": "network:baseconfigisinsecurelyconfiguredtopermitcleartexttraffictoal",
@@ -318,7 +318,7 @@
           "description": "Base config is insecurely configured to permit clear text traffic to all domains.\nScope: *",
           "files": [],
           "location": "network_security_config.xml",
-          "id": "FP-002"
+          "id": "FR-002"
         },
         {
           "originalId": "android_insecure_random",
@@ -350,7 +350,7 @@
             }
           ],
           "location": "com/example/demo/util/Token.java:14",
-          "id": "FP-003"
+          "id": "FR-003"
         },
         {
           "originalId": "manifest:exported_activity",
@@ -379,7 +379,7 @@
             }
           ],
           "location": "AndroidManifest.xml",
-          "id": "FP-004"
+          "id": "FR-004"
         },
         {
           "originalId": "secret:google_api_key",
@@ -403,7 +403,7 @@
           "description": "MobSF matched a secret-like value for key \"google_api_key\" (redacted: 40 chars, base64url). The value is not stored.",
           "files": [],
           "location": "application resources (key name only)",
-          "id": "FP-005"
+          "id": "FR-005"
         },
         {
           "originalId": "secret:backend_password",
@@ -427,7 +427,7 @@
           "description": "MobSF matched a secret-like value for key \"backend_password\" (redacted: 19 chars, base64url). The value is not stored.",
           "files": [],
           "location": "application resources (key name only)",
-          "id": "FP-006"
+          "id": "FR-006"
         },
         {
           "originalId": "certificate:certificatealgorithmmightbevulnerabletohashcollision",
@@ -451,7 +451,7 @@
           "description": "Application is signed with SHA1withRSA.",
           "files": [],
           "location": "signing certificate",
-          "id": "FP-007"
+          "id": "FR-007"
         },
         {
           "originalId": "permission:android.permission.READ_CONTACTS",
@@ -480,7 +480,7 @@
             }
           ],
           "location": "AndroidManifest.xml",
-          "id": "FP-008"
+          "id": "FR-008"
         },
         {
           "originalId": "android_logging",
@@ -511,7 +511,7 @@
             }
           ],
           "location": "com/example/demo/MainActivity.java:40",
-          "id": "FP-009"
+          "id": "FR-009"
         }
       ],
       "source": "mobsf",
@@ -551,7 +551,7 @@
           "description": "The binary may contain insecure APIs.",
           "files": [],
           "location": "not recorded",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "originalId": "binary:binarymakesuseofloggingfunction",
@@ -575,7 +575,7 @@
           "description": "The binary may use NSLog.",
           "files": [],
           "location": "not recorded",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "mobsf",
@@ -620,7 +620,7 @@
           ],
           "location": "web/search.js:20",
           "tracker": "jira",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "scanner": "unknown",
@@ -647,7 +647,7 @@
           "files": [],
           "location": "not recorded",
           "tracker": "jira",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "tickets",
@@ -696,7 +696,7 @@
             }
           ],
           "location": "services/api/routes/search.js:41",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "scanner": "semgrep",
@@ -734,7 +734,7 @@
             }
           ],
           "location": "services/api/routes/files.js:12",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "semgrep",
@@ -781,7 +781,7 @@
             }
           ],
           "location": "app/package-lock.json",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "scanner": "trivy",
@@ -819,7 +819,7 @@
             }
           ],
           "location": "app/package-lock.json:3",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "trivy",
@@ -863,7 +863,7 @@
             }
           ],
           "location": "tools/run.py:18",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "sarif",
@@ -916,7 +916,7 @@
             }
           ],
           "location": "src/name.c:77",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "codesonar",
@@ -968,7 +968,7 @@
             }
           ],
           "location": "app/db.py:33",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "datadog-saist",
@@ -1017,7 +1017,7 @@
             }
           ],
           "location": "zfi/zcl_http.abap:9",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "owasp-abap",
@@ -1070,7 +1070,7 @@
             }
           ],
           "location": "/scan/zfi/zrun.abap:40",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "owasp-abap",
@@ -1119,7 +1119,7 @@
             }
           ],
           "location": "src/app/search.py:42",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "scanner": "unknown (DefectDojo import)",
@@ -1157,7 +1157,7 @@
             }
           ],
           "location": "src/app/config.py:9",
-          "id": "FP-002"
+          "id": "FR-002"
         },
         {
           "scanner": "unknown (DefectDojo import)",
@@ -1189,7 +1189,7 @@
           "description": "example-lib 1.0.0 has a known advisory.",
           "files": [],
           "location": "not recorded",
-          "id": "FP-003"
+          "id": "FR-003"
         }
       ],
       "source": "defectdojo",
@@ -1237,7 +1237,7 @@
             }
           ],
           "location": "src/app/search.py:42",
-          "id": "FP-001"
+          "id": "FR-001"
         },
         {
           "scanner": "sonarqube",
@@ -1273,7 +1273,7 @@
             }
           ],
           "location": "src/app/client.py:7",
-          "id": "FP-002"
+          "id": "FR-002"
         }
       ],
       "source": "sonarqube",
@@ -1317,7 +1317,7 @@
             }
           ],
           "location": "config/web.conf:17",
-          "id": "FP-001"
+          "id": "FR-001"
         }
       ],
       "source": "generic",

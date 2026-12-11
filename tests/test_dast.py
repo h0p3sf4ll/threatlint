@@ -578,7 +578,7 @@ def test_full_run_writes_evidence_and_review_request_and_always_tears_down(monke
         in request
     )
     assert (
-        "#### [FP-001]" in request
+        "#### [FR-001]" in request
         and "not a verified vulnerability" in request
         and "Observed: NO" in request
     )
@@ -673,7 +673,7 @@ class FakeServiceNow:
 def _report(disposition):
     return f"""# FP Review — DAST
 
-#### [FP-001] — Reflected XSS in /search
+#### [FR-001] — Reflected XSS in /search
 
 **Original finding**: AVIT0000000900001; Cross-site Scripting (Reflected); Invicti DAST; GET /search (q)
 **Disposition**: {disposition}

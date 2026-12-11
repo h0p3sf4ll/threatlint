@@ -212,7 +212,7 @@ def test_fix_preparation_waits_for_single_confirmed_finding_with_source(
     elif change == "missing source":
         text = text.replace("app.py:", "missing.py:")
     else:
-        text += text.replace(AVIT, "AVIT000000000000002").replace("FP-001", "FP-002")
+        text += text.replace(AVIT, "AVIT000000000000002").replace("FR-001", "FR-002")
     text = "\n".join(
         line
         for line in text.splitlines()
@@ -253,7 +253,7 @@ def test_legacy_ambiguous_and_unverified_validation_are_refined(checkout):
 
 def test_report_for_multiple_findings_cannot_become_ready(checkout):
     text = confirmed() + confirmed().replace(AVIT, "AVIT000000000000002").replace(
-        "FP-001", "FP-002"
+        "FR-001", "FR-002"
     )
     result = assess(checkout, text)
     assert result["status"] == "refine" and any("AVIT alone" in issue for issue in result["issues"])

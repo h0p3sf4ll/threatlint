@@ -39,7 +39,7 @@ async function fakeServiceNow(url, options) {
   });
 }
 const finalReport =
-  '# Findings Report\n\n## Executive Summary\nOne hypothetical test finding.\n\n#### [FP-001] — Test query binding\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Disposition**: TRUE POSITIVE\n**Evidence**: src/example.js:1 — observed fixture\n### Proposed Fix\nBind the value; PROPOSED — NOT APPLIED.\n### Regression Tests\nNOT RUN. Reject unsafe input.\n**Acceptance Criteria**: constant statement text.\n';
+  '# Findings Report\n\n## Executive Summary\nOne hypothetical test finding.\n\n#### [FR-001] — Test query binding\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Disposition**: TRUE POSITIVE\n**Evidence**: src/example.js:1 — observed fixture\n### Proposed Fix\nBind the value; PROPOSED — NOT APPLIED.\n### Regression Tests\nNOT RUN. Reject unsafe input.\n**Acceptance Criteria**: constant statement text.\n';
 
 before(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-api-tests-'));

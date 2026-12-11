@@ -283,14 +283,14 @@ other imports, pass a single destination reference or a mapping from imported fi
   "arguments": {
     "importId": "IMPORT_ID",
     "destination": "dojo",
-    "options": {"references": {"FP-001": "DOJO-123"}},
+    "options": {"references": {"FR-001": "DOJO-123"}},
     "confirm": true
   }
 }
 ```
 
 Replace both IDs with the reviewed finding and its exact destination. `references` also
-accepts text such as `FP-001=DOJO-123`, with newline/comma/semicolon-separated pairs. SonarQube
+accepts text such as `FR-001=DOJO-123`, with newline/comma/semicolon-separated pairs. SonarQube
 accepts an optional HTTPS `options.reportUrl` for the report's location. ServiceNow uses
 `options.number` for one AVIT, ISST, or SCTASK, or `options.avit` for finding-to-AVIT mappings;
 do not send both. ISST/SCTASK posting attaches the review; AVIT posting follows the reviewed

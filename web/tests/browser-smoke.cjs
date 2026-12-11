@@ -1002,7 +1002,7 @@ async function fprProvider(args) {
     [FPR.A2]: 'TRUE POSITIVE',
     [FPR.A3]: 'TRUE POSITIVE',
   }[avit];
-  return `# FP Review\n\n#### [FP-001] — finding\n**Original finding**: ${avit}; rule.x; Semgrep Supply Chain; package.json:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: package.json:2\nProposed fix: y. Acceptance criteria: x.\n`;
+  return `# FP Review\n\n#### [FR-001] — finding\n**Original finding**: ${avit}; rule.x; Semgrep Supply Chain; package.json:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: package.json:2\nProposed fix: y. Acceptance criteria: x.\n`;
 }
 async function fpReviewRun(page) {
   const shots = process.env.THREATLINT_SCREENSHOT_DIR;

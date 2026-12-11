@@ -414,7 +414,7 @@ def test_reviewed_trivy_exceptions_require_unexpired_exact_snapshot_bytes(tmp_pa
         "id": "CVE-2026-1111",
         "expires": "2099-01-01",
         "reportId": "report",
-        "findingId": "FP-001",
+        "findingId": "FR-001",
     }
     manifest.write_text(json.dumps([record]))
     monkeypatch.setenv("THREATLINT_REVIEWED_TRIVY_POLICY", str(manifest))

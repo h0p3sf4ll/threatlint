@@ -386,8 +386,8 @@ describe('PDF scan reports', () => {
     assert.deepEqual(
       parsed.findings.map(({ id, title, severity }) => ({ id, title, severity })),
       [
-        { id: 'FP-001', title: 'Missing backup encryption', severity: 'HIGH' },
-        { id: 'FP-002', title: 'Verbose error messages', severity: 'LOW' },
+        { id: 'FR-001', title: 'Missing backup encryption', severity: 'HIGH' },
+        { id: 'FR-002', title: 'Verbose error messages', severity: 'LOW' },
       ],
     );
   });

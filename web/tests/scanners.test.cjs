@@ -268,7 +268,7 @@ describe('Scanner write-back for imported reports', () => {
     const fp = await scanners.resolveSonar(
       sonar,
       'SONAR-AYxExampleKey01',
-      { disposition: 'FALSE POSITIVE', summary: 'FP-001', where: 'https://wiki.example.test/r/1' },
+      { disposition: 'FALSE POSITIVE', summary: 'FR-001', where: 'https://wiki.example.test/r/1' },
       { fetchImpl: fakeServers(calls) },
     );
     assert.deepEqual(writes(calls), [
@@ -278,7 +278,7 @@ describe('Scanner write-back for imported reports', () => {
     const comment = new URLSearchParams(calls[0].body).get('text');
     assert.match(
       comment,
-      /^Closed by Threatlint as a false positive\. Summary: FP-001\. Full report: https:\/\/wiki\.example\.test\/r\/1\.$/,
+      /^Closed by Threatlint as a false positive\. Summary: FR-001\. Full report: https:\/\/wiki\.example\.test\/r\/1\.$/,
     );
     assert.equal(new URLSearchParams(calls[1].body).get('transition'), 'falsepositive');
     assert.equal(fp.closed, true);
@@ -342,8 +342,8 @@ describe('DefectDojo and SonarQube JSON imports', () => {
   it('reads reference mappings for posting', async () => {
     assert.equal(scan.parseReferenceMapping('dojo', 'dojo-12'), 'DOJO-12');
     assert.deepEqual(
-      scan.parseReferenceMapping('sonar', 'FP-001=AYxExampleKey01\nFP-002=HOTSPOT-AYxExampleKey02'),
-      { 'FP-001': 'SONAR-AYxExampleKey01', 'FP-002': 'SONAR-HOTSPOT-AYxExampleKey02' },
+      scan.parseReferenceMapping('sonar', 'FR-001=AYxExampleKey01\nFR-002=HOTSPOT-AYxExampleKey02'),
+      { 'FR-001': 'SONAR-AYxExampleKey01', 'FR-002': 'SONAR-HOTSPOT-AYxExampleKey02' },
     );
     assert.throws(
       () => scan.parseReferenceMapping('dojo', '12 13'),
@@ -358,7 +358,7 @@ describe('Scanner Workbench routes', () => {
     cliCalls = [],
     events = [];
   const report = (reference, disposition) =>
-    `# FP Review\n\n#### [FP-001] — finding\n**Original finding**: ${reference}; rule.x; Semgrep; src/app/search.py:42\n**Disposition**: ${disposition}\n**Severity**: LOW\n**Confidence**: CONFIRMED\n**Evidence**: src/app/search.py:42\n**Verified Safe Behavior**: The query value is parameterized on all paths.\n`;
+    `# FP Review\n\n#### [FR-001] — finding\n**Original finding**: ${reference}; rule.x; Semgrep; src/app/search.py:42\n**Disposition**: ${disposition}\n**Severity**: LOW\n**Confidence**: CONFIRMED\n**Evidence**: src/app/search.py:42\n**Verified Safe Behavior**: The query value is parameterized on all paths.\n`;
   const threatlintCli = async args => {
     cliCalls.push(args);
     const [toolId, command] = args;
@@ -412,7 +412,7 @@ describe('Scanner Workbench routes', () => {
         const ref = /(DOJO-\d+|SONAR-[A-Za-z0-9_-]+)\.md/.exec(args.userMessage)?.[1];
         return ref
           ? report(ref, ref === 'DOJO-1202' ? 'AMBIGUOUS' : 'FALSE POSITIVE')
-          : `\`\`\`json\n${JSON.stringify({ verdicts: [...new Set(args.userMessage.match(/"id":"FP-\d{3}"/g) || [])].map(item => ({ id: item.slice(6, -1), disposition: 'FALSE POSITIVE', confidence: 'CONFIRMED', rationale: 'The claim is disproved by the inspected implementation.', evidence: 'src/query.py:12 binds this value as a parameter.', verifiedSafeBehavior: 'The same value is parameterized on every route.' })) })}\n\`\`\``;
+          : `\`\`\`json\n${JSON.stringify({ verdicts: [...new Set(args.userMessage.match(/"id":"FR-\d{3}"/g) || [])].map(item => ({ id: item.slice(6, -1), disposition: 'FALSE POSITIVE', confidence: 'CONFIRMED', rationale: 'The claim is disproved by the inspected implementation.', evidence: 'src/query.py:12 binds this value as a parameter.', verifiedSafeBehavior: 'The same value is parameterized on every route.' })) })}\n\`\`\``;
       },
       integrations: { convertToPdf, fetchImpl: fakeServers(calls), threatlintCli },
     });
@@ -601,7 +601,7 @@ describe('Scanner Workbench routes', () => {
     const mapped = await api(`/api/scan-import/${job.id}/scanner`, {
       tool: 'sonar',
       confirm: true,
-      references: 'FP-001=AYxExampleKey01',
+      references: 'FR-001=AYxExampleKey01',
     });
     assert.equal(mapped.status, 200, JSON.stringify(mapped.body));
     assert.match(

@@ -483,7 +483,7 @@ def _add_one_pager_parser(sub) -> None:
     p_one.add_argument("out", help="PDF to write")
     p_one.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
     p_one.add_argument(
-        "--finding", default="", help="Summarize this finding ID (for example FP-001)"
+        "--finding", default="", help="Summarize this finding ID (for example FR-001)"
     )
 
 

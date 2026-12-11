@@ -40,7 +40,7 @@ index 1111111..2222222 100644
 
 def report(patch=PATCH, disposition="TRUE POSITIVE", basis=""):
     return (
-        f"#### [FP-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
+        f"#### [FR-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
         f"**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n{basis}"
         "**Evidence**: app.py:2 evaluates caller-controlled text.\n"
         "**Verified Safe Behavior**: Synthetic proof for the false-positive test only.\n"
@@ -369,7 +369,7 @@ def test_conservative_true_positive_explains_why_no_pr_was_opened(checkout, api)
 def test_patch_from_a_different_finding_is_not_published(checkout, api):
     content = confirmed_report(patch="") + confirmed_report().replace(
         AVIT, "AVIT000000000000002"
-    ).replace("FP-001", "FP-002")
+    ).replace("FR-001", "FR-002")
     result = pr.create_fix_pr(AVIT, content, str(checkout), TARGET)
     assert result["status"] == "skipped" and "alone" in result["reason"]
     assert api.calls == []

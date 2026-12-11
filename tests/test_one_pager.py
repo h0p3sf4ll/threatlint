@@ -42,7 +42,7 @@ def test_attachment_name_prefixes_the_word_report_name():
 
 
 def test_true_positive_page_leads_with_risk_code_and_fix():
-    page = one_pager.summary(EXAMPLE, finding_id="FP-001")
+    page = one_pager.summary(EXAMPLE, finding_id="FR-001")
     assert (page["disposition"], page["severity"], page["confidence"]) == (
         "TRUE POSITIVE",
         "HIGH",
@@ -74,7 +74,7 @@ def test_true_positive_page_leads_with_risk_code_and_fix():
 
 
 def test_false_positive_page_explains_safety_and_never_proposes_a_code_fix():
-    page = one_pager.summary(EXAMPLE, finding_id="FP-002")
+    page = one_pager.summary(EXAMPLE, finding_id="FR-002")
     assert page["disposition"] == "FALSE POSITIVE" and page["fix"] == []
     assert page["bottom_line"].startswith(
         "False positive at orders.py:25-28: in the illustrated SQLite API, the statement is constant"
@@ -92,7 +92,7 @@ def test_the_avit_selects_its_finding_and_appears_on_the_page():
     )
     page = one_pager.summary(report, AVIT)
     assert (page["id"], page["avit"], page["location"]) == (
-        "FP-002",
+        "FR-002",
         AVIT,
         "example/api/orders.py:26",
     )
@@ -104,7 +104,7 @@ def test_long_reviews_are_shrunk_and_shortened_to_one_page():
     code = "\n".join(f"line_{n} = request.args['value_{n}']  # {'x' * 120}" for n in range(80))
     diff = "\n".join(f"-old_{n}()\n+new_{n}()" for n in range(60))
     report = (
-        f"# Finding Review: {'Very long repository name ' * 6}\n\n#### [FP-001] — {'A very long finding title ' * 12}\n\n"
+        f"# Finding Review: {'Very long repository name ' * 6}\n\n#### [FR-001] — {'A very long finding title ' * 12}\n\n"
         f"**Disposition**: TRUE POSITIVE\n**Severity**: CRITICAL\n**Confidence**: PLAUSIBLE\n**Decision basis**: CONSERVATIVE DEFAULT\n"
         f"**Owner**: {'Platform ' * 20}\n**Effort**: {'Large ' * 30}\n\n**Finding and impact**: {long}\n\n"
         f"**Evidence**: `src/app/handler.py:10-90`:\n\n```python\n{code}\n```\n\n**Assessment and alternative interpretation**: {long}\n\n"
@@ -119,7 +119,7 @@ def test_long_reviews_are_shrunk_and_shortened_to_one_page():
 
 def test_non_latin_text_is_encoded_without_failing():
     report = EXAMPLE.replace("Customer lookup builds SQL", "Customer → lookup ✓ 顧客 builds SQL")
-    assert _pages(one_pager.build(report, finding_id="FP-001")) == 1
+    assert _pages(one_pager.build(report, finding_id="FR-001")) == 1
 
 
 def test_a_report_without_findings_is_rejected():
@@ -130,9 +130,9 @@ def test_a_report_without_findings_is_rejected():
 def test_cli_writes_the_pdf(tmp_path):
     report, out = tmp_path / "review.md", tmp_path / "summary.pdf"
     report.write_text(EXAMPLE, encoding="utf-8")
-    assert one_pager.main([str(report), str(out), "--finding", "FP-002"]) == 0
+    assert one_pager.main([str(report), str(out), "--finding", "FR-002"]) == 0
     assert _pages(out.read_bytes()) == 1
-    assert one_pager.main([str(report), str(tmp_path / "x.pdf"), "--finding", "FP-404"]) == 1
+    assert one_pager.main([str(report), str(tmp_path / "x.pdf"), "--finding", "FR-404"]) == 1
 
 
 def test_isst_attaches_the_summary_beside_each_true_positive_report(monkeypatch):
@@ -148,7 +148,7 @@ def test_isst_attaches_the_summary_beside_each_true_positive_report(monkeypatch)
 
     monkeypatch.setattr(sn, "_request_json", request)
     name = f"{AVIT}-threatlint-fp-review-20261104T190000123456Z.docx"
-    summary = one_pager.build(EXAMPLE, finding_id="FP-001")
+    summary = one_pager.build(EXAMPLE, finding_id="FR-001")
     record = {"number": "ISST0000001", "table": "u_isst_task", "sys_id": "a" * 32, "avits": [AVIT]}
     isst.summarize(
         "https://example.service-now.com",
@@ -334,7 +334,7 @@ def test_prose_keeps_sentences_whole(source, expected):
     assert one_pager._prose(source) == expected
 
 
-@pytest.mark.parametrize("which", ["FP-001", "FP-002", "live", "stress"])
+@pytest.mark.parametrize("which", ["FR-001", "FR-002", "live", "stress"])
 def test_nothing_on_the_page_overlaps_or_leaves_the_margins(which):
     if which == "live":
         report = LIVE_SHAPE

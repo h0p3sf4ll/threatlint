@@ -25,7 +25,7 @@ Resolve skills through the native skill directory or packaged source. Their evid
 
 Use whatever is supplied in the request, chain context, or `--findings`, and look for prior reports in the repository when none is supplied:
 
-- Two-tier ThreatLint Markdown reports with `#### [XX-NNN] — Title` findings from any specialist (for example CR, SS, IC, CI, AR, AU, DA, BL, CL, CY, AI, PD, SG, DX, FP, TM) and `TS` findings from the *-Shell detector.
+- Two-tier ThreatLint Markdown reports with `#### [XX-NNN] — Title` findings from any specialist (for example CR, SS, IC, CI, AR, AU, DA, BL, CL, CY, AI, PD, SG, DX, FR (FP in older reports), TM) and `TS` findings from the *-Shell detector.
 - SARIF (any tool), Semgrep and Trivy JSON, `threatlint detect-xshell` JSON or Markdown, DefectDojo/SonarQube exports, and ticket or AVIT exports.
 - The repository's source, configuration, infrastructure as code, CI/CD workflows, container files, and deployment manifests, used to verify links.
 

@@ -36,7 +36,7 @@ const { createStore } = require('../lib/store.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
 const avit = index => 'AVIT' + String(1000000 + index);
 const review = id =>
-  `# Finding Review\n\n## [FP-001] Synthetic finding\n**Original finding**: ${id}; fixture; code; file.js:1\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Evidence**: file.js:1 uses the unchecked value.\n**Proposed fix**: Validate the value.\n`;
+  `# Finding Review\n\n## [FR-001] Synthetic finding\n**Original finding**: ${id}; fixture; code; file.js:1\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Evidence**: file.js:1 uses the unchecked value.\n**Proposed fix**: Validate the value.\n`;
 const abortError = () => Object.assign(new Error('Cancelled'), { name: 'AbortError' });
 async function bounded(promise) {
   let timer;

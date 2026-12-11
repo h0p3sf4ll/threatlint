@@ -547,7 +547,7 @@ index 1111111..2222222 100644
 
 def _confirmed_report(patch: str = ADO_PATCH) -> str:
     return (
-        f"#### [FP-001] — Unsafe expression evaluation\n"
+        f"#### [FR-001] — Unsafe expression evaluation\n"
         f"**Original finding**: {AVIT_ADO}; rule; scanner; app.py:2\n"
         "**Disposition**: TRUE POSITIVE\n**Confidence**: CONFIRMED\n"
         "**Evidence**: `app.py:1-2` passes the caller's value to `eval(value)` "

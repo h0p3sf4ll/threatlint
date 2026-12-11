@@ -189,7 +189,7 @@ def test_canonical_fp_proof_keeps_tuning_path_without_demanding_source_fix(
     disproved = (
         "# Finding Review: synthetic fixture\n\n"
         "The reported expression is a FALSE POSITIVE; no source-fix patch is warranted.\n\n"
-        "#### [FP-001] — Synthetic expected value\n"
+        "#### [FR-001] — Synthetic expected value\n"
         f"**Original finding**: {AVIT}; fixture-rule; scanner; app.py:2\n"
         "**Disposition**: FALSE POSITIVE\n**Confidence**: CONFIRMED\n"
         "##### Evidence\n\n"

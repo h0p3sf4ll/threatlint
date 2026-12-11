@@ -228,7 +228,7 @@ def test_given_a_reviewed_trivy_exception_when_run_then_the_ignore_file_and_coun
         "expires": "2999-01-01",
         "fileHash": hashlib.sha256(b"{}").hexdigest(),
         "reportId": "report",
-        "findingId": "FP-001",
+        "findingId": "FR-001",
         "purl": "pkg:npm/x@1",
     }
     manifest = tmp_path / "reviewed.json"
@@ -241,7 +241,7 @@ def test_given_a_reviewed_trivy_exception_when_run_then_the_ignore_file_and_coun
                 "id": "CVE-2026-1",
                 "paths": ["package-lock.json"],
                 "expired_at": "2999-01-01",
-                "statement": "Threatlint reviewed false positive report/FP-001",
+                "statement": "Threatlint reviewed false positive report/FR-001",
                 "purls": ["pkg:npm/x@1"],
             }
         ]

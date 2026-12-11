@@ -7,7 +7,7 @@ for a FALSE POSITIVE, why the finding is not exploitable and what any scanner ch
 The PDF is written directly with the standard Helvetica and Courier fonts, so no PDF library is
 needed. Content that does not fit is shrunk and then shortened; the result is always one page.
 
-    python -m threatlint.one_pager REPORT.md OUT.pdf [--avit AVIT] [--finding FP-001]
+    python -m threatlint.one_pager REPORT.md OUT.pdf [--avit AVIT] [--finding FR-001]
 """
 
 from __future__ import annotations
@@ -1120,7 +1120,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("out", help="PDF to write")
     parser.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
     parser.add_argument(
-        "--finding", default="", help="Summarize this finding ID (for example FP-001)"
+        "--finding", default="", help="Summarize this finding ID (for example FR-001)"
     )
     args = parser.parse_args(argv)
     try:

@@ -55,7 +55,7 @@ const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
  */
 
 /**
- * The redacted findings extract() returns, highest severity first with stable FP-NNN ids, plus the
+ * The redacted findings extract() returns, highest severity first with stable FR-NNN ids, plus the
  * parser's target, host, app and scan date where the source records them.
  * @typedef {object} ParsedReport
  * @property {string} source

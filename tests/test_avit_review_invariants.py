@@ -30,7 +30,7 @@ PR_URL = "https://git.example.test/contoso/repo/pull/7"
 
 def _report(disposition: str, marker: str, extra: str = "") -> str:
     return (
-        f"#### [FP-001] — Finding\n**Original finding**: {AVIT}; js.rule; Semgrep; src/flagged.js:2\n"
+        f"#### [FR-001] — Finding\n**Original finding**: {AVIT}; js.rule; Semgrep; src/flagged.js:2\n"
         f"**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n"
         f"**Evidence**: `src/flagged.js:2` uses a literal. Draft marker: {marker}.\n"
         "**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
@@ -672,7 +672,7 @@ def test_given_a_renamed_repository_on_a_deleted_branch_when_the_prompt_is_built
         "\nThe AVIT branch develop no longer exists. The checkout uses the repository default branch; "
         "treat this revision difference as a review limitation.\n",
         "\nThe repository is now named renamed-repo; the AVIT retains its original repository name.\n",
-        "\nUse finding ID FP-001 and write its Original finding line exactly as: "
+        "\nUse finding ID FR-001 and write its Original finding line exactly as: "
         f"**Original finding**: {AVIT}; <rule or vulnerability>; <scanner>; <path:line>. ",
         avit_headless._RULE_GUIDANCE,
         "\nFor a supported true positive, include quoted Evidence with checkout file:line references",

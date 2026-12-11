@@ -117,9 +117,9 @@ const blockedCli = async () => ({
 });
 
 const FINDINGS = [
-  { id: 'FP-001', originalId: 'orig-1', title: 'One', disposition: 'FALSE POSITIVE' },
-  { id: 'FP-002', originalId: 'orig-2', title: 'Two', disposition: 'TRUE POSITIVE' },
-  { id: 'FP-003', originalId: 'orig-3', title: 'Three', disposition: 'FALSE POSITIVE' },
+  { id: 'FR-001', originalId: 'orig-1', title: 'One', disposition: 'FALSE POSITIVE' },
+  { id: 'FR-002', originalId: 'orig-2', title: 'Two', disposition: 'TRUE POSITIVE' },
+  { id: 'FR-003', originalId: 'orig-3', title: 'Three', disposition: 'FALSE POSITIVE' },
 ];
 
 /**
@@ -180,7 +180,7 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
     const result = await imports.post('job-1', {
       confirm: true,
       provider: 'codex',
-      avit: `FP-001=${SEMGREP_AVIT}\nFP-002=${HIDDEN_AVIT}\nFP-003=${CLOSING_AVIT}`,
+      avit: `FR-001=${SEMGREP_AVIT}\nFR-002=${HIDDEN_AVIT}\nFR-003=${CLOSING_AVIT}`,
       servicenow: CREDENTIALS,
     });
     assert.equal(result.ok, false);
@@ -191,7 +191,7 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
       number: SEMGREP_AVIT,
       action: 'blocked',
       disposition: 'FALSE POSITIVE',
-      findings: ['FP-001'],
+      findings: ['FR-001'],
       detail: blockedMessage,
       error: blockedMessage,
       code: 'avit_review_blocked',
@@ -209,12 +209,12 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
     assert.equal(unreadable.action, 'error');
     assert.equal(unreadable.code, 'avit_unreadable');
     assert.equal(unreadable.disposition, 'TRUE POSITIVE');
-    assert.deepEqual(unreadable.findings, ['FP-002']);
+    assert.deepEqual(unreadable.findings, ['FR-002']);
     assert.equal(unreadable.detail, unreadable.error);
     assert.match(unreadable.error, /^AVIT not readable by the integration account: /);
     assert.equal(closed.action, 'closed');
     assert.equal(closed.number, CLOSING_AVIT);
-    assert.deepEqual(closed.findings, ['FP-003']);
+    assert.deepEqual(closed.findings, ['FR-003']);
     assert.equal(closed.sysId, 'b'.repeat(32));
     assert.equal(
       closed.detail,
@@ -224,9 +224,9 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
     assert.equal(job.servicenow.ok, false);
     assert.equal(job.number, null);
     assert.deepEqual(job.avit, {
-      'FP-001': SEMGREP_AVIT,
-      'FP-002': HIDDEN_AVIT,
-      'FP-003': CLOSING_AVIT,
+      'FR-001': SEMGREP_AVIT,
+      'FR-002': HIDDEN_AVIT,
+      'FR-003': CLOSING_AVIT,
     });
     assert.deepEqual(
       job.servicenow.actions,
@@ -249,7 +249,7 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
     const { imports } = finishedImport(t);
     const result = await imports.post('job-1', {
       confirm: true,
-      avit: `FP-001=${KEPT_AVIT}`,
+      avit: `FR-001=${KEPT_AVIT}`,
       servicenow: CREDENTIALS,
     });
     assert.equal(result.ok, false);
@@ -263,13 +263,13 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
   for (const [name, avit, message] of [
     [
       'a finding id that is not in this upload',
-      `FP-009=${CLOSING_AVIT}`,
-      "No finding FP-009 in this upload (use an FP-NNN id or the scanner's original id)",
+      `FR-009=${CLOSING_AVIT}`,
+      "No finding FR-009 in this upload (use an FR-NNN id or the scanner's original id)",
     ],
     [
       'two AVITs without a mapping',
       `${SEMGREP_AVIT} ${CLOSING_AVIT}`,
-      'Several AVITs need a mapping: give finding-id=AVIT pairs (e.g. FP-001=AVIT0042599), or one AVIT for the whole upload',
+      'Several AVITs need a mapping: give finding-id=AVIT pairs (e.g. FR-001=AVIT0042599), or one AVIT for the whole upload',
     ],
   ])
     it(`Scenario: Given ${name}, when the post is confirmed, then it is refused with 400 before ServiceNow is contacted`, async t => {
@@ -284,7 +284,7 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
 });
 
 describe('Feature: a scanner post to several references reports every outcome', () => {
-  const REFERENCES = 'FP-001=SONAR-AYxExampleKey01\nFP-002=SONAR-AYxExampleKey02';
+  const REFERENCES = 'FR-001=SONAR-AYxExampleKey01\nFR-002=SONAR-AYxExampleKey02';
 
   it('Scenario: Given two SonarQube references where one is unknown, when the post is confirmed, then each gets its row, ok is false and the persisted actions carry no note', async t => {
     const calls = [];
@@ -306,7 +306,7 @@ describe('Feature: a scanner post to several references reports every outcome', 
       number: 'SONAR-AYxExampleKey02',
       action: 'error',
       disposition: 'TRUE POSITIVE',
-      findings: ['FP-002'],
+      findings: ['FR-002'],
       detail: 'SONAR-AYxExampleKey02 was not found or is not readable with this token',
       error: 'SONAR-AYxExampleKey02 was not found or is not readable with this token',
       code: 'finding_unreadable',

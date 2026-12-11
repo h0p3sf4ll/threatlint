@@ -81,7 +81,7 @@ describe('Feature: reviewed scanner policies', () => {
     t => {
       const { repo, state, session, target, file } = policyFixture(t);
       const policies = createScannerPolicies(state);
-      const saved = policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FP-001');
+      const saved = policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FR-001');
       assert.equal(saved, true);
       const [record] = JSON.parse(fs.readFileSync(file, 'utf8'));
       const bytes = fs.readFileSync(path.join(repo, 'package-lock.json'));
@@ -94,7 +94,7 @@ describe('Feature: reviewed scanner policies', () => {
         fileHash: crypto.createHash('sha256').update(bytes).digest('hex'),
         expires: FOREVER,
         reportId: 'r1',
-        findingId: 'FP-001',
+        findingId: 'FR-001',
       });
       assert.deepEqual(fs.readdirSync(state), ['reviewed-scanner-policies.json']);
     },
@@ -117,15 +117,15 @@ describe('Feature: reviewed scanner policies', () => {
         'large.bin',
       ];
       for (const relative of refused) {
-        const saved = policies.save(session, target(relative), FOREVER, 'r', 'FP-1');
+        const saved = policies.save(session, target(relative), FOREVER, 'r', 'FR-1');
         assert.equal(saved, false, relative);
       }
       const imported = { repoPath: repo, provenance: { kind: 'scan-import' } };
       const lock = target('package-lock.json');
-      assert.equal(policies.save(imported, lock, FOREVER, 'r', 'FP-1'), false);
-      assert.equal(policies.save(null, lock, FOREVER, 'r', 'FP-1'), false);
+      assert.equal(policies.save(imported, lock, FOREVER, 'r', 'FR-1'), false);
+      assert.equal(policies.save(null, lock, FOREVER, 'r', 'FR-1'), false);
       const stateless = createScannerPolicies(null);
-      assert.equal(stateless.save(session, lock, FOREVER, 'r', 'FP-1'), false);
+      assert.equal(stateless.save(session, lock, FOREVER, 'r', 'FR-1'), false);
       assert.equal(fs.existsSync(file), false);
       assert.ok(fs.existsSync(path.join(root, 'outside.txt')));
     },
@@ -136,7 +136,7 @@ describe('Feature: reviewed scanner policies', () => {
     const link = path.join(repo, 'linked.json');
     if (!trySymlink(t, path.join(repo, 'package-lock.json'), link, 'file')) return;
     const policies = createScannerPolicies(state);
-    assert.equal(policies.save(session, target('linked.json'), FOREVER, 'r', 'FP-1'), false);
+    assert.equal(policies.save(session, target('linked.json'), FOREVER, 'r', 'FR-1'), false);
     assert.equal(fs.existsSync(file), false);
   });
 
@@ -156,7 +156,7 @@ describe('Feature: reviewed scanner policies', () => {
         target('escape/package-lock.json'),
         FOREVER,
         'r',
-        'FP-1',
+        'FR-1',
       );
       assert.equal(saved, false);
       assert.equal(fs.existsSync(file), false);
@@ -169,7 +169,7 @@ describe('Feature: reviewed scanner policies', () => {
     t => {
       const { state, session, target } = policyFixture(t);
       const policies = createScannerPolicies(state);
-      assert.equal(policies.save(session, target('sub\\file.txt'), FOREVER, 'r', 'FP-1'), true);
+      assert.equal(policies.save(session, target('sub\\file.txt'), FOREVER, 'r', 'FR-1'), true);
       assert.deepEqual(
         policies.forSession(session).map(entry => entry.path),
         ['sub/file.txt'],
@@ -186,11 +186,11 @@ describe('Feature: reviewed scanner policies', () => {
       fs.mkdirSync(other);
       fs.writeFileSync(path.join(other, 'package-lock.json'), '{}');
       const policies = createScannerPolicies(state);
-      policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FP-001');
+      policies.save(session, target('package-lock.json'), FOREVER, 'r1', 'FR-001');
       const expired = { ...target('sub/file.txt'), rule: 'OLD' };
-      policies.save(session, expired, '2000-01-01', 'r1', 'FP-002');
-      policies.save({ repoPath: other }, target('package-lock.json'), FOREVER, 'r2', 'FP-003');
-      policies.save(session, target('package-lock.json'), FOREVER, 'r3', 'FP-004');
+      policies.save(session, expired, '2000-01-01', 'r1', 'FR-002');
+      policies.save({ repoPath: other }, target('package-lock.json'), FOREVER, 'r2', 'FR-003');
+      policies.save(session, target('package-lock.json'), FOREVER, 'r3', 'FR-004');
       const reloaded = createScannerPolicies(state);
       const visible = reloaded.forSession(session);
       const listed = visible.map(entry => [entry.path, entry.reportId]);
@@ -209,7 +209,7 @@ describe('Feature: reviewed scanner policies', () => {
     const policies = createScannerPolicies(state);
     const lock = target('package-lock.json');
     assert.throws(
-      () => policies.save(session, lock, FOREVER, 'r', 'FP-1'),
+      () => policies.save(session, lock, FOREVER, 'r', 'FR-1'),
       /Reviewed scanner policy limit reached/,
     );
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 2000);
@@ -221,7 +221,7 @@ describe('Feature: reviewed scanner policies', () => {
     t => {
       const { state, session, target, file } = policyFixture(t);
       const lock = target('package-lock.json');
-      createScannerPolicies(state).save(session, lock, FOREVER, 'r', 'FP-1');
+      createScannerPolicies(state).save(session, lock, FOREVER, 'r', 'FR-1');
       // Exact: the new temporary file is created with the open mode 0o600, then renamed.
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     },
@@ -254,7 +254,7 @@ describe('Feature: scanner review batches', () => {
     [
       '# FP Review',
       '',
-      '#### [FP-001] — finding',
+      '#### [FR-001] — finding',
       `**Original finding**: ${reference}; rule.x; Semgrep; config/app.yaml:1`,
       '**Disposition**: TRUE POSITIVE',
       '**Severity**: HIGH',

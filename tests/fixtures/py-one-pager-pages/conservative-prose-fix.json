@@ -25,7 +25,7 @@
  "page": {
   "false_positive": false,
   "disposition": "TRUE POSITIVE",
-  "id": "FP-001",
+  "id": "FR-001",
   "title": "Refund handler trusts a client-supplied amount",
   "avit": "AVIT000000000000002",
   "severity": "MEDIUM",

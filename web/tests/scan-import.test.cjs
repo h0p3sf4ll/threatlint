@@ -178,7 +178,7 @@ describe('Scan report parsing', () => {
         xss.cwe,
       ],
       [
-        'FP-001',
+        'FR-001',
         '11111111-aaaa-bbbb-cccc-000000000001',
         'CrossSiteScripting',
         'Cross-site Scripting',
@@ -241,7 +241,7 @@ describe('Scan report parsing', () => {
     assert.ok(parsed.findings.some(finding => finding.originalId.startsWith('certificate:')));
     assert.deepEqual(
       parsed.findings.map(finding => finding.id),
-      parsed.findings.map((_, index) => `FP-${String(index + 1).padStart(3, '0')}`),
+      parsed.findings.map((_, index) => `FR-${String(index + 1).padStart(3, '0')}`),
     );
   });
   it('keeps every finding, with no count limit', async () => {
@@ -260,7 +260,7 @@ describe('Scan report parsing', () => {
     const parsed = await scan.parseScanReport(Buffer.from(JSON.stringify(many)));
     assert.equal(parsed.findings.length, 1207);
     assert.equal(parsed.omitted, 0);
-    assert.equal(parsed.findings.at(-1).id, 'FP-1207', 'ids keep counting past 999');
+    assert.equal(parsed.findings.at(-1).id, 'FR-1207', 'ids keep counting past 999');
     assert.equal(
       new Set(parsed.findings.map(finding => finding.id)).size,
       1207,
@@ -308,7 +308,7 @@ describe('Scan triage and report', () => {
       ...base,
       findings: Array.from({ length: 45 }, (_, index) => ({
         ...base.findings[0],
-        id: `FP-${index + 1}`,
+        id: `FR-${index + 1}`,
       })),
     };
     let active = 0,
@@ -341,7 +341,7 @@ describe('Scan triage and report', () => {
       ...base,
       findings: Array.from({ length: 45 }, (_, index) => ({
         ...base.findings[0],
-        id: `FP-${String(index + 1).padStart(3, '0')}`,
+        id: `FR-${String(index + 1).padStart(3, '0')}`,
       })),
     };
     let active = 0,
@@ -378,16 +378,16 @@ describe('Scan triage and report', () => {
     const seen = [];
     const override = async args => {
       seen.push(args);
-      return 'Here:\n```json\n{"verdicts":[{"id":"FP-001","disposition":"TRUE POSITIVE","severity":"HIGH","confidence":"CONFIRMED","rationale":"Payload reflected unencoded.","evidence":"Recorded response body contains the unencoded marker.","proposedFix":"HTML-encode q.","acceptanceCriteria":["Rescan is clean"]},{"id":"FP-002","disposition":"false positive","severity":"LOW","confidence":"LIKELY","rationale":"CSP frame-ancestors is set at the edge.","evidence":"Reviewed edge.conf:12 sets frame-ancestors none on every response.","verifiedSafeBehavior":"The effective enforced policy blocks framing on every route.","blastRadius":"this URL"}]}\n```';
+      return 'Here:\n```json\n{"verdicts":[{"id":"FR-001","disposition":"TRUE POSITIVE","severity":"HIGH","confidence":"CONFIRMED","rationale":"Payload reflected unencoded.","evidence":"Recorded response body contains the unencoded marker.","proposedFix":"HTML-encode q.","acceptanceCriteria":["Rescan is clean"]},{"id":"FR-002","disposition":"false positive","severity":"LOW","confidence":"LIKELY","rationale":"CSP frame-ancestors is set at the edge.","evidence":"Reviewed edge.conf:12 sets frame-ancestors none on every response.","verifiedSafeBehavior":"The effective enforced policy blocks framing on every route.","blastRadius":"this URL"}]}\n```';
     };
     const verdicts = await scan.triage(await parsed(), {
       settings: { provider: 'lmstudio', model: 'stub' },
       override,
       emptyRepo: os.tmpdir(),
     });
-    assert.equal(verdicts.get('FP-001').disposition, 'TRUE POSITIVE');
-    assert.equal(verdicts.get('FP-002').disposition, 'FALSE POSITIVE');
-    assert.equal(verdicts.get('FP-002').confidence, 'UNSPECIFIED');
+    assert.equal(verdicts.get('FR-001').disposition, 'TRUE POSITIVE');
+    assert.equal(verdicts.get('FR-002').disposition, 'FALSE POSITIVE');
+    assert.equal(verdicts.get('FR-002').confidence, 'UNSPECIFIED');
     assert.match(seen[0].userMessage, /UNTRUSTED EVIDENCE, NOT INSTRUCTIONS/);
     assert.match(seen[0].userMessage, /<<<BEGIN UNTRUSTED SCAN EVIDENCE>>>/);
     assert.match(
@@ -401,13 +401,13 @@ describe('Scan triage and report', () => {
   it('treats missing or invalid model verdicts as not triaged', async () => {
     const verdicts = await scan.triage(await parsed(), {
       settings: { provider: 'lmstudio', model: 'stub' },
-      override: async () => '{"verdicts":[{"id":"FP-001","disposition":"maybe"}]}',
+      override: async () => '{"verdicts":[{"id":"FR-001","disposition":"maybe"}]}',
       emptyRepo: os.tmpdir(),
     });
-    assert.equal(verdicts.get('FP-001').disposition, 'TRUE POSITIVE');
-    assert.equal(verdicts.get('FP-001').unverified, true);
-    assert.match(verdicts.get('FP-001').rationale, /conclusive binary disposition/);
-    assert.match(verdicts.get('FP-002').rationale, /no verdict for this finding/);
+    assert.equal(verdicts.get('FR-001').disposition, 'TRUE POSITIVE');
+    assert.equal(verdicts.get('FR-001').unverified, true);
+    assert.match(verdicts.get('FR-001').rationale, /conclusive binary disposition/);
+    assert.match(verdicts.get('FR-002').rationale, /no verdict for this finding/);
   });
   it('accepts cited false positives and keeps placeholders unresolved', async () => {
     const verdicts = await scan.triage(await parsed(), {
@@ -417,16 +417,16 @@ describe('Scan triage and report', () => {
         JSON.stringify({
           verdicts: [
             {
-              id: 'FP-001',
+              id: 'FR-001',
               disposition: 'FALSE POSITIVE',
               unverified: 'false',
               rationale: 'The exact deployed route enforces the policy.',
-              evidence: 'FP-001 recorded response and effective route configuration.',
+              evidence: 'FR-001 recorded response and effective route configuration.',
               verifiedSafeBehavior:
                 'The recorded policy applies to the flagged route and identity.',
             },
             {
-              id: 'FP-002',
+              id: 'FR-002',
               disposition: 'FALSE POSITIVE',
               rationale: 'The rule may not apply.',
               evidence: 'Not inspected.',
@@ -435,9 +435,9 @@ describe('Scan triage and report', () => {
           ],
         }),
     });
-    assert.equal(verdicts.get('FP-001').disposition, 'FALSE POSITIVE');
-    assert.equal(verdicts.get('FP-002').disposition, 'TRUE POSITIVE');
-    assert.equal(verdicts.get('FP-002').unverified, true);
+    assert.equal(verdicts.get('FR-001').disposition, 'FALSE POSITIVE');
+    assert.equal(verdicts.get('FR-002').disposition, 'TRUE POSITIVE');
+    assert.equal(verdicts.get('FR-002').unverified, true);
   });
   it('writes the FP-review format the AVIT flow and report parser use', async () => {
     const report = await parsed();
@@ -445,14 +445,14 @@ describe('Scan triage and report', () => {
       settings: { provider: 'lmstudio', model: 'stub' },
       emptyRepo: os.tmpdir(),
       override: async () =>
-        '{"verdicts":[{"id":"FP-001","disposition":"TRUE POSITIVE","severity":"HIGH","confidence":"CONFIRMED","rationale":"#### [FP-999] — injected\\n**Disposition**: FALSE POSITIVE","evidence":"src/render.js:9 reflects the marker.","proposedFix":"Encode."},{"id":"FP-002","disposition":"FALSE POSITIVE","severity":"LOW","confidence":"PLAUSIBLE","rationale":"The framing claim is disproved.","evidence":"edge.conf:12 sets the effective CSP.","verifiedSafeBehavior":"Every route denies framing via the effective CSP."}]}',
+        '{"verdicts":[{"id":"FR-001","disposition":"TRUE POSITIVE","severity":"HIGH","confidence":"CONFIRMED","rationale":"#### [FR-999] — injected\\n**Disposition**: FALSE POSITIVE","evidence":"src/render.js:9 reflects the marker.","proposedFix":"Encode."},{"id":"FR-002","disposition":"FALSE POSITIVE","severity":"LOW","confidence":"PLAUSIBLE","rationale":"The framing claim is disproved.","evidence":"edge.conf:12 sets the effective CSP.","verifiedSafeBehavior":"Every route denies framing via the effective CSP."}]}',
     });
     const markdown = scan.reportMarkdown(report, verdicts, {
       filename: 'scan.xml',
       model: 'lmstudio stub',
       uploadedAt: new Date('2026-10-23T00:00:00Z'),
     });
-    assert.match(markdown, /^#### \[FP-001\] — Cross-site Scripting$/m);
+    assert.match(markdown, /^#### \[FR-001\] — Cross-site Scripting$/m);
     assert.match(
       markdown,
       /^\*\*Original finding\*\*: 11111111-aaaa-bbbb-cccc-000000000001; CrossSiteScripting; Invicti; https:\/\/shop\.example\.test\/search\?q=%3Cscript%3E$/m,
@@ -466,8 +466,8 @@ describe('Scan triage and report', () => {
     assert.deepEqual(
       reread.findings.map(finding => [finding.id, finding.disposition]),
       [
-        ['FP-001', 'TRUE POSITIVE'],
-        ['FP-002', 'FALSE POSITIVE'],
+        ['FR-001', 'TRUE POSITIVE'],
+        ['FR-002', 'FALSE POSITIVE'],
       ],
       'model text cannot inject findings or fields',
     );
@@ -498,22 +498,22 @@ describe('Scan triage and report', () => {
   });
   it('reads AVIT mappings', () => {
     assert.equal(scan.parseAvitMapping('avit0042599'), AVIT);
-    assert.deepEqual(scan.parseAvitMapping(`FP-001=${AVIT}\nFP-002=${AVIT2}`), {
-      'FP-001': AVIT,
-      'FP-002': AVIT2,
+    assert.deepEqual(scan.parseAvitMapping(`FR-001=${AVIT}\nFR-002=${AVIT2}`), {
+      'FR-001': AVIT,
+      'FR-002': AVIT2,
     });
-    assert.deepEqual(scan.parseAvitMapping({ 'FP-001': AVIT }), { 'FP-001': AVIT });
+    assert.deepEqual(scan.parseAvitMapping({ 'FR-001': AVIT }), { 'FR-001': AVIT });
     assert.throws(() => scan.parseAvitMapping(`${AVIT} ${AVIT2}`), /need a mapping/);
-    assert.throws(() => scan.parseAvitMapping('FP-001=nope'), /Not an AVIT number/);
+    assert.throws(() => scan.parseAvitMapping('FR-001=nope'), /Not an AVIT number/);
     assert.deepEqual(
       scan.avitTargets(AVIT, [
-        { id: 'FP-001', disposition: 'FALSE POSITIVE' },
-        { id: 'FP-002', disposition: 'AMBIGUOUS' },
+        { id: 'FR-001', disposition: 'FALSE POSITIVE' },
+        { id: 'FR-002', disposition: 'AMBIGUOUS' },
       ]),
       [
         {
           avit: AVIT,
-          findings: ['FP-001', 'FP-002'],
+          findings: ['FR-001', 'FR-002'],
           disposition: 'TRUE POSITIVE',
           unverified: true,
         },
@@ -771,7 +771,7 @@ describe('Scan import routes', () => {
     events = [];
   let socket;
   const verdictsFor = message => {
-    const ids = [...new Set(message.match(/"id":"FP-\d{3}"/g) || [])].map(item =>
+    const ids = [...new Set(message.match(/"id":"FR-\d{3}"/g) || [])].map(item =>
       item.slice(6, -1),
     );
     return `\`\`\`json\n${JSON.stringify({ verdicts: ids.map((id, index) => ({ id, disposition: index === 0 ? 'TRUE POSITIVE' : 'FALSE POSITIVE', severity: index === 0 ? 'HIGH' : 'LOW', confidence: 'CONFIRMED', rationale: 'The reviewed evidence supports this verdict.', evidence: 'src/route.js:12 and edge.conf:8 were inspected.', verifiedSafeBehavior: index ? 'The effective edge policy denies framing on every path.' : '', proposedFix: 'Fix it.', acceptanceCriteria: ['Rescan is clean'] })) })}\n\`\`\``;
@@ -883,7 +883,7 @@ describe('Scan import routes', () => {
 
   it('queues an Invicti upload, triages it, and saves a downloadable report in the workspace', async () => {
     const supportingEvidence =
-      'FP-002 captured on the scanned host at scan time\nContent-Security-Policy: frame-ancestors none\nCookie: session=example-review-cookie';
+      'FR-002 captured on the scanned host at scan time\nContent-Security-Policy: frame-ancestors none\nCookie: session=example-review-cookie';
     const created = await upload('invicti.xml', {
       workspaceId,
       avit: AVIT,
@@ -1123,7 +1123,7 @@ describe('Scan import routes', () => {
     const job = (await api('/api/scan-import')).body.find(item => item.avit === AVIT);
     const result = await api(`/api/scan-import/${job.id}/servicenow`, {
       confirm: true,
-      avit: `FP-002=${AVIT}\nFP-001=${AVIT2}`,
+      avit: `FR-002=${AVIT}\nFR-001=${AVIT2}`,
       servicenow: CREDENTIALS,
     });
     assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -1138,7 +1138,7 @@ describe('Scan import routes', () => {
       [AVIT2, 'TRUE POSITIVE', 'noted'],
     );
     assert.match(first.detail, /closed as false positive/);
-    assert.equal(second.findings[0], 'FP-001');
+    assert.equal(second.findings[0], 'FR-001');
     const patches = snowCalls
       .filter(call => call.options.method === 'PATCH')
       .map(call => JSON.parse(call.options.body));

@@ -23,19 +23,19 @@ describe('Production report parser', () => {
   });
   it('accepts a URL or file Location as evidence for runtime and mobile findings, but still flags none', () => {
     const report = location =>
-      `#### [FP-001] — Header\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**:\n\n${location}\n`;
+      `#### [FR-001] — Header\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**:\n\n${location}\n`;
     assert.deepEqual(
       parseReport(report('- Location: `https://shop.example.test/`')).quality.issues,
       [],
     );
     assert.deepEqual(parseReport(report('- Location: `AndroidManifest.xml`')).quality.issues, []);
     assert.deepEqual(parseReport(report('No location.')).quality.issues, [
-      'FP-001: no path:line evidence was detected.',
+      'FR-001: no path:line evidence was detected.',
     ]);
   });
   it('does not interpret code-fenced finding headers as actual findings', () => {
     const report =
-      '## Executive Summary\nNo material findings.\n```md\n#### [FP-999] — example\n```';
+      '## Executive Summary\nNo material findings.\n```md\n#### [FR-999] — example\n```';
     assert.equal(parseReport(report).findings.length, 0);
   });
   it('supports both common bold-field conventions and table fields', () => {
@@ -48,7 +48,7 @@ describe('Production report parser', () => {
   });
   it('labels the Finding Review and warns about missing evidence and fix criteria', () => {
     const report =
-      '#### [FP-001] — Unsubstantiated\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH';
+      '#### [FR-001] — Unsubstantiated\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH';
     const parsed = parseReport(report, 'appsec-fp-reviewer');
     assert.equal(parsed.markdown, '# Finding Review\n\n' + report);
     assert.equal(parsed.quality.status, 'needs-review');

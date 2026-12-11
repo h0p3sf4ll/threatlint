@@ -22,7 +22,7 @@ test('the summary is named after its Word report', () => {
 test('the Python renderer produces a one-page PDF for the selected finding', async () => {
   const file = await onePager.attachment(EXAMPLE, 'AVIT0000001-threatlint-fp-review.docx', {
     avit: 'AVIT0000001',
-    findingId: 'FP-002',
+    findingId: 'FR-002',
   });
   assert.equal(file.type, 'application/pdf');
   assert.equal(file.content.subarray(0, 5).toString(), '%PDF-');
@@ -38,13 +38,13 @@ test('the CLI receives the report, AVIT, and a validated finding id, and its tem
   };
   const content = await onePager.render(EXAMPLE, {
     avit: 'AVIT0000001',
-    findingId: 'FP-001',
+    findingId: 'FR-001',
     runCli,
   });
   assert.equal(content.toString(), '%PDF-1.4 stub');
   assert.deepEqual(
     [seen[0], seen[1], ...seen.slice(3)],
-    ['one-pager', EXAMPLE, '--avit', 'AVIT0000001', '--finding', 'FP-001'],
+    ['one-pager', EXAMPLE, '--avit', 'AVIT0000001', '--finding', 'FR-001'],
   );
   assert.equal(fs.existsSync(path.dirname(seen[2])), false);
   await onePager.render(EXAMPLE, { findingId: '--finding; rm', runCli });
@@ -55,13 +55,13 @@ test('a failed render blocks posting, and only a report without findings may go 
   const failing = async () => ({
     code: 1,
     stdout: '',
-    stderr: 'ERROR: The report has no finding FP-404',
+    stderr: 'ERROR: The report has no finding FR-404',
   });
   await assert.rejects(
     onePager.attachment(EXAMPLE, 'A.docx', { runCli: failing }),
     error =>
       error.status === 500 &&
-      /nothing was posted: The report has no finding FP-404/.test(error.message),
+      /nothing was posted: The report has no finding FR-404/.test(error.message),
   );
   await assert.rejects(
     onePager.optionalAttachment(EXAMPLE, 'A.docx', { runCli: failing }),

@@ -300,7 +300,7 @@ function finishedJob(t, source) {
     format: 'json',
     filename: 'upload.json',
     reportId: 'report-1',
-    findings: [{ id: 'FP-001', originalId: 'DOJO-1201' }],
+    findings: [{ id: 'FR-001', originalId: 'DOJO-1201' }],
     createdAt: 1,
   };
   fs.writeFileSync(path.join(root, 'scan-imports.json'), JSON.stringify([job]));
@@ -396,8 +396,8 @@ function fakeApp() {
 
 describe('Feature: the scanner origin an import renders routes false-positive tuning', () => {
   const FALSE_POSITIVE =
-    '{"verdicts":[{"id":"FP-001","disposition":"FALSE POSITIVE","severity":"LOW","confidence":"CONFIRMED","rationale":"The flagged value is a constant.","evidence":"Reviewed src/app.js:3, which only reads a constant.","verifiedSafeBehavior":"No request input reaches the flagged call.","blastRadius":"this finding"}]}';
-  /** Renders a Finding Review for the pair with FP-001 as FALSE POSITIVE and asks the tuning route to act on it. */
+    '{"verdicts":[{"id":"FR-001","disposition":"FALSE POSITIVE","severity":"LOW","confidence":"CONFIRMED","rationale":"The flagged value is a constant.","evidence":"Reviewed src/app.js:3, which only reads a constant.","verifiedSafeBehavior":"No request input reaches the flagged call.","blastRadius":"this finding"}]}';
+  /** Renders a Finding Review for the pair with FR-001 as FALSE POSITIVE and asks the tuning route to act on it. */
   async function tune(t, key, { stripOrigin = false } = {}) {
     const pair = PAIRS.find(item => pairKey(item) === key);
     const parsed = scan.extract(await scan.readReport(await pair.build(), 'auto'));
@@ -445,7 +445,7 @@ describe('Feature: the scanner origin an import renders routes false-positive tu
     try {
       const res = await call('POST /api/triage/scanner-tuning', {
         reportId: 'report-1',
-        findingId: 'FP-001',
+        findingId: 'FR-001',
         confirm: true,
       });
       return { res, hosts };

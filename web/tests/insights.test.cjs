@@ -52,7 +52,7 @@ describe('Metrics aggregation', () => {
             timestamp: Date.parse('2026-10-02T10:00:00Z'),
             findings: [
               {
-                id: 'FP-001',
+                id: 'FR-001',
                 title: 'noise',
                 severity: 'HIGH',
                 disposition: 'FALSE POSITIVE',

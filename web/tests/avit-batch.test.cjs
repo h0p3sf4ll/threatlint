@@ -38,7 +38,7 @@ const holdSlowFetch = () => {
 let storage;
 const SECRET = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const report = (avit, disposition) =>
-  `# FP Review\n\n#### [FP-001] — finding\n**Original finding**: ${avit}; rule.x.y; Semgrep Code; app.yaml:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: app.yaml:2 — value ${SECRET}\n**Verified Safe Behavior**: This synthetic fixture value is never used as a provider credential on any deployment path.\nBlast radius: one rule. Acceptance criteria: x. Proposed fix: y.\n`;
+  `# FP Review\n\n#### [FR-001] — finding\n**Original finding**: ${avit}; rule.x.y; Semgrep Code; app.yaml:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: app.yaml:2 — value ${SECRET}\n**Verified Safe Behavior**: This synthetic fixture value is never used as a provider credential on any deployment path.\nBlast radius: one rule. Acceptance criteria: x. Proposed fix: y.\n`;
 
 it('reports the resolve failure instead of a successful checkout cleanup line', () => {
   const cleanup = '  ✓ Deleted the local checkout /tmp/threatlint-avit-example/repo\n';
@@ -1171,7 +1171,7 @@ describe('False positive review batch', () => {
         const firstModel = modelCalls.length;
         const disproved =
           `# Finding Review: synthetic fixture\n\nThe reported value is a FALSE POSITIVE; no source-fix patch is warranted.\n\n` +
-          `#### [FP-001] — Synthetic expected value\n**Original finding**: ${TP}; fixture.rule; scanner; app.yaml:2\n` +
+          `#### [FR-001] — Synthetic expected value\n**Original finding**: ${TP}; fixture.rule; scanner; app.yaml:2\n` +
           `**Disposition**: FALSE POSITIVE\n**Confidence**: CONFIRMED\n##### Evidence\n\n` +
           `| Stage | Inspected evidence |\n|---|---|\n| Test setup | app.yaml:2 — synthetic fixture data used only by a mocked client. |\n\n` +
           `${label} The expected value is fixture data in a mocked assertion and never reaches a real client.\n` +

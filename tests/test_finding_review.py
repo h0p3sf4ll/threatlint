@@ -12,7 +12,7 @@ PROOF = (
 )
 
 
-def section(ident="FP-001", reference=AVIT, disposition="FALSE POSITIVE", proof=PROOF):
+def section(ident="FR-001", reference=AVIT, disposition="FALSE POSITIVE", proof=PROOF):
     return (
         f"#### [{ident}] — Query\n**Original finding**: {reference}; rule; src/query.py:12\n"
         f"**Disposition**: {disposition}\n**Confidence**: THEORETICAL\n{proof}"
@@ -50,7 +50,7 @@ def test_fp_requires_both_evidence_and_verified_safe_behavior(proof):
 
 
 def test_other_finding_proof_cannot_authorize_false_positive():
-    report = section(proof="") + section("FP-002", "AVIT1234568")
+    report = section(proof="") + section("FR-002", "AVIT1234568")
     parsed = avit_report.verdict_for(report, AVIT)
     assert parsed["disposition"] == "TRUE POSITIVE" and parsed["unverified"]
     assert avit_report.verdict_for(report, "AVIT1234568")["disposition"] == "FALSE POSITIVE"

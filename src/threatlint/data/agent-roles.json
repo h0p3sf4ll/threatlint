@@ -60,7 +60,7 @@
     "appsec-fp-reviewer": {
       "label": "Findings triage",
       "category": "Analysis",
-      "initials": "FP",
+      "initials": "FR",
       "description": "Turn scanner noise into defensible decisions and implementation-ready fixes.",
       "deliverable": "Executive findings report, proposed fixes, safe rule tuning, and acceptance matrix."
     },

@@ -284,7 +284,7 @@
     "name": "appsec-fp-reviewer",
     "label": "Findings triage",
     "category": "Analysis",
-    "initials": "FP",
+    "initials": "FR",
     "description": "Turn scanner noise into defensible decisions and implementation-ready fixes.",
     "deliverable": "Executive findings report, proposed fixes, safe rule tuning, and acceptance matrix.",
     "contract": {
@@ -294,7 +294,7 @@
       "boundaries": "FALSE POSITIVE needs proof; never suppress, publish rules, close records, or hide missing evidence."
     },
     "color": "#77dcc0",
-    "emoji": "FP",
+    "emoji": "FR",
     "inputHint": "Scanner findings with original identifiers, source, rule provenance and available validation evidence.",
     "skills": [
       {

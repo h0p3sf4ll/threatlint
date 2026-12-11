@@ -25,7 +25,7 @@
  "page": {
   "false_positive": false,
   "disposition": "TRUE POSITIVE) /S /JAVASCRIPT (X",
-  "id": "FP-001",
+  "id": "FR-001",
   "title": "A) Tj ET BT /F1 99 Tf (b \\ c",
   "avit": "AVIT000000000000666",
   "severity": "CRITICAL",

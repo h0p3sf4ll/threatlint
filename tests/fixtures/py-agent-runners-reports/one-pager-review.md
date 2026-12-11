@@ -5,7 +5,7 @@
 
 ## TIER 2 — DETAILED FINDINGS
 
-#### [FP-001] — Invoice export builds a shell command from the file name
+#### [FR-001] — Invoice export builds a shell command from the file name
 
 **Original finding**: AVIT000000000000001; synthetic.command-injection; Semgrep 1.99; ledger/export.py:12
 **Disposition**: TRUE POSITIVE
