@@ -89,7 +89,7 @@ def read_text(root: Path, relative: str, *, limit: int = MAX_TEXT_BYTES) -> str 
     try:
         if path.stat().st_size > limit:
             return None
-        return path.read_bytes().decode("utf-8", errors="replace").lstrip("﻿")
+        return path.read_bytes().decode("utf-8", errors="replace").lstrip("\ufeff")
     except OSError:
         return None
 
