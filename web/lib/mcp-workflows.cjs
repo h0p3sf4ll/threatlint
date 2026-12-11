@@ -70,7 +70,7 @@ function registerWorkflowTools({
         references: z
           .string()
           .min(1)
-          .max(64 * 1024),
+          .max(1024 * 1024),
         ...model,
         createFixPr: z.boolean().default(false),
         confirmWriteback: z.literal(true),

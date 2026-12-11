@@ -58,6 +58,8 @@ function avitExecution(value) {
 }
 
 const TOKEN_SPLIT = /[\s,;]+/;
+// The most unique AVIT, SCTASK, and ISST numbers one pasted list may name. Shown to the user when exceeded.
+const MAX_BATCH_REFERENCES = 15_000;
 const SCTASK_PATTERN = /^SCTASK\d{7,10}$/;
 const ISST_PATTERN = /^ISST\d{7,15}$/;
 /**
@@ -66,8 +68,11 @@ const ISST_PATTERN = /^ISST\d{7,15}$/;
  */
 function parseBatchInput(value) {
   const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
-  if (text.length > 64 * 1024) throw new HttpError('The AVIT list is too long');
   const tokens = [...new Set(text.toUpperCase().split(TOKEN_SPLIT).filter(Boolean))];
+  if (tokens.length > MAX_BATCH_REFERENCES)
+    throw new HttpError(
+      `Too many records: ${tokens.length.toLocaleString('en-US')} unique numbers were entered, but at most ${MAX_BATCH_REFERENCES.toLocaleString('en-US')} can be taken in at once. Remove ${(tokens.length - MAX_BATCH_REFERENCES).toLocaleString('en-US')} and run them in another batch.`,
+    );
   const invalid = tokens.filter(
     token =>
       !servicenow.AVIT_PATTERN.test(token) &&

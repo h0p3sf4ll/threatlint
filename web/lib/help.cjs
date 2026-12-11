@@ -45,7 +45,7 @@ const TOOLTIPS = {
   'chat-context':
     'What the conversation is about. Threatlint can still read the whole repository to answer.',
   'fpreview-input':
-    'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines. Each SCTASK expands to the AVITs in its description; each ISST expands to the AVITs on its exact repository and branch; duplicates are reviewed once. There is no AVIT limit, and a run keeps going if you leave the page; it is shown again when you return.',
+    'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines. Each SCTASK expands to the AVITs in its description; each ISST expands to the AVITs on its exact repository and branch; duplicates are reviewed once. A single list takes up to 15,000 unique numbers, and a run keeps going if you leave the page; it is shown again when you return.',
   'evidence-coverage':
     'Share of findings that cite a file:line location. Higher means easier to fix.',
 };

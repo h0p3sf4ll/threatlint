@@ -18,7 +18,7 @@ const { randomUUID } = require('node:crypto');
 const { HttpError } = require('./http.cjs');
 const { parseBatchInput, avitExecution } = require('./avit-batch.cjs');
 
-// A run has no AVIT limit, so the log is bounded instead: past this many events, intermediate AVIT stages are
+// A run takes up to 15,000 AVITs, so the log is bounded instead: past this many events, intermediate AVIT stages are
 // dropped while every final outcome and every task/run event is still kept.
 const MAX_EVENTS = 200_000;
 
