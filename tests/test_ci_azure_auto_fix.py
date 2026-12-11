@@ -833,12 +833,20 @@ def _without_git_variables():
 
 
 def _real_git(cwd, *arguments):
+    """Real git in `cwd`, reading no developer configuration: HOME is `cwd`, and
+    XDG_CONFIG_HOME a folder under it that no test writes."""
+    environment = {
+        **_without_git_variables(),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "HOME": str(cwd),
+        "XDG_CONFIG_HOME": str(Path(cwd) / ".real-git-xdg"),
+    }
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(cwd), *arguments],
         capture_output=True,
         text=True,
         check=True,
-        env={**_without_git_variables(), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(cwd)},
+        env=environment,
     ).stdout.strip()
 
 
