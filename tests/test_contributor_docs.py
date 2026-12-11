@@ -3,7 +3,9 @@
 CONTRIBUTING.md and docs/architecture.md are retired from the docs site or lie outside it, so the
 site's broken-link check never reads them. These rules read both files as UTF-8 text and check the
 names in them against the checkout: every backticked path in CONTRIBUTING.md, every path and npm
-script in the commands it shows, and every relative link and anchor in both files. A path segment
+script in the commands it shows and in the architecture page's layers section, and every relative
+link and anchor in both files. A backticked token that names no file, such as a repository's
+owner/name, is skipped only when the closed NOT_A_PATH list names it exactly. A path segment
 is compared with os.listdir, so a wrongly cased path fails on Windows and macOS as it does on
 Linux. The rules prove that names exist; they cannot prove that the prose is true or that a
 checklist is complete. Nothing outside the repository is read and git is never called.
@@ -15,6 +17,8 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTRIBUTING = ROOT / "CONTRIBUTING.md"
 ARCHITECTURE = ROOT / "docs" / "architecture.md"
@@ -25,6 +29,17 @@ WEB_PACKAGE = ROOT / "web" / "package.json"
 NOT_IN_CHECKOUT = {
     "marketing/docs/": "the docs-site build output (docs-site/package.json, build)",
 }
+
+# Backticked tokens with a slash that name no file, such as a repository's owner/name. Closed and
+# reviewed, exact tokens only, never a pattern; each entry says what it is. An entry fails once no
+# checked document names it as a path token, or once it resolves to a file after all.
+NOT_A_PATH: dict[str, str] = {}
+
+# The documents the path rule reads.
+PATH_CHECKED = (CONTRIBUTING,)
+
+# The architecture section whose commands are checked: written by this phase, it names commands.
+ARCHITECTURE_SECTION = "Layers, ports and registries"
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
@@ -123,12 +138,41 @@ def resolve_repo_path(root: Path, token: str) -> Path | None:
     return None
 
 
-def missing_paths(root: Path, text: str) -> list[tuple[int, str]]:
+def missing_paths(root: Path, text: str, not_a_path=()) -> list[tuple[int, str]]:
+    """Backticked paths that resolve nowhere; a token listed in not_a_path names no file."""
     return [
         (number, token)
         for number, token in path_tokens(text)
-        if resolve_repo_path(root, token) is None
+        if token not in not_a_path and resolve_repo_path(root, token) is None
     ]
+
+
+def unneeded_not_a_path(root: Path, texts, not_a_path) -> list[str]:
+    """Entries no checked text names as a path token, or that resolve to a file after all."""
+    named = {token for text in texts for _, token in path_tokens(text)}
+    return [
+        token
+        for token in not_a_path
+        if token not in named or resolve_repo_path(root, token) is not None
+    ]
+
+
+def section(text: str, title: str) -> str:
+    """The section under the heading titled title, up to the next heading of its level or higher."""
+    lines = text.splitlines(keepends=True)
+    prose = dict(prose_lines(text))
+    start = level = None
+    for number, line in enumerate(lines, 1):
+        match = HEADING.match(prose.get(number, ""))
+        if not match:
+            continue
+        if start is None and match.group(2) == title:
+            start, level = number, len(match.group(1))
+        elif start is not None and len(match.group(1)) <= level:
+            return "".join(lines[start - 1 : number - 1])
+    if start is None:
+        raise ValueError(f"no heading {title!r}")
+    return "".join(lines[start - 1 :])
 
 
 def commands(text: str) -> list[tuple[int, str]]:
@@ -329,6 +373,57 @@ def test_given_a_placeholder_or_url_word_when_commands_are_checked_then_it_is_sk
     assert command_problems(tmp_path, text, set()) == []
 
 
+# Tokens that are not paths
+
+
+def test_given_a_token_listed_as_not_a_path_when_paths_are_checked_then_only_real_paths_report(
+    tmp_path,
+):
+    text = "Fork `owner/repo` and read `nope/missing.py`.\n"
+    assert missing_paths(tmp_path, text, {"owner/repo": "a repository"}) == [(1, "nope/missing.py")]
+    assert missing_paths(tmp_path, text) == [(1, "owner/repo"), (1, "nope/missing.py")]
+
+
+def test_given_not_a_path_entries_when_reviewed_then_unused_and_resolving_entries_are_reported(
+    tmp_path,
+):
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "scm.cjs").write_text("")
+    texts = ["Fork `owner/repo`, see `web/scm.cjs`.\n", "Run `git clone other/repo` here.\n"]
+    entries = {
+        "owner/repo": "a repository",
+        "other/repo": "named in a command, not as a path",
+        "web/scm.cjs": "a file that exists",
+        "gone/repo": "named nowhere",
+    }
+    assert unneeded_not_a_path(tmp_path, texts, entries) == [
+        "other/repo",
+        "web/scm.cjs",
+        "gone/repo",
+    ]
+
+
+# Sections
+
+
+def test_given_a_page_when_a_section_is_read_then_it_ends_at_the_next_heading_of_its_level():
+    text = (
+        "# Page\n## One\n`a/x.py`\n### Inner\n`b/y.py`\n```bash\n## not a heading\n```\n"
+        "`c/z.py`\n## Two\n`d/w.py`\n"
+    )
+    assert section(text, "One") == (
+        "## One\n`a/x.py`\n### Inner\n`b/y.py`\n```bash\n## not a heading\n```\n`c/z.py`\n"
+    )
+    assert (
+        section(text, "Inner") == "### Inner\n`b/y.py`\n```bash\n## not a heading\n```\n`c/z.py`\n"
+    )
+
+
+def test_given_a_page_without_the_heading_when_a_section_is_read_then_it_fails():
+    with pytest.raises(ValueError, match="no heading"):
+        section("# Page\n## One\n", "Two")
+
+
 # Links and anchors
 
 
@@ -388,9 +483,16 @@ def test_given_links_in_code_when_links_are_read_then_only_real_links_count():
 def test_given_contributing_when_its_backticked_paths_are_resolved_then_each_exists():
     text = CONTRIBUTING.read_text(encoding="utf-8")
     problems = [
-        (line, token) for line, token in missing_paths(ROOT, text) if token not in NOT_IN_CHECKOUT
+        (line, token)
+        for line, token in missing_paths(ROOT, text, NOT_A_PATH)
+        if token not in NOT_IN_CHECKOUT
     ]
     assert problems == []
+
+
+def test_given_the_reviewed_not_a_path_list_when_checked_then_each_entry_is_still_needed():
+    texts = [document.read_text(encoding="utf-8") for document in PATH_CHECKED]
+    assert unneeded_not_a_path(ROOT, texts, NOT_A_PATH) == []
 
 
 def test_given_paths_that_only_a_build_writes_when_listed_then_each_is_named_and_ignored():
@@ -411,3 +513,9 @@ def test_given_contributing_when_its_links_are_checked_then_each_file_and_anchor
 
 def test_given_the_architecture_page_when_its_links_are_checked_then_each_file_and_anchor_exists():
     assert link_problems(ROOT, ARCHITECTURE) == []
+
+
+def test_given_the_architecture_layers_section_when_its_commands_are_checked_then_each_exists():
+    text = section(ARCHITECTURE.read_text(encoding="utf-8"), ARCHITECTURE_SECTION)
+    assert commands(text)
+    assert command_problems(ROOT, text, npm_scripts(WEB_PACKAGE)) == []
