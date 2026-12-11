@@ -1063,7 +1063,7 @@ async function fpReviewRun(page) {
   await page.locator('#fpreview-start').click();
   assert.match(
     await page.locator('#fpreview-error').innerText(),
-    /Not an AVIT, SCTASK, or ISST number: INC0012345/,
+    /Not an AVIT, SCTASK, ISST, or RITM number: INC0012345/,
   );
   await page
     .locator('#fpreview-avits')

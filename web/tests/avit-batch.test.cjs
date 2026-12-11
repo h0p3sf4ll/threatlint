@@ -1543,7 +1543,8 @@ describe('False positive review batch', () => {
     b.close();
   });
   it('takes in 15,000 unique references and rejects more, naming the maximum', () => {
-    const list = count => Array.from({ length: count }, (_, i) => `AVIT${String(i + 1).padStart(15, '0')}`);
+    const list = count =>
+      Array.from({ length: count }, (_, i) => `AVIT${String(i + 1).padStart(15, '0')}`);
     assert.equal(parseBatchInput(list(15000).join('\n')).avits.length, 15000);
     assert.equal(parseBatchInput([...list(15000), ...list(15000)].join(' ')).avits.length, 15000);
     assert.throws(
@@ -1567,9 +1568,16 @@ describe('False positive review batch', () => {
     ]);
     assert.throws(
       () => parseBatchInput('AVIT0000001, INC0001234'),
-      /Not an AVIT, SCTASK, or ISST number: INC0001234/,
+      /Not an AVIT, SCTASK, ISST, or RITM number: INC0001234/,
     );
     assert.throws(() => parseBatchInput(' ,; '), /at least one/);
+    const withRitm = parseBatchInput('ritm0012345 AVIT0000001 RITM0012345 RITM0054321');
+    assert.deepEqual(withRitm.ritms, ['RITM0012345', 'RITM0054321']);
+    assert.deepEqual(withRitm.order, ['RITM0012345', 'AVIT0000001', 'RITM0054321']);
+    assert.throws(
+      () => parseBatchInput('RITM12345'),
+      /Not an AVIT, SCTASK, ISST, or RITM number: RITM12345/,
+    );
     // An ISST expands like a task: its AVITs join the plan in place and deduplicate against the rest.
     const withIsst = planBatch(
       ['ISST0012345', 'AVIT0000001'],

@@ -1516,9 +1516,14 @@
       return;
     }
     const { avits, sctasks, order } = parsed;
+    if (parsed.ritms.length) {
+      $('fpreview-error').textContent =
+        'RITM numbers are recognized but cannot be expanded into AVITs yet; remove them or enter their AVIT, SCTASK, or ISST numbers instead.';
+      return;
+    }
     // The Workbench owns the bounded review queue, so page navigation never schedules duplicate reviews.
     if (!avits.length && !sctasks.length && !parsed.issts.length) {
-      $('fpreview-error').textContent = 'Enter at least one AVIT, SCTASK, or ISST number.';
+      $('fpreview-error').textContent = 'Enter at least one AVIT, SCTASK, ISST, or RITM number.';
       return;
     }
     if (!modelReady()) {

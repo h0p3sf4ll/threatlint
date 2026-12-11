@@ -854,7 +854,7 @@
       : fallback;
   }
 
-  /** Mirrors the server's parseBatchInput: AVIT, SCTASK, and ISST numbers in any mix, in input order, deduplicated. */
+  /** Mirrors the server's parseBatchInput: AVIT, SCTASK, ISST, and RITM numbers in any mix, in input order, deduplicated. */
   function parseInput(text) {
     const tokens = [
       ...new Set(
@@ -868,17 +868,19 @@
       token =>
         !/^AVIT\d{7,15}$/.test(token) &&
         !/^SCTASK\d{7,10}$/.test(token) &&
-        !/^ISST\d{7,15}$/.test(token),
+        !/^ISST\d{7,15}$/.test(token) &&
+        !/^RITM\d{7,10}$/.test(token),
     );
     if (invalid.length)
       throw new Error(
-        `Not an AVIT, SCTASK, or ISST number: ${invalid.slice(0, 5).join(', ')} (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; or ISST plus 7 to 15 digits, e.g. ISST0012345)`,
+        `Not an AVIT, SCTASK, ISST, or RITM number: ${invalid.slice(0, 5).join(', ')} (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; ISST plus 7 to 15 digits, e.g. ISST0012345; or RITM plus 7 to 10 digits, e.g. RITM0012345)`,
       );
     return {
       order: tokens,
       avits: tokens.filter(token => token.startsWith('AVIT')),
       sctasks: tokens.filter(token => /^SCTASK\d{7,10}$/.test(token)),
       issts: tokens.filter(token => /^ISST\d{7,15}$/.test(token)),
+      ritms: tokens.filter(token => /^RITM\d{7,10}$/.test(token)),
     };
   }
 

@@ -922,7 +922,7 @@ describe('Feature: resolve receives exactly today’s arguments', () => {
       assert.equal(error.status, 400);
       assert.equal(
         error.message,
-        'Not an AVIT, SCTASK, or ISST number: BAD (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; or ISST plus 7 to 15 digits, e.g. ISST0012345)',
+        'Not an AVIT, SCTASK, ISST, or RITM number: BAD (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; ISST plus 7 to 15 digits, e.g. ISST0012345; or RITM plus 7 to 10 digits, e.g. RITM0012345)',
       );
       return true;
     });

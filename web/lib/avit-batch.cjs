@@ -62,8 +62,11 @@ const TOKEN_SPLIT = /[\s,;]+/;
 const MAX_BATCH_REFERENCES = 15_000;
 const SCTASK_PATTERN = /^SCTASK\d{7,10}$/;
 const ISST_PATTERN = /^ISST\d{7,15}$/;
+const RITM_PATTERN = /^RITM\d{7,10}$/;
+const RITM_UNSUPPORTED =
+  'RITM numbers are recognized but cannot be expanded into AVITs yet; remove them or enter their AVIT, SCTASK, or ISST numbers instead.';
 /**
- * A pasted list of AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new
+ * A pasted list of AVIT, SCTASK, ISST, and RITM numbers in any mix, separated by commas, spaces, semicolons, or new
  * lines. Returns each kind deduplicated, plus `order` (all kinds, input order) so tasks and ISSTs expand in place.
  */
 function parseBatchInput(value) {
@@ -77,17 +80,19 @@ function parseBatchInput(value) {
     token =>
       !servicenow.AVIT_PATTERN.test(token) &&
       !SCTASK_PATTERN.test(token) &&
-      !ISST_PATTERN.test(token),
+      !ISST_PATTERN.test(token) &&
+      !RITM_PATTERN.test(token),
   );
   if (invalid.length)
     throw new HttpError(
-      `Not an AVIT, SCTASK, or ISST number: ${invalid.slice(0, 5).join(', ')} (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; or ISST plus 7 to 15 digits, e.g. ISST0012345)`,
+      `Not an AVIT, SCTASK, ISST, or RITM number: ${invalid.slice(0, 5).join(', ')} (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; ISST plus 7 to 15 digits, e.g. ISST0012345; or RITM plus 7 to 10 digits, e.g. RITM0012345)`,
     );
-  if (!tokens.length) throw new HttpError('Enter at least one AVIT, SCTASK, or ISST number');
+  if (!tokens.length) throw new HttpError('Enter at least one AVIT, SCTASK, ISST, or RITM number');
   return {
     avits: tokens.filter(token => token.startsWith('AVIT')),
     sctasks: tokens.filter(token => SCTASK_PATTERN.test(token)),
     issts: tokens.filter(token => ISST_PATTERN.test(token)),
+    ritms: tokens.filter(token => RITM_PATTERN.test(token)),
     order: tokens,
   };
 }
@@ -144,7 +149,8 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     // SCTASK and ISST numbers are expanded server-side (SCTASK from its description, ISST by repository + branch).
     if (message.createFixPr !== undefined && typeof message.createFixPr !== 'boolean')
       throw new HttpError('createFixPr must be true or false');
-    const { avits: numbers, sctasks, issts, order } = parseBatchInput(message.avits);
+    const { avits: numbers, sctasks, issts, ritms, order } = parseBatchInput(message.avits);
+    if (ritms.length) throw new HttpError(RITM_UNSUPPORTED);
     return {
       numbers,
       sctasks,
@@ -304,7 +310,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
       });
     }
     if (!all.length && !groups.length)
-      throw new HttpError('Enter at least one AVIT, SCTASK, or ISST number');
+      throw new HttpError('Enter at least one AVIT, SCTASK, ISST, or RITM number');
     send({
       type: 'avit_batch_start',
       avits: all,

@@ -52,7 +52,11 @@ function createAvitRuns(avitBatch) {
         ),
         { code: 'run_active' },
       );
-    const { avits, sctasks, issts } = parseBatchInput(message?.avits);
+    const { avits, sctasks, issts, ritms } = parseBatchInput(message?.avits);
+    if (ritms.length)
+      throw new HttpError(
+        'RITM numbers are recognized but cannot be expanded into AVITs yet; remove them or enter their AVIT, SCTASK, or ISST numbers instead.',
+      );
     const execution = avitExecution(message.execution);
     const run = {
       id: randomUUID(),
