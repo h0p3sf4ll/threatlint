@@ -31,7 +31,10 @@ from pathlib import Path
 
 import pytest
 from test_ci_azure_per_agent_scripts import (
+    ACCEPTED_MODELS,
     JOB_TOKEN,
+    MODEL_CHECK,
+    REFUSED_MODELS,
     Normalizer,
     claude_steps,
     compare_golden,
@@ -44,6 +47,7 @@ from test_ci_azure_per_agent_scripts import (
     plant_modules,
     replace_with_link,
     render,
+    run_job,
     run_program,
     run_shell_steps,
     shell_steps,
@@ -246,6 +250,95 @@ def test_given_a_reply_with_logging_commands_when_the_fix_step_runs_then_none_re
     assert result.returncode == 0, result.stderr
     assert result.stdout == "Fix step complete. The model's reply is in CHANGES.md.\n"
     assert (own.repo / "CHANGES.md").read_text(encoding="utf-8") == LOGGING_REPLY
+
+
+# --- The model name -------------------------------------------------------------------------------------
+
+FIRST_SCRIPT = "Install Anthropic SDK"
+
+
+@NEEDS_BASH
+def test_given_a_model_name_when_the_first_script_runs_then_only_the_steps_template_pattern_passes(
+    tmp_path,
+):
+    # The per-agent pipelines' check, before anything is installed: a refused name stops the job.
+    own = make_checkout(tmp_path / "fresh")
+    for model in REFUSED_MODELS + ACCEPTED_MODELS:
+        run = tmp_path / f"model-{len(model)}-{abs(hash(model))}"
+        rendered, _ = _rendered(run, own.head, overrides={"model": model})
+        (first,) = [step for step in rendered.steps if step.name == FIRST_SCRIPT]
+
+        outcome = run_shell_steps([first], rendered, own.repo, run, own.env)[first.number]
+
+        assert first.number == min(step.number for step in rendered.steps)
+        if model in REFUSED_MODELS:
+            assert outcome == {
+                "exit": 1,
+                "stdout": "##vso[task.logissue type=error]Invalid model name\n",
+                "calls": [],
+            }, model
+        else:
+            assert outcome["exit"] == 0, (model, outcome)
+            assert outcome["calls"] == [["pip", "install", "anthropic"]], model
+    assert list(tmp_path.rglob("pwned")) == []
+
+
+def test_given_the_auto_fix_first_script_when_its_model_check_is_read_then_it_is_the_steps_template_one():
+    steps_template = (
+        Path(__file__).resolve().parents[1] / "azure-pipelines/templates/threatlint-steps.yml"
+    ).read_text(encoding="utf-8")
+    (reference,) = MODEL_CHECK.findall(steps_template)
+    rendered, _ = _rendered_offline()
+
+    (first,) = [step for step in rendered.steps if step.name == FIRST_SCRIPT]
+
+    assert MODEL_CHECK.findall(first.script) == [reference]
+    assert first.env == {"TL_MODEL": ""}
+
+
+def _rendered_offline():
+    """The defaults rendered with placeholder paths, for checks that only read the steps."""
+    values = _values("defaults")
+    system = system_variables("/agent-temp", "0" * 40)
+    return render(pipeline_document("auto-fix"), "auto-fix", values, system), values
+
+
+def _job_walk(tmp_path, model):
+    own = make_checkout(tmp_path / "fresh")
+    run = tmp_path / "run"
+    rendered, temp = _rendered(run, own.head, overrides={"model": model})
+    (temp / "appsec-reports").mkdir()
+    (temp / "appsec-reports" / "appsec-pr-report.md").write_text(REPORT, encoding="utf-8")
+    started, requests = run_job(
+        "auto-fix", rendered, _values("defaults", {"model": model}), own, run
+    )
+    return started, requests
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("model", REFUSED_MODELS)
+def test_given_a_refused_model_name_when_the_auto_fix_job_runs_then_the_fix_step_never_starts(
+    tmp_path, model
+):
+    # Every step is walked in order, each condition evaluated as Azure does: the fix step has no
+    # condition of its own, so its implicit succeeded() keeps it from starting after the check.
+    started, requests = _job_walk(tmp_path, model)
+
+    assert started[FIRST_SCRIPT]["exit"] == 1
+    assert "Apply AI-assisted fixes" not in started
+    assert requests == []
+
+
+@NEEDS_BASH
+def test_given_an_accepted_model_name_when_the_auto_fix_job_runs_then_the_fix_step_calls_it(
+    tmp_path,
+):
+    # The walk above is not vacuous: with a name the check accepts, the fix step calls the model.
+    started, requests = _job_walk(tmp_path, "claude-opus-5-5")
+
+    assert started[FIRST_SCRIPT]["exit"] == 0
+    assert started["Apply AI-assisted fixes"]["exit"] == 0
+    assert [request["model"] for request in requests] == ["claude-opus-5-5"]
 
 
 # --- The branch, commit, push and pull-request steps ----------------------------------------------------

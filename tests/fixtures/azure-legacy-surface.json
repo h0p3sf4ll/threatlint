@@ -412,7 +412,10 @@
             },
             {
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:83edc4cf8e51db14f06e052b143106a0c9979bfb5b5b69a34f33afa384d5d220"
             },
             {
               "condition": "ne('${{ parameters.reportArtifact }}', '')",

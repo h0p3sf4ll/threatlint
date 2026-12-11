@@ -45,8 +45,14 @@ jobs:
         persistCredentials: false
         fetchDepth: 0
 
-      - script: pip install anthropic
+      # A refused model name fails this first script; the fix step has no condition of its own, so
+      # its implicit succeeded() keeps it from starting.
+      - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
+          pip install anthropic
         displayName: Install Anthropic SDK
+        env:
+          TL_MODEL: ${{ parameters.model }}
 
       - task: DownloadPipelineArtifact@2
         displayName: Download AppSec report artifact

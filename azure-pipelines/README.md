@@ -176,6 +176,10 @@ PR is not proof of remediation. Review its inputs/credentials separately,
 authorize writes explicitly, and require human review. Keep it out of the
 minimal report-only setup.
 
+Its `model` parameter is checked as in the per-agent pipelines: a name that does
+not match `^[A-Za-z0-9._:/@-]{1,120}$` fails the first step with "Invalid model
+name", and the fix step does not start.
+
 Its credential is scoped to the push:
 
 - the checkout keeps no credentials (`persistCredentials: false`), so the job
