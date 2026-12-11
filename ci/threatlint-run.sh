@@ -11,7 +11,7 @@
 #   TL_FINDINGS                                     path to an untrusted findings file to verify
 #   TL_FAIL_ON        high                          none | low | medium | high | critical
 #   TL_GATE_MODE      warn                          warn reports findings; fail exits non-zero
-#   TL_WARN_EXIT      0                             warn-mode exit for findings or a missing/empty report (Jenkins: 3 -> UNSTABLE)
+#   TL_WARN_EXIT      0                             warn-mode exit for findings or no readable report (Jenkins: 3 -> UNSTABLE)
 #   TL_SARIF          true                          also write SARIF
 #   TL_MAX_TURNS      25                            Claude Code turn budget
 #   TL_CLAUDE_VERSION 2.1.302                       pinned @anthropic-ai/claude-code version

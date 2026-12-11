@@ -236,7 +236,7 @@ pipeline {
 }
 ```
 
-The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. Warn mode marks the build **UNSTABLE** when findings reach the threshold or the report is missing or empty; fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
+The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
 
 ## GitLab CI/CD
 
@@ -292,7 +292,7 @@ The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DI
 | `warn` (default) | `gate_report.py --warn-exit-code 3` exits 3, which `allow_failure: exit_codes: [3]` accepts | **Passed with warnings**. "Pipelines must succeed" still allows the merge |
 | `fail` | Exits 1 | **Failed**. With "Pipelines must succeed", the merge is blocked |
 
-A missing or empty report takes the same routes: exit 3 in `warn`, and exit 2 from `gate_report.py` in `fail`.
+No readable report (missing, empty, or not UTF-8 text) takes the same routes: exit 3 in `warn`, and exit 2 from `gate_report.py` in `fail`.
 Setup, authentication and analysis errors exit 2 and fail the job in both modes.
 
 ### Code Quality
@@ -329,7 +329,7 @@ The gate step runs [`gate_report.py`](../.github/scripts/gate_report.py) on find
 `fail-on-severity` that are **CONFIRMED** or **PLAUSIBLE** (the templates exclude THEORETICAL).
 `none` disables the gate. What happens next depends on the gate mode:
 
-| Mode | Findings at or above the threshold | No report, or an empty one | Job result |
+| Mode | Findings at or above the threshold | No readable report | Job result |
 | --- | --- | --- | --- |
 | `warn` (default) | One `::warning::` (GitHub) or `##vso[task.logissue type=warning]` (Azure) per finding | Warning | Green / **SucceededWithIssues** |
 | `fail` | One error annotation per finding | Error | Failed |
@@ -338,7 +338,7 @@ For example, a **HIGH / PLAUSIBLE** finding at a `high` threshold warns in `warn
 mode and fails in `fail` mode. A **HIGH / THEORETICAL** finding stays in the report
 but does not hit this gate. A finding whose severity or confidence the gate cannot read
 hits the gate too ("severity unreadable"), unless the field it can read is below the threshold.
-An empty report counts as no report. A report with text but no finding headings (`### [CR-001] — Title`) passes;
+A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`) passes;
 inspect report completeness before making the check required.
 
 After triaging representative PRs, set `gate-mode: fail` (GitHub) or `gateMode: fail`
@@ -356,7 +356,7 @@ not CLI codes either: a `warn` gate exits 3 from `gate_report.py --warn-exit-cod
 in `ci/threatlint-run.sh`, which GitLab accepts through `allow_failure` and Jenkins (`vars/threatlint.groovy`)
 turns into an UNSTABLE build (see [Gate and job status](#gate-and-job-status)). The runner's own exit 2 comes
 from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, or a missing API key) or, in `fail` mode, from
-`gate_report.py` when the report is missing or empty; neither is the 2 in the table below.
+`gate_report.py` when there is no readable report; neither is the 2 in the table below.
 
 | Code | Command | Meaning | Output | Read by |
 | --- | --- | --- | --- | --- |

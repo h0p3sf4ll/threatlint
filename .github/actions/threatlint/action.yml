@@ -304,7 +304,7 @@ runs:
         TL_GATE: ${{ steps.resolve.outputs.gate }}
         TL_GATE_MODE: ${{ inputs.gate-mode }}
       run: |
-        # gate_report.py warns (warn mode) or fails (fail mode) on findings and on a missing or empty report.
+        # gate_report.py warns (warn mode) or fails (fail mode) on findings and when there is no readable report.
         python3 "$TL_SCRIPTS/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
 
 branding:

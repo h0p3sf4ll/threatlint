@@ -293,7 +293,7 @@ steps:
   - ${{ if ne(parameters.failOnSeverity, 'none') }}:
     - bash: |
         # gate_report.py warns (warn mode, SucceededWithIssues) or fails (fail mode),
-        # including when the report is missing or empty.
+        # including when there is no readable report.
         python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
       displayName: 'Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+'
       condition: always()

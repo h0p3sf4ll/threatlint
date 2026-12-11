@@ -54,7 +54,8 @@ still fail a warn-mode job.
 
 After triaging results, set `gateMode: fail` and make the job required by branch
 policy to block on qualifying findings. `failOnSeverity: none` disables the gate.
-The generic gate warns on a missing or empty report in warn mode and fails in fail mode;
+The generic gate warns when there is no readable report (missing, empty, or not UTF-8 text) in warn
+mode and fails in fail mode;
 a passing gate is not proof of complete coverage.
 
 ## Opt into publication

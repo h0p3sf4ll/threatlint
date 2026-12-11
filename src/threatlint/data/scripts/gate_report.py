@@ -154,7 +154,7 @@ def parse_args(argv=None):
         "--warn-exit-code",
         type=int,
         default=int(os.environ.get("APPSEC_GATE_WARN_EXIT") or 0),
-        help="exit code in warn mode for findings at the threshold or a missing or empty report (default 0; Jenkins can map 3 to UNSTABLE)",
+        help="exit code in warn mode for findings at the threshold or no readable report (default 0; Jenkins can map 3 to UNSTABLE)",
     )
     args = parser.parse_args(argv)
     global WARN_EXIT

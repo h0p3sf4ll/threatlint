@@ -29,7 +29,7 @@ pipeline {
           script {
             // Multibranch PR builds set CHANGE_TARGET, which the runner uses as the diff base.
             def status = sh(script: 'TL_ROOT="$WORKSPACE/.threatlint" bash .threatlint/ci/threatlint-run.sh', returnStatus: true)
-            if (status == 3) { unstable("Threatlint: findings at or above ${env.TL_FAIL_ON}, or no usable report (warn mode)") }
+            if (status == 3) { unstable("Threatlint: findings at or above ${env.TL_FAIL_ON}, or no readable report (warn mode)") }
             else if (status != 0) { error("Threatlint failed the gate or could not run (exit ${status})") }
           }
         }
