@@ -47,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with: { fetch-depth: 0, persist-credentials: false }
-      - uses: InfoSec-Actions/threatlint/.github/actions/threatlint@<full-commit-sha>
+      - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<full-commit-sha>
         with:
           provider: openai
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
@@ -94,7 +94,7 @@ jobs:
       pull-requests: write
       security-events: write
       id-token: write
-    uses: InfoSec-Actions/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
+    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
     with:
       agents: appsec-code-reviewer,appsec-secrets-scanner
       threatlint-ref: <full-commit-sha>

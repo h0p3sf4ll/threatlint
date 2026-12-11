@@ -3,7 +3,7 @@
 # then upload the report, optionally publish SARIF / a PR comment, and gate on severity.
 #
 # Usage (after actions/checkout with fetch-depth: 0):
-#   - uses: InfoSec-Actions/threatlint/.github/actions/threatlint@<full-commit-sha>
+#   - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<full-commit-sha>
 #     with:
 #       agent: appsec-code-reviewer
 #       provider: claude

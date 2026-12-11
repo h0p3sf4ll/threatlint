@@ -26,7 +26,7 @@ resources:
   repositories:
     - repository: threatlint
       type: github
-      name: InfoSec-Actions/threatlint
+      name: h0p3sf4ll/threatlint
       ref: <reviewed-commit-sha>
       endpoint: <your-github-service-connection>
 
@@ -109,7 +109,7 @@ resources:
   repositories:
     - repository: threatlint            # or your alias, passed as threatlintRepository
       type: github
-      name: InfoSec-Actions/threatlint
+      name: h0p3sf4ll/threatlint
       ref: <reviewed-commit-sha>
       endpoint: <your-github-service-connection>
 

@@ -3,7 +3,7 @@
 #
 #   jobs:
 #     threatlint:
-#       uses: InfoSec-Actions/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
+#       uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
 #       with:
 #         agents: appsec-code-reviewer,appsec-secrets-scanner
 #         threatlint-ref: <same full-commit-sha>

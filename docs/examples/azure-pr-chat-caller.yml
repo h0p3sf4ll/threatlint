@@ -25,7 +25,7 @@ resources:
   repositories:
     - repository: threatlint
       type: github
-      name: InfoSec-Actions/threatlint
+      name: h0p3sf4ll/threatlint
       ref: refs/tags/<version>          # or a full commit SHA
       endpoint: github-threatlint
 

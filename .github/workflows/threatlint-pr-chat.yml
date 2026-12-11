@@ -14,7 +14,7 @@
 # Callable directly (copy this file) or as a reusable workflow:
 #   jobs:
 #     chat:
-#       uses: InfoSec-Actions/threatlint/.github/workflows/threatlint-pr-chat.yml@<full-commit-sha>
+#       uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-pr-chat.yml@<full-commit-sha>
 #       with: { provider: claude, threatlint-ref: <same full-commit-sha> }
 #       secrets: { ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} }
 # See docs/ci-templates.md → "Conversing with Threatlint on pull requests".

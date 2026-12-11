@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   chat:
-    uses: InfoSec-Actions/threatlint/.github/workflows/threatlint-pr-chat.yml@<full-commit-sha>
+    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-pr-chat.yml@<full-commit-sha>
     permissions:
       contents: read
       pull-requests: write

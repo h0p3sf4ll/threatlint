@@ -6,7 +6,7 @@
 #     repositories:
 #       - repository: threatlint        # the alias MUST be "threatlint" (or set threatlintRepository)
 #         type: github
-#         name: InfoSec-Actions/threatlint
+#         name: h0p3sf4ll/threatlint
 #         ref: refs/tags/<version>      # pin a tag or commit
 #         endpoint: <github-service-connection>
 #
