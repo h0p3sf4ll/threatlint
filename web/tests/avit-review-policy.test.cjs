@@ -55,6 +55,20 @@ describe('Feature: the first review prompt', () => {
     );
   });
 
+  for (const prepareFix of [false, true])
+    it(`Scenario: Given an SCA finding and prepareFix ${prepareFix}, when the guidance is built, then it asks for no tuned rule`, () => {
+      const sca = policy.reviewGuidance(ID, prepareFix, 'sca');
+      assert.doesNotMatch(sca, /tuned rule fixtures\*\*:`|MUST include a tuned rule|annotated statements/);
+      assert.doesNotMatch(sca, /Proven false positives still require the narrow tuned rule/);
+      assert.match(sca, /Threatlint never tunes rules for SCA findings/);
+      assert.equal(policy.reviewGuidance(ID, prepareFix, 'sast'), policy.reviewGuidance(ID, prepareFix));
+      assert.equal(
+        sca.includes('For a supported TRUE POSITIVE'),
+        prepareFix,
+        'the fix instruction is kept for SCA true positives',
+      );
+    });
+
   for (const line of ['0', 'x', '', undefined])
     it(`Scenario: Given the flagged line ${JSON.stringify(line)}, when the attachment is built, then it has no checkout location`, () => {
       const { content } = policy.reviewAttachment(

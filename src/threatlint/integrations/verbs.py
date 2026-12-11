@@ -142,13 +142,16 @@ def cmd_fetch(integration, args) -> int:
 
 
 def finding_kind(item: dict) -> str:
-    """sast, sca, or secrets, from the finding's recorded source."""
-    source = item.get("context", {}).get("finding_source", "").lower()
+    """sast, sca, or secrets, from the finding's recorded source (or its Supply Chain rule ID)."""
+    from threatlint.servicenow_records import supply_chain  # noqa: PLC0415
+
+    context = item.get("context", {})
+    source = context.get("finding_source", "").lower()
     return (
         "secrets"
         if "secret" in source
         else "sca"
-        if "supply chain" in source or "dependenc" in source
+        if supply_chain(source, context.get("rule", ""))
         else "sast"
     )
 

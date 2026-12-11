@@ -365,9 +365,17 @@ function truePositivePullRequest({ code, disposition, preparation }) {
   return null;
 }
 
-/** The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. */
-function reviewGuidance(avit, prepareFix) {
-  return [
+const TUNING_REQUIRED =
+  ' Proven false positives still require the narrow tuned rule and passing fixture validation.';
+const SCA_NOT_TUNED =
+  ' This is an SCA (Semgrep Supply Chain) finding. Threatlint never tunes rules for SCA findings: do not write a **Tuned rule** or **Tuned rule fixtures**. Decide whether the vulnerable package and its affected function are actually reachable from this repository\'s code.';
+
+/**
+ * The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. An SCA finding
+ * (kind 'sca') names a vulnerable package, not code a Semgrep rule can exclude, so its guidance never asks for tuning.
+ */
+function reviewGuidance(avit, prepareFix, kind = '') {
+  const lines = [
     'Investigate the actual rule claim using the read-only repository tools: inspect the complete flagged function, its callers, registered controls, configuration, and relevant tests. Return TRUE POSITIVE when the inspected evidence establishes the vulnerability, with CONFIRMED confidence only when its necessary preconditions are proved. Return FALSE POSITIVE only when inspected evidence disproves the claim beyond reasonable doubt, including relevant bypasses. If neither conclusion can be established after investigation, retain TRUE POSITIVE with **Decision basis**: CONSERVATIVE DEFAULT and name the unresolved evidence. Failure to prove a false positive alone does not make an evidence-supported true positive conservative. A test/fixture label, internal deployment, or assumed trust alone is insufficient. Proven false positives still require the narrow tuned rule and passing fixture validation.',
     `Use finding ID FP-001. Include this field, replacing the placeholders with the actual rule, scanner, and flagged source location:\n**Original finding**: ${avit}; <rule or vulnerability>; <scanner>; <path>:<line>`,
     'Never write any secret, key, token, password, or connection-string value; refer to it by path:line, key name, and characterization, and use [REDACTED] in excerpts.',
@@ -379,6 +387,11 @@ function reviewGuidance(avit, prepareFix) {
           'For a supported TRUE POSITIVE, include quoted Evidence with checkout file:line references and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact Blocking Evidence and Resolution Plan. Wait for Threatlint to explicitly request a unified diff in a follow-up after checking the evidence. Until then, still put concrete fix code under **Proposed Fix**: fenced before/after code blocks for every affected line, never only a description.',
         ]
       : []),
+  ];
+  if (kind !== 'sca') return lines.join('\n');
+  return [
+    lines[0].replace(TUNING_REQUIRED, SCA_NOT_TUNED),
+    ...lines.slice(1).filter((line) => !/tuned|annotated statements/i.test(line)),
   ].join('\n');
 }
 

@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from . import semgrep_rule_text
+from .servicenow_records import supply_chain_rule
 from .finding_review import normalize_verdict, _structure
 
 
@@ -55,7 +56,12 @@ def rule_context(findings: Path) -> str:
                 and "start" in result
             ):
                 rules.add(result["check_id"])
-    rules = sorted(rule for rule in rules if re.fullmatch(r"[\w.-]{3,300}", rule))
+    # Supply Chain (SCA) findings have no code rule to tune, so their rule sources are not supplied.
+    rules = sorted(
+        rule
+        for rule in rules
+        if re.fullmatch(r"[\w.-]{3,300}", rule) and not supply_chain_rule(rule)
+    )
     if not rules:
         return ""
     lead = (
@@ -112,6 +118,9 @@ def candidates(report: str) -> list[dict]:
         yaml = semgrep_rule_text.tuned_rule_from_report(body)
         # Reports for other scanners have no Semgrep rule to tune.
         if not rule and not yaml and "semgrep" not in original.lower():
+            continue
+        # SCA (Supply Chain) findings are never rule-tuned.
+        if supply_chain_rule(rule) or re.search(r"\bssc-[0-9a-f]", original, re.I):
             continue
         rows.append(
             {

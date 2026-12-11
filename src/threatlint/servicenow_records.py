@@ -71,10 +71,26 @@ def in_code_security_view(item: dict) -> bool:
     return bool(context.get("scm_tool") and context.get("repository"))
 
 
+_SCA_SOURCE = re.compile(r"\bsca\b|supply\s*chain|dependenc|open\s*source", re.I)
+# Semgrep Supply Chain rule IDs: ssc-<uuid>. They identify an SCA finding even when its source is blank.
+_SCA_RULE = re.compile(r"ssc-[0-9a-f][0-9a-f-]*", re.I)
+
+
+def supply_chain_rule(rule: str) -> bool:
+    """A Semgrep Supply Chain (SCA) rule ID. SCA findings have no code rule, so they are never tuned."""
+    return bool(_SCA_RULE.fullmatch(str(rule or "").strip()))
+
+
+def supply_chain(source: str, rule: str = "") -> bool:
+    """An SCA finding, by its recorded source or its Supply Chain rule ID."""
+    return bool(_SCA_SOURCE.search(str(source or ""))) or supply_chain_rule(rule)
+
+
 def finding_kind(item: dict) -> str:
-    """The Semgrep product selected by the Security Finding Source."""
-    source = item.get("context", {}).get("finding_source", "").lower()
-    if re.search(r"\bsca\b|supply\s*chain|dependenc|open\s*source", source):
+    """The Semgrep product selected by the Security Finding Source (or a Supply Chain rule ID)."""
+    context = item.get("context", {})
+    source = context.get("finding_source", "").lower()
+    if supply_chain(source, context.get("rule", "")):
         return "sca"
     if re.search(r"\bsecrets?\b", source):
         return "secrets"

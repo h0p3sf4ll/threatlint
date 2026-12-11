@@ -224,6 +224,8 @@ step.
 CodeSecurity classification prefers ServiceNow's evaluated `sysrule_view` rule;
 when unavailable, it falls back to SCM Tool and Repository fields. Security
 Finding Source selects SAST, SCA, or Secrets; it does not decide review scope.
+A Semgrep Supply Chain rule ID (`ssc-…`) marks a finding as SCA even when its
+Finding Source is blank.
 
 Checkout uses form labels resolved through `sys_documentation`: SCM Tool,
 Organization Name, Project Name, Repository, Project Branch, and File Path.
@@ -322,6 +324,8 @@ status. An unverified write stops further Semgrep updates.
 [Semgrep triage behavior](https://semgrep.dev/docs/for-developers/resolve-findings-through-app#triage-behavior-across-refs-and-branches)
 
 SCA receives triage only because it has no Code or Secrets rule to replace.
+Threatlint never attempts rule tuning for SCA: the review prompt asks for no
+tuned rule, local `tune-report` skips `ssc-` rules, and `tune_rule` refuses one.
 SAST and Secrets rule tuning uses the flagged file and a proposed rule with
 fixtures:
 

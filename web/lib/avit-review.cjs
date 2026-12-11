@@ -492,7 +492,7 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
         target,
         ruleBase,
       );
-      const guidance = reviewGuidance(avit, prepareFix);
+      const guidance = reviewGuidance(avit, prepareFix, target.kind);
       const userMessage = buildUserMessage(
         repo,
         `${message.target || ''}\n${guidance}`.trim(),

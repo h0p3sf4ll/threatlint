@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from threatlint import org_config, parameter_store, semgrep_credentials
-from threatlint import semgrep_rule_text
+from threatlint import semgrep_rule_text, servicenow_records
 from threatlint import semgrep_policies, semgrep_unified
 from threatlint import semgrep_engine
 from threatlint import semgrep_cli
@@ -777,6 +777,16 @@ def _activate(t: _Tuning, tuned_path: str, live_yaml: str) -> list[dict]:
     return changes
 
 
+# The same refusal _require_legacy_selection gives; tests pin its text.
+SCA_NOT_TUNED = "Semgrep sca findings do not have a tunable Code or Secrets rule"
+
+
+def _refuse_supply_chain(kind: str, rule: str) -> None:
+    """SCA findings name a vulnerable package, not code a Semgrep rule can exclude: never tune them."""
+    if kind == "sca" or servicenow_records.supply_chain_rule(rule):
+        raise SemgrepError(SCA_NOT_TUNED)
+
+
 def tune_rule(
     report: str,
     kind: str,
@@ -801,6 +811,7 @@ def tune_rule(
     reads the progress lines into its history (resolveOutcome and outcomeActions in
     web/lib/avit-review-policy.cjs);
     tests/test_semgrep_tune_rule_invariants.py pins their text and order."""
+    _refuse_supply_chain(kind, original_rule)
     out = sys.stdout if out is None else out
     t = _start_tuning(
         kind,
@@ -890,6 +901,7 @@ def rule_base(
     rule: str, kind: str, token: str, dep: dict, *, project: str | None = None
 ) -> tuple[str, str]:
     """(YAML, label) the reviewer should tune: the live tuned rule when one is deployed, else the original."""
+    _refuse_supply_chain(kind, rule)
     scope = {"project": project} if project is not None else {}
     live = existing_tuning(token, dep, kind, rule, **scope) if kind in PRODUCT_POLICY else []
     if live:

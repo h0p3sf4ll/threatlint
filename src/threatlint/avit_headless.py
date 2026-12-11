@@ -48,7 +48,7 @@ from .finding_review import FindingReviewError, normalize_report
 from .run_context import _build_run_message
 
 
-_RULE_GUIDANCE = (
+_VERDICT_GUIDANCE = (
     "Use only TRUE POSITIVE or FALSE POSITIVE. A FALSE POSITIVE requires inspected evidence "
     "that disproves the specific rule claim beyond reasonable doubt; include Evidence and Verified Safe Behavior. "
     "Being internal, authenticated, constant-looking, or in tests does not establish safety. "
@@ -60,6 +60,8 @@ _RULE_GUIDANCE = (
     "Only when neither conclusion can be established after investigation, retain TRUE POSITIVE with "
     "Decision basis CONSERVATIVE DEFAULT and identify the exact unavailable evidence. "
     "Preserve the actual confidence and validation limits; do not claim exploit execution without evidence. "
+)
+_TUNING_GUIDANCE = (
     "For a SAST or Secrets FALSE POSITIVE, include a complete tuned Semgrep rule "
     "based on the supplied live or original rule, preserving all existing exclusions. "
     "Use the original rule id plus `.tuned`. Put one fenced YAML block immediately "
@@ -72,6 +74,13 @@ _RULE_GUIDANCE = (
     "In a taint rule, preserve the source and sink structure and scope any change to the proved safe case. "
     "Use a Semgrep metavariable for a sensitive value in a pattern, preserve the surrounding "
     "expression, and use synthetic literals in the fixtures. If no rule source is available, say so in the report."
+)
+_RULE_GUIDANCE = _VERDICT_GUIDANCE + _TUNING_GUIDANCE
+# SCA findings name a vulnerable package, not code a Semgrep rule can exclude, so their reviews never tune a rule.
+_SCA_GUIDANCE = _VERDICT_GUIDANCE + (
+    "This is an SCA (Semgrep Supply Chain) finding. Threatlint never tunes rules for SCA findings: "
+    "do not write a **Tuned rule** or **Tuned rule fixtures**. Decide whether the vulnerable package and "
+    "its affected function are actually reachable from this repository's code."
 )
 
 
@@ -271,7 +280,7 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         f"\nUse finding ID FP-001 and write its Original finding line exactly as: "
         f"**Original finding**: {avit}; <rule or vulnerability>; <scanner>; <path:line>. "
         "Never reproduce a secret, key, token, password, or connection-string value; "
-        "use [REDACTED] in excerpts. " + _RULE_GUIDANCE
+        "use [REDACTED] in excerpts. " + (_SCA_GUIDANCE if kind == "sca" else _RULE_GUIDANCE)
     )
     prepare_fix = not getattr(args, "no_fix_pr", False) and target.get("scm") in (
         "azure-devops",
