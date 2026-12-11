@@ -3,7 +3,7 @@
 An autouse fixture in conftest.py makes the real `keyring` package unimportable while a test runs, so a credential
 store that saves a synthetic token takes its no-keyring path instead of writing into Credential Manager, Keychain or
 Secret Service. The keyring below is a stand-in package written into the test's own folder that records every call
-in a file; nothing here touches a real keyring, with or without the guard.
+in a file; nothing here touches a real keyring, with or without the guard, or the developer's home folder.
 """
 
 import importlib.util
@@ -61,13 +61,27 @@ STAND_IN_INIT = Path("site", "keyring", "__init__.py")
 
 
 @pytest.fixture
-def stand_in(tmp_path, monkeypatch):
-    """A recording `keyring` package first on sys.path, every kill switch unset; answers the call log's path."""
+def stand_in(tmp_path, tmp_path_factory, monkeypatch):
+    """A recording `keyring` package first on sys.path, every kill switch unset and a private home folder; answers
+    the call log's path."""
     init = tmp_path / STAND_IN_INIT
     init.parent.mkdir(parents=True)
     log = tmp_path / "keyring-calls.log"
     init.write_text(STAND_IN.format(log=str(log)), encoding="utf-8")
     monkeypatch.syspath_prepend(str(init.parent.parent))
+    # The Bitbucket and GitLab stores keep their files under the home folder (Path.home(): USERPROFILE on Windows,
+    # HOME elsewhere), not under THREATLINT_HOME, so without this the saves here write into the developer's profile.
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    # A precondition of every save here: a store whose file is outside this run's temporary folder stops the
+    # scenario before it writes anything.
+    base = tmp_path_factory.getbasetemp().resolve()
+    outside = [
+        name for name, (_save, path) in STORES.items() if not path().resolve().is_relative_to(base)
+    ]
+    assert not outside, f"store files outside this run's temporary folder: {outside}"
     for name in (
         "THREATLINT_NO_KEYRING",
         "THREATLINT_PROFILE_WORKER",
@@ -88,6 +102,17 @@ def _calls(log):
     if not log.exists():
         return []
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("store", list(STORES))
+def test_given_the_stand_in_when_each_store_names_its_file_then_the_file_is_in_this_runs_temporary_folder(
+    stand_in, store, tmp_path_factory
+):
+    # The scenarios below save a synthetic token through each store's own save. A store file in the developer's
+    # home folder would put that token into the developer's own ~/.threatlint; this names the file and saves nothing.
+    _save, store_path = STORES[store]
+
+    assert store_path().resolve().is_relative_to(tmp_path_factory.getbasetemp().resolve())
 
 
 @pytest.mark.parametrize("store", list(STORES))
