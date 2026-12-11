@@ -278,9 +278,11 @@ steps:
       env:
         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
         TL_AGENT: ${{ parameters.agent }}
-        ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
-        OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
-        GH_TOKEN: ${{ parameters.githubToken }}
+        ${{ if eq(parameters.provider, 'claude') }}:
+          ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
+        ${{ if ne(parameters.provider, 'claude') }}:
+          OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
+          GH_TOKEN: ${{ parameters.githubToken }}
 
   # ─── Gate ──────────────────────────────────────────────────────────────────
   - ${{ if ne(parameters.failOnSeverity, 'none') }}:

@@ -1066,14 +1066,96 @@ def test_given_the_comment_step_when_read_then_it_maps_the_provider_credentials_
     block = text[text.index("displayName: 'Threatlint: comment on pull request'") :]
     block = block[: block.index("\n\n")]
 
+    # Only the running provider's credentials, the ones its agent step held, for redaction: in a
+    # Claude run the OpenAI key and the GitHub token never sit in this step, after the agent.
     assert block.endswith(
         "      env:\n"
         "        SYSTEM_ACCESSTOKEN: $(System.AccessToken)\n"
         "        TL_AGENT: ${{ parameters.agent }}\n"
-        "        ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}\n"
-        "        OPENAI_API_KEY: ${{ parameters.openaiApiKey }}\n"
-        "        GH_TOKEN: ${{ parameters.githubToken }}"
+        "        ${{ if eq(parameters.provider, 'claude') }}:\n"
+        "          ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}\n"
+        "        ${{ if ne(parameters.provider, 'claude') }}:\n"
+        "          OPENAI_API_KEY: ${{ parameters.openaiApiKey }}\n"
+        "          GH_TOKEN: ${{ parameters.githubToken }}"
     )
+
+
+PROVIDER_CONDITION = re.compile(r"\$\{\{ if (eq|ne)\(parameters\.provider, '([a-z-]+)'\) \}\}")
+
+
+def _for_provider(node, provider):
+    """The node as Azure compiles it for `provider`: a `${{ if eq|ne(parameters.provider, 'x') }}`
+    key inserts its mapping in place, or nothing. Any other expression key fails the read."""
+    if isinstance(node, list):
+        return [_for_provider(item, provider) for item in node]
+    if not isinstance(node, dict):
+        return node
+    compiled = {}
+    for key, value in node.items():
+        condition = PROVIDER_CONDITION.fullmatch(key)
+        if condition:
+            holds = (condition[2] == provider) is (condition[1] == "eq")
+            inserted = _for_provider(value, provider) if holds else {}
+        else:
+            assert "${{" not in key, f"an expression this reader does not evaluate: {key}"
+            inserted = {key: _for_provider(value, provider)}
+        for name, item in inserted.items():
+            assert name not in compiled, f"{name} inserted twice"
+            compiled[name] = item
+    return compiled
+
+
+def _azure_step_mapping(display_name):
+    """The step of templates/threatlint-steps.yml with this displayName, as the reader parses it."""
+    from test_ci_azure_per_agent_surface import load
+
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("displayName") == display_name:
+                found.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(load(AZURE_STEPS))
+    (step,) = found
+    return step
+
+
+AGENT_STEPS = {
+    "claude": "Threatlint: run ${{ parameters.agent }} (Claude)",
+    "openai": "Threatlint: run ${{ parameters.agent }} (${{ parameters.provider }})",
+    "github-models": "Threatlint: run ${{ parameters.agent }} (${{ parameters.provider }})",
+}
+# (provider, the credentials its agent step holds)
+PROVIDER_ENV = [
+    ("claude", {"ANTHROPIC_API_KEY"}),
+    ("openai", {"OPENAI_API_KEY", "GH_TOKEN"}),
+    ("github-models", {"OPENAI_API_KEY", "GH_TOKEN"}),
+]
+
+
+@pytest.mark.parametrize("provider, credentials", PROVIDER_ENV)
+def test_given_a_provider_when_the_comment_step_env_is_compiled_then_it_holds_only_that_agents_credentials(
+    provider, credentials
+):
+    comment = _for_provider(
+        _azure_step_mapping("Threatlint: comment on pull request")["env"], provider
+    )
+    agent = _for_provider(_azure_step_mapping(AGENT_STEPS[provider])["env"], provider)
+    held = {name: value for name, value in agent.items() if not name.startswith("TL_")}
+    redacted = re.search(r"for name in \(([^)]*)\):", _comment_python())[1]
+
+    assert set(comment) == {"SYSTEM_ACCESSTOKEN", "TL_AGENT"} | credentials
+    # The same credentials the agent step of this provider receives, from the same parameters.
+    assert set(held) == credentials
+    assert {name: comment[name] for name in credentials} == held
+    # The redaction still covers every credential the agent held.
+    assert credentials <= set(re.findall(r"'([A-Z_]+)'", redacted))
 
 
 def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
