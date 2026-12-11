@@ -1209,8 +1209,10 @@ def test_given_the_gate_comments_when_read_then_none_promises_an_empty_value_dis
     [
         ("fail", "missing", 2, "error"),
         ("fail", "directory", 2, "error"),
+        ("fail", "empty", 2, "error"),
         ("warn", "missing", 0, "warning"),
         ("warn", "directory", 0, "warning"),
+        ("warn", "empty", 0, "warning"),
     ],
 )
 def test_given_no_readable_report_when_the_gate_step_runs_then_gate_report_decides(
@@ -1223,6 +1225,8 @@ def test_given_no_readable_report_when_the_gate_step_runs_then_gate_report_decid
     assert '"$GATE_SCRIPT"' in script
     if report == "directory":
         (tmp_path / "report.md").mkdir()
+    if report == "empty":
+        (tmp_path / "report.md").write_text("\n", encoding="utf-8")
     env = shell_env(
         tmp_path,
         REPORT_FILE=(tmp_path / "report.md").as_posix(),

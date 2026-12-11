@@ -46,7 +46,7 @@ def call(Map config = [:]) {
   }
   archiveArtifacts(artifacts: 'threatlint-reports/**', allowEmptyArchive: true, fingerprint: false)
   if (status == 3) {
-    unstable("Threatlint ${agent}: findings at or above ${failOn} (warn mode)")
+    unstable("Threatlint ${agent}: findings at or above ${failOn}, or no usable report (warn mode)")
   } else if (status != 0) {
     error("Threatlint ${agent} failed the gate or could not run (exit ${status})")
   }

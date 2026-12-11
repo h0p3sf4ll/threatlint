@@ -6,7 +6,8 @@ Modes (--mode, or APPSEC_GATE_MODE; default: warn):
   warn  Findings at or above the threshold are reported as pipeline warnings; exit 0.
   fail  Findings at or above the threshold fail the step; exit 1.
 
-A missing or unreadable report warns in warn mode and fails (exit 2) in fail mode.
+A missing, unreadable or empty report warns in warn mode and fails (exit 2) in fail mode.
+A report with text but no finding headings passes.
 Warnings use GitHub Actions (::warning::) or Azure Pipelines (##vso[...]) annotations when
 running on those platforms; Azure warn results mark the step SucceededWithIssues.
 
@@ -34,6 +35,7 @@ WARN, FAIL = "warn", "fail"
 MODES = (WARN, FAIL)
 LEVEL_WARNING, LEVEL_ERROR = "warning", "error"
 GITHUB, AZURE, PLAIN = "github", "azure", "plain"
+BYTE_ORDER_MARK = "\ufeff"
 
 
 class Finding(NamedTuple):
@@ -150,7 +152,7 @@ def parse_args(argv=None):
         "--warn-exit-code",
         type=int,
         default=int(os.environ.get("APPSEC_GATE_WARN_EXIT") or 0),
-        help="exit code when warn mode finds qualifying findings (default 0; Jenkins can map 3 to UNSTABLE)",
+        help="exit code in warn mode for findings at the threshold or a missing or empty report (default 0; Jenkins can map 3 to UNSTABLE)",
     )
     args = parser.parse_args(argv)
     global WARN_EXIT
@@ -164,18 +166,31 @@ def parse_args(argv=None):
     return args
 
 
+def no_report(mode, reason):
+    """There is no report to gate: warn in warn mode, fail (exit 2) in fail mode. Never returns."""
+    annotate(
+        level_for(mode),
+        f"Threatlint gate: no readable report ({reason}); severity was not evaluated.",
+    )
+    if mode == FAIL:
+        sys.exit(2)
+    finish(mode)
+
+
 def read_report(path, mode):
+    """The report's text. A missing, unreadable or empty report ends the gate through no_report.
+
+    Empty means nothing but white space and byte-order marks: the model returned nothing, so a pass
+    would claim a review that never happened.
+    """
     try:
         with open(path, encoding="utf-8") as f:
-            return f.read()
+            text = f.read()
     except OSError as exc:
-        annotate(
-            level_for(mode),
-            f"Threatlint gate: no readable report ({exc.strerror or exc}); severity was not evaluated.",
-        )
-        if mode == FAIL:
-            sys.exit(2)
-        finish(mode)
+        no_report(mode, exc.strerror or exc)
+    if not text.replace(BYTE_ORDER_MARK, "").strip():
+        no_report(mode, "the report is empty")
+    return text
 
 
 def gated(findings, severity, confidence):

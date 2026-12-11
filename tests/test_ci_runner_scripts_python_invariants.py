@@ -633,12 +633,13 @@ def test_given_a_prior_severity_field_when_the_gate_runs_then_only_the_current_s
     assert out.startswith("gate: PASS — 1 finding(s) total")
 
 
-# Decided by the owner (2026-11-30), and documented in docs/ci-templates.md: a report with no
-# finding headings passes, even in fail mode. A missing report is different: fail mode fails it.
+# Decided by the owner (2026-11-30), and documented in docs/ci-templates.md: a report with text but
+# no finding headings passes, even in fail mode. A missing or empty report is different: fail mode
+# fails it (below).
 @pytest.mark.parametrize(
     "text",
-    ["", "## Findings\n\n1. Unsigned webhook — HIGH, CONFIRMED\n"],
-    ids=["empty", "no-headings"],
+    ["## Findings\n\n1. Unsigned webhook — HIGH, CONFIRMED\n", "No findings.\n"],
+    ids=["no-headings", "no-findings-sentence"],
 )
 def test_given_a_report_without_finding_headings_when_the_gate_runs_in_fail_mode_then_it_passes(
     gate, tmp_path, monkeypatch, capsys, text
@@ -647,6 +648,61 @@ def test_given_a_report_without_finding_headings_when_the_gate_runs_in_fail_mode
 
     assert code == 0
     assert out.startswith("gate: PASS")
+
+
+# Decided by the owner (2026-12-11): an empty report is no report. A model that returned nothing
+# wrote it, so the severity was never evaluated; before, it passed even in fail mode.
+EMPTY_REPORTS = pytest.mark.parametrize(
+    "text",
+    ["", " \n\t\n", "\ufeff", "\ufeff\n  \n"],
+    ids=["empty", "white-space", "byte-order-mark", "byte-order-mark-and-white-space"],
+)
+EMPTY_REPORT_MESSAGE = (
+    "Threatlint gate: no readable report (the report is empty); severity was not evaluated."
+)
+
+
+@EMPTY_REPORTS
+def test_given_an_empty_report_when_the_gate_runs_in_fail_mode_then_it_fails_as_no_report(
+    gate, tmp_path, monkeypatch, capsys, text
+):
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == 2
+    assert f"ERROR: {EMPTY_REPORT_MESSAGE}" in out
+    assert "gate: PASS" not in out
+
+
+@EMPTY_REPORTS
+def test_given_an_empty_report_when_the_gate_runs_in_warn_mode_then_it_warns_as_no_report(
+    gate, tmp_path, monkeypatch, capsys, text
+):
+    code, out = _gate_exit(
+        gate, tmp_path, monkeypatch, capsys, text, "--mode", "warn", "--warn-exit-code", "3"
+    )
+
+    assert code == 3
+    assert f"WARNING: {EMPTY_REPORT_MESSAGE}" in out
+    assert "gate: PASS" not in out
+
+
+def test_given_an_empty_report_on_azure_when_the_gate_runs_in_warn_mode_then_the_step_has_issues(
+    gate, tmp_path, monkeypatch, capsys
+):
+    for name in ("GITHUB_ACTIONS", "APPSEC_GATE_MODE", "APPSEC_GATE_WARN_EXIT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TF_BUILD", "True")
+    report = tmp_path / "report.md"
+    report.write_text("", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as stopped:
+        gate.main(["--report", str(report), "--mode", "warn"])
+    out = capsys.readouterr().out
+
+    assert stopped.value.code == 0
+    assert f"##vso[task.logissue type=warning]{EMPTY_REPORT_MESSAGE}" in out
+    assert "##vso[task.complete result=SucceededWithIssues;]" in out
+    assert "gate: PASS" not in out
 
 
 def test_given_the_canonical_severity_format_when_the_gate_runs_in_fail_mode_then_it_blocks(

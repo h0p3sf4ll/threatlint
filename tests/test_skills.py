@@ -505,6 +505,43 @@ def test_snapshot_runner_pr_review_requires_range_and_gates(snapshot_runner, tmp
     assert exit_info.value.code == 1
 
 
+@pytest.mark.parametrize("reply", ["", "\n\n"], ids=["empty", "blank-lines"])
+def test_given_an_empty_model_reply_when_the_runner_gates_in_fail_mode_then_it_exits_two(
+    snapshot_runner, tmp_path, monkeypatch, capsys, reply
+):
+    monkeypatch.setattr(snapshot_runner, "get_diff", lambda *args, **kwargs: "diff")
+    monkeypatch.setattr(snapshot_runner, "get_changed_files", lambda *args: ["app.py"])
+    monkeypatch.setattr(snapshot_runner, "call_api", lambda *args: reply)
+    for name in ("GITHUB_ACTIONS", "TF_BUILD", "APPSEC_GATE_WARN_EXIT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("APPSEC_GATE_MODE", "fail")
+    report = tmp_path / "r.md"
+
+    with pytest.raises(SystemExit) as exit_info:
+        snapshot_runner.main(
+            [
+                "--mode",
+                "pr-review",
+                "--provider",
+                "lmstudio",
+                "--base",
+                "a",
+                "--head",
+                "b",
+                "--output",
+                str(report),
+                "--gate",
+                "HIGH",
+            ]
+        )
+    out = capsys.readouterr().out
+
+    assert exit_info.value.code == 2
+    assert report.read_text(encoding="utf-8") == reply
+    assert "ERROR: Threatlint gate: no readable report (the report is empty)" in out
+    assert "gate: PASS" not in out
+
+
 def test_gather_repo_context_stops_at_part_budget(snapshot_runner, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for name in snapshot_runner.CONTEXT_MANIFESTS:

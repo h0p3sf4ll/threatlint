@@ -91,7 +91,7 @@ spec:
       expand: false
     TL_FAIL_ON: $[[ inputs.fail-on ]]
     TL_GATE_MODE: $[[ inputs.gate ]]
-    TL_WARN_EXIT: "3"              # warn-mode findings exit 3, which allow_failure turns into "passed with warnings"
+    TL_WARN_EXIT: "3"              # warn mode exits 3 on findings or a missing/empty report; allow_failure makes it "passed with warnings"
     TL_ROOT: .threatlint
     TL_OUTPUT_DIR: threatlint-reports
   script:
