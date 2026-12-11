@@ -712,9 +712,9 @@ def test_given_a_json_module_in_the_working_directory_when_the_comment_step_post
         "TL_REPORT": report.as_posix(),
         "TL_AGENT": AGENT,
         "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
-        # A file: URL, which urllib answers locally: the program gets as far as its request
-        # without a network connection.
-        "SYSTEM_COLLECTIONURI": "file:///threatlint-test-no-such-collection/",
+        # A file: URL into this test's tmp folder, which urllib answers locally: the program gets
+        # as far as its request without a network connection, and its lookup stays in tmp_path.
+        "SYSTEM_COLLECTIONURI": tmp_path.joinpath("no-such-collection").as_uri() + "/",
         "SYSTEM_TEAMPROJECT": "shop",
         "BUILD_BUILDID": "42",
         "BUILD_REPOSITORY_ID": "repo-1",
@@ -779,7 +779,7 @@ def test_given_a_startup_file_in_the_user_site_when_the_comment_step_posts_then_
         "TL_REPORT": report.as_posix(),
         "TL_AGENT": AGENT,
         "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
-        "SYSTEM_COLLECTIONURI": "file:///threatlint-test-no-such-collection/",
+        "SYSTEM_COLLECTIONURI": tmp_path.joinpath("no-such-collection").as_uri() + "/",
         "SYSTEM_TEAMPROJECT": "shop",
         "BUILD_BUILDID": "42",
         "BUILD_REPOSITORY_ID": "repo-1",
