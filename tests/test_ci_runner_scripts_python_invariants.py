@@ -505,7 +505,10 @@ def _gate_exit(gate, tmp_path, monkeypatch, capsys, text, *args):
     for name in ("GITHUB_ACTIONS", "TF_BUILD", "APPSEC_GATE_MODE", "APPSEC_GATE_WARN_EXIT"):
         monkeypatch.delenv(name, raising=False)
     report = tmp_path / "report.md"
-    report.write_text(text, encoding="utf-8")
+    if isinstance(text, bytes):
+        report.write_bytes(text)
+    else:
+        report.write_text(text, encoding="utf-8")
     with pytest.raises(SystemExit) as stopped:
         gate.main(["--report", str(report), "--mode", "fail", *args])
     return stopped.value.code, capsys.readouterr().out
@@ -726,6 +729,40 @@ def test_given_a_byte_order_mark_before_a_finding_heading_when_the_gate_runs_in_
     assert code == 1
     assert "gate: BLOCK — 1 finding(s) at or above HIGH/PLAUSIBLE" in out
     assert "ERROR: [CR-001] CRITICAL/CONFIRMED — Unsigned webhook" in out
+
+
+# A report that is not UTF-8 text is unreadable: before, it crashed the gate with a traceback and
+# exit 1 in both modes, so warn mode failed the job and fail mode gave no annotation.
+NOT_UTF8_REPORTS = pytest.mark.parametrize(
+    "data",
+    [CRITICAL_FINDING.encode("utf-16"), b"# Rapport\n\nCaf\xe9 HIGH\n"],
+    ids=["utf-16", "latin-1"],
+)
+NOT_UTF8_MESSAGE = "Threatlint gate: no readable report (the report is not UTF-8 text); severity was not evaluated."
+
+
+@NOT_UTF8_REPORTS
+def test_given_a_report_that_is_not_utf8_when_the_gate_runs_in_fail_mode_then_it_fails_as_no_report(
+    gate, tmp_path, monkeypatch, capsys, data
+):
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, data)
+
+    assert code == 2
+    assert f"ERROR: {NOT_UTF8_MESSAGE}" in out
+    assert "gate: PASS" not in out
+
+
+@NOT_UTF8_REPORTS
+def test_given_a_report_that_is_not_utf8_when_the_gate_runs_in_warn_mode_then_it_warns_as_no_report(
+    gate, tmp_path, monkeypatch, capsys, data
+):
+    code, out = _gate_exit(
+        gate, tmp_path, monkeypatch, capsys, data, "--mode", "warn", "--warn-exit-code", "3"
+    )
+
+    assert code == 3
+    assert f"WARNING: {NOT_UTF8_MESSAGE}" in out
+    assert "gate: PASS" not in out
 
 
 def test_given_the_canonical_severity_format_when_the_gate_runs_in_fail_mode_then_it_blocks(

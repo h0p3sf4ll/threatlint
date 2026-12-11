@@ -180,15 +180,17 @@ def no_report(mode, reason):
 def read_report(path, mode):
     """The report's text. A missing, unreadable or empty report ends the gate through no_report.
 
-    Byte-order marks are dropped wherever they are: one before a finding heading would hide it from
-    HEADING_RE. Empty then means nothing but white space: the model returned nothing, so a pass would
-    claim a review that never happened.
+    A report that is not UTF-8 text is unreadable. Byte-order marks are dropped wherever they are:
+    one before a finding heading would hide it from HEADING_RE. Empty then means nothing but white
+    space: the model returned nothing, so a pass would claim a review that never happened.
     """
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read().replace(BYTE_ORDER_MARK, "")
     except OSError as exc:
         no_report(mode, exc.strerror or exc)
+    except UnicodeDecodeError:
+        no_report(mode, "the report is not UTF-8 text")
     if not text.strip():
         no_report(mode, "the report is empty")
     return text
