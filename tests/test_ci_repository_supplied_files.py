@@ -393,6 +393,12 @@ def _pip_call(ci):
     return where, argv, listing
 
 
+def _gone(ci, folder):
+    """Whether the folder bash names `folder` no longer exists."""
+    command = [BASH, "-c", '[ ! -e "$1" ]', "gone", folder]
+    return subprocess.run(command, env=ci["env"], timeout=60, check=False).returncode == 0
+
+
 def _plant_pip(ci):
     package = ci["checkout"] / "pip"
     package.mkdir()
@@ -487,7 +493,9 @@ def test_given_pythonpath_names_a_planted_pip_when_the_fake_python3_runs_a_pip_f
 
 
 # `python3 -m` puts the working directory first on sys.path, so pip starts in a fresh empty
-# folder under TMPDIR: a pip/ package the checkout commits at its root is not found from there.
+# folder from `mktemp -d`: a pip/ package the checkout commits at its root is not found from there,
+# and the EXIT trap removes the folder. mktemp makes it under TMPDIR, except on macOS, whose mktemp
+# prefers the per-user temporary folder (/var/folders/.../T on the CI runner) to TMPDIR.
 # PYTHONPATH is the other way to the checkout (next scenario). -I is not used, because it would
 # also switch off the user site, where pip installs on agents without root.
 @NEEDS_BASH_AND_GIT
@@ -500,9 +508,12 @@ def test_given_the_openai_provider_when_pip_installs_the_client_then_it_starts_i
     assert result.returncode == 0, result.stdout + result.stderr
     where, argv, listing = _pip_call(ci)
     assert argv == PIP_ARGV
-    assert where.startswith(_as_bash_sees_it(ci, ci["tmpdir"]) + "/")
-    assert where != _as_bash_sees_it(ci, ci["checkout"])
+    checkout = _as_bash_sees_it(ci, ci["checkout"])
+    assert where != checkout and not where.startswith(checkout + "/")
+    if sys.platform != "darwin":
+        assert where.startswith(_as_bash_sees_it(ci, ci["tmpdir"]) + "/")
     assert listing == []
+    assert _gone(ci, where)
 
 
 # A pipeline may set PYTHONPATH to its workspace (a workflow env of ${{ github.workspace }}, a
@@ -594,7 +605,8 @@ def test_given_pip_fails_when_the_openai_step_runs_then_it_exits_with_pips_statu
     assert _pip_recorded(ci)
     assert not (ci["tmp"] / "report.md").exists()
     assert not (ci["tmp"] / "out" / f"threatlint-{AGENT}.md").exists()
-    # Nothing is left in the temporary folder.
+    # Nothing is left behind: not pip's folder, wherever mktemp made it, nor anything in TMPDIR.
+    assert _gone(ci, _pip_call(ci)[0])
     assert list(ci["tmpdir"].iterdir()) == []
 
 
@@ -612,6 +624,7 @@ def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written
     # appsec_api.py itself still runs in the checkout, whatever folder pip started in.
     ran_in = Path(str(report) + ".cwd").read_text(encoding="utf-8")
     assert os.path.samefile(ran_in, ci["checkout"])
+    assert _gone(ci, _pip_call(ci)[0])
     assert list(ci["tmpdir"].iterdir()) == []
 
 
