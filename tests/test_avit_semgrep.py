@@ -378,6 +378,9 @@ def test_every_work_note_line_is_matched_exactly():
         {"id": i, "status": "open", "path": "app/g.json", "line": line, "rule": "r"}
         for i, line in ((1, 34), (2, 35), (3, 70), (4, 106))
     ]
-    same = lambda found, wanted: found == wanted
+
+    def same(found, wanted):
+        return found == wanted
+
     matches = matching._all_line_matches(rows, "app/g.json", [34, 70], same, exact_only=True)
     assert [m["id"] for m in matches] == [1, 3]

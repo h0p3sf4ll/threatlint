@@ -9,7 +9,9 @@ MAX_FIELD_CHARS = 4000
 SKIPPED_FIELDS = frozenset(
     {"sys_tags", "sys_mod_count", "sys_domain", "sys_domain_path", "sys_class_name"}
 )
-REDACTED_SNIPPET = re.compile(r"\s*Code snippet redacted because it contained a secret\.?\s*$", re.I)
+REDACTED_SNIPPET = re.compile(
+    r"\s*Code snippet redacted because it contained a secret\.?\s*$", re.I
+)
 WORK_NOTE_LINES = re.compile(r"^\s*Lines?:\s*([0-9][0-9, ]*)\s*$", re.M)
 CONTEXT_FIELDS = {
     "scm_tool": ("SCM Tool", ("scmtool", "scm", "sourcecontrol", "scmprovider")),

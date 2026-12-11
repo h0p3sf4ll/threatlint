@@ -88,13 +88,18 @@ def test_original_facade_passes_its_field_and_normalization_seams(monkeypatch):
 
 def test_redacted_secrets_placeholder_is_not_a_snippet():
     fields = records.flatten(
-        {"u_code_snippet": "Code snippet redacted because it contained a secret.", "number": "AVIT1"}
+        {
+            "u_code_snippet": "Code snippet redacted because it contained a secret.",
+            "number": "AVIT1",
+        }
     )
     assert "u_code_snippet" not in fields
 
 
 def test_line_comes_from_the_newest_work_note_when_no_line_field():
-    notes = "2026-10-27 12:49:40 - SCANNER (Work notes)\nLines: 34, 70, 106\n\n2026-10-01 - X\nLines: 9"
+    notes = (
+        "2026-10-27 12:49:40 - SCANNER (Work notes)\nLines: 34, 70, 106\n\n2026-10-01 - X\nLines: 9"
+    )
     context = records.avit_context({"work_notes": notes, "u_file_path": "a/b.json"})
     assert context["line"] == "34"
     assert context["lines"] == "34,70,106"

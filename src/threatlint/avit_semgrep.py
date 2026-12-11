@@ -249,7 +249,9 @@ def semgrep_matches(
     if kind == "secrets" and not matches:
         product = "secrets"
         rule_hash = context.get("rule_hash_id", "") or None
-        rows = list(scoped_findings(token, dep, product, repository, branch, rule_hash, query=query))
+        rows = list(
+            scoped_findings(token, dep, product, repository, branch, rule_hash, query=query)
+        )
         matches = _all_line_matches(
             rows, path, lines, same_path, exact_only=exact_only, secrets=True
         )
