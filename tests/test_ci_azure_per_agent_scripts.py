@@ -47,6 +47,7 @@ from test_ci_azure_per_agent_surface import (
     ROOT,
     UPDATE,
     job_variables,
+    parse,
     pipeline_document,
 )
 from test_ci_other_pipelines_invariants import BASH, NEEDS_BASH
@@ -970,18 +971,25 @@ def _model_run(stem, provider, model, tmp_path):
     return model_steps, started, requests, provider_calls
 
 
+# (stem, provider, refused model): detect-xshell's own copies of the check are walked with every
+# refused name, so that a copy that drifts from the pattern (`{1,120}` turned into `+`) fails here.
+REFUSED_WALKS = [
+    pytest.param(stem, provider, model, id=f"{stem}-{provider}-{number}")
+    for stem in PER_AGENT
+    for provider in ("claude", "openai")
+    for number, model in enumerate(REFUSED_MODELS if stem in CHECKS_AGAIN else REFUSED_MODELS[:1])
+]
+
+
 @NEEDS_BASH
-@pytest.mark.parametrize("provider", ["claude", "openai"])
-@pytest.mark.parametrize("stem", PER_AGENT)
+@pytest.mark.parametrize("stem, provider, model", REFUSED_WALKS)
 def test_given_a_refused_model_name_when_the_job_runs_then_no_model_is_called(
-    stem, provider, tmp_path
+    stem, provider, model, tmp_path
 ):
     # The model check sits in the first script of each path. Azure leaves out the implicit
     # succeeded() of a step that has a condition of its own, so a model step's condition says
     # succeeded() itself, or (detect-xshell) the step checks the model name again.
-    model_steps, started, requests, provider_calls = _model_run(
-        stem, provider, REFUSED_MODELS[0], tmp_path
-    )
+    model_steps, started, requests, provider_calls = _model_run(stem, provider, model, tmp_path)
 
     assert len(model_steps) == 2, model_steps
     assert requests == []
@@ -1041,6 +1049,56 @@ def test_given_a_per_agent_pipeline_when_its_model_check_is_read_then_it_is_the_
     for step in firsts:
         assert MODEL_CHECK.findall(step.script) == [reference], step.name
         assert step.env["TL_MODEL"] == "", step.name
+
+
+PYTHON_MODEL_CHECK = re.compile(r"re\.fullmatch\(r'([^']*)', os\.environ\['TL_MODEL'\]\)")
+
+
+def model_step_patterns(document):
+    """{model step: the patterns of its own model checks}, as Python's re reads each: the bash
+    line's `^...$` and the Claude program's re.fullmatch pattern."""
+    rendered = render(
+        document, "detect-xshell", parameter_values(document, "detect-xshell", "defaults"), {}
+    )
+    found = {}
+    for step in rendered.steps:
+        if RUNS_THE_MODEL.search(step.script):
+            bash = [
+                pattern.removeprefix("^").removesuffix("$")
+                for pattern in MODEL_CHECK.findall(step.script)
+            ]
+            found[step.name] = bash + PYTHON_MODEL_CHECK.findall(step.script)
+    return found
+
+
+# detect-xshell's model steps also start after the detector fails the job, so each checks the
+# name again: the OpenAI step with the bash line, the Claude program with re.fullmatch.
+DETECT_XSHELL_MODEL_CHECKS = {
+    "Review *-Shell exposure (Claude)": ["[A-Za-z0-9._:/@-]{1,120}"],
+    "Review *-Shell exposure (OpenAI / GitHub Models)": ["[A-Za-z0-9._:/@-]{1,120}"],
+}
+
+
+def test_given_detect_xshell_when_its_model_steps_are_read_then_each_check_is_the_steps_template_one():
+    patterns = model_step_patterns(pipeline_document("detect-xshell"))
+
+    assert patterns == DETECT_XSHELL_MODEL_CHECKS
+
+
+@pytest.mark.parametrize("copy", ["bash", "python"])
+def test_given_a_drifted_detect_xshell_model_check_when_read_then_the_pin_sees_it(copy):
+    text = (ROOT / "azure-pipelines" / "detect-xshell.yml").read_text(encoding="utf-8")
+    line = {
+        "bash": 'if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi\n          python3 "$TL_ROOT',
+        "python": "re.fullmatch(r'[A-Za-z0-9._:/@-]{1,120}', os.environ['TL_MODEL'])",
+    }[copy]
+    assert text.count(line) == 1
+    drifted = text.replace(line, line.replace("{1,120}", "+"))
+
+    patterns = model_step_patterns(parse(drifted))
+
+    assert patterns != DETECT_XSHELL_MODEL_CHECKS
+    assert ["[A-Za-z0-9._:/@-]+"] in patterns.values()
 
 
 WORK_ITEM_STEP = "Create ADO work items for findings"
