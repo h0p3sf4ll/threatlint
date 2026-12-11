@@ -705,6 +705,29 @@ def test_given_an_empty_report_on_azure_when_the_gate_runs_in_warn_mode_then_the
     assert "gate: PASS" not in out
 
 
+BOM = chr(0xFEFF)
+CRITICAL_FINDING = HEADING + "**Severity**: CRITICAL\n**Confidence**: CONFIRMED\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        BOM + CRITICAL_FINDING,
+        BOM + BOM + CRITICAL_FINDING,
+        "# Report\n\n" + BOM + CRITICAL_FINDING,
+    ],
+    ids=["leading", "doubled", "mid-document"],
+)
+def test_given_a_byte_order_mark_before_a_finding_heading_when_the_gate_runs_in_fail_mode_then_it_blocks(
+    gate, tmp_path, monkeypatch, capsys, text
+):
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == 1
+    assert "gate: BLOCK — 1 finding(s) at or above HIGH/PLAUSIBLE" in out
+    assert "ERROR: [CR-001] CRITICAL/CONFIRMED — Unsigned webhook" in out
+
+
 def test_given_the_canonical_severity_format_when_the_gate_runs_in_fail_mode_then_it_blocks(
     gate, tmp_path, monkeypatch, capsys
 ):
