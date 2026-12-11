@@ -2865,6 +2865,390 @@
    "exclusive": [],
    "summary": "Set up Bitbucket Cloud or Data Center credentials"
   },
+  "bom": {
+   "arguments": [],
+   "commands": {
+    "aibom": {
+     "arguments": [
+      {
+       "choices": null,
+       "default": ".",
+       "dest": "path",
+       "flags": [
+        "--path"
+       ],
+       "help": "Folder to collect from (default: current directory)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "name",
+       "flags": [
+        "--name"
+       ],
+       "help": "Name of the described application (default: the folder's name)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "exclude_dev",
+       "flags": [
+        "--exclude-dev"
+       ],
+       "help": "Leave out development and test dependencies",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": 512,
+       "dest": "max_hash_mb",
+       "flags": [
+        "--max-hash-mb"
+       ],
+       "help": "Hash model files up to this size (default: 512); larger ones are listed unhashed",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "MB",
+       "nargs": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output",
+       "flags": [
+        "--output"
+       ],
+       "help": "Write the document to exactly this file (\"-\" for standard output)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "FILE",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output_dir",
+       "flags": [
+        "--output-dir"
+       ],
+       "help": "Folder to write a named document into (default: THREATLINT_BOM_DIR, the saved folder, then the current directory)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "DIR",
+       "nargs": null,
+       "required": false,
+       "type": null
+      }
+     ],
+     "commands": {},
+     "defaults": {},
+     "description": null,
+     "epilog": null,
+     "exclusive": [
+      {
+       "dests": [
+        "output",
+        "output_dir"
+       ],
+       "required": false
+      }
+     ],
+     "summary": "Collect an AI bill of materials (CycloneDX 1.6 JSON): AI libraries, models, datasets, AI services, MCP servers and agent instructions"
+    },
+    "collect": {
+     "arguments": [
+      {
+       "choices": null,
+       "default": ".",
+       "dest": "path",
+       "flags": [
+        "--path"
+       ],
+       "help": "Folder to collect from (default: current directory)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "name",
+       "flags": [
+        "--name"
+       ],
+       "help": "Name of the described application (default: the folder's name)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "both",
+        "cyclonedx",
+        "spdx"
+       ],
+       "default": "cyclonedx",
+       "dest": "sbom_format",
+       "flags": [
+        "--sbom-format"
+       ],
+       "help": "SBOM format (default: cyclonedx); the AIBOM is always CycloneDX",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "exclude_dev",
+       "flags": [
+        "--exclude-dev"
+       ],
+       "help": "Leave out development and test dependencies",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": 512,
+       "dest": "max_hash_mb",
+       "flags": [
+        "--max-hash-mb"
+       ],
+       "help": "Hash model files up to this size (default: 512); larger ones are listed unhashed",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "MB",
+       "nargs": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output_dir",
+       "flags": [
+        "--output-dir"
+       ],
+       "help": "Folder to write the documents into (default: THREATLINT_BOM_DIR, the saved folder, then the current directory)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "DIR",
+       "nargs": null,
+       "required": false,
+       "type": null
+      }
+     ],
+     "commands": {},
+     "defaults": {},
+     "description": null,
+     "epilog": null,
+     "exclusive": [],
+     "summary": "Collect the SBOM and the AIBOM into one folder"
+    },
+    "sbom": {
+     "arguments": [
+      {
+       "choices": null,
+       "default": ".",
+       "dest": "path",
+       "flags": [
+        "--path"
+       ],
+       "help": "Folder to collect from (default: current directory)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "name",
+       "flags": [
+        "--name"
+       ],
+       "help": "Name of the described application (default: the folder's name)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": [
+        "both",
+        "cyclonedx",
+        "spdx"
+       ],
+       "default": "cyclonedx",
+       "dest": "format",
+       "flags": [
+        "--format"
+       ],
+       "help": "Document format (default: cyclonedx); both writes one file of each",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "exclude_dev",
+       "flags": [
+        "--exclude-dev"
+       ],
+       "help": "Leave out development and test dependencies",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output",
+       "flags": [
+        "--output"
+       ],
+       "help": "Write the document to exactly this file (\"-\" for standard output)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "FILE",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": null,
+       "dest": "output_dir",
+       "flags": [
+        "--output-dir"
+       ],
+       "help": "Folder to write a named document into (default: THREATLINT_BOM_DIR, the saved folder, then the current directory)",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "DIR",
+       "nargs": null,
+       "required": false,
+       "type": null
+      }
+     ],
+     "commands": {},
+     "defaults": {},
+     "description": null,
+     "epilog": null,
+     "exclusive": [
+      {
+       "dests": [
+        "output",
+        "output_dir"
+       ],
+       "required": false
+      }
+     ],
+     "summary": "Collect a software bill of materials (CycloneDX 1.6 or SPDX 2.3 JSON)"
+    },
+    "store": {
+     "arguments": [
+      {
+       "choices": null,
+       "default": null,
+       "dest": "set_dir",
+       "flags": [
+        "--set"
+       ],
+       "help": "Save DIR (created when missing) as the default",
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": "DIR",
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
+       "default": false,
+       "dest": "clear",
+       "flags": [
+        "--clear"
+       ],
+       "help": "Forget the saved default folder",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      }
+     ],
+     "commands": {},
+     "defaults": {},
+     "description": null,
+     "epilog": null,
+     "exclusive": [
+      {
+       "dests": [
+        "set_dir",
+        "clear"
+       ],
+       "required": false
+      }
+     ],
+     "summary": "Show, set or clear the default folder BOM documents are written to"
+    }
+   },
+   "defaults": {
+    "integration_handler": "<callable>"
+   },
+   "description": null,
+   "epilog": "examples: threatlint bom sbom # CycloneDX SBOM of the current directory threatlint bom sbom --path ../payments --format spdx --output-dir ~/boms threatlint bom sbom --format both --output-dir /mnt/share/boms/payments threatlint bom aibom --path . --output ./reports/aibom.cdx.json threatlint bom collect --path . --output-dir ~/boms # the SBOM and the AIBOM together threatlint bom sbom --output - | jq '.components | length' threatlint bom store --set ~/security/boms # the default folder from now on threatlint bom store # where documents go, and why threatlint bom store --clear where documents go (the first that applies): --output FILE (exactly that file; \"-\" is standard output), --output-dir DIR, the THREATLINT_BOM_DIR environment variable, the folder saved with `bom store --set DIR`, the current directory. Folders are created when missing. A named file never replaces another: a taken name gets a -2 suffix. what is read: lockfiles and manifests (npm, Yarn, pnpm, Bun, pip, Poetry, uv, PDM, Pipenv, Go, Cargo, Maven, Gradle, RubyGems, Composer, NuGet, SwiftPM, Dart), source and configuration text, MCP client configuration and model files. Nothing is installed, built or run, git is not started, and no registry is contacted.",
+   "exclusive": [],
+   "summary": "Collect a software (SBOM) or AI (AIBOM) bill of materials and store it anywhere on disk"
+  },
   "code-scan": {
    "arguments": [
     {
