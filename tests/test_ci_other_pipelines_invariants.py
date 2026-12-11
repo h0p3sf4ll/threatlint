@@ -701,7 +701,8 @@ JOB_TOKEN = "ado-job-token-0123456789"
 def test_given_a_json_module_in_the_working_directory_when_the_comment_step_posts_then_it_is_not_imported(
     tmp_path,
 ):
-    # The step runs in the default working directory, s/, the agent's default sourcePath.
+    # The step runs in the default working directory: s/ (the agent's default sourcePath) as far
+    # as the emulator knows; with a custom self path Azure may start it in s/source (unverified).
     working = tmp_path / "s"
     marker = tmp_path / "planted-json-ran"
     _plant_module(working, "json.py", marker)
@@ -800,9 +801,9 @@ def test_given_the_steps_template_when_its_agent_and_comment_steps_are_read_then
     # modules in s/, the user site and PYTHON* variables out of that program, but not the
     # interpreter's own files in UsePythonVersion's tool cache, where the agent's user may write
     # (not verified on a hosted image): a startup file (a sitecustomize.py or .pth) added to its
-    # site-packages, or the interpreter or a standard-library module replaced. Owner: the decision-9 Part 1 package (the agent's Bash tool, and whether
-    # it shares the user and the job with the token step). When that changes, this pin fails:
-    # update it there.
+    # site-packages, or the interpreter or a standard-library module replaced. Owner: the
+    # decision-9 Part 1 package (the agent's Bash tool, and whether it shares the user and the job
+    # with the token step). When that changes, this pin fails: update it there.
     text = AZURE_STEPS.read_text(encoding="utf-8")
     agent = text.index("displayName: 'Threatlint: run ${{ parameters.agent }} (Claude)'")
     comment = text.index("displayName: 'Threatlint: comment on pull request'")

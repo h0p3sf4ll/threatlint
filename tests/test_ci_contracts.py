@@ -111,8 +111,9 @@ VARIANTS = [
         "azure-steps",
         "azure-pipelines/templates/threatlint-steps.yml",
         "azure",
-        # Its resolve and comment steps run in the default working directory, s/: it holds what the
-        # caller checked out there, and it is where the agent (Bash allowed) runs by default.
+        # Its resolve and comment steps run in the default working directory (s/, or s/source with
+        # a custom self path: unverified): it holds what the caller checked out there, and it is
+        # where the agent (Bash allowed) runs by default.
         ("names-reports", "runs-claude", "validates-agent", "runs-in-checkout"),
         CORE + ("max_turns", "claude_version"),
     ),
