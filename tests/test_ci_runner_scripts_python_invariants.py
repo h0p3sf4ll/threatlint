@@ -735,8 +735,14 @@ def test_given_a_byte_order_mark_before_a_finding_heading_when_the_gate_runs_in_
 # exit 1 in both modes, so warn mode failed the job and fail mode gave no annotation.
 NOT_UTF8_REPORTS = pytest.mark.parametrize(
     "data",
-    [CRITICAL_FINDING.encode("utf-16"), b"# Rapport\n\nCaf\xe9 HIGH\n"],
-    ids=["utf-16", "latin-1"],
+    [
+        CRITICAL_FINDING.encode("utf-16"),
+        b"# Rapport\n\nCaf\xe9 HIGH\n",
+        CRITICAL_FINDING.encode("utf-16-le"),
+        CRITICAL_FINDING.encode("utf-16-be"),
+        b"\x00" * 64,
+    ],
+    ids=["utf-16", "latin-1", "utf-16-le-without-mark", "utf-16-be-without-mark", "nul-bytes"],
 )
 NOT_UTF8_MESSAGE = "Threatlint gate: no readable report (the report is not UTF-8 text); severity was not evaluated."
 

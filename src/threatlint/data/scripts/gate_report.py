@@ -36,6 +36,8 @@ MODES = (WARN, FAIL)
 LEVEL_WARNING, LEVEL_ERROR = "warning", "error"
 GITHUB, AZURE, PLAIN = "github", "azure", "plain"
 BYTE_ORDER_MARK = "\ufeff"
+NUL = "\x00"
+NOT_UTF8 = "the report is not UTF-8 text"
 
 
 class Finding(NamedTuple):
@@ -180,9 +182,11 @@ def no_report(mode, reason):
 def read_report(path, mode):
     """The report's text. A missing, unreadable or empty report ends the gate through no_report.
 
-    A report that is not UTF-8 text is unreadable. Byte-order marks are dropped wherever they are:
-    one before a finding heading would hide it from HEADING_RE. Empty then means nothing but white
-    space: the model returned nothing, so a pass would claim a review that never happened.
+    A report that is not UTF-8 text is unreadable, and so is one that holds a NUL: UTF-16 without a
+    byte-order mark decodes as UTF-8 with a NUL beside every ASCII character, which hides each finding
+    heading, and no Markdown report holds one. Byte-order marks are dropped wherever they are: one
+    before a finding heading would hide it from HEADING_RE. Empty then means nothing but white space:
+    the model returned nothing, so a pass would claim a review that never happened.
     """
     try:
         with open(path, encoding="utf-8") as f:
@@ -190,7 +194,9 @@ def read_report(path, mode):
     except OSError as exc:
         no_report(mode, exc.strerror or exc)
     except UnicodeDecodeError:
-        no_report(mode, "the report is not UTF-8 text")
+        no_report(mode, NOT_UTF8)
+    if NUL in text:
+        no_report(mode, NOT_UTF8)
     if not text.strip():
         no_report(mode, "the report is empty")
     return text
