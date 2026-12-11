@@ -1282,6 +1282,16 @@ def test_given_the_usage_notes_documents_and_examples_when_read_then_they_name_o
     assert silent == []
 
 
+def test_given_the_caller_examples_when_their_refs_are_read_then_each_is_a_commit_or_placeholder():
+    # The examples are not variants, so no refs contract reads them; callers copy them as they are.
+    examples = sorted(path.relative_to(ROOT).as_posix() for path in ROOT.glob(EXAMPLES))
+    assert examples
+
+    moving = {path: moving_refs((ROOT / path).read_text(encoding="utf-8")) for path in examples}
+
+    assert {path: found for path, found in moving.items() if found} == {}
+
+
 def test_given_the_functional_repository_defaults_when_located_then_each_is_where_it_is_listed():
     located = {
         path: functional_lines(path, (ROOT / path).read_text(encoding="utf-8"))

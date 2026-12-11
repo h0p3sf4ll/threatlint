@@ -24,7 +24,7 @@ resources:
     - repository: threatlint
       type: github
       name: h0p3sf4ll/threatlint
-      ref: refs/tags/<version>          # or a full commit SHA
+      ref: <reviewed-commit-sha>        # a full 40-character Threatlint commit SHA
       endpoint: github-threatlint       # GitHub service connection with read access
 
 stages:

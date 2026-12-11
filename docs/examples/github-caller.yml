@@ -1,6 +1,6 @@
 # Example: consume the Threatlint reusable workflow from another repository.
 # Save as .github/workflows/security.yml in the repository you want reviewed.
-# Replace <sha> with a full 40-character Threatlint commit SHA (both places).
+# Replace <reviewed-commit-sha> with a full 40-character Threatlint commit SHA (every place it appears).
 
 name: Security
 
@@ -26,13 +26,13 @@ jobs:
       pull-requests: write
       security-events: write
       id-token: write
-    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<sha>
+    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<reviewed-commit-sha>
     with:
       agents: appsec-code-reviewer,appsec-secrets-scanner
       provider: claude
       fail-on-severity: high
       gate-mode: warn               # warn (default) annotates and stays green; fail blocks the PR
-      threatlint-ref: <sha>
+      threatlint-ref: <reviewed-commit-sha>
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
@@ -43,14 +43,14 @@ jobs:
       pull-requests: write
       security-events: write
       id-token: write
-    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<sha>
+    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<reviewed-commit-sha>
     with:
       agents: appsec-threat-modeler,appsec-dependency-auditor,appsec-iac-reviewer,appsec-cicd-auditor
       provider: openai
       model: gpt-4o
       fail-on-severity: none        # report only; never block a scheduled run
       comment-on-pr: false
-      threatlint-ref: <sha>
+      threatlint-ref: <reviewed-commit-sha>
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
@@ -61,7 +61,7 @@ jobs:
   #   steps:
   #     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
   #       with: { fetch-depth: 0, persist-credentials: false }
-  #     - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<sha>
+  #     - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<reviewed-commit-sha>
   #       with:
   #         agent: appsec-api-security-reviewer
   #         target: src/api
