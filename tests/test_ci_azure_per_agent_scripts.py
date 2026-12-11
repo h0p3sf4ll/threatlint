@@ -1055,50 +1055,71 @@ PYTHON_MODEL_CHECK = re.compile(r"re\.fullmatch\(r'([^']*)', os\.environ\['TL_MO
 
 
 def model_step_patterns(document):
-    """{model step: the patterns of its own model checks}, as Python's re reads each: the bash
-    line's `^...$` and the Claude program's re.fullmatch pattern."""
+    """{model step: its own model checks, each as an anchored pattern}: the bash line's pattern
+    as written, and the Claude program's re.fullmatch pattern inside the `^...$` that fullmatch
+    implies. Anchors are kept, so a copy that loses one no longer equals the reference."""
     rendered = render(
         document, "detect-xshell", parameter_values(document, "detect-xshell", "defaults"), {}
     )
     found = {}
     for step in rendered.steps:
         if RUNS_THE_MODEL.search(step.script):
-            bash = [
-                pattern.removeprefix("^").removesuffix("$")
-                for pattern in MODEL_CHECK.findall(step.script)
-            ]
-            found[step.name] = bash + PYTHON_MODEL_CHECK.findall(step.script)
+            bash = MODEL_CHECK.findall(step.script)
+            python = [f"^{pattern}$" for pattern in PYTHON_MODEL_CHECK.findall(step.script)]
+            found[step.name] = bash + python
     return found
 
 
 # detect-xshell's model steps also start after the detector fails the job, so each checks the
-# name again: the OpenAI step with the bash line, the Claude program with re.fullmatch.
+# name again: the OpenAI step with the bash line, the Claude program with re.fullmatch. Both are
+# the steps template's check, anchors included.
 DETECT_XSHELL_MODEL_CHECKS = {
-    "Review *-Shell exposure (Claude)": ["[A-Za-z0-9._:/@-]{1,120}"],
-    "Review *-Shell exposure (OpenAI / GitHub Models)": ["[A-Za-z0-9._:/@-]{1,120}"],
+    "Review *-Shell exposure (Claude)": ["^[A-Za-z0-9._:/@-]{1,120}$"],
+    "Review *-Shell exposure (OpenAI / GitHub Models)": ["^[A-Za-z0-9._:/@-]{1,120}$"],
 }
 
 
 def test_given_detect_xshell_when_its_model_steps_are_read_then_each_check_is_the_steps_template_one():
+    steps_template = (ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml").read_text(
+        encoding="utf-8"
+    )
+    (reference,) = MODEL_CHECK.findall(steps_template)
+
     patterns = model_step_patterns(pipeline_document("detect-xshell"))
 
     assert patterns == DETECT_XSHELL_MODEL_CHECKS
+    assert {check for checks in patterns.values() for check in checks} == {reference}
 
 
-@pytest.mark.parametrize("copy", ["bash", "python"])
-def test_given_a_drifted_detect_xshell_model_check_when_read_then_the_pin_sees_it(copy):
+DETECT_XSHELL_BASH_CHECK = (
+    'if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo'
+    ' "##vso[task.logissue type=error]Invalid model name"; exit 1; fi\n          python3 "$TL_ROOT'
+)
+DETECT_XSHELL_PYTHON_CHECK = "re.fullmatch(r'[A-Za-z0-9._:/@-]{1,120}', os.environ['TL_MODEL'])"
+
+
+@pytest.mark.parametrize(
+    "line, old, new",
+    [
+        (DETECT_XSHELL_BASH_CHECK, "{1,120}", "+"),
+        (DETECT_XSHELL_BASH_CHECK, "=~ ^[", "=~ ["),
+        (DETECT_XSHELL_BASH_CHECK, "{1,120}$ ]]", "{1,120} ]]"),
+        (DETECT_XSHELL_PYTHON_CHECK, "{1,120}", "+"),
+        (DETECT_XSHELL_PYTHON_CHECK, "re.fullmatch(", "re.search("),
+    ],
+    ids=["bash-length", "bash-start-anchor", "bash-end-anchor", "python-length", "python-search"],
+)
+def test_given_a_drifted_detect_xshell_model_check_when_read_then_the_pin_sees_it(line, old, new):
+    # Each case reads without bash, so a runner with no Git Bash still sees the drift: a copy
+    # without its length bound or an anchor accepts a name such as 'm;touch pwned'.
     text = (ROOT / "azure-pipelines" / "detect-xshell.yml").read_text(encoding="utf-8")
-    line = {
-        "bash": 'if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi\n          python3 "$TL_ROOT',
-        "python": "re.fullmatch(r'[A-Za-z0-9._:/@-]{1,120}', os.environ['TL_MODEL'])",
-    }[copy]
     assert text.count(line) == 1
-    drifted = text.replace(line, line.replace("{1,120}", "+"))
+    drifted = text.replace(line, line.replace(old, new))
+    assert drifted != text
 
     patterns = model_step_patterns(parse(drifted))
 
     assert patterns != DETECT_XSHELL_MODEL_CHECKS
-    assert ["[A-Za-z0-9._:/@-]+"] in patterns.values()
 
 
 WORK_ITEM_STEP = "Create ADO work items for findings"
