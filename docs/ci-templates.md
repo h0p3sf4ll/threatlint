@@ -26,6 +26,8 @@ templates publish reports, not source commits.
 
 Copy-ready callers: [GitHub](examples/github-caller.yml) · [Azure DevOps](examples/azure-caller.yml) · [GitLab](../gitlab-ci/gitlab-ci.example.yml).
 
+To add another CI system to Threatlint itself, follow [Add a CI system](../CONTRIBUTING.md#add-a-ci-system).
+
 ## GitHub Actions
 
 ### 60-second setup

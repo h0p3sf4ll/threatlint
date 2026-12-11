@@ -4,7 +4,8 @@ CONTRIBUTING.md and docs/architecture.md are retired from the docs site or lie o
 site's broken-link check never reads them. These rules read both files as UTF-8 text and check the
 names in them against the checkout: every backticked path in CONTRIBUTING.md, every path and npm
 script in the commands it shows and in the architecture page's layers section, and every relative
-link and anchor in both files. A backticked token that names no file, such as a repository's
+link and anchor in both files and in docs/ci-templates.md, whose link to the CI system guide leaves
+the docs site unchecked. A backticked token that names no file, such as a repository's
 owner/name, is skipped only when the closed NOT_A_PATH list names it exactly. A path segment
 is compared with os.listdir, so a wrongly cased path fails on Windows and macOS as it does on
 Linux. The rules prove that names exist; they cannot prove that the prose is true or that a
@@ -22,6 +23,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 CONTRIBUTING = ROOT / "CONTRIBUTING.md"
 ARCHITECTURE = ROOT / "docs" / "architecture.md"
+CI_TEMPLATES = ROOT / "docs" / "ci-templates.md"
+CI_GUIDE_LINK = "../CONTRIBUTING.md#add-a-ci-system"
 WEB_PACKAGE = ROOT / "web" / "package.json"
 
 # Paths CONTRIBUTING.md names that only a build writes, so a fresh checkout lacks them. Closed and
@@ -33,7 +36,10 @@ NOT_IN_CHECKOUT = {
 # Backticked tokens with a slash that name no file, such as a repository's owner/name. Closed and
 # reviewed, exact tokens only, never a pattern; each entry says what it is. An entry fails once no
 # checked document names it as a path token, or once it resolves to a file after all.
-NOT_A_PATH: dict[str, str] = {}
+NOT_A_PATH: dict[str, str] = {
+    # "Add a CI system" names the repository the usage notes send callers to.
+    "h0p3sf4ll/threatlint": "the upstream repository, owner/name, as pyproject.toml names it",
+}
 
 # The documents the path rule reads.
 PATH_CHECKED = (CONTRIBUTING,)
@@ -519,3 +525,11 @@ def test_given_the_architecture_layers_section_when_its_commands_are_checked_the
     text = section(ARCHITECTURE.read_text(encoding="utf-8"), ARCHITECTURE_SECTION)
     assert commands(text)
     assert command_problems(ROOT, text, npm_scripts(WEB_PACKAGE)) == []
+
+
+def test_given_the_ci_templates_page_when_its_links_are_checked_then_the_ci_guide_link_resolves():
+    # The docs site rewrites a link that leaves docs/ to a GitHub URL and never checks its anchor,
+    # so the link to the CI system guide is checked here, with every other link of the page.
+    targets = [target for _, target in link_targets(CI_TEMPLATES.read_text(encoding="utf-8"))]
+    assert CI_GUIDE_LINK in targets
+    assert link_problems(ROOT, CI_TEMPLATES) == []
