@@ -208,6 +208,13 @@
       </header>
 
       <main id="main" tabindex="-1">
+        <div class="aws-banner" id="aws-banner" role="status" hidden>
+          <span id="aws-banner-text"
+            >Sign in with your company to load your keys and connections.</span
+          >
+          <button class="button primary" id="aws-banner-sign-in" type="button">Sign in</button>
+          <button class="button secondary" id="aws-banner-dismiss" type="button">Not now</button>
+        </div>
         <section
           class="view specialist-workspace"
           id="view-designreviews"
@@ -3686,67 +3693,97 @@
                   and API keys. Complete SSO and MFA in the browser. References are saved locally;
                   decrypted values stay in this app session.
                 </p>
-                <label for="aws-profile">AWS CLI profile</label
-                ><input
-                  id="aws-profile"
-                  list="aws-profiles"
-                  autocomplete="off"
-                  value="appsec"
-                  required
-                /><datalist id="aws-profiles"></datalist>
-                <label for="aws-region">Parameter Store region</label
-                ><input id="aws-region" autocomplete="off" value="us-west-2" required />
-                <label for="aws-browser">Private sign-in browser</label
-                ><select id="aws-browser">
-                  <option value="auto">Choose an installed browser automatically</option>
-                </select>
-                <p class="field-note small subtle">
-                  Chrome opens Incognito; Edge opens InPrivate. Safari opens a Private Window and
-                  may need macOS Automation and Accessibility permission. A normal browser window is
-                  never used as a fallback.
-                </p>
-                <details>
-                  <summary>Set up a new SSO profile</summary>
-                  <p class="field-note small subtle">
-                    Leave these blank to use your existing profile.
+                <div id="aws-easy" hidden>
+                  <p class="field-note">
+                    Your company set up Threatlint for you. Choose sign in, approve it in your
+                    browser, and your keys and connections load automatically.
                   </p>
-                  <label for="aws-start-url">AWS access portal URL</label
+                  <div class="settings-actions">
+                    <button class="button primary" id="aws-easy-sign-in" type="button">
+                      Sign in with your company</button
+                    ><button class="button secondary" id="aws-easy-cancel" type="button" hidden>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                <div id="aws-setup" hidden>
+                  <label for="aws-setup-code">Setup code from your administrator</label
                   ><input
-                    id="aws-start-url"
-                    type="url"
-                    placeholder="https://your-team.awsapps.com/start"
+                    id="aws-setup-code"
                     autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Paste your setup code"
                   />
-                  <label for="aws-sso-region">IAM Identity Center region</label
+                  <div class="settings-actions">
+                    <button class="button primary" id="aws-setup-save" type="button">
+                      Save setup code
+                    </button>
+                  </div>
+                </div>
+                <details id="aws-advanced" open>
+                  <summary>Advanced: AWS CLI profile and parameter names</summary>
+                  <label for="aws-profile">AWS CLI profile</label
                   ><input
-                    id="aws-sso-region"
-                    placeholder="Detect automatically"
+                    id="aws-profile"
+                    list="aws-profiles"
                     autocomplete="off"
-                  />
-                  <label for="aws-account-id">AWS account ID</label
-                  ><input
-                    id="aws-account-id"
-                    inputmode="numeric"
-                    maxlength="12"
-                    autocomplete="off"
-                  />
-                  <label for="aws-role">Permission set / role</label
-                  ><input id="aws-role" autocomplete="off" />
-                </details>
-                <details>
-                  <summary id="aws-references-summary">Parameter references</summary>
+                    value="appsec"
+                    required
+                  /><datalist id="aws-profiles"></datalist>
+                  <label for="aws-region">Parameter Store region</label
+                  ><input id="aws-region" autocomplete="off" value="us-west-2" required />
+                  <label for="aws-browser">Private sign-in browser</label
+                  ><select id="aws-browser">
+                    <option value="auto">Choose an installed browser automatically</option>
+                  </select>
                   <p class="field-note small subtle">
-                    Enter parameter names or SSM ARNs for the values you use. Existing organization
-                    references are filled in automatically. Leave other fields blank.
+                    Chrome opens Incognito; Edge opens InPrivate. Safari opens a Private Window and
+                    may need macOS Automation and Accessibility permission. A normal browser window
+                    is never used as a fallback.
                   </p>
-                  <div id="aws-parameter-bindings"></div>
+                  <details>
+                    <summary>Set up a new SSO profile</summary>
+                    <p class="field-note small subtle">
+                      Leave these blank to use your existing profile.
+                    </p>
+                    <label for="aws-start-url">AWS access portal URL</label
+                    ><input
+                      id="aws-start-url"
+                      type="url"
+                      placeholder="https://your-team.awsapps.com/start"
+                      autocomplete="off"
+                    />
+                    <label for="aws-sso-region">IAM Identity Center region</label
+                    ><input
+                      id="aws-sso-region"
+                      placeholder="Detect automatically"
+                      autocomplete="off"
+                    />
+                    <label for="aws-account-id">AWS account ID</label
+                    ><input
+                      id="aws-account-id"
+                      inputmode="numeric"
+                      maxlength="12"
+                      autocomplete="off"
+                    />
+                    <label for="aws-role">Permission set / role</label
+                    ><input id="aws-role" autocomplete="off" />
+                  </details>
+                  <details>
+                    <summary id="aws-references-summary">Parameter references</summary>
+                    <p class="field-note small subtle">
+                      Enter parameter names or SSM ARNs for the values you use. Existing
+                      organization references are filled in automatically. Leave other fields blank.
+                    </p>
+                    <div id="aws-parameter-bindings"></div>
+                  </details>
+                  <label class="checkbox-label"
+                    ><input id="aws-auto-load" type="checkbox" /><span
+                      >Reload configured values when the app starts, using my existing AWS
+                      session.</span
+                    ></label
+                  >
                 </details>
-                <label class="checkbox-label"
-                  ><input id="aws-auto-load" type="checkbox" /><span
-                    >Reload configured values when the app starts, using my existing AWS
-                    session.</span
-                  ></label
-                >
                 <p id="aws-status" class="field-note small subtle" aria-live="polite"></p>
                 <p id="aws-error" class="form-error" role="alert"></p>
                 <p id="aws-manual-sign-in" hidden>
@@ -3755,7 +3792,7 @@
                   >
                   into a private browser window. Safari: press Shift–Command–N first.
                 </p>
-                <div class="settings-actions">
+                <div class="settings-actions" id="aws-actions">
                   <button class="button secondary" id="aws-save" type="submit">
                     Save references</button
                   ><button class="button secondary" id="aws-load" type="button">

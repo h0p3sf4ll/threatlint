@@ -136,6 +136,7 @@ async function startMain(
       getPath: () => userData,
       getVersion: () => '0.0.0-test',
       requestSingleInstanceLock: () => true,
+      setAsDefaultProtocolClient: scheme => state.events.push(`protocol:${scheme}`),
       quit: () => state.events.push('quit'),
       exit: () => state.events.push('exit'),
       relaunch: () => state.events.push('relaunch'),
@@ -259,6 +260,7 @@ async function startMain(
         });
       },
     },
+    './setup-link.cjs': require('../desktop/setup-link.cjs'),
     // The real policy, never a fake: these scenarios prove the rules main.cjs applies.
     './security-policy.cjs': require('../desktop/security-policy.cjs'),
     './update-source.cjs': {
@@ -552,7 +554,11 @@ describe('Feature: desktop Workbench boot order', () => {
       assert.equal(state.serverEnv.THREATLINT_DATA_DIR, path.join(resources, 'data'));
       assert.equal(state.serverEnv.PYTHONDONTWRITEBYTECODE, '1');
       assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
-      const expected = { storageDir: path.join(userData, 'workbench') };
+      const expected = {
+        storageDir: path.join(userData, 'workbench'),
+        integrations: { awsParameters: {} },
+      };
+      assert.equal(typeof state.workbenchOptions.integrations.awsParameters.openUrl, 'function');
       assert.deepEqual(plain(state.workbenchOptions), expected);
     },
   );

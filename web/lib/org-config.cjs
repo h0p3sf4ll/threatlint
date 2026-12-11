@@ -15,6 +15,13 @@ const ENV = {
   awsRegion: 'THREATLINT_AWS_REGION',
   awsProfile: 'THREATLINT_AWS_PROFILE',
   ssoUrl: 'THREATLINT_AWS_SSO_PORTAL_URL',
+  // Native sign-in (aws-sso.cjs): the IAM Identity Center portal and the role Threatlint should use.
+  awsStartUrl: 'THREATLINT_AWS_START_URL',
+  awsSsoRegion: 'THREATLINT_AWS_SSO_REGION',
+  awsAccountId: 'THREATLINT_AWS_ACCOUNT_ID',
+  awsRole: 'THREATLINT_AWS_ROLE',
+  // Parameter Store folder, for example /threatlint: each integration key is read from <folder>/<KEY>.
+  awsParameterPrefix: 'THREATLINT_AWS_PARAMETER_PREFIX',
   snowInstance: 'THREATLINT_SNOW_INSTANCE',
   snowClientIdParameter: 'THREATLINT_SNOW_CLIENT_ID_PARAMETER',
   snowClientSecretParameter: 'THREATLINT_SNOW_CLIENT_SECRET_PARAMETER',
@@ -38,14 +45,101 @@ function orgPath() {
   );
 }
 
-function orgValue(key) {
-  if (process.env[ENV[key]]) return process.env[ENV[key]].trim();
+function readJson(file) {
   try {
-    const saved = JSON.parse(fs.readFileSync(orgPath(), 'utf8'));
-    return saved && typeof saved === 'object' ? String(saved[key] || '').trim() : '';
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
   } catch {
-    return '';
+    return {};
   }
 }
 
-module.exports = { ENV, orgPath, orgValue };
+/** Settings an administrator built into the installer (THREATLINT_BUNDLED_ORG), below the user's own. */
+function bundled() {
+  return process.env.THREATLINT_BUNDLED_ORG ? readJson(process.env.THREATLINT_BUNDLED_ORG) : {};
+}
+
+function orgValue(key) {
+  if (process.env[ENV[key]]) return process.env[ENV[key]].trim();
+  const saved = readJson(orgPath());
+  return String(saved[key] || bundled()[key] || '').trim();
+}
+
+/** Explicit KEY -> Parameter Store name bindings from org.json (installer or setup code). */
+function orgParameters() {
+  const map = { ...bundled().parameters, ...readJson(orgPath()).parameters };
+  return map && typeof map === 'object' ? map : {};
+}
+
+const SETTINGS = {
+  awsStartUrl: /^https:\/\/[a-z0-9-]+\.(?:awsapps\.com|app\.aws)\/start\/?$/i,
+  awsSsoRegion: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/,
+  awsRegion: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/,
+  awsAccountId: /^\d{12}$/,
+  awsRole: /^[\w+=,.@-]{1,64}$/,
+  awsParameterPrefix: /^\/[A-Za-z0-9_.\/-]{1,200}$/,
+};
+const PARAMETER_NAME = /^\/[A-Za-z0-9_.\/-]{1,2047}$/;
+
+/**
+ * Decode an administrator's setup code (base64url JSON, optionally behind threatlint://setup?c=) into
+ * validated, secret-free settings. It never carries a credential: only the portal, role and parameter names.
+ */
+function parseSetupCode(code, parameterKeys = []) {
+  let text = String(code || '').trim();
+  const link = text.match(/^threatlint:\/\/setup\?(?:.*&)?c=([^&\s]+)/i);
+  if (link) text = link[1];
+  let input;
+  try {
+    input = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('That setup code is not valid.');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error('That setup code is not valid.');
+  const out = {};
+  for (const [key, pattern] of Object.entries(SETTINGS)) {
+    if (input[key] === undefined) continue;
+    if (typeof input[key] !== 'string' || !pattern.test(input[key]))
+      throw new Error(`The setup code has an invalid ${key}.`);
+    out[key] = input[key];
+  }
+  if (input.parameters !== undefined) {
+    const allowed = new Set(parameterKeys);
+    if (
+      !input.parameters ||
+      typeof input.parameters !== 'object' ||
+      Array.isArray(input.parameters)
+    )
+      throw new Error('The setup code has invalid parameters.');
+    out.parameters = {};
+    for (const [key, name] of Object.entries(input.parameters)) {
+      if (!allowed.has(key) || typeof name !== 'string' || !PARAMETER_NAME.test(name))
+        throw new Error('The setup code has an invalid parameter reference.');
+      out.parameters[key] = name;
+    }
+  }
+  if (!out.awsStartUrl || !out.awsSsoRegion)
+    throw new Error('The setup code must include the company sign-in portal and its region.');
+  return out;
+}
+
+/** Merge validated settings into the user's org.json (mode 0600), leaving unrelated keys alone. */
+function saveOrgSettings(settings) {
+  const file = orgPath();
+  const merged = { ...readJson(file), ...settings };
+  if (settings.parameters)
+    merged.parameters = { ...readJson(file).parameters, ...settings.parameters };
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify(merged, null, 2), { mode: 0o600 });
+  return merged;
+}
+
+module.exports = {
+  ENV,
+  orgPath,
+  orgValue,
+  orgParameters,
+  parseSetupCode,
+  saveOrgSettings,
+};

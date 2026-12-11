@@ -252,6 +252,7 @@ const NOT_ENTRY_POINTS = Object.freeze({
   'web/desktop/splash-preload.cjs': 'a sandboxed renderer preload, which has no process API',
   'web/desktop/release-update.cjs': 'a module of desktop/main.cjs',
   'web/desktop/security-policy.cjs': 'a module of desktop/main.cjs',
+  'web/desktop/setup-link.cjs': 'a module of desktop/main.cjs',
   'web/desktop/update-source.cjs': 'a module of desktop/main.cjs',
   'web/desktop/updater.cjs': 'a module of desktop/main.cjs',
   'web/desktop/user-path.cjs': 'a module of desktop/main.cjs',

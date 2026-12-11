@@ -9,6 +9,7 @@ const fs = require('node:fs/promises');
 const { watch, readFileSync, appendFileSync } = require('node:fs');
 const { createSplash, updateOnLaunch } = require('./updater.cjs');
 const { adoptUserPath } = require('./user-path.cjs');
+const { findSetupLink } = require('./setup-link.cjs');
 const { clearAssetCaches } = require('./update-source.cjs');
 const {
   withinOrigin,
@@ -22,6 +23,8 @@ let workbench;
 let origin;
 let quitting = false;
 let splash;
+// A threatlint://setup link that arrived before the window existed.
+let pendingSetupLink = findSetupLink(process.argv);
 // True once adoptUserPath has read the login shell's PATH (macOS and Linux only).
 let loginShellAnswered = false;
 
@@ -137,12 +140,71 @@ async function startWorkbench() {
       loginShell: false,
     });
   const { createWorkbench } = require('../server.js');
-  workbench = createWorkbench({ storageDir: process.env.THREATLINT_STATE_DIR });
+  // A company installer can carry its own sign-in settings (resources/org.json, no secrets).
+  const bundledOrg = path.join(process.resourcesPath || '', 'org.json');
+  if (app.isPackaged && require('node:fs').existsSync(bundledOrg))
+    process.env.THREATLINT_BUNDLED_ORG = bundledOrg;
+  workbench = createWorkbench({
+    storageDir: process.env.THREATLINT_STATE_DIR,
+    // The company sign-in page opens in a private window of the default browser; never a normal one.
+    integrations: {
+      awsParameters: {
+        openUrl: url => require('../lib/private-browser.cjs').createPrivateBrowser().open(url),
+      },
+    },
+  });
   await new Promise((resolve, reject) => {
     workbench.server.once('error', reject);
     workbench.server.listen(0, '127.0.0.1', resolve);
   });
   origin = `http://127.0.0.1:${workbench.server.address().port}`;
+}
+
+/**
+ * threatlint://setup?c=… from a link or the command line. A link from a web page must never silently
+ * point the app at another sign-in portal, so the person confirms the portal before anything is saved.
+ */
+async function applySetupLink(link) {
+  if (!link || !mainWindow || !origin) {
+    if (link) pendingSetupLink = link;
+    return;
+  }
+  const { parseSetupCode } = require('../lib/org-config.cjs');
+  const { FIELDS } = require('../lib/aws-parameters.cjs');
+  let settings;
+  try {
+    settings = parseSetupCode(
+      link,
+      FIELDS.map(field => field.key),
+    );
+  } catch (error) {
+    dialog.showErrorBox('Threatlint setup link', error.message);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: 'Set up Threatlint',
+    message: 'Use this company setup?',
+    detail: `Sign-in portal: ${settings.awsStartUrl}\nRegion: ${settings.awsSsoRegion}\n\nOnly continue if your administrator sent you this link. It holds no passwords.`,
+    buttons: ['Use this setup', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  if (response !== 0) return;
+  try {
+    const result = await fetch(`${origin}/api/aws/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: link }),
+    });
+    if (!result.ok)
+      throw new Error((await result.json().catch(() => ({}))).error || 'Setup failed.');
+    mainWindow.webContents.reload();
+  } catch (error) {
+    dialog.showErrorBox('Threatlint setup link', error.message);
+  }
 }
 
 function lockDownDefaultSession() {
@@ -210,7 +272,13 @@ function installMenu() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => {
+  // Windows and Linux hand a clicked link to a second copy; macOS raises open-url (before ready).
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    void applySetupLink(findSetupLink([url]));
+  });
+  app.on('second-instance', (_event, argv) => {
+    void applySetupLink(findSetupLink(argv));
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
@@ -247,6 +315,13 @@ else {
       registerIpc();
       installMenu();
       await createWindow();
+      // Register as the handler for threatlint:// links; a dev run would register the bare Electron binary.
+      if (app.isPackaged) app.setAsDefaultProtocolClient('threatlint');
+      if (pendingSetupLink) {
+        const link = pendingSetupLink;
+        pendingSetupLink = null;
+        void applySetupLink(link);
+      }
       if (!app.isPackaged && process.env.THREATLINT_DESKTOP_WATCH === '1') watchSources();
       app.on('activate', () => {
         if (!mainWindow)

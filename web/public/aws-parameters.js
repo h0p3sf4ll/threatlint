@@ -13,7 +13,9 @@
     timer,
     requestBusy = false,
     available = false,
-    cliAvailable = false;
+    cliAvailable = false,
+    managed = false,
+    bannerDismissed = false;
   async function api(url, method = 'GET', body) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
       method,
@@ -27,8 +29,10 @@
   function render(data) {
     const active = ['starting', 'awaiting_sign_in', 'loading'].includes(data.state);
     $('aws-status').textContent = data.message || '';
-    for (const id of ['aws-save', 'aws-load', 'aws-sign-in'])
+    for (const id of ['aws-save', 'aws-load', 'aws-sign-in', 'aws-easy-sign-in'])
       $(id).disabled = active || requestBusy || !available || (id !== 'aws-save' && !cliAvailable);
+    $('aws-easy-cancel').hidden = !['starting', 'awaiting_sign_in'].includes(data.state);
+    $('aws-banner').hidden = !(managed && !['ready'].includes(data.state) && !bannerDismissed);
     for (const input of $('aws-parameters-form').querySelectorAll('input, select'))
       input.disabled = active || requestBusy || !available;
     $('aws-cancel').hidden = !['starting', 'awaiting_sign_in'].includes(data.state);
@@ -45,6 +49,11 @@
   function fill(data) {
     available = data.available === true;
     cliAvailable = data.cliAvailable === true;
+    managed = data.managed === true;
+    $('aws-easy').hidden = !managed;
+    $('aws-setup').hidden = managed || !available;
+    $('aws-actions').hidden = managed;
+    $('aws-advanced').open = !managed;
     if (!available) {
       $('aws-error').textContent = 'Use Threatlint Desktop for local AWS browser sign-in.';
       render(data);
@@ -91,7 +100,7 @@
     }
     $('aws-error').textContent = cliAvailable
       ? ''
-      : 'Install AWS CLI v2 and restart Threatlint to sign in and load parameters.';
+      : 'Ask your administrator for a Threatlint setup code, or install AWS CLI v2 and restart Threatlint.';
     render(data);
   }
   async function initialize() {
@@ -176,6 +185,27 @@
   $('aws-sign-in').addEventListener('click', () => {
     void action('login');
   });
+  $('aws-easy-sign-in').addEventListener('click', () => {
+    void action('login');
+  });
+  $('aws-banner-sign-in').addEventListener('click', () => {
+    $('aws-banner').hidden = true;
+    void action('login');
+  });
+  $('aws-banner-dismiss').addEventListener('click', () => {
+    bannerDismissed = true;
+    $('aws-banner').hidden = true;
+  });
+  $('aws-setup-save').addEventListener('click', async () => {
+    $('aws-error').textContent = '';
+    try {
+      fill(await api('/api/aws/setup', 'POST', { code: $('aws-setup-code').value.trim() }));
+      $('aws-setup-code').value = '';
+    } catch (error) {
+      $('aws-error').textContent = error.message;
+    }
+  });
+  $('aws-easy-cancel').addEventListener('click', () => $('aws-cancel').click());
   $('aws-cancel').addEventListener('click', async () => {
     clearTimeout(timer);
     try {
@@ -197,6 +227,8 @@
           'Use the link’s context menu to copy its address into a private browser window.';
       });
   });
+  // First run: when the company setup is present but nothing is loaded yet, offer sign-in up front.
+  void initialize();
   document.addEventListener('threatlint:view', event => {
     if (event.detail.view === 'settings') void initialize();
   });
