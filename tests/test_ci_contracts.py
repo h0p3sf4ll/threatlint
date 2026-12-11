@@ -810,15 +810,34 @@ def _in_comment(prefix):
     return False
 
 
+# An import statement, the only kind that may follow the guard on its line: `import a.b as c, d`
+# or `from a.b import c as d, e`.
+_IMPORTED = r"[\w.]+(?:\s+as\s+\w+)?"
+IMPORT_STATEMENT = re.compile(
+    rf"import\s+{_IMPORTED}(?:\s*,\s*{_IMPORTED})*"
+    r"|from\s+[\w.]+\s+import\s+\w+(?:\s+as\s+\w+)?(?:\s*,\s*\w+(?:\s+as\s+\w+)?)*"
+)
+
+
 def _guarded(program):
-    """The program's first line of code is the guard, alone or followed by `;` and further
-    statements, none of which mentions sys.path. Anything else after it on the line could put the
-    checkout back: `<GUARD> + ['']`, `<GUARD> if 0 else list(sys.path)`, `; sys.path.insert(0, '')`."""
+    """The program's first line of code is the guard, alone or followed on its line by `;` and
+    import statements only. Anything else there could put the checkout back: `<GUARD> + ['']`,
+    `<GUARD> if 0 else list(sys.path)`, `; sys.path.insert(0, '')`, or the same through an alias,
+    `; import sys as s; s.path.insert(0, '')`.
+
+    The checker catches such accidental forms on the guard's own line. It trusts the
+    repository's authors, who review every change to these files, about the lines after it: a
+    later `sys.path.insert(0, '')` is not looked for (a SOUND case records that limit)."""
     code = [line.strip() for line in program.splitlines() if line.strip()]
     if not code or not code[0].startswith(CHECKOUT_GUARD):
         return False
     rest = code[0][len(CHECKOUT_GUARD) :].strip()
-    return not rest or (rest.startswith(";") and "sys.path" not in rest)
+    if not rest:
+        return True
+    statements = [statement.strip() for statement in rest.split(";")]
+    return statements[0] == "" and all(
+        IMPORT_STATEMENT.fullmatch(statement) for statement in statements[1:] if statement
+    )
 
 
 def checkout_program_problems(text):
@@ -2005,6 +2024,12 @@ UNSEEN_PROGRAMS = {
         f"python3 -c \"{CHECKOUT_GUARD}; sys.path.insert(0, ''); import json\"\n",
         INLINE_PROBLEM,
     ),
+    # Only import statements may follow it there: sys under another name is still sys.
+    "a heredoc guard followed by an aliased sys that puts the checkout back": (
+        f"python3 - <<'PY'\n{CHECKOUT_GUARD}; import sys as s; s.path.insert(0, '')\n"
+        "import json\nPY\n",
+        STDIN_PROBLEM,
+    ),
 }
 
 # Each kind of step that runs the model or prints its text, with no `target: settableVariables:`.
@@ -2385,6 +2410,21 @@ SOUND = {
     "a python3 - program that first takes the checkout off sys.path": lambda: (
         checkout_program_problems(
             f"python3 - << 'PYEOF'\n  {CHECKOUT_GUARD}\n  import anthropic\n  PYEOF\n"
+        )
+    ),
+    "guards followed on their line by import statements only": lambda: (
+        checkout_program_problems(
+            f'python3 -c "{CHECKOUT_GUARD}; import json, os.path as p; from re import fullmatch"\n'
+            f"python3 - <<'PY'\n{CHECKOUT_GUARD};\nimport json\nPY\n"
+        )
+    ),
+    # A documented limit, not a guarantee: the checker trusts the repository's authors about the
+    # lines after the guard (see _guarded), so a later line that puts the checkout back is not
+    # reported. Review catches it; this case fails if the checker starts reading later lines.
+    "a later line that puts the checkout back (trusted to the authors, see _guarded)": lambda: (
+        checkout_program_problems(
+            f"python3 - <<'PY'\n{CHECKOUT_GUARD}\nimport sys\nsys.path.insert(0, '')\n"
+            "import json\nPY\n"
         )
     ),
     "guarded -c and heredoc programs, -I, scripts by path, -m and comments": lambda: (
