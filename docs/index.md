@@ -32,6 +32,7 @@ Scans need no AI model. Add a [model provider](model-providers.md) when you want
 | Add model-driven findings to my existing scanners | [Scan code with a model](code-scanning.md) |
 | Scan an Android or iOS app | [Scan mobile apps with MobSF](mobsf.md) |
 | Check for Log4Shell, React2Shell and similar | [Scan for *-Shell exposures](detect-xshell.md) |
+| Produce an SBOM or an AI bill of materials (AIBOM) | [Collect SBOMs and AIBOMs](bom.md) |
 | Review results from another scanner | [Reports: supported uploads](reports.md#supported-uploaded-reports) |
 | Stop a scanner raising the same false positive | [SonarQube](integrations/sonarqube.md#tune-rules), [Semgrep](semgrep-policies.md), [MobSF](mobsf.md#tune-the-ruleset), [OWASP ABAP](integrations/owasp-abap.md#tune-the-ruleset) |
 | Review a design alongside its code | [Create a threat model](threat-modeling.md) |

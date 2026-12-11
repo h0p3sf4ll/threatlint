@@ -282,6 +282,7 @@ engineering handoff without overstating what was verified.
 | Install for Claude, Copilot, Codex, or terminal use | [Setup](docs/setup.md) |
 | Review code visually or inspect authorized runtime evidence | [Workbench](docs/workbench.md) |
 | Add non-deterministic, model-driven findings to your existing scanners | [Code scanning](docs/code-scanning.md) |
+| Collect an SBOM (CycloneDX or SPDX) or an AIBOM of models, AI services and MCP servers, stored in any folder | [SBOM and AIBOM](docs/bom.md) |
 | Choose one of the 24 specialists | [Agent guide](docs/agents.md) |
 | Learn AI, agentic workflows, parallelism, and AppSec through practical exercises | [Learning path](docs/learning.md) |
 | See the architecture, data flows, and every agent and skill on one page | [Architecture](docs/architecture.md) |

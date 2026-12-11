@@ -634,6 +634,12 @@ def _add_detect_xshell_parser(sub) -> None:
     add_detect_xshell_parser(sub)
 
 
+def _add_bom_parser(sub) -> None:
+    from threatlint.bom.cli import add_bom_parser  # noqa: PLC0415
+
+    add_bom_parser(sub)
+
+
 @dataclass(frozen=True)
 class _Command:
     """One row of the command table.
@@ -681,6 +687,7 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
     _Command((("code-scan",),), "_add_code_scan_parser", "_cmd_code_scan"),
     _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
+    _Command((("bom",),), "_add_bom_parser"),
 )
 # The top-level help line of each fast row, keyed by its first name: a literal copy of the help= its
 # registration function passes, so top-level help lists these commands without importing their modules.
@@ -714,6 +721,7 @@ _TOP_LEVEL_HELP: dict[str, str] = {
     "security-scanner": "Scan SAST, dependency hygiene, secrets, and infrastructure",
     "code-scan": "Scan code with a model: non-deterministic findings that add to your existing scanners",
     "detect-xshell": "Find *-2Shell (React2Shell, Next.js) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell) exposure in one repo or across every connected SCM",
+    "bom": "Collect a software (SBOM) or AI (AIBOM) bill of materials and store it anywhere on disk",
 }
 # Built-in names a plugin may never claim, whether registered before or after the integration commands.
 # dojo and sonar are the registry's own built-in commands, so they are not reserved against it.
