@@ -646,11 +646,12 @@ AZURE_ERRORS = {
     ' exists.", "typeKey": "GitPullRequestExistsException"}',
 }
 # Who sees the step fail now: the build service without Contribute to pull requests (401), a
-# repository that is not on Azure Repos (404), and a run whose branch already has an active pull
-# request (409). Each used to stay green with "PR created: ?".
+# repository or branch the project does not have, such as a baseBranch that does not exist (404; a
+# repository that is not on Azure Repos stops earlier, at the provider check), and a run whose
+# branch already has an active pull request (409). Each used to stay green with "PR created: ?".
 REFUSALS = {
     401: "the build service may not create pull requests here (Contribute to pull requests)",
-    404: "the repository is not an Azure Repos Git repository of this project",
+    404: "the repository or a branch was not found in this project",
     409: "an active pull request for this branch already exists",
 }
 

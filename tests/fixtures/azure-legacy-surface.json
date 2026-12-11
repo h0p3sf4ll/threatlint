@@ -464,7 +464,7 @@
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
                 "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
               },
-              "script": "sha256:6560d7973935ed6a36daea81de4530f1d49e4f876e43ceadcc71f63e01f3eaa6"
+              "script": "sha256:507f959622431da92a186a27648edc1fa365212f8324160323606b345f2cb5ea"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",

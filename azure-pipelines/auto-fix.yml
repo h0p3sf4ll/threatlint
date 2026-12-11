@@ -268,7 +268,7 @@ jobs:
           REFUSALS = {
               401: 'the build service may not create pull requests here (Contribute to pull requests)',
               403: 'the build service may not create pull requests here (Contribute to pull requests)',
-              404: 'the repository is not an Azure Repos Git repository of this project',
+              404: 'the repository or a branch was not found in this project',
               409: 'an active pull request for this branch already exists',
           }
           try:
