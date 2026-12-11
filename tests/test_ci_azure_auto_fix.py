@@ -673,6 +673,9 @@ def test_given_a_refused_pull_request_when_auto_fix_publishes_then_the_step_fail
     )
 
 
+PLANTED_HTTP = ("json.py", "urllib/request.py")
+
+
 @NEEDS_BASH
 def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_then_it_is_not_imported(
     tmp_path,
@@ -698,9 +701,6 @@ def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_
         "PR created: 17 https://dev.azure.example.test/acme/shop/_apis/git/repositories/repo-1"
         "/pullRequests/17\n"
     )
-
-
-PLANTED_HTTP = ("json.py", "urllib/request.py")
 
 
 # A branch the fix-branch step never makes: another branch, shell text, an option, a second line.
@@ -826,13 +826,19 @@ def test_given_staged_changes_when_auto_fix_pushes_then_only_the_push_holds_the_
     assert Path(env["HOME"]).parent == tmp_path / "tmp"
 
 
+def _without_git_variables():
+    """This process's environment with every GIT_* key removed, as the push program builds its
+    own: a GIT_DIR, GIT_CONFIG_* or GIT_INDEX_FILE the test runner inherited never reaches git."""
+    return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+
 def _real_git(cwd, *arguments):
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(cwd), *arguments],
         capture_output=True,
         text=True,
         check=True,
-        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(cwd)},
+        env={**_without_git_variables(), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(cwd)},
     ).stdout.strip()
 
 
@@ -915,7 +921,7 @@ def test_given_hooks_and_config_planted_before_the_push_when_auto_fix_pushes_the
 
     # Controls, in the checkout with the job's HOME and XDG_CONFIG_HOME.
     checkout_env = {
-        **os.environ,
+        **_without_git_variables(),
         "GIT_CONFIG_NOSYSTEM": "1",
         "HOME": str(tmp_path),
         "XDG_CONFIG_HOME": str(tmp_path / ".config"),
@@ -941,7 +947,8 @@ def test_given_hooks_and_config_planted_before_the_push_when_auto_fix_pushes_the
         path = origin.removeprefix("file:")
         if path.startswith('"'):  # git quotes a path with backslashes in it, C-style
             path = path[1:-1].replace("\\\\", "\\")
-        place = places[(tmp_path / "cwd" / path).resolve()]
+        place = places.get((tmp_path / "cwd" / path).resolve())
+        assert place, f"a setting from an unexpected place: {line}\n{listed}"
         read.setdefault(place, set()).add(entry.split(" ")[0])
     planted_keys = {"core.hookspath", f"url.{evil.as_uri()}.insteadof", "credential.helper"}
     assert read == dict.fromkeys(("checkout", "home", "xdg"), planted_keys), listed
