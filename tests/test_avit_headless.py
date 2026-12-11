@@ -142,7 +142,12 @@ def test_headless_true_positive_runs_draft_pr_after_report_writeback(monkeypatch
     def publish(avit, report, checkout, reviewed_target, **options):
         assert calls == ["resolve"]
         assert avit == AVIT_TP and report == markdown and Path(checkout).is_dir()
-        assert reviewed_target == {**target, "file_path": "src/flagged.js", "line": "2"}
+        assert reviewed_target == {
+            **target,
+            "kind": "sast",
+            "file_path": "src/flagged.js",
+            "line": "2",
+        }
         assert options["instance"] == "https://test.service-now.com"
         calls.append("pr")
         if pr_status == "error":

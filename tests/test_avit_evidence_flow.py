@@ -158,12 +158,34 @@ def test_unresolved_evidence_exhausts_investigation_without_claiming_confirmatio
     assert not workflow["repo"].exists()
 
 
-def test_confirmed_finding_with_no_applicable_patch_remains_a_fix_error(monkeypatch, workflow):
+def test_confirmed_finding_with_no_applicable_patch_completes_with_a_fix_warning(
+    monkeypatch, workflow, capsys
+):
     outcome = run_workflow(monkeypatch, workflow, [confirmed_report(patch=False)])
     assert len(workflow["reviews"]) == 3
-    assert outcome["completed"] is False and outcome["unverified"] is False
+    # The report is attached and the AVIT left open: the missing fix is a warning, not a failed review.
+    assert outcome["completed"] is True and outcome["unverified"] is False
     assert outcome["pull_request"]["status"] == "blocked"
+    assert "status" not in outcome
     assert workflow["api"].calls == []
+    assert (
+        "  ! Report attached, but evidence investigation could not produce a validated fix: "
+        "Provide one complete Proposed fix patch unified diff against this checkout"
+    ) in capsys.readouterr().out.splitlines()
+
+
+def test_confirmed_secrets_finding_skips_the_patch_phase_and_completes(
+    monkeypatch, workflow, capsys
+):
+    # A diff removing a hardcoded credential would have to repeat it; rotation is the remediation.
+    monkeypatch.setattr(sn, "finding_kind", lambda *_: "secrets")
+    outcome = run_workflow(monkeypatch, workflow, [confirmed_report(patch=False)])
+    assert len(workflow["reviews"]) == 1
+    assert all("**Proposed fix patch**" not in prompt for prompt in workflow["reviews"])
+    assert outcome["completed"] is True and outcome["kind"] == "secrets"
+    assert outcome["pull_request"] == {"status": "skipped", "reason": avit_pr.SECRETS_FIX_SKIPPED}
+    assert workflow["api"].calls == []
+    assert f"  INFO: Fix PR: {avit_pr.SECRETS_FIX_SKIPPED}" in capsys.readouterr().out.splitlines()
 
 
 def test_investigation_can_disprove_finding_and_use_fp_path(monkeypatch, workflow):

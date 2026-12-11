@@ -1653,6 +1653,25 @@ describe('Feature: ServiceNow posting from a scan import is confirmed', () => {
   );
 
   it(
+    'Scenario: Given a posted review whose fix PR was not prepared, when the post returns, then ' +
+      'the headline is a warning, not a clean success',
+    async () => {
+      const detail =
+        'Report attached. True positive left open. Fix PR not prepared: Patch does not apply';
+      const reply = response({
+        ok: true,
+        actions: [{ action: 'noted', number: 'AVIT1234567', detail, fixPrWarning: true }],
+      });
+      const page = scanImportPage([['/api/servicenow/attach-review', reply]]);
+      attachReview(page, review);
+      await page.post('AVIT1234567');
+      const headline = page.node('scanimport-snow-result').children[0];
+      assert.equal(headline.textContent, 'Posted to AVIT1234567. Review the warnings below.');
+      assert.match(headline.className, /fp-status-warn/);
+    },
+  );
+
+  it(
     'Scenario: Given Windows and POSIX workspace paths, when the workspace picker is filled, ' +
       'then each option shows the last folder name',
     async () => {

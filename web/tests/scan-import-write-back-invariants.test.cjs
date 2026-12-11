@@ -509,6 +509,39 @@ describe('Feature: every outcome of the Semgrep shared-review bridge', () => {
     });
   });
 
+  for (const [name, extra, detail, warning] of [
+    [
+      'a fix PR blocked without unverified evidence',
+      { kind: 'sast', pull_request: { status: 'blocked', reason: 'Patch does not apply' } },
+      'Report attached. True positive left open. Fix PR not prepared: Patch does not apply',
+      true,
+    ],
+    [
+      'a fix PR blocked pending evidence',
+      {
+        kind: 'sast',
+        unverified: true,
+        pull_request: { status: 'blocked', reason: 'Caller unchecked' },
+      },
+      'Report attached. True positive left open. Fix PR blocked pending evidence: Caller unchecked',
+      false,
+    ],
+    [
+      'a skipped Secrets fix PR',
+      { kind: 'secrets', pull_request: { status: 'skipped', reason: 'Rotate the credential' } },
+      'Report attached. True positive left open. Fix PR: Rotate the credential',
+      false,
+    ],
+  ])
+    it(`Scenario: Given a completed TRUE POSITIVE with ${name}, when the CLI exits 0, then the detail names the fix PR and only a fix that was not prepared is a warning`, async () => {
+      const stdout = summary({ completed: true, disposition: 'TRUE POSITIVE', ...extra });
+      const result = await review({ code: 0, stdout, stderr: '' });
+      assert.equal(result.detail, detail);
+      assert.equal(result.leftOpen, true);
+      assert.equal(result.scannerWarning, false);
+      assert.equal(result.fixPrWarning, warning || undefined);
+    });
+
   it('Scenario: Given a closed SAST FALSE POSITIVE, when tuning is or is not verified, then the detail says which and an untuned rule is a scanner warning', async () => {
     const receipts = '✓ Attached report.pdf\n✓ Closed as false positive\n';
     const outcome = { completed: true, disposition: 'FALSE POSITIVE', kind: 'sast' };

@@ -192,6 +192,40 @@ test('retains blocked proof and triage as distinct from errors and successful wr
   );
 });
 
+test('shows a true positive whose fix PR was not prepared as a noted warning, not an error, after reload', () => {
+  const f = client();
+  f.run.start({ avits: avits.slice(0, 1), sctasks: [] });
+  const detail =
+    'Report attached, but evidence investigation could not produce a validated fix: Patch does not apply';
+  item(f.run, avits[0], 'fix-not-prepared', {
+    done: true,
+    result: 'noted',
+    disposition: 'TRUE POSITIVE',
+    detail,
+    outcome: {
+      attached: true,
+      leftOpen: true,
+      closed: false,
+      pullRequest: { status: 'blocked', reason: 'Patch does not apply' },
+    },
+  });
+  f.run.handle({ type: 'avit_batch_complete' });
+  const restored = client(f.entries);
+  assert.equal(restored.run.restore(), true);
+  assert.match(restored.node('fpreview-counts').textContent, /1 \/ 1.*1 noted · 0 errors/);
+  const card = restored.node(`avit-${avits[0]}`);
+  assert.equal(card.querySelector('.avit-stage').textContent, 'Fix PR not prepared');
+  assert.match(card.querySelector('.avit-stage').className, /stage-fix-not-prepared/);
+  assert.equal(card.dataset.result, 'noted');
+  assert.equal(card.querySelector('.avit-detail').textContent, detail);
+  const history = card.querySelector('.fp-history-list').children;
+  assert.match(history[history.length - 1].className, /\bwarning\b/);
+  assert.match(
+    card.querySelector('.avit-outcome').textContent,
+    /PDF report attached.*Left open with the Threatlint work note/,
+  );
+});
+
 test('tracks shared task progress while separate findings finish and uses authoritative batch concurrency', () => {
   const f = client();
   f.run.start({ avits: [], sctasks: ['SCTASK0000001'], execution: { maxConcurrency: 3 } });

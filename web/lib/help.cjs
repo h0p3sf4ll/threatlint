@@ -190,7 +190,7 @@ const HELP_TOPICS = [
       'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines.',
       'Each SCTASK is expanded into the AVITs in its description; each ISST is expanded into the AVITs on its exact repository and branch; an AVIT named twice is reviewed once, and a record that cannot be read is reported without stopping the rest.',
       'False positives are closed on the AVIT (with the Semgrep rule tuned); true-positive reports are attached to the AVIT and, when the AVIT came from an ISST, to the ISST too. Threatlint never closes an ISST — true positives are left open for remediation.',
-      'The progress bar counts every AVIT that reached a final state (closed, noted, error, skipped); spinners mark what is still in progress.',
+      'The progress bar counts every AVIT that reached a final state (closed, noted, blocked, error, skipped); warnings such as Rule not tuned or Fix PR not prepared count with their ServiceNow outcome. Spinners mark what is still in progress.',
       'Every card keeps a timestamped history, and the activity log lists every event in the run. The history stays for this browser session after a reload.',
     ],
   },

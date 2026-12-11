@@ -5869,7 +5869,13 @@
   font-size: 11px;
 }
 .avit-card
-  .avit-stage:is(.stage-blocked, .stage-skipped, .stage-rule-not-tuned, .stage-triage-not-applied) {
+  .avit-stage:is(
+    .stage-blocked,
+    .stage-skipped,
+    .stage-rule-not-tuned,
+    .stage-triage-not-applied,
+    .stage-fix-not-prepared
+  ) {
   color: var(--amber);
   border-color: var(--tone-warn-border);
   background: var(--tone-warn-bg);

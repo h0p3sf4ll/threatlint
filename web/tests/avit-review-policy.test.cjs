@@ -572,11 +572,20 @@ describe('Feature: what a resolved true positive says about its fix PR', () => {
       pullRequest: { status: 'blocked', reason },
     });
   });
-  it('Scenario: Given a refinement that is not unverified and has no issues, when the true positive is resolved, then a terminal error gives the default reason', () => {
+  it('Scenario: Given an evidence refinement that is not unverified and has no issues, when the true positive is resolved, then a terminal error gives the default reason', () => {
     const reason = 'The review could not establish the vulnerability and a safe, applicable fix';
     assert.deepEqual(pr(0, TP, { status: 'refine', issues: [] }), {
       terminal: true,
       stage: 'error',
+      detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
+      pullRequest: { status: 'blocked', reason },
+    });
+  });
+  it('Scenario: Given a patch refinement that is not unverified, when the true positive is resolved, then the terminal fix-not-prepared warning names its issues', () => {
+    const reason = `a ${BULLET} b`;
+    assert.deepEqual(pr(0, TP, { status: 'refine', issues: ['a', 'b'], phase: 'patch' }), {
+      terminal: true,
+      stage: 'fix-not-prepared',
       detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
       pullRequest: { status: 'blocked', reason },
     });

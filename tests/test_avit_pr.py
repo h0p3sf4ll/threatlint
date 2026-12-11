@@ -260,6 +260,7 @@ def test_existing_pr_must_match_identity(checkout, api, change):
         (confirmed_report(), {**TARGET, "scm": "unsupported"}),
         (confirmed_report(), {**TARGET, "branch": ""}),
         (confirmed_report(), {**TARGET, "branch_deleted": "release"}),
+        (confirmed_report(), {**TARGET, "kind": "secrets"}),
     ],
 )
 def test_ineligible_reviews_skip_without_credentials_or_network(

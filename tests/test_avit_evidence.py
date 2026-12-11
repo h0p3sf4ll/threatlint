@@ -264,6 +264,46 @@ def test_false_positive_returns_to_existing_tuning_path(checkout):
     assert result["status"] == "skipped" and "scanner-tuning" in result["issues"][0]
 
 
+@pytest.mark.parametrize("patch", [PATCH, ""], ids=["with-patch", "without-patch"])
+def test_confirmed_secrets_finding_skips_the_patch_phase(checkout, monkeypatch, patch):
+    # A diff removing a hardcoded credential must repeat it on its removed lines; rotation is the remediation.
+    monkeypatch.setattr(evidence, "_patch", lambda *_: pytest.fail("No patch is read for Secrets"))
+    monkeypatch.setattr(
+        evidence, "_prepare", lambda *_: pytest.fail("No patch is applied for Secrets")
+    )
+    assert assess(checkout, confirmed(patch), kind="secrets") == {
+        "status": "skipped",
+        "issues": [avit_pr.SECRETS_FIX_SKIPPED],
+        "prompt": "",
+    }
+
+
+def test_other_kinds_still_prepare_a_patch(checkout):
+    assert assess(checkout, confirmed(), kind="sast")["status"] == "ready"
+    result = assess(checkout, confirmed(""), kind="sca")
+    assert result["status"] == "refine" and result["phase"] == "patch"
+
+
+def test_secrets_evidence_checks_still_run_before_the_skip(checkout):
+    invalid = assess(
+        checkout, confirmed().replace("app.py:2 without", "missing.py:9 without"), kind="secrets"
+    )
+    assert invalid["status"] == "refine" and "phase" not in invalid
+    assert any("missing.py:9" in issue for issue in invalid["issues"])
+    conservative = assess(
+        checkout,
+        confirmed().replace(
+            "**Confidence**: CONFIRMED",
+            "**Confidence**: PLAUSIBLE\n**Decision basis**: CONSERVATIVE DEFAULT",
+        ),
+        kind="secrets",
+    )
+    assert conservative["status"] == "refine" and conservative["unverified"] is True
+    false_positive = assess(checkout, report(disposition="FALSE POSITIVE"), kind="secrets")
+    assert false_positive["status"] == "skipped"
+    assert "scanner-tuning" in false_positive["issues"][0]
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -391,6 +431,26 @@ def test_prepare_fix_cli_does_not_require_confirmation_or_authentication(
     )
     assert avit_cli.cmd_prepare_fix(args) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "ready"
+
+
+def test_prepare_fix_cli_skips_the_patch_for_a_secrets_target(checkout, tmp_path, capsys):
+    # The Workbench passes the checkout target, kind included, as the --target JSON.
+    markdown = tmp_path / "review.md"
+    markdown.write_text(confirmed(""), encoding="utf-8")
+    target = tmp_path / "target.json"
+    target.write_text(
+        json.dumps({**TARGET, "avit": AVIT, "file_path": "app.py", "kind": "secrets"}),
+        encoding="utf-8",
+    )
+    args = SimpleNamespace(
+        number=AVIT, report=str(markdown), checkout=str(checkout), target=str(target)
+    )
+    assert avit_cli.cmd_prepare_fix(args) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "skipped",
+        "issues": [avit_pr.SECRETS_FIX_SKIPPED],
+        "prompt": "",
+    }
 
 
 def test_prepare_fix_cli_rejects_other_avit_target(checkout, tmp_path):

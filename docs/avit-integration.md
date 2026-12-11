@@ -117,7 +117,14 @@ failures, including uncertain writes, return `1`.
 The headless runner emits a `finding_review_result` JSON summary. A closed FP with
 `status: "rule_not_tuned"` or `"triage_blocked"` counts as a completed AVIT.
 An operational scanner failure after closure sets `closed: true`,
-`status: "semgrep_error"` and makes the batch exit nonzero.
+`status: "semgrep_error"` and makes the batch exit nonzero. A TRUE POSITIVE
+counts as completed once its report is attached, including when its fix PR is
+skipped, blocked pending evidence (`pull_request.status: "blocked"` with
+`unverified: true`), or not prepared because its validated evidence got no valid
+patch (`"blocked"` with `unverified: false`; the runner prints a `!` warning).
+The confirmed (not unverified) evidence still failing validation after the
+follow-ups, or a fix PR publication error, clears completion and makes the
+batch exit nonzero.
 
 ## One-time setup
 
@@ -556,7 +563,7 @@ two evidence follow-ups on the same checkout. The reviewer receives the original
 AVIT and scanner context, bounded source excerpts, the exact gaps, and the prior
 draft as untrusted evidence. Threatlint requests a unified diff only after the
 true-positive review passes the evidence checks, with up to two follow-ups to
-prepare or repair the patch.
+prepare or repair the patch. Secrets findings skip this step.
 
 Preparation requires a non-conservative `CONFIRMED` true positive, substantive
 evidence and exploit/exposure reasoning, source references that exist in the
@@ -612,9 +619,17 @@ use that configured host. See [GitHub App setup](github-app.md).
 If further investigation disproves the claim, the final false-positive report
 follows the closure and rule-tuning flow. For a true positive that remains
 unverified, successful attachment completes the review, and Threatlint shows the
-fix PR as blocked with its remaining evidence gaps. If Threatlint confirms a
-finding and patch validation or publication fails, it reports the fix error
-alongside the completed ServiceNow work. Unsupported SCM providers or
+fix PR as blocked with its remaining evidence gaps. A Secrets finding whose
+evidence passes the checks never gets a fix PR: the remediation is revoking and
+rotating the credential and removing it from source and Git history, and a
+patch would have to reproduce the credential, so Threatlint shows the fix PR as
+skipped with that reason. If another finding's evidence passes but the patch
+follow-ups cannot produce a validated patch, the report stays attached, the
+AVIT stays open, and the item ends with the warning **Fix PR not prepared**
+(counted as noted in the Workbench; a `!` warning line in headless runs). If the evidence of a confirmed finding still fails
+validation after its follow-ups, or fix PR publication fails, Threatlint
+reports the error alongside the completed ServiceNow work. Unsupported SCM
+providers or
 checkouts without the exact reviewed Git branch produce an explicit skip. The
 workflow never merges a PR.
 
@@ -666,6 +681,7 @@ not treated as citations.
 | Wrong/missing repository or branch | Check AVIT form fields, per-organization credentials, rename/default-branch messages, and actual checkout scope. |
 | Semgrep unchanged / no match | Check deployment, original project name, file, rule, and flagged line. Do not broaden suppression to make it match. |
 | Rule not tuned | Check the validator's diagnostic and include a matching and a nonmatching fixture for the exact tuned rule. |
+| Fix PR not prepared | The report is attached and the AVIT left open. Fix the issues named in the detail by hand, or rerun the AVIT after the checkout changes. |
 | ServiceNow succeeded, Semgrep failed | Review the recorded tracker outcome and reconcile the affected finding IDs in Semgrep before making further changes. |
 | Need a work note only | `threatlint avit note <AVIT> --message "Reason" --yes` leaves state unchanged. |
 | ADO repository appears deleted | `threatlint avit close-removed <AVIT> --yes` checks the credential-visible repository list before closing with “Closed by Threatlint, repo removed.” No report is attached. Access/network failures are not proof of deletion; restricted visibility remains a review concern. |

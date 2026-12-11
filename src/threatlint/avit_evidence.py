@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .avit_pr import _SECRET, _SHA, _git, _patch, _path, _prepare
+from .avit_pr import SECRETS_FIX_SKIPPED, _SECRET, _SHA, _git, _patch, _path, _prepare
 from .avit_report import ResolveError, needs_confirmation, verdict_for
 from .finding_review import report_fields, report_section
 
@@ -183,6 +183,9 @@ def assess_review(avit: str, report: str, checkout: str, target: dict) -> dict:
         if evidence.unverified:
             result["unverified"] = True
         return result
+    if target.get("kind") == "secrets":
+        # The evidence checks above still run; only the patch phase, which can never succeed, is skipped.
+        return _result("skipped", [SECRETS_FIX_SKIPPED])
 
     issues = fix_evidence_issues(report)
     try:

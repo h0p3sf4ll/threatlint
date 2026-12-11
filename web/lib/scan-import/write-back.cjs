@@ -309,6 +309,20 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   const followUp =
     actual.status === 'semgrep_followup' && typeof actual.reason === 'string' ? actual.reason : '';
   if (followUp) details.push(`Semgrep follow-up logged for repair later: ${followUp}`);
+  // A true positive's fix PR is optional once its report is attached: a skipped one (a Secrets finding) is a note,
+  // and one blocked without unverified evidence (no validated patch after the follow-ups) is a warning.
+  const fix =
+    !fp && typeof actual.pull_request?.reason === 'string' && actual.pull_request.reason.trim()
+      ? actual.pull_request
+      : null;
+  const fixWarning = fix?.status === 'blocked' && !actual.unverified;
+  if (fix?.status === 'blocked')
+    details.push(
+      actual.unverified
+        ? `Fix PR blocked pending evidence: ${fix.reason}`
+        : `Fix PR not prepared: ${fix.reason}`,
+    );
+  else if (fix?.status === 'skipped') details.push(`Fix PR: ${fix.reason}`);
   return {
     avit,
     disposition: actual.disposition,
@@ -320,6 +334,7 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
     detail: details.join(' '),
     tuned: outcome.tuned,
     scannerWarning: Boolean(triage || followUp || (fp && actual.kind !== 'sca' && !outcome.tuned)),
+    ...(fixWarning ? { fixPrWarning: true } : {}),
   };
 }
 

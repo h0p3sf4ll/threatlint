@@ -326,8 +326,11 @@ function falsePositiveResolution({ code, outcome, tuning }) {
 }
 
 /**
- * What a resolved true positive (exit 0) says about its fix PR: a refinement blocks it (terminal information when
- * the evidence is unverified, else a terminal error); a skipped preparation is a non-terminal note; else none.
+ * What a resolved true positive (exit 0) says about its fix PR: a refinement blocks it, as terminal information when
+ * the evidence is unverified, the terminal warning fix-not-prepared when the evidence passed but the patch follow-ups
+ * produced no valid patch (the report is attached and the AVIT left open, only the automatic fix is missing), and a
+ * terminal error when the evidence itself still fails validation; a skipped preparation, such as a Secrets finding
+ * that rotation remediates, is a non-terminal note; else none.
  */
 function truePositivePullRequest({ code, disposition, preparation }) {
   if (code !== 0 || disposition !== 'TRUE POSITIVE') return null;
@@ -345,7 +348,7 @@ function truePositivePullRequest({ code, disposition, preparation }) {
         }
       : {
           terminal: true,
-          stage: 'error',
+          stage: preparation.phase === 'patch' ? 'fix-not-prepared' : 'error',
           detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
           pullRequest,
         };

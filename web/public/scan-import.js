@@ -595,11 +595,20 @@
                   .join(' · '),
           ),
         );
+      // A posted review can still carry a warning (a rule not tuned, a fix PR not prepared): it is not a clean success.
+      const warned = actions.some(
+        action =>
+          action && typeof action === 'object' && (action.fixPrWarning || action.scannerWarning),
+      );
       result.replaceChildren(
         el(
           'p',
-          `field-note small ${response.ok === false ? 'fp-status-warn' : 'fp-status-ok'}`,
-          response.ok === false ? `Review the outcome for ${number}.` : `Posted to ${number}.`,
+          `field-note small ${response.ok === false || warned ? 'fp-status-warn' : 'fp-status-ok'}`,
+          response.ok === false
+            ? `Review the outcome for ${number}.`
+            : warned
+              ? `Posted to ${number}. Review the warnings below.`
+              : `Posted to ${number}.`,
         ),
         list,
       );

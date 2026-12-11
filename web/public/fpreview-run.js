@@ -26,6 +26,7 @@
     'fix-pr': 'Opening fix PR',
     'rule-not-tuned': 'Rule not tuned',
     'triage-not-applied': 'Triage not applied',
+    'fix-not-prepared': 'Fix PR not prepared',
     done: 'Done',
     info: 'Info',
     blocked: 'Blocked',
@@ -548,8 +549,9 @@
               ? 'error'
               : event.stage === 'info'
                 ? 'info'
-                : ['blocked', 'rule-not-tuned', 'triage-not-applied'].includes(event.stage) ||
-                    event.action === 'warning'
+                : ['blocked', 'rule-not-tuned', 'triage-not-applied', 'fix-not-prepared'].includes(
+                      event.stage,
+                    ) || event.action === 'warning'
                   ? 'warning'
                   : event.action || (event.done && event.stage === 'done')
                     ? 'success'

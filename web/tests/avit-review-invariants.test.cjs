@@ -703,11 +703,13 @@ describe('Feature: evidence and patch follow-ups keep their limits and messages'
     );
   });
 
-  for (const [phase, action] of [
-    ['evidence', 'Investigating the finding evidence'],
-    ['patch', 'Preparing the proposed fix'],
+  // Evidence that still fails validation leaves an unvalidated report attached: an error. Validated evidence without
+  // a valid patch only lacks the automatic fix: the fix-not-prepared warning, counted with its open AVIT.
+  for (const [phase, action, stage, result] of [
+    ['evidence', 'Investigating the finding evidence', 'error', 'error'],
+    ['patch', 'Preparing the proposed fix', 'fix-not-prepared', 'noted'],
   ])
-    it(`Scenario: Given ${phase} refinement every time, when follow-ups run, then two run, the third refine falls through and the fix PR is blocked`, async t => {
+    it(`Scenario: Given ${phase} refinement every time, when follow-ups run, then two run, the third refine falls through and the fix PR ends as ${stage}`, async t => {
       const f = fixture(t, { ...fixable, cli: { 'prepare-fix': () => refine({ phase }) } });
       await f.run();
       const followups = f.items().filter(event => event.phase === phase);
@@ -723,7 +725,8 @@ describe('Feature: evidence and patch follow-ups keep their limits and messages'
       assert.equal(f.command('prepare-fix').length, 3);
       assert.equal(f.command('fix-pr').length, 0);
       const done = terminal(f);
-      assert.equal(done.stage, 'error');
+      assert.equal(done.stage, stage);
+      assert.equal(done.result, result);
       assert.equal(
         done.detail,
         'Report attached, but evidence investigation could not produce a validated fix: Caller unchecked • Sink unclear',

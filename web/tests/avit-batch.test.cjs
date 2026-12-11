@@ -191,6 +191,7 @@ describe('False positive review batch', () => {
     modelHook = null,
     checkoutOverride = {};
   const preparedReports = [],
+    preparedTargets = [],
     tuningDrafts = [],
     resolvedReports = [];
   const taskAvits = {};
@@ -245,7 +246,7 @@ describe('False positive review batch', () => {
         fs.writeFileSync(path.join(dir, 'app.yaml'), `name: svc\nAPI_KEY: "${SECRET}"\n`);
         return {
           code: 0,
-          stdout: `✓ Checked out\n${JSON.stringify({ kind: 'secrets', name: 'svc', branch: 'main', file_path: 'app.yaml', ...(prScm ? { scm: prScm, organization: 'contoso', project: 'project' } : {}), ...checkoutOverride })}\n`,
+          stdout: `✓ Checked out\n${JSON.stringify({ kind: 'sast', name: 'svc', branch: 'main', file_path: 'app.yaml', ...(prScm ? { scm: prScm, organization: 'contoso', project: 'project' } : {}), ...checkoutOverride })}\n`,
           stderr: '',
         };
       }
@@ -270,6 +271,9 @@ describe('False positive review batch', () => {
           avit,
         );
         preparedReports.push(md);
+        preparedTargets.push(
+          JSON.parse(fs.readFileSync(args[args.indexOf('--target') + 1], 'utf8')),
+        );
         const result = preparationResults.shift() || { status: 'ready', issues: [], prompt: '' };
         return Object.hasOwn(result, 'code')
           ? result
@@ -635,6 +639,7 @@ describe('False positive review batch', () => {
   const setupRefinement = (t, scm = 'github') => {
     calls.length = 0;
     preparedReports.length = 0;
+    preparedTargets.length = 0;
     tuningDrafts.length = 0;
     resolvedReports.length = 0;
     prScm = scm;
@@ -656,6 +661,7 @@ describe('False positive review batch', () => {
       checkoutOverride = {};
       calls.length = 0;
       preparedReports.length = 0;
+      preparedTargets.length = 0;
       tuningDrafts.length = 0;
       resolvedReports.length = 0;
     });
@@ -800,7 +806,7 @@ describe('False positive review batch', () => {
     assert.equal(calls.find(args => args[1] === 'resolve').includes('--keep-checkout'), false);
   });
 
-  it('keeps an invalid fix for a confirmed true positive as an error after the patch attempts', async t => {
+  it('ends a confirmed true positive whose fix stays invalid after the patch attempts with the fix-not-prepared warning', async t => {
     setupRefinement(t);
     const firstModel = modelCalls.length;
     const blocked = preparePatch('Patch does not apply');
@@ -808,9 +814,11 @@ describe('False positive review batch', () => {
     const events = await runBatch(TP);
     const final = events.find(event => event.avit === TP && event.done);
     assert.equal(modelCalls.length - firstModel, 3);
-    assert.equal(final.stage, 'error');
-    assert.equal(final.result, 'error');
+    // ServiceNow already holds the report and the open AVIT, so only the automatic fix is missing: a warning.
+    assert.equal(final.stage, 'fix-not-prepared');
+    assert.equal(final.result, 'noted');
     assert.equal(final.outcome.attached, true);
+    assert.equal(final.outcome.leftOpen, true);
     assert.deepEqual(final.outcome.pullRequest, {
       status: 'blocked',
       reason: 'Patch does not apply',
@@ -819,6 +827,33 @@ describe('False positive review batch', () => {
       calls.some(args => args[1] === 'fix-pr'),
       false,
     );
+  });
+
+  it('passes the Secrets kind to prepare-fix and ends a skipped Secrets fix as done with a note, never an error', async t => {
+    setupRefinement(t, 'azure-devops');
+    checkoutOverride = { kind: 'secrets' };
+    const firstModel = modelCalls.length;
+    // A skipped preparation shaped like the one assess_review returns for a Secrets true positive: no patch phase.
+    const reason =
+      'A confirmed Secrets finding is remediated by revoking and rotating the credential; no automatic fix PR is prepared';
+    preparationResults = [{ status: 'skipped', issues: [reason], prompt: '' }];
+    const events = await runBatch(TP);
+    const final = events.find(event => event.avit === TP && event.done);
+    assert.equal(preparedTargets.length, 1);
+    assert.equal(preparedTargets[0].kind, 'secrets');
+    assert.equal(modelCalls.length - firstModel, 1, 'no patch follow-ups');
+    assert.equal(
+      events.some(event => event.avit === TP && event.phase === 'patch'),
+      false,
+    );
+    assert.equal(final.stage, 'done');
+    assert.equal(final.result, 'noted');
+    assert.deepEqual(final.outcome.pullRequest, { status: 'skipped', reason });
+    assert.equal(
+      calls.some(args => args[1] === 'fix-pr'),
+      false,
+    );
+    assert.equal(calls.find(args => args[1] === 'resolve').includes('--keep-checkout'), false);
   });
 
   it('allows evidence investigation to prove a false positive and follows the normal closure and tuning path', async t => {
@@ -1600,6 +1635,14 @@ describe('False positive review batch', () => {
     assert.deepEqual(plan.skipped, ['AVIT0000008']);
     assert.equal(terminalResult('done', { outcome: { closed: true } }), 'closed');
     assert.equal(terminalResult('done', { outcome: { leftOpen: true } }), 'noted');
+    // The fix-PR warning counts with its ServiceNow outcome (left open), never as an error.
+    assert.equal(
+      terminalResult('fix-not-prepared', {
+        disposition: 'TRUE POSITIVE',
+        outcome: { attached: true, leftOpen: true, closed: false },
+      }),
+      'noted',
+    );
     assert.equal(terminalResult('out-of-scope'), 'skipped');
     assert.equal(terminalResult('error'), 'error');
     assert.deepEqual(

@@ -37,6 +37,13 @@ _SECRET = re.compile(
     r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
     r"|(?i:(?:password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w.-]*[\"']?\s*[:=]\s*[\"'][A-Za-z0-9+/=._~-]{16,}[\"'])"
 )
+# A diff that removes a hardcoded credential must repeat it on its removed lines, which the reviewer may never
+# write, and removing it from HEAD leaves it in Git history: a confirmed Secrets finding gets no source-fix PR.
+SECRETS_FIX_SKIPPED = (
+    "A confirmed Secrets finding is remediated by revoking and rotating the credential, loading it from a "
+    "secret store, and removing it from source and Git history; no automatic fix PR is prepared because "
+    "its patch would have to reproduce the credential"
+)
 
 
 def _skip(reason: str) -> dict:
@@ -494,6 +501,8 @@ def create_fix_pr(
     verdict = verdict_for(report, avit)
     if verdict["disposition"] != "TRUE POSITIVE":
         return _skip("False positives do not require a source-fix PR")
+    if target.get("kind") == "secrets":
+        return _skip(SECRETS_FIX_SKIPPED)
     if is_conservative(verdict):
         return _skip(
             "The report marks this TRUE POSITIVE as unverified (conservative default); no automatic fix PR was opened"
