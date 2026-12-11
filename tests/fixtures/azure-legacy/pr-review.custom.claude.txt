@@ -1,0 +1,40 @@
+# azure-pipelines/pr-review.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "threatlintRepository": "threatlint"}
+
+=== step 4: Run PR security review (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "custom-model-1"
+system: "You are an expert application security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | ## Changed Files
+  | src/app.py
+  |
+  | ## Diff
+  | ```diff
+  | diff --git a/src/app.py b/src/app.py
+  | index b376c99..9fecb17 100644
+  | --- a/src/app.py
+  | +++ b/src/app.py
+  | @@ -1 +1 @@
+  | -print('hello')
+  | +print('hello, reviewer')
+  |
+  | ```
+  |
+  |
+  | Produce a two-tier Markdown security code review (TIER 1 executive summary with
+  | Change Risk Level CRITICAL/HIGH/MEDIUM/LOW/CLEAN, Finding Summary table,
+  | Top Issues, Merge Recommendation BLOCK/MERGE WITH ACTION/MERGE;
+  | TIER 2 technical findings with [CR-NNN] finding blocks each including
+  | Severity, Confidence, OWASP, CWE, Evidence, Exploit Path, Impact, Mitigation
+  | with before/after code snippets, Test Case).
+  | Only report security regressions and missing controls.
+report:
+  | FAKE REPORT
+  |

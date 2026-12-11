@@ -40,12 +40,19 @@ jobs:
     timeoutInMinutes: 30
 
     steps:
+      # The job token is not kept in .git/config: only the push step holds it (see below).
       - checkout: self
-        persistCredentials: true
+        persistCredentials: false
         fetchDepth: 0
 
-      - script: pip install anthropic
+      # A refused model name fails this first script; the fix step has no condition of its own, so
+      # its implicit succeeded() keeps it from starting.
+      - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
+          pip install anthropic
         displayName: Install Anthropic SDK
+        env:
+          TL_MODEL: ${{ parameters.model }}
 
       - task: DownloadPipelineArtifact@2
         displayName: Download AppSec report artifact
@@ -55,19 +62,32 @@ jobs:
           targetPath: $(Agent.TempDirectory)/appsec-reports
 
       - script: |
-          BRANCH="appsec/auto-fix-$(Build.BuildId)"
+          BRANCH="appsec/auto-fix-$BUILD_BUILDID"
           git checkout -b "$BRANCH"
           echo "##vso[task.setvariable variable=FIX_BRANCH]$BRANCH"
         displayName: Create fix branch
 
       - script: |
           python3 - << 'PYEOF'
+          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+          # The line above takes the working directory, the caller's checkout, off sys.path: a module
+          # it holds (anthropic.py, subprocess.py) must not run with the API key. Not python3 -I, which
+          # would also drop the user site, where pip may have installed anthropic.
           import os, glob, subprocess
           import anthropic
 
+          def inside_checkout(path):
+              # A file the checkout holds, neither a link nor under one: a committed link (README.md to
+              # /proc/self/environ, or into .git) would put that file into the prompt and the report.
+              here = os.path.realpath('.')
+              parts = os.path.normpath(path).split(os.sep)
+              links = [os.path.islink(os.path.join(*parts[:n])) for n in range(1, len(parts) + 1)]
+              inside = os.path.realpath(path).startswith(here + os.sep)
+              return os.path.isfile(path) and inside and not any(links)
+
           reports_dir = os.path.join(os.environ['AGENT_TEMPDIRECTORY'], 'appsec-reports')
-          finding_ids = '${{ parameters.findingIds }}'
-          target_severity = '${{ parameters.targetSeverity }}'
+          finding_ids = os.environ.get('TL_FINDING_IDS', '')
+          target_severity = os.environ.get('TL_TARGET_SEVERITY', '')
 
           report_content = ''
           for fpath in glob.glob(os.path.join(reports_dir, '*.md')):
@@ -81,7 +101,7 @@ jobs:
           files = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout[:3000]
           source_context = ''
           for fname in ['package.json', 'requirements.txt', 'go.mod']:
-              if os.path.isfile(fname):
+              if inside_checkout(fname):
                   with open(fname, errors='replace') as f:
                       source_context += f"\n\n## {fname}\n```\n{f.read(2000)}\n```"
 
@@ -123,7 +143,7 @@ jobs:
 
           client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
           message = client.messages.create(
-              model='${{ parameters.model }}' or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              model=os.environ.get('TL_MODEL', '') or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
               max_tokens=8192,
               system='You are an expert security engineer implementing security fixes.',
               messages=[{'role': 'user', 'content': prompt}]
@@ -133,13 +153,19 @@ jobs:
               f.write(response)
           subprocess.run(['git', 'add', '-u'], check=True)
           subprocess.run(['git', 'add', 'CHANGES.md'], check=True)
-          print("Fix step complete.")
-          print(response[:2000])
+          # The reply is not printed: Azure would run any ##vso[ logging command in it.
+          print("Fix step complete. The model's reply is in CHANGES.md.")
           PYEOF
         displayName: Apply AI-assisted fixes
+        target:
+          settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           AGENT_TEMPDIRECTORY: $(Agent.TempDirectory)
+          TL_FINDING_IDS: ${{ parameters.findingIds }}
+          TL_TARGET_SEVERITY: ${{ parameters.targetSeverity }}
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
           STAGED=$(git diff --cached --name-only)
@@ -150,38 +176,115 @@ jobs:
           git config user.name "AppSec Auto-Fix"
           git commit -m "fix(appsec): automated remediation of security findings
 
-          Applied by appsec-auto-fix template (Build $(Build.BuildId)).
+          Applied by appsec-auto-fix template (Build $BUILD_BUILDID).
           Human review required before merge."
           echo "##vso[task.setvariable variable=HAS_CHANGES]true"
         displayName: Commit fixes
 
       - script: |
-          if [ "$(HAS_CHANGES)" != "true" ]; then
+          if [ "${HAS_CHANGES:-}" != "true" ]; then
             echo "No changes — skipping push and PR."; exit 0
           fi
-          git push origin "$(FIX_BRANCH)"
+          python3 - << 'PYEOF'
+          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+          # The line above takes the working directory, the caller's checkout, off sys.path: a module
+          # it holds must not run with the job token in the environment.
+          import os, re, subprocess, sys, tempfile
+
+          # FIX_BRANCH is the name the fix-branch step made, or the push stops.
+          branch = os.environ.get('FIX_BRANCH', '')
+          if not re.fullmatch(r'appsec/auto-fix-[0-9]+', branch):
+              print('##vso[task.logissue type=error]Unexpected fix branch name; nothing was pushed.')
+              sys.exit(1)
+          if os.environ.get('BUILD_REPOSITORY_PROVIDER') != 'TfsGit':
+              print('##vso[task.logissue type=error]auto-fix pushes and opens pull requests on Azure Repos only'
+                    ' (Build.Repository.Provider is not TfsGit); nothing was pushed. CHANGES.md is published as the'
+                    ' changes artifact.')
+              sys.exit(1)
+          token = os.environ.pop('SYSTEM_ACCESSTOKEN')
+          remote = os.environ['BUILD_REPOSITORY_URI']
+          ref = f'refs/heads/{branch}'
+          with tempfile.TemporaryDirectory() as clean:
+              # Earlier steps could write hooks, core.hooksPath, url.*.insteadOf or credential.helper
+              # into the checkout, ~/.gitconfig or the XDG config. The branch is copied into a fresh
+              # bare repository and pushed from there, with no system, user or checkout config, no
+              # hooks, and the token only in the push's own environment, as an extra header scoped to
+              # this repository's URL. GIT_CONFIG_COUNT needs git 2.31 or later.
+              env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+              env.update(HOME=clean, XDG_CONFIG_HOME=clean, GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+              bare = os.path.join(clean, 'push.git')
+              subprocess.run(['git', 'init', '-q', '--bare', '--template=', bare], env=env, check=True)
+              subprocess.run(['git', '-C', bare, 'fetch', '-q', '--no-tags', os.getcwd(), f'{ref}:{ref}'],
+                             env=env, check=True)
+              env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0=f'http.{remote}.extraheader',
+                         GIT_CONFIG_VALUE_0=f'AUTHORIZATION: bearer {token}')
+              subprocess.run(['git', '-C', bare, '-c', 'core.hooksPath=/dev/null', 'push', '--no-verify', '-q',
+                              remote, f'{ref}:{ref}'], env=env, check=True)
+          PYEOF
         displayName: Push fix branch
         condition: eq(variables['HAS_CHANGES'], 'true')
+        env:
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
       - script: |
-          if [ "$(HAS_CHANGES)" != "true" ]; then exit 0; fi
-          # Create pull request via Azure DevOps REST API
-          PR_TITLE="fix(appsec): automated security remediation (Build $(Build.BuildId))"
-          PR_BODY="## Automated AppSec Remediation\n\nThis PR was automatically generated by the appsec-auto-fix pipeline template.\n\n**Human review and approval is required before merging.**\n\nSee CHANGES.md for a list of findings addressed.\n\n---\n*Generated by threatlint appsec-auto-fix — Build $(Build.BuildId)*"
+          if [ "${HAS_CHANGES:-}" != "true" ]; then exit 0; fi
+          # Create the pull request via the Azure DevOps REST API.
+          python3 - << 'PYEOF'
+          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+          # The line above takes the working directory, the caller's checkout, off sys.path: a json.py
+          # or urllib/ it holds must not run with the job token in the environment.
+          import json, os, re, sys, urllib.error, urllib.request
 
-          curl -s -X POST \
-            "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_apis/git/repositories/$(Build.Repository.ID)/pullrequests?api-version=7.1" \
-            -H "Authorization: Bearer $(System.AccessToken)" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"title\": \"$PR_TITLE\",
-              \"description\": \"$PR_BODY\",
-              \"sourceRefName\": \"refs/heads/$(FIX_BRANCH)\",
-              \"targetRefName\": \"refs/heads/${{ parameters.baseBranch }}\",
-              \"isDraft\": false
-            }" | python3 -c "import sys,json; r=json.load(sys.stdin); print('PR created:', r.get('pullRequestId','?'), r.get('url',''))"
+          if not re.fullmatch(r'appsec/auto-fix-[0-9]+', os.environ.get('FIX_BRANCH', '')):
+              print('##vso[task.logissue type=error]Unexpected fix branch name; nothing was proposed.')
+              sys.exit(1)
+          if os.environ.get('BUILD_REPOSITORY_PROVIDER') != 'TfsGit':
+              print('##vso[task.logissue type=error]auto-fix pushes and opens pull requests on Azure Repos only'
+                    ' (Build.Repository.Provider is not TfsGit); nothing was proposed. CHANGES.md is published as the'
+                    ' changes artifact.')
+              sys.exit(1)
+          build = os.environ['BUILD_BUILDID']
+          url = (f"{os.environ['SYSTEM_TEAMFOUNDATIONCOLLECTIONURI']}{os.environ['SYSTEM_TEAMPROJECT']}"
+                 f"/_apis/git/repositories/{os.environ['BUILD_REPOSITORY_ID']}/pullrequests?api-version=7.1")
+          payload = json.dumps({
+              'title': f'fix(appsec): automated security remediation (Build {build})',
+              'description': (
+                  '## Automated AppSec Remediation\n\nThis PR was automatically generated by the'
+                  ' appsec-auto-fix pipeline template.\n\n**Human review and approval is required'
+                  ' before merging.**\n\nSee CHANGES.md for a list of findings addressed.\n\n---\n'
+                  f'*Generated by threatlint appsec-auto-fix — Build {build}*'),
+              'sourceRefName': f"refs/heads/{os.environ['FIX_BRANCH']}",
+              'targetRefName': f"refs/heads/{os.environ['TL_BASE_BRANCH']}",
+              'isDraft': False,
+          }).encode()
+          request = urllib.request.Request(url, data=payload, method='POST', headers={
+              'Authorization': f"Bearer {os.environ['SYSTEM_ACCESSTOKEN']}", 'Content-Type': 'application/json'})
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              # Refuses every redirect: urllib would resend the job token to wherever it points.
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          REFUSALS = {
+              401: 'the build service may not create pull requests here (Contribute to pull requests)',
+              403: 'the build service may not create pull requests here (Contribute to pull requests)',
+              404: 'the repository or a branch was not found in this project',
+              409: 'an active pull request for this branch already exists',
+          }
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
+                  created = json.load(response)
+          except urllib.error.HTTPError as error:
+              reason = REFUSALS.get(error.code, 'Azure DevOps refused the request')
+              print(f'##vso[task.logissue type=error]Pull request not created: HTTP {error.code}, {reason}.')
+              sys.exit(1)
+          print('PR created:', created.get('pullRequestId', '?'), created.get('url', ''))
+          PYEOF
         displayName: Create pull request
         condition: eq(variables['HAS_CHANGES'], 'true')
+        env:
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          TL_BASE_BRANCH: ${{ parameters.baseBranch }}
 
       - publish: CHANGES.md
         artifact: appsec-auto-fix-changes-$(Build.BuildId)

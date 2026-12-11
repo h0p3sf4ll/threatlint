@@ -23,6 +23,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
+from test_ci_azure_per_agent_surface import INTERNAL_TEMPLATE, composed_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<reviewed-commit-sha>"
@@ -45,6 +46,11 @@ class Variant:
     declares: tuple = ()
 
     def text(self):
+        # An Azure per-agent pipeline that wraps templates/internal-per-agent-job.yml is read
+        # with the template written out in place of its job, as Azure compiles it, so every
+        # contract and DRIFT row holds for what the caller runs, not for the wrapper's text.
+        if self.kind == "azure":
+            return composed_text(ROOT / self.path)
         return (ROOT / self.path).read_text(encoding="utf-8")
 
 
@@ -68,7 +74,7 @@ LEGACY = tuple(f"azure-{stem}" for stem in LEGACY_REPORT_SLUGS)
 
 def _legacy(stem):
     declares = ("provider", "gate", "fail_on")
-    traits = ("appsec-artifacts", "literal-mode")
+    traits = ("appsec-artifacts", "literal-mode", "runs-in-checkout")
     return Variant(f"azure-{stem}", f"azure-pipelines/{stem}.yml", "azure", traits, declares)
 
 
@@ -105,7 +111,10 @@ VARIANTS = [
         "azure-steps",
         "azure-pipelines/templates/threatlint-steps.yml",
         "azure",
-        ("names-reports", "runs-claude", "validates-agent"),
+        # Its resolve and comment steps run in the default working directory (s/, or s/source with
+        # a custom self path: unverified): it holds what the caller checked out there, and it is
+        # where the agent (Bash allowed) runs by default.
+        ("names-reports", "runs-claude", "validates-agent", "runs-in-checkout"),
         CORE + ("max_turns", "claude_version"),
     ),
     Variant(
@@ -119,7 +128,9 @@ VARIANTS = [
         "azure-pr-chat",
         "azure-pipelines/templates/threatlint-pr-chat.yml",
         "azure",
-        ("no-agents",),
+        # Its step runs in the default working directory, which holds whatever the caller checked
+        # out there: the documented caller checks out only Threatlint, but nothing enforces it.
+        ("no-agents", "runs-in-checkout"),
         ("provider",),
     ),
     Variant(
@@ -130,7 +141,10 @@ VARIANTS = [
         ("provider", "gate", "fail_on"),
     ),
     Variant(
-        "azure-auto-fix", "azure-pipelines/auto-fix.yml", "azure", ("appsec-artifacts", "no-agents")
+        "azure-auto-fix",
+        "azure-pipelines/auto-fix.yml",
+        "azure",
+        ("appsec-artifacts", "no-agents", "runs-in-checkout"),
     ),
     *(_legacy(stem) for stem in LEGACY_REPORT_SLUGS),
     Variant(
@@ -650,6 +664,219 @@ def script_root_problems(text):
     return sorted(f"runs {script}" for script in scripts if not script.startswith(SCRIPT_ROOTS))
 
 
+# The first line of a program that python3 reads from stdin or from -c in the caller's checkout.
+# For such a program Python puts the working directory first on sys.path, so without this line a
+# module the checkout holds (anthropic.py, subprocess.py, json.py, ...) runs in place of the real
+# one, with the step's API key or token within reach.
+CHECKOUT_GUARD = (
+    "import os, sys; sys.path[:] = [p for p in sys.path if p and not"
+    " (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]"
+)
+# Every python3 command, python3.12 and the like too; its arguments are read as shell words.
+PYTHON3 = re.compile(r"(?<![\w.-])python3(?:\.\d+)?(?![\w.-])")
+# A redirection with its optional file descriptor: `<<'PY'`, `<<<`, `> out.json`, `2>/dev/null`.
+REDIRECTION = re.compile(r"\d*(?:<<<|<<-|<<|<>|>>|>&|<&|>\||<|>)|&>>?")
+# Outside quotes, these end a simple command (a pipe, a list, a subshell, a backtick, the line) or
+# a word.
+COMMAND_END = frozenset("|&;()`\n")
+WORD_END = frozenset(" \t\n|&;()<>`")
+STDIN_PROBLEM = "a python3 - program can import modules from the caller's checkout"
+INLINE_PROBLEM = "a python3 -c program can import modules from the caller's checkout"
+
+
+def _word(text, at):
+    """The shell word that starts at `at`, its quotes and escapes removed, and where it ends."""
+    value = []
+    while at < len(text):
+        char = text[at]
+        if text.startswith("\\\n", at):
+            at += 2  # a continued line
+        elif char == "\\":
+            value.append(text[at + 1 : at + 2])
+            at += 2
+        elif char == "'":
+            end = text.find("'", at + 1)
+            end = len(text) if end < 0 else end
+            value.append(text[at + 1 : end])
+            at = end + 1
+        elif char == '"':
+            at += 1
+            while at < len(text) and text[at] != '"':
+                if text.startswith("\\\n", at):
+                    at += 2
+                    continue
+                if text[at] == "\\" and text[at + 1 : at + 2] in ("$", "`", '"', "\\"):
+                    at += 1
+                value.append(text[at])
+                at += 1
+            at += 1
+        elif text.startswith("$(", at):
+            start, depth = at, 0
+            while at < len(text):
+                depth += {"(": 1, ")": -1}.get(text[at], 0)
+                if text[at] == ")" and depth == 0:
+                    break
+                at += 1
+            value.append(text[start : at + 1])
+            at += 1
+        elif char in WORD_END:
+            break
+        else:
+            value.append(char)
+            at += 1
+    return "".join(value), at
+
+
+def _command(text, at):
+    """The words and redirections (operator, target, end) of the simple command at `at`, up to
+    the first operator, comment or line end outside quotes, and where it stops."""
+    words, redirections = [], []
+    while at < len(text):
+        redirection = REDIRECTION.match(text, at)
+        if text[at] in " \t":
+            at += 1
+        elif text.startswith("\\\n", at):
+            at += 2
+        elif redirection:
+            at = redirection.end()
+            while at < len(text) and text[at] in " \t":
+                at += 1
+            target, at = _word(text, at)
+            redirections.append((redirection[0].lstrip("0123456789"), target, at))
+        elif text[at] in COMMAND_END or text[at] == "#":
+            break
+        else:
+            word, at = _word(text, at)
+            words.append(word)
+    return words, redirections, at
+
+
+def _program(arguments):
+    """Where python3 with these arguments reads its program: ("c", code), ("stdin", ""), or
+    (None, "") for a script by path, a module (-m), no program (-V, --help) or -I.
+
+    Options are read from left to right as Python reads them: the letters after c, m, W or X in a
+    cluster are that option's value, and -W and -X take the next word when nothing is attached."""
+    isolated = False
+    at = 0
+    while at < len(arguments):
+        word = arguments[at]
+        if word == "-" or (word == "--" and at + 1 == len(arguments)):
+            break
+        if word.startswith("--") or not word.startswith("-"):
+            plain = word in ("--version", "--help", "--help-env", "--help-xoptions", "--help-all")
+            if word.startswith("--") and not plain and word != "--":
+                at += 2 if word == "--check-hash-based-pycs" else 1
+                continue
+            return None, ""  # a script by path, or no program at all
+        for column, letter in enumerate(word[1:], start=2):
+            value = word[column:]
+            if letter == "c":
+                code = value or (arguments[at + 1] if at + 1 < len(arguments) else "")
+                return (None, "") if isolated else ("c", code)
+            if letter in "mVh?":
+                return None, ""
+            if letter in "WX":
+                at += 0 if value else 1
+                break
+            isolated = isolated or letter == "I"
+        at += 1
+    return (None, "") if isolated else ("stdin", "")
+
+
+def _heredoc(text, start, delimiter):
+    """The heredoc body that starts at `start`, up to the line that holds only the delimiter,
+    and where that line ends."""
+    body = []
+    while start < len(text):
+        stop = text.find("\n", start)
+        stop = len(text) if stop < 0 else stop
+        line, start = text[start:stop], stop + 1
+        if line.strip() == delimiter:
+            break
+        body.append(line)
+    return "\n".join(body), min(start, len(text))
+
+
+def _in_comment(prefix):
+    """Whether a `#` that starts a word, outside quotes, comes before the end of `prefix`."""
+    quote = None
+    for column, char in enumerate(prefix):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (column == 0 or prefix[column - 1] in " \t"):
+            return True
+    return False
+
+
+# An import statement, the only kind that may follow the guard on its line: `import a.b as c, d`
+# or `from a.b import c as d, e`.
+_IMPORTED = r"[\w.]+(?:\s+as\s+\w+)?"
+IMPORT_STATEMENT = re.compile(
+    rf"import\s+{_IMPORTED}(?:\s*,\s*{_IMPORTED})*"
+    r"|from\s+[\w.]+\s+import\s+\w+(?:\s+as\s+\w+)?(?:\s*,\s*\w+(?:\s+as\s+\w+)?)*"
+)
+
+
+def _guarded(program):
+    """The program's first line of code is the guard, alone or followed on its line by `;` and
+    import statements only. Anything else there could put the checkout back: `<GUARD> + ['']`,
+    `<GUARD> if 0 else list(sys.path)`, `; sys.path.insert(0, '')`, or the same through an alias,
+    `; import sys as s; s.path.insert(0, '')`.
+
+    The checker catches such accidental forms on the guard's own line. It trusts the
+    repository's authors, who review every change to these files, about the lines after it: a
+    later `sys.path.insert(0, '')` is not looked for (a SOUND case records that limit)."""
+    code = [line.strip() for line in program.splitlines() if line.strip()]
+    if not code or not code[0].startswith(CHECKOUT_GUARD):
+        return False
+    rest = code[0][len(CHECKOUT_GUARD) :].strip()
+    if not rest:
+        return True
+    statements = [statement.strip() for statement in rest.split(";")]
+    return statements[0] == "" and all(
+        IMPORT_STATEMENT.fullmatch(statement) for statement in statements[1:] if statement
+    )
+
+
+def checkout_program_problems(text):
+    """Every program python3 reads from stdin (`python3 -`, `python3 <<X`, a pipe, a file, a
+    here-string) or from -c in the caller's checkout first takes the checkout off sys.path, or
+    runs under -I, so that the modules it imports cannot come from there. A script run by path
+    (sys.path[0] is its own folder) and -m (P1-7's rule) are not this checker's.
+
+    Each python3 on a line is read, continued lines joined, as far as the next operator outside
+    quotes; the text of a -c program and the body of a python3 heredoc are Python, not commands.
+    Each unguarded program is one problem."""
+    problems, read_until, python_bodies = [], 0, []
+    for match in PYTHON3.finditer(text):
+        start = match.start()
+        if start < read_until or any(first <= start < last for first, last in python_bodies):
+            continue
+        if _in_comment(text[text.rfind("\n", 0, start) + 1 : start]):
+            continue
+        words, redirections, read_until = _command(text, match.end())
+        stdin = None
+        for operator, target, end in redirections:
+            if operator in ("<<", "<<-"):
+                newline = text.find("\n", end)
+                body_start = len(text) if newline < 0 else newline + 1
+                stdin, body_end = _heredoc(text, body_start, target)
+                python_bodies.append((body_start, body_end))
+            elif operator == "<<<":
+                stdin = target
+            elif operator == "<":
+                stdin = None  # a file, which is no guarded program either
+        kind, code = _program(words)
+        if kind == "c" and not _guarded(code):
+            problems.append(INLINE_PROBLEM)
+        elif kind == "stdin" and not (stdin and _guarded(stdin)):
+            problems.append(STDIN_PROBLEM)
+    return sorted(problems)
+
+
 def tool_problems(text, reference, required=False):
     """The agent gets the same read-only tool list wherever Claude Code is started."""
     tools = set(re.findall(r'--allowedTools "([^"]*)"', text))
@@ -671,6 +898,38 @@ def diff_base_problems(text):
     """
     unverified = UNVERIFIED_PARENT.search(text)
     return ["falls back to HEAD~1 without --quiet --verify"] if unverified else []
+
+
+# A step that runs the model, or prints model, report or caller text. Azure runs every logging
+# command a step prints, so a `##vso[task.setvariable ...]` line in that text would change a job
+# variable for every later step (TL_ROOT, the report, the gate).
+SPEAKS_FOR_OTHERS = re.compile(
+    r"anthropic\.Anthropic\(|@anthropic-ai/claude-code|threatlint detect-xshell"
+    r"|python3 \"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
+)
+SETTABLE = re.compile(r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +settableVariables:")
+# settableVariables limits only ##vso[task.setvariable]; restricted mode refuses most other
+# logging commands (artifact uploads, endpoints and the like) for the step.
+RESTRICTED = re.compile(
+    r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +commands:[ \t]*restricted(?:[ \t]+#.*)?$"
+)
+
+
+def settable_problems(text):
+    """An Azure step that runs the model or prints its, the report's or a caller's text names the
+    variables it may set (`target: settableVariables:`), none where it sets none, and runs in
+    restricted mode (`target: commands: restricted`)."""
+    problems = []
+    for inline, block in nested_blocks(text, "script|bash", item=True):
+        if not SPEAKS_FOR_OTHERS.search(f"{inline}\n{block}"):
+            continue
+        name = re.search(r"(?m)^ *displayName:[ \t]*(\S.*)$", block)
+        name = _scalar(name[1]) if name else "a step"
+        if not SETTABLE.search(block):
+            problems.append(f"{name} can set any variable")
+        if not RESTRICTED.search(block):
+            problems.append(f"{name} may run any logging command")
+    return problems
 
 
 # --- Contracts: which variants each applies to, and its checker --------------------------------
@@ -712,6 +971,14 @@ def _agent_pattern(variant, text):
     return agent_pattern_problems(text, reference, "validates-agent" in variant.traits)
 
 
+def _script_root(variant, text):
+    problems = script_root_problems(text)
+    if "runs-in-checkout" in variant.traits:
+        # Its scripts run in the caller's checkout: inline programs must not import from it.
+        problems += checkout_program_problems(text)
+    return problems
+
+
 def _tools(variant, text):
     reference = re.search(r'--allowedTools "([^"]*)"', runner_text())[1]
     return tool_problems(text, reference, "runs-claude" in variant.traits)
@@ -742,9 +1009,10 @@ CONTRACTS = {
         _kind("github", "azure", "gitlab"),
         lambda v, text: undeclared_references(text, v.kind),
     ),
-    "script-root": (_everywhere, lambda v, text: script_root_problems(text)),
+    "script-root": (_everywhere, _script_root),
     "tools": (_everywhere, _tools),
     "diff-base": (_everywhere, lambda v, text: diff_base_problems(text)),
+    "settable": (_kind("azure"), lambda v, text: settable_problems(text)),
 }
 CASES = [
     (variant.name, contract)
@@ -790,6 +1058,18 @@ DRIFT = {
     ("gitlab-template", "env-only"): ["$[[ inputs.comment ]]"],
     # PR chat goes through appsec_api.py, which also knows lmstudio; the runner does not.
     ("azure-pr-chat", "vocabulary"): ["provider: claude|openai|github-models|lmstudio"],
+    # The allowedAuthors check reads the comment's author with `python3 -c` in the default working
+    # directory, with SYSTEM_ACCESSTOKEN and the provider keys in its env, so a json.py there runs
+    # first. Owner: the package isolation's P1-7b, which gives this line -I.
+    ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
+    # The reply step runs threatlint_chat.py, which prints the model's answer, with no restriction
+    # on the variables it may set or the logging commands it may run. Owner: the decision-9 Part 1
+    # package (P1-7b), which owns this template; the per-agent pipelines and the steps template
+    # already restrict theirs.
+    ("azure-pr-chat", "settable"): [
+        "Threatlint: reply to PR comment can set any variable",
+        "Threatlint: reply to PR comment may run any logging command",
+    ],
     # The detector's own threshold has no "low", and provider "none" runs the detector alone.
     ("azure-detect-xshell", "vocabulary"): [
         "fail_on: none|medium|high|critical",
@@ -797,51 +1077,19 @@ DRIFT = {
     ],
     # Red team is advisory: its gate is off unless the caller sets gateSeverity.
     ("azure-red-team", "defaults"): ["fail_on: '' instead of 'high'"],
-    # auto-fix pushes a branch, so it keeps the checkout credentials. It is the one write-enabled
-    # pipeline, and it pastes caller parameters and the job token into its scripts.
-    ("azure-auto-fix", "credentials"): ["checkout: self sets persistCredentials: true"],
-    ("azure-auto-fix", "secrets"): ["$(System.AccessToken)"],
-    ("azure-auto-fix", "env-only"): [
-        AZURE_MACROS,
-        "${{ parameters.baseBranch }}",
-        "${{ parameters.findingIds }}",
-        "${{ parameters.model }}",
-        "${{ parameters.targetSeverity }}",
-    ],
-}
-# Template parameters the legacy Azure pipelines paste into their scripts, besides the two that
-# all of them paste (model into the provider call, minIssueSeverity into the work-item step).
-LEGACY_PASTED_PARAMETERS = {
-    "azure-compliance-check": ["frameworks"],
-    "azure-detect-xshell": ["failOn"],
-    "azure-red-team": ["target"],
-    "azure-threat-model": ["deep", "target"],
 }
 for _name in LEGACY:
     _slug = LEGACY_REPORT_SLUGS[_name.removeprefix("azure-")]
-    _pasted = sorted(["minIssueSeverity", "model", *LEGACY_PASTED_PARAMETERS.get(_name, [])])
     # They gate on gateSeverity, an upper-case level with no "none", defaulting to CRITICAL
     # (README, "Existing per-agent templates"); the generic templates use failOnSeverity: high.
     DRIFT.setdefault((_name, "defaults"), ["fail_on: 'CRITICAL' instead of 'high'"])
-    # Reports are appsec-<slug>-report.md and appsec-<slug>.sarif in the agent temp directory.
+    # Reports are appsec-<slug>-report.md and appsec-<slug>.sarif in the agent temp directory,
+    # spelled $(Agent.TempDirectory) where Azure reads it and $AGENT_TEMPDIRECTORY in scripts.
     DRIFT[(_name, "reports")] = [
         f"names a report appsec-{_slug}-report.md",
         f"names a report appsec-{_slug}.sarif",
         "keeps reports under $(Agent.TempDirectory)",
-    ]
-    # The work-item step passes the job token as `--token "$(System.AccessToken)"`, a command
-    # line; the generic templates map it into the step's environment instead.
-    DRIFT[(_name, "secrets")] = ["$(System.AccessToken)"]
-    # Parameters and pipeline variables are pasted into the script text instead of reaching it
-    # through `env:`.
-    DRIFT[(_name, "env-only")] = [AZURE_MACROS, *(f"${{{{ parameters.{p} }}}}" for p in _pasted)]
-    # The scripts run from `checkout: self`, the caller's repository: there is no pinned
-    # Threatlint checkout, so these pipelines work only where .github/scripts exists.
-    DRIFT[(_name, "script-root")] = [
-        "runs .github/scripts/appsec_api.py",
-        "runs .github/scripts/create_ado_workitems.py",
-        "runs .github/scripts/gate_report.py",
-        "runs .github/scripts/to_sarif.py",
+        "keeps reports under $AGENT_TEMPDIRECTORY",
     ]
 
 
@@ -885,12 +1133,49 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
 
     listed = {variant.path for variant in VARIANTS}
 
-    # A new CI file joins the table, and so every contract, before it ships.
-    assert on_disk == listed - {
+    # A new CI file joins the table, and so every contract, before it ships. The internal
+    # per-agent template is the one exception: no caller names it, and every contract reads it
+    # through each wrapper that composes it (next scenario). The two reusable workflows are
+    # variants that live outside the folders searched above.
+    reusable_workflows = {
         ".github/workflows/threatlint-reusable.yml",
         ".github/workflows/threatlint-pr-chat.yml",
     }
+    assert on_disk == (listed - reusable_workflows) | {INTERNAL_PATH}
     assert len(BY_NAME) == len(VARIANTS), "variant names must be unique"
+
+
+INTERNAL_PATH = f"azure-pipelines/{INTERNAL_TEMPLATE}"
+WRAPPERS = (
+    "azure-api-security",
+    "azure-auth-review",
+    "azure-cicd-audit",
+    "azure-compliance-check",
+    "azure-dependency-audit",
+    "azure-iac-review",
+    "azure-red-team",
+    "azure-secrets-scan",
+)
+
+
+def test_given_the_internal_per_agent_template_when_a_wrapper_is_read_then_each_contract_sees_the_whole_job():
+    template = (ROOT / INTERNAL_PATH).read_text(encoding="utf-8")
+    job = template[template.index("\njobs:\n") :]
+
+    wrappers = [
+        variant
+        for variant in VARIANTS
+        if f"- template: {INTERNAL_TEMPLATE}" in (ROOT / variant.path).read_text(encoding="utf-8")
+    ]
+
+    assert [variant.name for variant in wrappers] == list(WRAPPERS)
+    for variant in wrappers:
+        composed = variant.text()
+        # Each contract sees the whole job: every line of the template, the expressions filled in.
+        assert composed != (ROOT / variant.path).read_text(encoding="utf-8")
+        assert composed.count("\n") > job.count("\n"), variant.name
+        assert "${{ parameters.jobName }}" not in composed, variant.name
+        assert 'python3 "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
 
 
 def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():
@@ -1363,7 +1648,28 @@ MUTATIONS = [
         "script-root",
         'python3 "$TL_ROOT/.github/scripts/threatlint_chat.py"',
         "python3 .github/scripts/threatlint_chat.py",
-        ["runs .github/scripts/threatlint_chat.py"],
+        ["runs .github/scripts/threatlint_chat.py", INLINE_PROBLEM],
+    ),
+    (
+        "azure-auto-fix",
+        "script-root",
+        CHECKOUT_GUARD + "\n",
+        "",
+        [STDIN_PROBLEM, STDIN_PROBLEM, STDIN_PROBLEM],
+    ),
+    (
+        "azure-pr-review",
+        "script-root",
+        "python3 - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
+        "python3 << 'PYEOF'\n",
+        [STDIN_PROBLEM],
+    ),
+    (
+        "azure-detect-xshell",
+        "script-root",
+        'python3 -E -m pip install --quiet "$TL_ROOT"',
+        "python3 -E -c 'import pip; pip.main()' install --quiet \"$TL_ROOT\"",
+        [INLINE_PROBLEM],
     ),
     (
         "azure-steps",
@@ -1379,6 +1685,38 @@ MUTATIONS = [
         "git rev-parse HEAD~1",
         ["falls back to HEAD~1 without --quiet --verify"],
     ),
+    (
+        "azure-steps",
+        "settable",
+        "      condition: always()\n      target:\n        settableVariables: none",
+        "      condition: always()\n      timeoutInMinutes: 5",
+        [
+            "Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+ can set any variable",
+            "Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+ may run any logging command",
+        ],
+    ),
+    (
+        "azure-red-team",
+        "settable",
+        "        condition: always()\n        target:\n          settableVariables: none",
+        "        condition: always()",
+        [
+            "Gate on severity threshold can set any variable",
+            "Gate on severity threshold may run any logging command",
+        ],
+    ),
+    # Restricted mode alone taken off the model steps: settableVariables stays.
+    (
+        "azure-pr-review",
+        "settable",
+        "\n          commands: restricted  # Azure's restricted set of logging commands",
+        "",
+        [
+            "Run PR security review (Claude) may run any logging command",
+            "Run PR security review (OpenAI / GitHub Models) may run any logging command",
+            "Gate on severity threshold may run any logging command",
+        ],
+    ),
     # threatlint-ref is required with no default; a branch default would be reported again.
     (
         "github-reusable",
@@ -1389,6 +1727,32 @@ MUTATIONS = [
     ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
+    # The pull-request program alone without its guard line.
+    (
+        "azure-auto-fix",
+        "script-root",
+        f"python3 - << 'PYEOF'\n          {CHECKOUT_GUARD}\n          # The line above takes the"
+        " working directory, the caller's checkout, off sys.path: a json.py",
+        "python3 - << 'PYEOF'\n          # a json.py",
+        [STDIN_PROBLEM],
+    ),
+    ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
+    # azure-steps: the mode heredoc without -I, and the comment heredoc without -I and its guard
+    # line, each show one problem.
+    (
+        "azure-steps",
+        "script-root",
+        'mode="$(python3 -I - "$TL_ROOT/',
+        'mode="$(python3 - "$TL_ROOT/',
+        [STDIN_PROBLEM],
+    ),
+    (
+        "azure-steps",
+        "script-root",
+        f"python3 -I - <<'PY'\n        {CHECKOUT_GUARD}\n",
+        "python3 - <<'PY'\n",
+        [STDIN_PROBLEM],
+    ),
 ]
 
 
@@ -1581,6 +1945,164 @@ steps:
       TL_MODEL: ${{ parameters.values }}
 """
 
+# One unguarded program each, in a form that is easy to miss: after another command on its line, a
+# redirection before the heredoc, an option with a separate value, a continued line, option
+# letters that are a value, a versioned interpreter, a backtick substitution or a file on stdin.
+UNSEEN_PROGRAMS = {
+    "a -c program after a script by path on its line": (
+        'python3 "$TL_ROOT/x.py" | python3 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program after an isolated python3 on its line": (
+        'python3 -I --version && echo 1 | python3 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program after a guarded one on its line": (
+        f'python3 -c "{CHECKOUT_GUARD}; import os" && python3 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a heredoc program after a redirection of stdout": (
+        "python3 > out.json <<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a heredoc program after a redirection of stderr": (
+        "python3 2>/dev/null <<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c program after -X and its separate value": (
+        'python3 -X utf8 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a stdin program after -W and its separate value": (
+        "python3 -W ignore - <<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c program on a continued line": ('python3 \\\n  -c "import json"\n', INLINE_PROBLEM),
+    "a -c program after -W with its value attached": (
+        'python3 -Wmodule -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program attached to its option": ("python3 -cimport\\ json\n", INLINE_PROBLEM),
+    "a -c program whose first letter looks like -I": ("python3 -cIMPORT\n", INLINE_PROBLEM),
+    "a -c program run by a versioned python3": (
+        'python3.12 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a program piped into python3 in a backtick substitution": (
+        "x=`cat a.py | python3`\n",
+        STDIN_PROBLEM,
+    ),
+    "a program read from a file on stdin": ("python3 < prog.py\n", STDIN_PROBLEM),
+    "a program in a here-string": ("python3 <<< 'import json'\n", STDIN_PROBLEM),
+    "a heredoc program with no space after its dash": (
+        "python3 -<<'PY'\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c program after -W and its separate value": (
+        'python3 -W ignore -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c program after -X with its value attached": (
+        'python3 -Xutf8 -c "import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a stdin program after a redirection of stderr": (
+        "python3 2>/dev/null - <<PY\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    # The guard counts only as a whole line, or with further statements after a `;`.
+    "a heredoc guard that adds the working directory back": (
+        f"python3 - <<'PY'\n{CHECKOUT_GUARD} + ['']\nimport json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+    "a -c guard that keeps sys.path as it was": (
+        f'python3 -c "{CHECKOUT_GUARD} if 0 else list(sys.path); import json"\n',
+        INLINE_PROBLEM,
+    ),
+    "a -c guard followed by a statement that puts the checkout back": (
+        f"python3 -c \"{CHECKOUT_GUARD}; sys.path.insert(0, ''); import json\"\n",
+        INLINE_PROBLEM,
+    ),
+    # Only import statements may follow it there: sys under another name is still sys.
+    "a heredoc guard followed by an aliased sys that puts the checkout back": (
+        f"python3 - <<'PY'\n{CHECKOUT_GUARD}; import sys as s; s.path.insert(0, '')\n"
+        "import json\nPY\n",
+        STDIN_PROBLEM,
+    ),
+}
+
+# Each kind of step that runs the model or prints its text, with no `target: settableVariables:`.
+UNLIMITED_STEPS = """\
+steps:
+  - script: |
+      python3 - << 'PYEOF'
+      client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+      PYEOF
+    displayName: Run review (Claude)
+  - script: |
+      python3 "$TL_ROOT/.github/scripts/appsec_api.py" --mode pr-review
+    displayName: Run review (OpenAI)
+    target:
+      container: host
+  - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate
+  - script: threatlint detect-xshell scan --path .
+    displayName: 'Detect'
+  - bash: npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt"
+    displayName: "Run Claude Code"
+  - bash: python3 "$TL_ROOT/.github/scripts/threatlint_chat.py" --platform azure-devops
+"""
+LIMITED_STEPS = """\
+steps:
+  - script: |
+      python3 - << 'PYEOF'
+      client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+      PYEOF
+    displayName: Run review (Claude)
+    target:
+      settableVariables: none
+      commands: restricted
+  - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate
+    target:
+      commands: restricted  # the agent's restricted set
+      container: host
+      settableVariables:
+        - GATE_RESULT
+  - script: |
+      if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then exit 1; fi
+      pip install anthropic
+    displayName: Install Anthropic SDK
+  - bash: |
+      spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
+    displayName: Resolve the mode
+"""
+
+
+# Each limits the variables it sets, but not the logging commands it runs: commands: any, a
+# restricted that is only a comment, and restricted under another key than target.
+SETTABLE_ONLY_STEPS = """\
+steps:
+  - script: |
+      python3 - << 'PYEOF'
+      client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+      PYEOF
+    displayName: Run review (Claude)
+    target:
+      settableVariables: none
+      commands: any
+  - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate
+    target:
+      settableVariables: none  # commands: restricted
+  - script: python3 "$TL_ROOT/.github/scripts/appsec_api.py" --mode pr-review
+    displayName: Run review (OpenAI)
+    target:
+      settableVariables: none
+    env:
+      commands: restricted
+"""
+
 
 BROKEN = {
     "an agent the registry does not know": (
@@ -1751,6 +2273,54 @@ BROKEN = {
         lambda: undeclared_references(BROKEN_GITLAB, "gitlab"),
         ["inputs.undeclared"],
     ),
+    "a python3 - program that imports from the caller's checkout": (
+        lambda: checkout_program_problems(
+            "python3 - << 'PYEOF'\nimport os, subprocess\nimport anthropic\nPYEOF\n"
+        ),
+        ["a python3 - program can import modules from the caller's checkout"],
+    ),
+    # One form per fixture, so that a form the checker stops seeing cannot hide behind another.
+    "a heredoc program without the dash": (
+        lambda: checkout_program_problems("python3 <<'PY'\nimport json\nPY\n"),
+        [STDIN_PROBLEM],
+    ),
+    "a heredoc program with arguments and an unquoted delimiter": (
+        lambda: checkout_program_problems(
+            'mode="$(python3 - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<PY\nimport json\nPY\n)"\n'
+        ),
+        [STDIN_PROBLEM],
+    ),
+    "a program piped into python3 -": (
+        lambda: checkout_program_problems("printf 'import json' | python3 -\n"),
+        [STDIN_PROBLEM],
+    ),
+    "a program piped into a bare python3": (
+        lambda: checkout_program_problems("cat x.py | python3\n"),
+        [STDIN_PROBLEM],
+    ),
+    "a python3 -c program that parses a piped answer": (
+        lambda: checkout_program_problems(
+            """curl -s "$URL" | python3 -c "import sys,json; print(json.load(sys.stdin))"\n"""
+        ),
+        [INLINE_PROBLEM],
+    ),
+    "a python3 -u -c program in a command substitution": (
+        lambda: checkout_program_problems(
+            """author="$(python3 -u -c 'import json,os; print(1)')"\n"""
+        ),
+        [INLINE_PROBLEM],
+    ),
+    **{
+        name: (lambda text=text: checkout_program_problems(text), [problem])
+        for name, (text, problem) in UNSEEN_PROGRAMS.items()
+    },
+    "two unguarded programs, each reported": (
+        lambda: checkout_program_problems(
+            "python3 - <<'PY'\nimport json\nPY\npython3 - <<'PY'\nimport json\nPY\n"
+            'python3 -c "import json"\n'
+        ),
+        [STDIN_PROBLEM, STDIN_PROBLEM, INLINE_PROBLEM],
+    ),
     "helper scripts run from the caller's checkout": (
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
@@ -1766,6 +2336,31 @@ BROKEN = {
     "a fallback to a previous commit that may not exist": (
         lambda: diff_base_problems('base="$(git rev-parse HEAD~1 2>/dev/null || echo "$head")"'),
         ["falls back to HEAD~1 without --quiet --verify"],
+    ),
+    "steps that run the model or print its text with no limit on the variables they set": (
+        lambda: settable_problems(UNLIMITED_STEPS),
+        [
+            "Run review (Claude) can set any variable",
+            "Run review (Claude) may run any logging command",
+            "Run review (OpenAI) can set any variable",
+            "Run review (OpenAI) may run any logging command",
+            "Gate can set any variable",
+            "Gate may run any logging command",
+            "Detect can set any variable",
+            "Detect may run any logging command",
+            "Run Claude Code can set any variable",
+            "Run Claude Code may run any logging command",
+            "a step can set any variable",
+            "a step may run any logging command",
+        ],
+    ),
+    "model steps that limit the variables they set but not the logging commands they run": (
+        lambda: settable_problems(SETTABLE_ONLY_STEPS),
+        [
+            "Run review (Claude) may run any logging command",
+            "Gate may run any logging command",
+            "Run review (OpenAI) may run any logging command",
+        ],
     ),
 }
 
@@ -1811,8 +2406,56 @@ SOUND = {
     ),
     "an Azure checkout that drops credentials": lambda: credential_problems(SOUND_AZURE, "azure"),
     "only declared parameters": lambda: undeclared_references(SOUND_AZURE, "azure"),
+    "a python3 - program that first takes the checkout off sys.path": lambda: (
+        checkout_program_problems(
+            f"python3 - << 'PYEOF'\n  {CHECKOUT_GUARD}\n  import anthropic\n  PYEOF\n"
+        )
+    ),
+    "guards followed on their line by import statements only": lambda: (
+        checkout_program_problems(
+            f'python3 -c "{CHECKOUT_GUARD}; import json, os.path as p; from re import fullmatch"\n'
+            f"python3 - <<'PY'\n{CHECKOUT_GUARD};\nimport json\nPY\n"
+        )
+    ),
+    # A documented limit, not a guarantee: the checker trusts the repository's authors about the
+    # lines after the guard (see _guarded), so a later line that puts the checkout back is not
+    # reported. Review catches it; this case fails if the checker starts reading later lines.
+    "a later line that puts the checkout back (trusted to the authors, see _guarded)": lambda: (
+        checkout_program_problems(
+            f"python3 - <<'PY'\n{CHECKOUT_GUARD}\nimport sys\nsys.path.insert(0, '')\n"
+            "import json\nPY\n"
+        )
+    ),
+    "guarded -c and heredoc programs, -I, scripts by path, -m and comments": lambda: (
+        checkout_program_problems(
+            f'curl -s "$URL" | python3 -c "{CHECKOUT_GUARD}; import json"\n'
+            f"python3 <<-PY\n\t{CHECKOUT_GUARD}\n\timport json\n\tPY\n"
+            "python3 -I -c 'import json'\nprintf 'import json' | python3 -I -\n"
+            "python3 -I - \"$TL_ROOT\" <<'PY'\nimport json\nPY\n"
+            'python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT"\n'
+            'python3 -m pip install --quiet "$TL_ROOT"\npython3 --version\n'
+            "  # Not python3 -c, and not python3 - either.\n"
+        )
+    ),
+    "options with values, redirections, continued lines, comments and Python's own text": lambda: (
+        checkout_program_problems(
+            'python3 -X utf8 "$TL_ROOT/x.py"\npython3 -W ignore -m pip --version\n'
+            "python3 -Ic 'import json'\npython3 -X utf8 -I -c 'import json'\n"
+            'python3 > out.txt "$TL_ROOT/x.py"\n'
+            "python3 2>/dev/null -I - <<'PY'\nimport json\nPY\n"
+            'python3 \\\n  -I -c "import json"\n'
+            "python3 -V | python3 -I -c 'import json'\n"
+            "echo hi  # then python3 -c 'import json'\n"
+            'python3.12 "$TL_ROOT/x.py" | python3 -I -\n'
+            f'python3 -c "{CHECKOUT_GUARD}; import json" | python3 "$TL_ROOT/x.py"\n'
+            "python3 -I - <<'PY'\nimport subprocess\nsubprocess.run('python3 -c x', shell=True)\nPY\n"
+        )
+    ),
     "helper scripts from the pinned checkout": lambda: script_root_problems(
         SOUND_AZURE + SOUND_RUNNER_STEP
+    ),
+    "model and report steps that name what they may set, and steps that only check for files": (
+        lambda: settable_problems(LIMITED_STEPS)
     ),
     "a verified fallback, a merge base, and HEAD~1 as a word": lambda: diff_base_problems(
         'base="$(git rev-parse --quiet --verify HEAD~1 || echo "$head")"\n'

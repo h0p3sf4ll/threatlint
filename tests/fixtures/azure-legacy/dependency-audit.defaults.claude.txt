@@ -1,0 +1,75 @@
+# azure-pipelines/dependency-audit.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
+
+=== step 4: Run dependency audit (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "claude-opus-5-5"
+system: "You are an expert supply chain security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  | ## requirements.txt
+  | ```
+  | flask==3.0.0
+  |
+  | ```
+  |
+  | ## pyproject.toml
+  | ```
+  | [project]
+  | name = "synthetic"
+  |
+  | ```
+  |
+  | ## go.mod
+  | ```
+  | module example.test/synthetic
+  |
+  | ```
+  |
+  |
+  | You are performing a dependency supply chain audit of this repository. Produce a
+  | two-tier Markdown dependency audit: TIER 1 with Supply Chain Risk Level, Finding
+  | Summary table, Top Issues, Recommended Actions (update priorities, audit commands);
+  | TIER 2 with Manifests Reviewed table, per-finding [DA-NNN] blocks (Package name@version,
+  | Manifest file:line, Attack Vector CVE/confusion/typosquat/hook/abandoned, Evidence,
+  | Impact, Mitigation with version pin or replacement), Dependency Inventory table,
+  | Recommended Audit Commands.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

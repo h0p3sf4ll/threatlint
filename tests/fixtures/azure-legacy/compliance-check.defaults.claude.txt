@@ -1,0 +1,74 @@
+# azure-pipelines/compliance-check.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": false, "frameworks": "", "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
+
+=== step 4: Run compliance check (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "claude-opus-5-5"
+system: "You are an expert security compliance engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | Frameworks: OWASP ASVS 4.0, PCI-DSS v4.0, HIPAA, SOC 2, ISO 27001:2022, NIST CSF 2.0, CIS Controls v8
+  |
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## README.md
+  | ```
+  | # Synthetic service
+  |
+  | ```
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  | ## requirements.txt
+  | ```
+  | flask==3.0.0
+  |
+  | ```
+  |
+  | ## go.mod
+  | ```
+  | module example.test/synthetic
+  |
+  | ```
+  |
+  |
+  | You are performing a compliance mapping for this repository. Produce a two-tier
+  | Markdown compliance report: TIER 1 with Overall Compliance Posture, Framework Coverage
+  | table (Controls Checked/Failed/Partial/Passed/N/A per framework), Top Compliance Gaps;
+  | TIER 2 with per-finding compliance mapping table (Framework, Control ID, Control Text,
+  | Status FAILED/PARTIAL/PASSED, Gap and Remediation), Remediation Priority by Framework table.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

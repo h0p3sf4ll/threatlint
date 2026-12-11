@@ -1,0 +1,91 @@
+# azure-pipelines/auto-fix.yml, fix step, parameters: custom
+parameters: {"baseBranch": "release", "findingIds": "CR-001,CR-002", "model": "custom-model-1", "reportArtifact": "appsec-pr-report-4241", "targetSeverity": "MEDIUM"}
+
+=== step 5: Apply AI-assisted fixes
+exit: "0"
+stdout:
+  | Fix step complete. The model's reply is in CHANGES.md.
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "custom-model-1"
+system: "You are an expert security engineer implementing security fixes."
+role: "user"
+prompt:
+  | You are an expert security engineer performing remediation.
+  | Focus only on these finding IDs: CR-001,CR-002.
+  |
+  | ## AppSec Reports
+  |
+  |
+  | ---
+  | ## Report: appsec-pr-report.md
+  | # PR review
+  |
+  | #### [CR-001] SQL injection in src/app.py
+  | **Severity**: HIGH
+  |
+  |
+  | ## Repository Files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  | ## requirements.txt
+  | ```
+  | flask==3.0.0
+  |
+  | ```
+  |
+  | ## go.mod
+  | ```
+  | module example.test/synthetic
+  |
+  | ```
+  |
+  | Your task:
+  | 1. Read the relevant source files for each finding.
+  | 2. Implement the minimal, correct fix for each finding.
+  | 3. Write corrected files to disk using their original paths.
+  | 4. Do NOT change logic unrelated to the security findings.
+  | 5. Do NOT add comments referencing this fix or task.
+  | 6. Stage all modified files: run `git add -u` after writing.
+  | 7. Report what you changed in a CHANGES.md file placed at the root.
+  |
+  | Output a CHANGES.md with sections:
+  | ## Findings Fixed
+  | | ID | Title | File | Change Summary |
+  | |---|---|---|---|
+  |
+  | ## Files Modified
+  | (list)
+  |
+  | ## Human Review Required
+  | List any findings that need manual review because the automated fix is uncertain.
+  |
+staged afterwards: ["CHANGES.md"]

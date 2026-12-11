@@ -6,9 +6,10 @@ bitbucket-pipelines/threatlint-shared-pipelines.yml each fetch or check out Thre
 and turn its verdict into the CI system's own build state. These scenarios pin the guards they
 put in front of the fetch, the arguments and prompt the Azure Claude step hands to Claude Code,
 the pull-request comment the Azure template posts and the way the Bitbucket shared pipeline hands
-its mirror token to git. Shell text is run with Git Bash or a POSIX
-bash, with git, python3 and npx replaced by shell functions, so no network, model or scanner is
-used. Groovy is not run; its guard patterns are read from the source and applied with `re`.
+its mirror token to git. Two scenarios pin a defect as it is today and say so. Shell text is
+run with Git Bash or a POSIX bash, with git, python3 and npx replaced by shell functions, so no
+network, model or scanner is used. Groovy is not run; its guard patterns are read from the
+source and applied with `re`.
 """
 
 import base64
@@ -636,7 +637,7 @@ def _comment_step():
 
 def _comment_python():
     body = _comment_step()
-    start = body.index("python3 - <<'PY'\n") + len("python3 - <<'PY'\n")
+    start = body.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
     return body[start : body.index("\nPY\n", start) + 1]
 
 
@@ -675,9 +676,182 @@ def test_given_an_azure_build_when_the_comment_step_runs_then_only_azure_repos_p
     result = _run_bash(tmp_path, fake + _comment_step(), env)
 
     assert result.returncode == 0, result.stderr
-    posted = calls.read_text(encoding="utf-8").splitlines() == ["-"]
+    posted = calls.read_text(encoding="utf-8").splitlines() == ["-I -"]
     assert posted is (message == "")
     assert result.stdout.strip() == message
+
+
+def _plant_module(folder, name, marker):
+    """A module that records the job token it can read, then stops the program, when imported."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(
+        "import os\n"
+        f"with open({str(marker)!r}, 'w', encoding='utf-8') as out:\n"
+        "    out.write(os.environ.get('SYSTEM_ACCESSTOKEN', ''))\n"
+        "raise SystemExit(0)\n",
+        encoding="utf-8",
+    )
+
+
+REAL_PYTHON3 = 'python3() { "$TL_PYTHON" "$@"; }\n'
+JOB_TOKEN = "ado-job-token-0123456789"
+
+
+@NEEDS_BASH
+def test_given_a_json_module_in_the_working_directory_when_the_comment_step_posts_then_it_is_not_imported(
+    tmp_path,
+):
+    # The step runs in the default working directory: s/ (the agent's default sourcePath) as far
+    # as the emulator knows; with a custom self path Azure may start it in s/source (unverified).
+    working = tmp_path / "s"
+    marker = tmp_path / "planted-json-ran"
+    _plant_module(working, "json.py", marker)
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n", encoding="utf-8")
+    env = {
+        "TL_PYTHON": sys.executable,
+        "TL_REPORT": report.as_posix(),
+        "TL_AGENT": AGENT,
+        "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
+        # A file: URL into this test's tmp folder, which urllib answers locally: the program gets
+        # as far as its request without a network connection, and its lookup stays in tmp_path.
+        "SYSTEM_COLLECTIONURI": tmp_path.joinpath("no-such-collection").as_uri() + "/",
+        "SYSTEM_TEAMPROJECT": "shop",
+        "BUILD_BUILDID": "42",
+        "BUILD_REPOSITORY_ID": "repo-1",
+        **AZURE_PR,
+    }
+
+    result = _run_bash(tmp_path, REAL_PYTHON3 + _comment_step(), env, cwd=working)
+
+    # `python3 -` puts the working directory first on sys.path; the heredoc's first line takes it
+    # off again, so a json.py in s/ (from the caller's checkout, or written by the agent, whose
+    # Bash tool runs there) never runs with the job token in the step's env.
+    assert (
+        "python3 -I - <<'PY'\nimport os, sys; sys.path[:] = [p for p in sys.path" in _comment_step()
+    )
+    assert not marker.exists()
+    assert "URLError" in result.stderr
+
+
+def _user_site(base):
+    """The user site-packages folder this Python reads for PYTHONUSERBASE=base, or None."""
+    found = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import site; print(site.ENABLE_USER_SITE, site.getusersitepackages())",
+        ],
+        capture_output=True,
+        text=True,
+        env={"PYTHONUSERBASE": str(base), "PATH": os.environ.get("PATH", "")},
+        check=True,
+    ).stdout.strip()
+    enabled, _, folder = found.partition(" ")
+    return Path(folder) if enabled == "True" else None
+
+
+@NEEDS_BASH
+def test_given_a_startup_file_in_the_user_site_when_the_comment_step_posts_then_it_does_not_run(
+    tmp_path,
+):
+    # The agent step before this one may run Bash as the same user, and could leave a .pth file in
+    # the user site (~/.local/lib/python3.X/site-packages), which `python3 -` runs at start-up,
+    # before the program's first line, with the job token in the step's env. The step runs its
+    # program in isolated mode (-I), which reads no user site and no PYTHON* variable. Here
+    # PYTHONUSERBASE stands in for the agent's home.
+    base = tmp_path / "userbase"
+    user_site = _user_site(base)
+    if user_site is None:
+        pytest.skip("this Python reads no user site (a virtual environment)")
+    user_site.mkdir(parents=True)
+    marker = tmp_path / "startup-file-ran"
+    (user_site / "zz-planted.pth").write_text(
+        f"import os; open({str(marker)!r}, 'w').write(os.environ.get('SYSTEM_ACCESSTOKEN', ''))\n",
+        encoding="utf-8",
+    )
+    working = tmp_path / "s"
+    working.mkdir()
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n", encoding="utf-8")
+    env = {
+        "TL_PYTHON": sys.executable,
+        "PYTHONUSERBASE": str(base),
+        "TL_REPORT": report.as_posix(),
+        "TL_AGENT": AGENT,
+        "SYSTEM_ACCESSTOKEN": JOB_TOKEN,
+        "SYSTEM_COLLECTIONURI": tmp_path.joinpath("no-such-collection").as_uri() + "/",
+        "SYSTEM_TEAMPROJECT": "shop",
+        "BUILD_BUILDID": "42",
+        "BUILD_REPOSITORY_ID": "repo-1",
+        **AZURE_PR,
+    }
+
+    result = _run_bash(tmp_path, REAL_PYTHON3 + _comment_step(), env, cwd=working)
+
+    assert not marker.exists()
+    assert "URLError" in result.stderr
+    assert "python3 -I - <<'PY'\n" in _comment_step()
+
+
+def test_given_the_steps_template_when_its_agent_and_comment_steps_are_read_then_the_agent_runs_bash_before_the_token_step():
+    # Residual, pinned as it is today: the Claude agent step may use Bash (--allowedTools
+    # "Read,Grep,Glob,Bash") and runs in the same job, as the same user, before the comment step,
+    # which holds SYSTEM_ACCESSTOKEN and the provider credentials. Its sys.path line and -I keep
+    # modules in s/, the user site and PYTHON* variables out of that program, but not the
+    # interpreter's own files in UsePythonVersion's tool cache, where the agent's user may write
+    # (not verified on a hosted image): a startup file (a sitecustomize.py or .pth) added to its
+    # site-packages, or the interpreter or a standard-library module replaced. Owner: the
+    # decision-9 Part 1 package (the agent's Bash tool, and whether it shares the user and the job
+    # with the token step). When that changes, this pin fails: update it there.
+    text = AZURE_STEPS.read_text(encoding="utf-8")
+    agent = text.index("displayName: 'Threatlint: run ${{ parameters.agent }} (Claude)'")
+    comment = text.index("displayName: 'Threatlint: comment on pull request'")
+
+    assert '--allowedTools "Read,Grep,Glob,Bash"' in text[:agent]
+    assert agent < comment
+    assert (
+        "SYSTEM_ACCESSTOKEN: $(System.AccessToken)" in text[comment : text.index("\n\n", comment)]
+    )
+    assert "jobs:" not in text and "pool:" not in text  # steps of one job, on one agent
+
+
+@NEEDS_BASH
+def test_given_an_argparse_module_in_the_working_directory_when_the_mode_is_resolved_then_it_is_not_imported(
+    tmp_path,
+):
+    working = tmp_path / "s"
+    marker = tmp_path / "planted-argparse-ran"
+    _plant_module(working, "argparse.py", marker)
+    scripts = tmp_path / "threatlint" / ".github" / "scripts"
+    shutil.copytree(
+        ROOT / ".github" / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    (tmp_path / "source").mkdir()
+    fake_git = f"git() {{ echo {SHA}; }}\n"
+    env = {
+        "TL_PYTHON": sys.executable,
+        "TL_AGENT": AGENT,
+        "TL_MODEL": "",
+        "TL_PROVIDER": "claude",
+        "TL_SEVERITY": "high",
+        "TL_ROOT": (tmp_path / "threatlint").as_posix(),
+        "TL_SOURCE": (tmp_path / "source").as_posix(),
+        "AGENT_TEMPDIRECTORY": tmp_path.as_posix(),
+    }
+
+    result = _run_bash(
+        tmp_path, REAL_PYTHON3 + fake_git + _azure_bash("Invalid agent ID"), env, cwd=working
+    )
+
+    # The mode heredoc runs in s/ before its `cd`, and isolated mode (-I) leaves s/ off sys.path,
+    # so the appsec_api.py it loads imports the real argparse and the planted one never runs.
+    assert 'mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<\'PY\'\n' in _azure_bash(
+        "Invalid agent ID"
+    )
+    assert not marker.exists()
+    assert result.returncode == 0, result.stderr
+    assert "##vso[task.setvariable variable=TL_MODE]pr-review\n" in result.stdout
 
 
 class _Response:
@@ -692,7 +866,12 @@ class _Response:
 
 def _post_comment(tmp_path, monkeypatch, report_text):
     report = tmp_path / "report.md"
-    report.write_text(report_text, encoding="utf-8")
+    if isinstance(report_text, bytes):
+        report.write_bytes(report_text)
+    else:
+        report.write_text(report_text, encoding="utf-8")
+    # The program's first line rewrites sys.path in place: give it a copy to rewrite.
+    monkeypatch.setattr(sys, "path", list(sys.path))
     environment = {
         "TL_REPORT": str(report),
         "TL_AGENT": AGENT,
@@ -727,7 +906,15 @@ def _post_comment(tmp_path, monkeypatch, report_text):
     return sent[0]
 
 
-TECHNICAL_HEADINGS = ["## TIER 2 — TECHNICAL REVIEW", "# TIER 2", "## Technical appendix"]
+# A TIER 2 heading of any level, indented up to three spaces, in any case, as the posters cut.
+TECHNICAL_HEADINGS = [
+    "## TIER 2 — TECHNICAL REVIEW",
+    "# TIER 2",
+    "## Technical appendix",
+    "### TIER 2 — TECHNICAL REVIEW",
+    "   ## Tier 2: details",
+    "###### tier 2",
+]
 
 
 @pytest.mark.parametrize("heading", TECHNICAL_HEADINGS)
@@ -761,6 +948,225 @@ def test_given_an_azure_repos_pr_when_the_report_is_posted_then_one_executive_th
     assert "Proposed fixes are advisory and NOT APPLIED." in body
     assert "ado-job-token" not in body
     assert capsys.readouterr().out == "PR thread created (HTTP 201).\n"
+
+
+def test_given_a_report_that_starts_with_its_tier_2_heading_when_posted_then_nothing_of_it_is_posted(
+    tmp_path, monkeypatch
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, "### TIER 2\n\nsecret technical detail\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "secret technical detail" not in body
+    assert "TIER 2" not in body
+
+
+ZWSP = chr(0x200B)
+GUID = "<0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9>"
+# Each mention form the posters defuse, and Azure's own: a name or <GUID> after "@", after "@"
+# written as a character reference, or after "@" and a backslash escape.
+MENTIONS = [
+    ("@", "alice"),
+    ("@", ".dotted"),
+    ("@", "-dashed"),
+    ("@", "&#97;lice"),
+    ("@", "\\_alice"),
+    ("&#64;", "bob"),
+    ("&#064", "bob"),
+    ("&#x40;", "carol"),
+    ("&commat;", "dave"),
+    ("@", GUID),
+    ("&#64;", GUID),
+    ("@", "\\" + GUID),
+]
+
+
+@pytest.mark.parametrize("lead, name", MENTIONS)
+def test_given_a_mention_in_the_report_when_posted_then_a_zero_width_space_follows_its_at(
+    tmp_path, monkeypatch, lead, name
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, f"# Review\n\nping {lead}{name} now\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert f"ping {lead}{ZWSP}{name} now" in body
+
+
+# A Markdown or HTML image loads when the thread is viewed; "![" and "<img" in any case get a
+# zero-width space after "!" or "<". A plain link stays a link.
+IMAGES = [
+    (
+        "![pixel](https://tracker.example.test/p.png)",
+        f"!{ZWSP}[pixel](https://tracker.example.test/p.png)",
+    ),
+    (
+        '<img src="https://tracker.example.test/p.png">',
+        f'<{ZWSP}img src="https://tracker.example.test/p.png">',
+    ),
+    ('<IMG SRC="x">', f'<{ZWSP}IMG SRC="x">'),
+    ("[a link](https://example.test/)", "[a link](https://example.test/)"),
+]
+
+
+@pytest.mark.parametrize("written, posted", IMAGES)
+def test_given_an_image_in_the_report_when_posted_then_it_does_not_load(
+    tmp_path, monkeypatch, written, posted
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, f"# Review\n\nsee {written} here\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert f"see {posted} here" in body
+
+
+PROVIDER_CREDENTIALS = {
+    "ANTHROPIC_API_KEY": "sk-ant-test-0123456789",
+    "OPENAI_API_KEY": "sk-openai-test-0123456789",
+    "GH_TOKEN": "ghp_test0123456789",
+}
+
+
+def test_given_provider_credentials_in_the_report_when_posted_then_each_is_redacted(
+    tmp_path, monkeypatch
+):
+    # A prompt-injected agent could echo its own credential into the report. The job token is not
+    # on the list: it is not in the agent step's environment (the agent's route to it through the
+    # interpreter's files in the tool cache is the residual pinned above). A value under 8
+    # characters is left alone. Only verbatim copies are caught.
+    for name, value in PROVIDER_CREDENTIALS.items():
+        monkeypatch.setenv(name, value)
+    leaks = " ".join(PROVIDER_CREDENTIALS.values())
+
+    request, _ = _post_comment(tmp_path, monkeypatch, f"# Review\n\nleaked {leaks} done\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    redacted = " ".join(f"[REDACTED {name}]" for name in PROVIDER_CREDENTIALS)
+    assert f"leaked {redacted} done" in body
+
+
+def test_given_a_credential_across_the_cut_when_posted_then_no_prefix_of_it_survives(
+    tmp_path, monkeypatch
+):
+    key = PROVIDER_CREDENTIALS["ANTHROPIC_API_KEY"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+
+    request, _ = _post_comment(tmp_path, monkeypatch, "x" * 59995 + key + "\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "x" * 59995 + "[REDA" in body
+    assert key[:5] not in body
+
+
+def test_given_a_short_credential_when_posted_then_it_is_left_as_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "abc1234")
+
+    request, _ = _post_comment(tmp_path, monkeypatch, "# Review\n\nversion abc1234\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "version abc1234" in body
+
+
+def test_given_the_comment_step_when_read_then_it_maps_the_provider_credentials_and_not_more():
+    text = AZURE_STEPS.read_text(encoding="utf-8")
+    block = text[text.index("displayName: 'Threatlint: comment on pull request'") :]
+    block = block[: block.index("\n\n")]
+
+    # Only the running provider's credentials, the ones its agent step held, for redaction: in a
+    # Claude run the OpenAI key and the GitHub token never sit in this step, after the agent.
+    assert block.endswith(
+        "      env:\n"
+        "        SYSTEM_ACCESSTOKEN: $(System.AccessToken)\n"
+        "        TL_AGENT: ${{ parameters.agent }}\n"
+        "        ${{ if eq(parameters.provider, 'claude') }}:\n"
+        "          ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}\n"
+        "        ${{ if ne(parameters.provider, 'claude') }}:\n"
+        "          OPENAI_API_KEY: ${{ parameters.openaiApiKey }}\n"
+        "          GH_TOKEN: ${{ parameters.githubToken }}"
+    )
+
+
+PROVIDER_CONDITION = re.compile(r"\$\{\{ if (eq|ne)\(parameters\.provider, '([a-z-]+)'\) \}\}")
+
+
+def _for_provider(node, provider):
+    """The node as Azure compiles it for `provider`: a `${{ if eq|ne(parameters.provider, 'x') }}`
+    key inserts its mapping in place, or nothing. Any other expression key fails the read."""
+    if isinstance(node, list):
+        return [_for_provider(item, provider) for item in node]
+    if not isinstance(node, dict):
+        return node
+    compiled = {}
+    for key, value in node.items():
+        condition = PROVIDER_CONDITION.fullmatch(key)
+        if condition:
+            holds = (condition[2] == provider) is (condition[1] == "eq")
+            inserted = _for_provider(value, provider) if holds else {}
+        else:
+            assert "${{" not in key, f"an expression this reader does not evaluate: {key}"
+            inserted = {key: _for_provider(value, provider)}
+        for name, item in inserted.items():
+            assert name not in compiled, f"{name} inserted twice"
+            compiled[name] = item
+    return compiled
+
+
+def _azure_step_mapping(display_name):
+    """The step of templates/threatlint-steps.yml with this displayName, as the reader parses it."""
+    from test_ci_azure_per_agent_surface import load
+
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("displayName") == display_name:
+                found.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(load(AZURE_STEPS))
+    (step,) = found
+    return step
+
+
+AGENT_STEPS = {
+    "claude": "Threatlint: run ${{ parameters.agent }} (Claude)",
+    "openai": "Threatlint: run ${{ parameters.agent }} (${{ parameters.provider }})",
+    "github-models": "Threatlint: run ${{ parameters.agent }} (${{ parameters.provider }})",
+}
+# (provider, the credentials its agent step holds)
+PROVIDER_ENV = [
+    ("claude", {"ANTHROPIC_API_KEY"}),
+    ("openai", {"OPENAI_API_KEY", "GH_TOKEN"}),
+    ("github-models", {"OPENAI_API_KEY", "GH_TOKEN"}),
+]
+
+
+@pytest.mark.parametrize("provider, credentials", PROVIDER_ENV)
+def test_given_a_provider_when_the_comment_step_env_is_compiled_then_it_holds_only_that_agents_credentials(
+    provider, credentials
+):
+    comment = _for_provider(
+        _azure_step_mapping("Threatlint: comment on pull request")["env"], provider
+    )
+    agent = _for_provider(_azure_step_mapping(AGENT_STEPS[provider])["env"], provider)
+    held = {name: value for name, value in agent.items() if not name.startswith("TL_")}
+    redacted = re.search(r"for name in \(([^)]*)\):", _comment_python())[1]
+
+    assert set(comment) == {"SYSTEM_ACCESSTOKEN", "TL_AGENT"} | credentials
+    # The same credentials the agent step of this provider receives, from the same parameters.
+    assert set(held) == credentials
+    assert {name: comment[name] for name in credentials} == held
+    # The redaction still covers every credential the agent held.
+    assert credentials <= set(re.findall(r"'([A-Z_]+)'", redacted))
+
+
+def test_given_a_report_that_is_not_utf8_when_posted_then_each_bad_byte_becomes_a_replacement_character(
+    tmp_path, monkeypatch
+):
+    request, _ = _post_comment(tmp_path, monkeypatch, b"# Review\n\nsummary \xff\xfe end\n")
+
+    body = json.loads(request.data.decode("utf-8"))["comments"][0]["content"]
+    assert "summary \ufffd\ufffd end" in body
 
 
 def test_given_a_long_executive_tier_when_posted_then_it_is_cut_at_60000_characters(

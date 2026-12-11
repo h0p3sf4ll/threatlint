@@ -1,0 +1,79 @@
+# azure-pipelines/iac-review.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
+
+=== step 4: Run IaC review (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "claude-opus-5-5"
+system: "You are an expert cloud and infrastructure security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## Dockerfile
+  | ```
+  | FROM python:3.12-slim
+  |
+  | ```
+  |
+  | ## docker-compose.yml
+  | ```
+  | services: {}
+  |
+  | ```
+  |
+  | ## terraform/main.tf
+  | ```
+  | resource "null_resource" "x" {}
+  |
+  | ```
+  |
+  | ## terraform/modules/vars.tf
+  | ```
+  | variable "region" {}
+  |
+  | ```
+  |
+  | ## k8s/deployment.yaml
+  | ```
+  | kind: Deployment
+  |
+  | ```
+  |
+  |
+  | You are performing an IaC security review of this repository. Produce a two-tier
+  | Markdown IaC security review: TIER 1 with Infrastructure Risk Level, Finding Summary
+  | table, Top Issues (Critical/High only); TIER 2 with IaC Inventory table, per-finding
+  | [IC-NNN] blocks (Tool, Resource, File location, Misconfiguration, Evidence, Blast Radius,
+  | Mitigation with corrected HCL/YAML/Dockerfile snippet, Validation command),
+  | Remediation Roadmap table.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

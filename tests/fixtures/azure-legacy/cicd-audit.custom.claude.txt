@@ -1,0 +1,79 @@
+# azure-pipelines/cicd-audit.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "threatlintRepository": "threatlint"}
+
+=== step 4: Run CI/CD audit (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "custom-model-1"
+system: "You are an expert CI/CD security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## .github/workflows/ci.yml
+  | ```
+  | on: push
+  |
+  | ```
+  |
+  | ## .github/workflows/release.yaml
+  | ```
+  | on: release
+  |
+  | ```
+  |
+  | ## azure-pipelines/build.yml
+  | ```
+  | steps: []
+  |
+  | ```
+  |
+  | ## Jenkinsfile
+  | ```
+  | pipeline {}
+  |
+  | ```
+  |
+  | ## .gitlab-ci.yml
+  | ```
+  | stages: [test]
+  |
+  | ```
+  |
+  |
+  | You are performing a CI/CD security audit of this repository. Produce a two-tier
+  | Markdown CI/CD audit: TIER 1 with Pipeline Security Level, Finding Summary table,
+  | Top Issues (script injection, secret exposure, unpinned actions); TIER 2 with Secret
+  | Exposure Map table, per-finding [CI-NNN] blocks (Workflow, Job/Step, Injection Vector
+  | with exact untrusted context value, Evidence, Attack Scenario, Impact, Mitigation with
+  | corrected YAML snippet), Action Provenance Audit table.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

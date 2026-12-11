@@ -1,0 +1,82 @@
+# azure-pipelines/red-team.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "target": "payments service", "threatlintRepository": "threatlint"}
+
+=== step 4: Run red team (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "custom-model-1"
+system: "You are an expert red-team security engineer. Think adversarially."
+role: "user"
+prompt:
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## README.md
+  | ```
+  | # Synthetic service
+  |
+  | ```
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  | ## requirements.txt
+  | ```
+  | flask==3.0.0
+  |
+  | ```
+  |
+  | ## go.mod
+  | ```
+  | module example.test/synthetic
+  |
+  | ```
+  |
+  | ## docker-compose.yml
+  | ```
+  | services: {}
+  |
+  | ```
+  |
+  | Focus specifically on: payments service
+  | You are performing an adversarial red-team analysis of this repository. Generate 5
+  | distinct attack scenarios grounded in evidence from the codebase. Produce a two-tier
+  | Markdown red-team report: TIER 1 with Overall Risk Level, Scenario Index table (ID,
+  | Scenario Name, Attacker Profile, Entry Point, Business Impact), Top Actionable
+  | Recommendations; TIER 2 with per-scenario [RT-NNN] blocks containing Scenario Name,
+  | Attacker Profile (nation-state/criminal/insider/opportunist), Assumed Access Level,
+  | Motivation, Full Kill Chain (Initial Access→Execution→Persistence→Privilege Escalation→
+  | Defense Evasion→Credential Access→Discovery→Lateral Movement→Exfiltration/Impact),
+  | Indicators of Compromise, Purple-Team Test Cases (detection query + response playbook),
+  | Remediation Priority. Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

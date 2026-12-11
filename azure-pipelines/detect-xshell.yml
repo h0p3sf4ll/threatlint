@@ -44,6 +44,9 @@ parameters:
   - name: createWorkItems
     type: boolean
     default: false
+  - name: threatlintRepository
+    type: string
+    default: threatlint
 
 jobs:
   - job: AppsecDetectXShell
@@ -51,30 +54,67 @@ jobs:
     pool:
       vmImage: ubuntu-latest
     timeoutInMinutes: 20
+    # Read-only: a step whose output carries model, report or caller text could otherwise print
+    # ##vso[task.setvariable] and move the helpers (TL_ROOT), the report or the gate for every
+    # later step.
     variables:
-      DETECTOR_REPORT: $(Agent.TempDirectory)/appsec-xshell-detector.md
-      REPORT_FILE: $(Agent.TempDirectory)/appsec-xshell-report.md
-      PROVIDER: ${{ parameters.provider }}
-      GATE_SEVERITY: ${{ parameters.gateSeverity }}
-      GATE_MODE: ${{ parameters.gateMode }}
+      - name: DETECTOR_REPORT
+        value: $(Agent.TempDirectory)/appsec-xshell-detector.md
+        readonly: true
+      - name: REPORT_FILE
+        value: $(Agent.TempDirectory)/appsec-xshell-report.md
+        readonly: true
+      - name: PROVIDER
+        value: ${{ parameters.provider }}
+        readonly: true
+      - name: GATE_SEVERITY
+        value: ${{ parameters.gateSeverity }}
+        readonly: true
+      - name: GATE_MODE
+        value: ${{ parameters.gateMode }}
+        readonly: true
+      - name: TL_ROOT
+        value: $(Pipeline.Workspace)/s/.threatlint
+        readonly: true
 
     steps:
       - checkout: self
         fetchDepth: 1
+        path: s/source
+      - checkout: ${{ parameters.threatlintRepository }}
+        fetchDepth: 1
+        persistCredentials: false
+        path: s/.threatlint
 
       - task: UsePythonVersion@0
         inputs:
           versionSpec: '3.12'
         displayName: Use Python 3.12
 
-      - script: python3 -m pip install --quiet .
+      - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
+          if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
+            echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
+          fi
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install --quiet "$TL_ROOT"
         displayName: Install Threatlint
+        env:
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
-          args=(scan --path . --format markdown --output "$(DETECTOR_REPORT)")
-          if [ "${{ parameters.failOn }}" != "none" ]; then args+=(--fail-on "${{ parameters.failOn }}"); fi
+          args=(scan --path . --format markdown --output "$DETECTOR_REPORT")
+          if [ -n "$TL_FAIL_ON" ] && [ "$TL_FAIL_ON" != "none" ]; then args+=(--fail-on "$TL_FAIL_ON"); fi
           threatlint detect-xshell "${args[@]}"
         displayName: Run deterministic *-Shell detector
+        workingDirectory: $(Pipeline.Workspace)/s/source
+        target:
+          settableVariables: none  # it prints what it read in the caller's files
+          commands: restricted  # Azure's restricted set of logging commands
+        env:
+          TL_FAIL_ON: ${{ parameters.failOn }}
 
       - script: pip install anthropic
         displayName: Install Anthropic SDK
@@ -82,7 +122,17 @@ jobs:
 
       - script: |
           python3 - << 'PYEOF'
-          import os
+          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+          # The line above takes the working directory (s/ or s/source: where Azure starts a step
+          # that sets no workingDirectory is not verified) and every folder under it off sys.path:
+          # a module there (anthropic.py, subprocess.py) must not run with the API key. Not
+          # python3 -I, which would also drop the user site, where pip may have installed anthropic.
+          import os, re
+          # Install Threatlint's model-name check, again: this step also runs after a failed step
+          # (the detector fails the job under failOn), so it cannot rely on succeeded().
+          if os.environ.get('TL_MODEL') and not re.fullmatch(r'[A-Za-z0-9._:/@-]{1,120}', os.environ['TL_MODEL']):
+              print('##vso[task.logissue type=error]Invalid model name')
+              sys.exit(1)
           import anthropic
           from threatlint.skills import agent_prompt
 
@@ -100,7 +150,7 @@ jobs:
           )
           client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
           message = client.messages.create(
-              model='${{ parameters.model }}' or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              model=os.environ.get('TL_MODEL') or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
               max_tokens=8192,
               system=agent_prompt('appsec-xshell-detector'),
               messages=[{'role': 'user', 'content': prompt}],
@@ -112,32 +162,43 @@ jobs:
           PYEOF
         displayName: Review *-Shell exposure (Claude)
         condition: eq('${{ parameters.provider }}', 'claude')
+        target:
+          settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
           DETECTOR_REPORT: $(DETECTOR_REPORT)
           REPORT_FILE: $(REPORT_FILE)
+          TL_MODEL: ${{ parameters.model }}
 
       - script: pip install openai
         displayName: Install OpenAI SDK
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
 
       - script: |
-          python3 .github/scripts/appsec_api.py \
+          # Install Threatlint's model-name check, again: this step also runs after a failed step.
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
+          python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode detect-xshell \
             --provider "$PROVIDER" \
-            --findings "$(DETECTOR_REPORT)" \
-            --output "$(REPORT_FILE)" \
-            --model "${{ parameters.model }}"
+            --findings "$DETECTOR_REPORT" \
+            --output "$REPORT_FILE" \
+            --model="$TL_MODEL"
         displayName: Review *-Shell exposure (OpenAI / GitHub Models)
+        workingDirectory: $(Pipeline.Workspace)/s/source
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+        target:
+          settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
         env:
           OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
           GH_TOKEN: ${{ parameters.githubToken }}
           PROVIDER: ${{ parameters.provider }}
+          TL_MODEL: ${{ parameters.model }}
 
       - script: |
-          if [ ! -s "$(REPORT_FILE)" ] && [ -s "$(DETECTOR_REPORT)" ]; then
-            cp "$(DETECTOR_REPORT)" "$(REPORT_FILE)"
+          if [ ! -s "$REPORT_FILE" ] && [ -s "$DETECTOR_REPORT" ]; then
+            cp "$DETECTOR_REPORT" "$REPORT_FILE"
           fi
         displayName: Select report of record
         condition: always()
@@ -148,12 +209,12 @@ jobs:
         condition: always()
 
       - script: |
-          if [ -f "$(REPORT_FILE)" ]; then
-            python3 .github/scripts/to_sarif.py \
-              --report "$(REPORT_FILE)" \
-              --output "$(Agent.TempDirectory)/appsec-xshell.sarif" \
+          if [ -f "$REPORT_FILE" ]; then
+            python3 "$TL_ROOT/.github/scripts/to_sarif.py" \
+              --report "$REPORT_FILE" \
+              --output "$AGENT_TEMPDIRECTORY/appsec-xshell.sarif" \
               --tool "appsec-xshell-detector" \
-              --commit-sha "$(Build.SourceVersion)"
+              --commit-sha "$BUILD_SOURCEVERSION"
           fi
         displayName: Convert report to SARIF
         condition: always()
@@ -166,19 +227,17 @@ jobs:
           artifactName: CodeAnalysisLogs
 
       - script: |
-          if [ ! -f "$(REPORT_FILE)" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi
-          python3 .github/scripts/gate_report.py \
-            --report "$(REPORT_FILE)" --severity "$(GATE_SEVERITY)" --mode "$(GATE_MODE)"
+          if [ ! -f "$REPORT_FILE" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi
+          python3 "$TL_ROOT/.github/scripts/gate_report.py" \
+            --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))
+        target:
+          settableVariables: none  # it prints the report's finding titles
+          commands: restricted  # Azure's restricted set of logging commands
 
       - script: |
-          if [ ! -f "$(REPORT_FILE)" ]; then exit 0; fi
-          python3 .github/scripts/create_ado_workitems.py \
-            --report "$(REPORT_FILE)" \
-            --min-severity "${{ parameters.minIssueSeverity }}" \
-            --org "$(System.TeamFoundationCollectionUri)" \
-            --project "$(System.TeamProject)" \
-            --token "$(System.AccessToken)" || true
+          # Threatlint has no work-item writer (.github/scripts/create_ado_workitems.py never existed).
+          echo "##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created."
         displayName: Create ADO work items for findings
         condition: and(always(), eq('${{ parameters.createWorkItems }}', 'true'))

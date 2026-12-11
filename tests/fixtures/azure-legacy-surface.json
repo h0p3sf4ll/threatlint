@@ -1,0 +1,2342 @@
+{
+  "chain-findings documents dependsOn": [
+    "AppsecSecretsScan",
+    "AppsecDetectXShell"
+  ],
+  "files": {
+    "azure-pipelines/api-security.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec API Security Review",
+          "job": "AppsecAPISecurityReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run API security review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run API security review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:72b1f3e0a34bea84975a0550edbbd9e28c6ceaaff9dcf2c21db72f6b4ae91ad0",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-api-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish API security report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:f7114ef286caa2ff2362a5b4af6ebf15f1e78c5bf3b592394deb5191a599b360"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-api.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-api-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/auth-review.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Auth Review",
+          "job": "AppsecAuthReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run auth review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run auth review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:1783fd0b012e6bab83a9d3d78dadd9e38df05c0c8234d9387989cd0f93271757",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-auth-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish auth review report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:3b28719a4fe24e6fb7bc31936b6fa00707a07f385290305a11e9a4b6f9743331"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-auth.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-auth-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/auto-fix.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Auto-Fix",
+          "job": "AppsecAutoFix",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "persistCredentials": "false"
+            },
+            {
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:83edc4cf8e51db14f06e052b143106a0c9979bfb5b5b69a34f33afa384d5d220"
+            },
+            {
+              "condition": "ne('${{ parameters.reportArtifact }}', '')",
+              "displayName": "Download AppSec report artifact",
+              "inputs": {
+                "artifactName": "${{ parameters.reportArtifact }}",
+                "targetPath": "$(Agent.TempDirectory)/appsec-reports"
+              },
+              "task": "DownloadPipelineArtifact@2"
+            },
+            {
+              "displayName": "Create fix branch",
+              "script": "sha256:0f576a9a5001a4b83285dfdb5bb0f2fb045e2b85c1673172b98a17d4765aba88"
+            },
+            {
+              "displayName": "Apply AI-assisted fixes",
+              "env": {
+                "AGENT_TEMPDIRECTORY": "$(Agent.TempDirectory)",
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "TL_FINDING_IDS": "${{ parameters.findingIds }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET_SEVERITY": "${{ parameters.targetSeverity }}"
+              },
+              "script": "sha256:02fab3581945bb430fa05a1e1f0ef0ae70282ac688653a27ea5fc4d096f98bbf",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "displayName": "Commit fixes",
+              "script": "sha256:e4d02c3707a7cb6581cad3237e0bd2407ec20b0c0cfb06af5824bc12c5334561"
+            },
+            {
+              "condition": "eq(variables['HAS_CHANGES'], 'true')",
+              "displayName": "Push fix branch",
+              "env": {
+                "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)"
+              },
+              "script": "sha256:db67623808c0ccbeda1cf81ed76887a3086a440f493310f1ced58214c2472201"
+            },
+            {
+              "condition": "eq(variables['HAS_CHANGES'], 'true')",
+              "displayName": "Create pull request",
+              "env": {
+                "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
+                "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
+              },
+              "script": "sha256:507f959622431da92a186a27648edc1fa365212f8324160323606b345f2cb5ea"
+            },
+            {
+              "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish changes summary",
+              "publish": "CHANGES.md"
+            }
+          ],
+          "timeoutInMinutes": "30"
+        }
+      ],
+      "parameters": [
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "reportArtifact",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "findingIds",
+          "type": "string"
+        },
+        {
+          "default": "main",
+          "name": "baseBranch",
+          "type": "string"
+        },
+        {
+          "default": "HIGH",
+          "name": "targetSeverity",
+          "type": "string",
+          "values": [
+            "CRITICAL",
+            "HIGH",
+            "MEDIUM"
+          ]
+        }
+      ]
+    },
+    "azure-pipelines/cicd-audit.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec CI/CD Audit",
+          "job": "AppsecCICDAudit",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run CI/CD audit (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run CI/CD audit (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:947dab36a183b2fcf70fc57fb0d62de2c18201ba6363c97fd05ddc1496b5c453",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-cicd-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish CI/CD audit report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:4e02d77849bb9ff1488c038ebf7c22556ca41ce2225fa646e504bde5d9e41028"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-cicd.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-cicd-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/compliance-check.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Compliance Check",
+          "job": "AppsecComplianceCheck",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run compliance check (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.frameworks }}"
+              },
+              "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run compliance check (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.frameworks }}"
+              },
+              "script": "sha256:a18b558185d197548fa80dc0a72ee09db02e995e89c3916502a78801ab484122",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-compliance-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish compliance report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:aaef33c540b63b5c4b6155c3498040a269be040e9da15dd51502b3f22602e8a3"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-compliance.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "25",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-compliance-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "",
+          "name": "frameworks",
+          "type": "string"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/dependency-audit.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Dependency Audit",
+          "job": "AppsecDependencyAudit",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run dependency audit (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run dependency audit (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:9da210783eadd535cae70fb5a8a9de9f8d618cc7441ccc872833c4b0d428957b",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-dep-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish dependency audit report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:0f77dda2083bb38777811a9b5b9ea76b5b00cb404f1c76498822b4f3785b9553"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-dep.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-dep-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/detect-xshell.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Detect *-Shell",
+          "job": "AppsecDetectXShell",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "1",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "displayName": "Use Python 3.12",
+              "inputs": {
+                "versionSpec": "3.12"
+              },
+              "task": "UsePythonVersion@0"
+            },
+            {
+              "displayName": "Install Threatlint",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4774da7766fc28d067d0465d6caa93a50d3d16d94aa88f629cb77497b34d892d"
+            },
+            {
+              "displayName": "Run deterministic *-Shell detector",
+              "env": {
+                "TL_FAIL_ON": "${{ parameters.failOn }}"
+              },
+              "script": "sha256:b1d638c1b735f76c5f86a6c565b6cc81c7a35941073bc9f4cfea2d4c8a80a7b0",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Review *-Shell exposure (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "DETECTOR_REPORT": "$(DETECTOR_REPORT)",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:0048126b6c3c7b0b2ca0e5d60947be086cc98afe4ad0fa8ec183271689b3cf04",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Review *-Shell exposure (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:7995dc912f094b59e4dd255f22b4295497407f1ca43461b7899cbf88ef3454ea",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Select report of record",
+              "script": "sha256:ca77a49ffe6f659c485c7cb6ffceda1dc48acb1714013f6408fd58b85c1b0d8d"
+            },
+            {
+              "artifact": "appsec-xshell-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish *-Shell report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:254599743491140fde2ab7f0e6e90f5a2c662ff50623e94f604952be18fefaeb"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-xshell.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "DETECTOR_REPORT",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-xshell-detector.md"
+            },
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-xshell-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models",
+            "none"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "none",
+          "name": "failOn",
+          "type": "string",
+          "values": [
+            "none",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/iac-review.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec IaC Review",
+          "job": "AppsecIaCReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run IaC review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run IaC review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:1f62aa581abc70b81287a6a300464b8d1ca9b1c0369b5ab4096d186b4205c4dc",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-iac-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish IaC review report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:02c1a95362f4d3daf8ef494c54662cc4975d36ff8f15cc1faf4af37352360b5a"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-iac.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-iac-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/pr-review.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec PR Security Review",
+          "job": "AppsecPRReview",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run PR security review (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run PR security review (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:e39c2b710f77c62fcf9e90b90c4e4746db2ab00ff2d5be003d6fa5371d78532a",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-pr-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish PR security review report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:e44ea77ec79f94ab5420952311e8d1edacf9d91820b8d5153c09a69c8b7c3f1c"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-pr.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:6168ae9456ddf1fa4773356331522be3fd834ac2755e36fdeaf84661758a6f0c",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "25",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-pr-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/red-team.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Red Team",
+          "job": "AppsecRedTeam",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run red team (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
+              },
+              "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run red team (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
+              },
+              "script": "sha256:3af517e13ca5c4716a9d80b4ce33cfa5f3c68ff96d5d86563568a7168dfb6031",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-redteam-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish red team report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:746a36b18aca1f5980881d7ca3a69675105c78966c6b6980d69d2c2a75522b84"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-redteam.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:a5d32f1d58c6206268ea888829ae302e3f3e424b36142239bd3a441bd3aefb79",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "30",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-redteam-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "CRITICAL",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "",
+          "name": "target",
+          "type": "string"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/secrets-scan.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Secrets Scan",
+          "job": "AppsecSecretsScan",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run secrets scan (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run secrets scan (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": ""
+              },
+              "script": "sha256:8d619d41e526d03fb600e73f75d115d15f2672e56b3ac9efb01a8fda3a81a9f9",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-secrets-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish secrets scan report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:f8a7f1345f75c49a66d1bf4c361b21b93de03100519b93432b4b79d311307cb7"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-secrets.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "20",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-secrets-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    },
+    "azure-pipelines/threat-model.yml": {
+      "jobs": [
+        {
+          "displayName": "AppSec Threat Model",
+          "job": "AppsecThreatModel",
+          "pool": {
+            "vmImage": "ubuntu-latest"
+          },
+          "steps": [
+            {
+              "checkout": "self",
+              "fetchDepth": "0",
+              "path": "s/source"
+            },
+            {
+              "checkout": "${{ parameters.threatlintRepository }}",
+              "fetchDepth": "1",
+              "path": "s/.threatlint",
+              "persistCredentials": "false"
+            },
+            {
+              "condition": "eq('${{ parameters.provider }}', 'claude')",
+              "displayName": "Install Anthropic SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+            },
+            {
+              "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
+              "displayName": "Run threat model (Claude)",
+              "env": {
+                "ANTHROPIC_API_KEY": "${{ parameters.anthropicApiKey }}",
+                "REPORT_FILE": "$(REPORT_FILE)",
+                "TL_DEEP": "${{ parameters.deep }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
+              },
+              "script": "sha256:b90241eeced95bf9020dbed3e5b868ded3a3f2dca2a477cb3c7d100ad68b17f5",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
+              "displayName": "Install OpenAI SDK",
+              "env": {
+                "TL_MODEL": "${{ parameters.model }}"
+              },
+              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+            },
+            {
+              "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
+              "displayName": "Run threat model (OpenAI / GitHub Models)",
+              "env": {
+                "GH_TOKEN": "${{ parameters.githubToken }}",
+                "OPENAI_API_KEY": "${{ parameters.openaiApiKey }}",
+                "PROVIDER": "${{ parameters.provider }}",
+                "TL_DEEP": "${{ parameters.deep }}",
+                "TL_MODEL": "${{ parameters.model }}",
+                "TL_TARGET": "${{ parameters.target }}"
+              },
+              "script": "sha256:8d5333e097c82ab9af07ee4b9248ff1efa38765c991a8416e720d8165e18671b",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              },
+              "workingDirectory": "$(Pipeline.Workspace)/s/source"
+            },
+            {
+              "artifact": "appsec-threat-report-$(Build.BuildId)",
+              "condition": "always()",
+              "displayName": "Publish threat model report",
+              "publish": "$(REPORT_FILE)"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Convert report to SARIF",
+              "script": "sha256:7fd958a14865e991bcf29b746df06db7aa03b43e954c7db7d1c38bb404762fb9"
+            },
+            {
+              "condition": "always()",
+              "displayName": "Publish SARIF artifact",
+              "inputs": {
+                "artifactName": "CodeAnalysisLogs",
+                "pathToPublish": "$(Agent.TempDirectory)/appsec-threat.sarif"
+              },
+              "task": "PublishBuildArtifacts@1"
+            },
+            {
+              "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
+              "displayName": "Gate on severity threshold",
+              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "target": {
+                "commands": "restricted",
+                "settableVariables": "none"
+              }
+            },
+            {
+              "condition": "and(always(), eq('${{ parameters.createWorkItems }}', 'true'))",
+              "displayName": "Create ADO work items for findings",
+              "script": "sha256:b9e52d45ac58bf7f8d1a50ac68f615beb20badddabf6a0eef70c87ae89842720"
+            }
+          ],
+          "timeoutInMinutes": "30",
+          "variables": [
+            {
+              "name": "REPORT_FILE",
+              "readonly": "true",
+              "value": "$(Agent.TempDirectory)/appsec-threat-report.md"
+            },
+            {
+              "name": "PROVIDER",
+              "readonly": "true",
+              "value": "${{ parameters.provider }}"
+            },
+            {
+              "name": "GATE_SEVERITY",
+              "readonly": "true",
+              "value": "${{ parameters.gateSeverity }}"
+            },
+            {
+              "name": "GATE_MODE",
+              "readonly": "true",
+              "value": "${{ parameters.gateMode }}"
+            },
+            {
+              "name": "TL_ROOT",
+              "readonly": "true",
+              "value": "$(Pipeline.Workspace)/s/.threatlint"
+            }
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "default": "claude",
+          "name": "provider",
+          "type": "string",
+          "values": [
+            "claude",
+            "openai",
+            "github-models"
+          ]
+        },
+        {
+          "default": "",
+          "name": "anthropicApiKey",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "openaiApiKey",
+          "type": "string"
+        },
+        {
+          "default": "$(System.AccessToken)",
+          "name": "githubToken",
+          "type": "string"
+        },
+        {
+          "default": "",
+          "name": "model",
+          "type": "string"
+        },
+        {
+          "default": "CRITICAL",
+          "name": "gateSeverity",
+          "type": "string"
+        },
+        {
+          "default": "warn",
+          "name": "gateMode",
+          "type": "string",
+          "values": [
+            "warn",
+            "fail"
+          ]
+        },
+        {
+          "default": "HIGH",
+          "name": "minIssueSeverity",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "createWorkItems",
+          "type": "boolean"
+        },
+        {
+          "default": "",
+          "name": "target",
+          "type": "string"
+        },
+        {
+          "default": "false",
+          "name": "deep",
+          "type": "boolean"
+        },
+        {
+          "default": "threatlint",
+          "name": "threatlintRepository",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

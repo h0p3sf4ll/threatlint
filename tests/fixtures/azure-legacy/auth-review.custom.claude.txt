@@ -1,0 +1,68 @@
+# azure-pipelines/auth-review.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "threatlintRepository": "threatlint"}
+
+=== step 4: Run auth review (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "custom-model-1"
+system: "You are an expert auth security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## README.md
+  | ```
+  | # Synthetic service
+  |
+  | ```
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  | ## requirements.txt
+  | ```
+  | flask==3.0.0
+  |
+  | ```
+  |
+  |
+  | You are performing an authentication and authorization security review of this
+  | repository. Produce a two-tier Markdown auth review: TIER 1 with Auth Security Level,
+  | Finding Summary table, Top Issues (Critical/High); TIER 2 with Auth Coverage Matrix
+  | (OAuth/JWT/Session/CSRF/MFA/RBAC/Password/Brute-force/Multi-tenancy), per-finding
+  | [AU-NNN] blocks (Auth Category, CWE, File location, Evidence with code quote, Exploit
+  | Path, Impact, Mitigation with corrected code snippet and library reference), Privilege
+  | Escalation Paths table.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

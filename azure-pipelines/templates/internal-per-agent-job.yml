@@ -1,0 +1,249 @@
+# threatlint/azure-pipelines/templates/internal-per-agent-job.yml
+# INTERNAL. Not a public template: do not call it from your own pipelines. Its parameters may
+# change in any release without notice. Call a per-agent pipeline (for example api-security.yml)
+# or templates/threatlint-job.yml instead.
+#
+# The job that the per-agent pipelines api-security, auth-review, cicd-audit, compliance-check,
+# dependency-audit, iac-review, red-team and secrets-scan share. Each of them passes its names,
+# the Python that reads its context files, the Python that builds its prompt and its system
+# string; Azure inserts them into the scripts below when it compiles the pipeline, so a change to
+# a shared step is made once, here. detect-xshell.yml, pr-review.yml, threat-model.yml and
+# auto-fix.yml stay hand-written: their steps differ.
+
+parameters:
+  # Passed through unchanged from the per-agent pipeline's own parameters. Each has a default
+  # because a caller's value is often empty (model, the key of the provider not used, red-team's
+  # gateSeverity), and Azure may refuse an empty value for a parameter that has none.
+  - name: provider
+    type: string
+    default: ''
+  - name: anthropicApiKey
+    type: string
+    default: ''
+  - name: openaiApiKey
+    type: string
+    default: ''
+  - name: githubToken
+    type: string
+    default: ''
+  - name: model
+    type: string
+    default: ''
+  - name: gateSeverity
+    type: string
+    default: ''
+  - name: gateMode
+    type: string
+    default: ''
+  - name: minIssueSeverity
+    type: string
+    default: ''
+  - name: createWorkItems
+    type: boolean
+    default: false
+  - name: target  # red-team's target, compliance-check's frameworks
+    type: string
+    default: ''
+  - name: threatlintRepository  # the alias of the Threatlint repository resource
+    type: string
+    default: threatlint
+  # Fixed by each per-agent pipeline, which must pass each one that has no default.
+  - name: jobName
+    type: string
+  - name: jobDisplayName
+    type: string
+  - name: timeoutInMinutes
+    type: number
+  - name: slug  # appsec-<slug>-report.md, appsec-<slug>.sarif, appsec-<slug>-report-<build>
+    type: string
+  - name: mode  # appsec_api.py --mode
+    type: string
+  - name: tool  # the SARIF tool name, the agent the mode stands for
+    type: string
+  - name: runTitle  # "Run <runTitle> (Claude)"
+    type: string
+  - name: reportTitle  # "Publish <reportTitle>"
+    type: string
+  - name: system  # the Claude system string
+    type: string
+  - name: context  # Python lines that add the review's files to `context`
+    type: string
+  - name: prompt  # Python lines that set `prompt`
+    type: string
+  # openaiOptions and gateGuard are shell text inserted into a script as it is, so each value
+  # keeps a layout. openaiOptions continues the appsec_api.py command: every line ends with a
+  # backslash, and each line after the first starts with exactly two spaces, as the options
+  # around it do. gateGuard is one or more whole shell lines run before the gate call; their
+  # indentation does not matter to the shell.
+  - name: openaiOptions  # the appsec_api.py options between --mode and --output
+    type: string
+    default: '--provider "$PROVIDER" \'
+  - name: gateGuard  # the gate script's first lines: skip when there is nothing to gate
+    type: string
+    default: 'if [ ! -f "$REPORT_FILE" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi'
+  - name: gateCondition
+    type: string
+    default: and(always(), ne(variables['GATE_SEVERITY'], ''))
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    displayName: ${{ parameters.jobDisplayName }}
+    pool:
+      vmImage: ubuntu-latest
+    timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+    # Read-only: a step whose output carries model, report or caller text could otherwise print
+    # ##vso[task.setvariable] and move the helpers (TL_ROOT), the report or the gate for every
+    # later step.
+    variables:
+      - name: REPORT_FILE
+        value: $(Agent.TempDirectory)/appsec-${{ parameters.slug }}-report.md
+        readonly: true
+      - name: PROVIDER
+        value: ${{ parameters.provider }}
+        readonly: true
+      - name: GATE_SEVERITY
+        value: ${{ parameters.gateSeverity }}
+        readonly: true
+      - name: GATE_MODE
+        value: ${{ parameters.gateMode }}
+        readonly: true
+      - name: TL_ROOT
+        value: $(Pipeline.Workspace)/s/.threatlint
+        readonly: true
+
+    steps:
+      - checkout: self
+        fetchDepth: 0
+        path: s/source
+      - checkout: ${{ parameters.threatlintRepository }}
+        fetchDepth: 1
+        persistCredentials: false
+        path: s/.threatlint
+
+      - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
+          if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
+            echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
+          fi
+          pip install anthropic
+        displayName: Install Anthropic SDK
+        condition: eq('${{ parameters.provider }}', 'claude')
+        env:
+          TL_MODEL: ${{ parameters.model }}
+
+      - script: |
+          python3 - << 'PYEOF'
+          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
+          # The line above takes the working directory, the caller's checkout, off sys.path: a module
+          # it holds (anthropic.py, subprocess.py) must not run with the API key. Not python3 -I, which
+          # would also drop the user site, where pip may have installed anthropic.
+          import os, subprocess
+          import anthropic
+
+          def inside_checkout(path):
+              # A file the checkout holds, neither a link nor under one: a committed link (README.md to
+              # /proc/self/environ, or into .git) would put that file into the prompt and the report.
+              here = os.path.realpath('.')
+              parts = os.path.normpath(path).split(os.sep)
+              links = [os.path.islink(os.path.join(*parts[:n])) for n in range(1, len(parts) + 1)]
+              inside = os.path.realpath(path).startswith(here + os.sep)
+              return os.path.isfile(path) and inside and not any(links)
+
+          files = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout[:3000]
+          context = f"## Repository files\n```\n{files}\n```"
+          ${{ parameters.context }}
+
+          ${{ parameters.prompt }}
+
+          client = anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])
+          message = client.messages.create(
+              model=os.environ.get('TL_MODEL') or os.environ.get('APPSEC_MODEL', 'claude-opus-5-5'),
+              max_tokens=8192,
+              system='${{ parameters.system }}',
+              messages=[{'role': 'user', 'content': prompt}]
+          )
+          report = message.content[0].text
+          with open(os.environ['REPORT_FILE'], 'w') as f:
+              f.write(report)
+          print(f"Report written ({len(report):,} chars)")
+          PYEOF
+        displayName: Run ${{ parameters.runTitle }} (Claude)
+        workingDirectory: $(Pipeline.Workspace)/s/source
+        condition: and(succeeded(), eq('${{ parameters.provider }}', 'claude'))
+        target:
+          settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
+        env:
+          ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
+          REPORT_FILE: $(REPORT_FILE)
+          TL_MODEL: ${{ parameters.model }}
+          TL_TARGET: ${{ parameters.target }}
+
+      - script: |
+          if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
+          if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
+            echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
+          fi
+          pip install openai
+        displayName: Install OpenAI SDK
+        condition: in('${{ parameters.provider }}', 'openai', 'github-models')
+        env:
+          TL_MODEL: ${{ parameters.model }}
+
+      - script: |
+          python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
+            --mode ${{ parameters.mode }} \
+            ${{ parameters.openaiOptions }}
+            --output "$REPORT_FILE" \
+            --model="$TL_MODEL"
+        displayName: Run ${{ parameters.runTitle }} (OpenAI / GitHub Models)
+        workingDirectory: $(Pipeline.Workspace)/s/source
+        condition: and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))
+        target:
+          settableVariables: none  # its output can carry model or caller text
+          commands: restricted  # Azure's restricted set of logging commands
+        env:
+          OPENAI_API_KEY: ${{ parameters.openaiApiKey }}
+          GH_TOKEN: ${{ parameters.githubToken }}
+          PROVIDER: ${{ parameters.provider }}
+          TL_MODEL: ${{ parameters.model }}
+          TL_TARGET: ${{ parameters.target }}
+
+      - publish: $(REPORT_FILE)
+        artifact: appsec-${{ parameters.slug }}-report-$(Build.BuildId)
+        displayName: Publish ${{ parameters.reportTitle }}
+        condition: always()
+
+      - script: |
+          if [ -f "$REPORT_FILE" ]; then
+            python3 "$TL_ROOT/.github/scripts/to_sarif.py" \
+              --report "$REPORT_FILE" \
+              --output "$AGENT_TEMPDIRECTORY/appsec-${{ parameters.slug }}.sarif" \
+              --tool "${{ parameters.tool }}" \
+              --commit-sha "$BUILD_SOURCEVERSION"
+          fi
+        displayName: Convert report to SARIF
+        condition: always()
+
+      - task: PublishBuildArtifacts@1
+        displayName: Publish SARIF artifact
+        condition: always()
+        inputs:
+          pathToPublish: $(Agent.TempDirectory)/appsec-${{ parameters.slug }}.sarif
+          artifactName: CodeAnalysisLogs
+
+      - script: |
+          ${{ parameters.gateGuard }}
+          python3 "$TL_ROOT/.github/scripts/gate_report.py" \
+            --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
+        displayName: Gate on severity threshold
+        condition: ${{ parameters.gateCondition }}
+        target:
+          settableVariables: none  # it prints the report's finding titles
+          commands: restricted  # Azure's restricted set of logging commands
+
+      - script: |
+          # Threatlint has no work-item writer (.github/scripts/create_ado_workitems.py never existed).
+          echo "##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created."
+        displayName: Create ADO work items for findings
+        condition: and(always(), eq('${{ parameters.createWorkItems }}', 'true'))

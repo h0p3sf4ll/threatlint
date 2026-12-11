@@ -1,0 +1,67 @@
+# azure-pipelines/api-security.yml, Claude step, parameters: custom (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": true, "gateMode": "fail", "gateSeverity": "HIGH", "githubToken": "test-github-token", "minIssueSeverity": "MEDIUM", "model": "custom-model-1", "provider": "openai", "threatlintRepository": "threatlint"}
+
+=== step 4: Run API security review (Claude)
+exit: "0"
+stdout:
+  | Report written (12 chars)
+  |
+api_key: "test-anthropic-key"
+max_tokens: 8192
+model: "custom-model-1"
+system: "You are an expert API security engineer. Apply aggressive posture."
+role: "user"
+prompt:
+  | ## Repository Context
+  | ## Repository files
+  | ```
+  | .env.example
+  | .github/workflows/ci.yml
+  | .github/workflows/release.yaml
+  | .gitlab-ci.yml
+  | Dockerfile
+  | Jenkinsfile
+  | README.md
+  | azure-pipelines/build.yml
+  | docker-compose.yml
+  | go.mod
+  | k8s/deployment.yaml
+  | openapi.yml
+  | package.json
+  | pyproject.toml
+  | requirements.txt
+  | src/app.py
+  | terraform/main.tf
+  | terraform/modules/vars.tf
+  |
+  | ```
+  |
+  | ## README.md
+  | ```
+  | # Synthetic service
+  |
+  | ```
+  |
+  | ## openapi.yml
+  | ```
+  | openapi: 3.0.0
+  |
+  | ```
+  |
+  | ## package.json
+  | ```
+  | {"name": "synthetic-service"}
+  |
+  | ```
+  |
+  |
+  | You are performing an API security review of this repository against the OWASP API
+  | Security Top 10 (2023). Produce a two-tier Markdown API security review: TIER 1 with
+  | API Security Level, Finding Summary table, Top Issues; TIER 2 with API Endpoint
+  | Inventory table, per-finding [AR-NNN] blocks (OWASP API Category API1-API10:2023,
+  | CWE, Endpoint METHOD /path, File location, Evidence with code quote, Exploit Path,
+  | Impact, Mitigation with corrected code snippet), OWASP API Security Coverage Matrix.
+  | Do not modify any repository source files.
+report:
+  | FAKE REPORT
+  |

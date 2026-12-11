@@ -1,0 +1,59 @@
+# azure-pipelines/red-team.yml, shell steps, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "CRITICAL", "model": "", "provider": "claude", "target": "", "threatlintRepository": "threatlint"}
+
+=== step 3: Install Anthropic SDK
+env: {"TL_MODEL": ""}
+
+=== step 5: Install OpenAI SDK
+env: {"TL_MODEL": ""}
+
+=== step 6: Run red team (OpenAI / GitHub Models)
+env: {"GH_TOKEN": "test-ado-job-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude", "TL_MODEL": "", "TL_TARGET": ""}
+
+=== step 8: Convert report to SARIF
+env: {}
+
+=== step 10: Gate on severity threshold
+env: {}
+
+=== step 11: Create ADO work items for findings
+env: {}
+
+=== report present
+--- step 3: exit 0
+call: ["pip", "install", "anthropic"]
+--- step 5: exit 0
+call: ["pip", "install", "openai"]
+--- step 6: exit 0
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "red-team", "--provider", "claude", "--target=", "--output", "<agent-temp>/appsec-redteam-report.md", "--model="]
+--- step 8: exit 0
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-redteam-report.md", "--output", "<agent-temp>/appsec-redteam.sarif", "--tool", "appsec-red-team", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
+--- step 10: exit 0
+stdout:
+  | Gate disabled or no report — skipping.
+  |
+--- step 11: exit 0
+stdout:
+  | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
+  |
+report afterwards:
+  | # Report
+  |
+
+=== report missing
+--- step 3: exit 0
+call: ["pip", "install", "anthropic"]
+--- step 5: exit 0
+call: ["pip", "install", "openai"]
+--- step 6: exit 0
+call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "red-team", "--provider", "claude", "--target=", "--output", "<agent-temp>/appsec-redteam-report.md", "--model="]
+--- step 8: exit 0
+--- step 10: exit 0
+stdout:
+  | Gate disabled or no report — skipping.
+  |
+--- step 11: exit 0
+stdout:
+  | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
+  |
+report afterwards: null

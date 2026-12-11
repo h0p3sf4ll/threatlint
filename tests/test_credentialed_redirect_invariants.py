@@ -14,6 +14,7 @@ import base64
 import http.client
 import importlib
 import ssl
+import sys
 import textwrap
 import threading
 import types
@@ -698,8 +699,8 @@ def test_given_the_gitlab_poster_when_imported_then_its_opener_follows_no_redire
 def _azure_comment_python():
     """The inline Python of the Azure template's 'comment on pull request' step, dedented."""
     text = AZURE_STEPS.read_text(encoding="utf-8")
-    start = text.index("python3 - <<'PY'\n", text.index("commentOnPr, true")) + len(
-        "python3 - <<'PY'\n"
+    start = text.index("python3 -I - <<'PY'\n", text.index("commentOnPr, true")) + len(
+        "python3 -I - <<'PY'\n"
     )
     end = text.index("\n        PY\n", start) + 1
     return textwrap.dedent(text[start:end])
@@ -720,6 +721,8 @@ def _post_azure_comment(monkeypatch, tmp_path, collection):
     }
     for name, value in variables.items():
         monkeypatch.setenv(name, value)
+    # The program's first line rewrites sys.path in place: give it a copy to rewrite.
+    monkeypatch.setattr(sys, "path", list(sys.path))
     exec(
         compile(_azure_comment_python(), "threatlint-steps.yml:comment", "exec"),
         {"__name__": "__main__"},
