@@ -7211,3 +7211,17 @@
   background: #36231b;
   border-color: #7a4a32;
 }
+
+.aws-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border, #2a3a4a);
+  border-radius: 8px;
+}
+.aws-banner span {
+  flex: 1 1 18rem;
+}

@@ -7,7 +7,7 @@ const { writeFileAtomic } = require('./atomic-file.cjs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { HttpError, handle } = require('./http.cjs');
-const { orgValue } = require('./org-config.cjs');
+const { orgValue, orgParameters, parseSetupCode, saveOrgSettings } = require('./org-config.cjs');
 const { superviseChild } = require('./child-lifecycle.cjs');
 
 const FIELDS = [
@@ -63,7 +63,10 @@ function createAwsParameters({
   python,
   pythonPath,
   readParameters,
+  sso,
+  openUrl,
 } = {}) {
+  sso ||= new Proxy({}, { get: (_, name) => require('./aws-sso.cjs')[name] });
   const workflow = () => require('./python-cli.cjs');
   cli ||= (...args) => workflow().runCli(...args);
   readParameters ||= (...args) => require('./parameter-store.cjs').readParameters(...args);
@@ -76,6 +79,35 @@ function createAwsParameters({
     loading = false,
     closed = false;
   const owned = new Map();
+  // Native sign-in session. Held in memory only: the access token, the chosen role and its credentials.
+  let session = null;
+  /** The company sign-in portal, when an administrator's setup supplies it. Null means use the AWS CLI. */
+  function nativeConfig() {
+    const startUrl = orgValue('awsStartUrl'),
+      ssoRegion = orgValue('awsSsoRegion');
+    return startUrl && ssoRegion
+      ? {
+          startUrl,
+          ssoRegion,
+          accountId: orgValue('awsAccountId'),
+          role: orgValue('awsRole'),
+        }
+      : null;
+  }
+  /** Parameter names implied by a shared folder (<prefix>/<KEY>); each one is optional. */
+  function derivedNames(explicit) {
+    const prefix = orgValue('awsParameterPrefix').replace(/\/+$/, '');
+    return prefix
+      ? FIELDS.filter(({ key }) => !explicit[key]).map(({ key }) => [key, `${prefix}/${key}`])
+      : [];
+  }
+  async function nativeRead(names, { region }) {
+    if (!session || session.expiresAt <= Date.now())
+      throw new HttpError('Sign in with your company account first.', 401);
+    if (!session.credentials || session.credentials.expiration - Date.now() < 60_000)
+      session.credentials = await sso.roleCredentials(session.target, session.accessToken);
+    return sso.readParameters(names, { credentials: session.credentials, region });
+  }
   const disabled = () => env.THREATLINT_PROFILE_WORKER === '1';
   function local() {
     if (disabled())
@@ -95,7 +127,9 @@ function createAwsParameters({
     const parameters = Object.fromEntries(
       FIELDS.map(field => [
         field.key,
-        saved.parameters?.[field.key] ?? (field.orgKey ? orgValue(field.orgKey) : ''),
+        saved.parameters?.[field.key] ??
+          orgParameters()[field.key] ??
+          (field.orgKey ? orgValue(field.orgKey) : ''),
       ]).filter(([, value]) => value),
     );
     return {
@@ -177,6 +211,17 @@ function createAwsParameters({
   async function status() {
     if (disabled()) return { available: false };
     let discovery = { cliAvailable: false, profiles: [], browsers: [] };
+    const managed = Boolean(nativeConfig());
+    if (managed) {
+      return {
+        ...view(),
+        managed,
+        signedIn: Boolean(session && session.expiresAt > Date.now()),
+        cliAvailable: true,
+        profiles: [],
+        browsers: [],
+      };
+    }
     try {
       const result = await cli(['aws', 'status', '--json']);
       if (result.code === 0) discovery = JSON.parse(result.stdout);
@@ -191,9 +236,13 @@ function createAwsParameters({
       throw new HttpError('Finish or cancel AWS sign-in before loading parameters.', 409);
     if (loading) throw new HttpError('AWS parameters are already loading.', 409);
     const settings = validate(read());
-    const entries = Object.entries(settings.parameters).filter(([, value]) => value);
+    const explicit = Object.entries(settings.parameters).filter(([, value]) => value);
+    const native = Boolean(nativeConfig());
+    let entries = native ? [...explicit, ...derivedNames(settings.parameters)] : explicit;
     if (!entries.length)
       throw new HttpError('Add at least one Parameter Store reference in AWS settings.');
+    if (native && !(session && session.expiresAt > Date.now()))
+      throw new HttpError('Sign in with your company account first.', 401);
     loading = true;
     state = { state: 'loading', message: 'Reading configured parameters with your AWS session…' };
     try {
@@ -202,27 +251,31 @@ function createAwsParameters({
       for (let i = 0; i < names.length; i += 10)
         Object.assign(
           values,
-          await readParameters(names.slice(i, i + 10), {
-            profile: settings.profile,
-            region: settings.region,
-          }),
+          await (native
+            ? nativeRead(names.slice(i, i + 10), { region: settings.region })
+            : readParameters(names.slice(i, i + 10), {
+                profile: settings.profile,
+                region: settings.region,
+              })),
         );
       // Apply the set atomically. Never keep a mixture of old and partly loaded credentials.
-      if (
-        closed ||
-        entries.some(
-          ([, name]) =>
-            typeof values[name] !== 'string' || !values[name].trim() || values[name].length > 32768,
-        )
-      )
+      // Names an administrator implied with a shared folder are optional; ones a person chose are not.
+      const usable = name =>
+        typeof values[name] === 'string' && values[name].trim() && values[name].length <= 32768;
+      const required = new Set(explicit.map(([key]) => key));
+      if (closed || entries.some(([key, name]) => required.has(key) && !usable(name)))
         throw new Error('missing parameter');
+      entries = entries.filter(([, name]) => usable(name));
+      if (!entries.length) throw new Error('missing parameter');
       clearOwned();
       for (const [key, name] of entries) {
         owned.set(key, env[key]);
         env[key] = values[name].trim();
       }
-      owned.set('THREATLINT_AWS_PROFILE', env.THREATLINT_AWS_PROFILE);
-      env.THREATLINT_AWS_PROFILE = settings.profile;
+      if (!native) {
+        owned.set('THREATLINT_AWS_PROFILE', env.THREATLINT_AWS_PROFILE);
+        env.THREATLINT_AWS_PROFILE = settings.profile;
+      }
       owned.set('THREATLINT_AWS_REGION', env.THREATLINT_AWS_REGION);
       env.THREATLINT_AWS_REGION = settings.region;
       state = {
@@ -244,9 +297,71 @@ function createAwsParameters({
       loading = false;
     }
   }
+  function loginNative(config) {
+    const { signal } = controller;
+    const timer = setTimeout(() => controller?.abort(), 10 * 60_000);
+    state = { state: 'starting', message: 'Opening your company sign-in…' };
+    sso
+      .signIn(config, {
+        signal,
+        onVerification: ({ url }) => {
+          const link = verificationUrl(url);
+          state = {
+            state: 'awaiting_sign_in',
+            message: 'Approve the sign-in in your browser, then return here.',
+            verificationUrl: link,
+          };
+          if (link && openUrl)
+            Promise.resolve(openUrl(link))
+              .then(opened => {
+                if (opened === null && state.state === 'awaiting_sign_in')
+                  state = {
+                    ...state,
+                    message:
+                      'No private browser window could open. Copy the sign-in link into a private window, then approve it.',
+                  };
+                else if (opened?.browser && state.state === 'awaiting_sign_in')
+                  state = {
+                    ...state,
+                    browser: opened.browser,
+                    message: `Approve the sign-in in the private ${opened.browser} window, then return here.`,
+                  };
+              })
+              .catch(() => {});
+        },
+      })
+      .then(async token => {
+        const target = { ...config, ...(await sso.chooseRole(config, token.accessToken)) };
+        session = { ...token, target, credentials: null };
+        await pull({ afterLogin: true });
+      })
+      .catch(error => {
+        if (['failed', 'cancelled'].includes(state.state)) return;
+        state = {
+          state: 'failed',
+          message:
+            error instanceof HttpError && error.status === 412
+              ? error.message
+              : 'Sign-in did not complete. Try again, or ask your administrator to check your Threatlint access.',
+        };
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        controller = null;
+      });
+    return view();
+  }
   function login(input = {}) {
     local();
     if (controller || loading) throw new HttpError('An AWS operation is already in progress.', 409);
+    const config = input.startUrl ? null : nativeConfig();
+    if (config) {
+      const settings = validate(read());
+      if (!Object.values(settings.parameters).some(Boolean) && !derivedNames({}).length)
+        throw new HttpError('Your company setup does not list any values to load.');
+      controller = new AbortController();
+      return loginNative(config);
+    }
     const settings = validate(read()),
       browser = input.browser || 'auto';
     if (!Object.values(settings.parameters).some(Boolean))
@@ -380,6 +495,23 @@ function createAwsParameters({
       });
     return view();
   }
+  function setup(code) {
+    local();
+    if (controller || loading) throw new HttpError('An AWS operation is already in progress.', 409);
+    let settings;
+    try {
+      settings = parseSetupCode(
+        code,
+        FIELDS.map(field => field.key),
+      );
+    } catch (error) {
+      throw new HttpError(error.message);
+    }
+    saveOrgSettings(settings);
+    session = null;
+    state = { state: 'idle', message: 'Company setup saved. Sign in to load your values.' };
+    return status();
+  }
   function cancel() {
     controller?.abort();
     state = { state: 'cancelled', message: 'AWS sign-in cancelled.' };
@@ -388,9 +520,10 @@ function createAwsParameters({
   function close() {
     closed = true;
     controller?.abort();
+    session = null;
     clearOwned();
   }
-  return { status, view, save, pull, login, cancel, close, autoLoad: () => read().autoLoad };
+  return { status, view, save, pull, login, setup, cancel, close, autoLoad: () => read().autoLoad };
 }
 
 function registerAwsParameterRoutes(app, options = {}) {
@@ -414,6 +547,10 @@ function registerAwsParameterRoutes(app, options = {}) {
   app.delete(
     '/api/aws/login',
     handle(() => manager.cancel()),
+  );
+  app.post(
+    '/api/aws/setup',
+    handle(req => manager.setup(req.body?.code)),
   );
   app.post(
     '/api/aws/parameters/load',

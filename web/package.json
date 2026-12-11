@@ -50,6 +50,9 @@
     "@auth0/auth0-auth-js": "1.18.0",
     "@auth0/auth0-express-api": "1.0.1",
     "@auth0/auth0-spa-js": "2.30.0",
+    "@aws-sdk/client-ssm": "3.1189.0",
+    "@aws-sdk/client-sso": "3.1189.0",
+    "@aws-sdk/client-sso-oidc": "3.1189.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "dompurify": "3.5.0",
     "express": "^5.3.0",
@@ -122,6 +125,13 @@
           "data/**/*",
           "!**/__pycache__/**"
         ]
+      },
+      {
+        "from": "build-assets",
+        "to": ".",
+        "filter": [
+          "org.json"
+        ]
       }
     ],
     "mac": {
@@ -186,7 +196,10 @@
       "category": "Development",
       "maintainer": "ThreatLint <amelio@threatlint.dev>",
       "icon": "build-assets/icon.png",
-      "artifactName": "Threatlint-linux-${arch}.${ext}"
+      "artifactName": "Threatlint-linux-${arch}.${ext}",
+      "mimeTypes": [
+        "x-scheme-handler/threatlint"
+      ]
     },
     "nsis": {
       "artifactName": "Threatlint-windows-${arch}-setup.${ext}",
@@ -217,7 +230,15 @@
           "path": "/Applications"
         }
       ]
-    }
+    },
+    "protocols": [
+      {
+        "name": "Threatlint setup",
+        "schemes": [
+          "threatlint"
+        ]
+      }
+    ]
   },
   "license": "MIT"
 }

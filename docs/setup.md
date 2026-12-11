@@ -18,7 +18,7 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | Interface | What you need |
 | --- | --- |
 | Hosted web app | A permitted sign-in account; organization membership for a company profile |
-| Desktop app | macOS 13+, Windows 10+ or a current Linux distribution; [download it below](#install-the-desktop-app). Python 3 for PDF export |
+| Desktop app | macOS 13+, Windows 10+ or a current Linux distribution; [download it below](#install-the-desktop-app). Python 3 only for PDF export |
 | CLI from source | Git and Python 3.12 or later |
 | Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
@@ -101,7 +101,11 @@ Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/thre
 - **Installed where your account cannot write** (for example Program Files for all users, or Applications without administrator rights): the update cannot be installed and the current version keeps running. Reinstall from the download link.
 - **Turn updates off** with `THREATLINT_SKIP_UPDATE=1`. Developers who want the newest source instead of the published release can set `THREATLINT_UPDATE_FROM_SOURCE=1` (needs Git and Node.js).
 
-### 3. Install Python 3 for PDF reports
+### 3. Sign in with your company
+
+If your team keeps its keys in AWS, open Threatlint and choose **Sign in** on the banner. Paste the setup code from your administrator if asked, approve the sign-in in your browser, and your keys load. You do not need the AWS CLI. See [Company sign-in](aws-parameters.md#company-sign-in-easiest).
+
+### 4. Install Python 3 for PDF reports (optional)
 
 The app itself needs nothing else, but PDF report export and a few command-line-backed features (ServiceNow AVIT reviews, *-Shell fleet scans) use Python 3 on your computer.
 

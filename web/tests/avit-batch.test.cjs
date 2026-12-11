@@ -1542,6 +1542,15 @@ describe('False positive review batch', () => {
     a.close();
     b.close();
   });
+  it('takes in 15,000 unique references and rejects more, naming the maximum', () => {
+    const list = count => Array.from({ length: count }, (_, i) => `AVIT${String(i + 1).padStart(15, '0')}`);
+    assert.equal(parseBatchInput(list(15000).join('\n')).avits.length, 15000);
+    assert.equal(parseBatchInput([...list(15000), ...list(15000)].join(' ')).avits.length, 15000);
+    assert.throws(
+      () => parseBatchInput(list(15001).join(',')),
+      /Too many records: 15,001 unique numbers.*at most 15,000 can be taken in at once/,
+    );
+  });
   it('parses mixed AVIT/SCTASK/ISST lists and plans a deduplicated batch', () => {
     const parsed = parseBatchInput(
       ' sctask1000001, AVIT0000001;AVIT0000002\n\nSCTASK1000002\tavit0000001 SCTASK1000001 isst0012345 ',
