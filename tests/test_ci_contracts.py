@@ -1076,8 +1076,6 @@ DRIFT = {
     ],
     # Red team is advisory: its gate is off unless the caller sets gateSeverity.
     ("azure-red-team", "defaults"): ["fail_on: '' instead of 'high'"],
-    # auto-fix pushes a branch, so it keeps the checkout credentials. It is the one write-enabled
-    # pipeline, and it pastes caller parameters and the job token into its scripts.
 }
 for _name in LEGACY:
     _slug = LEGACY_REPORT_SLUGS[_name.removeprefix("azure-")]
