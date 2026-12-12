@@ -4,7 +4,7 @@
  *
  * Three safety nets, all over the prompt the Workbench composes (AGENTS[id].systemPrompt):
  *
- * 1. A structural contract: each of the 24 agents names its finding-ID prefix, a Tier 1 heading,
+ * 1. A structural contract: each of the 25 agents names its finding-ID prefix, a Tier 1 heading,
  *    NOT RUN, a read-only clause, a zero-findings clause and the untrusted-evidence clause. What an
  *    agent lacks today is listed in EXCEPTIONS; nothing else may be missing.
  * 2. A requirement ledger (tests/fixtures/agent-ledger.json): every sentence of the composed prompt
@@ -284,6 +284,7 @@ const INITIALS = {
   'appsec-privacy-reviewer': 'PD',
   'appsec-chain-analyst': 'FC',
   'appsec-xshell-detector': 'TS',
+  'appsec-architecture-reviewer': 'SA',
 };
 const IDS = Object.keys(INITIALS);
 
@@ -386,10 +387,10 @@ function layerText(id, layer) {
 
 describe('Feature: every agent carries the structural clauses of a ThreatLint report', () => {
   it(
-    'Scenario: Given the agent registry, when it is loaded, then it holds exactly the 24 agents ' +
+    'Scenario: Given the agent registry, when it is loaded, then it holds exactly the 25 agents ' +
       'and each has its own finding-ID initials',
     () => {
-      assert.equal(IDS.length, 24);
+      assert.equal(IDS.length, 25);
       assert.deepEqual(Object.keys(AGENTS).sort(), [...IDS].sort());
       const loaded = Object.fromEntries(IDS.map(id => [id, AGENTS[id].initials]));
       assert.deepEqual(loaded, INITIALS);
@@ -551,7 +552,7 @@ describe('Feature: no recorded requirement disappears from a composed agent prom
   });
 
   it(
-    'Scenario: Given the golden, when it is read, then it covers exactly the 24 agents under the ' +
+    'Scenario: Given the golden, when it is read, then it covers exactly the 25 agents under the ' +
       'rule and notes written in this file',
     { skip: REWRITTEN },
     () => {

@@ -364,7 +364,11 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         .get(sessionId)
         ?.reports.find(item => item.agentId === agentId && String(item.timestamp) === ts);
       if (!report) throw new HttpError('Report not found', 404);
+      const onePager = require('../one-pager.cjs');
+      // A Threat Model or Architecture Review has one page for the whole review, and none per finding.
+      const review = onePager.reviewKind(agentId);
       const findingId = req.query.finding;
+      if (review && findingId !== undefined) throw new HttpError(onePager.WHOLE_REVIEW_ONLY);
       if (
         findingId !== undefined &&
         (typeof findingId !== 'string' ||
@@ -379,20 +383,24 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       } catch {
         throw new HttpError('The report file is no longer available', 404);
       }
-      const finding = findingId
-        ? parsed.findings.find(item => item.id === findingId)
-        : primaryFinding(parsed.findings);
-      if (!finding)
+      const finding = review
+        ? null
+        : findingId
+          ? parsed.findings.find(item => item.id === findingId)
+          : primaryFinding(parsed.findings);
+      if (!review && !finding)
         throw new HttpError(
           findingId ? 'Finding not found in this report' : 'This report has no findings to export',
           404,
         );
-      const pdf = await require('../one-pager.cjs').render(report.mdPath, {
-        findingId: finding.id,
-      });
+      const pdf = await onePager.render(
+        report.mdPath,
+        review ? { review } : { findingId: finding.id },
+      );
+      const name = review ? `${agentId}-${ts}` : finding.id;
       res
         .type('application/pdf')
-        .attachment(`${require('../one-pager.cjs').PREFIX}${finding.id}-threatlint-review.pdf`)
+        .attachment(`${onePager.PREFIX}${name}-threatlint-review.pdf`)
         .send(pdf);
     }),
   );

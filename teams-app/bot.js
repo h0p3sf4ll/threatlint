@@ -105,6 +105,7 @@ const COMMAND_TO_AGENT = {
   'privacy-review': 'appsec-privacy-reviewer',
   'detect-xshell': 'appsec-xshell-detector',
   'chain-findings': 'appsec-chain-analyst',
+  'architecture-review': 'appsec-architecture-reviewer',
 };
 
 // What only this runner has to be told. It stays last, after the prompt every runner shares.

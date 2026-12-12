@@ -192,6 +192,7 @@ function templateBlock(id) {
 // What the parser reads from each agent's own template block once its scale is filled in.
 const BLOCK_VALUES = {
   'appsec-api-security-reviewer': ['HIGH', 'PLAUSIBLE'],
+  'appsec-architecture-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-auth-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-chain-analyst': ['HIGH', 'PLAUSIBLE'],
   'appsec-cicd-auditor': ['HIGH', 'PLAUSIBLE'],
@@ -297,6 +298,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
   const LABELS = {
     'appsec-api-security-reviewer': [true, true],
     'appsec-auth-reviewer': [true, true],
+    'appsec-architecture-reviewer': [true, true],
     'appsec-chain-analyst': [true, true],
     'appsec-cicd-auditor': [true, true],
     'appsec-code-reviewer': [true, true],
@@ -379,6 +381,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
       ends: ['Prioritized Remediation Roadmap', 'Residual Risk'],
       swallowed: [],
     },
+    'appsec-architecture-reviewer': { ends: [], swallowed: [] },
     'appsec-auth-reviewer': {
       ends: ['Prioritized Remediation Roadmap', 'Residual Risk'],
       swallowed: ['Privilege Escalation Paths'],
@@ -427,14 +430,8 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
         'Aging Open Findings',
       ],
     },
-    'appsec-threat-modeler': {
-      ends: ['Prioritized Remediation Roadmap', 'Residual Risk and Open Questions'],
-      swallowed: [
-        'Control Bypass Analysis',
-        'Chained Attack Scenarios',
-        'Suggested Focused Follow-Ups',
-      ],
-    },
+    // The Finding Review layout: TIER 3 is a level-2 heading and its sections are bold labels.
+    'appsec-threat-modeler': { ends: [], swallowed: [] },
   };
   it(
     'Scenario: Given the level-3 sections each role prescribes after its finding template, when ' +

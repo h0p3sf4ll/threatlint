@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img alt="24 specialists" src="https://img.shields.io/badge/specialists-24-8ce5c7?style=flat-square">
-  <img alt="28 focused skills" src="https://img.shields.io/badge/skills-28-8ce5c7?style=flat-square">
+  <img alt="25 specialists" src="https://img.shields.io/badge/specialists-25-8ce5c7?style=flat-square">
+  <img alt="29 focused skills" src="https://img.shields.io/badge/skills-29-8ce5c7?style=flat-square">
   <img alt="Cloud or local models" src="https://img.shields.io/badge/models-cloud%20or%20local-8ce5c7?style=flat-square">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0284C7?style=flat-square">
 </p>
@@ -192,7 +192,7 @@ For Codex, local models, cloud providers, and client-specific setup, use the
 | "Was the root cause fixed?" | Fix verification | A remediation verdict, residual paths, and validation gaps |
 | "Where should the portfolio focus?" | Sidekick | Loadouts, vReports, ownership, trends, and action history |
 
-Pick a [specialist by outcome](docs/agents.md). The 24 agents receive shared
+Pick a [specialist by outcome](docs/agents.md). The 25 agents receive shared
 evidence/reporting workflows plus domain-specific skills, with explicit inputs, outputs,
 and boundaries for each assignment. Read the [agentic-workflow learning path](docs/learning.md)
 for a practical introduction using race-engineering metaphors.
@@ -283,7 +283,7 @@ engineering handoff without overstating what was verified.
 | Review code visually or inspect authorized runtime evidence | [Workbench](docs/workbench.md) |
 | Add non-deterministic, model-driven findings to your existing scanners | [Code scanning](docs/code-scanning.md) |
 | Collect an SBOM (CycloneDX or SPDX) or an AIBOM of models, AI services and MCP servers, stored in any folder | [SBOM and AIBOM](docs/bom.md) |
-| Choose one of the 24 specialists | [Agent guide](docs/agents.md) |
+| Choose one of the 25 specialists | [Agent guide](docs/agents.md) |
 | Learn AI, agentic workflows, parallelism, and AppSec through practical exercises | [Learning path](docs/learning.md) |
 | See the architecture, data flows, and every agent and skill on one page | [Architecture](docs/architecture.md) |
 | Add instructions, guard hooks, or the VS Code extension | [IDE guide](docs/ide.md) |

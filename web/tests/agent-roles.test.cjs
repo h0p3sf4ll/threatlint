@@ -65,6 +65,7 @@ const PREFIXED = [
   'appsec-privacy-reviewer',
   'appsec-xshell-detector',
   'appsec-chain-analyst',
+  'appsec-architecture-reviewer',
 ];
 const UNPREFIXED = [
   'appsec-compliance-checker',

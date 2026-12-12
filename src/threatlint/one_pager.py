@@ -1,5 +1,10 @@
 """One-page PDF summary of a Finding Review verdict, attached beside the full PDF report.
 
+A Threat Model or an AppSec Architecture Review gets one page for the whole review, drawn by this
+module's render() from a page model that threatlint/review_one_pager.py builds. Only
+`threatlint one-pager`, which goes through that module, draws review pages; this module's own
+command line below draws the Finding Review page for every report.
+
 The page leads with the verdict and a one-sentence bottom line, then the facts an owner needs:
 for a TRUE POSITIVE, the risk, the code reviewed, the proposed fix and its acceptance criteria;
 for a FALSE POSITIVE, why the finding is not exploitable and what any scanner change requires.
@@ -17,6 +22,7 @@ import re
 import sys
 import zlib
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 PREFIX = "[ONE PAGER SUMMARY] "
@@ -878,14 +884,25 @@ def _chips(page: dict) -> list[str]:
     return chips
 
 
+def _colors(page: dict) -> tuple:
+    """(accent, tint): a review page names its own; a finding page is green when false, else red."""
+    if page.get("colors"):
+        return tuple(tuple(color) for color in page["colors"])
+    return (_GREEN, _GREEN_TINT) if page["false_positive"] else (_RED, _RED_TINT)
+
+
 def _header(canvas: _Canvas, page: dict) -> float:
-    """Draws everything above the two columns and returns the top of the column area."""
-    accent, tint = (_GREEN, _GREEN_TINT) if page["false_positive"] else (_RED, _RED_TINT)
+    """Draws everything above the two columns and returns the top of the column area.
+
+    A review page (threatlint/review_one_pager.py) also supplies masthead, identifier, colors,
+    chips and facts; a finding page leaves them out and gets the Finding Review values."""
+    accent, tint = _colors(page)
     # Masthead: brand, label and the record identifier above a rule.
-    brand, label = _encode("THREATLINT"), _encode("·   FINDING REVIEW SUMMARY")
+    brand = _encode("THREATLINT")
+    label = _encode("·   " + page.get("masthead", "FINDING REVIEW SUMMARY"))
     canvas.text(_LEFT, _TOP, brand, "B", 7.4, _INK, 1.1)
     canvas.text(_LEFT + _spaced_width(brand, "B", 7.4, 1.1) + 7, _TOP, label, "R", 7.4, _MUTED, 0.7)
-    identifier = _encode(page["avit"] or page["id"])
+    identifier = _encode(page.get("identifier") or page["avit"] or page["id"])
     canvas.text(_PAGE_W - _RIGHT - _width(identifier, "B", 9.0), _TOP - 1, identifier, "B", 9.0)
     canvas.rule(_TOP + 13)
     # Title: two lines at 17 pt, or up to three at 14.5 pt.
@@ -905,7 +922,7 @@ def _header(canvas: _Canvas, page: dict) -> float:
     canvas.rect(_LEFT, top, badge_width, 20, fill=accent)
     canvas.text(_LEFT + 11, top + 5.6, badge, "B", 9.4, (1, 1, 1), 0.6)
     x = start = _LEFT + badge_width + 9
-    chips = _chips(page)
+    chips = page.get("chips") or _chips(page)
     if _width(_encode(chips[0]), "R", 7.8) > _PAGE_W - _RIGHT - start - 16:
         # A long disposition leaves no room beside the badge for a whole first chip, and _wrap
         # needs a positive width: the chips start on the next row at the left margin.
@@ -929,7 +946,7 @@ def _header(canvas: _Canvas, page: dict) -> float:
         canvas.text(_LEFT + 15, top + 20 + index * 10.2 * 1.38, line, "R", 10.2)
     top += height + 12
     # Facts grid.
-    facts = [(name, page[key]) for name, key in _FACTS]
+    facts = page.get("facts") or [(name, page[key]) for name, key in _FACTS]
     cell = (_WIDTH - 2 * 16) / 3
     for row in range(2):
         row_height = 0.0
@@ -1038,7 +1055,7 @@ def _draw_column(canvas: _Canvas, laid: list, x: float, top: float, width: float
 def render(page: dict) -> bytes:
     """The one-page PDF for a page model from summary()."""
     canvas = _Canvas()
-    accent = _GREEN if page["false_positive"] else _RED
+    accent = _colors(page)[0]
     columns_top = _header(canvas, page)
     column = (_WIDTH - _GUTTER) / 2
     note = _wrap(page["footer"], "R", 6.8, column + 40)[:2]
@@ -1059,13 +1076,17 @@ def render(page: dict) -> bytes:
     canvas.rule(footer_top)
     for index, line in enumerate(note):
         canvas.text(_LEFT, footer_top + 7 + index * 8.6, line, "R", 6.8, _FAINT)
-    pointer = _encode(f"Full evidence: PDF review attached to {page['avit'] or 'the record'}")
+    pointer = _encode(
+        page.get("pointer")
+        or f"Full evidence: PDF review attached to {page['avit'] or 'the record'}"
+    )
     canvas.text(
         _PAGE_W - _RIGHT - _width(pointer, "R", 6.8), footer_top + 7, pointer, "R", 6.8, _FAINT
     )
     return _pdf(
         b"\n".join(canvas.ops),
-        f"{page['avit'] or page['id']} {page['disposition'].title()} summary",
+        page.get("pdf_title")
+        or f"{page['avit'] or page['id']} {page['disposition'].title()} summary",
     )
 
 
@@ -1105,26 +1126,45 @@ def build(report: str, avit: str = "", finding_id: str = "") -> bytes:
     return render(summary(report, avit, finding_id))
 
 
-def write(report_path: str, out_path: str, avit: str = "", finding_id: str = "") -> str:
-    data = build(Path(report_path).read_text(encoding="utf-8"), avit, finding_id)
+def write(
+    report_path: str, out_path: str, avit: str = "", finding_id: str = "", build_page=build
+) -> str:
+    data = build_page(Path(report_path).read_text(encoding="utf-8"), avit, finding_id)
     Path(out_path).write_bytes(data)
     return out_path
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="threatlint one-pager",
-        description="Write the one-page PDF summary of a Finding Review.",
-    )
-    parser.add_argument("report", help="Finding Review Markdown report")
+def main(
+    argv: list[str] | None = None,
+    build_page=build,
+    *,
+    description: str = "Write the one-page PDF summary of a Finding Review.",
+    report_help: str = "Finding Review Markdown report",
+    reviews: tuple[str, ...] = (),
+) -> int:
+    """The command line. `build_page` draws the page: build() here, which knows Finding Reviews
+    only. threatlint/review_one_pager.py, which `threatlint one-pager` runs, passes its review-aware
+    builder, its own wording, and the review kinds that its --review option takes."""
+    parser = argparse.ArgumentParser(prog="threatlint one-pager", description=description)
+    parser.add_argument("report", help=report_help)
     parser.add_argument("out", help="PDF to write")
     parser.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
-    parser.add_argument(
+    choice = parser.add_mutually_exclusive_group() if reviews else parser
+    choice.add_argument(
         "--finding", default="", help="Summarize this finding ID (for example FR-001)"
     )
+    if reviews:
+        choice.add_argument(
+            "--review",
+            choices=reviews,
+            default="",
+            help="Summarize the whole report as this kind of review, whatever its header says",
+        )
     args = parser.parse_args(argv)
+    if getattr(args, "review", ""):
+        build_page = partial(build_page, review=args.review)
     try:
-        write(args.report, args.out, args.avit.strip().upper(), args.finding.strip())
+        write(args.report, args.out, args.avit.strip().upper(), args.finding.strip(), build_page)
     except (OnePagerError, OSError, UnicodeDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         # Exit 3: no finding to summarize; the Workbench answers HTTP 409 (docs/ci-templates.md#exit-codes).

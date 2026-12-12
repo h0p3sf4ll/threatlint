@@ -18,59 +18,99 @@ THREAT_MODEL_TEMPLATE = """\
 
 ## Required Report Format
 
-Produce a two-tier Markdown threat model.
+Produce a three-tier Markdown threat model in the same structure as a Threatlint Finding Review.
+Be concise; leave out an optional section that has nothing to say.
 
-### TIER 1 — EXECUTIVE SUMMARY
+Begin with `# Threat Model: <Repository>` and the fields **Date**, **Reviewed by** (appsec-threat-modeler),
+**Scope**, **Revision**, **Design inputs** and **Threats reviewed**.
 
-**Risk Posture**: 1–2 sentences.
+## TIER 1 — EXECUTIVE SUMMARY
+
+**Overall risk**: CRITICAL / HIGH / MEDIUM / LOW — the highest severity among CONFIRMED and PLAUSIBLE findings,
+or LOW when there are none.
+
+**Risk and decision**: two to four sentences: what an attacker can reach, the highest-priority concern,
+and the decision the team must take. Name CONFIRMED and PLAUSIBLE findings only. With no material threat,
+write "No material threats in the inspected scope."
 
 **Finding Summary**:
 | Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
 |----------|-------|-----------|-----------|-------------|
 
-**Top Immediate Actions** (Critical and High only): business risk and required action per finding.
-
-**Recommended Next Step**: single most important action.
+**Priority Actions**: CONFIRMED and PLAUSIBLE findings, Critical and High first.
+| Priority | ID | Required action | Business impact | Suggested owner | Effort | Acceptance criterion |
+|----------|----|-----------------|-----------------|-----------------|--------|----------------------|
 
 ---
 
-### TIER 2 — TECHNICAL THREAT MODEL
+## TIER 2 — DETAILED FINDINGS
 
-**Scope and Assumptions**: reviewed components, excluded areas, numbered assumptions [A-N].
+### System Model
 
-**System Model**: assets with data classifications, actors with trust levels, entry points, trust boundaries.
+Keep it short.
+
+- **Scope and assumptions**: reviewed components, excluded areas, and numbered assumptions [A-N].
+- **Crown jewels**: on this one line, the two or three assets that matter most, each with its
+  classification, business impact if compromised, primary threat vector, and whether its controls
+  are commensurate with its value.
+- **Actors and entry points**: roles and trust levels; routes, jobs, consumers, webhooks and admin interfaces.
+- **Trust boundaries**: authentication checkpoints, authorization enforcement points, and isolation.
+- **Discovery and scope selection**, **Design inputs and drift** and **Regulatory exposure**: only when they apply.
+
+**Data flow diagram**: a Mermaid flowchart of actors, components, data flows and trust boundaries.
+
+### Threat Register
 
 For each finding:
 
-#### [TM-NNN] — *Finding Title*
+#### [TM-NNN] — Descriptive threat title
 
 **Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO
 **Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+**Location**: `path/to/file:NN`
+**Classification**: STRIDE category; CWE-NNN; OWASP reference
 **Persona**: applicable attacker persona(s)
+**Owner**: suggested accountable team
+**Effort**: estimate and basis
 
-| Field | Detail |
-|-------|--------|
-| STRIDE | |
-| OWASP | |
-| CWE | |
-| Preconditions | |
-| Attack Steps | 1. → 2. → 3. |
-| Evidence | `path/to/file:NN` |
-| Impact | |
-| Mitigation | |
-| Effort | |
+**Finding and impact**: affected asset and trust boundary, preconditions, and what an attacker can do.
 
-**Remediation Guidance**: numbered steps with before/after snippets.
+**Evidence**: short quoted excerpts with `path:line` references.
 
-**Validation**: concrete step that confirms the fix.
+**Attack path**: preconditions, then numbered steps.
+
+**Assessment and alternative interpretation**: controls and bypass paths examined, assumptions, and why
+the confidence follows.
+
+For a CONFIRMED or PLAUSIBLE finding, include all of:
+
+- **Proposed Fix**: before/after snippet or unified diff, labelled **PROPOSED — NOT APPLIED**.
+- **Regression Tests**: attack-rejection and bypass assertions, marked **NOT RUN**.
+- **Acceptance Criteria**: observable conditions for closure.
+
+For a THEORETICAL finding, give the runtime evidence that would confirm or retire it instead of a fix.
 
 ---
 
-**Prioritized Remediation Roadmap**:
-| Priority | ID | Title | Severity | Effort |
-|----------|----|-------|----------|--------|
+## TIER 3 — ENGINEERING ACTION PLAN
 
-**Residual Risk**: THEORETICAL findings, open questions.
+**Control Bypass Analysis**: each defensive control examined, its location, the bypass path found,
+and its feasibility.
+
+**Chained Attack Scenarios**: chains of two or more findings, as foothold [TM-NNN] → escalation
+[TM-NNN] → impact, with the combined severity. Rate a chain above its components only when every
+link is CONFIRMED or PLAUSIBLE.
+
+**Systemic Root Causes**: repeated defects or missing shared controls, with every affected ID.
+
+**Remediation Roadmap**:
+| Priority | ID | Action | Suggested owner | Effort | Dependency | Residual risk |
+|----------|----|--------|-----------------|--------|------------|---------------|
+
+**Acceptance Matrix**: each proposed fix, its criteria, status (Verified / NOT RUN / Blocked), and closure evidence.
+
+**Limitations and Open Questions**: THEORETICAL findings, a Runtime Blindspot for each security
+decision deferred to runtime configuration, excluded areas, open questions, and the next concrete step.
 
 **Suggested Focused Follow-Ups**: 3–5 ready-to-send prompts naming specific discovered components.
 """
@@ -87,7 +127,7 @@ THREAT_MODEL_DEEP_SYSTEM = (
     "authorization, secrets/credentials, cryptography, error handling/info disclosure, CI/CD/supply chain, "
     'infrastructure. If a category has no findings, state "No findings — [reason tied to reviewed code]." '
     "(5) For every critical security decision deferred to runtime (env vars, cloud IAM, secrets managers), "
-    "produce an explicit Runtime Blindspot entry in Residual Risk."
+    "produce an explicit Runtime Blindspot entry in Limitations and Open Questions."
 )
 
 THREAT_MODEL_DEEP_TEMPLATE = """\
@@ -99,71 +139,104 @@ THREAT_MODEL_DEEP_TEMPLATE = """\
 
 ## Required Report Format
 
-Produce a two-tier Markdown threat model in AGGRESSIVE DEEP-DIVE mode.
+Produce a three-tier Markdown threat model in AGGRESSIVE DEEP-DIVE mode, in the same structure as a Threatlint Finding Review.
+Be concise; leave out an optional section that has nothing to say.
 
-### TIER 1 — EXECUTIVE SUMMARY
+Begin with `# Threat Model: <Repository>` and the fields **Date**, **Reviewed by** (appsec-threat-modeler),
+**Scope**, **Revision**, **Design inputs** and **Threats reviewed**.
 
-**Risk Posture**: 1–2 sentences.
+## TIER 1 — EXECUTIVE SUMMARY
+
+**Overall risk**: CRITICAL / HIGH / MEDIUM / LOW — the highest severity among CONFIRMED and PLAUSIBLE findings,
+or LOW when there are none.
+
+**Risk and decision**: two to four sentences: what an attacker can reach, the highest-priority concern,
+and the decision the team must take. Name CONFIRMED and PLAUSIBLE findings only. With no material threat,
+write "No material threats in the inspected scope."
 
 **Finding Summary**:
 | Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
 |----------|-------|-----------|-----------|-------------|
 
-**Top Immediate Actions** (Critical and High only): business risk and required action per finding.
-
-**Recommended Next Step**: single most important action.
+**Priority Actions**: CONFIRMED and PLAUSIBLE findings, Critical and High first.
+| Priority | ID | Required action | Business impact | Suggested owner | Effort | Acceptance criterion |
+|----------|----|-----------------|-----------------|-----------------|--------|----------------------|
 
 ---
 
-### TIER 2 — TECHNICAL THREAT MODEL
+## TIER 2 — DETAILED FINDINGS
 
-**Scope and Assumptions**: reviewed components, excluded areas, numbered assumptions [A-N].
+### System Model
 
-**System Model**: assets with data classifications, actors with trust levels, entry points, trust boundaries.
+Keep it short.
+
+- **Scope and assumptions**: reviewed components, excluded areas, and numbered assumptions [A-N].
+- **Crown jewels**: on this one line, the two or three assets that matter most, each with its
+  classification, business impact if compromised, primary threat vector, and whether its controls
+  are commensurate with its value.
+- **Actors and entry points**: roles and trust levels; routes, jobs, consumers, webhooks and admin interfaces.
+- **Trust boundaries**: authentication checkpoints, authorization enforcement points, and isolation.
+- **Discovery and scope selection**, **Design inputs and drift** and **Regulatory exposure**: only when they apply.
+
+**Data flow diagram**: a Mermaid flowchart of actors, components, data flows and trust boundaries.
+
+### Threat Register
 
 For each finding:
 
-#### [TM-NNN] — *Finding Title*
+#### [TM-NNN] — Descriptive threat title
 
 **Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO
 **Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+**Location**: `path/to/file:NN`
+**Classification**: STRIDE category; CWE-NNN; OWASP reference
 **Persona**: applicable attacker persona(s)
+**Owner**: suggested accountable team
+**Effort**: estimate and basis
 
-| Field | Detail |
-|-------|--------|
-| STRIDE | |
-| OWASP | |
-| CWE | |
-| Preconditions | |
-| Attack Steps | 1. → 2. → 3. |
-| Evidence | `path/to/file:NN` |
-| Impact | |
-| Mitigation | |
-| Effort | |
+**Finding and impact**: affected asset and trust boundary, preconditions, and what an attacker can do.
 
-**Remediation Guidance**: numbered steps with before/after snippets.
+**Evidence**: short quoted excerpts with `path:line` references.
 
-**Validation**: concrete step that confirms the fix.
+**Attack path**: preconditions, then numbered steps.
+
+**Assessment and alternative interpretation**: controls and bypass paths examined, assumptions, and why
+the confidence follows.
+
+For a CONFIRMED or PLAUSIBLE finding, include all of:
+
+- **Proposed Fix**: before/after snippet or unified diff, labelled **PROPOSED — NOT APPLIED**.
+- **Regression Tests**: attack-rejection and bypass assertions, marked **NOT RUN**.
+- **Acceptance Criteria**: observable conditions for closure.
+
+For a THEORETICAL finding, give the runtime evidence that would confirm or retire it instead of a fix.
 
 ---
 
-**Control Bypass Analysis**: for every defensive control examined, state bypass paths found
-and their feasibility (feasible / not feasible / requires runtime confirmation).
+## TIER 3 — ENGINEERING ACTION PLAN
+
+**Control Bypass Analysis**: for every defensive control examined, the bypass paths found and their
+feasibility (feasible / not feasible / requires runtime confirmation).
 
 **Chained Attack Scenarios**: multi-step kill chains combining two or more findings.
 Show: foothold → privilege escalation → lateral movement / data access / persistence.
+Rate a chain above its components only when every link is CONFIRMED or PLAUSIBLE.
 
 **Coverage Audit**: confirm which categories were evaluated —
 injection, authentication, authorization, secrets/credentials, cryptography,
 error handling/info disclosure, CI/CD/supply chain, infrastructure/configuration.
 For any category with no findings, state the reason tied to the reviewed code.
 
-**Prioritized Remediation Roadmap**:
-| Priority | ID | Title | Severity | Effort |
-|----------|----|-------|----------|--------|
+**Systemic Root Causes**: repeated defects or missing shared controls, with every affected ID.
 
-**Residual Risk and Runtime Blindspots**: THEORETICAL findings, open questions, and a
-Runtime Blindspot entry for every security decision deferred to runtime (env vars, IAM, secrets managers).
+**Remediation Roadmap**:
+| Priority | ID | Action | Suggested owner | Effort | Dependency | Residual risk |
+|----------|----|--------|-----------------|--------|------------|---------------|
+
+**Acceptance Matrix**: each proposed fix, its criteria, status (Verified / NOT RUN / Blocked), and closure evidence.
+
+**Limitations and Open Questions**: THEORETICAL findings, open questions, and a Runtime Blindspot entry
+for every security decision deferred to runtime (env vars, IAM, secrets managers).
 
 **Suggested Focused Follow-Ups**: 3–5 ready-to-send prompts naming specific discovered components.
 """

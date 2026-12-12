@@ -29,6 +29,13 @@
   // The severities the server parses a finding to (web/lib/reports.cjs). A badge's class comes
   // from this list, never from what a saved report holds; any other value is UNSPECIFIED.
   const SEVERITY_CLASSES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
+  // Reports whose one-page summary covers the whole review rather than one finding. The server's
+  // list is REVIEW_KINDS in web/lib/one-pager.cjs; web/tests/one-pager.test.cjs keeps them in step.
+  const WHOLE_REVIEW_ONE_PAGER = new Set(['appsec-threat-modeler', 'appsec-architecture-reviewer']);
+  // A review with no finding has a page only when it says it found nothing material: the same
+  // pattern as _NO_MATERIAL in src/threatlint/review_one_pager.py (web/tests/one-pager.test.cjs).
+  const NO_MATERIAL_FINDINGS =
+    /^(?![ \t]*>).*(?:\bno material (?:findings|threats)\b|\*\*(?:threats|findings) reviewed\*\*:[ \t]*(?:0|none)\b)/im;
   async function refreshReports() {
     if (!state.session) {
       state.reports = [];
@@ -159,9 +166,15 @@
     }
   }
   function onePagerUrl(report, findingId) {
-    if (report?.example || !report?.findings?.length || !report.previewUrl?.endsWith('/json'))
-      return '';
+    if (report?.example || !report?.previewUrl?.endsWith('/json')) return '';
     const download = report.previewUrl.replace(/\/json$/, '/onepager');
+    // A Threat Model or Architecture Review has one page for the whole review and none per finding.
+    if (WHOLE_REVIEW_ONE_PAGER.has(report.agentId))
+      return !findingId &&
+        (report.findings?.length || NO_MATERIAL_FINDINGS.test(report.markdown || ''))
+        ? download
+        : '';
+    if (!report.findings?.length) return '';
     return findingId ? `${download}?finding=${encodeURIComponent(findingId)}` : download;
   }
   function openReport(report) {
@@ -197,6 +210,9 @@
     $('report-attach-review').hidden =
       !!report.example || !report.id || report.agentId !== FP_REVIEWER;
     $('download-pdf').textContent = !report.pdfUrl && report.docxUrl ? '↓ Word' : '↓ PDF';
+    $('download-onepager').title = WHOLE_REVIEW_ONE_PAGER.has(report.agentId)
+      ? 'One-page PDF summary of the whole review'
+      : 'One-page PDF summary of the top finding';
     for (const [id, url] of [
       ['download-md', report.mdUrl],
       ['download-pdf', report.pdfUrl || report.docxUrl],

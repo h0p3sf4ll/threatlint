@@ -1,23 +1,24 @@
 ---
 title: Choose a specialist
-description: Choose from 24 security specialists by the question, source evidence, and outcome you need.
+description: Choose from 25 security specialists by the question, source evidence, and outcome you need.
 ---
 
 # Choose a specialist
 
 :::info At a glance
-- **What it's for:** Pick the right AI specialist (24 of them) for your question.
+- **What it's for:** Pick the right AI specialist (25 of them) for your question.
 - **Who it's for:** Anyone running a specialist review.
 - **Before you start:** A model provider.
 :::
 
-Choose the specialist that answers your question. The 24 roles use different review instructions and evidence; they are not 24 independently trained models. Start with one role, then add another when its input or decision is needed.
+Choose the specialist that answers your question. The 25 roles use different review instructions and evidence; they are not 25 independently trained models. Start with one role, then add another when its input or decision is needed.
 
 ## Choose by outcome
 
 | Your task | Start with |
 | --- | --- |
 | Understand a system or feature | [Threat modeler](#appsec-threat-modeler) |
+| Decide whether a design can be approved | [Architecture reviewer](#appsec-architecture-reviewer) |
 | Review a code change | [Code reviewer](#appsec-code-reviewer) |
 | Assess a scanner finding | [Finding triager](#appsec-fp-reviewer) |
 | Check a proposed repair | [Verify fix](#appsec-verify-fix) |
@@ -43,6 +44,12 @@ Analysis is read-only. Suggested changes, tests, and tracker actions need separa
 ### Threat modeler {#appsec-threat-modeler}
 
 Provide source, configuration, a component or system question, and optional design documents. Get a system model, trust boundaries, prioritized threats, and design/source disagreements. Without a target, it discovers and prioritizes components. See [Threat modeling](threat-modeling.md).
+
+<a name="appsec-architecture-reviewer"></a>
+
+### Architecture reviewer {#appsec-architecture-reviewer}
+
+Provide source, deployment and infrastructure configuration, and optional design documents. Get an architecture decision (APPROVED, APPROVED WITH CONDITIONS, or CHANGES REQUIRED), a rating of where each security control is enforced, and SA design findings with proposed changes and acceptance criteria. Use it when the question is whether a design is sound enough to approve; use the threat modeler to enumerate what can go wrong.
 
 <a name="appsec-attack-tree"></a>
 

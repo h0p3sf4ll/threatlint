@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-architecture-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-architecture-reviewer
+description: "Use for an application security architecture review of a system or a proposed design: trust boundaries, where each security control is enforced, identity and tenancy, data protection, secrets, logging, resilience, and deployment isolation, checked against the source and any supplied design documents. Produces an architecture decision (APPROVED, APPROVED WITH CONDITIONS, CHANGES REQUIRED) with design-level findings and proposed changes."
+---
+
+<<tl:agent-prompt:appsec-architecture-reviewer>>
+
+=== end file ===

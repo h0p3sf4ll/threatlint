@@ -250,7 +250,7 @@ def test_given_the_shared_values_when_hashed_then_every_agent_and_skill_marker_i
     assert all(len(digest) == 64 for digest in hashes.values())
     for marker, value in sample.items():
         assert hashes[marker] == hashlib.sha256(value.encode("utf-8")).hexdigest()
-    assert len([m for m in hashes if m.startswith("<<tl:agent-body:")]) == 24
+    assert len([m for m in hashes if m.startswith("<<tl:agent-body:")]) == 25
 
 
 # ── The goldens ──────────────────────────────────────────────────────────────────────────────────

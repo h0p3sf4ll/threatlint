@@ -47,6 +47,7 @@ _MODE_TO_AGENT: dict[str, str] = {
     "privacy-review": "appsec-privacy-reviewer",
     "detect-xshell": "appsec-xshell-detector",
     "chain-findings": "appsec-chain-analyst",
+    "architecture-review": "appsec-architecture-reviewer",
 }
 
 

@@ -59,6 +59,7 @@
             { "title": "privacy-review", "description": "Inventory PII and review data flows, retention, and consent" },
             { "title": "detect-xshell", "description": "Detect *-Shell (2Shell, 4Shell) RCE exposures from versions" },
             { "title": "chain-findings", "description": "Chain findings into higher-criticality attack chains" },
+            { "title": "architecture-review", "description": "Review security architecture and give an architecture decision" },
             { "title": "help", "description": "Show all available commands" }
           ]
         }

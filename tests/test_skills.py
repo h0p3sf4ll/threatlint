@@ -39,6 +39,7 @@ SPECIALISTS = {
     "privacy-review": ("appsec-privacy-reviewer", ["threatlint-privacy-review"]),
     "detect-xshell": ("appsec-xshell-detector", ["threatlint-xshell-detection"]),
     "chain-findings": ("appsec-chain-analyst", ["threatlint-finding-chaining"]),
+    "architecture-review": ("appsec-architecture-reviewer", ["threatlint-architecture-review"]),
 }
 
 
@@ -363,7 +364,7 @@ def test_given_each_mode_when_the_snapshot_runner_composes_with_and_without_the_
     without = {mode: snapshot_runner.required_workflows(mode) for mode in modes}
     monkeypatch.undo()
 
-    assert len(modes) == 24
+    assert len(modes) == 25
     for mode, agent in modes.items():
         assert with_package[mode] == agent_prompt(agent), mode
         assert without[mode] == with_package[mode], mode

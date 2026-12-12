@@ -18,7 +18,7 @@ Read [the learning path](learning.md) first for a guided introduction, or
 
 ## System context: shared contracts, separate runtimes
 
-The package ships **24 specialist definitions**, **28 skills**, a canonical agent-to-skill
+The package ships **25 specialist definitions**, **29 skills**, a canonical agent-to-skill
 registry, and explicit execution/handoff contracts. Several entry points consume that material, but they do **not** all run through one
 Python or Node process. Installed native-client bundles, Python CLI runs, Workbench reviews,
 CI snapshots, and Teams conversations have different execution and storage boundaries.
@@ -221,7 +221,7 @@ resolve their own model settings and enforce their own tool boundaries. Every ag
 plus its specialist skills. Assignments come from
 [agent-skills.json](../src/threatlint/data/agent-skills.json).
 
-- **Design and attack paths:** [Threat Modeler](#appsec-threat-modeler) · [Attack Tree](#appsec-attack-tree) · [Red Team](#appsec-red-team) · [Finding Chain Analyst](#appsec-chain-analyst)
+- **Design and attack paths:** [Threat Modeler](#appsec-threat-modeler) · [Architecture Reviewer](#appsec-architecture-reviewer) · [Attack Tree](#appsec-attack-tree) · [Red Team](#appsec-red-team) · [Finding Chain Analyst](#appsec-chain-analyst)
 - **Change review:** [Code Reviewer](#appsec-code-reviewer) · [Secure Codegen Reviewer](#appsec-secure-codegen-reviewer)
 - **Domain deep dives:** [API Security Reviewer](#appsec-api-security-reviewer) · [Auth Reviewer](#appsec-auth-reviewer) · [Business Logic Reviewer](#appsec-business-logic-reviewer) · [Client Security Reviewer](#appsec-client-security-reviewer) · [Crypto Reviewer](#appsec-crypto-reviewer) · [AI Security Reviewer](#appsec-ai-security-reviewer) · [Privacy Reviewer](#appsec-privacy-reviewer)
 - **Supply chain and platform:** [Dependency Auditor](#appsec-dependency-auditor) · [\*-Shell Detector](#appsec-xshell-detector) · [Secrets Scanner](#appsec-secrets-scanner) · [IaC Reviewer](#appsec-iac-reviewer) · [CI/CD Auditor](#appsec-cicd-auditor)
@@ -238,10 +238,25 @@ plus its specialist skills. Assignments come from
 | --- | --- |
 | **Use it when** | A new feature or service, a design review, or “where is our biggest risk?” Works with no target: it discovers the repo and explains the scope it chose. |
 | **Give it** | Repository; optional component, path, service or feature. |
-| **You get** | TM-NNN findings. Scope rationale, asset and actor inventory, data flows, STRIDE threats per trust boundary, attack chains, fixes, follow-up prompts. |
+| **You get** | A report in the Finding Review layout: overall risk and priority actions, a short system model, TM-NNN threats with evidence, proposed fixes and acceptance criteria, then attack chains and a remediation roadmap. Plus a one-page summary of the whole review. |
 | **Run it** | `/threat-model`, `/threat-model-deep` (add `-local` for LM Studio) |
 | **Skills** | Shared + [Threat modeling](#threatlint-threat-modeling) |
 | **Guardrails** | Labels assumptions and unknowns. Does not force a finding per STRIDE category. |
+
+### Architecture Reviewer
+
+<a id="appsec-architecture-reviewer"></a>`appsec-architecture-reviewer` · Design and attack paths
+
+**Decides whether a system's security architecture can be approved, backed by the code.**
+
+| | |
+| --- | --- |
+| **Use it when** | A design or service needs a security sign-off, or “is this architecture secure?” |
+| **Give it** | Repository, deployment and infrastructure configuration; optional design documents and diagrams. |
+| **You get** | A report in the Finding Review layout: APPROVED, APPROVED WITH CONDITIONS or CHANGES REQUIRED, a control-domain assessment, SA-NNN design findings with proposed changes and acceptance criteria, decision conditions and a remediation roadmap. Plus a one-page summary of the whole review. |
+| **Run it** | `/architecture-review` (add `-local` for LM Studio) |
+| **Skills** | Shared + [Architecture review](#threatlint-architecture-review) |
+| **Guardrails** | Rates a control only where the code shows it enforced; a control described only in a document is not verifiable. |
 
 ### Attack Tree
 
@@ -603,7 +618,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Keep severity separate from confidence: CONFIRMED, PLAUSIBLE, THEORETICAL.
 
 **Produces:** An evidence ledger per claim, and explicit unknowns instead of “secure”.  
-**Used by:** All 24 agents
+**Used by:** All 25 agents
 
 ### Actionable reporting (shared)
 
@@ -614,7 +629,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Positive, negative, boundary and bypass assertions labeled NOT RUN.
 
 **Produces:** A report that ends in a clear decision and the next engineering action.  
-**Used by:** All 24 agents
+**Used by:** All 25 agents
 
 ### Threat modeling
 
@@ -626,6 +641,17 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 
 **Produces:** TM findings, assumptions, fixes and focused follow-up prompts.  
 **Used by:** [Threat Modeler](#appsec-threat-modeler)
+
+### Architecture review
+
+<a id="threatlint-architecture-review"></a>`threatlint-architecture-review`: Evidence-backed security architecture review that ends in a decision.
+
+- Map components, trust boundaries and data stores from source and deployment configuration.
+- Find where each security control is enforced and rate it Effective, Partial, Missing or Not verifiable.
+- Apply the APPROVED / APPROVED WITH CONDITIONS / CHANGES REQUIRED rule.
+
+**Produces:** SA findings, a control-domain assessment and the conditions for approval.  
+**Used by:** [Architecture Reviewer](#appsec-architecture-reviewer)
 
 ### Secure code review
 

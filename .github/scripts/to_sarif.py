@@ -33,8 +33,11 @@ SECURITY_SEVERITY = {
     "INFORMATIONAL": "1.0",
 }
 
+# The finding ID prefixes of the reports this converter reads; SA is the architecture review's.
+PREFIXES = "TM|CR|DA|IC|CI|AR|AU|SS|TS|FC|SA"
+
 FINDING_PATTERN = re.compile(
-    r"^#### \[((?:TM|CR|DA|IC|CI|AR|AU|SS|TS|FC)-\d+)\] — (.+)$",
+    rf"^#### \[((?:{PREFIXES})-\d+)\] — (.+)$",
     re.MULTILINE,
 )
 
@@ -49,15 +52,18 @@ FILE_PATTERN = re.compile(
 )
 OWASP_PATTERN = re.compile(r"\|\s*OWASP\s*\|\s*(.+?)\s*\|")
 CWE_PATTERN = re.compile(r"\|\s*CWE\s*\|\s*(CWE-\d+)", re.IGNORECASE)
+# The threat model's one-line form of those rows:
+# **Classification**: Information Disclosure; CWE-639; OWASP A01:2021 Broken Access Control
+CLASSIFICATION_PATTERN = re.compile(r"^[ \t]*\*\*Classification(?:\*\*:|:\*\*)(.*)$", re.MULTILINE)
+CLASSIFICATION_OWASP = re.compile(r"\bOWASP\s+([^;\n]+)")
+CLASSIFICATION_CWE = re.compile(r"\b(CWE-\d+)", re.IGNORECASE)
 
 
 def extract_findings(report_text):
     """Extract structured finding data from a threatlint Markdown report."""
     findings = []
     # Split on finding headers
-    sections = re.split(
-        r"(?=^#### \[(?:TM|CR|DA|IC|CI|AR|AU|SS|TS)-\d+\])", report_text, flags=re.MULTILINE
-    )
+    sections = re.split(rf"(?=^#### \[(?:{PREFIXES})-\d+\])", report_text, flags=re.MULTILINE)
 
     for section in sections:
         m = FINDING_PATTERN.match(section.strip())
@@ -77,10 +83,13 @@ def extract_findings(report_text):
         location_file = file_matches[0][0] if file_matches else None
         location_line = int(file_matches[0][1]) if file_matches else 1
 
-        owasp_m = OWASP_PATTERN.search(section)
+        classification_m = CLASSIFICATION_PATTERN.search(section)
+        classification = classification_m.group(1) if classification_m else ""
+
+        owasp_m = OWASP_PATTERN.search(section) or CLASSIFICATION_OWASP.search(classification)
         owasp = owasp_m.group(1).strip() if owasp_m else None
 
-        cwe_m = CWE_PATTERN.search(section)
+        cwe_m = CWE_PATTERN.search(section) or CLASSIFICATION_CWE.search(classification)
         cwe = cwe_m.group(1).upper() if cwe_m else None
 
         # Extract the paragraph after the finding header as the description

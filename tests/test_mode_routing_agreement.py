@@ -59,6 +59,7 @@ CI_PAIRS = [
     ("privacy-review", "appsec-privacy-reviewer"),
     ("detect-xshell", "appsec-xshell-detector"),
     ("chain-findings", "appsec-chain-analyst"),
+    ("architecture-review", "appsec-architecture-reviewer"),
 ]
 
 # CLI modes whose agent consumes shared findings or runtime evidence, so a targets list is refused.
@@ -132,7 +133,7 @@ def test_given_a_mode_table_when_its_agents_are_collected_then_they_are_every_re
 def test_given_the_cli_and_ci_tables_when_a_mode_name_is_shared_then_both_route_it_alike():
     ci = dict(CI_PAIRS)
     shared = sorted(set(CLI_MODES) & set(ci))
-    assert len(shared) == 23
+    assert len(shared) == 24
     assert {mode: CLI_MODES[mode] for mode in shared} == {mode: ci[mode] for mode in shared}
     assert sorted(set(CLI_MODES) - set(ci)) == ["security-review", "threat-model-deep"]
     assert sorted(set(ci) - set(CLI_MODES)) == ["pr-review"]

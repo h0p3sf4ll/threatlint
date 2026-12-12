@@ -22,5 +22,6 @@
   "appsec-secure-codegen-reviewer": ["threatlint-evidence-analysis", "threatlint-actionable-reporting", "threatlint-secure-codegen"],
   "appsec-privacy-reviewer": ["threatlint-evidence-analysis", "threatlint-actionable-reporting", "threatlint-privacy-review"],
   "appsec-xshell-detector": ["threatlint-evidence-analysis", "threatlint-actionable-reporting", "threatlint-xshell-detection"],
-  "appsec-chain-analyst": ["threatlint-evidence-analysis", "threatlint-actionable-reporting", "threatlint-finding-chaining"]
+  "appsec-chain-analyst": ["threatlint-evidence-analysis", "threatlint-actionable-reporting", "threatlint-finding-chaining"],
+  "appsec-architecture-reviewer": ["threatlint-evidence-analysis", "threatlint-actionable-reporting", "threatlint-architecture-review"]
 }

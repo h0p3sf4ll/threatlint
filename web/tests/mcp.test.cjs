@@ -145,7 +145,7 @@ it('active tool admission is shared across transports and releases capacity afte
   assert.equal(deps.mcpActivity.active, 0);
   assert.equal(
     (await second.callTool({ name: 'list_agents', arguments: {} })).structuredContent.result.length,
-    24,
+    25,
   );
 });
 

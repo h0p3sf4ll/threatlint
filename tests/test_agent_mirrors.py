@@ -34,6 +34,7 @@ OWNER_COPILOT_SKILLS = (
 )
 COPILOT_FIXED_HEADER = {
     "appsec-ai-security-reviewer",
+    "appsec-architecture-reviewer",
     "appsec-business-logic-reviewer",
     "appsec-chain-analyst",
     "appsec-client-security-reviewer",
@@ -133,10 +134,10 @@ def test_given_a_codex_agent_copy_when_parsed_then_it_has_exactly_three_keys(age
 @pytest.mark.parametrize(
     ("folder", "pattern", "count"),
     [
-        (".agents/skills", "*/SKILL.md", 29),
-        (".github/skills", "*/SKILL.md", 30),
-        (".codex/skills", "*/SKILL.md", 24),
-        (".claude/skills", "*/SKILL.md", 28),
+        (".agents/skills", "*/SKILL.md", 30),
+        (".github/skills", "*/SKILL.md", 31),
+        (".codex/skills", "*/SKILL.md", 25),
+        (".claude/skills", "*/SKILL.md", 29),
     ],
 )
 def test_given_a_skill_mirror_folder_when_read_as_bytes_then_no_file_holds_a_carriage_return(
@@ -296,13 +297,13 @@ def test_given_the_repository_when_expected_files_are_listed_then_every_mirror_f
         folders[folder] = folders.get(folder, 0) + 1
 
     assert folders == {
-        ".claude/agents": 24,
-        ".claude/commands": 46,
-        ".agents/skills": 28,
-        ".github/skills": 28,
-        ".codex/agents": 24,
-        ".codex/skills": 23,
-        ".github/agents": 10,
+        ".claude/agents": 25,
+        ".claude/commands": 48,
+        ".agents/skills": 29,
+        ".github/skills": 29,
+        ".codex/agents": 25,
+        ".codex/skills": 24,
+        ".github/agents": 11,
         ".github/scripts": 15,
         ".claude/scripts": 1,
     }

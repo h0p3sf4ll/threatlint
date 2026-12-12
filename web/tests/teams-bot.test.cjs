@@ -40,6 +40,7 @@ const EXPECTED_ROUTES = {
   'privacy-review': 'appsec-privacy-reviewer',
   'detect-xshell': 'appsec-xshell-detector',
   'chain-findings': 'appsec-chain-analyst',
+  'architecture-review': 'appsec-architecture-reviewer',
 };
 const EXPECTED_COMMANDS = Object.keys(EXPECTED_ROUTES);
 const botSrc = fs.readFileSync(BOT_FILE, 'utf8');

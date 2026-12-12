@@ -324,7 +324,7 @@ const BENCHES = Object.freeze([
   load(
     'agents-load',
     './lib/agents.cjs',
-    'Read and assemble the 24 agent and 28 skill definitions',
+    'Read and assemble the 25 agent and 29 skill definitions',
   ),
   load('providers-load', './lib/providers.cjs', 'Load the model provider adapters'),
   load('scan-import-load', './lib/scan-import.cjs', 'Load the scan and report import pipeline'),

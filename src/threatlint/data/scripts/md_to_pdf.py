@@ -809,6 +809,34 @@ FINDING = re.compile(
 )
 LOCATION = re.compile(r"`?((?:[\w.@~-]+/)*[\w.@-]+\.[A-Za-z0-9]{1,8}:\d+(?:[-\u2013]\d+)?)`?")
 TIER = re.compile(r"^TIER\s+(\d+)\s*[\u2014\u2013:-]+\s*(.+)$", re.I)
+# The eyebrow of the three review types that share one layout and have a one-page summary.
+REVIEW_KINDS = {
+    "appsec-fp-reviewer": "FINDING REVIEW",
+    "appsec-threat-modeler": "THREAT MODEL",
+    "appsec-architecture-reviewer": "ARCHITECTURE REVIEW",
+}
+# The short facts at the top of a finding card. The three reviews above write them, but the limit
+# goes by field name in any report: the card's grid wraps these fields, so they stay in it up to
+# CARD_FACT_LIMIT characters; any other field over 90 characters starts the body, and so does the
+# reviews' first body field, CARD_BODY, even when it is short or empty.
+CARD_FACTS = frozenset(
+    {
+        "original finding",
+        "disposition",
+        "decision basis",
+        "severity",
+        "confidence",
+        "location",
+        "classification",
+        "persona",
+        "control domain",
+        "principle",
+        "owner",
+        "effort",
+    }
+)
+CARD_FACT_LIMIT = 400  # One grid row never splits, so a longer fact is drawn as body text instead.
+CARD_BODY = "finding and impact"
 
 
 @dataclass
@@ -1080,7 +1108,11 @@ class Layout:
             (plain(v) for k, v in self.facts if k.lower() in ("reviewed by", "agent")), ""
         )
         if reviewed_by:
-            kind = reviewed_by.replace("appsec-", "").replace("-", " ").upper()
+            # The three review types name the report they produce; other agents name the reviewer.
+            kind = REVIEW_KINDS.get(
+                reviewed_by.strip().lower(),
+                reviewed_by.replace("appsec-", "").replace("-", " ").upper(),
+            )
 
         def eyebrow(canvas, x, top, width):
             canvas.text(x, top, _encode("THREATLINT"), "B", 7.6, ACCENT)
@@ -1313,10 +1345,10 @@ class Layout:
         while position < len(blocks) and blocks[position].kind == "field":
             item = blocks[position]
             key, value = item.marker, plain(item.text)
-            if len(value) > 90:
+            lower = key.lower()
+            if lower == CARD_BODY or len(value) > (CARD_FACT_LIMIT if lower in CARD_FACTS else 90):
                 break
             position += 1
-            lower = key.lower()
             if lower in ("severity", "risk") and _severity_of(value):
                 chips.append((_severity_of(value), SEVERITY[_severity_of(value)]))
             elif lower in ("disposition", "verdict") and _verdict_of(value):

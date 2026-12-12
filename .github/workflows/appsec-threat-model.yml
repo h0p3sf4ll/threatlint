@@ -77,21 +77,12 @@ jobs:
             components by external exposure, privilege, sensitive-data handling, and deployment
             reach, then select the highest-risk scope and explain the selection.
 
-            Produce a two-tier Markdown report:
-
-            TIER 1 — EXECUTIVE SUMMARY: Risk Posture (one to two sentences), Finding Summary
-            table with CONFIRMED/PLAUSIBLE/THEORETICAL counts per severity, Top Immediate Actions
-            (Critical and High findings with business risk and technical action), Regulatory and
-            Compliance Exposure when evidence supports it, and a single Recommended Next Step.
-
-            TIER 2 — TECHNICAL THREAT MODEL: Discovery and Scope Selection (when autonomously
-            selected), Scope and Assumptions with numbered assumption list, System Model (assets,
-            actors, entry points, data flows, trust boundaries, dependencies), Threat Register
-            with per-finding blocks (#### [TM-NNN] — Title, Severity, Confidence tier, Attacker
-            persona, STRIDE/OWASP/CWE, Preconditions, Attack Steps, Evidence with file:line,
-            Affected Asset, Impact, Likelihood, Mitigation, Remediation Guidance with numbered
-            steps and before/after code snippets, Validation, Effort), Prioritized Remediation
-            Roadmap table, and Residual Risk and Open Questions.
+            Produce the complete three-tier report required by the agent's Report Format: the
+            document header, TIER 1 — EXECUTIVE SUMMARY, TIER 2 — DETAILED FINDINGS (a threat
+            register of #### [TM-NNN] — Title findings) and TIER 3 — ENGINEERING ACTION PLAN.
+            Every CONFIRMED or PLAUSIBLE finding includes a Proposed Fix (PROPOSED — NOT APPLIED),
+            Regression Tests (NOT RUN) and Acceptance Criteria; a THEORETICAL finding gives the
+            runtime evidence that would confirm or retire it instead of a fix.
 
             Ground every material claim in inspected source code or configuration. Label all
             assumptions and unknowns.

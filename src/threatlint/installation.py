@@ -387,7 +387,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             print("  Restart Claude Code (or open a new session) to pick up the agents.")
             print()
             print("  Claude Code quick-start (requires Claude license):")
-            print("    /threat-model          — full two-tier threat model")
+            print("    /threat-model          — full threat model (Finding Review layout)")
             print("    /security-review       — security code review of the current diff")
             print("    /secrets-scan          — scan for hardcoded credentials")
             print("    /dependency-audit      — supply-chain security audit")

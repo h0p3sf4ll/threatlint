@@ -3,7 +3,7 @@
 Three safety nets, all over the prompt Python composes (`threatlint.skills.agent_prompt`), which the
 command line, the installers and the CI runners send to the model:
 
-1. A structural contract: each of the 24 composed prompts has a Tier 1 heading, NOT RUN, a read-only
+1. A structural contract: each of the 25 composed prompts has a Tier 1 heading, NOT RUN, a read-only
    clause, a zero-findings clause and the untrusted-evidence clause. What is missing today is listed
    in EXCEPTIONS; nothing else may be missing. (web/tests/agent-contract.test.cjs also checks the
    finding-ID prefix and each agent's own definition, because the initials live in JavaScript.)
@@ -259,8 +259,8 @@ def known_gaps(agent):
     return [clause for clause in CLAUSES if (clause, agent) in EXCEPTIONS]
 
 
-def test_given_the_agent_registry_when_it_is_loaded_then_it_holds_the_24_agents_of_the_contract():
-    assert len(AGENTS) == 24
+def test_given_the_agent_registry_when_it_is_loaded_then_it_holds_the_25_agents_of_the_contract():
+    assert len(AGENTS) == 25
     assert all((clause in CLAUSES and agent in AGENTS) for clause, agent in EXCEPTIONS)
 
 
@@ -358,7 +358,7 @@ def test_given_a_reordered_and_extended_prompt_when_checked_then_nothing_is_repo
 # --------------------------------------------------------------------------------------------------
 
 
-def test_given_the_golden_when_it_is_read_then_it_covers_the_24_agents_under_this_rule(golden):
+def test_given_the_golden_when_it_is_read_then_it_covers_the_25_agents_under_this_rule(golden):
     assert golden["schemaVersion"] == 1
     assert sorted(golden["agents"]) == AGENTS, REGENERATE
     assert golden["rule"]["markers"] == MARKERS, (

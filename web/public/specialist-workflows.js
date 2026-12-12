@@ -11,6 +11,12 @@
         ['threat-modeler'],
       ],
       [
+        'architecture',
+        'Architecture review',
+        'Check where each security control is enforced and get an architecture decision.',
+        ['architecture-reviewer'],
+      ],
+      [
         'paths',
         'Attack paths',
         'Examine how defenses and prerequisites combine into attack paths, and chain existing findings into higher-criticality attack chains.',

@@ -168,6 +168,13 @@
       "initials": "FC",
       "description": "Chain existing findings into evidence-verified attack chains and rate the chained risk with an explicit criticality uplift.",
       "deliverable": "Verified FC attack chains with per-link evidence, criticality uplift, weakest-link fixes, detections, and NOT RUN regression tests."
+    },
+    "appsec-architecture-reviewer": {
+      "label": "Architecture review",
+      "category": "Analysis",
+      "initials": "SA",
+      "description": "Assess where each security control is enforced and reach an architecture decision backed by the code.",
+      "deliverable": "Architecture decision, control-domain assessment, design findings with proposed changes, and acceptance criteria."
     }
   }
 }
