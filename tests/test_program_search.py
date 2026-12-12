@@ -79,7 +79,7 @@ def _start_by_bare_name(folder, name, preamble=""):
         + "    print('not found')\n"
     )
     result = subprocess.run(
-        [sys.executable, "-I", "-c", code],
+        [sys.executable, "-I", "-B", "-c", code],
         cwd=folder,
         env=_without_variable(),
         capture_output=True,
@@ -119,7 +119,7 @@ def _variable_after_import(tmp_path, start=None):
         f"print(os.environ.get({VARIABLE!r}, '<absent>'))\n"
     )
     result = subprocess.run(
-        [sys.executable, "-I", "-c", code],
+        [sys.executable, "-I", "-B", "-c", code],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -281,7 +281,7 @@ def test_given_an_empty_path_entry_when_shutil_which_looks_up_a_bare_name_then_i
     folder, name = planted
     monkeypatch.chdir(folder)
     monkeypatch.setenv(VARIABLE, "1")
-    monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep)
+    monkeypatch.setenv("PATH", os.environ.get("PATH", "") + os.pathsep)
     found = shutil.which(name)
     assert found is not None
     assert Path(found).resolve().parent == folder.resolve()
@@ -293,7 +293,7 @@ def test_given_an_empty_path_entry_when_find_program_looks_up_a_program_only_in_
 ):
     folder, name = planted
     monkeypatch.chdir(folder)
-    monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep)
+    monkeypatch.setenv("PATH", os.environ.get("PATH", "") + os.pathsep)
     assert program_search.find_program(name, shutil.which) is None
 
 
@@ -316,7 +316,7 @@ def test_given_a_copy_in_the_current_folder_and_one_on_path_when_find_program_lo
     shutil.copyfile(folder / f"{name}.exe", elsewhere / f"{name}.exe")
     monkeypatch.chdir(folder)
     monkeypatch.delenv(VARIABLE, raising=False)
-    monkeypatch.setenv("PATH", os.pathsep.join(["", str(elsewhere), os.environ["PATH"]]))
+    monkeypatch.setenv("PATH", os.pathsep.join(["", str(elsewhere), os.environ.get("PATH", "")]))
     found = program_search.find_program(name, shutil.which)
     assert found is not None and Path(found).resolve().parent == elsewhere.resolve()
 
@@ -327,7 +327,7 @@ def test_given_path_that_names_the_current_folder_when_find_program_looks_up_the
 ):
     folder, name = planted
     monkeypatch.chdir(folder)
-    monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ.get("PATH", "")]))
     found = program_search.find_program(name, shutil.which)
     assert found is not None and Path(found).resolve().parent == folder.resolve()
 
@@ -462,7 +462,7 @@ def _path_after_import(tmp_path, value):
         "print(os.environ.get('PATH', '<absent>'))\n"
     )
     result = subprocess.run(
-        [sys.executable, "-I", "-c", code],
+        [sys.executable, "-I", "-B", "-c", code],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -516,7 +516,7 @@ def test_given_a_relative_first_path_entry_when_the_bash_tool_starts_programs_th
     tmp_path, monkeypatch
 ):
     (tmp_path / "a.txt").write_text("alpha\n", encoding="utf-8")
-    absolute = os.environ["PATH"]
+    absolute = os.environ.get("PATH", "")
     monkeypatch.setenv("PATH", os.pathsep.join(["rel", absolute]))
     environments = _environments_started(monkeypatch)
     for command in ("cat a.txt", "git status"):
@@ -524,6 +524,7 @@ def test_given_a_relative_first_path_entry_when_the_bash_tool_starts_programs_th
     assert [env["PATH"] for env in environments] == [absolute, absolute]
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_git_then_its_environment_holds_only_the_absolute_entries(
     monkeypatch,
 ):
@@ -534,7 +535,7 @@ def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_g
         return subprocess.CompletedProcess(args, 1, b"", b"")
 
     monkeypatch.setattr(agent_tools.subprocess, "run", run)
-    absolute = os.environ["PATH"]
+    absolute = os.environ.get("PATH", "")
     assert READ_USER_LINE_ENDINGS({"PATH": os.pathsep.join(["rel", absolute])}) == ()
     assert seen[0]["PATH"] == absolute
 
@@ -542,7 +543,7 @@ def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_g
 def test_given_a_relative_first_path_entry_when_the_git_builder_writes_its_gits_environment_then_it_holds_only_the_absolute_entries(
     tmp_path, monkeypatch
 ):
-    absolute = os.environ["PATH"]
+    absolute = os.environ.get("PATH", "")
     monkeypatch.setenv("PATH", os.pathsep.join(["rel", absolute]))
     assert git_shadow._git_env(str(tmp_path))["PATH"] == absolute
 
@@ -680,7 +681,10 @@ def test_given_a_name_with_a_folder_when_its_executable_is_asked_then_none_is_gi
     assert program_search.executable_for(sys.executable) is None
 
 
-@pytest.mark.skipif(shutil.which("grep") is None, reason="grep is not installed")
+@pytest.mark.skipif(
+    program_search.program_file("grep", os.environ.get("PATH")) is None,
+    reason="no grep where the review tools look for it",
+)
 def test_given_the_grep_tool_when_it_starts_grep_then_it_gives_the_full_path_and_keeps_the_bare_name_as_the_first_word(
     tmp_path, monkeypatch
 ):
@@ -711,7 +715,7 @@ def test_given_the_line_endings_reader_and_the_git_builder_when_they_start_git_t
         return subprocess.CompletedProcess(args, 1, b"", b"")
 
     monkeypatch.setattr(subprocess, "run", run)
-    READ_USER_LINE_ENDINGS({"PATH": os.environ["PATH"]})
+    READ_USER_LINE_ENDINGS({"PATH": os.environ.get("PATH", "")})
     git_shadow._run_git(str(tmp_path), ["--version"])
     executable = program_search.executable_for("git")
     assert [args[0] for args, _ in seen] == ["git", "git"]
