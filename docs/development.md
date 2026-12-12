@@ -781,6 +781,24 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   encoding; on Windows in any letter case. `git rev-parse --path-format`,
   which prints git's own canonical or relative spelling, is refused in both
   validators with the option sentence.
+- The command line's Bash and Grep tools read every program's output as
+  UTF-8 whatever the locale, a byte that is not UTF-8 read as the
+  replacement character U+FFFD (`_tool_bash`, `_tool_grep`), as the
+  Workbench's `execFile` reads it and Read reads a file; text mode still
+  reads CRLF and a lone CR as a line feed, and the 8,000-character cut
+  counts the characters read. The spelling the item above names for the
+  command line's reading of git's bytes (`_as_read`) is now this reading of
+  the bytes git is given for the folder (`os.fsencode`): the folder's own
+  name, except a POSIX name holding a byte that is not UTF-8, which reads
+  with U+FFFD as the reply holds it. Before, the tools read in the locale's
+  encoding: on Windows, under cp1252, a byte it leaves undefined (0x81,
+  0x8D, 0x8F, 0x90, 0x9D: A-acute, most Cyrillic and Japanese text) failed
+  the thread that reads the output, the output was lost and a TypeError
+  aborted the whole inspection batch; elsewhere a byte that is not UTF-8
+  raised UnicodeDecodeError in Bash and answered `Error: 'utf-8' codec
+  can't decode ...` in Grep. On Windows the letters of a cp1252 file now
+  read as U+FFFD, as Read reads them. `tests/test_review_tools_utf8.py`
+  holds the rows.
 - The command line's `run` command confines its review tools (Read, Grep,
   Glob, Bash) to exactly the folder it is started in, chosen without git and
   without searching the folders above it (`_review_root` in

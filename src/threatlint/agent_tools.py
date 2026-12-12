@@ -909,13 +909,14 @@ def _c_quoted(text: str) -> str:
 
 
 def _as_read(text: str) -> str:
-    """text as the Bash tool reads git's UTF-8 bytes of it: _run_program decodes git's output in
-    the encoding a text stream gets by default (the locale's, or UTF-8 in UTF-8 mode)."""
-    import io
-
+    """text as the Bash tool reads git's bytes of it: the bytes git is given for text (the file
+    system's encoding, os.fsencode, as subprocess passes GIT_DIR) read as UTF-8, a byte that is not
+    UTF-8 read as U+FFFD, as _tool_bash reads every program's output. A folder named in UTF-8 reads
+    as itself; a POSIX folder whose name holds a byte that is not UTF-8 reads as its reply holds
+    it."""
     try:
-        return text.encode("utf-8").decode(io.TextIOWrapper(io.BytesIO()).encoding)
-    except (UnicodeError, LookupError):
+        return os.fsencode(text).decode("utf-8", "replace")
+    except UnicodeError:
         return text
 
 
@@ -1056,11 +1057,17 @@ def _tool_bash(repo_root: str, command: str) -> str:
             {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, **located}
         )
     try:
+        # The program's output is read as UTF-8 whatever the locale, a byte that is not UTF-8 read
+        # as U+FFFD, as the Workbench reads it and Read reads a file. In the locale's encoding such
+        # a byte failed the reading: on Windows (cp1252: 0x81, 0x8D, 0x8F, 0x90, 0x9D) in the
+        # thread that reads the output, which was lost, and a TypeError aborted the inspection
+        # batch; elsewhere here, with a UnicodeDecodeError. Text mode still reads CRLF and CR as LF.
         result = _run_program(
             args,
             capture_output=True,
             env=env,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             cwd=repo_root,
             timeout=_TOOL_TIMEOUT_S,
             check=False,
@@ -1083,10 +1090,12 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
         # root (\\server\share\repo) is given in its forward-slash form, which every Windows
         # program reads as the same share; a path on a drive is given as resolve() writes it.
         operand = search.as_posix() if _WINDOWS and str(search).startswith("\\\\") else str(search)
+        # Read as UTF-8, a byte that is not UTF-8 as U+FFFD, as _tool_bash reads its output.
         result = _run_program(
             ["grep", safe_flags, "-e", pattern, "--", operand],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             cwd=repo_root,
             timeout=_TOOL_TIMEOUT_S,
             check=False,

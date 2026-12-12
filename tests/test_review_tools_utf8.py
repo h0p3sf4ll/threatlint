@@ -1,12 +1,14 @@
-"""Feature: the command line's Bash and Grep tools read a started program's output as text.
+"""Feature: the command line's Bash and Grep tools read a started program's output as UTF-8.
 
 A reviewed repository can hold any bytes: accented, Cyrillic or Japanese text in UTF-8, a file in a
 single-byte encoding (Latin-1, cp1252), a POSIX file name that is not UTF-8. The tools hand what
-the program printed to the model as text. These scenarios pin how they read it today: in the
-locale's encoding (subprocess's text mode). On Windows, under the usual cp1252 locale, a byte cp1252
-leaves undefined (0x81, 0x8D, 0x8F, 0x90, 0x9D) makes the thread that reads the program's output
-fail, the output is lost and a TypeError escapes the tool and the inspection batch. Elsewhere, under
-a UTF-8 locale, a byte that is not UTF-8 fails the reading in the tool itself.
+the program printed to the model as text, read as UTF-8 whatever the locale, a byte that is not
+UTF-8 read as the replacement character U+FFFD, as the Workbench reads it and as Read reads a file.
+Before, they read it in the locale's encoding (subprocess's text mode): on Windows, under the usual
+cp1252 locale, a byte cp1252 leaves undefined (0x81, 0x8D, 0x8F, 0x90, 0x9D) made the thread that
+reads the program's output fail, the output was lost and a TypeError escaped the tool and aborted
+the inspection batch; elsewhere, under a UTF-8 locale, a byte that is not UTF-8 failed the reading
+in the tool itself. Text mode's line endings and the 8,000-character cut stay as they were.
 
 Rows that start real programs write their files in the test's own temporary folder and start cat,
 grep and ls there (on Windows those of Git for Windows' usr/bin, put first on PATH), and git only
@@ -15,13 +17,9 @@ in scratch repositories made there, with an empty global configuration and no sy
 
 from __future__ import annotations
 
-import codecs
-import locale
 import os
-import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -35,6 +33,7 @@ WINDOWS = os.name == "nt"
 # capital A (D0 90), hiragana a (E3 81 82).
 UNREADABLE_IN_CP1252 = [chr(0xC1), chr(0x410), chr(0x3042)]
 E_ACUTE = chr(0xE9)
+REPLACEMENT = chr(0xFFFD)
 TOOLS = {
     "Bash": lambda name: ("Bash", {"command": f"cat {name}"}),
     "Grep": lambda name: ("Grep", {"pattern": "token", "path": name}),
@@ -50,19 +49,6 @@ posix_only = pytest.mark.skipif(
     reason="a POSIX reading: a UTF-8 locale, the output read in the tool itself, and file names "
     "that may hold any byte (on Windows the Windows rows)",
 )
-# The reader thread's own decoding error, which is how today's reading fails on Windows.
-reader_thread_fails = pytest.mark.filterwarnings(
-    "ignore::pytest.PytestUnhandledThreadExceptionWarning"
-)
-
-
-def _reads_in_the_usual_locale() -> None:
-    """Skips a row that pins today's reading unless the locale's encoding is the usual one, cp1252
-    on Windows and UTF-8 elsewhere: today's text mode reads in it (UTF-8 in Python's UTF-8 mode)."""
-    encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
-    usual = "cp1252" if WINDOWS else "utf-8"
-    if codecs.lookup(encoding).name != usual:
-        pytest.skip(f"today's reading follows the locale's encoding, here {encoding}, not {usual}")
 
 
 def _git_usr_bin() -> str | None:
@@ -115,71 +101,62 @@ def _one_file_grep(root: Path, name: str, lines: list[str]) -> set[str]:
 
 
 @windows_only
-@reader_thread_fails
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(("tool", "prefix"), [("Bash", ""), ("Grep", "1:")])
 @pytest.mark.parametrize(
     "letter", UNREADABLE_IN_CP1252, ids=["a-acute", "cyrillic-a", "hiragana-a"]
 )
-def test_given_a_file_holding_a_letter_cp1252_cannot_read_when_bash_cats_or_grep_searches_it_on_windows_then_a_typeerror_escapes_the_tool(
-    repo, programs, tool, letter
+def test_given_a_file_holding_a_letter_cp1252_cannot_read_when_bash_cats_or_grep_searches_it_on_windows_then_the_reply_holds_the_letter(
+    repo, programs, tool, prefix, letter
 ):
-    _reads_in_the_usual_locale()
     name = _write(repo, "letters.txt", f"token {letter}\n".encode())
-    with pytest.raises(TypeError):
-        agent_tools._execute_tool(str(repo), *TOOLS[tool](name))
+    reply = agent_tools._execute_tool(str(repo), *TOOLS[tool](name))
+    assert reply == f"{prefix}token {letter}\n"
 
 
 @windows_only
-@reader_thread_fails
-def test_given_an_inspection_batch_with_a_grep_over_a_file_cp1252_cannot_read_when_it_runs_on_windows_then_a_typeerror_aborts_the_batch(
+def test_given_an_inspection_batch_with_a_grep_over_a_file_cp1252_cannot_read_when_it_runs_on_windows_then_every_result_returns_in_order(
     repo, programs, monkeypatch
 ):
-    _reads_in_the_usual_locale()
     monkeypatch.delenv("THREATLINT_TOOL_CONCURRENCY", raising=False)
-    name = _write(repo, "letters.txt", f"token {UNREADABLE_IN_CP1252[0]}\n".encode())
+    letter = UNREADABLE_IN_CP1252[0]
+    name = _write(repo, "letters.txt", f"token {letter}\n".encode())
     calls = [("grep", *TOOLS["Grep"](name)), ("read", "Read", {"file_path": name})]
-    with pytest.raises(TypeError):
-        run_inspections(calls, str(repo), agent_tools._execute_tool, lambda text: None)
+    results = run_inspections(calls, str(repo), agent_tools._execute_tool, lambda text: None)
+    assert results == [f"1:token {letter}\n", f"1\ttoken {letter}\n"]
 
 
 @windows_only
 @pytest.mark.parametrize(("tool", "prefix"), [("Bash", ""), ("Grep", "1:")])
-def test_given_a_utf8_file_holding_e_acute_when_bash_cats_or_grep_searches_it_on_windows_then_the_reply_reads_its_two_bytes_as_cp1252(
+def test_given_a_utf8_file_holding_e_acute_when_bash_cats_or_grep_searches_it_on_windows_then_the_reply_holds_e_acute(
     repo, programs, tool, prefix
 ):
-    _reads_in_the_usual_locale()
     name = _write(repo, "accent.txt", f"token {E_ACUTE}\n".encode())
     reply = agent_tools._execute_tool(str(repo), *TOOLS[tool](name))
-    assert reply == f"{prefix}token {E_ACUTE.encode().decode('cp1252')}\n"
+    assert reply == f"{prefix}token {E_ACUTE}\n"
 
 
 @windows_only
-def test_given_a_cp1252_file_holding_byte_e9_when_bash_cats_it_on_windows_then_the_reply_reads_e_acute(
+def test_given_a_cp1252_file_holding_byte_e9_when_bash_cats_it_on_windows_then_the_reply_holds_the_replacement_character(
     repo, programs
 ):
-    _reads_in_the_usual_locale()
     name = _write(repo, "latin1.txt", b"token caf\xe9 au lait\n")
     reply = agent_tools._execute_tool(str(repo), *TOOLS["Bash"](name))
-    assert reply == f"token caf{E_ACUTE} au lait\n"
+    assert reply == f"token caf{REPLACEMENT} au lait\n"
 
 
 # --- POSIX: the UTF-8 reading --------------------------------------------------------------------
 
 
 @posix_only
-def test_given_a_latin1_file_when_grep_searches_it_on_posix_then_the_reply_is_the_codec_error(
+def test_given_a_latin1_file_when_grep_searches_it_on_posix_then_its_line_returns_with_the_replacement_character(
     repo, programs, monkeypatch
 ):
-    _reads_in_the_usual_locale()
     # In the C locale grep prints the line as it is; in a UTF-8 locale GNU grep would say that a
     # binary file matches, since the line is not UTF-8.
     monkeypatch.setenv("LC_ALL", "C")
     name = _write(repo, "latin1.txt", b"token caf\xe9 au lait\n")
     reply = agent_tools._execute_tool(str(repo), *TOOLS["Grep"](name))
-    assert re.fullmatch(
-        r"Error: 'utf-8' codec can't decode byte 0xe9 in position \d+: invalid continuation byte",
-        reply,
-    ), reply
+    assert reply in _one_file_grep(repo, name, [f"1:token caf{REPLACEMENT} au lait"])
 
 
 def _name_with_byte_81(folder: Path) -> str:
@@ -194,14 +171,13 @@ def _name_with_byte_81(folder: Path) -> str:
 
 
 @posix_only
-def test_given_a_file_name_holding_byte_81_when_bash_lists_it_on_posix_then_a_unicodedecodeerror_escapes_the_tool(
+def test_given_a_file_name_holding_byte_81_when_bash_lists_it_on_posix_then_the_name_returns_with_the_replacement_character(
     repo, programs
 ):
-    _reads_in_the_usual_locale()
     (repo / "names").mkdir()
     _name_with_byte_81(repo / "names")
-    with pytest.raises(UnicodeDecodeError):
-        agent_tools._execute_tool(str(repo), "Bash", {"command": "ls names"})
+    reply = agent_tools._execute_tool(str(repo), "Bash", {"command": "ls names"})
+    assert reply == f"name{REPLACEMENT}.txt\n"
 
 
 # --- every system: ASCII output ------------------------------------------------------------------
@@ -293,7 +269,6 @@ GIT_PRINTS_ITS_DIRECTORY = [
 
 
 @needs_git
-@reader_thread_fails
 @pytest.mark.parametrize(("command", "expected"), GIT_PRINTS_ITS_DIRECTORY)
 @pytest.mark.parametrize(
     "letter",
@@ -306,26 +281,19 @@ def test_given_the_tools_temporary_folder_below_a_name_holding_a_non_ascii_lette
     root = _committed(tmp_path, monkeypatch)
     parent = tmp_path / f"tmp-{letter}"
     parent.mkdir()
-    if WINDOWS and letter in UNREADABLE_IN_CP1252:
-        _reads_in_the_usual_locale()
-        with pytest.raises(TypeError):
-            _git_reply_with_the_tools_folder_below(root, parent, monkeypatch, command)
-        return
     assert _git_reply_with_the_tools_folder_below(root, parent, monkeypatch, command) == expected
 
 
 @needs_git
 @posix_only
 @pytest.mark.parametrize(("command", "expected"), GIT_PRINTS_ITS_DIRECTORY)
-def test_given_the_tools_temporary_folder_below_a_name_holding_byte_81_when_bash_runs_git_that_prints_it_on_posix_then_a_unicodedecodeerror_escapes_the_tool(
+def test_given_the_tools_temporary_folder_below_a_name_holding_byte_81_when_bash_runs_git_that_prints_it_on_posix_then_the_reply_names_it_dot_git(
     tmp_path, monkeypatch, command, expected
 ):
-    _reads_in_the_usual_locale()
     root = _committed(tmp_path, monkeypatch)
     parent = tmp_path / os.fsdecode(b"tmp-\x81")
     try:
         parent.mkdir()
     except OSError as error:
         pytest.skip(f"this file system refuses a name that is not UTF-8 ({error.strerror})")
-    with pytest.raises(UnicodeDecodeError):
-        _git_reply_with_the_tools_folder_below(root, parent, monkeypatch, command)
+    assert _git_reply_with_the_tools_folder_below(root, parent, monkeypatch, command) == expected
