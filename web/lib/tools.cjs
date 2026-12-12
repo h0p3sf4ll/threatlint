@@ -67,6 +67,12 @@ function inside(root, candidate) {
  * corpus make at most 150. A command that needs more is refused with the outside refusal before the
  * lookup that would pass the bound, so no check is cut short and no command runs unchecked.
  * agent_tools.py _PATH_LOOKUP_LIMIT is the same.
+ *
+ * The count depends only on the command's text and on what lies in the root: no counted walk looks
+ * up a name outside the root (onRootPath). Outside it the checks look up names only where a path
+ * leaves the root on its own text, and do not count them: on Windows the share walk beyond the
+ * root, on a bound of its own as large (linkReachesShare), and the system's own walk when the
+ * existence of such a path is asked, which counts as one call.
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -92,6 +98,23 @@ function lookUp(budget, count, text = '') {
 const realpathNames = file => path.resolve(file).split(/[\\/]/).filter(Boolean).length;
 
 /**
+ * Whether `file` is the root or a folder above it. The root is the realpath the tool was given, so
+ * none of these is a link: a counted walk counts each as before and passes it without a lookup.
+ *
+ * Nothing else outside the root is looked up by a counted walk (followLinks, countRealpath,
+ * openedPath, linkReachesShare), so no count depends on what lies there, and no padding can be
+ * tuned to tell from the refusal that answers whether a name out there exists. A walk that would
+ * step out of the root after following a link in it (the link's target, or a '..' after it, leads
+ * out) refuses the word right there with the refusal of a link that escapes, before any call could
+ * follow the link, whatever lies beyond: a word that would come back into the root that way
+ * included. A walk that steps out on the word's own text (a '..' above the root, another drive, a
+ * path written elsewhere) counts that step, as before, and stops there, and the checks on the text
+ * decide the word; on Windows the share walk goes on beyond it on a count of its own
+ * (linkReachesShare).
+ */
+const onRootPath = (root, file) => inside(file, root);
+
+/**
  * The most links one counted walk follows on Linux and macOS (followLinks, countRealpath) before the
  * command is refused with the outside refusal: Linux's own limit for one path (macOS stops at 32).
  * On Windows the share walk (linkReachesShare) counts the links instead, up to WINDOWS_LINK_HOPS.
@@ -105,9 +128,10 @@ const LINK_HOPS = 40;
  * readlink and followed in its place, from its root when it is absolute; a '..' goes to the parent
  * of the folder the walk has reached. Each lstat and readlink counts one lookup and the path it
  * reads (lookUp). A walk that follows more than LINK_HOPS links refuses the command with the
- * outside refusal; a name that cannot be looked at ends it, as it ends the system's own walk.
+ * outside refusal; a name that cannot be looked at ends it, as it ends the system's own walk. It
+ * looks up nothing outside `root` (onRootPath).
  */
-function followLinks(budget, folder, names) {
+function followLinks(budget, root, folder, names) {
   let current = folder;
   // The names still to follow, the next one last.
   const rest = names.slice().reverse();
@@ -120,6 +144,14 @@ function followLinks(budget, folder, names) {
     }
     const next = path.join(current, name);
     lookUp(budget, 1, next);
+    if (onRootPath(root, next)) {
+      current = next;
+      continue;
+    }
+    if (!inside(root, next)) {
+      if (hops) throw new Error('Command path escapes through a symlink');
+      return;
+    }
     let link;
     try {
       link = fs.lstatSync(next).isSymbolicLink();
@@ -139,9 +171,9 @@ function followLinks(budget, folder, names) {
     }
     hops += 1;
     if (hops > LINK_HOPS) throw new Error('Command path is outside the repository');
-    const root = path.isAbsolute(target) ? path.parse(target).root : '';
-    if (root) current = root;
-    const parts = target.slice(root.length).split(path.sep);
+    const anchor = path.isAbsolute(target) ? path.parse(target).root : '';
+    if (anchor) current = anchor;
+    const parts = target.slice(anchor.length).split(path.sep);
     for (let index = parts.length - 1; index >= 0; index -= 1) rest.push(parts[index]);
   }
 }
@@ -154,10 +186,12 @@ function followLinks(budget, folder, names) {
  * result from the root again, a name it found to be no link excepted. Each lstat and readlink
  * counts one lookup and the path it reads, and a walk that passes more than LINK_HOPS links refuses
  * the command with the outside refusal; a name that cannot be looked at ends the walk, as it ends
- * realpath. On Windows the share walk (linkReachesShare) has walked and counted every link on the
- * way, and each name of the path counts one. Without a budget nothing is counted.
+ * realpath; it looks up nothing outside `root` (onRootPath), so realpath never follows a link out
+ * of it. On Windows the share walk (linkReachesShare) has walked and counted every link on the way,
+ * and refused every one that leads out of the root, and each name of the path counts one. Without a
+ * budget nothing is counted.
  */
-function countRealpath(budget, file) {
+function countRealpath(budget, file, root) {
   if (!budget) return;
   if (process.platform === 'win32') {
     lookUp(budget, realpathNames(file), file);
@@ -176,6 +210,15 @@ function countRealpath(budget, file) {
       continue;
     }
     lookUp(budget, 1, next);
+    if (onRootPath(root, next)) {
+      known.add(next);
+      folder = next;
+      continue;
+    }
+    if (!inside(root, next)) {
+      if (hops) throw new Error('Command path escapes through a symlink');
+      return;
+    }
     let link;
     try {
       link = fs.lstatSync(next).isSymbolicLink();
@@ -187,7 +230,7 @@ function countRealpath(budget, file) {
       folder = next;
       continue;
     }
-    followLinks(budget, folder, [name]);
+    followLinks(budget, root, folder, [name]);
     lookUp(budget, 1, next);
     let target;
     try {
@@ -206,11 +249,12 @@ function countRealpath(budget, file) {
 
 /**
  * fs.existsSync, counted against the command's budget (lookUp) before it is asked; on Linux and
- * macOS with every name the system follows on the way from the root (followLinks).
+ * macOS with every name the system follows on the way from the root (followLinks), which refuses a
+ * path that leads out of the root through a link before the system could follow it.
  */
 function exists(budget, file, root = undefined) {
   if (budget && root && process.platform !== 'win32')
-    followLinks(budget, root, path.relative(root, file).split(path.sep));
+    followLinks(budget, root, root, path.relative(root, file).split(path.sep));
   lookUp(budget, 1, file);
   return fs.existsSync(file);
 }
@@ -242,7 +286,7 @@ function safeResolvePath(repoPath, filePath, budget = undefined) {
   let root = budget?.realRoots.get(repoPath);
   if (root) lookUp(budget, 1);
   else {
-    countRealpath(budget, repoPath);
+    countRealpath(budget, repoPath, repoPath);
     try {
       root = fs.realpathSync(repoPath);
     } catch {
@@ -251,7 +295,7 @@ function safeResolvePath(repoPath, filePath, budget = undefined) {
     budget?.realRoots.set(repoPath, root);
   }
   const full = path.resolve(root, filePath);
-  countRealpath(budget, full);
+  countRealpath(budget, full, root);
   try {
     const resolved = fs.realpathSync(full);
     return inside(root, resolved) ? resolved : null;
@@ -473,7 +517,10 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined
  * resolved with realpath: what realpath of the whole prefix gives, as Node's realpath keeps a name
  * that is no link as written (its case and an 8.3 name included), with one lookup a part instead
  * of one a folder of the prefix. A path written from the drive through the root starts at the
- * root, the realpath the tool was given, whose own folders hold no link.
+ * root, the realpath the tool was given, whose own folders hold no link. With a budget it looks up
+ * nothing outside the root (onRootPath): a part outside it ends the walk there, so the word gets
+ * the refusal of a link that escapes, and a link that leads out of the root is refused before
+ * realpath could follow it (countRealpath; on Windows the share walk refused it already).
  */
 function openedPath(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
@@ -491,6 +538,11 @@ function openedPath(root, arg, budget = undefined) {
     const next = path.join(current, part);
     const rest = () => path.resolve(next, ...parts.slice(index + 1));
     lookUp(budget, 1, next);
+    if (budget && onRootPath(root, next)) {
+      current = next;
+      continue;
+    }
+    if (budget && !inside(root, next)) return next;
     let link;
     try {
       link = fs.lstatSync(next).isSymbolicLink();
@@ -501,7 +553,7 @@ function openedPath(root, arg, budget = undefined) {
       current = next;
       continue;
     }
-    countRealpath(budget, next);
+    countRealpath(budget, next, root);
     try {
       current = fs.realpathSync(next);
     } catch {
@@ -536,6 +588,34 @@ function throughRoot(root, anchor, parts) {
 const WINDOWS_LINK_HOPS = 32;
 
 /**
+ * What the share walks of one command meet beyond the root on a path's text (linkReachesShare),
+ * kept for the command's budget: the root's own lstat (as bigints), looked up once and not counted,
+ * as the root is no name outside it, to tell the root met by another name (an 8.3 short name,
+ * another letter for its drive); and a budget of their own for the lookups made there, bounded as
+ * the command's are (PATH_LOOKUP_LIMIT) while the command's own count depends on nothing beyond.
+ */
+const beyondRoots = new WeakMap();
+function beyondRoot(budget, root) {
+  if (!beyondRoots.has(budget)) {
+    let own = null;
+    try {
+      own = fs.lstatSync(root, { bigint: true });
+    } catch {
+      // A root that cannot be looked at is met by no walk.
+    }
+    beyondRoots.set(budget, { own, budget: { used: 0 } });
+  }
+  return beyondRoots.get(budget);
+}
+
+/**
+ * Whether `stats` (lstat's, as bigints) are the root's own (beyondRoot); a file system that numbers
+ * no file answers no.
+ */
+const isTheRoot = (own, stats) =>
+  !!own && !!stats.ino && own.ino === stats.ino && own.dev === stats.dev;
+
+/**
  * On Windows, whether the links on the way to `arg`, read from `root` the way openedPath reads it
  * (a '..' after a link applies where the link leads), lead to a share, a namespace or a device. A
  * repository can hold a link to \\host\share, and existsSync or realpathSync through it would open
@@ -544,6 +624,14 @@ const WINDOWS_LINK_HOPS = 32;
  * (windowsReading) before anything opens it; a target in the namespace form of a drive path
  * (\\?\C:\x) names that drive path. More than WINDOWS_LINK_HOPS links count as such a target. A part
  * that cannot be looked at ends the walk, as it ends every later check.
+ *
+ * With a budget the walk counts what lies in the root and looks up nothing outside it (onRootPath):
+ * a link in the root that leads out of it counts as such a target, so the word is refused before
+ * anything follows the link, whatever lies beyond. A path that steps out of the root on its text is
+ * counted to there and walked on beyond it, so that no later call follows a link there to a share,
+ * on a budget of its own (beyondRoot) that the command's count does not see; one that comes back
+ * into the root that way, by the root's path or by another name for it, counts as such a target
+ * too, so no link in the root is followed uncounted.
  */
 function linkReachesShare(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
@@ -555,6 +643,8 @@ function linkReachesShare(root, arg, budget = undefined) {
     current = root;
     parts = path.relative(root, path.resolve(arg)).split(path.sep);
   }
+  // What the walk meets once it has stepped out of the root on the path's own text (beyondRoot).
+  let beyond = null;
   for (let hops = 0; parts.length;) {
     const part = parts.shift();
     if (part === '' || part === '.') continue;
@@ -563,18 +653,29 @@ function linkReachesShare(root, arg, budget = undefined) {
       continue;
     }
     const next = path.join(current, part);
-    lookUp(budget, 1, next);
-    let link;
-    try {
-      link = fs.lstatSync(next).isSymbolicLink();
-    } catch {
-      return false;
-    }
-    if (!link) {
+    if (!beyond) lookUp(budget, 1, next);
+    else if (inside(root, next)) return true;
+    if (budget && onRootPath(root, next)) {
       current = next;
       continue;
     }
-    lookUp(budget, 1, next);
+    if (budget && !beyond && !inside(root, next)) {
+      if (hops) return true;
+      beyond = beyondRoot(budget, root);
+    }
+    if (beyond) lookUp(beyond.budget, 1, next);
+    let stats;
+    try {
+      stats = fs.lstatSync(next, { bigint: !!beyond });
+    } catch {
+      return false;
+    }
+    if (beyond && isTheRoot(beyond.own, stats)) return true;
+    if (!stats.isSymbolicLink()) {
+      current = next;
+      continue;
+    }
+    lookUp(beyond ? beyond.budget : budget, 1, next);
     let target;
     try {
       target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');

@@ -188,6 +188,63 @@ function plantKinds(made) {
   return ['mis', 'fil', 'dir', 'lnk'];
 }
 
+/**
+ * The padding words: `count` names the folder does not hold (p0000, p0001, ...) and, when `extra` is
+ * given, one word of that many v's, whose length moves the count by a fraction of a lookup.
+ */
+const padding = (count, extra = 0) => [
+  ...Array.from({ length: count }, (_, i) => `p${String(i).padStart(4, '0')}`),
+  ...(extra ? ['v'.repeat(extra)] : []),
+];
+
+/**
+ * The most padding with which cat <padding> `word` is not yet refused with the outside refusal,
+ * found at run time: as many names as fit, then the last of them given up for one word as long as
+ * fits, so the command's count lies within one character's text of the bound. The padding comes
+ * first: the checks take the words in turn, and a word through a link out of the folder may be
+ * refused before any later word is looked at.
+ */
+function closestUnderBound(repo, word, platform) {
+  const refused = words => judged(repo, [...words, word], platform).verdict === 'outside';
+  assert.ok(!refused([]), `${word} alone is refused with the outside refusal`);
+  let low = 0;
+  let high = 1;
+  while (!refused(padding(high))) [low, high] = [high, high * 2];
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (refused(padding(middle))) high = middle;
+    else low = middle;
+  }
+  assert.ok(low > 0, `${word} leaves no room for one padding name`);
+  let short = 1;
+  let long = 4096;
+  assert.ok(refused(padding(low - 1, long)), 'the longest padding word does not reach the bound');
+  while (long - short > 1) {
+    const middle = (short + long) >> 1;
+    if (refused(padding(low - 1, middle))) long = middle;
+    else short = middle;
+  }
+  return padding(low - 1, short);
+}
+
+/**
+ * The padding that puts whichever of `words` counts least alone as close under the bound as one
+ * character allows: where the count of a word depends on what lies beyond the link, another of
+ * them crosses the bound with it.
+ */
+function paddingFor(repo, words, platform) {
+  const alone = words.map(word => judged(repo, [word], platform).used);
+  return closestUnderBound(repo, words[alone.indexOf(Math.min(...alone))], platform);
+}
+
+/** Asserts every row has the verdict and the count of the first. */
+function assertAlike(rows) {
+  for (const row of rows) {
+    assert.equal(row.verdict, rows[0].verdict, `${row.word}: ${row.verdict} (${row.used})`);
+    assert.equal(row.used, rows[0].used, `${row.word}: ${row.used} lookups`);
+  }
+}
+
 describe('Feature: the Bash tool path checks count nothing beyond the folder', () => {
   for (const mode of MODES) {
     it(
@@ -225,9 +282,9 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
 
     it(
       'Scenario: Given a link in the folder into a loop of links outside it, when Bash checks a ' +
-        `word through it ${mode.name} then it is refused as before: with the outside refusal ` +
-        'on Linux and macOS, past their limit of links, and on Windows with the refusal of a link ' +
-        'that escapes, past its 32',
+        `word through it ${mode.name} then it is refused with the refusal of a link that escapes ` +
+        'before anything outside the folder is followed; on Linux and macOS the outside refusal ' +
+        'answered before, past their limit of links',
       async t => {
         const made = fixture(t, mode);
         if (!made) return;
@@ -235,9 +292,106 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
         if (mode.symbolic) fs.symlinkSync('loop', loop, 'dir');
         else fs.symlinkSync(loop, loop, 'junction');
         made.link(loop, path.join(made.repo, 'L2'));
-        const expected = (mode.platform ?? process.platform) === 'win32' ? 'escapes' : 'outside';
         for (const word of ['L2/x', 'L2'])
-          assert.equal(judged(made.repo, [word], mode.platform).verdict, expected, word);
+          assert.equal(judged(made.repo, [word], mode.platform).verdict, 'escapes', word);
+      },
+    );
+
+    it(
+      "Scenario: Given the reviewer's pair, a link jx in the folder to a folder outside that " +
+        'holds dir and no nodir, when Bash checks cat jx/dir/zz and cat jx/nodir/zz ' +
+        `${mode.name}, each with the padding found at run time that puts the one that counts ` +
+        'less as close under the bound as one character allows, then each keeps its verdict and ' +
+        'its count when dir is renamed nodir',
+      async t => {
+        const made = fixture(t, mode);
+        if (!made) return;
+        made.link(made.outside, path.join(made.repo, 'jx'));
+        fs.mkdirSync(path.join(made.outside, 'dir'));
+        const words = ['jx/dir/zz', 'jx/nodir/zz'];
+        const pad = paddingFor(made.repo, words, mode.platform);
+        const run = () =>
+          words.map(word => ({ word, ...judged(made.repo, [...pad, word], mode.platform) }));
+        const before = run();
+        fs.renameSync(path.join(made.outside, 'dir'), path.join(made.outside, 'nodir'));
+        const after = run();
+        for (const [index, row] of before.entries()) assertAlike([row, after[index]]);
+        assert.ok(
+          before.some(row => row.verdict === 'escapes'),
+          JSON.stringify(before),
+        );
+      },
+    );
+
+    it(
+      'Scenario: Given a link in the folder to a folder outside and names beyond it as long as ' +
+        'one another, missing, a file, a folder and a link elsewhere outside, when Bash checks ' +
+        `cat through the link to each ${mode.name} with the padding found at run time that puts ` +
+        'the one that counts least as close under the bound as one character allows, then all ' +
+        'get the same verdict and the same count',
+      async t => {
+        const made = fixture(t, mode);
+        if (!made) return;
+        const words = plantKinds(made).map(name => `L/${name}/zz`);
+        const pad = paddingFor(made.repo, words, mode.platform);
+        assertAlike(
+          words.map(word => ({ word, ...judged(made.repo, [...pad, word], mode.platform) })),
+        );
+      },
+    );
+
+    it(
+      "Scenario: Given words that leave the folder and come back to the folder's own name, " +
+        'through the link L (L/../<name>/src/a.txt) and above the folder (../outside/../<name>/' +
+        `src/a.txt), when Bash checks cat with each ${mode.name} then each is refused with the ` +
+        'refusal of a link that escapes, as the walks look up nothing beyond the folder; both ran ' +
+        'before',
+      async t => {
+        const made = fixture(t, mode);
+        if (!made) return;
+        const own = path.basename(made.repo);
+        for (const word of [`L/../${own}/src/a.txt`, `../outside/../${own}/src/a.txt`])
+          assert.equal(judged(made.repo, [word], mode.platform).verdict, 'escapes', word);
+      },
+    );
+
+    it(
+      'Scenario: Given a link in the folder whose target leaves the folder and comes back ' +
+        "(../outside/../<the folder's own name>/src), when Bash checks cat through it " +
+        `${mode.name} then it is refused with the refusal of a link that escapes, as the walks ` +
+        'look up nothing beyond the folder where the system follows the target; it ran before',
+      async t => {
+        if (!mode.symbolic)
+          return t.skip("a junction names its target's full path, which never climbs");
+        const made = fixture(t, mode);
+        if (!made) return;
+        const target = ['..', 'outside', '..', path.basename(made.repo), 'src'].join(path.sep);
+        fs.symlinkSync(target, path.join(made.repo, 'back'), 'dir');
+        assert.equal(judged(made.repo, ['back/a.txt'], mode.platform).verdict, 'escapes');
+      },
+    );
+
+    it(
+      'Scenario: Given a link in the folder to a folder outside, when Bash checks cat with the ' +
+        `link and with names through it ${mode.name}, a recorder answering in place of the file ` +
+        'system, then each is refused with the refusal of a link that escapes and no call looks ' +
+        'up a name outside the folder or follows the link (existsSync, statSync, realpathSync, ' +
+        'lstat or readlink); the checks walked beyond it before',
+      async t => {
+        const made = fixture(t, mode);
+        if (!made) return;
+        const words = ['L', 'L/x', ...plantKinds(made).map(name => `L/${name}/zz`)];
+        // The Win32 separator, also where the Linux code runs on Windows.
+        if (WINDOWS) words.push('L\\x', 'L\\mis\\zz');
+        const link = path.join(made.repo, 'L');
+        for (const word of words) {
+          let verdict;
+          const calls = beyondCalls(made.repo, [link], () => {
+            verdict = judged(made.repo, [word], mode.platform).verdict;
+          });
+          assert.deepEqual(calls, [], word);
+          assert.equal(verdict, 'escapes', word);
+        }
       },
     );
   }
