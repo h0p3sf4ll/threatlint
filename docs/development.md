@@ -1021,7 +1021,11 @@ climbs above the drive or share root. Every part is judged on its text first,
 outside the folder included (`_colon_part_inside_on_text` in the command
 line), and the first part refused there ends the check before anything looks
 any part up, so `git show HEAD:Z:/x/y` no longer looks up `Z:\x`; only then
-are the parts' links walked. The whole word is judged as before. A
+are the parts' links walked. The Workbench does all this before it walks the
+links of any whole word, so a drive path outside the folder given to git
+(`git log -- Z:/x/y`) is refused before anything outside the folder is
+looked up; the command line judges each whole word first, as before. The
+whole word is judged as before. A
 refused part gets the refusal an outside path gets (in the Workbench, the
 link refusal when a link on its way leads outside, unless another part of the
 command is refused on its text). Honest words keep running

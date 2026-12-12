@@ -801,9 +801,9 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
 
   it(
     'Scenario: Given a git word that names a file outside the folder, existing or not, by its ' +
-      'drive-absolute path, after a revision, or a rooted path or another drive after a colon, ' +
-      'when Bash checks it on Windows then the outside refusal answers, and a word after a ' +
-      'revision before anything outside the folder is looked up',
+      'drive-absolute path, or a rooted path or another drive after a colon, when Bash checks ' +
+      'it on Windows then the outside refusal answers before anything outside the folder is ' +
+      'looked up',
     async t => {
       if (!WINDOWS) {
         t.skip('drive letters are read only on Windows');
@@ -811,15 +811,17 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
       }
       const { top, repo } = fixture(t);
       for (const name of ['secret.txt', 'nothere.txt'])
-        for (const command of drivePathCommands(slashed(path.join(top, 'outside', name)))) {
-          const result = await verdict(repo, command, { recorded: true });
-          assert.equal(result.verdict, 'outside', command);
-          if (command.startsWith('git show'))
-            assert.deepEqual(result.outside, [], `${command}: ${result.outside}`);
-        }
-      for (const command of ['git log -- Z:/x/y', 'git blame Z:/x/y'])
-        assert.equal(await verdict(repo, command), 'outside', command);
-      for (const command of ROOTED_AND_OTHER_DRIVE_WORDS)
+        for (const command of drivePathCommands(slashed(path.join(top, 'outside', name))))
+          assert.deepEqual(
+            await verdict(repo, command, { recorded: true }),
+            { verdict: 'outside', outside: [] },
+            command,
+          );
+      for (const command of [
+        'git log -- Z:/x/y',
+        'git blame Z:/x/y',
+        ...ROOTED_AND_OTHER_DRIVE_WORDS,
+      ])
         assert.deepEqual(
           await verdict(repo, command, { recorded: true }),
           { verdict: 'outside', outside: [] },

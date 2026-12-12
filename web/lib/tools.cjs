@@ -429,6 +429,10 @@ function verifyCommandPaths(repoPath, program, args) {
     process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg },
   );
   if (readings.includes(null)) throw new Error('Command path is outside the repository');
+  // The part of a git word git reads as a path after a colon is a path word too (gitColonPathParts).
+  // Every part is judged on its text before any word's links are walked, so a part outside the
+  // root (a drive path given after '--' included) is refused before anything outside is looked up.
+  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1));
   // A link on the way to any of them that leads to a share is refused before existsSync or
   // realpath below could follow it, and before the program could open it (linkReachesShare).
   if (
@@ -442,8 +446,6 @@ function verifyCommandPaths(repoPath, program, args) {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  // The part of a git word git reads as a path after a colon is a path word too (gitColonPathParts).
-  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1));
   const candidates = readings
     .map((reading, index) => ({ ...reading, operand: operands[index] }))
     .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk));
