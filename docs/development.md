@@ -411,7 +411,10 @@ the module. So on Windows a `PATH` of which nothing is kept, or a missing one,
 is the System32 folder: in the Workbench System32 below `SystemRoot`, else
 below `windir` (each only when written with a drive letter and a separator),
 else `C:\Windows\System32` (`windowsSystemFolder`), and in the command line
-the folder `GetSystemDirectoryW` answers. The review tools (`web/lib/tools.cjs`,
+the folder `GetSystemDirectoryW` answers. A `SystemRoot` or `windir` that
+holds a `;`, `"` or `'` is passed over too, because libuv reads those in
+`PATH` as a separator or a quote and the folder must stay one absolute entry.
+The review tools (`web/lib/tools.cjs`,
 `web/lib/git-shadow.cjs`) clean `PATH` again in every environment they write
 for a child (`keepAbsolutePath`), in case something changed it since, and so
 do the Claude Code and Codex adapters in the environment of the CLI each

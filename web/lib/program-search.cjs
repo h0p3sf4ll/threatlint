@@ -106,11 +106,15 @@ function isKeptPathEntry(entry, platform) {
  * The System32 folder PATH is on Windows when none of its entries is kept: System32 below the
  * Windows folder env names, SystemRoot or else windir, each taken only when written with a drive
  * letter and a separator (a relative value would name a folder below the working folder, a share
- * one on another host), else below C:\Windows. env is this process's environment unless a caller
- * names another; the folder is the machine's, so a child's env is never asked.
+ * one on another host) and holding no ';', '"' or "'", which libuv reads in PATH as a separator or
+ * a quote (C:\Windows;rel would leave the relative entry rel\System32), else below C:\Windows. env
+ * is this process's environment unless a caller names another; the folder is the machine's, so a
+ * child's env is never asked.
  */
 function windowsSystemFolder(env = process.env) {
-  const windows = [env.SystemRoot, env.windir].find(value => /^[A-Za-z]:[\\/]/.test(value ?? ''));
+  const windows = [env.SystemRoot, env.windir].find(value =>
+    /^[A-Za-z]:[\\/][^;"']*$/.test(value ?? ''),
+  );
   return path.win32.join(windows ?? 'C:\\Windows', 'System32');
 }
 

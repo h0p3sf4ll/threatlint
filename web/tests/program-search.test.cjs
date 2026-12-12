@@ -355,10 +355,11 @@ const WINDOWS = process.platform === 'win32';
 const RELATIVE_FOLDER = path.join('rel', 'bin');
 // What PATH is on Windows when none of its entries is kept: System32 below the Windows folder this
 // process's environment names, SystemRoot or else windir when written with a drive letter and a
-// separator, else C:\Windows.
+// separator and holding no ';' or quote, else C:\Windows.
 const SYSTEM_FOLDER = path.win32.join(
-  [process.env.SystemRoot, process.env.windir].find(value => /^[A-Za-z]:[\\/]/.test(value ?? '')) ??
-    'C:\\Windows',
+  [process.env.SystemRoot, process.env.windir].find(value =>
+    /^[A-Za-z]:[\\/][^;"']*$/.test(value ?? ''),
+  ) ?? 'C:\\Windows',
   'System32',
 );
 // How tests/fixtures/path-entries.json writes that folder.
@@ -609,12 +610,11 @@ describe('Feature: PATH keeps only its absolute entries, on either system readin
   // 'C:\Windows;rel\System32' is C:\Windows and a relative rel\System32 for it (CR-205).
   const SEPARATOR_OR_QUOTE = ['C:\\Windows;rel', 'C:\\Win;dows', 'C:\\Windows"', "C:\\Win'dows"];
 
-  it("Scenario: Given a SystemRoot or windir that holds a ';', '\"' or \"'\" after its drive letter when the System32 folder is chosen then System32 is joined below it as written", () => {
+  it("Scenario: Given a SystemRoot or windir that holds a ';', '\"' or \"'\" after its drive letter when the System32 folder is chosen then it is passed over for windir, else C:\\Windows, so the folder stays one absolute entry for libuv", () => {
     for (const value of SEPARATOR_OR_QUOTE) {
-      const joined = `${value}\\System32`;
-      assert.equal(windowsSystemFolder({ SystemRoot: value, windir: 'E:\\W' }), joined, value);
-      assert.equal(windowsSystemFolder({ SystemRoot: value }), joined, value);
-      assert.equal(windowsSystemFolder({ windir: value }), joined, value);
+      assert.equal(windowsSystemFolder({ SystemRoot: value, windir: 'E:\\W' }), 'E:\\W\\System32');
+      assert.equal(windowsSystemFolder({ SystemRoot: value }), 'C:\\Windows\\System32', value);
+      assert.equal(windowsSystemFolder({ windir: value }), 'C:\\Windows\\System32', value);
     }
   });
 
