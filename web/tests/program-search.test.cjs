@@ -558,8 +558,9 @@ describe('Feature: PATH keeps only its absolute entries, on either system readin
   // The rows of tests/fixtures/path-entries.json (its "about" says how they are read): on Windows
   // a double quote at either end of an entry is not part of the folder (libuv reads the entry
   // without it), so the entry counts by the text inside, and an entry that opens a double quote
-  // without closing it is never kept; a single quote is part of the name. The value is split at
-  // every ';', inside quotes too.
+  // without closing it is never kept. libuv reads a single quote at either end as a quote too; an
+  // entry that starts with one is never kept, a working absolute one ('C:\quoted') included, so no
+  // kept entry starts with one. The value is split at every ';', inside quotes too.
   const { rows } = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'path-entries.json'), 'utf8'),
   );

@@ -96,10 +96,13 @@ def _is_absolute_entry(entry: str, platform: str) -> bool:
 
 def _is_kept_entry(entry: str, platform: str) -> bool:
     """Whether absolute_path keeps a PATH entry: an absolute one, on Windows also once a double quote at
-    either end is set aside, which libuv reads the entry without (a single quote is part of a name). On
-    Windows an entry that opens a double quote and does not close it is never kept: libuv reads such an
-    entry on across every ";" up to the closing quote or the end of the value, so the entries after it
-    would be lost."""
+    either end is set aside, which libuv reads the entry without. On Windows an entry that opens a double
+    quote and does not close it is never kept: libuv reads such an entry on across every ";" up to the
+    closing quote or the end of the value, so the entries after it would be lost. libuv reads a single
+    quote at either end of an entry as a quote too; an entry that starts with one is never kept, which
+    drops a working single-quoted absolute entry ('C:\\tools') as well, and one that only ends with one
+    keeps the drive or share it starts with. So no kept entry starts with a single quote, one that starts
+    with a double quote closes it at its end, and libuv reads no kept entry as a relative one."""
     if platform != "win32":
         return _is_absolute_entry(entry, platform)
     if entry.startswith('"') and (len(entry) < 2 or not entry.endswith('"')):

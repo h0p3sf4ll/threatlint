@@ -35,8 +35,13 @@
  *   that file -z starts, git's helpers) search the PATH they inherit the same way. On Windows a
  *   double quote at either end of an entry is not part of its folder, as libuv reads it, so such an
  *   entry counts by the text inside, and an entry that opens a double quote without closing it is
- *   dropped, since libuv would read the entries after it as part of it; a single quote is part of a
- *   name. The review tools clean PATH again in each environment they write for a child
+ *   dropped, since libuv would read the entries after it as part of it. libuv reads a single quote
+ *   at either end of an entry as a quote too. An entry that starts with one is never kept, which
+ *   drops a working single-quoted absolute entry ('C:\tools') as well; one that only ends with one
+ *   keeps the drive or share it starts with, which libuv reads the same once it sets the quote
+ *   aside. So no kept entry starts with a single quote, one that starts with a double quote closes
+ *   it at its end, and libuv reads every kept entry alone and as an absolute folder, never as a
+ *   relative one. The review tools clean PATH again in each environment they write for a child
  *   (keepAbsolutePath), in case something changed it since. Never left empty: an empty PATH is
  *   one empty entry, the working folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2
  *   program on Windows). On macOS and Linux it is removed, and each reader takes its own default

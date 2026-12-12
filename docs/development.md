@@ -392,8 +392,13 @@ or `.`. On Windows a
 double quote at either end of an entry is set aside before the check, since
 libuv reads the entry without it, and an entry that opens a double quote
 without closing it is dropped, since libuv would read the entries after it as
-part of it; a single quote is part of a name, and the
-value is split at every `;`, inside quotes too
+part of it. libuv reads a single quote at either end of an entry as a quote
+too: an entry that starts with one is never kept, which drops a working
+single-quoted absolute entry (`'C:\tools'`) as well, and one that only ends
+with one keeps the drive or share it starts with. So no kept entry starts
+with a single quote, one that starts with a double quote closes it at its
+end, and libuv reads no kept entry as a relative one. The value is split at
+every `;`, inside quotes too
 (`tests/fixtures/path-entries.json` holds the values the rule is checked
 against). Never left empty: an empty `PATH` is one empty entry, the working
 folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2 program on
