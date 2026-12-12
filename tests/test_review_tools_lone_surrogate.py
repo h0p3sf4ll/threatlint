@@ -1,12 +1,15 @@
-"""Feature: on Linux and macOS Grep, Read and Glob answer a lone surrogate; Bash passes a byte.
+"""Feature: a word the system cannot hand to a program is refused before any program starts.
 
 On Linux and macOS a program's arguments are bytes, made from each word as the system's file names
-are (os.fsencode: UTF-8 with surrogateescape). A surrogate that stands for a byte (\\udc80) is made
-into that byte, and Bash starts the program with it; Grep, Read and Glob answer a lone surrogate
-(the model's JSON escape "\\ud800"), which cannot be made into bytes, with an error of their own.
-The rows read the Linux and macOS encoding (forced on Windows: os.fsencode and the lookups of a
-name raise as there) and start no program: _run_program is a stand-in that converts every argument
-as fork_exec does before it would start one.
+are (os.fsencode: UTF-8 with surrogateescape). A word that holds a lone surrogate (the model's JSON
+escape "\\ud800") cannot be made so: Python 3.12's Path.exists answers False for it (a ValueError),
+so Bash's checks took it for no path, and starting the program then raised UnicodeEncodeError,
+which _tool_bash did not catch, so it ended the run. Now Bash's checks refuse such a word with the
+outside sentence before any program starts. A surrogate that stands for a byte (\\udc80) is made
+into that byte, as before. On Windows a program's command line is UTF-16, which holds a lone
+surrogate, and nothing changes there. The rows read the Linux and macOS encoding (forced on
+Windows: os.fsencode and the lookups of a name raise as there) and start no program: _run_program
+is a stand-in that converts every argument as fork_exec does before it would start one.
 """
 
 import os
@@ -50,6 +53,28 @@ def posix(tmp_path, monkeypatch):
 
     monkeypatch.setattr(agent_tools, "_run_program", run_program)
     return root, started
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat '\ud800'",
+        "wc -l '\udfff'",
+        "grep -n x '\ud800'",
+        "grep -e '\ud800' src",
+        "cat 'src/\udfff'",
+        "head -n 1 src/a.txt '\ud800'",
+        "git log -- '\ud800'",
+    ],
+)
+def test_given_a_word_with_a_lone_surrogate_when_bash_is_asked_on_linux_and_macos_then_it_is_refused_unstarted_and_nothing_raises(
+    posix, command
+):
+    root, started = posix
+    assert agent_tools._execute_tool(str(root), "Bash", {"command": command}) == (
+        f"Error: {agent_tools._OUTSIDE}"
+    )
+    assert started == []
 
 
 def test_given_a_word_with_a_surrogate_that_stands_for_a_byte_when_bash_is_asked_on_linux_and_macos_then_the_program_starts_with_that_byte(

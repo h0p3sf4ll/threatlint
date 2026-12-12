@@ -1589,6 +1589,16 @@ def _validated_bash(repo_root: str, command: str) -> list[str]:
     if not args:
         raise ValueError("command not permitted")
     _check_bash_command(args)
+    # On Linux and macOS a program's arguments are bytes, made from each word as the system's file
+    # names are (os.fsencode), and a word that holds a lone surrogate (the model's JSON escape
+    # "\ud800") cannot be made so: no check can look it up (Python 3.12's Path.exists answers False),
+    # and starting the program raised UnicodeEncodeError, which ended the run. It is refused before
+    # anything looks it up. On Windows os.fsencode takes it, as a program's command line holds it.
+    for word in args[1:]:
+        try:
+            os.fsencode(word)
+        except UnicodeError:
+            raise ValueError(_OUTSIDE) from None
     # The Windows find.exe (which CreateProcess finds in System32 before PATH) splits a quoted word
     # at an embedded double quote and takes no backslash as an escape, so one such word could hand
     # it a switch and a file outside the root. Windows forbids a double quote in a file name. It
