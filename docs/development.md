@@ -1155,6 +1155,18 @@ command line), and in one of 22 names 129 instead of 137 and 151 instead of
 1,075 characters, as on Windows, where it took about 1,550 before (the
 command line there takes 7,989, as before).
 
+When Python raises where the command line's tools look a path up, the error
+is read as the answer that refuses no less, and no error ends the run.
+Python 3.12's `Path.exists` re-raises every error but `ENOENT`, `ENOTDIR`,
+`EBADF` and `ELOOP` (and on Windows the winerrors 21, 123 and 1921), where
+3.13's answers `False`: a name too long (`ENAMETOOLONG`: a word of 256
+characters, or a `grep` pattern of 300 without a slash) or a folder that
+cannot be read (`PermissionError`) ended the whole inspection run. The Bash
+tool's existence check (`_exists`) reads such an error as "exists", so the
+word is judged as a path, never taken as missing: a name inside the folder
+runs, as before (the program then reports it), and a link to a folder outside
+gets the outside refusal, as when the check answers.
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).

@@ -294,13 +294,20 @@ def _count_resolve(path: str) -> None:
 def _exists(repo_root: str, form: str) -> bool:
     """Path.exists of form in the root, counted against the command's budget (_look_up) before it
     is asked; on Linux and macOS with every name the system follows on the way from the root
-    (_follow_links)."""
+    (_follow_links). An error the check raises reads as "exists", so the word is judged as a path,
+    never taken as missing: Python 3.12's Path.exists re-raises every error but ENOENT, ENOTDIR,
+    EBADF and ELOOP (and on Windows the winerrors 21, 123 and 1921), so a name too long
+    (ENAMETOOLONG) or a folder that cannot be read (PermissionError) ended the run where 3.13's
+    answers False."""
     path = Path(repo_root) / form
     if not _WINDOWS and _COMMAND_BUDGET.get() is not None:
         drive, root, tail = os.path.splitroot(form)
         _follow_links(drive + root if root else repo_root, _path_names(tail))
     _look_up(1, str(path))
-    return path.exists()
+    try:
+        return path.exists()
+    except OSError:
+        return True
 
 
 def _trimmed_windows_names(names: list[str], last_is_name: bool) -> list[str]:
