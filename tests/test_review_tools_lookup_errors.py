@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import errno
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -98,3 +99,68 @@ def test_given_a_link_in_the_folder_to_a_folder_outside_whose_existence_check_ra
     assert _verdict(folder.repo, "cat lnk") == "outside"
     _exists_raises(monkeypatch, folder, PermissionError(errno.EACCES, "Permission denied"))
     assert _verdict(folder.repo, "cat lnk") == "outside"
+
+
+# What resolve() raises where it cannot follow the links: Python 3.12's for a link loop or a chain of
+# more than 40 links (ELOOP; on Windows also ERROR_CANT_RESOLVE_FILENAME), and for a chain of about
+# 1,000 links, which its recursive realpath walks one call deep a link; and an OSError, which
+# realpath raises on Windows for a winerror it does not expect.
+RESOLVE_ERRORS = [
+    RuntimeError("Symlink loop from 'loop'"),
+    RecursionError("maximum recursion depth exceeded"),
+    OSError(errno.EIO, "Input/output error"),
+]
+
+
+def _resolve_raises(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    """Path.resolve raises error for a path whose last name is loop; for any other path it answers
+    as before."""
+    original = Path.resolve
+
+    def resolve(self, *args, **kwargs):
+        if self.name == "loop":
+            raise error
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+
+
+@pytest.mark.parametrize("error", RESOLVE_ERRORS, ids=["RuntimeError", "RecursionError", "OSError"])
+def test_given_a_file_whose_resolve_raises_as_python_does_where_it_cannot_follow_the_links_when_read_grep_glob_and_bash_ask_for_it_then_the_outside_refusal_answers_glob_leaves_the_match_out_and_no_exception_escapes(
+    folder: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, reading: str, error: BaseException
+):
+    (folder.top / "repo" / "loop").write_text("loop-text\n", encoding="utf-8")
+    _resolve_raises(monkeypatch, error)
+    refusal = f"Error: {agent_tools._OUTSIDE}"
+    asked = {
+        "Read": {"file_path": "loop"},
+        "Grep": {"pattern": "loop", "path": "loop"},
+        "Glob": {"pattern": "loop"},
+    }
+    for name, args in asked.items():
+        assert agent_tools._execute_tool(folder.repo, name, args) == refusal, name
+    assert agent_tools._execute_tool(folder.repo, "Glob", {"pattern": "*"}) == "src"
+    assert _verdict(folder.repo, "cat loop") == "outside"
+
+
+@pytest.mark.skipif(
+    WINDOWS,
+    reason="Windows makes a symbolic link only with a privilege, and there the share walk refuses "
+    "a link loop (more than 32 links) before resolve() is asked; the stand-in rows above run here",
+)
+def test_given_a_link_to_itself_in_the_folder_when_read_grep_and_glob_ask_for_it_then_no_exception_escapes_and_on_python_3_12_the_outside_refusal_answers_and_glob_leaves_it_out(
+    folder: SimpleNamespace,
+):
+    (folder.top / "repo" / "loop").symlink_to("loop")
+    read = agent_tools._execute_tool(folder.repo, "Read", {"file_path": "loop"})
+    grep = agent_tools._execute_tool(folder.repo, "Grep", {"pattern": "alpha", "path": "loop"})
+    glob = agent_tools._execute_tool(folder.repo, "Glob", {"pattern": "*"})
+    if sys.version_info < (3, 13):
+        # 3.12's resolve() raises RuntimeError for the loop.
+        assert read == grep == f"Error: {agent_tools._OUTSIDE}"
+        assert glob == "src"
+    else:
+        # 3.13's resolve() gives the link's own path, inside the folder; opening it fails (ELOOP).
+        assert read.startswith("Error: "), read
+        assert "alpha" not in grep, grep
+        assert glob.splitlines() == ["loop", "src"], glob

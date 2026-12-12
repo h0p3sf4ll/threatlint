@@ -1165,7 +1165,19 @@ cannot be read (`PermissionError`) ended the whole inspection run. The Bash
 tool's existence check (`_exists`) reads such an error as "exists", so the
 word is judged as a path, never taken as missing: a name inside the folder
 runs, as before (the program then reports it), and a link to a folder outside
-gets the outside refusal, as when the check answers.
+gets the outside refusal, as when the check answers. Python 3.12's
+`resolve()` raises `RuntimeError` for a link loop or a chain of more than 40
+links (`ELOOP`; on Windows also `ERROR_CANT_RESOLVE_FILENAME`) and
+`RecursionError` for a chain of about 1,000 links, which its recursive
+realpath walks one call deep a link; and on Windows realpath raises an
+`OSError` for an error it does not expect. Read, Grep, Glob and the Bash
+checks caught neither of the first two, and Glob and the Bash checks no
+`OSError`, so each ended the run (Read and Grep gave the `OSError`'s own
+text). Every resolve() of the tools (`_resolved`) now reads such an error as
+the outside refusal, and Glob leaves out a match whose resolve() raises one,
+as it leaves out a match outside the folder. Python 3.13 raises none of these
+there: its `exists()` answers `False`, and its `resolve()` gives a loop's own
+path, which the program then fails to open.
 
 ## Find the right source
 

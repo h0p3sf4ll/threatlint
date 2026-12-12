@@ -491,6 +491,19 @@ def _windows_path_reaches_share(repo_root: str, file_path: str) -> bool:
     return reading != written and _windows_link_reaches_share(repo_root, written)
 
 
+def _resolved(path: Path) -> Path:
+    """path.resolve(), where an error is the outside refusal: Python 3.12's resolve() raises
+    RuntimeError for a link loop or a chain of more than 40 links (ELOOP; on Windows also
+    ERROR_CANT_RESOLVE_FILENAME) and RecursionError for a chain of about 1,000 links, which its
+    recursive realpath walks one call deep a link, and on Windows realpath raises an OSError for a
+    winerror it does not expect. Read, Grep, Glob and the Bash checks caught none of the first two,
+    and Glob and the Bash checks no OSError either, so each ended the run."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError, RecursionError) as error:
+        raise ValueError(_OUTSIDE) from error
+
+
 def _repository_path(repo_root: str, file_path: str) -> Path:
     # On Windows a share, namespace or device path is refused on its text, and a path through a
     # link that leads to one before resolve() could follow it.
@@ -506,12 +519,12 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
         _look_up(1)
     else:
         _count_resolve(repo_root)
-        root = Path(repo_root).resolve()
+        root = _resolved(Path(repo_root))
         if budget is not None:
             budget.real_roots[repo_root] = root
     full = root / file_path
     _count_resolve(str(full))
-    candidate = full.resolve()
+    candidate = _resolved(full)
     if not candidate.is_relative_to(root):
         raise ValueError(_OUTSIDE)
     return candidate
@@ -1392,21 +1405,31 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
     return (result.stdout + result.stderr)[:_MAX_TOOL_OUTPUT]
 
 
+def _glob_match_inside(repo_root: str, root: Path, match: str) -> bool:
+    """Whether Glob keeps a match: not through a link that leads to a share (on Windows), and
+    resolved inside the root; one whose resolve() raises (_resolved) is left out too."""
+    if _WINDOWS and _windows_path_reaches_share(repo_root, match):
+        return False
+    try:
+        return _resolved(Path(match)).is_relative_to(root)
+    except ValueError:
+        return False
+
+
 def _tool_glob(repo_root: str, pattern: str) -> str:
     try:
         _repository_path(repo_root, pattern)
+        root = _resolved(Path(repo_root))
     except ValueError as exc:
         return f"Error: {exc}"
     matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
-    root = Path(repo_root).resolve()
     # On Windows a match through a link that leads to a share is left out before resolve() could
     # follow it, as a match outside the root is. The matches are checked in order and only until
     # the cap is reached, so the cost follows the lines returned, not the number of matches.
     kept = (
         os.path.relpath(m, repo_root)
         for m in sorted(matches)
-        if not (_WINDOWS and _windows_path_reaches_share(repo_root, m))
-        and Path(m).resolve().is_relative_to(root)
+        if _glob_match_inside(repo_root, root, m)
     )
     rel = list(itertools.islice(kept, _MAX_GLOB_RESULTS))
     return "\n".join(rel) if rel else "(no matches)"
