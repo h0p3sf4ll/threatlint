@@ -869,6 +869,40 @@ program on Windows, and both suites run a corpus through each validator with
 the root given as text (`tests/test_agent_tools_dash_words.py` runs the
 command line's Linux and macOS path on every system).
 
+On every system both runtimes also judge the part of a git word that git
+reads as a path after a colon, as a path word of its own
+(`gitColonPathParts` and `verifyGitColonParts` in `web/lib/tools.cjs`,
+`_git_colon_path_parts` and `_check_git_colon_parts` in
+`src/threatlint/agent_tools.py`). When a word such as `HEAD:<path>`,
+`:<path>`, `:0:<path>` or a pathspec with magic (`:!<path>`, `:^<path>`,
+`:/<path>`, `:(top)<path>`) names neither a revision nor a file, git's
+diagnosis looks the part up on disk and prints whether it is there
+(`exists on disk, but not in 'HEAD'`), so `git show HEAD:/x/y` told whether
+`/x/y` exists anywhere. The words are those after the subcommand that do not
+start with `-`, and every word after a standalone `--`. Their parts are: after
+long magic (`:(top)`), the path after the closing parenthesis; after short
+magic, both the rest after the first two characters (what git looks up) and
+the rest after the run of magic characters and one optional colon (the
+pathspec); after a stage (`:0:`), the rest; after a lone leading colon, the
+rest; in any other word, the part after each colon. Each part gets the rules
+a path word of a program other than git gets, whether or not it looks like a
+path or exists: it is refused outside the folder, its links walked, and on
+Windows a share, namespace, device or drive-relative part is refused on its
+text before anything looks a part up, as are a rooted part and one that
+climbs above the drive or share root. The whole word is judged as before. A
+refused part gets the refusal an outside path gets (in the Workbench, the
+link refusal when a link on its way leads outside). Honest words keep running
+(`HEAD:src/a.txt`, `:0:src/a.txt`, `':/fix bug'`,
+`'HEAD@{2026-01-01 10:00}'`, `--format=%h:%s`, `--grep=http://x`,
+`-e 'a:b'`). The interim cost, until git's own words get a table: a word of
+its own that holds a colon before a rooted or outside path is refused
+whatever git makes of it, a search pattern included
+(`git grep 'https://x.com'`, `git grep -e 'https://x.com/a'`,
+`git grep -n 'http://'`, `git log --grep 'http://x'`; the value attached to
+an option, `--grep=http://x`, is not judged), and on Windows an absolute path
+with a drive letter given to git (`git log -- C:/repo/src/a.txt`) is refused
+for its rooted part, so an agent writes such a path relative to the root.
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).

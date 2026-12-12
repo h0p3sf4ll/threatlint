@@ -177,7 +177,7 @@ const CORPUS = [
   [String.raw`cat '\\host.invalid\share\x'`, 'outside', 'outside', 'outside'],
   // git reads a rooted word the Win32 way, as the containment check does (the measurement).
   ['git log -- /src/a.js', 'outside', 'runs', 'escapes'],
-  ['git show HEAD:/x', 'runs', 'runs', 'runs'],
+  ['git show HEAD:/x', 'outside', 'outside', 'outside'],
   ['git ls-files /c/x', 'outside', 'runs', 'escapes'],
   ['git status /', 'outside', 'runs', 'escapes'],
   ['git diff -- /tl-fake/repo/src/a.js', 'runs', 'runs', 'escapes'],
@@ -234,7 +234,7 @@ const CORPUS = [
   ["find . -name 'x:y'", 'outside', 'outside', 'outside'],
   ["grep -rn '[a]:hover' src", 'runs', 'runs', 'runs'],
   // git reads a drive-relative word the Win32 way, as the checks do (the measurement).
-  ['git log -- {drive}../c/x', 'outside', 'runs', 'outside'],
+  ['git log -- {drive}../c/x', 'outside', 'outside', 'outside'],
   // A value attached to an option is judged as a path too, the climbing rule included: at the
   // drive's root this one's walk is ..\c\x (the root's own drive dropped).
   ['grep --file={drive}../c/x x src', 'outside', 'outside', 'outside'],

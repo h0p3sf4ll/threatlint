@@ -342,7 +342,7 @@ CORPUS = [
     ("cat '\\\\host.invalid\\share\\x'", "outside", "outside"),
     # git reads a rooted word the Win32 way, as the checks do (the measurement above).
     ("git log -- /src/app.py", "outside", "runs"),
-    ("git show HEAD:/x", "runs", "runs"),
+    ("git show HEAD:/x", "outside", "outside"),
     ("git ls-files /c/x", "outside", "runs"),
     ("git status /", "outside", "runs"),
     ("git diff -- /tl-fake/repo/src/app.py", "runs", "runs"),
@@ -395,7 +395,7 @@ CORPUS = [
     ("grep -rn '[a]:hover' src", "runs", "runs"),
     # git reads a drive-relative word the Win32 way, as the checks do (the measurement above).
     ("git log -- Q:x", "runs", "runs"),
-    ("git log -- Q:../c/x", "outside", "runs"),
+    ("git log -- Q:../c/x", "outside", "outside"),
     # The value attached to an option is not judged on its own.
     ("grep --file=Q:../c/x x src", "runs", "runs"),
     # A word that starts with "-" is judged as a path by the test every other word gets (after "--"

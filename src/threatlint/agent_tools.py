@@ -595,6 +595,67 @@ def _check_git_options(args: list[str]) -> None:
         raise ValueError(_UNSAFE_OPTION)
 
 
+def _colon_path_parts(word: str) -> list[str]:
+    """The parts of one git word git reads as a path after a colon (_git_colon_path_parts)."""
+    # Long pathspec magic: the path after the magic's closing parenthesis.
+    if word.startswith(":("):
+        return [word[word.index(")") + 1 :]] if ")" in word else []
+    # Short magic: git's check of a file name strips exactly ":/", ":!" or ":^" and looks the rest
+    # up; the pathspec is what follows the run of magic characters and one optional colon.
+    if re.match(r":[/!^]", word):
+        return [word[2:], re.sub(r"^[/!^]+:?", "", word[1:])]
+    # A stage of the index (:0:<path>), or the index itself (:<path>).
+    if re.match(r":[0-9]:", word):
+        return [word[3:]]
+    if word.startswith(":"):
+        return [word[1:]]
+    # <revision>:<path>, judged after every colon.
+    return [word[index + 1 :] for index, character in enumerate(word) if character == ":"]
+
+
+def _git_colon_path_parts(words: list[str]) -> list[str]:
+    """The parts of git's words (those after the subcommand) that git reads as a path after a
+    colon: <revision>:<path> names a file in a tree, :<path> and :<stage>:<path> one in the index,
+    and :/<path>, :!<path>, :^<path> and :(<magic>)<path> are pathspecs with magic. When such a word
+    names neither a revision nor a file, git's diagnosis looks the part up on disk and prints
+    whether it is there, so each part is a path word whatever git makes of the word. The words are
+    those that do not start with "-" and every word after a standalone "--"; the values of options
+    wait for the git option table. Judging the part after every colon is as safe as git's own
+    split, and refuses no honest revision. The Workbench's gitColonPathParts is the same."""
+    parts: list[str] = []
+    ended = False
+    for word in words:
+        if word == "--" and not ended:
+            ended = True
+        elif ended or not word.startswith("-"):
+            parts.extend(_colon_path_parts(word))
+    return [part for part in parts if part]
+
+
+def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
+    """Refuse a git command when a part of its words after a colon (_git_colon_path_parts),
+    judged as the path word of a program other than git, is not a path inside the root, whatever
+    it looks like and whether or not it exists: on Windows a share, namespace, device or
+    drive-relative part on its text before anything looks a part up, then a part through a link
+    that leads to one, a rooted part and one that climbs above the drive or share root; on every
+    system one outside the root, links followed. The whole word was judged as before. The
+    Workbench's verifyGitColonParts refuses the same."""
+    if args[0] != "git":
+        return
+    parts = _git_colon_path_parts(args[2:])
+    if _WINDOWS and any(_windows_refused(part) or _windows_drive_relative(part) for part in parts):
+        raise ValueError(_OUTSIDE)
+    for part in parts:
+        form = part
+        if _WINDOWS:
+            form = _windows_reading(repo_root, part) or part
+            if _windows_link_reaches_share(repo_root, form):
+                raise ValueError(_OUTSIDE)
+            if _windows_rooted_without_drive(part) or _windows_climbs_above_volume(repo_root, part):
+                raise ValueError(_OUTSIDE)
+        _repository_path(repo_root, form)
+
+
 def _harden_git(args: list[str]) -> list[str]:
     subcommand, *rest = args[1:]
     hardened = [
@@ -892,6 +953,7 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     _check_git_grep_pager(args)
     _check_git_blame_files(repo_root, args)
     _check_git_options(args)
+    _check_git_colon_parts(repo_root, args)
     return _harden_git(args) if args[0] == "git" else args
 
 

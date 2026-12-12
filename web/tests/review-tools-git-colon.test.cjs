@@ -7,11 +7,13 @@
  * :<stage>:<path> in the index, and the pathspec magic :!<path>, :^<path>, :/<path> and
  * :(<magic>)<path>. When such a word names neither a revision nor a file, git's diagnosis looks the
  * part up on disk and prints whether it is there ("exists on disk, but not in 'HEAD'"), so a part
- * outside the folder tells whether any file exists. These scenarios pin the verdicts on such words.
- * The validator rows start no program (execFile is a recorder, and no git directory is built) and
- * name made-up files in the test's own temporary folder; a word that names a share, a namespace or
- * a device runs the validator over a recording file system, so it never reaches a real
- * file-system call.
+ * outside the folder told whether any file exists. Each such part is now judged as the path word of
+ * a program other than git (gitColonPathParts and verifyGitColonParts in web/lib/tools.cjs). The
+ * validator rows start no program (execFile is a recorder, and no git directory is built) and name
+ * made-up files in the test's own temporary folder; a word that names a share, a namespace or a
+ * device runs the validator over a recording file system, so it never reaches a real file-system
+ * call. One row starts real git, only in a scratch repository in the test's own temporary folder,
+ * under the process guard, with a positive control that plain git looks the part up.
  */
 
 const { describe, it } = require('node:test');
@@ -22,8 +24,11 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { gitEnvironment } = require('./helpers/test-git.cjs');
+const { windowsDriveRelative } = require('../lib/windows-paths.cjs');
 
 const WINDOWS = process.platform === 'win32';
+const OUTSIDE = 'Tool error: Command path is outside the repository';
 
 /**
  * A private copy of tools.cjs whose execFile is a recorder, so no command really runs, and whose
@@ -186,10 +191,52 @@ const PATTERNS = [
   "git log --grep 'http://x'",
 ];
 
-describe('Feature: the Bash tool and a git word that holds a colon', () => {
+describe('Feature: the Bash tool judges the part of a git word after a colon as a path', () => {
+  it(
+    'Scenario: Given git words when their path parts are read then each word that does not start ' +
+      "with '-', and each after a standalone '--', gives the part after each colon, after the " +
+      'stage, after short magic (as git looks it up and as the pathspec reads it) or after long ' +
+      'magic, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const rows = [
+        [['HEAD:src/a.txt'], ['src/a.txt']],
+        [
+          ['v1:/x', 'HEAD~1:../x'],
+          ['/x', '../x'],
+        ],
+        [['HEAD:a:b'], ['a:b', 'b']],
+        [[':src/a.txt'], ['src/a.txt']],
+        [[':C:/x'], ['C:/x']],
+        [[':0:src/a.txt'], ['src/a.txt']],
+        [[':3:/x'], ['/x']],
+        [[':!/x'], ['/x', 'x']],
+        [[':^/x'], ['/x', 'x']],
+        [['://x'], ['/x', 'x']],
+        [[':/C:/x'], ['C:/x', 'C:/x']],
+        [[':!:/x'], [':/x', '/x']],
+        [[':/fix bug'], ['fix bug', 'fix bug']],
+        [[':(top)/x'], ['/x']],
+        [[':(glob)src/**/*.txt'], ['src/**/*.txt']],
+        [[':(top'], []],
+        [['HEAD@{2026-01-01 10:00}'], ['00}']],
+        [['HEAD^{/fix: typo}'], [' typo}']],
+        [['HEAD', 'HEAD:', ':', ':0:', ':!'], []],
+        [['--format=%h:%s', '-e', 'a:b'], ['b']],
+        [
+          ['-x:/y', '--', '-z:/w', '--', 'v:/u'],
+          ['/w', '/u'],
+        ],
+      ];
+      for (const [words, parts] of rows)
+        assert.deepEqual(tools.gitColonPathParts(words), parts, words.join(' '));
+    },
+  );
+
   it(
     'Scenario: Given a git word whose part after a colon is the absolute path of a file outside ' +
-      'the folder, or of one that does not exist, when Bash checks it then today git starts',
+      'the folder, or of one that does not exist, when Bash checks it then the outside refusal ' +
+      'answers and git does not start',
     async t => {
       const { top, repo } = fixture(t);
       const commands = [
@@ -197,28 +244,31 @@ describe('Feature: the Bash tool and a git word that holds a colon', () => {
         ...oracleCommands(slashed(path.join(top, 'outside', 'nothere.txt'))),
       ];
       for (const command of new Set(commands))
-        assert.equal(await verdict(repo, command), 'runs', command);
+        assert.equal(await verdict(repo, command), 'outside', command);
     },
   );
 
   it(
     'Scenario: Given a git word whose part after a colon is the absolute path of a file outside ' +
-      'the folder after a lone colon when Bash checks it then today git starts',
+      'the folder after a lone colon when Bash checks it then the outside refusal answers on ' +
+      'Windows, and on Linux and macOS where git reads the rest as a path in the folder git starts',
     async t => {
       const { top, repo } = fixture(t);
       const file = slashed(path.join(top, 'outside', 'secret.txt'));
-      for (const command of [
-        `git show :${file}`,
-        `git log --oneline :${file}`,
-        `git log --oneline :/${file}`,
+      // On Linux and macOS :/<path> is git's top-of-the-folder magic: it looks up <path> there.
+      for (const [command, expected] of [
+        [`git show :${file}`, WINDOWS ? 'outside' : 'runs'],
+        [`git log --oneline :${file}`, WINDOWS ? 'outside' : 'runs'],
+        [`git log --oneline :/${file}`, 'outside'],
       ])
-        assert.equal(await verdict(repo, command), 'runs', command);
+        assert.equal(await verdict(repo, command), expected, command);
     },
   );
 
   it(
     'Scenario: Given a git word whose part after a colon is a Windows path that leaves the ' +
-      'folder, in backslashes or drive-relative, when Bash checks it then today git starts',
+      'folder, in backslashes or drive-relative, when Bash checks it then the outside refusal ' +
+      'answers on Windows, and on Linux and macOS, where a backslash is part of a name, git starts',
     async t => {
       const { top, repo } = fixture(t);
       const commands = [
@@ -231,14 +281,36 @@ describe('Feature: the Bash tool and a git word that holds a colon', () => {
       ];
       if (WINDOWS)
         commands.push(`git log --oneline 'HEAD:${path.join(top, 'outside', 'secret.txt')}'`);
-      for (const command of commands) assert.equal(await verdict(repo, command), 'runs', command);
+      for (const command of commands)
+        assert.equal(await verdict(repo, command), WINDOWS ? 'outside' : 'runs', command);
     },
   );
 
   it(
     'Scenario: Given a git word whose part after a colon names a share, a namespace or a device ' +
-      'when Bash checks it on Windows then today git starts and nothing outside the folder is ' +
-      'looked up',
+      'when its path parts are read then one is refused on its text by the Windows reading, on ' +
+      'every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const root = 'C:\\tl-fake\\repo';
+      for (const word of [...SHARE_WORDS, 'HEAD:C:pat.txt']) {
+        const parts = tools.gitColonPathParts([word]);
+        assert.ok(
+          parts.some(
+            part => tools.windowsReading(root, part) === null || windowsDriveRelative(part),
+          ),
+          word,
+        );
+        // The whole word names a place inside the folder on its text: it runs today.
+        assert.notEqual(tools.windowsReading(root, word), null, word);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a git word whose part after a colon names a share, a namespace or a device ' +
+      'when Bash checks it on Windows then the outside refusal answers, git does not start and ' +
+      'nothing outside the folder is looked up',
     async t => {
       if (!WINDOWS) {
         t.skip('the Windows path rules apply only on Windows');
@@ -249,7 +321,7 @@ describe('Feature: the Bash tool and a git word that holds a colon', () => {
         const command = `git log '${word}'`;
         assert.deepEqual(
           await verdict(repo, command, { recorded: true }),
-          { verdict: 'runs', outside: [] },
+          { verdict: 'outside', outside: [] },
           command,
         );
       }
@@ -269,16 +341,18 @@ describe('Feature: the Bash tool and a git word that holds a colon', () => {
 
   it(
     'Scenario: Given a search pattern that holds a URL as a git word of its own when Bash checks ' +
-      'it then today git starts',
+      'it then the outside refusal answers (the interim cost), and as the value of --grep= it runs',
     async t => {
       const { repo } = fixture(t);
-      for (const command of PATTERNS) assert.equal(await verdict(repo, command), 'runs', command);
+      for (const command of PATTERNS)
+        assert.equal(await verdict(repo, command), 'outside', command);
+      assert.equal(await verdict(repo, 'git log --grep=http://x'), 'runs');
     },
   );
 
   it(
     'Scenario: Given a git word whose part after a colon goes through a link in the folder to a ' +
-      'folder outside it when Bash checks it then today git starts',
+      'folder outside it when Bash checks it then the link refusal answers',
     async t => {
       const { top, repo } = fixture(t);
       // A junction on Windows (no privilege needed), a symbolic link elsewhere.
@@ -287,7 +361,57 @@ describe('Feature: the Bash tool and a git word that holds a colon', () => {
         'git show HEAD:lnk/secret.txt',
         'git log --oneline :0:lnk/nothere.txt',
       ])
-        assert.equal(await verdict(repo, command), 'runs', command);
+        assert.equal(await verdict(repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given a scratch repository and a file outside it when the Bash tool runs git show ' +
+      "HEAD:<the file's absolute path> then the outside refusal answers before git starts",
+    async t => {
+      const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-colon-')));
+      t.after(() =>
+        fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+      );
+      const root = path.join(top, 'repo');
+      fs.mkdirSync(root);
+      const global = path.join(top, 'empty-global');
+      fs.writeFileSync(global, '');
+      // No system configuration, an empty global one of its own, a private HOME.
+      const env = {
+        ...gitEnvironment(),
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: global,
+        HOME: path.join(top, 'home'),
+      };
+      delete env.XDG_CONFIG_HOME;
+      const git = args =>
+        childProcess.spawnSync('git', args, {
+          cwd: root,
+          env,
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+      for (const args of [
+        ['init', '-q', '-b', 'main'],
+        ['config', 'core.autocrlf', 'false'],
+      ])
+        assert.equal(git(args).status, 0, args.join(' '));
+      fs.writeFileSync(path.join(root, 'a.txt'), 'alpha one\n');
+      assert.equal(git(['add', '-A']).status, 0);
+      assert.equal(git(['commit', '-q', '--no-verify', '-m', 'base']).status, 0);
+      fs.mkdirSync(path.join(top, 'outside'));
+      fs.writeFileSync(path.join(top, 'outside', 'secret.txt'), 'outside-secret\n');
+      const word = `HEAD:${slashed(path.join(top, 'outside', 'secret.txt'))}`;
+      // The positive control: plain git looks the part up and says the file is there.
+      const control = git(['show', word]);
+      assert.match(`${control.stdout}${control.stderr}`, /exists on disk/);
+      const modulePath = require.resolve('../lib/tools.cjs');
+      delete require.cache[modulePath];
+      const tools = require(modulePath);
+      delete require.cache[modulePath];
+      const reply = await tools.executeTool('Bash', { command: `git show ${word}` }, root);
+      assert.equal(reply, OUTSIDE);
     },
   );
 });

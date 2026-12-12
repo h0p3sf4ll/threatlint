@@ -397,6 +397,8 @@ function verifyCommandPaths(repoPath, program, args) {
     )
   )
     throw new Error('Command path escapes through a symlink');
+  // The part of a git word git reads as a path after a colon is a path word too (gitColonPathParts).
+  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1));
   const candidates = readings
     .map((reading, index) => ({ ...reading, operand: operands[index] }))
     .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk));
@@ -818,6 +820,93 @@ async function walksALinkOutside(root, subcommand) {
 }
 
 /**
+ * The parts of git's words (those after the subcommand) that git reads as a path after a colon:
+ * <revision>:<path> names a file in a tree, :<path> and :<stage>:<path> one in the index, and
+ * :/<path>, :!<path>, :^<path> and :(<magic>)<path> are pathspecs with magic. When such a word names
+ * neither a revision nor a file, git's diagnosis looks the part up on disk and prints whether it is
+ * there, so each part is a path word whatever git makes of the word. The words are those that do not
+ * start with '-' and every word after a standalone '--'; the values of options wait for the git
+ * option table. Judging the part after every colon is as safe as git's own split, and refuses no
+ * honest revision. agent_tools.py _git_colon_path_parts is the same.
+ */
+function gitColonPathParts(words) {
+  const parts = [];
+  let ended = false;
+  for (const word of words) {
+    if (word === '--' && !ended) ended = true;
+    else if (ended || !word.startsWith('-')) parts.push(...colonPathParts(word));
+  }
+  return parts.filter(Boolean);
+}
+
+/** The parts of one git word git reads as a path after a colon (gitColonPathParts). */
+function colonPathParts(word) {
+  // Long pathspec magic: the path after the magic's closing parenthesis.
+  if (word.startsWith(':(')) return word.includes(')') ? [word.slice(word.indexOf(')') + 1)] : [];
+  // Short magic: git's check of a file name strips exactly ':/', ':!' or ':^' and looks the rest
+  // up; the pathspec is what follows the run of magic characters and one optional colon.
+  if (/^:[/!^]/.test(word)) return [word.slice(2), word.slice(1).replace(/^[/!^]+:?/, '')];
+  // A stage of the index (:0:<path>), or the index itself (:<path>).
+  if (/^:[0-9]:/.test(word)) return [word.slice(3)];
+  if (word.startsWith(':')) return [word.slice(1)];
+  // <revision>:<path>, judged after every colon.
+  const parts = [];
+  for (let index = word.indexOf(':'); index !== -1; index = word.indexOf(':', index + 1))
+    parts.push(word.slice(index + 1));
+  return parts;
+}
+
+/**
+ * Refuses a git command when a part of its words after a colon (gitColonPathParts), judged as the
+ * path word of a program other than git in verifyCommandPaths, is not a path inside the root,
+ * whatever it looks like and whether or not it exists: on Windows a share, namespace, device or
+ * drive-relative part on its text before anything looks a part up, then a part through a link that
+ * leads to one, a rooted part and one that climbs above the drive or share root; on every system
+ * one outside the root, and one whose links lead outside it. The whole word is judged as before.
+ * agent_tools.py _check_git_colon_parts refuses the same.
+ */
+function verifyGitColonParts(repoPath, words) {
+  const windows = process.platform === 'win32';
+  const parts = gitColonPathParts(words);
+  const readings = parts.map(part =>
+    windows
+      ? !windowsDriveRelative(part) && windowsReading(repoPath, part)
+      : { form: part, walk: part },
+  );
+  if (!readings.every(Boolean)) throw new Error('Command path is outside the repository');
+  if (
+    windows &&
+    readings.some(
+      ({ form, walk }) =>
+        linkReachesShare(repoPath, form) ||
+        ((walk.split(/[\\/]/).includes('..') || path.resolve(repoPath, walk) !== form) &&
+          linkReachesShare(repoPath, walk)),
+    )
+  )
+    throw new Error('Command path escapes through a symlink');
+  for (const [index, { form, walk }] of readings.entries()) {
+    if (
+      windows &&
+      (windowsRootedWithoutDrive(parts[index]) ||
+        windowsClimbsAboveVolume(repoPath, parts[index]) ||
+        windowsClimbsAboveVolume(repoPath, walk))
+    )
+      throw new Error('Command path is outside the repository');
+    const resolved = path.resolve(repoPath, form);
+    const walked = path.resolve(repoPath, walk);
+    if (!inside(repoPath, resolved) || !inside(repoPath, walked))
+      throw new Error('Command path is outside the repository');
+    if (
+      !inside(repoPath, openedPath(repoPath, walk)) ||
+      (walked !== resolved &&
+        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved)))) ||
+      (fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
+    )
+      throw new Error('Command path escapes through a symlink');
+  }
+}
+
+/**
  * git's answer with the tool's own git directory written as .git, as git writes a repository's own:
  * a reply, a failure's 'Command failed' text included, never holds the tool's temporary folder.
  */
@@ -947,6 +1036,7 @@ function osNull() {
 
 module.exports = {
   executeTool,
+  gitColonPathParts,
   gitLocation,
   gitShadowFor,
   isCommandSafe,
