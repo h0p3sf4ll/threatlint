@@ -510,8 +510,9 @@ FOLDER_LINKS = {"ls -- -up": ["-up"]}
 def text_file_system(monkeypatch):
     """Every file-system call the validator makes, answered on the text alone and never made:
     os.stat finds a regular file only at a path in .present (normalized), after following the
-    stand-in links in .links (a normalized path mapped to an absolute target), and nothing
-    elsewhere; os.lstat reports such a link as a link and os.readlink gives its target;
+    stand-in links in .links (a normalized path mapped to an absolute target), a folder at each
+    folder above one, and nothing elsewhere; os.lstat reports such a link as a link and os.readlink
+    gives its target;
     os.path.realpath gives the normalized text with the links followed; os.readlink of anything
     else and subprocess.run fail the test. So a root given as text (a drive root included) is never
     looked up."""
@@ -542,10 +543,16 @@ def text_file_system(monkeypatch):
     def regular():
         return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
 
+    def folder():
+        return os.stat_result((stat_module.S_IFDIR | 0o755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
     def stat(path, *args, **kwargs):
         asked.append(os.fspath(path))
-        if key(realpath(path)) in present:
+        found = key(realpath(path))
+        if found in present:
             return regular()
+        if any(name.startswith(found.rstrip("\\") + "\\") for name in present):
+            return folder()
         raise FileNotFoundError(2, "answered on text", os.fspath(path))
 
     def lstat(path, *args, **kwargs):
