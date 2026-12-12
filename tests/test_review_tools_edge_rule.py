@@ -303,6 +303,18 @@ def test_given_a_root_given_through_a_link_above_it_when_a_link_in_it_names_the_
         assert _judged(monkeypatch, spelled.given, command)[0] == "runs", (target, command)
 
 
+def test_given_a_root_given_through_a_link_above_it_when_a_link_in_it_names_the_folder_through_that_spelling_with_a_dotdot_name_after_it_that_stays_below_it_then_words_through_it_get_the_outside_refusal(
+    spelled, reading, monkeypatch
+):
+    # A target whose rest after a spelling holds a '..' name is not read through the spelling, even
+    # where the '..' stays below it: it is judged as before, and its walk meets top/alias, outside
+    # the folder, after following the link.
+    target = os.sep.join([str(spelled.top), "alias", "repo", "src", "..", "src"])
+    _planted(monkeypatch, [spelled.real / "in", spelled.given / "in"], target)
+    for command in THROUGH_IN:
+        assert _judged(monkeypatch, spelled.given, command)[0] == "outside", (target, command)
+
+
 def test_given_the_root_given_by_its_realpath_when_a_link_in_it_names_the_folder_through_a_linked_folder_above_it_then_words_through_it_get_the_outside_refusal(
     spelled, reading, monkeypatch
 ):

@@ -322,17 +322,9 @@ def _rest_after(spelling: str, path: str, windows: bool) -> str | None:
     return rest
 
 
-def _climbs(rest: str, windows: bool) -> bool:
-    """Whether a rest of a path, read name by name, climbs above the folder it starts at."""
-    depth = 0
-    for name in re.split(r"[\\/]", rest) if windows else _path_names(rest):
-        if name == "..":
-            depth -= 1
-            if depth < 0:
-                return True
-        elif name not in ("", "."):
-            depth += 1
-    return False
+def _holds_dotdot(rest: str, windows: bool) -> bool:
+    """Whether a rest of a path, read name by name, holds a ".." name."""
+    return ".." in (re.split(r"[\\/]", rest) if windows else _path_names(rest))
 
 
 def _on_the_root(repo_root: str, path: str, windows: bool) -> str:
@@ -341,14 +333,15 @@ def _on_the_root(repo_root: str, path: str, windows: bool) -> str:
     that is, by its text, one of the root's spellings (_root_spellings), or starts with one followed
     by a separator, is read as the root the checks use followed by the rest of the path, so a link
     spelled through a linked folder above the root (macOS's /var, a junction, an 8.3 name) leads
-    where it did. One whose rest climbs above the spelling is not: the system applies such a ".."
-    where the spelling leads, which its text does not tell. Every other path is returned as it is,
-    and judged as before."""
+    where it did; "." names in the rest are read as usual. One whose rest holds a ".." name is not,
+    wherever that ".." leads: the system applies it where the names before it lead, which the text
+    does not tell (so <spelling>/../<root name>/src stays refused). Every other path is returned as
+    it is, and judged as before."""
     spellings = _root_spellings(repo_root, windows)
     real = spellings[-1]
     for spelling in spellings:
         rest = _rest_after(spelling, path, windows)
-        if rest is not None and not _climbs(rest, windows):
+        if rest is not None and not _holds_dotdot(rest, windows):
             return real.rstrip(_separators(windows)) + rest if rest else real
     return path
 
