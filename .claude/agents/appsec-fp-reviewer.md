@@ -158,6 +158,9 @@ For a **TRUE POSITIVE** with a fix supported by the inspected evidence, include 
 
 - **Proposed Fix**: smallest concrete before/after snippet or unified diff anchored to actual
   source/configuration. Clearly label it **PROPOSED — NOT APPLIED**. Do not merely say "sanitize".
+  For a hardcoded secret the fix is rotation, never code that repeats the value: revoke and rotate
+  the credential with its issuer, load the replacement from a secret store or CI/CD secret variable,
+  and remove it from source and Git history. Any code shown uses a placeholder, never the value.
 - **Implementation Notes**: root-cause closure, library/API choice, compatibility/deployment order,
   rollback implications, and remaining controls. Avoid inventing a patched dependency version.
 - **Regression Tests**: concrete allowed-success, attack-rejection, boundary, and bypass assertions
@@ -165,9 +168,9 @@ For a **TRUE POSITIVE** with a fix supported by the inspected evidence, include 
 - **Acceptance Criteria**: observable conditions for closure and evidence the owner must supply.
 
 In the automatic draft PR workflow, wait for Threatlint to request a patch after checking the
-confirmation evidence. Until then, **Proposed Fix** still carries the concrete before/after code for
-every affected line, never only a description, and every revision keeps that code unless new
-evidence changes it. When it requests the patch, supply a complete unified diff under a line
+confirmation evidence; it never requests one for a Secrets finding. Until then, **Proposed Fix** still
+carries the concrete before/after code for every affected line (for a Secrets finding, the rotation
+steps), never only a description, and every revision keeps it unless new evidence changes it. When it requests the patch, supply a complete unified diff under a line
 exactly `**Proposed fix patch**:`, followed immediately by one fenced `diff` block against the
 inspected checkout. Keep the reviewer read-only. If the host returns evidence or patch-validation
 gaps, inspect the relevant code and revise the entire report, including its evidence and any supported fix;

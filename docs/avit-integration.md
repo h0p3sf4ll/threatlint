@@ -261,6 +261,15 @@ For SAST, trace the source to the sink. For SCA, establish the resolved version 
 whether the vulnerable feature is reachable. For Secrets, assess credential
 plausibility without printing the value: cite path, line, and key name instead.
 
+A Secrets true positive is remediated by rotation, not by a code change, so its
+**Proposed Fix** never shows before/after code: such code would have to repeat the
+credential. The headless review prompt, the Workbench review guidance, and the
+evidence follow-ups ask a Secrets review for these steps instead: revoke and rotate
+the credential with its issuer, load the replacement at runtime from a secret store
+or a CI/CD secret variable, and remove the value from source and Git history. Any
+code shown names the variable or secret and uses a placeholder for the value.
+Other findings still get concrete before/after fix code.
+
 ### Write-back
 
 Threatlint attaches one PDF report and its one-page PDF summary to the AVIT.
@@ -305,6 +314,34 @@ checkouts marked as created by Threatlint, including after an error; `--keep-che
 retains them. Existing unmarked user repositories and report files are preserved.
 If storage disappears or cleanup is blocked, Threatlint reports the remaining cleanup
 work without changing a completed triage result. See [Repository storage](setup.md#where-scanned-repositories-are-cloned).
+
+### Credential redaction
+
+The reviewer is told never to print a credential; redaction enforces it. Before a
+draft reaches a follow-up prompt, the PDF report, its one-page summary, ServiceNow,
+or a fix PR, Threatlint replaces every credential-like value it finds in the
+flagged file, the other files in its directory, and the AVIT evidence with
+`[REDACTED]`. The headless runner (`src/threatlint/avit_redaction.py`) and the
+Workbench (`web/lib/checkout-redaction.cjs`) apply the same rules and are tested
+against the same cases (`web/tests/fixtures/checkout-redaction-cases.json`):
+
+- Provider token shapes anywhere: OpenAI, GitHub and AWS keys, Okta API tokens,
+  and JWTs such as Okta OAuth access tokens.
+- The credential after an `Authorization` scheme: `Bearer`, `Basic`, or `SSWS`.
+- The value of a credential-named key (password, secret, token, API key, access
+  or private key, credential, authorization) in YAML, JSON, `.properties`, `.env`,
+  query strings, connection strings, and XML attributes. Short values count: six
+  or more characters with a letter and a digit or symbol, such as a short password.
+- XML: the text of a credential-named element (`<password>`,
+  `<stringProp name="password">`), the `value` of an element whose `name` or `key`
+  names a credential (`<add key="ClientSecret" value="…"/>`), JMeter header and
+  argument values whose name is a credential (an `Authorization` header, a
+  `client_secret` argument), and any long letter-and-digit value in a data file.
+
+References such as `${OKTA_TOKEN}`, `{{ token }}`, or `$TOKEN`, and unquoted
+variable names in source code, are kept so the report stays readable. The
+evidence follow-up masks the same values in the source excerpts it sends back to
+the reviewer. Redaction is a heuristic: review sensitive content before sharing.
 
 ### Semgrep tuning
 
@@ -486,8 +523,9 @@ The batch attempts to remove local reports, history entries, and working files e
 when a review or external update fails. A failed attachment does not leave a retained
 local review report. Check each result for a successful attachment before relying on
 ServiceNow as the retained copy, and address any reported cleanup warning.
-Credential-like values in the flagged file and neighboring files are heuristically
-redacted from the generated report; still review sensitive content before sharing.
+Credential-like values in the flagged file, neighboring files, and the AVIT evidence
+are heuristically redacted from the generated report (see
+[Credential redaction](#credential-redaction)); still review sensitive content before sharing.
 
 The desktop app bundles Python source under `Resources/python`. It chooses an
 interpreter favoring `keyring` (PDF export needs only the standard library); set `THREATLINT_PYTHON` if needed.
@@ -563,7 +601,8 @@ two evidence follow-ups on the same checkout. The reviewer receives the original
 AVIT and scanner context, bounded source excerpts, the exact gaps, and the prior
 draft as untrusted evidence. Threatlint requests a unified diff only after the
 true-positive review passes the evidence checks, with up to two follow-ups to
-prepare or repair the patch. Secrets findings skip this step.
+prepare or repair the patch. Secrets findings skip this step, and their prompts ask
+for rotation steps instead of fix code.
 
 Preparation requires a non-conservative `CONFIRMED` true positive, substantive
 evidence and exploit/exposure reasoning, source references that exist in the

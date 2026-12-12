@@ -289,7 +289,14 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         "bitbucket-server",
         "gitlab",
     )
-    if prepare_fix:
+    if kind == "secrets":
+        # A Secrets fix is rotation: asking for fix code would invite the reviewer to quote the credential.
+        from .avit_pr import SECRETS_EVIDENCE, SECRETS_REMEDIATION  # noqa: PLC0415 - loaded on use
+
+        if prepare_fix:
+            prompt += "\n" + SECRETS_EVIDENCE
+        prompt += "\n" + SECRETS_REMEDIATION
+    elif prepare_fix:
         prompt += (
             "\nFor a supported true positive, include quoted Evidence with checkout file:line references "
             "and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact "

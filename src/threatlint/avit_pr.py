@@ -25,6 +25,7 @@ from types import MappingProxyType
 from . import servicenow as sn, tls
 from .kernel import transport
 from .kernel.program_search import with_program_search
+from .avit_redaction import KNOWN_TOKENS
 from .avit_report import ResolveError, verdict_for
 from .finding_review import _structure, is_conservative, report_fields
 
@@ -32,10 +33,17 @@ _MAX_PATCH = 256 * 1024
 _MAX_FILE = 1024 * 1024
 _MAX_FILES = 20
 _SHA = re.compile(r"[a-f0-9]{40}")
+# Credential shapes a fix patch, a changed file or a PR title may never contain; mask_secrets also hides them from
+# the evidence follow-up prompt. A matched authorization scheme or XML tag stays readable: only the value is masked.
 _SECRET = re.compile(
-    r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b"
-    r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
+    KNOWN_TOKENS + r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
     r"|(?i:(?:password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w.-]*[\"']?\s*[:=]\s*[\"'][A-Za-z0-9+/=._~-]{16,}[\"'])"
+    # Authorization: Bearer <token> or SSWS <Okta API token>, with a digit so prose ("Bearer authentication") is not.
+    r"|(?i:\b(?:bearer|basic|ssws)[ \t]+)(?P<scheme>(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,})"
+    # <password>…</password>, <con:clientSecret>…, <stringProp name="password">…: a credential-named XML element's text.
+    r"|(?i:(?:<[\w.:-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.:-]{0,64}(?:\s[^<>]*)?"
+    r"|\b(?:name|key)\s*=\s*[\"'][\w.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,64}[\"'][^<>]*)>)"
+    r"(?P<xml>[^<>\s${}]{8,})(?=<)"
 )
 # A diff that removes a hardcoded credential must repeat it on its removed lines, which the reviewer may never
 # write, and removing it from HEAD leaves it in Git history: a confirmed Secrets finding gets no source-fix PR.
@@ -44,6 +52,34 @@ SECRETS_FIX_SKIPPED = (
     "secret store, and removing it from source and Git history; no automatic fix PR is prepared because "
     "its patch would have to reproduce the credential"
 )
+# A Secrets true positive's Proposed Fix is rotation, never code that repeats the credential. The headless runner's
+# first prompt, the evidence follow-up, and the Workbench's reviewGuidance (web/lib/avit-review-policy.cjs, which
+# must carry these texts word for word) all use them in place of the before/after fix-code instruction.
+SECRETS_EVIDENCE = (
+    "For a supported TRUE POSITIVE, include Evidence with checkout file:line references, the credential's key "
+    "name and type, and an exposure assessment, writing the value itself as [REDACTED]. If the evidence is "
+    "inconclusive, name the exact Blocking Evidence and Resolution Plan."
+)
+SECRETS_REMEDIATION = (
+    "This is a Secrets finding. For a TRUE POSITIVE, Threatlint prepares no source patch or fix PR: the "
+    "remediation is rotation. Under **Proposed Fix**, give the steps for this credential: revoke and rotate it "
+    "with its issuer, load the replacement at runtime from a secret store or a CI/CD secret variable, and remove "
+    "the value from source and from Git history. Never write before/after code or a diff that contains the "
+    "credential, any part of it, or a look-alike value; if code helps, show only how the replacement is loaded, "
+    "by environment-variable or secret name, with a placeholder in place of any value."
+)
+
+
+def mask_secrets(text: str) -> str:
+    """Replace each _SECRET match with [REDACTED], keeping a matched scheme word or XML tag in front of it."""
+
+    def replace(match: re.Match) -> str:
+        for group in ("scheme", "xml"):
+            if match[group] is not None:
+                return match[0][: match.start(group) - match.start()] + "[REDACTED]"
+        return "[REDACTED]"
+
+    return _SECRET.sub(replace, text)
 
 
 def _skip(reason: str) -> dict:
@@ -51,8 +87,15 @@ def _skip(reason: str) -> dict:
 
 
 def _summary(value: str) -> str:
-    text = " ".join(re.sub(r"[\x00-\x1f\x7f`*<>\[\]]", " ", str(value or "")).split())[:140]
-    if not text or _SECRET.search(text) or re.search(r"[A-Za-z0-9_+/.=-]{24,}", text):
+    raw = str(value or "")
+    text = " ".join(re.sub(r"[\x00-\x1f\x7f`*<>\[\]]", " ", raw).split())[:140]
+    # The raw value too: an XML credential element is only recognizable before its brackets are removed.
+    if (
+        not text
+        or _SECRET.search(raw)
+        or _SECRET.search(text)
+        or re.search(r"[A-Za-z0-9_+/.=-]{24,}", text)
+    ):
         return "Remediate the reviewed security finding"
     return text
 

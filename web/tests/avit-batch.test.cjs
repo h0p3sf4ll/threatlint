@@ -20,6 +20,7 @@ const {
   avitRecordUrl,
 } = require('../lib/avit-batch.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
+const { SECRETS_REMEDIATION } = require('../lib/avit-review-policy.cjs');
 
 const FP = 'AVIT000000000000001',
   TP = 'AVIT000000000000002',
@@ -854,6 +855,36 @@ describe('False positive review batch', () => {
       false,
     );
     assert.equal(calls.find(args => args[1] === 'resolve').includes('--keep-checkout'), false);
+  });
+
+  it('asks a Secrets review for rotation, never fix code, and redacts a credential quoted only in the AVIT evidence', async t => {
+    setupRefinement(t, 'azure-devops');
+    checkoutOverride = { kind: 'secrets' };
+    // Synthetic, assembled at run time: the scanner snippet in the AVIT is the only file that names it.
+    const evidenceOnly = ['Fake-', 'ev1dence-', 'secret'].join('');
+    avitMarkdown = `## ${TP}\n\nScanner snippet: client_secret: ${evidenceOnly}\n`;
+    t.after(() => {
+      avitMarkdown = null;
+    });
+    preparationResults = [{ status: 'skipped', issues: ['Rotation remediates it'], prompt: '' }];
+    modelReports = [
+      report(TP, 'TRUE POSITIVE') +
+        `**Proposed Fix**: stop committing client_secret: ${evidenceOnly}\n`,
+    ];
+    const firstModel = modelCalls.length;
+    await runBatch(TP);
+    const { userMessage } = modelCalls[firstModel];
+    assert.ok(userMessage.includes(SECRETS_REMEDIATION), 'the Secrets guidance asks for rotation');
+    assert.doesNotMatch(
+      userMessage,
+      /Wait for Threatlint to explicitly request a unified diff|fenced before\/after code blocks/,
+    );
+    assert.equal(preparedReports.length, 1);
+    assert.equal(resolvedReports.length, 1);
+    for (const draft of [...preparedReports, ...resolvedReports]) {
+      assert.ok(!draft.includes(evidenceOnly), 'the evidence-only credential is redacted');
+      assert.ok(draft.includes('client_secret: [REDACTED]'));
+    }
   });
 
   it('allows evidence investigation to prove a false positive and follows the normal closure and tuning path', async t => {

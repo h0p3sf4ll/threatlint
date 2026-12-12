@@ -221,6 +221,39 @@ def test_given_a_target_scm_when_the_review_prompt_is_built_then_only_the_five_p
     assert ("Wait for Threatlint to explicitly request a unified diff" in prompts[0]) is appended
 
 
+@pytest.mark.parametrize("no_fix_pr", [False, True])
+def test_given_a_secrets_avit_when_the_review_prompt_is_built_then_it_asks_for_rotation_not_fix_code(
+    monkeypatch, no_fix_pr
+):
+    from threatlint import avit_pr
+
+    args = _args(AVIT_TP)
+    args.no_fix_pr = no_fix_pr
+    target = {"scm": "github", "organization": "contoso", "name": "repo", "branch": "main"}
+    monkeypatch.setattr(
+        avit_headless, "_checkout", lambda _item, _args, repo: repo.mkdir() or target
+    )
+    monkeypatch.setattr(avit_headless, "_rule_base", lambda *_: "")
+    monkeypatch.setattr(sn, "avits_markdown", lambda *_: "AVIT evidence")
+    monkeypatch.setattr(sn, "finding_kind", lambda _item: "secrets")
+    prompts = []
+
+    def review(_provider, _system, prompt, *_):
+        prompts.append(prompt)
+        raise _PromptSeen
+
+    monkeypatch.setattr(avit_headless, "_run_review_model", review)
+    with pytest.raises(_PromptSeen):
+        avit_headless._review_one(
+            args, _item(AVIT_TP), "https://test.service-now.com", "reviewer", "", "1.99"
+        )
+    [prompt] = prompts
+    assert prompt.endswith("\n" + avit_pr.SECRETS_REMEDIATION)
+    assert (avit_pr.SECRETS_EVIDENCE in prompt) is not no_fix_pr
+    assert "Wait for Threatlint to explicitly request a unified diff" not in prompt
+    assert "fenced before/after code blocks" not in prompt
+
+
 def test_no_resolve_when_word_report_fails_but_later_avit_continues(monkeypatch):
     args = _args(AVIT_FP, AVIT_TP)
     monkeypatch.setattr(sn, "requested_avits", lambda _args: [AVIT_FP, AVIT_TP])
