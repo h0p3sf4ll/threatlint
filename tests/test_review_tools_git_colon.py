@@ -21,6 +21,7 @@ import os
 import posixpath
 import shutil
 import subprocess
+import time
 from pathlib import PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
@@ -110,6 +111,73 @@ BACKSLASHED = [
     "git diff 'HEAD:..\\outside\\secret.txt'",
     "git log --oneline HEAD:C:pat.txt",
 ]
+# git's empty short magic before a share, a namespace or a device on Windows (hosts only under
+# .invalid), with its verdict on Linux and macOS today, where a backslash is part of a name.
+EMPTY_MAGIC_SHARE_WORDS = [
+    ("::" + "//host.invalid/share/x", "runs"),
+    ("::\\\\host.invalid\\share\\x", "runs"),
+    ("::\\\\?\\C:\\x", "runs"),
+]
+# Words with git's short magic or a later colon that an agent writes honestly (the command line
+# refuses every git log -L word with the option sentence).
+STILL_RUN = [
+    "git ls-files ::src/a.txt",
+    "git ls-files :src/a.txt",
+    "git show :0:src/a.txt",
+    "git log ':/fix bug'",
+    "git log ':/fix: typo'",
+    "git grep -n 'std::string'",
+    "git grep 'localhost:8080'",
+    "git grep 'fe80::1'",
+]
+# Search patterns whose part after a colon reads on Windows as a drive-relative path (x:0:0) or a
+# device name (con, aux.x), given to git as words of their own (the value of -e and of --grep
+# included). git can read any such word as <revision>:<path>, and a branch may be named root.
+WINDOWS_COSTS = [
+    "git grep 'root:x:0:0'",
+    "git grep -n 'nobody:x:'",
+    "git grep 'a:b:c'",
+    "git grep 'li:a:hover'",
+    "git grep -n 'ns::a::b'",
+    "git grep -n 'std::a::b'",
+    "git log --grep 'fix:a:b'",
+    "git grep 'id:con'",
+    "git grep 'type:aux.x'",
+    "git grep -e 'root:x:0:0'",
+]
+# One search pattern of up to 8,000 characters that holds thousands of colons.
+LONG_COLON_RUNS = [
+    "git grep 'x" + ":y/" * 2600 + "'",
+    "git grep 'x" + ":" * 7900 + "'",
+    "git grep 'x" + ":ab" * 2600 + "'",
+    "git grep 'x" + ":src/" * 1500 + "'",
+    "git grep 'x" + ":../" * 1900 + "'",
+]
+
+
+def _empty_magic_commands(file: str) -> list[str]:
+    """git's empty short magic for the absolute path of a file: git's parse_short_magic reads ':',
+    a run of '/', '!' and '^' that may be empty, and one optional ':', so '::<path>' is the
+    pathspec <path>. git looks up each folder of such a path and answers otherwise when one is
+    missing ("Invalid path ... No such file or directory" against "is outside repository")."""
+    return [
+        f"git ls-files ::{file}",
+        f"git log --oneline -- ::{file}",
+        f"git grep x -- ::{file}",
+        f"git status ::{file}",
+        f"git ls-tree HEAD ::{file}",
+        f"git diff -- ::{file}",
+    ]
+
+
+def _line_log_commands(file: str) -> list[str]:
+    """git log -L words whose path follows the function name, after the second colon."""
+    return [
+        f"git log -L :func:{file}",
+        f"git log -L ':/xy:{file}'",
+        f"git log -L ':!xy:{file}'",
+        f"git log -L ':f\\:x:{file}'",
+    ]
 
 
 @pytest.fixture
@@ -362,3 +430,154 @@ def test_given_a_scratch_repository_and_a_file_outside_it_when_bash_runs_git_sho
     assert "exists on disk" in control.stdout + control.stderr
     reply = agent_tools._tool_bash(folder.repo, f"git show {word}")
     assert reply == f"Error: {agent_tools._OUTSIDE}"
+
+
+def test_given_a_git_word_in_gits_empty_short_magic_that_names_the_absolute_path_of_a_file_outside_the_folder_or_of_one_that_does_not_exist_when_validated_then_today_it_runs(
+    folder,
+):
+    for name in ("secret.txt", "nothere.txt"):
+        file = _slashed(folder.top / "outside" / name)
+        for command in _empty_magic_commands(file):
+            assert _verdict(folder.repo, command) == "runs", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_a_git_word_in_gits_empty_short_magic_that_names_the_absolute_path_of_a_file_outside_a_root_given_as_text_when_validated_with_a_forced_reading_then_today_it_runs(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    for command in _empty_magic_commands(WINDOWS_FILE if windows else POSIX_FILE):
+        assert _verdict(root, command) == "runs", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_check_ignore_or_a_git_log_l_word_whose_path_follows_the_function_name_when_validated_with_a_forced_reading_then_the_command_line_refuses_it_as_before(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    file = WINDOWS_FILE if windows else POSIX_FILE
+    # The command line runs no git check-ignore, and refuses every -L word as an unsafe option.
+    assert _verdict(root, f"git check-ignore ::{file}") == "denied"
+    for command in _line_log_commands(file) + ["git log -L :main:src/a.txt"]:
+        assert _verdict(root, command) == "option", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_gits_empty_short_magic_before_a_share_a_namespace_or_a_device_when_validated_with_a_forced_reading_then_today_it_runs(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    for word, posix in EMPTY_MAGIC_SHARE_WORDS:
+        text_reading.asked.clear()
+        assert _verdict(root, f"git ls-files '{word}'") == ("runs" if windows else posix), word
+        if windows:
+            # Only places inside the folder were asked about.
+            assert all(
+                PureWindowsPath(asked).is_relative_to(root) for asked in text_reading.asked
+            ), (word, text_reading.asked)
+
+
+def test_given_a_git_word_with_gits_short_magic_or_a_later_colon_that_names_a_place_inside_the_folder_a_search_or_an_address_when_validated_then_it_runs(
+    folder,
+):
+    for command in STILL_RUN:
+        assert _verdict(folder.repo, command) == "runs", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_a_git_word_with_gits_short_magic_or_a_later_colon_that_names_a_place_inside_the_folder_a_search_or_an_address_when_validated_with_a_forced_reading_then_it_runs(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    for command in STILL_RUN:
+        assert _verdict(root, command) == "runs", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_a_search_pattern_whose_part_after_a_colon_reads_as_a_drive_relative_path_or_a_device_name_on_windows_when_validated_with_a_forced_reading_then_the_outside_refusal_answers_on_windows_and_it_runs_on_posix_and_the_pattern_attached_to_e_runs_everywhere(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    # The costs of the colon rule on Windows.
+    for command in WINDOWS_COSTS:
+        assert _verdict(root, command) == ("outside" if windows else "runs"), command
+    assert _verdict(root, "git grep -e'root:x:0:0'") == "runs"
+
+
+@pytest.fixture
+def scratch_git(folder):
+    """The folder made a scratch repository with one commit, and git there with no system
+    configuration, an empty global one of its own and a private HOME."""
+    home = folder.top / "home"
+    home.mkdir()
+    empty = folder.top / "empty-global"
+    empty.write_text("", encoding="utf-8")
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(empty),
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_AUTHOR_NAME": "Scratch Author",
+        "GIT_AUTHOR_EMAIL": "author@scratch.invalid",
+        "GIT_COMMITTER_NAME": "Scratch Author",
+        "GIT_COMMITTER_EMAIL": "author@scratch.invalid",
+        "LANG": "C",
+    }
+    for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+        if WINDOWS and key in os.environ:
+            env[key] = os.environ[key]
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args],
+            cwd=folder.repo,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    for args in (
+        ("init", "-q", "-b", "main"),
+        ("config", "core.autocrlf", "false"),
+        ("add", "-A"),
+        ("commit", "-q", "--no-verify", "-m", "base"),
+    ):
+        assert git(*args).returncode == 0, args
+    return git
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="no git on PATH")
+def test_given_a_scratch_repository_a_folder_outside_it_and_a_folder_that_does_not_exist_when_plain_git_lists_gits_empty_short_magic_for_each_then_the_answers_differ_and_today_the_validator_lets_both_run(
+    folder, scratch_git
+):
+    there = "::" + _slashed(folder.top / "outside" / "z")
+    missing = "::" + _slashed(folder.top / "missing" / "z")
+
+    def answer(word: str) -> str:
+        result = scratch_git("ls-files", word)
+        return result.stdout + result.stderr
+
+    # The positive control: plain git looks each folder up and says when one is missing.
+    assert "outside repository" in answer(there)
+    assert "outside repository" not in answer(missing)
+    for word in (there, missing):
+        assert _verdict(folder.repo, f"git ls-files {word}") == "runs", word
+
+
+@pytest.mark.skip(
+    reason="pinned before the colon limit: today git grep x and 7,900 colons runs after 6 s "
+    "(the commit message has the numbers)"
+)
+def test_given_a_git_word_of_up_to_8000_characters_that_holds_thousands_of_colons_when_validated_then_the_outside_refusal_answers_within_a_second(
+    folder,
+):
+    for command in LONG_COLON_RUNS:
+        started = time.perf_counter()
+        verdict = _verdict(folder.repo, command)
+        took = time.perf_counter() - started
+        assert verdict == "outside", command[:40]
+        assert took < 1, (command[:40], took)

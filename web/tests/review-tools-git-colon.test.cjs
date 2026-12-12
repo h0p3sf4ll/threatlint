@@ -191,6 +191,107 @@ const PATTERNS = [
   "git log --grep 'http://x'",
 ];
 
+/**
+ * git's empty short magic and git log -L, for the absolute path of a file (forward slashes). git's
+ * parse_short_magic reads ':', a run of '/', '!' and '^' that may be empty, and one optional ':',
+ * so '::<path>' is the pathspec <path>; git log -L ':<funcname>:<path>' names the path after the
+ * second colon. git looks up each folder of such a path and answers otherwise when one is missing
+ * ("Invalid path ... No such file or directory" against "is outside repository").
+ */
+function emptyMagicCommands(file) {
+  return [
+    `git ls-files ::${file}`,
+    `git log --oneline -- ::${file}`,
+    `git grep x -- ::${file}`,
+    `git status ::${file}`,
+    `git ls-tree HEAD ::${file}`,
+    `git diff -- ::${file}`,
+    `git check-ignore ::${file}`,
+    `git log -L :func:${file}`,
+    `git log -L ':/xy:${file}'`,
+    `git log -L ':!xy:${file}'`,
+    String.raw`git log -L ':f\:x:${file}'`,
+  ];
+}
+
+/** git's empty short magic before a share, a namespace or a device (hosts only under .invalid). */
+const EMPTY_MAGIC_SHARE_WORDS = [
+  '::' + '//host.invalid/share/x',
+  String.raw`::\\host.invalid\share\x`,
+  String.raw`::\\?\C:\x`,
+];
+
+/** Words with git's short magic, a later colon or git log -L that an agent writes honestly. */
+const STILL_RUN = [
+  'git ls-files ::src/a.txt',
+  'git ls-files :src/a.txt',
+  'git show :0:src/a.txt',
+  "git log ':/fix bug'",
+  "git log ':/fix: typo'",
+  'git log -L :main:src/a.txt',
+  "git grep -n 'std::string'",
+  "git grep 'localhost:8080'",
+  "git grep 'fe80::1'",
+];
+
+/**
+ * Search patterns whose part after a colon reads on Windows as a drive-relative path (x:0:0) or a
+ * device name (con, aux.x), given to git as words of their own (the value of -e and of --grep
+ * included). git can read any such word as <revision>:<path>, and a branch may be named root.
+ */
+const WINDOWS_COSTS = [
+  "git grep 'root:x:0:0'",
+  "git grep -n 'nobody:x:'",
+  "git grep 'a:b:c'",
+  "git grep 'li:a:hover'",
+  "git grep -n 'ns::a::b'",
+  "git grep -n 'std::a::b'",
+  "git log --grep 'fix:a:b'",
+  "git grep 'id:con'",
+  "git grep 'type:aux.x'",
+  "git grep -e 'root:x:0:0'",
+];
+
+/** One search pattern of up to 8,000 characters that holds thousands of colons. */
+const LONG_COLON_RUNS = [
+  `git grep 'x${':y/'.repeat(2600)}'`,
+  `git grep 'x${':'.repeat(7900)}'`,
+  `git grep 'x${':ab'.repeat(2600)}'`,
+  `git grep 'x${':src/'.repeat(1500)}'`,
+  `git grep 'x${':../'.repeat(1900)}'`,
+];
+
+/**
+ * A scratch repository with one commit in the test's own temporary folder, and git there with no
+ * system configuration, an empty global one of its own and a private HOME.
+ */
+function scratchRepository(t) {
+  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-git-colon-')));
+  t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+  const root = path.join(top, 'repo');
+  fs.mkdirSync(root);
+  const global = path.join(top, 'empty-global');
+  fs.writeFileSync(global, '');
+  const env = {
+    ...gitEnvironment(),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: global,
+    HOME: path.join(top, 'home'),
+  };
+  delete env.XDG_CONFIG_HOME;
+  const git = args =>
+    childProcess.spawnSync('git', args, { cwd: root, env, encoding: 'utf8', windowsHide: true });
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['config', 'core.autocrlf', 'false'],
+  ])
+    assert.equal(git(args).status, 0, args.join(' '));
+  fs.writeFileSync(path.join(root, 'a.txt'), 'alpha one\n');
+  assert.equal(git(['add', '-A']).status, 0);
+  assert.equal(git(['commit', '-q', '--no-verify', '-m', 'base']).status, 0);
+  return { top, root, git };
+}
+
 describe('Feature: the Bash tool judges the part of a git word after a colon as a path', () => {
   it(
     'Scenario: Given git words when their path parts are read then each word that does not start ' +
@@ -412,6 +513,142 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
       delete require.cache[modulePath];
       const reply = await tools.executeTool('Bash', { command: `git show ${word}` }, root);
       assert.equal(reply, OUTSIDE);
+    },
+  );
+
+  it(
+    "Scenario: Given a git word in git's empty short magic (::<path>), or a git log -L word whose " +
+      'path follows the function name, that names the absolute path of a file outside the folder ' +
+      'or of one that does not exist when Bash checks it then today git starts',
+    async t => {
+      const { top, repo } = fixture(t);
+      const commands = [
+        ...emptyMagicCommands(slashed(path.join(top, 'outside', 'secret.txt'))),
+        ...emptyMagicCommands(slashed(path.join(top, 'outside', 'nothere.txt'))),
+      ];
+      for (const command of commands) assert.equal(await verdict(repo, command), 'runs', command);
+    },
+  );
+
+  it(
+    "Scenario: Given git's empty short magic before a share, a namespace or a device when its " +
+      'path parts are read then today none is refused on its text by the Windows reading, on ' +
+      'every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const root = 'C:\\tl-fake\\repo';
+      for (const word of EMPTY_MAGIC_SHARE_WORDS)
+        assert.ok(
+          tools
+            .gitColonPathParts([word])
+            .every(
+              part => tools.windowsReading(root, part) !== null && !windowsDriveRelative(part),
+            ),
+          word,
+        );
+    },
+  );
+
+  it(
+    "Scenario: Given git's empty short magic before a share, a namespace or a device when Bash " +
+      'checks it on Windows then today git starts and nothing outside the folder is looked up',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('the Windows path rules apply only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const word of EMPTY_MAGIC_SHARE_WORDS) {
+        const command = `git ls-files '${word}'`;
+        assert.deepEqual(
+          await verdict(repo, command, { recorded: true }),
+          { verdict: 'runs', outside: [] },
+          command,
+        );
+      }
+    },
+  );
+
+  it(
+    "Scenario: Given a git word with git's short magic, a later colon or git log -L that names a " +
+      'place inside the folder, a search or an address when Bash checks it then git starts',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of STILL_RUN) assert.equal(await verdict(repo, command), 'runs', command);
+    },
+  );
+
+  it(
+    'Scenario: Given a search pattern whose part after a colon reads as a drive-relative path or ' +
+      'a device name on Windows when its path parts are read then one is refused on its text by ' +
+      'the Windows reading, on every system (a cost of the colon rule)',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const root = 'C:\\tl-fake\\repo';
+      for (const command of WINDOWS_COSTS) {
+        const words = tools.parseReadCommand(command).args.slice(1);
+        assert.ok(
+          tools
+            .gitColonPathParts(words)
+            .some(part => tools.windowsReading(root, part) === null || windowsDriveRelative(part)),
+          command,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a search pattern whose part after a colon reads as a drive-relative path or ' +
+      'a device name on Windows when Bash checks it then the outside refusal answers on Windows ' +
+      'and git starts on Linux and macOS (a cost of the colon rule), and the pattern attached to ' +
+      '-e runs everywhere',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of WINDOWS_COSTS)
+        assert.equal(await verdict(repo, command), WINDOWS ? 'outside' : 'runs', command);
+      assert.equal(await verdict(repo, "git grep -e'root:x:0:0'"), 'runs');
+    },
+  );
+
+  it(
+    'Scenario: Given a scratch repository, a folder outside it and a folder that does not exist ' +
+      "when plain git lists git's empty short magic ::<folder>/z for each then the answers " +
+      'differ, and today the Bash tool lets both start',
+    async t => {
+      const { top, root, git } = scratchRepository(t);
+      fs.mkdirSync(path.join(top, 'outside'));
+      const there = `::${slashed(path.join(top, 'outside', 'z'))}`;
+      const missing = `::${slashed(path.join(top, 'missing', 'z'))}`;
+      // The positive control: plain git looks each folder up and says when one is missing.
+      const answer = word => {
+        const result = git(['ls-files', word]);
+        return `${result.stdout}${result.stderr}`;
+      };
+      assert.match(answer(there), /outside repository/);
+      assert.doesNotMatch(answer(missing), /outside repository/);
+      for (const word of [there, missing])
+        assert.equal(await verdict(root, `git ls-files ${word}`), 'runs', word);
+    },
+  );
+
+  it(
+    'Scenario: Given a git word of up to 8,000 characters that holds thousands of colons when ' +
+      'Bash checks it then the outside refusal answers within a second',
+    {
+      skip:
+        'pinned before the colon limit: today git grep x and 7,900 colons runs after 9 s ' +
+        '(the commit message has the numbers)',
+    },
+    async t => {
+      const { repo } = fixture(t);
+      const { tools } = loadToolsWithFakeExecFile();
+      for (const command of LONG_COLON_RUNS) {
+        const started = process.hrtime.bigint();
+        const reply = await tools.executeTool('Bash', { command }, repo);
+        const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+        assert.equal(reply, OUTSIDE, command.slice(0, 40));
+        assert.ok(seconds < 1, `${command.slice(0, 40)}: ${seconds} s`);
+      }
     },
   );
 });
