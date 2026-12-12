@@ -158,7 +158,7 @@ describe('Feature: the Bash tool path checks and links in the folder', () => {
   );
 
   it(
-    'Scenario: Given a link in the folder whose target climbs 400 times (a/../a/...) when Bash ' +
+    'Scenario: Given a link in the folder whose target climbs 200 times (a/../a/...) when Bash ' +
       'checks 30 words through it on Linux or macOS then the outside refusal answers and its ' +
       'checks look up at most twice the bound, the names the system follows through the link ' +
       'included',
@@ -168,9 +168,10 @@ describe('Feature: the Bash tool path checks and links in the folder', () => {
       if (WINDOWS) return t.skip("on Windows a link's '..' applies on its text");
       const { repo } = fixture(t);
       fs.mkdirSync(path.join(repo, 'a'));
-      fs.symlinkSync([...Array(400).fill('a/..'), 'a'].join('/'), path.join(repo, 'clb'));
-      // realpath reads the target on its text, one name; the system follows its 401 folders.
-      const link = { link: path.join(repo, 'clb'), walked: 1, followed: 401 };
+      // 1,001 characters: macOS takes a link's target of at most 1,023.
+      fs.symlinkSync([...Array(200).fill('a/..'), 'a'].join('/'), path.join(repo, 'clb'));
+      // realpath reads the target on its text, one name; the system follows its 201 folders.
+      const link = { link: path.join(repo, 'clb'), walked: 1, followed: 201 };
       const one = await judged(repo, `cat ${wordsThrough('clb', 1)}`, link);
       assert.equal(one.verdict, 'runs');
       const many = await judged(repo, `cat ${wordsThrough('clb', 30)}`, link);

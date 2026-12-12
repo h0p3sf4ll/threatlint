@@ -45,7 +45,8 @@ def reading(request, monkeypatch) -> str:
 def _plant(repo: Path, target: str, at: str, reading: str) -> None:
     """The link repo/at to repo/target: a junction on Windows in its own reading (no privilege
     needed), otherwise a symbolic link that names the target relative to the folder, so the walk
-    follows exactly the target's own names."""
+    follows exactly the target's own names. Only on Windows, where a symbolic link needs a
+    privilege, is a row skipped when none can be made."""
     if WINDOWS and reading == "native":
         import _winapi
 
@@ -54,6 +55,8 @@ def _plant(repo: Path, target: str, at: str, reading: str) -> None:
     try:
         os.symlink(target, repo / at, target_is_directory=True)
     except OSError as error:
+        if not WINDOWS:
+            raise
         pytest.skip(f"no symbolic link can be made here ({error.__class__.__name__})")
 
 
@@ -130,15 +133,16 @@ def test_given_a_link_in_the_folder_to_a_folder_200_names_deep_as_deep_as_window
     assert work <= 2 * LIMIT + _names(repo), work
 
 
-def test_given_a_link_in_the_folder_whose_target_climbs_400_times_when_30_words_through_it_are_validated_in_the_posix_reading_then_the_outside_refusal_answers_and_its_checks_look_up_at_most_twice_the_bound(
+def test_given_a_link_in_the_folder_whose_target_climbs_200_times_when_30_words_through_it_are_validated_in_the_posix_reading_then_the_outside_refusal_answers_and_its_checks_look_up_at_most_twice_the_bound(
     repo, reading, monkeypatch
 ):
     if WINDOWS and reading == "native":
         pytest.skip("Windows applies a '..' in a link's target on its text, as the share walk does")
     (repo / "a").mkdir()
-    _plant(repo, os.sep.join(["a", ".."] * 400 + ["a"]), "clb", reading)
-    # realpath on Linux and macOS, and the system there, follow the target's 401 folders.
-    through = {"link": str(repo / "clb"), "walked": 401}
+    # 1,001 characters: macOS takes a link's target of at most 1,023.
+    _plant(repo, os.sep.join(["a", ".."] * 200 + ["a"]), "clb", reading)
+    # realpath on Linux and macOS, and the system there, follow the target's 201 folders.
+    through = {"link": str(repo / "clb"), "walked": 201}
     verdict, _ = _judged(monkeypatch, repo, f"cat {_words_through('clb', 1)}", **through)
     assert verdict == "runs"
     verdict, work = _judged(monkeypatch, repo, f"cat {_words_through('clb', 30)}", **through)
