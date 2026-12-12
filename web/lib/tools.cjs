@@ -1311,6 +1311,36 @@ function colonPathParts(word, windows = false) {
 }
 
 /**
+ * The parts of git's words verifyGitColonParts judges (gitColonPathParts). On Windows a rooted part
+ * right after a letter and its colon is read as that drive's path (colonPathParts) only where the
+ * root the checks use is on the drive of its final path (fs.realpathSync.native): git's
+ * setup_work_tree() changes to the work tree's final path, so with the root S:\repo on a drive that
+ * subst maps to C:\long, git reads the /repo/x of S:/repo/x (the revision S and the path /repo/x)
+ * on C:, as C:\repo\x, not S:\repo\x. Elsewhere, and where the final path cannot be had, such a
+ * part is judged as written, rooted, and so refused. The final path is asked once a command, only
+ * where a part would be read so, and counts one lookup.
+ */
+function gitColonPartsAsRead(repoPath, words, subcommand, budget) {
+  const written = gitColonPathParts(words, subcommand);
+  if (process.platform !== 'win32') return written;
+  const read = gitColonPathParts(words, subcommand, true);
+  if (read.length === written.length && read.every((part, index) => part === written[index]))
+    return written;
+  lookUp(budget, 1);
+  return onTheDriveOfItsFinalPath(repoPath) ? read : written;
+}
+
+/** Whether a Windows folder is on the drive of its final path (fs.realpathSync.native). */
+function onTheDriveOfItsFinalPath(folder) {
+  const drive = spelled => /^([A-Za-z]):/.exec(spelled)?.[1].toUpperCase();
+  try {
+    return drive(folder) !== undefined && drive(folder) === drive(fs.realpathSync.native(folder));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Refuses a git command when a part of its words after a colon (gitColonPathParts), judged as the
  * path word of a program other than git in verifyCommandPaths, is not a path inside the root,
  * whatever it looks like and whether or not it exists. Words that hold more than GIT_COLON_LIMIT
@@ -1318,10 +1348,11 @@ function colonPathParts(word, windows = false) {
  * and the first refused ends the check before anything looks any part up: on Windows a share,
  * namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
  * share root, a rooted part right after a letter and its colon having been read as that drive's
- * path (colonPathParts); on every system one outside the root. Only then are the parts' links
- * walked, each reading (form and walk) once: on Windows one that leads to a share first, then on
- * every system one that leads outside the root. The whole word is judged as before. agent_tools.py
- * _check_git_colon_parts refuses the same.
+ * path where the root is on the drive of its final path (gitColonPartsAsRead); on every system one
+ * outside the root. Only then are the parts' links walked, each reading (form and walk) once: on
+ * Windows one that leads to a share first, then on every system one that leads outside the root.
+ * The whole word is judged as before. agent_tools.py _check_git_colon_parts refuses the same (the
+ * command line's root is its final path).
  */
 function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefined) {
   const windows = process.platform === 'win32';
@@ -1330,7 +1361,7 @@ function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefine
     0,
   );
   if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
-  const readings = gitColonPathParts(words, subcommand, windows).map(part => {
+  const readings = gitColonPartsAsRead(repoPath, words, subcommand, budget).map(part => {
     lookUp(budget, 0, part);
     const reading = windows
       ? !windowsDriveRelative(part) && windowsReading(repoPath, part)

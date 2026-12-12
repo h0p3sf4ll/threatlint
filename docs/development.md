@@ -1062,7 +1062,13 @@ colon and part spell, since git reads a rooted path on the drive of its
 working folder, the root: an absolute path inside the root runs
 (`git log -- C:/repo/src/a.txt`, `git show HEAD:C:/repo/src/a.txt`),
 `HEAD:/x` is judged as `D:/x`, and on Linux and macOS, where `C:/x` is a
-relative path, the part stays `/x`. On
+relative path, the part stays `/x`. git's working folder is the root's final
+path, so the Workbench, whose root keeps a drive letter that `subst` maps to
+a folder elsewhere, reads a part so only when the root is on the drive of its
+final path (`fs.realpathSync.native`, asked once a command and only where a
+part would be read so, for one lookup); otherwise, and when the final path
+cannot be had, the part is judged as written, rooted, and refused. The
+command line's root is its final path already. On
 Windows a part that reads as a drive-relative path (a letter and a colon with
 no separator after them) or as a device name is refused on its text too, so a
 search pattern that holds one after a colon is refused there and runs on

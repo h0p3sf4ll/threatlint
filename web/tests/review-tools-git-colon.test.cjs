@@ -969,6 +969,42 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   );
 
   it(
+    'Scenario: Given a git word that names a file in the folder by its drive-absolute path when ' +
+      "Bash checks it on Windows with the root's final path on another drive (a drive subst maps " +
+      'to a folder elsewhere) or not to be had then the outside refusal answers, as a rooted part ' +
+      'got before it was read on the drive, and the final path is asked once; a command without ' +
+      'such a part does not ask it',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('drive letters are read only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      const other = repo[0].toUpperCase() === 'Q' ? 'R' : 'Q';
+      const finals = [
+        folder => `${other}${String(folder).slice(1)}`,
+        () => {
+          throw Object.assign(new Error('EPERM: a stand-in'), { code: 'EPERM' });
+        },
+      ];
+      for (const final of finals) {
+        for (const command of drivePathCommands(slashed(path.join(repo, 'src', 'a.txt')))) {
+          const { result, asked } = await withFinalPath(final, () => verdict(repo, command));
+          assert.deepEqual(
+            { result, asked: asked.length },
+            { result: 'outside', asked: 1 },
+            command,
+          );
+        }
+        assert.deepEqual(
+          await withFinalPath(final, () => verdict(repo, 'git show HEAD:src/a.txt')),
+          { result: 'runs', asked: [] },
+        );
+      }
+    },
+  );
+
+  it(
     'Scenario: Given a git word whose part after a colon that follows a letter is a rooted path ' +
       'when its path parts are read for Windows then the part is the drive path the letter, the ' +
       'colon and the part spell, and any other part is read as before',
