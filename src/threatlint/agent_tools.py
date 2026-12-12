@@ -618,21 +618,33 @@ def _check_git_options(args: list[str]) -> None:
 
 
 def _colon_path_parts(word: str) -> list[str]:
-    """The parts of one git word git reads as a path after a colon (_git_colon_path_parts)."""
+    """The parts of one git word git reads as a path after a colon (_git_colon_path_parts), each
+    once. A word that starts with ":" also gives what git's parse_short_magic leaves: the word
+    after ":", a run of "/", "!" and "^" that may be empty, and one optional ":" ("::<path>" is
+    the pathspec <path>); and, as every other word, the part after each colon after its first
+    character (git log -L ":<funcname>:<path>" names the path after the second one)."""
+    parts: list[str] = []
     # Long pathspec magic: the path after the magic's closing parenthesis.
     if word.startswith(":("):
-        return [word[word.index(")") + 1 :]] if ")" in word else []
+        if ")" in word:
+            parts.append(word[word.index(")") + 1 :])
     # Short magic: git's check of a file name strips exactly ":/", ":!" or ":^" and looks the rest
     # up; the pathspec is what follows the run of magic characters and one optional colon.
-    if re.match(r":[/!^]", word):
-        return [word[2:], re.sub(r"^[/!^]+:?", "", word[1:])]
+    elif re.match(r":[/!^]", word):
+        parts += [word[2:], re.sub(r"^[/!^]+:?", "", word[1:])]
     # A stage of the index (:0:<path>), or the index itself (:<path>).
-    if re.match(r":[0-9]:", word):
-        return [word[3:]]
-    if word.startswith(":"):
-        return [word[1:]]
-    # <revision>:<path>, judged after every colon.
-    return [word[index + 1 :] for index, character in enumerate(word) if character == ":"]
+    elif re.match(r":[0-9]:", word):
+        parts.append(word[3:])
+    elif word.startswith(":"):
+        parts.append(word[1:])
+    # git's parse_short_magic, whose run of magic characters may be empty (::<path>).
+    if word.startswith(":") and not word.startswith(":("):
+        parts.append(re.sub(r"^[/!^]*:?", "", word[1:]))
+    # <revision>:<path>, judged after every colon; a leading colon was read above.
+    parts += [
+        word[index + 1 :] for index, character in enumerate(word) if character == ":" and index
+    ]
+    return list(dict.fromkeys(parts))
 
 
 def _git_colon_path_parts(words: list[str]) -> list[str]:

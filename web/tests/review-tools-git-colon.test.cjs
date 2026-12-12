@@ -308,21 +308,21 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         ],
         [['HEAD:a:b'], ['a:b', 'b']],
         [[':src/a.txt'], ['src/a.txt']],
-        [[':C:/x'], ['C:/x']],
-        [[':0:src/a.txt'], ['src/a.txt']],
-        [[':3:/x'], ['/x']],
+        [[':C:/x'], ['C:/x', '/x']],
+        [[':0:src/a.txt'], ['src/a.txt', '0:src/a.txt']],
+        [[':3:/x'], ['/x', '3:/x']],
         [[':!/x'], ['/x', 'x']],
         [[':^/x'], ['/x', 'x']],
         [['://x'], ['/x', 'x']],
-        [[':/C:/x'], ['C:/x', 'C:/x']],
+        [[':/C:/x'], ['C:/x', '/x']],
         [[':!:/x'], [':/x', '/x']],
-        [[':/fix bug'], ['fix bug', 'fix bug']],
+        [[':/fix bug'], ['fix bug']],
         [[':(top)/x'], ['/x']],
         [[':(glob)src/**/*.txt'], ['src/**/*.txt']],
         [[':(top'], []],
         [['HEAD@{2026-01-01 10:00}'], ['00}']],
         [['HEAD^{/fix: typo}'], [' typo}']],
-        [['HEAD', 'HEAD:', ':', ':0:', ':!'], []],
+        [['HEAD', 'HEAD:', ':', ':0:', ':!'], ['0:']],
         [['--format=%h:%s', '-e', 'a:b'], ['b']],
         [
           ['-x:/y', '--', '-z:/w', '--', 'v:/u'],
@@ -331,6 +331,28 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
       ];
       for (const [words, parts] of rows)
         assert.deepEqual(tools.gitColonPathParts(words), parts, words.join(' '));
+    },
+  );
+
+  it(
+    "Scenario: Given a git word that starts with ':' when its path parts are read then it also " +
+      "gives what git's short magic leaves after a run of magic characters that may be empty and " +
+      "one optional ':', and the part after each later colon, each part once, on every system",
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const rows = [
+        ['::/x', [':/x', '/x']],
+        ['::src/a.txt', [':src/a.txt', 'src/a.txt']],
+        [':!::/x', ['::/x', ':/x', '/x']],
+        [':func:/x', ['func:/x', '/x']],
+        [':/xy:/x', ['xy:/x', '/x']],
+        [String.raw`:f\:x:/y`, [String.raw`f\:x:/y`, 'x:/y', '/y']],
+        [':(top):/x', [':/x', '/x']],
+        [':(attr:a)x', ['x', 'a)x']],
+        [':/fix: typo', ['fix: typo', ' typo']],
+      ];
+      for (const [word, parts] of rows)
+        assert.deepEqual(tools.gitColonPathParts([word]), parts, word);
     },
   );
 
@@ -519,21 +541,23 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   it(
     "Scenario: Given a git word in git's empty short magic (::<path>), or a git log -L word whose " +
       'path follows the function name, that names the absolute path of a file outside the folder ' +
-      'or of one that does not exist when Bash checks it then today git starts',
+      'or of one that does not exist when Bash checks it then the outside refusal answers and ' +
+      'git does not start',
     async t => {
       const { top, repo } = fixture(t);
       const commands = [
         ...emptyMagicCommands(slashed(path.join(top, 'outside', 'secret.txt'))),
         ...emptyMagicCommands(slashed(path.join(top, 'outside', 'nothere.txt'))),
       ];
-      for (const command of commands) assert.equal(await verdict(repo, command), 'runs', command);
+      for (const command of commands)
+        assert.equal(await verdict(repo, command), 'outside', command);
     },
   );
 
   it(
     "Scenario: Given git's empty short magic before a share, a namespace or a device when its " +
-      'path parts are read then today none is refused on its text by the Windows reading, on ' +
-      'every system',
+      'path parts are read then one is refused on its text by the Windows reading, on every ' +
+      'system',
     () => {
       const { tools } = loadToolsWithFakeExecFile();
       const root = 'C:\\tl-fake\\repo';
@@ -541,9 +565,7 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         assert.ok(
           tools
             .gitColonPathParts([word])
-            .every(
-              part => tools.windowsReading(root, part) !== null && !windowsDriveRelative(part),
-            ),
+            .some(part => tools.windowsReading(root, part) === null || windowsDriveRelative(part)),
           word,
         );
     },
@@ -551,7 +573,8 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
 
   it(
     "Scenario: Given git's empty short magic before a share, a namespace or a device when Bash " +
-      'checks it on Windows then today git starts and nothing outside the folder is looked up',
+      'checks it on Windows then the outside refusal answers, git does not start and nothing ' +
+      'outside the folder is looked up',
     async t => {
       if (!WINDOWS) {
         t.skip('the Windows path rules apply only on Windows');
@@ -562,7 +585,7 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         const command = `git ls-files '${word}'`;
         assert.deepEqual(
           await verdict(repo, command, { recorded: true }),
-          { verdict: 'runs', outside: [] },
+          { verdict: 'outside', outside: [] },
           command,
         );
       }
@@ -613,7 +636,7 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   it(
     'Scenario: Given a scratch repository, a folder outside it and a folder that does not exist ' +
       "when plain git lists git's empty short magic ::<folder>/z for each then the answers " +
-      'differ, and today the Bash tool lets both start',
+      'differ, and the Bash tool refuses both before git starts',
     async t => {
       const { top, root, git } = scratchRepository(t);
       fs.mkdirSync(path.join(top, 'outside'));
@@ -627,7 +650,7 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
       assert.match(answer(there), /outside repository/);
       assert.doesNotMatch(answer(missing), /outside repository/);
       for (const word of [there, missing])
-        assert.equal(await verdict(root, `git ls-files ${word}`), 'runs', word);
+        assert.equal(await verdict(root, `git ls-files ${word}`), 'outside', word);
     },
   );
 

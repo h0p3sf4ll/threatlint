@@ -971,7 +971,16 @@ long magic (`:(top)`), the path after the closing parenthesis; after short
 magic, both the rest after the first two characters (what git looks up) and
 the rest after the run of magic characters and one optional colon (the
 pathspec); after a stage (`:0:`), the rest; after a lone leading colon, the
-rest; in any other word, the part after each colon. Each part gets the rules
+rest; in any other word, the part after each colon. A word that starts with a
+colon, but not with `:(`, also gives what git's own reading of short magic
+leaves: the rest after the colon, a run of magic characters that may be
+empty, and one optional colon, so `::<path>` gives `<path>`, the pathspec git
+reads there (git resolves each folder of an absolute one and answers
+`Invalid path ... No such file or directory` when one is missing, which
+`git ls-files ::/x/y/z` told). Every word that starts with a colon also gives
+the part after each later colon (`git log -L :<funcname>:<path>` names the
+path after the second one; the command line refuses every `-L` word). A
+word's parts are judged once each. Each part gets the rules
 a path word of a program other than git gets, whether or not it looks like a
 path or exists: it is refused outside the folder, its links walked, and on
 Windows a share, namespace, device or drive-relative part is refused on its
@@ -979,7 +988,7 @@ text before anything looks a part up, as are a rooted part and one that
 climbs above the drive or share root. The whole word is judged as before. A
 refused part gets the refusal an outside path gets (in the Workbench, the
 link refusal when a link on its way leads outside). Honest words keep running
-(`HEAD:src/a.txt`, `:0:src/a.txt`, `':/fix bug'`,
+(`HEAD:src/a.txt`, `:0:src/a.txt`, `::src/a.txt`, `':/fix bug'`,
 `'HEAD@{2026-01-01 10:00}'`, `--format=%h:%s`, `--grep=http://x`,
 `-e 'a:b'`). The interim cost, until git's own words get a table: a word of
 its own that holds a colon before a rooted or outside path is refused

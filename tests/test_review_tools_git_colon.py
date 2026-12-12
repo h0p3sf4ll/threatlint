@@ -112,9 +112,10 @@ BACKSLASHED = [
     "git log --oneline HEAD:C:pat.txt",
 ]
 # git's empty short magic before a share, a namespace or a device on Windows (hosts only under
-# .invalid), with its verdict on Linux and macOS today, where a backslash is part of a name.
+# .invalid), with its verdict on Linux and macOS, where only a part that starts with a slash is
+# absolute and a backslash is part of a name.
 EMPTY_MAGIC_SHARE_WORDS = [
-    ("::" + "//host.invalid/share/x", "runs"),
+    ("::" + "//host.invalid/share/x", "outside"),
     ("::\\\\host.invalid\\share\\x", "runs"),
     ("::\\\\?\\C:\\x", "runs"),
 ]
@@ -263,21 +264,21 @@ POSIX_FILE = "/tl-fake/outside/secret.txt"
         (["v1:/x", "HEAD~1:../x"], ["/x", "../x"]),
         (["HEAD:a:b"], ["a:b", "b"]),
         ([":src/a.txt"], ["src/a.txt"]),
-        ([":C:/x"], ["C:/x"]),
-        ([":0:src/a.txt"], ["src/a.txt"]),
-        ([":3:/x"], ["/x"]),
+        ([":C:/x"], ["C:/x", "/x"]),
+        ([":0:src/a.txt"], ["src/a.txt", "0:src/a.txt"]),
+        ([":3:/x"], ["/x", "3:/x"]),
         ([":!/x"], ["/x", "x"]),
         ([":^/x"], ["/x", "x"]),
         (["://x"], ["/x", "x"]),
-        ([":/C:/x"], ["C:/x", "C:/x"]),
+        ([":/C:/x"], ["C:/x", "/x"]),
         ([":!:/x"], [":/x", "/x"]),
-        ([":/fix bug"], ["fix bug", "fix bug"]),
+        ([":/fix bug"], ["fix bug"]),
         ([":(top)/x"], ["/x"]),
         ([":(glob)src/**/*.txt"], ["src/**/*.txt"]),
         ([":(top"], []),
         (["HEAD@{2026-01-01 10:00}"], ["00}"]),
         (["HEAD^{/fix: typo}"], [" typo}"]),
-        (["HEAD", "HEAD:", ":", ":0:", ":!"], []),
+        (["HEAD", "HEAD:", ":", ":0:", ":!"], ["0:"]),
         (["--format=%h:%s", "-e", "a:b"], ["b"]),
         (["-x:/y", "--", "-z:/w", "--", "v:/u"], ["/w", "/u"]),
     ],
@@ -286,6 +287,26 @@ def test_given_git_words_when_their_path_parts_are_read_then_each_word_that_does
     words, parts
 ):
     assert agent_tools._git_colon_path_parts(words) == parts
+
+
+@pytest.mark.parametrize(
+    ("word", "parts"),
+    [
+        ("::/x", [":/x", "/x"]),
+        ("::src/a.txt", [":src/a.txt", "src/a.txt"]),
+        (":!::/x", ["::/x", ":/x", "/x"]),
+        (":func:/x", ["func:/x", "/x"]),
+        (":/xy:/x", ["xy:/x", "/x"]),
+        (":f\\:x:/y", ["f\\:x:/y", "x:/y", "/y"]),
+        (":(top):/x", [":/x", "/x"]),
+        (":(attr:a)x", ["x", "a)x"]),
+        (":/fix: typo", ["fix: typo", " typo"]),
+    ],
+)
+def test_given_a_git_word_that_starts_with_a_colon_when_its_path_parts_are_read_then_it_also_gives_what_gits_short_magic_leaves_after_a_run_that_may_be_empty_and_the_part_after_each_later_colon_each_part_once_on_every_system(
+    word, parts
+):
+    assert agent_tools._git_colon_path_parts([word]) == parts
 
 
 def test_given_a_git_word_whose_part_after_a_colon_is_the_absolute_path_of_a_file_outside_the_folder_or_of_one_that_does_not_exist_when_validated_then_the_outside_refusal_answers(
@@ -432,22 +453,22 @@ def test_given_a_scratch_repository_and_a_file_outside_it_when_bash_runs_git_sho
     assert reply == f"Error: {agent_tools._OUTSIDE}"
 
 
-def test_given_a_git_word_in_gits_empty_short_magic_that_names_the_absolute_path_of_a_file_outside_the_folder_or_of_one_that_does_not_exist_when_validated_then_today_it_runs(
+def test_given_a_git_word_in_gits_empty_short_magic_that_names_the_absolute_path_of_a_file_outside_the_folder_or_of_one_that_does_not_exist_when_validated_then_the_outside_refusal_answers(
     folder,
 ):
     for name in ("secret.txt", "nothere.txt"):
         file = _slashed(folder.top / "outside" / name)
         for command in _empty_magic_commands(file):
-            assert _verdict(folder.repo, command) == "runs", command
+            assert _verdict(folder.repo, command) == "outside", command
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
-def test_given_a_git_word_in_gits_empty_short_magic_that_names_the_absolute_path_of_a_file_outside_a_root_given_as_text_when_validated_with_a_forced_reading_then_today_it_runs(
+def test_given_a_git_word_in_gits_empty_short_magic_that_names_the_absolute_path_of_a_file_outside_a_root_given_as_text_when_validated_with_a_forced_reading_then_the_outside_refusal_answers(
     text_reading, windows
 ):
     root = text_reading.force(windows)
     for command in _empty_magic_commands(WINDOWS_FILE if windows else POSIX_FILE):
-        assert _verdict(root, command) == "runs", command
+        assert _verdict(root, command) == "outside", command
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
@@ -463,15 +484,15 @@ def test_given_git_check_ignore_or_a_git_log_l_word_whose_path_follows_the_funct
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
-def test_given_gits_empty_short_magic_before_a_share_a_namespace_or_a_device_when_validated_with_a_forced_reading_then_today_it_runs(
+def test_given_gits_empty_short_magic_before_a_share_a_namespace_or_a_device_when_validated_with_a_forced_reading_then_the_outside_refusal_answers_on_windows_before_the_part_is_looked_up(
     text_reading, windows
 ):
     root = text_reading.force(windows)
     for word, posix in EMPTY_MAGIC_SHARE_WORDS:
         text_reading.asked.clear()
-        assert _verdict(root, f"git ls-files '{word}'") == ("runs" if windows else posix), word
+        assert _verdict(root, f"git ls-files '{word}'") == ("outside" if windows else posix), word
         if windows:
-            # Only places inside the folder were asked about.
+            # Only places inside the folder were asked about: the part is refused on its text.
             assert all(
                 PureWindowsPath(asked).is_relative_to(root) for asked in text_reading.asked
             ), (word, text_reading.asked)
@@ -551,7 +572,7 @@ def scratch_git(folder):
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="no git on PATH")
-def test_given_a_scratch_repository_a_folder_outside_it_and_a_folder_that_does_not_exist_when_plain_git_lists_gits_empty_short_magic_for_each_then_the_answers_differ_and_today_the_validator_lets_both_run(
+def test_given_a_scratch_repository_a_folder_outside_it_and_a_folder_that_does_not_exist_when_plain_git_lists_gits_empty_short_magic_for_each_then_the_answers_differ_and_the_validator_refuses_both(
     folder, scratch_git
 ):
     there = "::" + _slashed(folder.top / "outside" / "z")
@@ -565,7 +586,7 @@ def test_given_a_scratch_repository_a_folder_outside_it_and_a_folder_that_does_n
     assert "outside repository" in answer(there)
     assert "outside repository" not in answer(missing)
     for word in (there, missing):
-        assert _verdict(folder.repo, f"git ls-files {word}") == "runs", word
+        assert _verdict(folder.repo, f"git ls-files {word}") == "outside", word
 
 
 @pytest.mark.skip(

@@ -882,21 +882,32 @@ function gitColonPathParts(words) {
   return parts.filter(Boolean);
 }
 
-/** The parts of one git word git reads as a path after a colon (gitColonPathParts). */
+/**
+ * The parts of one git word git reads as a path after a colon (gitColonPathParts), each once. A
+ * word that starts with ':' also gives what git's parse_short_magic leaves: the word after ':', a
+ * run of '/', '!' and '^' that may be empty, and one optional ':' ('::<path>' is the pathspec
+ * <path>); and, as every other word, the part after each colon after its first character (git log
+ * -L ':<funcname>:<path>' names the path after the second one).
+ */
 function colonPathParts(word) {
+  const parts = [];
   // Long pathspec magic: the path after the magic's closing parenthesis.
-  if (word.startsWith(':(')) return word.includes(')') ? [word.slice(word.indexOf(')') + 1)] : [];
+  if (word.startsWith(':(')) {
+    if (word.includes(')')) parts.push(word.slice(word.indexOf(')') + 1));
+  }
   // Short magic: git's check of a file name strips exactly ':/', ':!' or ':^' and looks the rest
   // up; the pathspec is what follows the run of magic characters and one optional colon.
-  if (/^:[/!^]/.test(word)) return [word.slice(2), word.slice(1).replace(/^[/!^]+:?/, '')];
+  else if (/^:[/!^]/.test(word)) parts.push(word.slice(2), word.slice(1).replace(/^[/!^]+:?/, ''));
   // A stage of the index (:0:<path>), or the index itself (:<path>).
-  if (/^:[0-9]:/.test(word)) return [word.slice(3)];
-  if (word.startsWith(':')) return [word.slice(1)];
-  // <revision>:<path>, judged after every colon.
-  const parts = [];
-  for (let index = word.indexOf(':'); index !== -1; index = word.indexOf(':', index + 1))
+  else if (/^:[0-9]:/.test(word)) parts.push(word.slice(3));
+  else if (word.startsWith(':')) parts.push(word.slice(1));
+  // git's parse_short_magic, whose run of magic characters may be empty (::<path>).
+  if (word.startsWith(':') && !word.startsWith(':('))
+    parts.push(word.slice(1).replace(/^[/!^]*:?/, ''));
+  // <revision>:<path>, judged after every colon; a leading colon was read above.
+  for (let index = word.indexOf(':', 1); index !== -1; index = word.indexOf(':', index + 1))
     parts.push(word.slice(index + 1));
-  return parts;
+  return [...new Set(parts)];
 }
 
 /**
