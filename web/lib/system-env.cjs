@@ -63,7 +63,10 @@ function extraDirectories(env = process.env, platform = process.platform) {
  * Merges the login shell's PATH, the inherited PATH and the usual install locations, once per process.
  * { loginShell: false } skips the login-shell probe: the desktop passes it when desktop/user-path.cjs has
  * already adopted the login shell's PATH, so createWorkbench's prepareProcess does not start the shell a
- * second time. The two probes are separate because lib never imports desktop.
+ * second time. The two probes are separate because lib never imports desktop. Only the absolute entries
+ * are kept, by program-search.cjs's rule (keepAbsolutePath): a login shell's PATH can hold a relative
+ * one (node_modules/.bin, .), which names a folder below the working folder of whatever reads it, the
+ * reviewed repository for the review tools and the model CLIs.
  */
 function extendPath(env = process.env, platform = process.platform, { loginShell = true } = {}) {
   if (extended) return env.PATH;
@@ -83,6 +86,7 @@ function extendPath(env = process.env, platform = process.platform, { loginShell
     ...extraDirectories(env, platform).filter(dir => fs.existsSync(dir)),
   );
   env.PATH = [...new Set(parts.filter(Boolean))].join(path.delimiter);
+  require('./program-search.cjs').keepAbsolutePath(env, platform);
   extended = true;
   return env.PATH;
 }

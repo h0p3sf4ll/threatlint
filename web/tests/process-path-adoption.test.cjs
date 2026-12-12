@@ -36,20 +36,20 @@ const shellSays = stdout => () => ({ stdout });
 const registrySays = stdout => () => ({ status: 0, stdout });
 
 describe('Feature: the user PATH the desktop adopts', () => {
-  it('Scenario: Given Windows and a registry user Path with an unknown %VARIABLE% folder and a relative one when the user PATH is read and adopted then both stay', () => {
+  it('Scenario: Given Windows and a registry user Path with an unknown %VARIABLE% folder and a relative one when the user PATH is read and adopted then neither is kept', () => {
     const env = { Path: 'C:\\Windows\\System32' };
     const options = {
       env,
       platform: 'win32',
       spawnSyncImpl: registrySays('%UNDEFINED%\\x;rel;C:\\a'),
     };
-    const expected = 'C:\\Windows\\System32;%UNDEFINED%\\x;rel;C:\\a';
+    const expected = 'C:\\Windows\\System32;C:\\a';
     assert.equal(userPath(options), expected);
     assert.equal(adoptUserPath(options), expected);
     assert.deepEqual(env, { Path: expected });
   });
 
-  it('Scenario: Given macOS or Linux and a login shell PATH that starts with node_modules/.bin when the user PATH is read and adopted then that entry stays first', () => {
+  it('Scenario: Given macOS or Linux and a login shell PATH that starts with node_modules/.bin when the user PATH is read and adopted then that entry is dropped', () => {
     for (const platform of ['darwin', 'linux']) {
       const env = { PATH: '/usr/bin' };
       const options = {
@@ -57,7 +57,7 @@ describe('Feature: the user PATH the desktop adopts', () => {
         platform,
         spawnSyncImpl: shellSays('__PATH__node_modules/.bin:/usr/bin__END__'),
       };
-      const expected = 'node_modules/.bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin';
+      const expected = '/usr/bin:/opt/homebrew/bin:/usr/local/bin';
       assert.equal(userPath(options), expected, platform);
       assert.equal(adoptUserPath(options), expected, platform);
       assert.deepEqual(env, { PATH: expected }, platform);
@@ -84,7 +84,7 @@ describe('Feature: the PATH the Workbench extends', () => {
     }
   }
 
-  it('Scenario: Given a PATH whose first entry is relative when extendPath runs on this system without the login shell then that entry stays', () => {
+  it('Scenario: Given a PATH whose first entry is relative when extendPath runs on this system without the login shell then only the absolute entries are left', () => {
     const systemEnv = freshSystemEnv();
     // extendPath splits and joins PATH with this system's delimiter.
     const env = { PATH: ['rel', ABSOLUTE].join(path.delimiter) };
@@ -92,7 +92,7 @@ describe('Feature: the PATH the Workbench extends', () => {
     const extras = systemEnv
       .extraDirectories(env, process.platform)
       .filter(dir => fs.existsSync(dir));
-    const expected = [...new Set(['rel', ABSOLUTE, ...extras])].join(path.delimiter);
+    const expected = [...new Set([ABSOLUTE, ...extras])].join(path.delimiter);
     assert.equal(env.PATH, expected);
     assert.equal(returned, expected);
   });

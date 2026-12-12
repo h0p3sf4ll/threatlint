@@ -139,7 +139,7 @@ describe('desktop user PATH', () => {
     assert.equal(options.env, env);
   });
 
-  it('keeps drive roots distinct from drive-relative paths and deduplicates quoted Unicode entries', () => {
+  it('keeps drive roots distinct from drive-relative paths, drops the drive-relative ones and deduplicates quoted Unicode entries', () => {
     const env = { Path: 'C:\\;C:; "D:\\工具 目录" ' };
     assert.equal(
       userPath({
@@ -147,7 +147,7 @@ describe('desktop user PATH', () => {
         platform: 'win32',
         spawnSyncImpl: registrySays('c:\\;c:;d:/工具 目录/;E:\\Tools\\;e:\\tools'),
       }),
-      'C:\\;C:;"D:\\工具 目录";E:\\Tools\\',
+      'C:\\;"D:\\工具 目录";E:\\Tools\\',
     );
   });
 

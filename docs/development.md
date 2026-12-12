@@ -380,7 +380,15 @@ relative entry to the child's working folder), and so do their own children
 `web/lib/program-search.cjs` keeps only the absolute entries of `PATH` in the
 process environment, in any case on Windows; a value whose entries are all
 absolute stays as it is. When none is left, `PATH` is removed on macOS and
-Linux and is the System32 folder on Windows (below). On Windows a
+Linux and is the System32 folder on Windows (below). Loading is not the last
+word: two places set the process's `PATH` again afterwards, and keep only its
+absolute entries by the same rule (`keepAbsolutePath`, `absolutePath`):
+`extendPath` in `web/lib/system-env.cjs` (the login shell's `PATH`, the
+inherited one and the usual install folders) and the desktop's
+`adoptUserPath` in `web/desktop/user-path.cjs` (the user's `PATH` from the
+login shell or the registry, where a `%VARIABLE%` folder that never expands
+stays as written). A login shell's `PATH` can start with `node_modules/.bin`
+or `.`. On Windows a
 double quote at either end of an entry is set aside before the check, since
 libuv reads the entry without it, and an entry that opens a double quote
 without closing it is dropped, since libuv would read the entries after it as
