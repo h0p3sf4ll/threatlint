@@ -182,6 +182,17 @@ ROOTED_AND_OTHER_DRIVE_WORDS = [
     "git show 'HEAD:\\x\\y'",
     "git show HEAD:Z:/x/y",
 ]
+# On Windows, git words whose part after a colon that follows a letter is a share (two separators,
+# in either spelling), climbs above the drive's root, or names another drive's root folder, and a
+# rooted part after a digit: each is refused by the rule for its part, whatever the letter.
+LETTER_COLON_EDGE_WORDS = [
+    "git show HEAD://host.invalid/share/x",
+    "git show 'HEAD:\\\\host.invalid\\share\\x'",
+    "git show 'HEAD:/\\host.invalid\\share\\x'",
+    "git show HEAD:/../x",
+    "git show main:/x",
+    "git show v1:/x",
+]
 
 
 def _line_range_words(file: str) -> list[str]:
@@ -801,6 +812,21 @@ def test_given_a_git_word_that_names_a_file_outside_the_folder_existing_or_not_b
             assert _verdict(folder.repo, command) == "outside", command
     for command in ROOTED_AND_OTHER_DRIVE_WORDS:
         assert _verdict(folder.repo, command) == "outside", command
+
+
+def test_given_a_git_word_whose_part_after_a_colon_that_follows_a_letter_is_a_share_climbs_above_the_drive_root_or_names_another_drive_or_whose_rooted_part_follows_a_digit_when_validated_with_the_windows_reading_forced_then_the_outside_refusal_answers_before_anything_outside_the_folder_is_looked_up(
+    text_reading,
+):
+    root = text_reading.force(True)
+    for command in LETTER_COLON_EDGE_WORDS:
+        text_reading.asked.clear()
+        assert _verdict(root, command) == "outside", command
+        assert all(_asked_inside(asked, root, True) for asked in text_reading.asked), (
+            command,
+            text_reading.asked,
+        )
+    # The command line judges each whole word first, as before: this one is looked up.
+    assert _verdict(root, "git log -- C:/../x") == "outside"
 
 
 def test_given_a_git_word_that_starts_with_a_drive_letter_and_a_colon_when_its_path_parts_are_read_then_the_part_after_the_colon_is_the_rooted_path_on_every_system():

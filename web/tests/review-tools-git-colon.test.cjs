@@ -334,6 +334,20 @@ const ROOTED_AND_OTHER_DRIVE_WORDS = [
 ];
 
 /**
+ * On Windows, git words whose part after a colon that follows a letter is a share (two separators,
+ * in either spelling), climbs above the drive's root, or names another drive's root folder, and a
+ * rooted part after a digit: each is refused by the rule for its part, whatever the letter.
+ */
+const LETTER_COLON_EDGE_WORDS = [
+  'git show HEAD://host.invalid/share/x',
+  String.raw`git show 'HEAD:\\host.invalid\share\x'`,
+  String.raw`git show 'HEAD:/\host.invalid\share\x'`,
+  'git show HEAD:/../x',
+  'git show main:/x',
+  'git show v1:/x',
+];
+
+/**
  * A scratch repository with one commit in the test's own temporary folder, and git there with no
  * system configuration, an empty global one of its own and a private HOME.
  */
@@ -841,6 +855,26 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         'git blame Z:/x/y',
         ...ROOTED_AND_OTHER_DRIVE_WORDS,
       ])
+        assert.deepEqual(
+          await verdict(repo, command, { recorded: true }),
+          { verdict: 'outside', outside: [] },
+          command,
+        );
+    },
+  );
+
+  it(
+    'Scenario: Given a git word whose part after a colon that follows a letter is a share, climbs ' +
+      "above the drive's root or names another drive, or whose rooted part follows a digit, when " +
+      'Bash checks it on Windows then the outside refusal answers before anything outside the ' +
+      'folder is looked up',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('drive letters are read only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const command of [...LETTER_COLON_EDGE_WORDS, 'git log -- C:/../x'])
         assert.deepEqual(
           await verdict(repo, command, { recorded: true }),
           { verdict: 'outside', outside: [] },
