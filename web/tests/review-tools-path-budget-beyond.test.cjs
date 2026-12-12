@@ -394,6 +394,31 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
         }
       },
     );
+
+    it(
+      `Scenario: Given cat ../x src/a.txt, when Bash checks it ${mode.name} with a recorder ` +
+        'of the existence checks, then it is refused with the outside refusal and no existence ' +
+        "check is asked: a word holding '/' is a path whatever exists, and ../x is refused on its " +
+        'text',
+      async t => {
+        const made = fixture(t, mode);
+        if (!made) return;
+        const asked = [];
+        const original = fs.existsSync;
+        fs.existsSync = file => {
+          asked.push(String(file));
+          return original(file);
+        };
+        let verdict;
+        try {
+          verdict = judged(made.repo, ['../x', 'src/a.txt'], mode.platform).verdict;
+        } finally {
+          fs.existsSync = original;
+        }
+        assert.equal(verdict, 'outside');
+        assert.deepEqual(asked, []);
+      },
+    );
   }
 
   it(

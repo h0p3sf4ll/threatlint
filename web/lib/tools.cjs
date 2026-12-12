@@ -500,13 +500,13 @@ function isCommandSafe(command) {
 }
 
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a
-// URL passes the checks below whenever it stays inside the root. On Windows the shape is also read
-// from the walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens.
+// URL passes the checks below whenever it stays inside the root. Its existence is not asked: it is a
+// path whatever exists, and the checks below walk it. On Windows the shape is also read from the
+// walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens.
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
-  if (shape.test(arg) || shape.test(walk)) return true;
-  if (exists(budget, path.resolve(repoPath, form), repoPath)) return true;
-  return arg.includes('/');
+  if (shape.test(arg) || shape.test(walk) || arg.includes('/')) return true;
+  return exists(budget, path.resolve(repoPath, form), repoPath);
 }
 
 /**
