@@ -397,6 +397,29 @@ program no absolute entry holds is not found, and the reply is libuv's own
 (`spawn git ENOENT`). An absolute entry that names a folder inside the
 reviewed repository is still searched.
 
+The command line follows the same rule: `src/threatlint/__init__.py` keeps
+only the absolute entries of `PATH` in `os.environ` at the package's first
+import (`threatlint.kernel.program_search.keep_absolute_path`, checked
+against the same table), and the review tools (`agent_tools.py`,
+`git_shadow.py`) clean it again in every environment they write for a child.
+Python's `subprocess` searches the child's `PATH` on macOS and Linux and this
+process's on Windows, where CreateProcess also looks in the folder of
+`python.exe` first, so the command line resolves the program itself: every
+program the review tools start by its bare name (the Bash and Grep tools,
+the reader of the user's line endings, the git builder's git and icacls)
+starts by the full name `executable_for` finds in absolute folders only, and
+keeps its bare name as its first word. On Windows that is System32, the
+16-bit System folder, the Windows folder, then the absolute `PATH` entries,
+each for exactly `<name>.exe` (never `PATHEXT`), so System32's `find.exe`
+stays the Bash tool's `find`; CreateProcess reads an entry in quotes with the
+quotes, so such an entry is no folder there. On macOS and Linux it is the
+first executable regular file named `<name>` in the absolute entries of the
+child's `PATH` (`/bin:/usr/bin` when it has none). A program no such folder
+holds does not start, and the reply is the one starting it by its bare name
+gives (`[WinError 2] The system cannot find the file specified`,
+`[Errno 2] No such file or directory: 'grep'`). `find_program` answers no
+file below a relative or empty entry either.
+
 ## The git environment of the review tools
 
 A reviewed folder can bring its own `.git` (a downloaded or unpacked folder),

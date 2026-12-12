@@ -174,6 +174,7 @@ def test_given_a_fresh_interpreter_when_secret_store_is_imported_then_no_keyring
         [
             "threatlint",
             "threatlint.kernel",
+            "threatlint.kernel.program_search",
             "threatlint.kernel.python_path",
             "threatlint.kernel.secret_store",
         ]

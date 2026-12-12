@@ -274,8 +274,8 @@ def recorded_file_system(monkeypatch, repo):
     """Every stat and realpath the validator makes, recorded. A call on the repository reaches
     the real file system; any other is answered without being made: "present" (a path the test
     adds to .present) or "missing" for stat, its own text for realpath. So a share or device word
-    never opens a connection, even on code that would try. subprocess.run is a recorder too: no
-    program starts."""
+    never opens a connection, even on code that would try. subprocess.run is a recorder too, and
+    the program search (executable_for) is not made: no program is looked for or starts."""
     calls = []
     started = []
     present = set()
@@ -311,6 +311,7 @@ def recorded_file_system(monkeypatch, repo):
         monkeypatch.setattr(os, "lstat", recorded_stat)
         monkeypatch.setattr(os.path, "realpath", recorded_realpath)
         monkeypatch.setattr(agent_tools.subprocess, "run", run)
+        monkeypatch.setattr(agent_tools, "executable_for", lambda name, env=None: None)
 
     return SimpleNamespace(
         install=install, calls=calls, started=started, present=present, undo=monkeypatch.undo

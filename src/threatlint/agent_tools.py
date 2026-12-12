@@ -13,7 +13,11 @@ import subprocess
 import threading
 from pathlib import Path
 
-from threatlint.kernel.program_search import with_program_search
+from threatlint.kernel.program_search import (
+    executable_for,
+    keep_absolute_path,
+    with_program_search,
+)
 from threatlint.kernel.python_path import child_pythonpath
 from threatlint.kernel.windows_paths import (
     _WINDOWS_DRIVE,
@@ -705,11 +709,13 @@ def _read_user_line_endings(environ) -> tuple[tuple[str, str], ...]:
     pattern = r"^core\.(autocrlf|eol)$"
     with tempfile.TemporaryDirectory(prefix="threatlint-git-") as empty:
         env["GIT_DIR"] = empty
+        env = keep_absolute_path(with_program_search(env))
         try:
             result = subprocess.run(
                 ["git", "config", "-z", "--show-scope", "--get-regexp", pattern],
+                executable=executable_for("git", env),
                 cwd=empty,
-                env=with_program_search(env),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=_TOOL_TIMEOUT_S,
@@ -913,9 +919,15 @@ def _run_program(args: list[str], **options) -> subprocess.CompletedProcess:
     Standard input is the null device on every system: no program the tools start reads it, and
     one that reads it when given no file (cat, grep with a pattern only, the Windows find.exe that
     takes "find ." as a search string) sees the end of input at once instead of waiting for the
-    timeout on an input that never comes (the Workbench ends its child's input pipe)."""
+    timeout on an input that never comes (the Workbench ends its child's input pipe). A bare
+    program name starts by the full name kernel/program_search.py executable_for finds in absolute
+    folders only, never through a working folder, and stays the program's first word; a program
+    no such folder holds does not start, with the error starting it by its bare name gives."""
     return subprocess.run(
-        _windows_command_line(args) if _WINDOWS else args, stdin=subprocess.DEVNULL, **options
+        _windows_command_line(args) if _WINDOWS else args,
+        executable=executable_for(args[0], options.get("env")),
+        stdin=subprocess.DEVNULL,
+        **options,
     )
 
 
@@ -943,7 +955,7 @@ def _tool_bash(repo_root: str, command: str) -> str:
     env = {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
     env.update(_temporary_folder(os.environ))
     env["GIT_TERMINAL_PROMPT"] = "0"
-    env = with_program_search(env)
+    env = keep_absolute_path(with_program_search(env))
     shadow = None
     if args[0] == "git":
         try:

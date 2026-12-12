@@ -15,12 +15,15 @@ Each child starts with the variable removed, because a shell such as Git Bash ex
 
 A relative PATH entry (".", "rel\\bin", an empty one) names a folder below whatever folder its reader works in:
 CreateProcess joins it to this process's current folder, subprocess on macOS and Linux to the child's working
-folder, both the reviewed root when the command line runs there. The scenarios for it plant the program the review
-tools start (grep, git) under its own name in such a folder of the test's own temporary folder: on Windows a copy
-of System32's find.exe (a read-only text search, whose header line of dashes shows in the reply), elsewhere a shell
-script whose whole effect is to write a marker file there.
+folder, both the reviewed root when the command line runs there. The package keeps only the absolute entries of
+PATH at its first import, the review tools clean PATH again in every environment they write for a child, and they
+start each program by the full name threatlint.kernel.program_search.executable_for finds in absolute folders only.
+The scenarios for it plant the program the review tools start (grep, git) under its own name in such a folder of
+the test's own temporary folder: on Windows a copy of System32's find.exe (a read-only text search, whose header
+line of dashes shows in the reply), elsewhere a shell script whose whole effect is to write a marker file there.
 """
 
+import json
 import os
 import re
 import secrets
@@ -419,11 +422,11 @@ TOOL_STARTS = {
 
 
 @pytest.mark.parametrize("start", TOOL_STARTS)
-def test_given_a_first_path_entry_relative_to_the_root_that_holds_the_program_when_a_review_tool_starts_it_then_the_planted_program_starts(
+def test_given_a_first_path_entry_relative_to_the_root_that_holds_the_program_when_a_review_tool_starts_it_then_the_planted_program_does_not_start(
     relative_path_root, start
 ):
     reply = TOOL_STARTS[start](relative_path_root.root)
-    assert relative_path_root.ran(reply), reply
+    assert not relative_path_root.ran(reply), reply
 
 
 @pytest.mark.parametrize(
@@ -471,29 +474,29 @@ def _path_after_import(tmp_path, value):
     return result.stdout.strip()
 
 
-def test_given_path_with_relative_and_empty_entries_when_the_package_is_imported_then_path_is_left_as_it_is(
+def test_given_path_with_relative_and_empty_entries_when_the_package_is_imported_then_only_the_absolute_entry_is_left(
     tmp_path,
 ):
-    value = os.pathsep.join(["rel", "", str(tmp_path / "made-up-program-folder"), "."])
-    assert _path_after_import(tmp_path, value) == value
+    absolute = str(tmp_path / "made-up-program-folder")
+    value = os.pathsep.join(["rel", "", absolute, "."])
+    assert _path_after_import(tmp_path, value) == absolute
 
 
-def test_given_path_with_relative_entries_only_when_the_package_is_imported_then_path_is_left_as_it_is(
+def test_given_path_with_relative_entries_only_when_the_package_is_imported_then_path_is_removed(
     tmp_path,
 ):
     value = os.pathsep.join([".", RELATIVE_FOLDER, ""])
-    assert _path_after_import(tmp_path, value) == value
+    assert _path_after_import(tmp_path, value) == "<absent>"
 
 
-def test_given_a_program_only_below_a_relative_path_entry_when_find_program_looks_it_up_then_it_answers_that_relative_file(
+def test_given_a_program_only_below_a_relative_path_entry_when_find_program_looks_it_up_then_none_is_found(
     tmp_path, monkeypatch
 ):
     name = f"tl-probe-{secrets.token_hex(4)}"
     _plant(tmp_path / RELATIVE_FOLDER, name, tmp_path / "planted-program-ran")
     monkeypatch.setenv("PATH", os.pathsep.join([RELATIVE_FOLDER, os.environ.get("PATH", "")]))
     monkeypatch.chdir(tmp_path)
-    found = program_search.find_program(name, shutil.which)
-    assert found is not None and not os.path.isabs(found)
+    assert program_search.find_program(name, shutil.which) is None
 
 
 def _environments_started(monkeypatch) -> list[dict[str, str]]:
@@ -509,18 +512,19 @@ def _environments_started(monkeypatch) -> list[dict[str, str]]:
     return environments
 
 
-def test_given_a_relative_first_path_entry_when_the_bash_tool_starts_programs_then_each_environment_keeps_it(
+def test_given_a_relative_first_path_entry_when_the_bash_tool_starts_programs_then_each_environment_holds_only_the_absolute_entries(
     tmp_path, monkeypatch
 ):
     (tmp_path / "a.txt").write_text("alpha\n", encoding="utf-8")
-    monkeypatch.setenv("PATH", os.pathsep.join(["rel", os.environ.get("PATH", "")]))
+    absolute = os.environ["PATH"]
+    monkeypatch.setenv("PATH", os.pathsep.join(["rel", absolute]))
     environments = _environments_started(monkeypatch)
     for command in ("cat a.txt", "git status"):
         assert agent_tools._tool_bash(str(tmp_path), command) == "ok"
-    assert [env["PATH"].split(os.pathsep)[0] for env in environments] == ["rel", "rel"]
+    assert [env["PATH"] for env in environments] == [absolute, absolute]
 
 
-def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_git_then_its_environment_keeps_it(
+def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_git_then_its_environment_holds_only_the_absolute_entries(
     monkeypatch,
 ):
     seen = []
@@ -530,13 +534,186 @@ def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_g
         return subprocess.CompletedProcess(args, 1, b"", b"")
 
     monkeypatch.setattr(agent_tools.subprocess, "run", run)
-    environ = {"PATH": os.pathsep.join(["rel", os.environ.get("PATH", "")])}
-    assert READ_USER_LINE_ENDINGS(environ) == ()
-    assert seen[0]["PATH"].split(os.pathsep)[0] == "rel"
+    absolute = os.environ["PATH"]
+    assert READ_USER_LINE_ENDINGS({"PATH": os.pathsep.join(["rel", absolute])}) == ()
+    assert seen[0]["PATH"] == absolute
 
 
-def test_given_a_relative_first_path_entry_when_the_git_builder_writes_its_gits_environment_then_it_keeps_it(
+def test_given_a_relative_first_path_entry_when_the_git_builder_writes_its_gits_environment_then_it_holds_only_the_absolute_entries(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("PATH", os.pathsep.join(["rel", os.environ.get("PATH", "")]))
-    assert git_shadow._git_env(str(tmp_path))["PATH"].split(os.pathsep)[0] == "rel"
+    absolute = os.environ["PATH"]
+    monkeypatch.setenv("PATH", os.pathsep.join(["rel", absolute]))
+    assert git_shadow._git_env(str(tmp_path))["PATH"] == absolute
+
+
+def test_given_a_program_below_a_relative_path_entry_and_in_a_later_absolute_one_when_find_program_looks_it_up_then_the_absolute_one_is_found(
+    tmp_path, monkeypatch
+):
+    name = f"tl-probe-{secrets.token_hex(4)}"
+    marker = tmp_path / "planted-program-ran"
+    _plant(tmp_path / RELATIVE_FOLDER, name, marker)
+    absolute = tmp_path / "absolute-folder"
+    _plant(absolute, name, marker)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([RELATIVE_FOLDER, str(absolute), os.environ.get("PATH", "")])
+    )
+    monkeypatch.chdir(tmp_path)
+    found = program_search.find_program(name, shutil.which)
+    assert found is not None and Path(found).parent == absolute
+
+
+# The PATH entries both runtimes keep, one table (web/tests/program-search.test.cjs reads it too).
+PATH_ENTRIES = json.loads(
+    (Path(__file__).parent / "fixtures" / "path-entries.json").read_text(encoding="ascii")
+)
+
+
+@pytest.mark.parametrize(
+    "row", PATH_ENTRIES["rows"], ids=lambda row: f"{row['system']}:{row['path']!r}"
+)
+def test_given_a_path_value_read_on_either_system_when_its_absolute_entries_are_kept_then_the_tables_entries_are_left(
+    row,
+):
+    kept = program_search.absolute_path(row["path"], row["system"])
+    assert kept == row["kept"]
+    if row["kept"] == row["path"]:
+        assert kept is row["path"]
+
+
+def test_given_windows_and_path_in_another_case_when_the_env_is_cleaned_then_that_name_is_cleaned_in_place_and_removed_when_nothing_is_left():
+    misspelt = "%USERPOFILE%\\AppData\\Local\\Programs\\Python\\Python313\\"
+    env = {"Path": f"{misspelt};C:\\bin", "Other": "rel"}
+    assert program_search.keep_absolute_path(env, "win32") is env
+    assert env == {"Path": "C:\\bin", "Other": "rel"}
+    assert program_search.keep_absolute_path({"PATH": ".;rel"}, "win32") == {}
+    assert program_search.keep_absolute_path({"path": ""}, "win32") == {}
+
+
+def test_given_macos_or_linux_when_the_env_is_cleaned_then_only_path_in_its_own_case_is_cleaned():
+    for platform in ("darwin", "linux"):
+        env = {"PATH": "/usr/bin:rel:", "Path": "rel", "OTHER": "."}
+        program_search.keep_absolute_path(env, platform)
+        assert env == {"PATH": "/usr/bin", "Path": "rel", "OTHER": "."}
+        assert program_search.keep_absolute_path({"PATH": ""}, platform) == {}
+        value = "/usr/bin:/bin"
+        assert program_search.keep_absolute_path({"PATH": value}, platform)["PATH"] is value
+
+
+# What CreateProcess searches before PATH, as made-up folders for the rows read as Windows.
+SYSTEM_FOLDERS = ["C:\\Windows\\System32", "C:\\Windows\\System", "C:\\Windows"]
+
+
+def _windows_lookup(name, path, present):
+    return program_search.program_file(
+        name, path, platform="win32", system_folders=SYSTEM_FOLDERS, is_program=present.__contains__
+    )
+
+
+def test_given_windows_when_a_bare_name_is_looked_up_then_the_system_folders_come_first_and_then_the_absolute_path_entries():
+    present = {"C:\\Windows\\System32\\find.exe", "C:\\tools\\find.exe", "C:\\tools\\grep.exe"}
+    path = "C:\\tools"
+    assert _windows_lookup("find", path, present) == "C:\\Windows\\System32\\find.exe"
+    assert _windows_lookup("grep", path, present) == "C:\\tools\\grep.exe"
+    assert _windows_lookup("grep", None, present) is None
+    assert _windows_lookup("cat", path, present) is None
+
+
+def test_given_windows_and_path_with_relative_rooted_drive_relative_empty_and_quoted_entries_when_a_bare_name_is_looked_up_then_none_of_them_is_searched():
+    entries = ["rel", ".", "", "\\rooted", "/rooted", "C:drive", '"C:\\quoted"', "C:\\last"]
+    present = {
+        "rel\\grep.exe",
+        ".\\grep.exe",
+        "grep.exe",
+        "\\rooted\\grep.exe",
+        "/rooted\\grep.exe",
+        "C:drive\\grep.exe",
+        '"C:\\quoted"\\grep.exe',
+        "C:\\quoted\\grep.exe",
+        "C:\\last\\grep.exe",
+    }
+    assert _windows_lookup("grep", ";".join(entries), present) == "C:\\last\\grep.exe"
+
+
+def test_given_windows_when_a_bare_name_is_looked_up_then_only_the_name_with_exe_is_tried():
+    present = {
+        "C:\\first\\grep",
+        "C:\\first\\grep.com",
+        "C:\\first\\grep.bat",
+        "C:\\last\\grep.exe",
+    }
+    assert _windows_lookup("grep", "C:\\first;C:\\last", present) == "C:\\last\\grep.exe"
+
+
+def test_given_macos_or_linux_when_a_bare_name_is_looked_up_then_the_first_program_in_an_absolute_path_entry_is_found():
+    executable = {"/usr/bin/grep", "/bin/grep", "rel/grep", "grep", '"/usr/local/bin"/grep'}
+    for platform in ("darwin", "linux"):
+
+        def look(name, path):
+            return program_search.program_file(
+                name, path, platform=platform, is_program=executable.__contains__
+            )
+
+        assert look("grep", 'rel::"/usr/local/bin":/usr/local/bin:/usr/bin') == "/usr/bin/grep"
+        # PATH unset: subprocess's own default folders.
+        assert look("grep", None) == "/bin/grep"
+        assert look("grep", "") is None
+        assert look("cat", "/usr/bin") is None
+
+
+@pytest.mark.skipif(WINDOWS, reason="macOS and Linux only: the executable bit and file types")
+def test_given_a_folder_a_file_without_the_executable_bit_and_a_program_of_one_name_when_looked_up_then_the_program_is_found(
+    tmp_path,
+):
+    (tmp_path / "first" / "tool").mkdir(parents=True)
+    plain = tmp_path / "second" / "tool"
+    plain.parent.mkdir()
+    plain.write_text("", encoding="utf-8")
+    plain.chmod(0o644)
+    program = _plant(tmp_path / "third", "tool", tmp_path / "planted-program-ran")
+    path = os.pathsep.join(str(tmp_path / folder) for folder in ("first", "second", "third"))
+    assert program_search.program_file("tool", path) == str(program)
+
+
+def test_given_a_name_with_a_folder_when_its_executable_is_asked_then_none_is_given_and_it_starts_as_it_is():
+    assert program_search.executable_for(os.path.join("bin", "grep")) is None
+    assert program_search.executable_for(sys.executable) is None
+
+
+@pytest.mark.skipif(shutil.which("grep") is None, reason="grep is not installed")
+def test_given_the_grep_tool_when_it_starts_grep_then_it_gives_the_full_path_and_keeps_the_bare_name_as_the_first_word(
+    tmp_path, monkeypatch
+):
+    seen = []
+
+    def run(line, **options):
+        seen.append((line, options))
+        return SimpleNamespace(stdout="", stderr="", returncode=1)
+
+    monkeypatch.setattr(agent_tools.subprocess, "run", run)
+    (tmp_path / "a.txt").write_text("alpha\n", encoding="utf-8")
+    agent_tools._tool_grep(str(tmp_path), "alpha", "a.txt")
+    [(line, options)] = seen
+    executable = program_search.executable_for("grep")
+    assert options["executable"] == executable and os.path.isabs(executable)
+    argv = ["grep", "-rnE", "-e", "alpha", "--", str((tmp_path / "a.txt").resolve())]
+    assert line == (agent_tools._windows_command_line(argv) if WINDOWS else argv)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_given_the_line_endings_reader_and_the_git_builder_when_they_start_git_then_each_gives_its_full_path(
+    tmp_path, monkeypatch
+):
+    seen = []
+
+    def run(args, **options):
+        seen.append((args, options))
+        return subprocess.CompletedProcess(args, 1, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    READ_USER_LINE_ENDINGS({"PATH": os.environ["PATH"]})
+    git_shadow._run_git(str(tmp_path), ["--version"])
+    executable = program_search.executable_for("git")
+    assert [args[0] for args, _ in seen] == ["git", "git"]
+    assert [options["executable"] for _, options in seen] == [executable, executable]
+    assert os.path.isabs(executable)
