@@ -1740,6 +1740,42 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result, { noPath: windows ? [] : ['made-up-tool'] });
   });
 
+  it("Scenario: Given a permitted stub find in the call's working folder and the System32 folder as the call's PATH when a call spells only find, then on Windows it is allowed whether or not this process carries NoDefaultCurrentDirectoryInExePath, and refused elsewhere", t => {
+    // verdict() only: nothing starts. Defect, pinned as it is today (security review CR-204):
+    // libuv on Windows searches the working folder only while this process's own environment lacks
+    // the variable, whatever its value, so with it set Node would start System32's find.exe.
+    const windows = process.platform === 'win32';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const stub = path.join(base, windows ? 'find.exe' : 'find');
+    fs.writeFileSync(stub, '');
+    fs.chmodSync(stub, 0o755);
+    const system32 = windows
+      ? path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+      : '/usr/bin';
+    const run = runGuarded([
+      `guard.permit([${JSON.stringify(stub)}]);`,
+      "const NAME = 'NoDefaultCurrentDirectoryInExePath';",
+      `const judge = () => guard.verdict('find', ['x'], false, { PATH: ${JSON.stringify(system32)} }, ${JSON.stringify(base)}).refused;`,
+      'const before = process.env[NAME];',
+      'try {',
+      "  process.env[NAME] = '1';",
+      '  out.set = judge();',
+      '  delete process.env[NAME];',
+      '  out.unset = judge();',
+      '} finally {',
+      '  if (before === undefined) delete process.env[NAME];',
+      '  else process.env[NAME] = before;',
+      '}',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(
+      run.result,
+      windows ? { set: [], unset: [] } : { set: ['find'], unset: ['find'] },
+    );
+  });
+
   it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-python-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
