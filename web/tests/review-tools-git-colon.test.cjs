@@ -1005,6 +1005,43 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   );
 
   it(
+    'Scenario: Given a git word that names a file in the folder by its drive-absolute path when ' +
+      "Bash checks it on Windows then the root's final path is counted as one lookup of the " +
+      "command's budget, just before it is asked",
+    async t => {
+      if (!WINDOWS) {
+        t.skip('drive letters are read only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      const { tools } = loadToolsWithFakeExecFile();
+      const events = [];
+      const budget = tools.pathBudget();
+      let used = budget.used;
+      Object.defineProperty(budget, 'used', {
+        get: () => used,
+        set: value => {
+          events.push(`count ${value - used}`);
+          used = value;
+        },
+      });
+      const ownDrive = (folder, native, ...rest) => {
+        events.push('final path');
+        return native(folder, ...rest);
+      };
+      const word = `HEAD:${slashed(path.join(repo, 'src', 'a.txt'))}`;
+      await withFinalPath(ownDrive, () =>
+        tools.verifyCommandPaths(repo, 'git', ['show', word], budget),
+      );
+      const asked = events.indexOf('final path');
+      assert.deepEqual(
+        [events.filter(event => event === 'final path').length, events[asked - 1]],
+        [1, 'count 1'],
+      );
+    },
+  );
+
+  it(
     'Scenario: Given a git word whose part after a colon that follows a letter is a rooted path ' +
       'when its path parts are read for Windows then the part is the drive path the letter, the ' +
       'colon and the part spell, and any other part is read as before',
