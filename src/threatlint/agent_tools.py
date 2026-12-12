@@ -379,6 +379,14 @@ def _check_bash_command(args: list[str]) -> None:
             raise ValueError("command not permitted — Git mutation is disabled")
     elif args[0] not in _BASH_COMMANDS:
         raise ValueError("command not permitted — use Read, Grep, or Glob for source inspection")
+    # BSD find (macOS) reads its leading options with getopt("EHLPXdf:sx"): an L in such a cluster
+    # follows every link as -L does, and -f takes the rest of the word as a start point
+    # (find -sf../outside). The leading words run from the first word while each starts with "-",
+    # up to a "--" or the first word that does not (the Workbench refuses the same words).
+    if args[0] == "find":
+        for word in itertools.takewhile(lambda w: w != "--" and w.startswith("-"), args[1:]):
+            if re.match(r"-[EHLPXdsx]*[Lf]", word):
+                raise ValueError(_UNSAFE_OPTION)
 
 
 def _check_symlink_following(program: str, argument: str) -> None:

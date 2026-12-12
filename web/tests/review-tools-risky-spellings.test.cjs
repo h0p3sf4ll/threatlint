@@ -278,9 +278,11 @@ describe('Feature: on Windows find gets no wildcard it would expand itself', () 
   );
 });
 
-describe('Feature: Bash find and the leading option clusters BSD find reads', () => {
+describe('Feature: Bash find refuses the leading option clusters BSD find reads', () => {
   // BSD find (macOS) reads its leading options with getopt("EHLPXdf:sx"): an L in such a cluster
-  // follows every link as -L does, and -f takes the rest of the word as a start point.
+  // follows every link as -L does, and -f takes the rest of the word as a start point. A leading
+  // word that matches ^-[EHLPXdsx]*[Lf] is refused: one that ends in L as -L is, after the path
+  // checks; one that ends in f with the option sentence, before them.
   const fixture = useFixture();
   scenarios(
     fixture,
@@ -295,25 +297,27 @@ describe('Feature: Bash find and the leading option clusters BSD find reads', ()
       'find -sHL .',
       'find -Ls .',
       'find -s -xL .',
-      'find -false',
-      'find -fstype nfs',
     ],
-    RUNS,
-    'today find starts',
+    FOLLOWING,
+    REFUSED_FOLLOWING,
   );
+  // GNU find reads -false and -fstype written without a start point as tests of '.'; refused too.
   scenarios(
     fixture,
     [
+      'find -false',
+      'find -fstype nfs',
       'find -sf../outside',
       'find -Hf../outside',
       'find -f../outside',
       'find -flags ../outside',
       'find -Lf../outside',
-      'find -sL ../outside',
     ],
-    OUTSIDE_REPOSITORY,
-    `today ${REFUSED_OUTSIDE}`,
+    NOT_PERMITTED,
+    REFUSED,
   );
+  // The path checks come first, as for -L ../outside.
+  scenarios(fixture, ['find -sL ../outside'], OUTSIDE_REPOSITORY, REFUSED_OUTSIDE);
   // Clusters with no L or f, words after the first one that does not start with '-', and words
   // after '--' are not leading options.
   scenarios(

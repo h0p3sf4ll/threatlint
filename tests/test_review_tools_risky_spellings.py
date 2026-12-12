@@ -159,7 +159,8 @@ def test_given_a_find_word_with_a_wildcard_when_bash_runs_on_linux_or_macos_then
 
 # ---------------------------------------------------------------------------------------------
 # BSD find (macOS) reads its leading options with getopt("EHLPXdf:sx"): an L in such a cluster
-# follows every link as -L does, and -f takes the rest of the word as a start point.
+# follows every link as -L does, and -f takes the rest of the word as a start point. A leading word
+# that matches ^-[EHLPXdsx]*[Lf] is refused with the option sentence, before any path check.
 
 
 @pytest.mark.parametrize(
@@ -177,29 +178,20 @@ def test_given_a_find_word_with_a_wildcard_when_bash_runs_on_linux_or_macos_then
         "find -sf../outside",
         "find -Hf../outside",
         "find -f../outside",
+        # GNU find reads -false and -fstype written without a start point as tests of ".".
         "find -false",
         "find -fstype nfs",
+        "find -Ls .",
+        "find -Lf../outside",
+        # Before any path check: these got the outside sentence until the leading-cluster rule.
+        "find -flags ../outside",
+        "find -sL ../outside",
     ],
 )
-def test_given_a_leading_find_cluster_with_an_l_or_an_f_when_bash_runs_then_today_find_runs(
+def test_given_a_leading_find_cluster_with_an_l_or_an_f_when_bash_runs_then_it_is_refused_with_the_option_sentence(
     repo, command
 ):
-    assert _reply(repo, command) == RUNS
-
-
-@pytest.mark.parametrize(
-    ("command", "reply"),
-    [
-        ("find -Ls .", OPTION),
-        ("find -Lf../outside", OPTION),
-        ("find -flags ../outside", OUTSIDE),
-        ("find -sL ../outside", OUTSIDE),
-    ],
-)
-def test_given_a_leading_find_cluster_that_another_rule_refuses_when_bash_runs_then_today_the_reply_is_that_rule_s(
-    repo, command, reply
-):
-    assert _reply(repo, command) == reply
+    assert _reply(repo, command) == OPTION
 
 
 @pytest.mark.parametrize(

@@ -862,6 +862,20 @@ reply is the option sentence, given before any path check, so on Windows
 so `file -- -m src/a.txt` is refused although `-m` is a file name there. The
 command line runs no `file`.
 
+BSD find (macOS) reads its leading options with `getopt("EHLPXdf:sx")`, so
+an `L` in a cluster such as `-sL`, `-xL` or `-Ls` follows every link as `-L`
+does, and `-f` takes the rest of the word as a start point
+(`find -sf../outside`; `find -false` searches a folder named `alse`). On every
+system both runtimes read the leading words of a find command (from the first
+word after `find` while each starts with `-`, up to a `--` or the first word
+that does not) and refuse one that matches `^-[EHLPXdsx]*[Lf]`: the command
+line with the option sentence, before any path check; the Workbench with the
+sentence `-L` gets (link following, after the path checks) for a match that
+ends in `L`, and with the option sentence, before them, for one that ends in
+`f`. GNU find reads none of these words as an option, so on Linux the rule
+costs `-false` and `-fstype` written first without a start point
+(`find . -false` runs).
+
 On every system a word that starts with `-` is tested for being a path by the
 test every other word gets, and one that is a path gets the same checks,
 after `--` (where it is an operand the program opens) and before it. In the

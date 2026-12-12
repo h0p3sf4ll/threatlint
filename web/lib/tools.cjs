@@ -120,6 +120,16 @@ function clusterHas(arg, refused, valued) {
   return false;
 }
 
+/**
+ * The leading words of a find command, where BSD find (macOS) reads its options with
+ * getopt("EHLPXdf:sx"): from the first word while each starts with '-', up to a '--' or the
+ * first word that does not.
+ */
+function leadingOptions(args) {
+  const end = args.findIndex(arg => arg === '--' || !arg.startsWith('-'));
+  return end < 0 ? args : args.slice(0, end);
+}
+
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
@@ -155,12 +165,14 @@ const PROGRAM_DENY = {
   // refuses it too); Windows forbids a double quote in a file name. find.exe also expands * and ?
   // in the last part of a word itself, through links and junctions too, while verifyCommandPaths
   // judges such a word as a name that does not exist, so on Windows no find word holds one either.
+  // BSD find's -f takes the rest of a leading cluster as a start point (find -sf../outside); an L
+  // there follows every link, and verifyCommandPaths refuses it as it refuses -L.
   find: rest =>
     rest.some(
       arg =>
         /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg) ||
         (process.platform === 'win32' && /["*?]/.test(arg)),
-    ),
+    ) || leadingOptions(rest).some(arg => /^-[EHLPXdsx]*f/.test(arg)),
   // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
   // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
   ls: rest => rest.some(arg => /^-[^-]*L/.test(arg) || arg.startsWith('--der')),
@@ -439,7 +451,10 @@ function verifyCommandPaths(repoPath, program, args) {
     )
       throw new Error('Command path escapes through a symlink');
   }
-  if (program === 'find' && args.includes('-L'))
+  if (
+    program === 'find' &&
+    (args.includes('-L') || leadingOptions(args).some(arg => /^-[EHLPXdsx]*L/.test(arg)))
+  )
     throw new Error('Following symlinks is not allowed');
 }
 
