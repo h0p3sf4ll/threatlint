@@ -12,10 +12,14 @@
  * child keeps it. On every system, loading it also keeps only the absolute entries of PYTHONPATH
  * (web/tests/inherited-pythonpath.test.cjs has the scenarios for the children that inherit it).
  *
- * The observable is "it started" against "not found": a copy of hostname.exe under a made-up name
- * (tl-probe-<random>.exe, on no PATH) in the test's own temporary folder. A real program's name is
- * never planted. Each scenario starts its own node child with the variable that switches the search
- * off (NoDefaultCurrentDirectoryInExePath) removed, because a shell such as Git Bash exports it.
+ * The observable is which file a bare name starts, among copies under a made-up name
+ * (tl-probe-<random>.exe) in the test's own temporary folders: of hostname.exe, which exits 0, and,
+ * in the working folder of the first scenario, of find.exe, which exits 2 without arguments. There
+ * the copy of hostname.exe sits in another folder, the call's whole PATH, and the child-process
+ * guard allows only that copy, so a guard that looked in the working folder where libuv does not
+ * would refuse the start. A real program's name is never planted. Each scenario starts its own node
+ * child with the variable that switches the search off (NoDefaultCurrentDirectoryInExePath)
+ * removed, because a shell such as Git Bash exports it.
  */
 const { describe, it } = require('node:test');
 // On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
@@ -46,6 +50,20 @@ function plantedProgram(t) {
   return { folder, name };
 }
 
+/**
+ * The same made-up name twice, in temporary folders the test removes: a copy of hostname.exe
+ * (plantedProgram, the only one the guard allows) whose folder is to be the call's PATH, and a copy
+ * of find.exe, which exits 2 when started without arguments, in the working folder.
+ */
+function plantedTwice(t) {
+  const { folder: pathFolder, name } = plantedProgram(t);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-program-search-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 }));
+  const find = path.join(process.env.SystemRoot, 'System32', 'find.exe');
+  fs.copyFileSync(find, path.join(folder, `${name}.exe`));
+  return { folder, name, pathFolder };
+}
+
 /** This process's environment without the variable, in whatever case a shell spelled it. */
 function withoutVariable() {
   const env = { ...process.env };
@@ -57,16 +75,22 @@ function withoutVariable() {
 
 /**
  * Starts a node child elsewhere (the temporary root), which runs `preamble` and then starts the
- * made-up program by its bare name with the planted folder as working folder. Returns what it saw.
+ * made-up program by its bare name with the planted folder as working folder and, given
+ * `pathFolder`, an env of its own whose PATH is only that folder. Returns what it saw.
  */
-function startByBareName({ folder, name }, preamble = '') {
+function startByBareName({ folder, name, pathFolder }, preamble = '') {
   const code = `${preamble}
     const { spawnSync } = require('node:child_process');
-    const started = spawnSync(${JSON.stringify(name)}, [], {
-      cwd: ${JSON.stringify(folder)},
-      encoding: 'utf8',
-      windowsHide: true,
-    });
+    const options = { cwd: ${JSON.stringify(folder)}, encoding: 'utf8', windowsHide: true };
+    const pathFolder = ${JSON.stringify(pathFolder ?? null)};
+    if (pathFolder !== null) {
+      // This process's env with PATH, in whatever case it is spelled, only that folder.
+      options.env = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'),
+      );
+      options.env.PATH = pathFolder;
+    }
+    const started = spawnSync(${JSON.stringify(name)}, [], options);
     console.log(started.error ? 'not found: ' + started.error.code : 'started: ' + started.status);
   `;
   const child = spawnSync(process.execPath, ['-e', code], {
@@ -81,18 +105,23 @@ function startByBareName({ folder, name }, preamble = '') {
 
 describe('Feature: Node starts a bare program name from PATH only on Windows', () => {
   it(
-    'Scenario: Given program-search.cjs loaded first when a node child starts a program that ' +
-      'exists only in the working folder by its bare name then it is not found',
+    'Scenario: Given program-search.cjs loaded first when a node child starts by its bare name a ' +
+      "program planted in the working folder and, as another program, in a folder of the call's " +
+      'PATH then the one on PATH starts',
     { skip: WINDOWS_ONLY },
     t => {
+      // Started, the working folder's copy (find.exe) exits 2 and the PATH copy (hostname.exe) 0.
+      // The guard allows only the PATH copy: a guard that looked in the working folder first while
+      // the variable is set, which libuv does not, would refuse this start.
       const preamble = `require(${JSON.stringify(MODULE)});`;
-      assert.equal(startByBareName(plantedProgram(t), preamble), 'not found: ENOENT');
+      assert.equal(startByBareName(plantedTwice(t), preamble), 'started: 0');
     },
   );
 
   it(
     'Scenario: Given a child without the variable that does not load program-search.cjs when it ' +
-      'starts the same program by its bare name then it starts, so the variable is the cause',
+      'starts a program that exists only in the working folder by its bare name then it starts, ' +
+      'so the variable is the cause',
     { skip: WINDOWS_ONLY },
     t => {
       assert.equal(startByBareName(plantedProgram(t)), 'started: 0');

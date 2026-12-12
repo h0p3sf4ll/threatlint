@@ -80,7 +80,11 @@ wmic, kill, pkill, killall, PowerShell or pwsh. Anything else a test needs it
 declares with `permit()`: `usePython()` in `web/tests/helpers/test-python.cjs`
 allows Python to run only the bundled `md_to_pdf.py` and the `one-pager`
 command, and a made-up executable in the test's own temporary folder is
-permitted by its absolute path. Fake the process seam for everything else. A
+permitted by its absolute path. A call that names such a file by its bare
+name is allowed only when the file is what Node would start: on Windows the
+guard looks in the call's working folder first only while the test process
+lacks `NoDefaultCurrentDirectoryInExePath`, as libuv does, then in `PATH`.
+Fake the process seam for everything else. A
 refused start or signal fails the run, even when the code under test catches
 the error. The guard cannot see what a non-node child starts: what git,
 Python or a browser starts in turn is invisible to it. It has three parts: the
