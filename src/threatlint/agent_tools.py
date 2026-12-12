@@ -863,6 +863,14 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
     return candidate
 
 
+def _without_waiting(path: str, flags: int) -> int:
+    """os.open for Read, without waiting where the system can (os.O_NONBLOCK, on Linux and macOS):
+    opening a FIFO for reading waits until a program opens it for writing, and Read has no time
+    limit, so a FIFO in the folder kept it waiting for ever. Now one that no program writes to
+    reads as empty; a regular file reads as before (the flag changes nothing for it)."""
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
 def _tool_read(
     repo_root: str, file_path: str, offset: int = 0, limit: int = _MAX_READ_LINES
 ) -> str:
@@ -870,7 +878,7 @@ def _tool_read(
         source = _repository_path(repo_root, file_path)
         if source.stat().st_size > _MAX_READ_BYTES:
             return "Error: file exceeds the 2 MB inspection limit"
-        with source.open("r", encoding="utf-8", errors="replace") as fh:
+        with open(source, "r", encoding="utf-8", errors="replace", opener=_without_waiting) as fh:
             lines = fh.readlines()
     except (OSError, ValueError) as exc:
         return f"Error: {exc}"
