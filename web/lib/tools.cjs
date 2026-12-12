@@ -189,8 +189,18 @@ const PROGRAM_DENY = {
         abbreviates(arg, '--files0-from'),
     ),
   // --files0-from (sort, wc) and file -f / --files-from read the names to open from a list file,
-  // which can name files outside the repository.
-  wc: rest => rest.some(arg => abbreviates(arg, '--files0-from')),
+  // which can name files outside the repository. Apple's wc hands its words to libxo, which takes
+  // --libxo from any word, after '--' too, and loads encoder plug-ins by name.
+  wc: rest => rest.some(arg => abbreviates(arg, '--files0-from') || arg.startsWith('--libxo')),
+  // tail -f, -F and --follow wait for the file to grow until the tool's time limit, and so does a
+  // cluster or an obsolete form (-2f, -nf, +2f) that holds an f or F, before a '--'; getopt takes
+  // any unique abbreviation of --follow.
+  tail: rest => {
+    const ended = rest.indexOf('--');
+    return (ended < 0 ? rest : rest.slice(0, ended)).some(
+      arg => (/^(?:\+|-(?!-))/.test(arg) && /[fF]/.test(arg)) || abbreviates(arg, '--follow'),
+    );
+  },
   // file -C / --compile writes a compiled magic file into the working folder; -f / --files-from
   // reads the names to open from a list file; -m / --magic-file (and Apple's -M) read a
   // colon-separated list of magic files and folders, which can name any file; -z / -Z start the
@@ -205,17 +215,15 @@ const PROGRAM_DENY = {
         abbreviates(arg, '--magic-file') ||
         abbreviates(arg, '--uncompress-noreport'),
     ),
-  // uniq INPUT OUTPUT truncates OUTPUT before it reads; '-' names standard input or output, and
-  // every word after '--' is an operand. Words that do not start with '-' count, as before.
+  // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line, and Apple's uniq stops at
+  // INPUT, so any word after it (-c, -, --) is OUTPUT there; '-' as INPUT is standard input, and
+  // every word after a leading '--' is an operand.
   uniq: rest => {
     const ended = rest.indexOf('--');
-    const operands = rest.filter(
+    const first = rest.findIndex(
       (arg, at) => !arg.startsWith('-') || arg === '-' || (ended >= 0 && at > ended),
     );
-    return (
-      rest.filter(arg => !arg.startsWith('-')).length > 1 ||
-      operands.slice(1).some(arg => arg !== '-')
-    );
+    return first >= 0 && first < rest.length - 1;
   },
   // rg -L follows links in a short cluster too; -A, -B, -C, -E, -M, -T, -d, -e, -f, -g, -j, -m, -r
   // and -t take the rest of a cluster as their value ("rg -eL" searches for L). -z and

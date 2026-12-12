@@ -890,6 +890,18 @@ with every leading `=` removed, and an outside path in any of them gets the
 outside sentence (`rg --file==../x`); the tails of a short cluster hold those
 forms already (`rg -f==../x`). The command line runs no `rg`.
 
+In a tail command, before a `--`, both runtimes refuse every word that starts
+with one `-` or with `+` and holds an `f` or `F` (`-2f`, `-nf`, `-fn 2`,
+`+2f`) and every abbreviation of `--follow`, with or without `=value`, with
+the sentence `tail -f` gets: each makes tail wait for the file to grow until
+the tool's time limit. The Workbench refuses `uniq` with any word after its
+first operand, which Apple's uniq takes as OUTPUT and creates or truncates
+(`uniq src/a.js -c` would write a file named `-c` in the root on macOS), and
+`wc` with any word that starts with `--libxo`: Apple's wc hands its words to
+libxo, which takes `--libxo` from any word, after `--` too, and loads encoder
+plug-ins by name. The command line, which runs no `uniq`, refuses a word that
+starts with `--libxo` in every program.
+
 On every system a word that starts with `-` is tested for being a path by the
 test every other word gets, and one that is a path gets the same checks,
 after `--` (where it is an operand the program opens) and before it. In the

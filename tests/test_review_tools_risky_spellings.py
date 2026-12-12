@@ -231,7 +231,9 @@ def test_given_find_with_a_link_following_option_when_bash_runs_then_it_is_refus
 
 
 # ---------------------------------------------------------------------------------------------
-# tail -f, -F and --follow wait for the file to grow until the tool's time limit.
+# tail -f, -F and --follow wait for the file to grow until the tool's time limit. Before "--", a
+# word that starts with one "-" or with "+" and holds an f or F, and every abbreviation of
+# --follow, are refused as -f is.
 
 
 @pytest.mark.parametrize(
@@ -259,8 +261,10 @@ def test_given_find_with_a_link_following_option_when_bash_runs_then_it_is_refus
         "tail -n 1 +3f src/f.txt",
     ],
 )
-def test_given_a_tail_follow_form_when_bash_runs_then_today_tail_runs(repo, command):
-    assert _reply(repo, command) == RUNS
+def test_given_a_tail_follow_form_when_bash_runs_then_it_is_refused_with_the_option_sentence(
+    repo, command
+):
+    assert _reply(repo, command) == OPTION
 
 
 @pytest.mark.parametrize(
@@ -289,7 +293,7 @@ def test_given_a_tail_command_without_a_follow_form_when_bash_runs_then_the_repl
 
 # ---------------------------------------------------------------------------------------------
 # Apple's wc hands its words to libxo, which takes --libxo from any word, after "--" too, and loads
-# encoder plug-ins by name.
+# encoder plug-ins by name. A word that starts with --libxo is refused in every program.
 
 
 @pytest.mark.parametrize(
@@ -305,8 +309,10 @@ def test_given_a_tail_command_without_a_follow_form_when_bash_runs_then_the_repl
         "grep --libxo x src",
     ],
 )
-def test_given_a_libxo_word_when_bash_runs_then_today_the_program_runs(repo, command):
-    assert _reply(repo, command) == RUNS
+def test_given_a_libxo_word_when_bash_runs_then_it_is_refused_with_the_option_sentence(
+    repo, command
+):
+    assert _reply(repo, command) == OPTION
 
 
 @pytest.mark.parametrize(

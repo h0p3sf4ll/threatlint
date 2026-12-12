@@ -409,7 +409,9 @@ describe('Feature: Bash rg starts no decompressor, prints no debug paths and rea
 });
 
 describe('Feature: Bash tail never waits for a file to grow', () => {
-  // tail -f, -F and --follow wait for the file to grow until the tool's time limit.
+  // tail -f, -F and --follow wait for the file to grow until the tool's time limit. Before '--',
+  // a word that starts with one '-' or with '+' and holds an f or F, and every abbreviation of
+  // --follow, are refused as -f is.
   const fixture = useFixture();
   scenarios(
     fixture,
@@ -435,8 +437,8 @@ describe('Feature: Bash tail never waits for a file to grow', () => {
       'tail -r -3f src/f.txt',
       'tail -n 1 +3f src/f.txt',
     ],
-    RUNS,
-    'today tail starts',
+    NOT_PERMITTED,
+    REFUSED,
   );
   // After '--' every word is a file name; -f alone is refused in every program, there too.
   scenarios(
@@ -460,7 +462,8 @@ describe('Feature: Bash tail never waits for a file to grow', () => {
 
 describe('Feature: Bash uniq never gets an output operand', () => {
   // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line. GNU uniq takes options after
-  // its operands; Apple's uniq stops at INPUT, so the word after it is OUTPUT there.
+  // its operands; Apple's uniq stops at INPUT, so the word after it is OUTPUT there, and any word
+  // after the first operand is refused.
   const fixture = useFixture();
   scenarios(
     fixture,
@@ -471,8 +474,8 @@ describe('Feature: Bash uniq never gets an output operand', () => {
       'uniq -c src/a.js -u',
       'uniq -c src/a.js -- -',
     ],
-    RUNS,
-    'today uniq starts',
+    NOT_PERMITTED,
+    REFUSED,
   );
   scenarios(fixture, ['uniq -c src/a.js', 'uniq -- -x', 'uniq src/a.js'], RUNS, 'uniq starts');
   scenarios(fixture, ['uniq - new.txt', 'uniq -f 1 src/a.js'], NOT_PERMITTED, REFUSED);
@@ -480,7 +483,7 @@ describe('Feature: Bash uniq never gets an output operand', () => {
 
 describe('Feature: Bash wc never gets a libxo option', () => {
   // Apple's wc hands its words to libxo, which takes --libxo from any word, after '--' too, and
-  // loads encoder plug-ins by name.
+  // loads encoder plug-ins by name; a wc word that starts with --libxo is refused.
   const fixture = useFixture();
   scenarios(
     fixture,
@@ -492,8 +495,8 @@ describe('Feature: Bash wc never gets a libxo option', () => {
       'wc --libxo:W src/a.js',
       'wc --libxo json src/a.js',
     ],
-    RUNS,
-    'today wc starts',
+    NOT_PERMITTED,
+    REFUSED,
   );
   scenarios(
     fixture,

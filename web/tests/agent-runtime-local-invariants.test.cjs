@@ -391,8 +391,8 @@ describe('Feature: Bash uniq never writes a file', () => {
   // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line; '-' as INPUT is standard
   // input, and every word after '--' is an operand, whatever it starts with.
   it(
-    'Scenario: Given uniq with an output operand after "-" or after "--" when Bash runs then it ' +
-      'is refused before any process starts',
+    'Scenario: Given uniq with an output operand after "-", after "--" or after an input when ' +
+      'Bash runs then it is refused before any process starts',
     async t => {
       const { repo } = fixture(t);
       fs.writeFileSync(path.join(repo, '-x'), 'dash-named input\n');
@@ -403,17 +403,19 @@ describe('Feature: Bash uniq never writes a file', () => {
         'uniq -- -x new.txt',
         'uniq -- -x -y',
         'uniq -u -- - new.txt',
+        // Apple's uniq stops at its input, so a word after it is OUTPUT there.
+        'uniq src/a.js -',
       ];
       await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
     },
   );
 
   it(
-    'Scenario: Given uniq with one input, or standard output named "-", when Bash runs then uniq ' +
-      'starts',
+    'Scenario: Given uniq with one input operand and no word after it when Bash runs then ' +
+      'uniq starts',
     async t => {
       const { repo } = fixture(t);
-      for (const command of ['uniq src/a.js', 'uniq -c src/a.js', 'uniq src/a.js -']) {
+      for (const command of ['uniq src/a.js', 'uniq -c src/a.js']) {
         const { tools, calls } = loadToolsWithFakeExecFile();
         assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
         assert.equal(calls.length, 1, command);

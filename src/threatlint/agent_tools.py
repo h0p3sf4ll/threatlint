@@ -136,6 +136,9 @@ _BLOCKED_OPTION_PREFIXES = (
     "--work-tree",
     # git --alternate-refs runs core.alternateRefsCommand from the repository's own configuration.
     "--alternate",
+    # Apple's wc hands its words to libxo, which takes --libxo from any word, after "--" too, and
+    # loads encoder plug-ins by name; no allowed program has another option that starts so.
+    "--libxo",
 )
 _BLOCKED_OPTIONS = frozenset({"-o", "-f", "-C", "-c"})
 _SYMLINK_FOLLOWING_OPTIONS = ("-follow", "--der")
@@ -386,6 +389,17 @@ def _check_bash_command(args: list[str]) -> None:
     if args[0] == "find":
         for word in itertools.takewhile(lambda w: w != "--" and w.startswith("-"), args[1:]):
             if re.match(r"-[EHLPXdsx]*[Lf]", word):
+                raise ValueError(_UNSAFE_OPTION)
+    # tail -f, -F and --follow wait for the file to grow until the tool's time limit, and so does a
+    # cluster or an obsolete form (-2f, -nf, +2f) that holds an f or F, before a "--"; getopt takes
+    # any unique abbreviation of --follow (the Workbench refuses the same words).
+    if args[0] == "tail":
+        for word in itertools.takewhile(lambda w: w != "--", args[1:]):
+            name = word.split("=", 1)[0]
+            single = word.startswith("+") or (word.startswith("-") and not word.startswith("--"))
+            if (single and ("f" in word or "F" in word)) or (
+                len(name) > 2 and name.startswith("--") and "--follow".startswith(name)
+            ):
                 raise ValueError(_UNSAFE_OPTION)
 
 
