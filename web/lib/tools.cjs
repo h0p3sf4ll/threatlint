@@ -1249,7 +1249,12 @@ const LINE_RANGE_SUBCOMMANDS = new Set(['log', 'show']);
 /**
  * The words of git's words the colon rule judges: those that do not start with '-', every word
  * after a standalone '--', and, for git log and git show (LINE_RANGE_SUBCOMMANDS), the value of -L
- * before that '--', whatever its first character. agent_tools.py _git_colon_words is the same.
+ * before that '--', whatever its first character. The value of a bare -L, the next word, is still
+ * read as a word of its own: an option that takes the next word takes a bare -L as its value too
+ * (git log --decorate-refs -L -L '-1,2:<path>' gives the first -L to --decorate-refs), so an -L
+ * there is read as -L and its own next word is judged, and a '--' there ends the options. A next
+ * word that does not start with '-' is judged where it is read, once. agent_tools.py
+ * _git_colon_words is the same.
  */
 function gitColonWords(words, subcommand = '') {
   const judged = [];
@@ -1261,7 +1266,8 @@ function gitColonWords(words, subcommand = '') {
     else if (LINE_RANGE_SUBCOMMANDS.has(subcommand) && /^-q*L/.test(word)) {
       const value = word.slice(word.indexOf('L') + 1);
       if (value) judged.push(value);
-      else if (index + 1 < words.length) judged.push(words[++index]);
+      else if (index + 1 < words.length && words[index + 1].startsWith('-'))
+        judged.push(words[index + 1]);
     }
   }
   return judged;

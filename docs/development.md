@@ -1004,9 +1004,15 @@ diagnosis looks the part up on disk and prints whether it is there
 start with `-`, every word after a standalone `--`, and the value of `-L` for
 `git log` and `git show`, which git reads as `<range>:<path>`: attached
 (`-L1,2:<path>`, `-L:<funcname>:<path>`) or the next word whatever its first
-character (`-L '-1,2:<path>'`), also after `-q` in one cluster (`-qL`). Its
-colons count toward the bound below. `git grep -L` takes no value and
-`git blame -L` names no path, so neither is judged. Their parts are: after
+character (`-L '-1,2:<path>'`), also after `-q` in one cluster (`-qL`). That
+next word is still read as a word of its own: an option that takes the next
+word takes a bare `-L` as its value too
+(`git log --decorate-refs -L -L '-1,2:<path>'` gives the first `-L` to
+`--decorate-refs`), so an `-L` there is read as `-L` and its own next word is
+judged, and a `--` there ends the options. Its colons count toward the bound
+below, once for a next word that does not start with `-`. `git grep -L` takes
+no value and `git blame -L` names no path, so neither is judged. Their parts
+are: after
 long magic (`:(top)`), the path after the closing parenthesis; after short
 magic, both the rest after the first two characters (what git looks up) and
 the rest after the run of magic characters and one optional colon (the

@@ -1005,7 +1005,7 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         [['-L:f:/x'], 'log', ['f:/x', '/x']],
         [['-qL1,2:/x'], 'log', ['/x']],
         [['-qqL', '-1,2:/x'], 'show', ['/x']],
-        [['-L', '--', '-x:/u'], 'log', []],
+        [['-L', '--', '-x:/u'], 'log', ['/u']],
         [['-L'], 'log', []],
         [['-sL1,2:/x', '-pL1,2:/y', '-n1L1,2:/z'], 'log', []],
         [['-L1,2:/x'], 'blame', []],
@@ -1038,6 +1038,62 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         `git log '-L-1,2:${spell(path.join(outside, 'secret.txt'))}${path.sep}..'`,
       ];
       if (WINDOWS) commands.push(String.raw`git log '-L1,2:\\host.invalid\share\x'`);
+      for (const command of commands)
+        assert.deepEqual(
+          await verdict(repo, command, { recorded: true }),
+          { verdict: 'outside', outside: [] },
+          command,
+        );
+    },
+  );
+
+  it(
+    "Scenario: Given git log's or git show's bare -L whose next word starts with '-' when its " +
+      "path parts are read then that word is judged as -L's value and is still read as a word of " +
+      'its own, so an -L or -qL there judges its own next word, also after an option that takes ' +
+      'the next word, in both readings on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const rows = [
+        [['--oneline', '--decorate-refs', '-L', '-L', '-1,2:/x'], 'log', ['/x']],
+        [['--decorate-refs-exclude', '-L', '-L', '-1,2:/x'], 'log', ['/x']],
+        [['--decorate-refs', '-L', '-L', '-1,2:/x'], 'show', ['/x']],
+        [['--decorate-refs', '-qL', '-L', '-1,2:/x'], 'log', ['/x']],
+        [['--decorate-refs', '-L', '-qL', '-1,2:/x'], 'log', ['/x']],
+        [['--decorate-refs', '-L', '-L', '1,2:x'], 'log', ['x']],
+        [['-L', '-L', '-L', '-1,2:/x'], 'show', ['/x']],
+      ];
+      for (const windows of [false, true])
+        for (const [words, subcommand, parts] of rows)
+          assert.deepEqual(
+            tools.gitColonPathParts(words, subcommand, windows),
+            parts,
+            `${windows} ${subcommand} ${words.join(' ')}`,
+          );
+      const rooted = String.raw`-1,2:\Users\nothere\z`;
+      assert.deepEqual(
+        tools.gitColonPathParts(['--decorate-refs', '-L', '-L', rooted], 'log', true),
+        [String.raw`\Users\nothere\z`],
+      );
+    },
+  );
+
+  it(
+    "Scenario: Given git log's or git show's -L after an option that takes the next word, whose " +
+      'path is outside the folder, existing or not, when Bash checks it then the outside refusal ' +
+      'answers before anything outside the folder is looked up, and git does not start',
+    async t => {
+      const { top, repo } = fixture(t);
+      const outside = path.join(top, 'outside');
+      // On Windows in backslashes, which the cluster's tails left to run, and in forward slashes,
+      // which the tails refused after looking up the folders on the way; elsewhere absolute.
+      const spellings = WINDOWS ? [file => file, slashed] : [slashed];
+      const commands = spellings.flatMap(spell => [
+        ...swallowedLineRangeCommands(spell(path.join(outside, 'secret.txt', 'z'))),
+        ...swallowedLineRangeCommands(spell(path.join(outside, 'nothere', 'z'))),
+      ]);
+      // A rooted part names a place on the root's drive on Windows; elsewhere it is one name.
+      if (WINDOWS) commands.push(String.raw`git log --decorate-refs -L -L '-1,2:\Users\nothere\z'`);
       for (const command of commands)
         assert.deepEqual(
           await verdict(repo, command, { recorded: true }),
