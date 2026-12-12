@@ -454,9 +454,11 @@ def test_given_no_searched_folder_that_holds_the_program_when_a_review_tool_star
 
 
 def _path_after_import(tmp_path, value):
-    """PATH (or <absent>) in an isolated Python child started with PATH=value once it has imported the package."""
+    """PATH (or <absent>) in an isolated Python child started with PATH=value (without PATH when value is None)
+    once it has imported the package."""
     env = {key: item for key, item in os.environ.items() if key.upper() != "PATH"}
-    env["PATH"] = value
+    if value is not None:
+        env["PATH"] = value
     code = (
         f"import os, sys\nsys.path.insert(0, {str(SRC)!r})\nimport threatlint\n"
         "print(os.environ.get('PATH', '<absent>'))\n"
@@ -487,6 +489,10 @@ def test_given_path_with_relative_entries_only_when_the_package_is_imported_then
 ):
     value = os.pathsep.join([".", RELATIVE_FOLDER, ""])
     assert _path_after_import(tmp_path, value) == "<absent>"
+
+
+def test_given_no_path_when_the_package_is_imported_then_it_stays_absent(tmp_path):
+    assert _path_after_import(tmp_path, None) == "<absent>"
 
 
 def test_given_a_program_only_below_a_relative_path_entry_when_find_program_looks_it_up_then_none_is_found(
@@ -589,6 +595,10 @@ def test_given_windows_and_path_in_another_case_when_the_env_is_cleaned_then_tha
     assert env == {"Path": "C:\\bin", "Other": "rel"}
     assert program_search.keep_absolute_path({"PATH": ".;rel"}, "win32") == {}
     assert program_search.keep_absolute_path({"path": ""}, "win32") == {}
+
+
+def test_given_windows_and_an_env_without_path_when_the_env_is_cleaned_then_it_is_left_without_path():
+    assert program_search.keep_absolute_path({"Other": "rel"}, "win32") == {"Other": "rel"}
 
 
 def test_given_macos_or_linux_when_the_env_is_cleaned_then_only_path_in_its_own_case_is_cleaned():

@@ -11,6 +11,8 @@
  */
 
 const { describe, it, before, after } = require('node:test');
+// On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
+require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
@@ -505,4 +507,24 @@ describe('Feature: Bash wc never gets a libxo option', () => {
     'the program starts',
   );
   scenarios(fixture, ['wc --files0-from=src/list'], NOT_PERMITTED, REFUSED);
+});
+
+describe('Feature: Bash and a libxo word for any program', () => {
+  // libxo takes a word that starts with --libxo from any word a program linked to it hands it,
+  // after '--' too, and loads encoder plug-ins by name; Apple's ls and other base programs link it.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    ['ls --libxo=json src', 'head -- --libxo src/a.js'],
+    RUNS,
+    'the program starts',
+  );
+
+  it('Scenario: Given git grep -e --libxo when Bash runs then git starts with the word', async () => {
+    const { tools, calls } = loadToolsWithFakeExecFile();
+    const command = 'git grep -e --libxo';
+    assert.equal(await tools.executeTool('Bash', { command }, fixture.repo), RUNS);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].args.slice(-3), ['grep', '-e', '--libxo']);
+  });
 });

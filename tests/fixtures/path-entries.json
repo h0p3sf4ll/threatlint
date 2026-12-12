@@ -37,6 +37,11 @@
       "kept": ""
     },
     {
+      "system": "win32",
+      "path": "rel\\bin;.;%USERPOFILE%\\bin",
+      "kept": ""
+    },
+    {
       "system": "linux",
       "path": ":rel/bin:/usr/bin:.:../x::bin:/opt/tools:\"/usr/local/bin\":C:\\x:",
       "kept": "/usr/bin:/opt/tools"

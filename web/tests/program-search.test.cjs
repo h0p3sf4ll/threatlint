@@ -377,9 +377,10 @@ function scratchRoot(t) {
 
 /**
  * A scratch root that holds rel/bin/grep and rel/bin/git, with rel/bin as the first entry of this
- * process's PATH until the test ends. ran(reply) says whether a planted program ran.
+ * process's PATH until the test ends (followed by the entries of rest, this process's PATH unless
+ * the row names others). ran(reply) says whether a planted program ran.
  */
-function relativePathRoot(t) {
+function relativePathRoot(t, rest = [process.env.PATH]) {
   const { folder, root } = scratchRoot(t);
   const marker = path.join(folder, 'planted-program-ran');
   for (const name of ['grep', 'git']) {
@@ -389,7 +390,7 @@ function relativePathRoot(t) {
     else fs.writeFileSync(file, `#!/bin/sh\necho ran >> '${marker}'\n`, { mode: 0o755 });
     if (name === 'grep') require('./helpers/no-child-process.cjs').permit([file]);
   }
-  withPath(t, [RELATIVE_FOLDER, process.env.PATH].join(path.delimiter));
+  withPath(t, [RELATIVE_FOLDER, ...rest].join(path.delimiter));
   return {
     root,
     ran: reply => (WINDOWS ? reply.includes('----------') : fs.existsSync(marker)),
@@ -416,6 +417,24 @@ describe('Feature: the review tools and a relative PATH entry', () => {
       assert.ok(!ran(reply), reply);
     });
   }
+
+  // libuv on Windows looks a program up in this process's PATH when the child's env has none, joins
+  // a relative entry to the child's working folder, and hands that PATH to the child. On macOS and
+  // Linux it searches its default folders (/usr/bin, /bin) then.
+  it(
+    "Scenario: Given this process's PATH is only a folder relative to the root that holds grep when the Bash tool runs grep then the planted program starts",
+    {
+      skip:
+        !WINDOWS &&
+        "Windows only: libuv on macOS and Linux never searches this process's PATH for a child",
+    },
+    async t => {
+      const { root, ran } = relativePathRoot(t, []);
+      const reply = await STARTS['the Bash tool runs grep'](root);
+      require('./helpers/no-child-process.cjs').takeRefusals();
+      assert.ok(ran(reply), reply);
+    },
+  );
 
   it("Scenario: Given PATH with one absolute folder that holds no git when the Bash and Grep tools start git then each reply is libuv's own through the tool's error text", async t => {
     const { folder, root } = scratchRoot(t);
@@ -549,6 +568,10 @@ describe('Feature: PATH keeps only its absolute entries, on either system readin
     assert.deepEqual(keepAbsolutePath(relative, 'win32'), {});
     const empty = { path: '' };
     assert.deepEqual(keepAbsolutePath(empty, 'win32'), {});
+  });
+
+  it('Scenario: Given Windows and an env without PATH when the env is cleaned then it is left without PATH', () => {
+    assert.deepEqual(keepAbsolutePath({ Other: 'rel' }, 'win32'), { Other: 'rel' });
   });
 
   it('Scenario: Given macOS or Linux when the env is cleaned then only PATH in its own case is cleaned', () => {
