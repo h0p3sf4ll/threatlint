@@ -5476,7 +5476,7 @@
      "default": null,
      "dest": "report",
      "flags": [],
-     "help": "Finding Review Markdown report",
+     "help": "Finding Review, Threat Model or Architecture Review Markdown report",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": null,
@@ -5526,14 +5526,40 @@
      "nargs": null,
      "required": false,
      "type": null
+    },
+    {
+     "choices": [
+      "architecture-review",
+      "threat-model"
+     ],
+     "default": "",
+     "dest": "review",
+     "flags": [
+      "--review"
+     ],
+     "help": "Summarize the whole report as this kind of review, whatever its header says",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": null,
+     "nargs": null,
+     "required": false,
+     "type": null
     }
    ],
    "commands": {},
    "defaults": {},
    "description": null,
    "epilog": null,
-   "exclusive": [],
-   "summary": "Write the one-page PDF summary of a Finding Review report"
+   "exclusive": [
+    {
+     "dests": [
+      "finding",
+      "review"
+     ],
+     "required": false
+    }
+   ],
+   "summary": "Write the one-page PDF summary of a Finding Review, Threat Model or Architecture Review"
   },
   "orchestrator": {
    "arguments": [],
@@ -5943,6 +5969,7 @@
      "choices": [
       "ai-security-review",
       "api-security",
+      "architecture-review",
       "attack-tree",
       "auth-review",
       "business-logic-review",
@@ -5970,7 +5997,7 @@
      "default": null,
      "dest": "mode",
      "flags": [],
-     "help": "Analysis type: {threat-model, threat-model-deep, security-review, secrets-scan, iac-review, cicd-audit, dependency-audit, api-security, auth-review, fp-review, compliance-check, attack-tree, red-team, threat-delta, verify-fix, runtime-review, business-logic-review, client-security-review, crypto-review, ai-security-review, security-test-plan, secure-codegen-review, privacy-review, detect-xshell, chain-findings}",
+     "help": "Analysis type: {threat-model, threat-model-deep, security-review, secrets-scan, iac-review, cicd-audit, dependency-audit, api-security, auth-review, fp-review, compliance-check, attack-tree, red-team, threat-delta, verify-fix, runtime-review, business-logic-review, client-security-review, crypto-review, ai-security-review, security-test-plan, secure-codegen-review, privacy-review, detect-xshell, chain-findings, architecture-review}",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "MODE",

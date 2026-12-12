@@ -15,6 +15,6 @@
   <text x="254" y="196" fill="#95a6a2" font-family="Inter,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="24">Security agents for developers. Review code, scan running apps,</text>
   <text x="254" y="228" fill="#95a6a2" font-family="Inter,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="24">and ship secure AI-generated code — locally, from your IDE to CI.</text>
   <g font-family="SFMono-Regular,Consolas,monospace" font-size="13" fill="#8ce5c7" letter-spacing="1.5">
-    <text x="1000" y="70">22 AGENTS</text><text x="1000" y="96">26 SKILLS</text><text x="1000" y="122">RUNTIME + SOURCE</text><text x="1000" y="148">IDE · CI · DESKTOP</text>
+    <text x="1000" y="70">25 AGENTS</text><text x="1000" y="96">29 SKILLS</text><text x="1000" y="122">RUNTIME + SOURCE</text><text x="1000" y="148">IDE · CI · DESKTOP</text>
   </g>
 </svg>

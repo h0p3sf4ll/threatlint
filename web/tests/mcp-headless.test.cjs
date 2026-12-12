@@ -95,7 +95,7 @@ test('a fresh Workbench profile exposes usable specialists, repository inspectio
   assert.equal(workbench.server.listening, false);
   assert.deepEqual(await call(client, 'list_workspaces'), []);
   const agents = await call(client, 'list_agents');
-  assert.equal(agents.length, 24);
+  assert.equal(agents.length, 25);
   assert.ok(agents.every(agent => agent.skills.length > 0 && agent.contract.boundaries));
   const { sessionId } = await call(client, 'open_workspace', { repoPath: repo, confirm: true });
   assert.equal(
@@ -161,7 +161,7 @@ test('a fresh Workbench profile exposes usable specialists, repository inspectio
   );
   assert.equal(
     JSON.parse((await client.readResource({ uri: 'threatlint://agents' })).contents[0].text).length,
-    24,
+    25,
   );
   assert.match(
     (await client.readResource({ uri: `threatlint://agents/${agentId}` })).contents[0].text,
@@ -507,6 +507,52 @@ test('concurrent one-page PDF exports share stable bytes and continue across pro
   assert.equal(one.mimeType, 'application/pdf');
 });
 
+test('Given a saved Threat Model or Architecture Review, when its one-page PDF is exported, then the whole review is rendered and a finding id is refused', async t => {
+  const asked = [];
+  t.mock.method(require('../lib/one-pager.cjs'), 'render', async (mdPath, options) => {
+    asked.push(options);
+    return Buffer.from(`%PDF-1.4 ${options.review}`);
+  });
+  const { workbench, repo } = fixture(t),
+    { client, close } = await connect(workbench);
+  t.after(close);
+  const { sessionId } = await call(client, 'open_workspace', { repoPath: repo, confirm: true });
+  const threatModel = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'tests', 'fixtures', 'threat-model-report.md'),
+    'utf8',
+  );
+  for (const [reviewAgent, markdown, review, findingId] of [
+    ['appsec-threat-modeler', threatModel, 'threat-model', 'TM-002'],
+    [
+      'appsec-architecture-reviewer',
+      '# AppSec Architecture Review: demo\n\nNo material findings in the inspected scope.\n',
+      'architecture-review',
+      'SA-001',
+    ],
+  ]) {
+    const saved = await call(client, 'save_report', {
+      sessionId,
+      agentId: reviewAgent,
+      markdown,
+      confirm: true,
+    });
+    const input = { sessionId, reportId: saved.id, format: 'pdf' };
+    const exported = await call(client, 'export_report', input);
+    assert.equal(exported.mimeType, 'application/pdf');
+    assert.equal(Buffer.from(exported.content, 'base64').toString(), `%PDF-1.4 ${review}`);
+    const refused = await client.callTool({
+      name: 'export_report',
+      arguments: { ...input, findingId },
+    });
+    assert.equal(refused.isError, true, reviewAgent);
+    assert.match(
+      refused.content[0].text,
+      /A Threat Model or Architecture Review has one page for the whole review/,
+    );
+  }
+  assert.deepEqual(asked, [{ review: 'threat-model' }, { review: 'architecture-review' }]);
+});
+
 test(
   'the real stdio entrypoint uses an isolated fresh profile and works while its HTTP port is unavailable',
   { timeout: 15000 },
@@ -555,7 +601,7 @@ test(
     const pid = transport.pid;
     assert.ok(pid);
     assert.deepEqual(await call(client, 'list_workspaces'), []);
-    assert.equal((await call(client, 'list_agents')).length, 24);
+    assert.equal((await call(client, 'list_agents')).length, 25);
     const { sessionId } = await call(client, 'open_workspace', { repoPath: repo, confirm: true });
     assert.match(
       (await call(client, 'read_file', { sessionId, path: 'app.py' })).text,

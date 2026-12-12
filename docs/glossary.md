@@ -97,7 +97,7 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **API key**: a secret string that lets a program use your account with a provider. Treat it like a password.
 
-**Agent / specialist**: an AI reviewer with a focused job, such as the authentication reviewer or the findings triage agent. Threatlint has 24.
+**Agent / specialist**: an AI reviewer with a focused job, such as the authentication reviewer or the findings triage agent. Threatlint has 25.
 
 **Token (AI)**: a unit of text a model reads or writes, roughly three quarters of a word. Providers usually bill by tokens.
 
@@ -113,7 +113,7 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **Report**: a saved review in **Findings**, downloadable as Markdown or PDF.
 
-**One pager**: a one-page PDF summary of a single finding, for sharing with people who will not read the full report.
+**One pager**: a one-page PDF summary of a single finding, or of a whole Threat Model or Architecture Review, for sharing with people who will not read the full report.
 
 **AVIT**: a vulnerability record in ServiceNow that Threatlint can review and update.
 

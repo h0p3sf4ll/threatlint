@@ -90,3 +90,63 @@ test('a failed render blocks posting, and only a report without findings may go 
     error => error.status === 409,
   );
 });
+
+test('Given the two review agents, when their kind is read, then each names its review page and no other agent does', () => {
+  assert.equal(onePager.reviewKind('appsec-threat-modeler'), 'threat-model');
+  assert.equal(onePager.reviewKind('appsec-architecture-reviewer'), 'architecture-review');
+  for (const agentId of [
+    'appsec-fp-reviewer',
+    'appsec-code-reviewer',
+    'constructor',
+    '',
+    undefined,
+  ])
+    assert.equal(onePager.reviewKind(agentId), '', String(agentId));
+});
+
+test('Given a review kind, when the summary is rendered, then the CLI is asked for the whole review and never for a finding', async () => {
+  const seen = [];
+  const runCli = async args => {
+    seen.push(args.slice(3));
+    fs.writeFileSync(args[2], '%PDF-1.4 stub');
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  await onePager.render(EXAMPLE, { review: 'threat-model', runCli });
+  await onePager.render(EXAMPLE, { review: 'architecture-review', findingId: 'SA-001', runCli });
+  await onePager.render(EXAMPLE, { review: '--review; rm', findingId: 'FR-001', runCli });
+  assert.deepEqual(seen, [
+    ['--review', 'threat-model'],
+    ['--review', 'architecture-review'],
+    ['--finding', 'FR-001'],
+  ]);
+});
+
+// The browser decides which reports offer a whole-review page, and the Python command draws it:
+// both keep their own copy of the list, read here as text.
+test('Given the review agents, when the server, the reader and the Python page list them, then all three name the same agents and kinds', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', '..', file), 'utf8');
+  const server = [...onePager.REVIEW_AGENTS].sort();
+  const reader = /\bWHOLE_REVIEW_ONE_PAGER = new Set\(\[([^\]]*)\]\)/.exec(
+    read('web/public/workbench-reports.js'),
+  );
+  assert.ok(reader, 'workbench-reports.js lists WHOLE_REVIEW_ONE_PAGER');
+  assert.deepEqual([...reader[1].matchAll(/'([^']+)'/g)].map(match => match[1]).sort(), server);
+  const python = read('src/threatlint/review_one_pager.py');
+  const agents = /^AGENTS\b[^=\n]*=\s*\{([^}]*)\}/m.exec(python);
+  assert.ok(agents, 'review_one_pager.py defines AGENTS');
+  const constant = name => new RegExp(`^${name}\\b[^=\\n]*=\\s*"([^"]+)"`, 'm').exec(python)?.[1];
+  const entries = [...agents[1].matchAll(/["']([\w-]+)["']\s*:\s*(?:["']([\w-]+)["']|(\w+))/g)].map(
+    ([, agentId, literal, name]) => [agentId, literal || constant(name)],
+  );
+  assert.deepEqual(
+    entries.sort(([left], [right]) => left.localeCompare(right)),
+    server.map(agentId => [agentId, onePager.reviewKind(agentId)]),
+  );
+  // Which reviews with no finding still have a page: the reader offers exactly what Python draws.
+  const pythonPattern = /^_NO_MATERIAL = re\.compile\(\s*r"\(\?im\)(.+)"\s*\)/m.exec(python);
+  const readerPattern = /\bNO_MATERIAL_FINDINGS =\s*\/(.+)\/im;/.exec(
+    read('web/public/workbench-reports.js'),
+  );
+  assert.ok(pythonPattern && readerPattern, 'both files define the no-material-findings pattern');
+  assert.equal(readerPattern[1], pythonPattern[1]);
+});

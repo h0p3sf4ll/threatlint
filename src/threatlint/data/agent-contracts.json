@@ -145,6 +145,12 @@
       "inputs": "Prior findings with original IDs (specialist reports including *-Shell TS findings, SARIF, scanner JSON, detect-xshell output, ticket exports) plus source, infrastructure and deployment configuration to verify links.",
       "outputs": "Evidence-verified FC attack chains with per-link status, explicit criticality uplift, weakest-link fixes, detections, NOT RUN regression tests, and unchained findings.",
       "boundaries": "Do not invent findings or links, uplift a chain with an unverified link, run exploits, or contact live systems."
+    },
+    "appsec-architecture-reviewer": {
+      "evidenceMode": "source",
+      "inputs": "Repository source, deployment and infrastructure configuration, and the system's design documents and diagrams.",
+      "outputs": "Architecture decision; control-domain assessment with enforcement locations; SA design findings with proposed design changes and acceptance criteria.",
+      "boundaries": "Do not count a design document as an implemented control; rate unverifiable controls as such and name the evidence that would settle them."
     }
   }
 }

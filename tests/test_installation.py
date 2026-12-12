@@ -275,7 +275,7 @@ def test_given_a_declined_install_when_it_prints_its_plan_then_it_counts_every_c
     assert installation.cmd_install(args) == 1
     lines = capsys.readouterr().out.splitlines()
     assert f"  Commands    : {len(COMMAND_STEMS)} files" in lines
-    assert len(COMMAND_STEMS) == 46
+    assert len(COMMAND_STEMS) == 48
     assert not (tmp_path / ".claude").exists()
 
 

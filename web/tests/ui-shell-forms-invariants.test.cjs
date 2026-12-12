@@ -771,11 +771,61 @@ describe('Feature: the report reader links, filters and hands off findings', () 
       assert.equal(f.node('download-pdf').href, '/api/report/r1/pdf');
       assert.equal(f.node('download-pdf').textContent, '↓ PDF');
       assert.equal(f.node('download-onepager').href, '/api/report/r1/onepager');
+      assert.equal(f.node('download-onepager').title, 'One-page PDF summary of the top finding');
       const pager = descendants(f.node('report-findings'), item => item.localName === 'a');
       assert.deepEqual(
         pager.map(link => [link.textContent, link.href]),
         [['↓ One pager (PDF)', '/api/report/r1/onepager?finding=F%201']],
       );
+    },
+  );
+
+  it(
+    'Scenario: Given a saved Threat Model or Architecture Review with findings, or one that says it ' +
+      'found nothing material, when it opens, then its one pager covers the whole review and no ' +
+      'finding links a page of its own',
+    async () => {
+      const finding = { id: 'TM-001', title: 'T', severity: 'HIGH', body: 'b' };
+      for (const [agentId, findings, markdown] of [
+        ['appsec-threat-modeler', [finding], '# Threat Model'],
+        [
+          'appsec-threat-modeler',
+          [],
+          '# Threat Model\n\nNo material threats in the inspected scope.',
+        ],
+        ['appsec-architecture-reviewer', [], '# Architecture Review\n\nNo material findings.'],
+      ]) {
+        const f = await openReader({ ...REPORT, agentId, findings, markdown });
+        assert.equal(f.node('download-onepager').href, '/api/report/r1/onepager', agentId);
+        assert.equal(f.node('download-onepager').classList.contains('hidden'), false, agentId);
+        assert.equal(
+          f.node('download-onepager').title,
+          'One-page PDF summary of the whole review',
+          agentId,
+        );
+        const pager = descendants(
+          f.node('report-findings'),
+          item => item.localName === 'a' && item.textContent === '↓ One pager (PDF)',
+        );
+        assert.deepEqual(pager, [], agentId);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a saved Threat Model or Architecture Review with no finding and no "No material ' +
+      'findings" line, when it opens, then it offers no one pager, which would have nothing to show',
+    async () => {
+      for (const agentId of ['appsec-threat-modeler', 'appsec-architecture-reviewer']) {
+        const f = await openReader({
+          ...REPORT,
+          agentId,
+          findings: [],
+          markdown: '# Consolidated Security Review\n\nNo candidate findings were reported.',
+        });
+        assert.equal(f.node('download-onepager').classList.contains('hidden'), true, agentId);
+        assert.equal(f.node('download-onepager').getAttribute('href'), null, agentId);
+      }
     },
   );
 

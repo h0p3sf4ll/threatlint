@@ -206,7 +206,7 @@ const RESPONSE_CALLS = {
   },
   'lib/routes/workspace.cjs': {
     ".type('application/pdf')": 'own type: application/pdf, for the send below',
-    ".attachment(`${require('../one-pager.cjs').PREFIX}${finding.id}-threatlint-review.pdf`)":
+    '.attachment(`${onePager.PREFIX}${name}-threatlint-review.pdf`)':
       'own type: application/pdf, for the send below',
     '.send(pdf);': 'own type: application/pdf',
     'return res.download(filePath, `${name || `threatlint-${agentId}-${ts}`}.${fmt}`, {':

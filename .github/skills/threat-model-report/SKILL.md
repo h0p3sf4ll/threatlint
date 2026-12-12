@@ -1,6 +1,6 @@
 ---
 name: threat-model-report
-description: "Generate a standardized, decision-ready AppSec threat model report for source code, a feature, service, architecture, or relevant configuration. Produces a two-tier report: executive summary with risk posture and top actions, plus a full technical threat register with STRIDE/OWASP/CWE mapping, attack chains, confidence levels, and a prioritized remediation roadmap."
+description: "Generate a standardized, decision-ready AppSec threat model report for source code, a feature, service, architecture, or relevant configuration. Produces a three-tier report in the Finding Review layout: overall risk, decision and priority actions; a threat register with STRIDE/OWASP/CWE mapping and confidence levels; and an engineering action plan with attack chains and a remediation roadmap."
 disable-model-invocation: true
 argument-hint: "Source code, feature, service, repository area, or architecture to analyze"
 ---
@@ -18,31 +18,32 @@ Create a team-ready application security threat model report for the code, confi
 
 ## Required Report Structure
 
+Use the same three tiers as a Threatlint Finding Review: a decision first, then the evidence, then the plan.
+Begin with `# Threat Model: <Repo Name>` and **Date**, **Reviewed by**, **Scope**, **Revision**,
+**Design inputs** and **Threats reviewed** fields. Be concise; leave out an optional section that has nothing to say.
+Write each tier as a `## TIER N — NAME` heading and each label below in bold followed by a colon (`**Overall risk**: HIGH`), as the PDF and the one-page summary read them.
+
 ### TIER 1 — EXECUTIVE SUMMARY
 
-1. **Risk Posture** — one to two sentences: overall security maturity and the single highest-priority concern
-2. **Finding Summary** — table of severity counts broken down by CONFIRMED / PLAUSIBLE / THEORETICAL
-3. **Top Immediate Actions** — Critical and High findings only, each with one sentence of business risk and one sentence of required technical action
-4. **Regulatory and Compliance Exposure** — when evidence supports it: implicated regime, specific data type or control gap
-5. **Recommended Next Step** — the single most important decision or action the team should take this week
+- **Overall risk**: CRITICAL / HIGH / MEDIUM / LOW — the highest severity among CONFIRMED and PLAUSIBLE findings, or LOW when there are none
+- **Risk and decision**: two to four sentences: what an attacker can reach, the highest-priority concern, and the decision the team must take; with no material threat, write "No material threats in the inspected scope."
+- **Finding Summary**: table of severity counts broken down by CONFIRMED / PLAUSIBLE / THEORETICAL
+- **Priority Actions**: table of CONFIRMED and PLAUSIBLE findings, Critical and High first: priority, finding ID, required action, business impact, suggested owner, effort, acceptance criterion
 
-### TIER 2 — TECHNICAL THREAT MODEL
+### TIER 2 — DETAILED FINDINGS
 
-6. **Discovery and Scope Selection** — when scope was autonomously selected: repository inventory, candidate components ranked by risk, selected scope with rationale, excluded components
-7. **Scope and Assumptions** — reviewed components, excluded areas, numbered assumption list, unresolved unknowns
-8. **System Model** — assets with data classifications, actors with trust levels, entry points, data flows, trust boundaries, key dependencies
-9. **Threat Register** — each finding as a structured block containing:
-   - Finding ID, Severity, Confidence tier, Attacker persona
-   - STRIDE category, OWASP Top 10 mapping, CWE identifier
-   - Preconditions
-   - Step-by-step attack chain
-   - Code or configuration evidence with file:line reference
-   - Affected asset or boundary
-   - Impact and Likelihood
-   - Mitigation (smallest effective fix)
-   - Validation step
-   - Remediation effort: Immediate / Short-term / Long-term
-10. **Prioritized Remediation Roadmap** — table: Priority, Finding ID, Severity, Effort, Suggested Owner
-11. **Residual Risk and Open Questions** — THEORETICAL findings, runtime conditions that would change the risk profile, evidence needed to close open questions, excluded areas with unknown risk
+- **System Model**: short. **Scope and assumptions** with numbered assumptions [A-N]; **Crown jewels** on one line, each asset with its classification, business impact, primary threat vector, and whether its controls are commensurate; **Actors and entry points**; **Trust boundaries**; and a Mermaid data flow diagram. Discovery and scope selection, design inputs and drift, and regulatory exposure only when they apply
+- **Threat Register**: each finding as `#### [TM-NNN] — Title` with these lines:
+  - **Severity**, **Confidence**, **Location** (`path:line`), **Classification** (STRIDE; CWE; OWASP), **Persona**, **Owner**, **Effort**
+  - **Finding and impact**, **Evidence**, **Attack path**, **Assessment and alternative interpretation**
+  - For a CONFIRMED or PLAUSIBLE finding: **Proposed Fix** (PROPOSED — NOT APPLIED), **Regression Tests** (NOT RUN) and **Acceptance Criteria**. For a THEORETICAL finding, give the runtime evidence that would confirm or retire it instead of a fix
 
-State clearly when no material threats are found in the reviewed scope. Do not claim comprehensive coverage beyond the inspected evidence.
+### TIER 3 — ENGINEERING ACTION PLAN
+
+- **Control Bypass Analysis**: each defensive control, its location, the bypass path found, and feasibility
+- **Chained Attack Scenarios**: foothold → escalation → impact across findings, rated above the components only when every link is CONFIRMED or PLAUSIBLE
+- **Systemic Root Causes**, **Remediation Roadmap** and **Acceptance Matrix**
+- **Limitations and Open Questions**: THEORETICAL findings, a Runtime Blindspot for each security decision deferred to runtime configuration, excluded areas with unknown risk, and the next concrete step
+- **Suggested Focused Follow-Ups**: three to five ready-to-send prompts naming specific discovered components
+
+When no material threat is found, write "No material threats in the inspected scope." Do not claim comprehensive coverage beyond the inspected evidence.

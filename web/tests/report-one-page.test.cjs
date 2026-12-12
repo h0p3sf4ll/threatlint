@@ -7,6 +7,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { parseReport } = require('../lib/reports.cjs');
 const { primaryFinding } = require('../lib/report-one-page.cjs');
+const onePager = require('../lib/one-pager.cjs');
+const { renderConsolidated } = require('../lib/review-evidence.cjs');
 const { createWorkbench } = require('../server.js');
 const { usePython } = require('./helpers/test-python.cjs');
 
@@ -100,4 +102,130 @@ test('a saved report downloads a one-page PDF for the default or selected findin
     await workbench.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The synthetic Threat Model and Architecture Review fixtures the Python one-pager suite uses.
+const fixture = name =>
+  fs.readFileSync(path.join(__dirname, '..', '..', 'tests', 'fixtures', name), 'utf8');
+const NO_MATERIAL_FINDINGS =
+  '# AppSec Architecture Review: demo\n**Date**: 2026-12-11\n\nNo material findings in the inspected scope.\n';
+// A Threat Model run by several workers or an ensemble is saved as the consolidated report, whose
+// title and Reviewed by line name neither review type.
+const consolidated = findings =>
+  renderConsolidated({
+    agentId: 'appsec-threat-modeler',
+    participants: [{ id: 'one', provider: 'fixture', model: 'fixture' }],
+    assessments: [],
+    findings,
+    inventory: null,
+    scopePlan: { requested: 2, scopes: [] },
+  });
+const CONSOLIDATED_FINDING = {
+  id: 'OR-001',
+  title: 'Unsigned webhook reaches the ledger',
+  severity: 'HIGH',
+  confidence: 'PLAUSIBLE',
+  disposition: '',
+  status: 'requires-verification',
+  conflicts: { severity: false, confidence: false, disposition: false },
+  evidence: [{ path: 'src/webhook.js', line: 12, verified: true, quote: 'ledger.post(body)' }],
+  observations: [],
+  challenges: [],
+  assumptions: [],
+};
+
+async function reviewWorkbench(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-test-onepager-'));
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo);
+  const workbench = createWorkbench({
+    storageDir: dir,
+    integrations: { convertToPdf: async () => {} },
+  });
+  t.after(async () => {
+    await workbench.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const sessionId = workbench.store.create(repo);
+  await new Promise(resolve => workbench.server.listen(0, '127.0.0.1', resolve));
+  const { port } = workbench.server.address();
+  return async (agentId, markdown) => {
+    const report = await workbench.generateReport(agentId, markdown, sessionId);
+    return {
+      report,
+      url: `http://127.0.0.1:${port}/api/report/${sessionId}/${agentId}/${report.timestamp}/onepager`,
+    };
+  };
+}
+
+test('Given a Threat Model or Architecture Review, consolidated or not, when its one pager is downloaded, then the whole review is asked for and a finding is refused', async t => {
+  const asked = [];
+  t.mock.method(onePager, 'render', async (mdPath, options) => {
+    asked.push(options);
+    return Buffer.from('%PDF-1.4 stub');
+  });
+  const save = await reviewWorkbench(t);
+  for (const [agentId, markdown, review] of [
+    ['appsec-threat-modeler', fixture('threat-model-report.md'), 'threat-model'],
+    ['appsec-threat-modeler', consolidated([CONSOLIDATED_FINDING]), 'threat-model'],
+    [
+      'appsec-architecture-reviewer',
+      fixture('architecture-review-report.md'),
+      'architecture-review',
+    ],
+    ['appsec-architecture-reviewer', NO_MATERIAL_FINDINGS, 'architecture-review'],
+  ]) {
+    const { report, url } = await save(agentId, markdown);
+    asked.length = 0;
+    const response = await fetch(url);
+    assert.equal(response.status, 200, agentId);
+    assert.match(
+      response.headers.get('content-disposition'),
+      new RegExp(`ONE PAGER SUMMARY\\] ${agentId}-${report.timestamp}-threatlint-review\\.pdf`),
+    );
+    assert.deepEqual(asked, [{ review }], agentId);
+    for (const finding of ['TM-002', 'SA-002', 'OR-001', '']) {
+      const refused = await fetch(`${url}?finding=${finding}`);
+      assert.equal(refused.status, 400, `${agentId} ${finding}`);
+      assert.deepEqual(await refused.json(), {
+        error: 'A Threat Model or Architecture Review has one page for the whole review',
+      });
+    }
+    assert.equal(asked.length, 1, 'a refused finding renders nothing');
+  }
+});
+
+test('Given a saved Threat Model or Architecture Review, when its one pager is downloaded, then the Python command draws one page for the whole review', async t => {
+  const save = await reviewWorkbench(t);
+  for (const [agentId, markdown, title] of [
+    ['appsec-threat-modeler', fixture('threat-model-report.md'), 'Threat Model Summary'],
+    ['appsec-threat-modeler', consolidated([CONSOLIDATED_FINDING]), 'Threat Model Summary'],
+    [
+      'appsec-architecture-reviewer',
+      fixture('architecture-review-report.md'),
+      'Architecture Review Summary',
+    ],
+    ['appsec-architecture-reviewer', NO_MATERIAL_FINDINGS, 'Architecture Review Summary'],
+  ]) {
+    const { report, url } = await save(agentId, markdown);
+    const response = await fetch(url);
+    assert.equal(
+      response.status,
+      200,
+      `${agentId}: ${response.status === 200 ? '' : await response.text()}`,
+    );
+    assert.match(
+      response.headers.get('content-disposition'),
+      new RegExp(`ONE PAGER SUMMARY\\] ${agentId}-${report.timestamp}-threatlint-review\\.pdf`),
+    );
+    const pdf = Buffer.from(await response.arrayBuffer());
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+    assert.equal(pdf.toString('latin1').split('/Type /Page ').length - 1, 1);
+    assert.ok(pdf.toString('latin1').includes(title), `${agentId}: ${title}`);
+  }
+  // A consolidated review with no finding and no "No material findings" line has nothing to summarize.
+  const { url } = await save('appsec-threat-modeler', consolidated([]));
+  const empty = await fetch(url);
+  assert.equal(empty.status, 409);
+  assert.equal((await empty.json()).code, 'one_pager_no_findings');
 });

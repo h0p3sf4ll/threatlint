@@ -477,13 +477,24 @@ def _add_run_parser(sub) -> None:
 def _add_one_pager_parser(sub) -> None:
     """`threatlint one-pager REPORT OUT`."""
     p_one = sub.add_parser(
-        "one-pager", help="Write the one-page PDF summary of a Finding Review report"
+        "one-pager",
+        help="Write the one-page PDF summary of a Finding Review, Threat Model or Architecture Review",
     )
-    p_one.add_argument("report", help="Finding Review Markdown report")
+    p_one.add_argument(
+        "report", help="Finding Review, Threat Model or Architecture Review Markdown report"
+    )
     p_one.add_argument("out", help="PDF to write")
     p_one.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
-    p_one.add_argument(
+    choice = p_one.add_mutually_exclusive_group()
+    choice.add_argument(
         "--finding", default="", help="Summarize this finding ID (for example FR-001)"
+    )
+    # The kinds review_one_pager names THREAT_MODEL and ARCHITECTURE_REVIEW.
+    choice.add_argument(
+        "--review",
+        choices=("threat-model", "architecture-review"),
+        default="",
+        help="Summarize the whole report as this kind of review, whatever its header says",
     )
 
 
@@ -697,7 +708,7 @@ _COMMANDS: tuple[_Command, ...] = (
 _TOP_LEVEL_HELP: dict[str, str] = {
     "install": "Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio",
     "run": "Run an AppSec analysis with a local model or selected cloud provider",
-    "one-pager": "Write the one-page PDF summary of a Finding Review report",
+    "one-pager": "Write the one-page PDF summary of a Finding Review, Threat Model or Architecture Review",
     "list": "List bundled agents and commands",
     "uninstall": "Remove installed agents and commands",
     "guard": "Fast local secure-coding checks for IDE, AI-assistant hooks, and pre-commit",
@@ -825,9 +836,14 @@ def _cmd_sidekick(args: argparse.Namespace) -> int:
 
 
 def _cmd_one_pager(args: argparse.Namespace) -> int:
-    from threatlint.one_pager import main as one_pager  # noqa: PLC0415
+    from threatlint.review_one_pager import main as one_pager  # noqa: PLC0415
 
-    return one_pager([args.report, args.out, "--avit", args.avit, "--finding", args.finding])
+    argv = [args.report, args.out, "--avit", args.avit]
+    # Only the options given: argparse counts an empty --finding as given beside --review.
+    for flag, value in (("--finding", args.finding), ("--review", args.review)):
+        if value:
+            argv += [flag, value]
+    return one_pager(argv)
 
 
 def _cmd_sctask(args: argparse.Namespace) -> int:

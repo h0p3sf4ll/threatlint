@@ -858,5 +858,40 @@
         "description": "Use to chain existing findings into attack chains: normalize findings into preconditions and capabilities, link them within a trust boundary, verify every link in source, rate chain severity with an evidence-gated criticality uplift, and name the weakest link that breaks each chain."
       }
     ]
+  },
+  {
+    "id": "appsec-architecture-reviewer",
+    "name": "appsec-architecture-reviewer",
+    "label": "Architecture review",
+    "category": "Analysis",
+    "initials": "SA",
+    "description": "Assess where each security control is enforced and reach an architecture decision backed by the code.",
+    "deliverable": "Architecture decision, control-domain assessment, design findings with proposed changes, and acceptance criteria.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Repository source, deployment and infrastructure configuration, and the system's design documents and diagrams.",
+      "outputs": "Architecture decision; control-domain assessment with enforcement locations; SA design findings with proposed design changes and acceptance criteria.",
+      "boundaries": "Do not count a design document as an implemented control; rate unverifiable controls as such and name the evidence that would settle them."
+    },
+    "color": "#77dcc0",
+    "emoji": "SA",
+    "inputHint": "Repository source, deployment and infrastructure configuration, and the system's design documents and diagrams.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-architecture-review",
+        "name": "architecture review",
+        "description": "Use for an application security architecture review: map components, identities and trust boundaries, find where each security control is enforced, rate every control domain against the source, and reach an evidence-backed architecture decision with design-level fixes."
+      }
+    ]
   }
 ]

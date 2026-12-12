@@ -17,6 +17,14 @@
       "bytes": 1774,
       "sha256": "42431de8d7c5b9147edab8cbf1440e92638a1248e909a55cb9cd61a76ed15934"
     },
+    "src/threatlint/data/commands/architecture-review-local.md": {
+      "bytes": 1522,
+      "sha256": "7b2b408cd5489818d99f950db8883695b0f0aef95168073bbea41fb3f359800e"
+    },
+    "src/threatlint/data/commands/architecture-review.md": {
+      "bytes": 1411,
+      "sha256": "a2c015fac376218c902e27669ca17bc01c91049cd6c0042d845df9c03136341e"
+    },
     "src/threatlint/data/commands/attack-tree-local.md": {
       "bytes": 1782,
       "sha256": "4c608c03fa0aab73a89af497714845b5cdad2983cb7ce9a98e8d2f9516dde443"
@@ -170,16 +178,16 @@
       "sha256": "132f65baeeafcd502397b864c3b61ad3efc08d0c96e702b296390a50e5782c08"
     },
     "src/threatlint/data/commands/threat-model-deep.md": {
-      "bytes": 6058,
-      "sha256": "189860527ca560a0e6d61b951eaa7809e508bcd6d6c4dd651109b5c4046647e9"
+      "bytes": 6236,
+      "sha256": "9349eca0449265d95c1d97a6ceb671d20a87759829eb8d716746f86625bb89e8"
     },
     "src/threatlint/data/commands/threat-model-local.md": {
       "bytes": 2488,
       "sha256": "e4ded83268f5eca2a5fdc5f8f50ccd88186016f4b2d6e69465e73c913d453af5"
     },
     "src/threatlint/data/commands/threat-model.md": {
-      "bytes": 3395,
-      "sha256": "839603b59af661cedaf94d81eb528ac7a90dc311ac5a7a873648fd646eade618"
+      "bytes": 3568,
+      "sha256": "585dfd751dbebfc91c90baa7d7130d0047639f98df0ca0e10ce134bb5d830662"
     },
     "src/threatlint/data/commands/verify-fix.md": {
       "bytes": 3291,
