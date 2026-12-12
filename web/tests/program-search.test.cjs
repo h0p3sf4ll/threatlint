@@ -409,11 +409,11 @@ describe('Feature: the review tools and a relative PATH entry', () => {
   };
 
   for (const [start, run] of Object.entries(STARTS)) {
-    it(`Scenario: Given a first PATH entry relative to the root that holds the program when ${start} then the planted program starts`, async t => {
+    it(`Scenario: Given a first PATH entry relative to the root that holds the program when ${start} then the planted program does not start`, async t => {
       const { root, ran } = relativePathRoot(t);
       const reply = await run(root);
       require('./helpers/no-child-process.cjs').takeRefusals();
-      assert.ok(ran(reply), reply);
+      assert.ok(!ran(reply), reply);
     });
   }
 
@@ -435,9 +435,10 @@ describe('Feature: the review tools and a relative PATH entry', () => {
     );
   });
 
-  it('Scenario: Given a relative first PATH entry when the Bash and Grep tools start programs then the env each builds keeps that entry', async t => {
+  it('Scenario: Given a relative first PATH entry when the Bash and Grep tools start programs then the env each builds holds only the absolute entries', async t => {
     const { root } = scratchRoot(t);
-    withPath(t, ['rel', process.env.PATH].join(path.delimiter));
+    const absolute = process.env.PATH;
+    withPath(t, ['rel', absolute].join(path.delimiter));
     const modulePath = require.resolve('../lib/tools.cjs');
     const childProcess = require('node:child_process');
     const original = childProcess.execFile;
@@ -458,14 +459,15 @@ describe('Feature: the review tools and a relative PATH entry', () => {
     await recorded.executeTool('Bash', { command: 'git status' }, root);
     await recorded.executeTool('Grep', { pattern: 'token' }, root);
     assert.deepEqual(
-      calls.map(env => env.PATH.split(path.delimiter)[0]),
-      ['rel', 'rel', 'rel'],
+      calls.map(env => env.PATH),
+      [absolute, absolute, absolute],
     );
   });
 
-  it('Scenario: Given a relative first PATH entry when the git builder starts git and icacls then the env each gets keeps that entry', async t => {
+  it('Scenario: Given a relative first PATH entry when the git builder starts git and icacls then the env each gets holds only the absolute entries in every case', async t => {
     const { root } = scratchRoot(t);
-    withPath(t, ['rel', process.env.PATH].join(path.delimiter));
+    const absolute = process.env.PATH;
+    withPath(t, ['rel', absolute].join(path.delimiter));
     const childProcess = require('node:child_process');
     const seen = [];
     t.mock.method(childProcess, 'execFile', (file, args, options, callback) => {
@@ -481,7 +483,11 @@ describe('Feature: the review tools and a relative PATH entry', () => {
     assert.equal(await gitShadow.listIndex(root), null);
     gitShadow.protectFolder(root);
     assert.equal(seen.length, 3);
-    for (const env of seen) assert.equal(env.PATH.split(path.delimiter)[0], 'rel');
+    for (const env of seen) {
+      const names = Object.keys(env).filter(name => name.toUpperCase() === 'PATH');
+      assert.ok(names.includes('PATH'));
+      for (const name of names) assert.equal(env[name], absolute, name);
+    }
   });
 });
 
@@ -503,14 +509,55 @@ describe('Feature: loading program-search.cjs and PATH', () => {
     return JSON.parse(child.stdout.trim().split('\n').at(-1));
   }
 
-  it('Scenario: Given PATH with relative and empty entries when the module loads in a fresh node child then PATH is left as it is', () => {
+  it('Scenario: Given PATH with relative and empty entries when the module loads in a fresh node child then only the absolute entry is left', () => {
     const absolute = path.join(os.tmpdir(), 'made-up-threatlint-program-folder');
     const value = ['rel', '', absolute, '.'].join(path.delimiter);
-    assert.equal(pathAfterLoading(value), value);
+    assert.equal(pathAfterLoading(value), absolute);
   });
 
-  it('Scenario: Given PATH with relative entries only when the module loads in a fresh node child then PATH is left as it is', () => {
+  it('Scenario: Given PATH with relative entries only when the module loads in a fresh node child then PATH is removed', () => {
     const value = ['.', RELATIVE_FOLDER, ''].join(path.delimiter);
-    assert.equal(pathAfterLoading(value), value);
+    assert.equal(pathAfterLoading(value), null);
+  });
+});
+
+describe('Feature: PATH keeps only its absolute entries, on either system reading', () => {
+  const { absolutePath, keepAbsolutePath } = require(MODULE);
+  // The misspelt entry a user PATH can hold: %USERPOFILE% is no variable, so it never expands and
+  // is read as a folder below the working folder.
+  const MISSPELT = '%USERPOFILE%\\AppData\\Local\\Programs\\Python\\Python313\\';
+  // The rows of tests/fixtures/path-entries.json (its "about" says how they are read): on Windows
+  // a double quote at either end of an entry is not part of the folder (libuv reads the entry
+  // without it), so the entry counts by the text inside; a single quote is part of the name. The
+  // value is split at every ';', inside quotes too.
+  const { rows } = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'path-entries.json'), 'utf8'),
+  );
+
+  for (const { system, path: value, kept } of rows) {
+    it(`Scenario: Given the ${system} PATH ${JSON.stringify(value)} when its absolute entries are kept then ${JSON.stringify(kept)} is left`, () => {
+      assert.equal(absolutePath(value, system), kept);
+    });
+  }
+
+  it('Scenario: Given Windows and PATH in another case when the env is cleaned then that name is cleaned in place and removed when nothing is left', () => {
+    const env = { Path: `${MISSPELT};C:\\bin`, Other: 'rel' };
+    assert.equal(keepAbsolutePath(env, 'win32'), env);
+    assert.deepEqual(env, { Path: 'C:\\bin', Other: 'rel' });
+    const relative = { PATH: '.;rel' };
+    assert.deepEqual(keepAbsolutePath(relative, 'win32'), {});
+    const empty = { path: '' };
+    assert.deepEqual(keepAbsolutePath(empty, 'win32'), {});
+  });
+
+  it('Scenario: Given macOS or Linux when the env is cleaned then only PATH in its own case is cleaned', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const env = { PATH: '/usr/bin:rel:', Path: 'rel', OTHER: '.' };
+      keepAbsolutePath(env, platform);
+      assert.deepEqual(env, { PATH: '/usr/bin', Path: 'rel', OTHER: '.' });
+      assert.deepEqual(keepAbsolutePath({ PATH: '' }, platform), {});
+      const absolute = { PATH: '/usr/bin:/bin' };
+      assert.deepEqual(keepAbsolutePath(absolute, platform), { PATH: '/usr/bin:/bin' });
+    }
   });
 });

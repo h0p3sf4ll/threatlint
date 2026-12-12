@@ -4,7 +4,7 @@
  * What a program the Workbench starts may pick up from a working folder, settled once for the
  * whole process. Every Node entry point requires this file before anything else, and the closed
  * list in web/tests/program-search.test.cjs fails when one does not (docs/development.md, "Start
- * programs from PATH only"). Loading it changes the process environment in two ways:
+ * programs from PATH only"). Loading it changes the process environment in three ways:
  *
  * - Windows only: a program started by its bare name ('git', 'py') is looked for in the working
  *   folder before PATH, so a reviewed repository that holds its own git.exe would have that file
@@ -25,6 +25,19 @@
  *   the sources for it), so every child, inherited or copied, gets the cleaned value. The
  *   Workbench's own Python children still find the package: python-cli.cjs puts its absolute
  *   folder first.
+ * - Every system: PATH keeps only its absolute entries by the same rule, and is removed when none
+ *   is left. libuv looks for a program named without a folder in the child's PATH (on Windows in
+ *   this process's when the child's env has none) and joins a relative or empty entry to the
+ *   child's working folder, which for the review tools is the reviewed repository: a first entry
+ *   such as rel\bin, ".", an empty one, or a misspelt %VARIABLE% folder that never expands, would
+ *   start the grep or git the repository holds there. The children's own children (a decompressor
+ *   that file -z starts, git's helpers) search the PATH they inherit the same way. On Windows a
+ *   double quote at either end of an entry is not part of its folder, as libuv reads it, so such an
+ *   entry counts by the text inside; a single quote is part of a name. The review tools clean PATH
+ *   again in each environment they write for a child (keepAbsolutePath), in case something changed
+ *   it since. Removed rather than left empty: an empty PATH is one empty entry, the working folder,
+ *   for a POSIX reader (libuv on macOS and Linux, an MSYS2 program on Windows), while without one
+ *   each reader takes its own default folders.
  */
 const path = require('node:path');
 
@@ -66,6 +79,42 @@ function absolutePythonPath(value, platform = process.platform) {
 }
 
 /**
+ * Whether absolutePath keeps a PATH entry: an absolute one (isAbsoluteEntry), on Windows also once a
+ * double quote at either end is set aside, which libuv reads the entry without.
+ */
+function isKeptPathEntry(entry, platform) {
+  const folder = platform === 'win32' ? entry.replace(/^"/, '').replace(/"$/, '') : entry;
+  return isAbsoluteEntry(folder, platform);
+}
+
+/**
+ * The entries of a PATH value on platform that name the same folder whatever the reader's working
+ * folder, joined, in order and as written; the value itself when every entry does, '' when none
+ * does. Split at every separator, inside quotes too, as CreateProcess and the C libraries read it.
+ */
+function absolutePath(value, platform = process.platform) {
+  const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
+  const text = String(value ?? '');
+  const entries = text.split(delimiter);
+  const kept = entries.filter(entry => isKeptPathEntry(entry, platform));
+  return kept.length === entries.length ? text : kept.join(delimiter);
+}
+
+/**
+ * Keeps only the absolute entries of PATH in env, in place (in any case on Windows), and removes it
+ * when none is left; a value whose entries are all absolute is not touched. Returns env.
+ */
+function keepAbsolutePath(env, platform = process.platform) {
+  for (const name of Object.keys(env)) {
+    if (platform === 'win32' ? name.toUpperCase() !== 'PATH' : name !== 'PATH') continue;
+    const kept = absolutePath(env[name], platform);
+    if (!kept) delete env[name];
+    else if (kept !== env[name]) env[name] = kept;
+  }
+  return env;
+}
+
+/**
  * Keeps only the absolute entries of PYTHONPATH in env, in place (in any case on Windows), and
  * removes it when none is left; a value that is already absolute is not touched. Returns env.
  */
@@ -84,11 +133,14 @@ function keepAbsolutePythonPath(env, platform = process.platform) {
 if (process.platform === 'win32' && process.env[VARIABLE] === undefined)
   process.env[VARIABLE] = '1';
 keepAbsolutePythonPath(process.env);
+keepAbsolutePath(process.env);
 
 module.exports = {
   VARIABLE,
   withProgramSearch,
   absolutePythonPath,
   keepAbsolutePythonPath,
+  absolutePath,
+  keepAbsolutePath,
   isAbsoluteEntry,
 };

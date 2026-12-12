@@ -368,6 +368,33 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
 
+`PATH` keeps only its absolute entries, by the rule of `PYTHONPATH` above.
+A relative or empty entry (`.`, `rel\bin`, a leading, doubled or trailing
+separator, or a misspelt `%VARIABLE%` folder that never expands) names a
+folder below whatever folder its reader works in, the reviewed repository for
+the review tools, so a repository that holds `rel\bin\git.exe` would have it
+run as soon as a tool starts `git` while such an entry comes first. The
+Workbench's programs look a bare name up in the child's `PATH` (libuv joins a
+relative entry to the child's working folder), and so do their own children
+(a decompressor `file -z` starts, git's helpers). Loading
+`web/lib/program-search.cjs` keeps only the absolute entries of `PATH` in the
+process environment, in any case on Windows, and removes it when none is
+left; a value whose entries are all absolute stays as it is. On Windows a
+double quote at either end of an entry is set aside before the check, since
+libuv reads the entry without it; a single quote is part of a name, and the
+value is split at every `;`, inside quotes too
+(`tests/fixtures/path-entries.json` holds the values the rule is checked
+against). Removed rather than left empty: an empty `PATH` is one empty entry,
+the working folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2
+program on Windows), while without one each reader takes its own default
+folders (libuv on Windows takes the Workbench's own `PATH`, which loading the
+module cleaned). The review tools (`web/lib/tools.cjs`,
+`web/lib/git-shadow.cjs`) clean `PATH` again in every environment they write
+for a child (`keepAbsolutePath`), in case something changed it since. A
+program no absolute entry holds is not found, and the reply is libuv's own
+(`spawn git ENOENT`). An absolute entry that names a folder inside the
+reviewed repository is still searched.
+
 ## The git environment of the review tools
 
 A reviewed folder can bring its own `.git` (a downloaded or unpacked folder),

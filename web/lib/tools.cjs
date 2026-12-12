@@ -6,7 +6,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { parse } = require('shell-quote');
 const { minimatch } = require('minimatch');
-const { withProgramSearch } = require('./program-search.cjs');
+const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
 const { WINDOWS_DRIVE, windowsReading, windowsDriveRelative } = require('./windows-paths.cjs');
 const execFileAsync = promisify(execFile);
 
@@ -527,6 +527,16 @@ const quoteWindowsArgument = arg =>
   `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
 
 /**
+ * The environment the tools write for a child: the program-search variable on Windows
+ * (withProgramSearch) and only the absolute PATH entries (keepAbsolutePath). Loading
+ * program-search.cjs cleaned this process's PATH; it is cleaned again here in case something changed
+ * it since, because libuv joins a relative entry to the child's working folder, the reviewed root.
+ */
+function childEnvironment(env) {
+  return keepAbsolutePath(withProgramSearch(env));
+}
+
+/**
  * Every program the tools start, started the same way. On Windows a program reads its own command
  * line, and an MSYS2 or Cygwin build (Git for Windows' cat, grep, sort and the rest) strips single
  * quotes, expands braces, wildcards and a leading ~, and reads more arguments from the file a word
@@ -658,7 +668,7 @@ async function grepBatches(root, flags, pattern, files, gitDir, index = 0, resul
       maxBuffer: 1024 * 1024,
       windowsHide: true,
       env: gitEnvironment({
-        ...withProgramSearch({
+        ...childEnvironment({
           PATH: process.env.PATH,
           HOME: process.env.HOME,
           LANG: 'en_US.UTF-8',
@@ -889,7 +899,7 @@ async function bashTool(root, input) {
     return 'Error: command not permitted; use one read-only command without shell operators';
   verifyCommandPaths(root, parsed.program, parsed.args);
   const args = parsed.program === 'git' ? gitArguments(parsed.args) : parsed.args;
-  const env = withProgramSearch({
+  const env = childEnvironment({
     PATH: process.env.PATH,
     HOME: process.env.HOME,
     LANG: 'en_US.UTF-8',
