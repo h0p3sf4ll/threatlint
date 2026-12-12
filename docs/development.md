@@ -1108,15 +1108,16 @@ before any call follows the link, whatever lies beyond: `cat jx`, where jx is
 a link to a missing folder outside, and a word that leaves through a link and
 comes back (`cat jx/../repo/src/a.txt`) are refused too. A walk that steps out
 on the word's own text counts that step and stops, and the checks on the text
-decide the word. Only such a path is looked up outside the folder, uncounted:
-on Windows by the share walk, which goes on beyond the folder (so that no
-later call follows a link there to a share) on a bound of its own of 4,096
-lookups and refuses a path that comes back into the folder, by its path or by
-another name for the root, and by the system's own walk when the existence of
-such a path is asked. A word holding `/` is a path whatever exists, so the
-Workbench does not ask its existence to decide that. The command line answers
-its budget and a link out of the folder with one refusal, so its count tells
-nothing. The honest commands of the
+decide the word. Only on Windows is such a path looked up outside the folder,
+uncounted and besides the 8,192: by the share walk, which goes on beyond the
+folder (so that no later call follows a link there to a share) on a bound of
+its own of 4,096 lookups and refuses a path that comes back into the folder,
+by its path or by another name for the root, and by the system's own walk when
+the existence of a word without `/` that leaves the folder on its text is
+asked (`C:\x`), along the links the share walk followed (at most 32 a word).
+A word holding `/` is a path whatever exists, so the Workbench does not ask
+its existence to decide that. The command line is as before: it answers its
+budget and a link out with one refusal. The honest commands of the
 review corpus count at most 150 (1,972 commands, both runtimes, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
