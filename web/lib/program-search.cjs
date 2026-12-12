@@ -33,11 +33,13 @@
  *   start the grep or git the repository holds there. The children's own children (a decompressor
  *   that file -z starts, git's helpers) search the PATH they inherit the same way. On Windows a
  *   double quote at either end of an entry is not part of its folder, as libuv reads it, so such an
- *   entry counts by the text inside; a single quote is part of a name. The review tools clean PATH
- *   again in each environment they write for a child (keepAbsolutePath), in case something changed
- *   it since. Removed rather than left empty: an empty PATH is one empty entry, the working folder,
- *   for a POSIX reader (libuv on macOS and Linux, an MSYS2 program on Windows), while without one
- *   each reader takes its own default folders.
+ *   entry counts by the text inside, and an entry that opens a double quote without closing it is
+ *   dropped, since libuv would read the entries after it as part of it; a single quote is part of a
+ *   name. The review tools clean PATH again in each environment they write for a child
+ *   (keepAbsolutePath), in case something changed it since. Removed rather than left empty: an
+ *   empty PATH is one empty entry, the working folder, for a POSIX reader (libuv on macOS and
+ *   Linux, an MSYS2 program on Windows), while without one each reader takes its own default
+ *   folders.
  */
 const path = require('node:path');
 
@@ -80,11 +82,14 @@ function absolutePythonPath(value, platform = process.platform) {
 
 /**
  * Whether absolutePath keeps a PATH entry: an absolute one (isAbsoluteEntry), on Windows also once a
- * double quote at either end is set aside, which libuv reads the entry without.
+ * double quote at either end is set aside, which libuv reads the entry without. On Windows an entry
+ * that opens a double quote and does not close it is never kept: libuv reads such an entry on across
+ * every ';' up to the closing quote or the end of the value, so the entries after it would be lost.
  */
 function isKeptPathEntry(entry, platform) {
-  const folder = platform === 'win32' ? entry.replace(/^"/, '').replace(/"$/, '') : entry;
-  return isAbsoluteEntry(folder, platform);
+  if (platform !== 'win32') return isAbsoluteEntry(entry, platform);
+  if (entry.startsWith('"') && (entry.length < 2 || !entry.endsWith('"'))) return false;
+  return isAbsoluteEntry(entry.replace(/^"/, '').replace(/"$/, ''), platform);
 }
 
 /**

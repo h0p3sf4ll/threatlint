@@ -528,8 +528,9 @@ describe('Feature: PATH keeps only its absolute entries, on either system readin
   const MISSPELT = '%USERPOFILE%\\AppData\\Local\\Programs\\Python\\Python313\\';
   // The rows of tests/fixtures/path-entries.json (its "about" says how they are read): on Windows
   // a double quote at either end of an entry is not part of the folder (libuv reads the entry
-  // without it), so the entry counts by the text inside; a single quote is part of the name. The
-  // value is split at every ';', inside quotes too.
+  // without it), so the entry counts by the text inside, and an entry that opens a double quote
+  // without closing it is never kept; a single quote is part of the name. The value is split at
+  // every ';', inside quotes too.
   const { rows } = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'path-entries.json'), 'utf8'),
   );

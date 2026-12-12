@@ -381,7 +381,9 @@ relative entry to the child's working folder), and so do their own children
 process environment, in any case on Windows, and removes it when none is
 left; a value whose entries are all absolute stays as it is. On Windows a
 double quote at either end of an entry is set aside before the check, since
-libuv reads the entry without it; a single quote is part of a name, and the
+libuv reads the entry without it, and an entry that opens a double quote
+without closing it is dropped, since libuv would read the entries after it as
+part of it; a single quote is part of a name, and the
 value is split at every `;`, inside quotes too
 (`tests/fixtures/path-entries.json` holds the values the rule is checked
 against). Removed rather than left empty: an empty `PATH` is one empty entry,
