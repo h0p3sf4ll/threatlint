@@ -681,6 +681,33 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   );
 
   it(
+    'Scenario: Given a git word whose part after a colon names a drive path outside the folder ' +
+      'when Bash checks it then the outside refusal answers before anything outside the folder ' +
+      'is looked up, on every system',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of ['git show HEAD:Z:/x/y', "git ls-files ':!Z:/x/y'"])
+        assert.deepEqual(
+          await verdict(repo, command, { recorded: true }),
+          { verdict: 'outside', outside: [] },
+          command,
+        );
+    },
+  );
+
+  it(
+    'Scenario: Given a git command with a part after a colon through a link in the folder to a ' +
+      'folder outside it, and a later part outside the folder on its text, when Bash checks it ' +
+      'then the outside refusal answers: every part is read on its text before any link is walked',
+    async t => {
+      const { top, repo } = fixture(t);
+      fs.symlinkSync(path.join(top, 'outside'), path.join(repo, 'lnk'), 'junction');
+      assert.equal(await verdict(repo, 'git show HEAD:lnk/secret.txt HEAD:/x/y'), 'outside');
+      assert.equal(await verdict(repo, 'git show HEAD:lnk/secret.txt HEAD:src/a.txt'), 'escapes');
+    },
+  );
+
+  it(
     'Scenario: Given a git option whose value holds more than 64 colons when Bash checks it then ' +
       'git starts: the colons of words the colon rule does not judge are not counted',
     async t => {

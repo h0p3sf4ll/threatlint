@@ -619,6 +619,28 @@ def test_given_git_words_that_hold_65_colons_in_all_when_validated_with_a_forced
     assert part not in text_reading.asked, text_reading.asked
 
 
+def _asked_inside(asked: str, root: str, windows: bool) -> bool:
+    """Whether a path a stand-in was asked about is inside the root given as text (a Path of the
+    POSIX reading is spelled with backslashes on a Windows host)."""
+    if windows:
+        return PureWindowsPath(asked).is_relative_to(root)
+    return PurePosixPath(asked.replace("\\", "/")).is_relative_to(root)
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_a_git_word_whose_part_after_a_colon_names_a_drive_path_outside_a_root_given_as_text_when_validated_with_a_forced_reading_then_the_outside_refusal_answers_before_anything_outside_the_folder_is_looked_up(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    for command in ("git show HEAD:Z:/x/y", "git ls-files ':!Z:/x/y'"):
+        text_reading.asked.clear()
+        assert _verdict(root, command) == "outside", command
+        assert all(_asked_inside(asked, root, windows) for asked in text_reading.asked), (
+            command,
+            text_reading.asked,
+        )
+
+
 def test_given_a_git_option_whose_value_holds_more_than_64_colons_when_validated_then_it_runs_as_the_colons_of_words_the_colon_rule_does_not_judge_are_not_counted(
     folder,
 ):

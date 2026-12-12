@@ -683,28 +683,60 @@ def _git_colon_words(words: list[str]) -> list[str]:
 def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     """Refuse a git command when a part of its words after a colon (_git_colon_path_parts),
     judged as the path word of a program other than git, is not a path inside the root, whatever
-    it looks like and whether or not it exists: on Windows a share, namespace, device or
-    drive-relative part on its text before anything looks a part up, then a part through a link
-    that leads to one, a rooted part and one that climbs above the drive or share root; on every
-    system one outside the root, links followed. The whole word was judged as before. Words that
-    hold more than _GIT_COLON_LIMIT colons in all are refused before any part is built. The
-    Workbench's verifyGitColonParts refuses the same."""
+    it looks like and whether or not it exists. Words that hold more than _GIT_COLON_LIMIT colons
+    in all are refused before any part is built. Every part is then judged on its text alone, and
+    the first refused ends the check before anything looks any part up: on Windows a share,
+    namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
+    share root; on every system one outside the root (_colon_part_inside_on_text). Only then are
+    the parts' links walked: on Windows one that leads to a share first, then on every system one
+    that leads outside the root. The whole word was judged as before. The Workbench's
+    verifyGitColonParts refuses the same."""
     if args[0] != "git":
         return
     if sum(word.count(":") for word in _git_colon_words(args[2:])) > _GIT_COLON_LIMIT:
         raise ValueError(_OUTSIDE)
-    parts = _git_colon_path_parts(args[2:])
-    if _WINDOWS and any(_windows_refused(part) or _windows_drive_relative(part) for part in parts):
-        raise ValueError(_OUTSIDE)
-    for part in parts:
+    forms: list[str] = []
+    for part in _git_colon_path_parts(args[2:]):
         form = part
         if _WINDOWS:
+            if (
+                _windows_refused(part)
+                or _windows_drive_relative(part)
+                or _windows_rooted_without_drive(part)
+                or _windows_climbs_above_volume(repo_root, part)
+            ):
+                raise ValueError(_OUTSIDE)
             form = _windows_reading(repo_root, part) or part
-            if _windows_link_reaches_share(repo_root, form):
-                raise ValueError(_OUTSIDE)
-            if _windows_rooted_without_drive(part) or _windows_climbs_above_volume(repo_root, part):
-                raise ValueError(_OUTSIDE)
+        if not _colon_part_inside_on_text(repo_root, form):
+            raise ValueError(_OUTSIDE)
+        forms.append(form)
+    if _WINDOWS and any(_windows_link_reaches_share(repo_root, form) for form in forms):
+        raise ValueError(_OUTSIDE)
+    for form in forms:
         _repository_path(repo_root, form)
+
+
+def _colon_part_inside_on_text(repo_root: str, form: str) -> bool:
+    """Whether the path of a part after a colon is inside the root on its text alone, "." and
+    ".." applied to the names as written, as the Workbench's verifyGitColonParts decides with
+    path.resolve; _repository_path then decides with the links followed."""
+    if _WINDOWS:
+        root = ntpath.normpath(repo_root).lower()
+        full = ntpath.normpath(ntpath.join(repo_root, form)).lower()
+        return full == root or full.startswith(root.rstrip("\\") + "\\")
+
+    def names(path: str) -> list[str]:
+        kept: list[str] = []
+        for name in path.split("/"):
+            if name == "..":
+                kept = kept[:-1]
+            elif name not in ("", "."):
+                kept.append(name)
+        return kept
+
+    root_names = names(repo_root)
+    full_names = names(form if form.startswith("/") else f"{repo_root}/{form}")
+    return full_names[: len(root_names)] == root_names
 
 
 def _harden_git(args: list[str]) -> list[str]:

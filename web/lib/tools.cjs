@@ -927,24 +927,34 @@ function colonPathParts(word) {
 /**
  * Refuses a git command when a part of its words after a colon (gitColonPathParts), judged as the
  * path word of a program other than git in verifyCommandPaths, is not a path inside the root,
- * whatever it looks like and whether or not it exists: on Windows a share, namespace, device or
- * drive-relative part on its text before anything looks a part up, then a part through a link that
- * leads to one, a rooted part and one that climbs above the drive or share root; on every system
- * one outside the root, and one whose links lead outside it. The whole word is judged as before.
- * Words that hold more than GIT_COLON_LIMIT colons in all are refused before any part is built.
- * agent_tools.py _check_git_colon_parts refuses the same.
+ * whatever it looks like and whether or not it exists. Words that hold more than GIT_COLON_LIMIT
+ * colons in all are refused before any part is built. Every part is then judged on its text alone,
+ * and the first refused ends the check before anything looks any part up: on Windows a share,
+ * namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
+ * share root; on every system one outside the root. Only then are the parts' links walked: on
+ * Windows one that leads to a share first, then on every system one that leads outside the root.
+ * The whole word is judged as before. agent_tools.py _check_git_colon_parts refuses the same.
  */
 function verifyGitColonParts(repoPath, words) {
   const windows = process.platform === 'win32';
   const colons = gitColonWords(words).reduce((sum, word) => sum + word.split(':').length - 1, 0);
   if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
-  const parts = gitColonPathParts(words);
-  const readings = parts.map(part =>
-    windows
+  const readings = gitColonPathParts(words).map(part => {
+    const reading = windows
       ? !windowsDriveRelative(part) && windowsReading(repoPath, part)
-      : { form: part, walk: part },
-  );
-  if (!readings.every(Boolean)) throw new Error('Command path is outside the repository');
+      : { form: part, walk: part };
+    if (
+      !reading ||
+      (windows &&
+        (windowsRootedWithoutDrive(part) ||
+          windowsClimbsAboveVolume(repoPath, part) ||
+          windowsClimbsAboveVolume(repoPath, reading.walk))) ||
+      !inside(repoPath, path.resolve(repoPath, reading.form)) ||
+      !inside(repoPath, path.resolve(repoPath, reading.walk))
+    )
+      throw new Error('Command path is outside the repository');
+    return reading;
+  });
   if (
     windows &&
     readings.some(
@@ -955,18 +965,9 @@ function verifyGitColonParts(repoPath, words) {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  for (const [index, { form, walk }] of readings.entries()) {
-    if (
-      windows &&
-      (windowsRootedWithoutDrive(parts[index]) ||
-        windowsClimbsAboveVolume(repoPath, parts[index]) ||
-        windowsClimbsAboveVolume(repoPath, walk))
-    )
-      throw new Error('Command path is outside the repository');
+  for (const { form, walk } of readings) {
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
-    if (!inside(repoPath, resolved) || !inside(repoPath, walked))
-      throw new Error('Command path is outside the repository');
     if (
       !inside(repoPath, openedPath(repoPath, walk)) ||
       (walked !== resolved &&

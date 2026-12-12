@@ -989,9 +989,14 @@ a path word of a program other than git gets, whether or not it looks like a
 path or exists: it is refused outside the folder, its links walked, and on
 Windows a share, namespace, device or drive-relative part is refused on its
 text before anything looks a part up, as are a rooted part and one that
-climbs above the drive or share root. The whole word is judged as before. A
+climbs above the drive or share root. Every part is judged on its text first,
+outside the folder included (`_colon_part_inside_on_text` in the command
+line), and the first part refused there ends the check before anything looks
+any part up, so `git show HEAD:Z:/x/y` no longer looks up `Z:\x`; only then
+are the parts' links walked. The whole word is judged as before. A
 refused part gets the refusal an outside path gets (in the Workbench, the
-link refusal when a link on its way leads outside). Honest words keep running
+link refusal when a link on its way leads outside, unless another part of the
+command is refused on its text). Honest words keep running
 (`HEAD:src/a.txt`, `:0:src/a.txt`, `::src/a.txt`, `':/fix bug'`,
 `'HEAD@{2026-01-01 10:00}'`, `--format=%h:%s`, `--grep=http://x`,
 `-e 'a:b'`). The interim cost, until git's own words get a table: a word of
