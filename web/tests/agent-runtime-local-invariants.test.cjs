@@ -897,14 +897,19 @@ describe('Feature: the two CLI children use different environment policies', () 
     OPENAI_API_KEY: 'sk-openai-fixture',
     CUSTOM_PARENT_SETTING: 'custom',
   };
+  // Both keep only the absolute PATH entries on this system (lib/program-search.cjs): on Windows
+  // /usr/bin is not one, so PATH is the System32 folder there.
+  const { absolutePath } = require('../lib/program-search.cjs');
 
   it(
     'Scenario: Given one parent environment when Claude Code builds its child environment then ' +
-      'only the provider denylist is removed',
+      'only the provider denylist is removed (and PATH and on Windows the program-search variable ' +
+      'follow lib/program-search.cjs)',
     () => {
-      const expected = { ...parent };
+      const expected = { ...parent, PATH: absolutePath(parent.PATH) };
       delete expected.ANTHROPIC_API_KEY;
       delete expected.AWS_BEARER_TOKEN_BEDROCK;
+      for (const name of PROGRAM_SEARCH) expected[name] = '1';
       assert.deepEqual(claudeCode.childEnv(parent), expected);
     },
   );
@@ -914,7 +919,7 @@ describe('Feature: the two CLI children use different environment policies', () 
       'only allowlisted string values (and on Windows the program-search variable) remain',
     () => {
       assert.deepEqual(codex.childEnv({ ...parent, TMPDIR: undefined }), {
-        PATH: '/usr/bin',
+        PATH: absolutePath('/usr/bin'),
         HOME: '/home/reviewer',
         CODEX_HOME: '/home/reviewer/.codex',
         HTTPS_PROXY: 'http://proxy.test:8080',
@@ -951,12 +956,12 @@ describe('Feature: the CLI child environments match variable names as the platfo
     assert.equal(env.PATH, '/usr/bin');
   });
 
-  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key is removed and the rest is kept as spelled', () => {
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key is removed and the rest is kept as spelled, beside the program-search variable', () => {
     const env = claudeCode.childEnv(
       { ...explorer, Anthropic_Api_Key: 'sk-ant-fixture', aws_bearer_token_bedrock: 'b-fixture' },
       'win32',
     );
-    assert.deepEqual(env, explorer);
+    assert.deepEqual(env, { ...explorer, NoDefaultCurrentDirectoryInExePath: '1' });
   });
 
   it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for linux then it is a different variable and is kept', () => {

@@ -408,7 +408,11 @@ below `windir` (each only when written with a drive letter and a separator),
 else `C:\Windows\System32` (`windowsSystemFolder`), and in the command line
 the folder `GetSystemDirectoryW` answers. The review tools (`web/lib/tools.cjs`,
 `web/lib/git-shadow.cjs`) clean `PATH` again in every environment they write
-for a child (`keepAbsolutePath`), in case something changed it since. A
+for a child (`keepAbsolutePath`), in case something changed it since, and so
+do the Claude Code and Codex adapters in the environment of the CLI each
+starts in the reviewed repository (`childEnv` in `web/lib/claude-code.cjs`
+and `web/lib/codex.cjs`), which on Windows also holds
+`NoDefaultCurrentDirectoryInExePath` whatever environment the caller gives. A
 program no absolute entry holds is not found, and the reply is libuv's own
 (`spawn git ENOENT`). An absolute entry that names a folder inside the
 reviewed repository is still searched.

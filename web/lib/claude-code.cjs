@@ -100,16 +100,20 @@ function executable({ env = process.env, home = os.homedir() } = {}) {
 // the user's claude.ai login and reports "not signed in". Settings-file overrides are already excluded from runs by
 // --restricted, which ignores user, project, and local settings.
 // On Windows a variable name matches in any case (Anthropic_Api_Key is ANTHROPIC_API_KEY to the CLI).
+// The CLI starts in the reviewed repository and starts programs there by their bare names, so its
+// env holds only the absolute PATH entries and, on Windows, NoDefaultCurrentDirectoryInExePath
+// (program-search.cjs), whatever env the caller gives.
 function childEnv(env = process.env, platform = process.platform) {
+  const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
   const copy = { ...env };
   const stripped = [...STRIPPED_ENV, 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST'];
   if (platform !== 'win32') {
     for (const name of stripped) delete copy[name];
-    return copy;
+    return keepAbsolutePath(withProgramSearch(copy, platform), platform);
   }
   const upper = new Set(stripped.map(name => name.toUpperCase()));
   for (const name of Object.keys(copy)) if (upper.has(name.toUpperCase())) delete copy[name];
-  return copy;
+  return keepAbsolutePath(withProgramSearch(copy, platform), platform);
 }
 
 /** { installed, loggedIn, authMethod, source } from `claude auth status`; never throws. */

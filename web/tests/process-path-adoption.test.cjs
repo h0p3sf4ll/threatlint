@@ -99,36 +99,39 @@ describe('Feature: the PATH the Workbench extends', () => {
 });
 
 describe('Feature: the environment each model adapter gives the CLI it starts in the reviewed repository', () => {
-  it('Scenario: Given Windows and a parent Path whose first entry is relative when Claude Code builds its env then the entry stays and the program-search variable is missing', () => {
-    assert.deepEqual(claudeCode.childEnv({ Path: 'rel;C:\\a' }, 'win32'), { Path: 'rel;C:\\a' });
-  });
-
-  it('Scenario: Given macOS or Linux and a parent PATH whose first entry is relative when Claude Code builds its env then the entry stays', () => {
-    for (const platform of ['darwin', 'linux'])
-      assert.deepEqual(
-        claudeCode.childEnv({ PATH: 'rel:/usr/bin' }, platform),
-        { PATH: 'rel:/usr/bin' },
-        platform,
-      );
-  });
-
-  it('Scenario: Given Windows and a parent Path whose first entry is relative when Codex builds its env then the entry stays beside the program-search variable', () => {
-    assert.deepEqual(codex.childEnv({ Path: 'rel;C:\\a' }, 'win32'), {
-      Path: 'rel;C:\\a',
+  it('Scenario: Given Windows and a parent Path whose first entry is relative when Claude Code builds its env then only the absolute entry is left, beside the program-search variable', () => {
+    assert.deepEqual(claudeCode.childEnv({ Path: 'rel;C:\\a' }, 'win32'), {
+      Path: 'C:\\a',
       [VARIABLE]: '1',
     });
   });
 
-  it('Scenario: Given macOS or Linux and a parent PATH whose first entry is relative when Codex builds its env then the entry stays', () => {
+  it('Scenario: Given macOS or Linux and a parent PATH whose first entry is relative when Claude Code builds its env then only the absolute entry is left', () => {
     for (const platform of ['darwin', 'linux'])
       assert.deepEqual(
-        codex.childEnv({ PATH: 'rel:/usr/bin' }, platform),
-        { PATH: 'rel:/usr/bin' },
+        claudeCode.childEnv({ PATH: 'rel:/usr/bin' }, platform),
+        { PATH: '/usr/bin' },
         platform,
       );
   });
 
-  it("Scenario: Given this system and a parent PATH whose first entry is relative when each adapter asks its CLI for the login status then the env the CLI starts with keeps that entry, and only Codex's holds the variable on Windows", async t => {
+  it('Scenario: Given Windows and a parent Path whose first entry is relative when Codex builds its env then only the absolute entry is left, beside the program-search variable', () => {
+    assert.deepEqual(codex.childEnv({ Path: 'rel;C:\\a' }, 'win32'), {
+      Path: 'C:\\a',
+      [VARIABLE]: '1',
+    });
+  });
+
+  it('Scenario: Given macOS or Linux and a parent PATH whose first entry is relative when Codex builds its env then only the absolute entry is left', () => {
+    for (const platform of ['darwin', 'linux'])
+      assert.deepEqual(
+        codex.childEnv({ PATH: 'rel:/usr/bin' }, platform),
+        { PATH: '/usr/bin' },
+        platform,
+      );
+  });
+
+  it('Scenario: Given this system and a parent PATH whose first entry is relative when each adapter asks its CLI for the login status then the env each CLI starts with holds only the absolute entry, and on Windows the variable', async t => {
     // claude-code.cjs looks its CLI up on the env's PATH: a made-up file in an absolute folder.
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-adapter-path-'));
     t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -144,11 +147,11 @@ describe('Feature: the environment each model adapter gives the CLI it starts in
     await codex.status({ env, execFileImpl, codexPath: path.join(folder, 'codex') });
     assert.deepEqual(
       started.map(child => child.PATH),
-      [env.PATH, env.PATH],
+      [folder, folder],
     );
     assert.deepEqual(
       started.map(child => child[VARIABLE]),
-      [undefined, EXPECTED_VARIABLE],
+      [EXPECTED_VARIABLE, EXPECTED_VARIABLE],
     );
   });
 });
