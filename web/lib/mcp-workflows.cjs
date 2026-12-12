@@ -51,58 +51,70 @@ function registerWorkflowTools({
     nextOffset: offset + limit < items.length ? offset + limit : null,
   });
   if (avitRuns) {
-    const snapshot = () => {
-      const subscriber = () => {};
-      const result = avitRuns.attach(subscriber);
-      avitRuns.detach(subscriber);
-      return result;
-    };
-    const selected = runId => {
-      const run = snapshot();
-      if (!run.runId || run.runId !== runId)
-        throw new Error('Finding triage run not found in this profile');
-      return run;
-    };
+    const NOT_FOUND = 'Finding triage run not found in this profile';
     tool(
       'start_avit_review',
-      'Review ServiceNow AVIT/SCTASK/ISST references and WRITE BACK results using the existing batch workflow: attach reports, close proven false positives, tune eligible rules and finalize tasks. Optional fix PRs require createFixPr. Explicit write-back authorization is mandatory.',
+      'Start a ServiceNow review set: review AVIT/SCTASK/ISST references and WRITE BACK results using the existing batch workflow: attach reports, close proven false positives, tune eligible rules and finalize tasks. Several sets can run at once; a record another running set already holds is reviewed once and shown in both. Optional fix PRs require createFixPr. Explicit write-back authorization is mandatory.',
       {
         references: z
           .string()
           .min(1)
           .max(1024 * 1024),
+        // The Workbench makes a label safe to show and keeps at most 80 visible characters of it, as for a page's
+        // start; the bound here is on the raw input only, so a label the page accepts is accepted here too.
+        label: z
+          .string()
+          .max(1024)
+          .optional()
+          .describe(
+            'Optional name shown for this review set: one line; invisible characters are dropped and at most 80 visible characters are kept.',
+          ),
         ...model,
         createFixPr: z.boolean().default(false),
         confirmWriteback: z.literal(true),
         ...confirm,
       },
       ({ references, options, confirmWriteback, confirm, createFixPr, ...input }) => ({
-        runId: avitRuns.start({ ...options, ...input, avits: references, createFixPr }),
+        runId: avitRuns.start({
+          ...options,
+          ...input,
+          avits: references,
+          createFixPr,
+          origin: 'mcp',
+        }),
       }),
       { readOnly: false, destructive: true, openWorld: true },
     );
     tool(
+      'list_avit_reviews',
+      'List the ServiceNow review sets in this profile, newest first: running sets and finished sets still retained, each with its status, progress and result counts, plus the Workbench limits on sets and shared review slots. DefectDojo and SonarQube review sets started in the Workbench count toward the set limit but are not listed here.',
+      paging,
+      input => ({ ...page(avitRuns.list(), input), limits: avitRuns.limits }),
+    );
+    tool(
       'get_avit_review',
-      'Poll the current or most recent profile-wide ServiceNow batch. Event offsets are stable; only one batch is retained.',
+      'Poll one ServiceNow review set by runId, or the most recent one without it. Several review sets can run at once; finished sets are retained up to a bound. Event offsets are stable.',
       {
         runId: id.optional(),
         ...paging,
       },
       ({ runId, ...input }) => {
-        const run = runId ? selected(runId) : snapshot();
+        // A snapshot (the most recent set without a runId); polling never subscribes to live events.
+        const run = avitRuns.attach(runId);
+        if (run.missing) throw new Error(NOT_FOUND);
         return { runId: run.runId, active: run.active, ...page(run.events, input) };
       },
     );
     tool(
       'cancel_avit_review',
-      'Stop the selected ServiceNow batch; already-admitted external writes and cleanup drain before completion.',
+      'Stop the selected ServiceNow review set; other sets keep running, and already-admitted external writes and cleanup drain before completion. accepted is false when the set already finished.',
       {
         runId: id,
         ...confirm,
       },
       ({ runId }) => {
-        selected(runId);
-        return { accepted: avitRuns.cancel() };
+        if (!avitRuns.summary(runId)) throw new Error(NOT_FOUND);
+        return { accepted: avitRuns.cancel(runId) };
       },
       mutate,
     );
@@ -277,7 +289,7 @@ function registerWorkflowTools({
     );
     tool(
       'start_scanner_review',
-      'Review selected DefectDojo or SonarQube findings with the existing scanner-review workflow. Poll get_review.',
+      'Review selected DefectDojo or SonarQube findings with the existing scanner-review workflow. Poll get_review. The job shares the Workbench review slots with review sets, and a finding a running review set already holds is reviewed once and its result reused.',
       {
         sessionId: id,
         tool: z.enum(['dojo', 'sonar']),

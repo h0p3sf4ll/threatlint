@@ -1,8 +1,9 @@
 'use strict';
 
 // Characterization tests for the scripts around the Sources and Runtime pages: review-source.js,
-// two-shell.js, aws-parameters.js, security-platform.js, scanners.js and scan-import.js, plus
-// the order index.html loads them in. Each runs the real web/public file against the fake DOM.
+// two-shell.js, aws-parameters.js, security-platform.js, scanners.js (with scanner-run.js, the
+// view of a DefectDojo or SonarQube review set) and scan-import.js, plus the order index.html
+// loads them in. Each runs the real web/public file against the fake DOM.
 
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
@@ -10,6 +11,7 @@ const {
   DetailEvent,
   FakeElement,
   createDocument,
+  createStorage,
   idsFromIndexHtml,
   loadPublicScript,
   loadWithKernel,
@@ -1359,30 +1361,55 @@ function scannersPage(table = [], settings = { model: 'm' }) {
       batchOptions: () => ({ concurrency: 1 }),
     },
   };
-  loadWithKernel('scanners.js', {
+  const timers = recordingTimers();
+  const page = loadWithKernel('scanner-run.js', {
     document,
     window,
     fetch,
     CustomEvent: DetailEvent,
-    ...fakeTimers(),
+    sessionStorage: createStorage(),
+    ...timers.globals,
   });
+  loadWithKernel('scanners.js', page);
   const socket = new EventTarget();
   socket.readyState = 1;
   socket.sent = [];
   socket.send = value => socket.sent.push(JSON.parse(value));
-  const context = { socket, ready: true, connected: true, settings };
+  // models.review is the shell's display name for the review model, as threatlint:context has it.
+  const context = { socket, ready: true, connected: true, settings, models: { review: 'Model M' } };
   document.dispatchEvent(new DetailEvent('threatlint:context', { detail: context }));
-  const item = detail => {
-    const message = new Event('message');
-    message.data = JSON.stringify({ type: 'scanner_item', stage: 'reported', ...detail });
-    socket.dispatchEvent(message);
+  // Each tool's review set, viewed as workbench-review-sets.js mounts it: Post hands the finding
+  // to scanners.js, whose confirmed dialog writes it.
+  const views = {};
+  const view = tool => {
+    if (!views[tool]) {
+      views[tool] = window.ThreatlintScannerRun.create(null, {
+        tool,
+        storeKey: `threatlint.fpreview.run.v2.run-${tool}`,
+        onPost: post => window.ThreatlintScanners.post(post),
+      });
+      document.body.append(views[tool].element);
+    }
+    return views[tool];
   };
+  const item = detail =>
+    view(detail.tool).handle({
+      type: 'scanner_item',
+      runId: `run-${detail.tool}`,
+      stage: 'reported',
+      done: true,
+      ...detail,
+    });
+  const start = tool =>
+    node(`${tool}review-form`).dispatchEvent(new Event('submit', { cancelable: true }));
+  const reply = detail =>
+    document.dispatchEvent(new DetailEvent('threatlint:scanner-set-reply', { detail }));
   const confirm = async () => {
     node('scanner-post-form').dispatchEvent(new Event('submit', { cancelable: true }));
     await settle(4);
   };
   const steps = () => node('scanner-post-steps').children.map(step => step.textContent);
-  return { document, node, requests, item, confirm, steps, socket };
+  return { document, node, requests, item, start, reply, confirm, steps, socket, timers };
 }
 
 const report = { id: 'rep-1', sessionId: 's1', previewUrl: '/preview/rep-1' };
@@ -1467,22 +1494,118 @@ describe('Feature: DefectDojo and SonarQube writes are confirmed, one request ea
 
   it(
     'Scenario: Given a configured tool and a ready model, when a review is started, then one ' +
-      'run_scanner_batch message carries the references, the model settings and the batch options',
+      'run_scanner_batch message carries a request id, the set name, the references, the model ' +
+      'settings, the model name the set shows and the batch options',
     async () => {
       const page = scannersPage();
       await settle(2);
       page.node('dojoreview-references').value = ' 123, DOJO-124 ';
-      page.node('dojoreview-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      page.node('dojoreview-label').value = ' Payments sprint ';
+      page.start('dojo');
+      const [sent] = page.socket.sent;
+      assert.match(sent.requestId, /^dojo-[0-9a-z]+-1$/);
       assert.deepEqual(page.socket.sent, [
         {
           action: 'run_scanner_batch',
+          requestId: sent.requestId,
+          label: 'Payments sprint',
           tool: 'dojo',
           references: '123, DOJO-124',
           model: 'm',
+          modelLabel: 'Model M',
           execution: { concurrency: 1 },
         },
       ]);
+      assert.equal(page.node('dojoreview-start').disabled, true);
+      assert.equal(page.node('dojoreview-start').textContent, 'Starting…');
       assert.deepEqual(writes(page.requests), [], 'a review posts nothing to the tool');
+    },
+  );
+
+  it(
+    'Scenario: Given a started set, when the review-sets list relays its runId, then the form is ' +
+      'cleared and free, and a second set starts while the first one runs',
+    async () => {
+      const page = scannersPage();
+      await settle(2);
+      page.node('dojoreview-references').value = '123';
+      page.node('dojoreview-label').value = 'First';
+      page.start('dojo');
+      // A second submit while the Workbench has not answered sends nothing more.
+      page.start('dojo');
+      assert.equal(page.socket.sent.length, 1);
+      page.reply({
+        requestId: page.socket.sent[0].requestId,
+        tool: 'dojo',
+        runId: 'r-1',
+        message: '',
+      });
+      assert.equal(page.node('dojoreview-references').value, '');
+      assert.equal(page.node('dojoreview-label').value, '');
+      assert.equal(page.node('dojoreview-start').disabled, false);
+      assert.equal(page.node('dojoreview-start').textContent, 'Start review set');
+      assert.deepEqual(page.timers.list(), [], 'the start timeout was cleared');
+      page.node('dojoreview-references').value = '124';
+      page.start('dojo');
+      assert.deepEqual(
+        page.socket.sent.map(message => [message.tool, message.references, message.label]),
+        [
+          ['dojo', '123', 'First'],
+          ['dojo', '124', undefined],
+        ],
+      );
+      assert.notEqual(page.socket.sent[1].requestId, page.socket.sent[0].requestId);
+    },
+  );
+
+  it(
+    'Scenario: Given set replies for no pending start, when they arrive, then the form ignores ' +
+      'them; the reply to its own start shows why the Workbench refused it',
+    async () => {
+      const page = scannersPage();
+      await settle(2);
+      page.node('sonarreview-references').value = 'AYx1';
+      page.start('sonar');
+      const { requestId } = page.socket.sent[0];
+      for (const detail of [
+        null,
+        { requestId: 7, runId: 'r-1' },
+        { requestId: 'dojo-other-1', runId: 'r-1' },
+        { requestId: `${requestId} `, runId: 'r-1' },
+      ])
+        page.reply(detail);
+      assert.equal(page.node('sonarreview-start').disabled, true);
+      assert.equal(page.node('sonarreview-references').value, 'AYx1');
+      page.reply({
+        requestId,
+        tool: 'sonar',
+        runId: null,
+        message: 'Four review sets are running. Start this one when a set finishes.',
+      });
+      assert.equal(
+        page.node('sonarreview-error').textContent,
+        'Four review sets are running. Start this one when a set finishes.',
+      );
+      assert.equal(page.node('sonarreview-references').value, 'AYx1', 'kept to start again');
+      assert.equal(page.node('sonarreview-start').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given a start the Workbench never answers, when 15 seconds pass, then the form ' +
+      'is usable again and says to check Review sets',
+    async () => {
+      const page = scannersPage();
+      await settle(2);
+      page.node('dojoreview-references').value = '123';
+      page.start('dojo');
+      assert.deepEqual(page.timers.list(), ['timeout 15000']);
+      page.timers.fire();
+      assert.equal(page.node('dojoreview-start').disabled, false);
+      assert.equal(
+        page.node('dojoreview-error').textContent,
+        'The Workbench has not confirmed the new set. If it is not in Review sets, start it again.',
+      );
     },
   );
 
@@ -1570,7 +1693,7 @@ describe('Feature: DefectDojo and SonarQube writes are confirmed, one request ea
       });
       await settle(2);
       page.node('dojoreview-references').value = '123';
-      page.node('dojoreview-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      page.start('dojo');
       page.item({ tool: 'dojo', reference: '123', disposition: 'FALSE POSITIVE', report });
       page.document.getElementById('scanner-dojo-123').querySelector('[data-post]').click();
       await page.confirm();

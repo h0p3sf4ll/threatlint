@@ -3,8 +3,9 @@
 /**
  * The scan-import job store: createScanImports validates an upload, runs extraction and triage in the
  * background with bounded admission, saves the Finding Review report, persists job summaries (never
- * the upload, supporting evidence or provider credentials) in <store>/scan-imports.json, and posts to
- * ServiceNow, DefectDojo or SonarQube only on an explicit, confirmed second call.
+ * the upload, supporting evidence or provider credentials) in <store>/scan-imports.json, stops a
+ * live import on request, and posts to ServiceNow, DefectDojo or SonarQube only on an explicit,
+ * confirmed second call.
  */
 
 const crypto = require('node:crypto');
@@ -35,6 +36,10 @@ const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8)
 
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
+// The final statuses. A job found in any other one on reload was cut short by a restart.
+const TERMINAL = ['done', 'error', 'cancelled'];
+// Posting needs a finished report, so a stopped import has never written to a tracker.
+const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 
 /**
  * Intake with both parser modules (and the PDF layout parser), write-back, model triage and the report load
@@ -72,13 +77,13 @@ const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
 /**
  * One import, as kept in memory and persisted in scan-imports.json. create() builds it in this key
  * order, and there number is present only for an ISST or SCTASK ticket; runJob keeps that order and
- * appends reviewedCount, and error is appended only once the import failed or was interrupted. A
- * later post() may set number (the record the report was attached to, or null after an AVIT post)
- * and appends any key the job did not have yet.
+ * appends reviewedCount, and error is appended only once the import failed, was stopped or was
+ * interrupted. A later post() may set number (the record the report was attached to, or null after
+ * an AVIT post) and appends any key the job did not have yet.
  * @typedef {object} ScanImportJob
  * @property {string} id
  * @property {object} execution
- * @property {'queued'|'parsing'|'triaging'|'done'|'error'} status
+ * @property {'queued'|'parsing'|'triaging'|'done'|'error'|'cancelled'} status
  * @property {string} source
  * @property {string} format
  * @property {string} filename
@@ -126,12 +131,14 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   const listeners = new Set();
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
   const pending = new Map();
+  // The signals cancel() aborted. close() aborts the rest at shutdown, and those end as errors.
+  const stopped = new WeakSet();
   let closed = false;
   if (index && fs.existsSync(index)) {
     try {
       for (const job of JSON.parse(fs.readFileSync(index, 'utf8'))) {
         if (!job?.id) continue;
-        if (!['done', 'error'].includes(job.status))
+        if (!TERMINAL.includes(job.status))
           Object.assign(job, {
             status: 'error',
             error:
@@ -205,6 +212,16 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     } catch (error) {
       return { settings: null, warning: `not triaged: ${redact(error.message)}` };
     }
+  }
+
+  /** Ends a job whose run threw: stopped when the user stopped it, whatever the error says. */
+  function failed(job, error, signal) {
+    update(
+      job,
+      stopped.has(signal)
+        ? { status: 'cancelled', error: STOPPED, detail: '' }
+        : { status: 'error', error: redact(error.message), detail: '' },
+    );
   }
 
   async function runJob(job, detected, settings, workspace, supportingEvidence, signal) {
@@ -302,7 +319,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         }),
       });
     } catch (error) {
-      update(job, { status: 'error', error: redact(error.message), detail: '' });
+      failed(job, error, signal);
     }
   }
 
@@ -404,7 +421,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       () => runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
       { signal: controller.signal },
     )
-      .catch(error => update(job, { status: 'error', error: redact(error.message), detail: '' }))
+      .catch(error => failed(job, error, controller.signal))
       .finally(() => pending.delete(id));
     pending.set(id, { controller, done });
     return { job, accepted, done };
@@ -412,6 +429,23 @@ function createScanImports({ store, reports, override, integrations = {} }) {
 
   function jobFor(id) {
     return jobs.get(id) || fail('Scan import not found', 404);
+  }
+
+  /**
+   * Stops a live import: a queued one leaves admission, a running one aborts its model calls, and
+   * either ends 'cancelled'. accepted is false once the import has ended, and an unknown id is a
+   * 404. A stop that arrives while the finished report is being saved does not undo the save; that
+   * import still ends done.
+   */
+  function cancel(id) {
+    const live = pending.get(id);
+    if (!live) {
+      jobFor(id);
+      return { id, accepted: false };
+    }
+    stopped.add(live.controller.signal);
+    live.controller.abort();
+    return { id, accepted: true };
   }
 
   // post and postScanner live in write-back.cjs, built once with the first post. The stage loads
@@ -431,6 +465,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   };
   return {
     create,
+    cancel,
     post: async (id, body) => loadPosting().post(id, body),
     postScanner: async (id, body) => loadPosting().postScanner(id, body),
     get: id => summary(jobFor(id)),

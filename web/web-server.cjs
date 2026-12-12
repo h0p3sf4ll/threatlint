@@ -209,6 +209,7 @@ function createWebApp(options = {}) {
     access,
     auth,
     organizations,
+    workers,
     limit,
     expireTunnels,
     forgetMemberships,

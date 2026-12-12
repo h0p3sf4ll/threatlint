@@ -8,11 +8,28 @@ const http = require('node:http');
 const { fork, spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { withProgramSearch } = require('./program-search.cjs');
+const { environmentLimit } = require('./concurrency.cjs');
 const exec = promisify(execFile);
 const ENTRY = path.join(__dirname, '../profile-worker.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const IDLE_TIMEOUT_MS = 15 * 60_000;
 const PROFILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// Operator limits a worker reads when it starts, with the largest value it accepts for each: review sets at once
+// (ServiceNow, DefectDojo and SonarQube together) and the review slots they share. Plain integers, never credentials.
+// A worker refuses to start with a value out of range, so the gateway checks them itself when it starts.
+const WORKER_TUNING = Object.freeze({ THREATLINT_REVIEW_SETS: 8, THREATLINT_REVIEW_SLOTS: 16 });
+
+/**
+ * The operator limits every worker gets, checked by the rule a worker applies: a value it would refuse throws here,
+ * naming the variable, so a typo stops the gateway instead of every user's Workbench. Unset or empty ones are left
+ * out, and a worker keeps its hosted defaults.
+ */
+function workerTuning(parent = process.env) {
+  const tuning = {};
+  for (const [key, maximum] of Object.entries(WORKER_TUNING))
+    if (parent[key]) tuning[key] = String(environmentLimit(key, undefined, maximum, parent));
+  return tuning;
+}
 const pendingCleanup = cleanup =>
   Object.assign(new Error('Profile startup cleanup could not be confirmed'), {
     code: 'profile_cleanup_pending',
@@ -148,6 +165,7 @@ function profileEnvironment(directory, parent = process.env) {
   }
   return withProgramSearch({
     ...env,
+    ...workerTuning(parent),
     HOME: directory,
     USERPROFILE: directory,
     APPDATA: path.join(directory, 'AppData/Roaming'),
@@ -173,7 +191,7 @@ function profileEnvironment(directory, parent = process.env) {
   });
 }
 
-function containerArguments({ name, network, volume, image }) {
+function containerArguments({ name, network, volume, image }, parent = process.env) {
   return [
     'run',
     '--rm',
@@ -218,6 +236,7 @@ function containerArguments({ name, network, volume, image }) {
     'AWS_EC2_METADATA_DISABLED=true',
     '--env',
     'PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring',
+    ...Object.entries(workerTuning(parent)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
     image,
   ];
 }
@@ -240,6 +259,8 @@ function createProfileWorkers({
   recoverRuntime,
 }) {
   if (!['docker', 'process'].includes(mode)) throw new Error('Unknown profile worker mode');
+  // A limit every worker would refuse stops the gateway now, with its name, not each user's Workbench later.
+  workerTuning();
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(namespace)) throw new Error('Invalid profile namespace');
   if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > 100)
     throw new Error('Invalid profile worker limit');
@@ -548,6 +569,27 @@ function createProfileWorkers({
   async function get(user) {
     return (await reserve(user, false)).worker;
   }
+  /**
+   * Stops one profile's worker now, busy or not, and with it every review set, import and job running there: for a
+   * company member whose access was removed or no longer includes review, whose work must not run on with the
+   * company's saved connections. Eviction never stops a busy worker, so nothing else would. True when it stopped;
+   * a later request of a profile that can still sign in starts a fresh worker.
+   */
+  function stopProfile(id) {
+    if (closed) return Promise.resolve(false);
+    return serialized(async () => {
+      const entry = workers.get(id);
+      if (!entry) return false;
+      try {
+        await entry.ready;
+      } catch {
+        /* a start that failed can still need its cleanup */
+      }
+      // A start that failed with nothing to clean up has already left.
+      if (workers.get(id) !== entry || !entry.worker) return false;
+      return retire(entry);
+    });
+  }
   function sweep() {
     if (closed) return Promise.resolve(0);
     if (!sweeping)
@@ -581,13 +623,14 @@ function createProfileWorkers({
     });
     return closing;
   }
-  return { get, acquire, sweep, close };
+  return { get, acquire, sweep, stopProfile, close };
 }
 
 module.exports = {
   createProfileWorkers,
   profileEnvironment,
   containerArguments,
+  workerTuning,
   probeWorkerActivity,
   recoverNamespace,
   IDLE_TIMEOUT_MS,

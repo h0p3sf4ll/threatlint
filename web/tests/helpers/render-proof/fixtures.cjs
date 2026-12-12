@@ -728,6 +728,8 @@ const API = Object.freeze({
     path: '/home/render-proof/.threatlint/sonarqube.json',
   },
   'GET /api/sessions': [],
+  // Finding triage's review-sets list reads the scan imports (its report sets) when it opens.
+  'GET /api/scan-import': [],
 });
 
 /**
