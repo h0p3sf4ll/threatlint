@@ -102,14 +102,14 @@ const realpathNames = file => path.resolve(file).split(/[\\/]/).filter(Boolean).
  * none of these is a link: a counted walk counts each as before and passes it without a lookup.
  *
  * Nothing else outside the root is looked up by a counted walk (followLinks, countRealpath,
- * openedPath, linkReachesShare), so no count depends on what lies there, and no padding can be
- * tuned to tell from the refusal that answers whether a name out there exists. A walk that would
- * step out of the root after following a link in it (the link's target, or a '..' after it, leads
- * out) refuses the word right there with the refusal of a link that escapes, before any call could
- * follow the link, whatever lies beyond: a word that would come back into the root that way
- * included. A walk that steps out on the word's own text (a '..' above the root, another drive, a
- * path written elsewhere) counts that step, as before, and stops there, and the checks on the text
- * decide the word; on Windows the share walk goes on beyond it on a count of its own
+ * openedPath, linkReachesShare), so the command's count depends on nothing there, and no padding
+ * can be tuned against it to tell from the refusal that answers whether a name out there exists. A
+ * walk that would step out of the root after following a link in it (the link's target, or a '..'
+ * after it, leads out) refuses the word right there with the refusal of a link that escapes, before
+ * any call could follow the link, whatever lies beyond: a word that would come back into the root
+ * that way included. A walk that steps out on the word's own text (a '..' above the root, another
+ * drive, a path written elsewhere) counts that step, as before, and stops there, and the checks on
+ * the text decide the word; on Windows the share walk goes on beyond it on a count of its own
  * (linkReachesShare).
  */
 const onRootPath = (root, file) => inside(file, root);
@@ -499,8 +499,8 @@ function isCommandSafe(command) {
   return !!parseReadCommand(command);
 }
 
-// A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a
-// URL passes the checks below whenever it stays inside the root. Its existence is not asked: it is a
+// A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a URL
+// passes the checks below whenever it stays inside the root. Its existence is not asked: it is a
 // path whatever exists, and the checks below walk it. On Windows the shape is also read from the
 // walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens.
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
@@ -593,6 +593,9 @@ const WINDOWS_LINK_HOPS = 32;
  * as the root is no name outside it, to tell the root met by another name (an 8.3 short name,
  * another letter for its drive); and a budget of their own for the lookups made there, bounded as
  * the command's are (PATH_LOOKUP_LIMIT) while the command's own count depends on nothing beyond.
+ * That bound does: where links loop beyond the root, words without '/' that leave it on their text
+ * and run when they are missing there (looksLikePath) can be added to a command until its refusal
+ * tells what a name beyond the root is.
  */
 const beyondRoots = new WeakMap();
 function beyondRoot(budget, root) {

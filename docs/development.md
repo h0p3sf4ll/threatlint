@@ -1096,14 +1096,14 @@ cluster cost seconds before any lookup. A command whose checks would pass
 it, so no check is cut short and no command runs unchecked. Each counted walk
 makes the lookups it counts, and the call it counts for makes at most as many
 again, so the checks of one command make at most 8,192 lookups; the names of
-a call's own path count by its text, as before. In the Workbench the count
-depends only on the command's text and on what lies in the folder, so no
-padding can be tuned to tell from the refusal that answers (its budget's or a
-link's that escapes) what lies outside it: no counted walk looks up a name
-outside the folder. The root and the folders above it are passed without a
-lookup and count one each, as before. A walk that would step out of the
-folder after following a link in it (the link's target, or a `..` after it,
-leads out) refuses the word there with the refusal of a link that escapes,
+a call's own path count by its text, as before. In the Workbench the
+command's count depends only on its text and on what lies in the folder, so
+no padding can be tuned against it to tell from the refusal that answers (its
+budget's or a link's that escapes) what lies outside it: no counted walk looks
+up a name outside the folder. The root and the folders above it are passed
+without a lookup and count one each, as before. A walk that would step out of
+the folder after following a link in it (the link's target, or a `..` after
+it, leads out) refuses the word there with the refusal of a link that escapes,
 before any call follows the link, whatever lies beyond: `cat jx`, where jx is
 a link to a missing folder outside, and a word that leaves through a link and
 comes back (`cat jx/../repo/src/a.txt`) are refused too. A walk that steps out
@@ -1115,9 +1115,12 @@ its own of 4,096 lookups and refuses a path that comes back into the folder,
 by its path or by another name for the root, and by the system's own walk when
 the existence of a word without `/` that leaves the folder on its text is
 asked (`C:\x`), along the links the share walk followed (at most 32 a word).
-A word holding `/` is a path whatever exists, so the Workbench does not ask
-its existence to decide that. The command line is as before: it answers its
-budget and a link out with one refusal. The honest commands of the
+That bound depends on what lies beyond the folder: where links loop out there,
+words of that kind, which run when they are missing there, can still be added
+to a command until it tells what a name beyond the folder is. A word holding
+`/` is a path whatever exists, so the Workbench does not ask its existence to
+decide that. The command line is as before: it answers its budget and a link
+out with one refusal. The honest commands of the
 review corpus count at most 150 (1,972 commands, both runtimes, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
