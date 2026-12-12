@@ -12,7 +12,8 @@
  * Windows, where a symbolic link needs a privilege), give verifyCommandPaths a budget of their own
  * and read its count, and start no program. Each row runs natively and in the Linux code, which
  * reads process.platform as linux while the checks run and plants symbolic links, so it runs on
- * Windows too where those can be made.
+ * Windows too where those can be made. Rows with a recorder answer the checks' file-system calls in
+ * its place and show that none is made beyond the folder.
  */
 
 const { describe, it } = require('node:test');
@@ -59,6 +60,88 @@ function judged(repo, words, platform) {
     else throw error;
   }
   return { verdict, used: budget.used };
+}
+
+/** Whether `file` is `folder` or a path in it. */
+function within(folder, file) {
+  const relative = path.relative(folder, file);
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
+}
+
+/**
+ * Whether a call on `file` reaches `link` on its way, as the system walks the path's text: through
+ * it to a name under it, or (`last`) to the link itself with a call that follows links.
+ */
+function reaches(file, link, last) {
+  const text = String(file);
+  const anchor = path.isAbsolute(text) ? path.parse(text).root : '';
+  let at = anchor ? path.resolve(anchor) : process.cwd();
+  const parts = text
+    .slice(anchor.length)
+    .split(WINDOWS ? /[\\/]/ : '/')
+    .filter(part => part !== '' && part !== '.');
+  for (const [index, part] of parts.entries()) {
+    at = part === '..' ? path.dirname(at) : path.join(at, part);
+    if (path.relative(at, link) === '' && (last || index < parts.length - 1)) return true;
+  }
+  return false;
+}
+
+/** The file-system calls the path checks make, and those of them that follow links. */
+const LOOKUPS = [
+  'existsSync',
+  'statSync',
+  'accessSync',
+  'lstatSync',
+  'readlinkSync',
+  'realpathSync',
+];
+const FOLLOWING = new Set(['existsSync', 'statSync', 'accessSync', 'realpathSync']);
+
+/**
+ * Runs action with the file-system calls of the path checks recorded, and returns those that
+ * reached beyond `repo`: a call on a name outside it (neither in it nor a folder above it), on a
+ * share or namespace path, or on its way through one of `links` (links in it that lead out of it),
+ * or on one of them with a call that follows links. None of those is made: each is answered
+ * "missing". `fake` maps a path to the target of a link that is only text there: lstat finds a
+ * symbolic link and readlink reads the target, and nothing is made on the disk.
+ */
+function beyondCalls(repo, links, action, fake = new Map()) {
+  const originals = Object.fromEntries(LOOKUPS.map(name => [name, fs[name]]));
+  const nativeRealpath = fs.realpathSync.native;
+  const calls = [];
+  const recorder =
+    (name, original) =>
+    (file, ...rest) => {
+      const full = path.resolve(String(file));
+      if (
+        /^[\\/]{2}/.test(String(file)) ||
+        (!within(repo, full) && !within(full, repo)) ||
+        links.some(link => reaches(file, link, FOLLOWING.has(name)))
+      ) {
+        calls.push(`${name} ${file}`);
+        if (name === 'existsSync') return false;
+        throw Object.assign(new Error(`ENOENT: not made: ${file}`), { code: 'ENOENT' });
+      }
+      if (fake.has(full) && name === 'lstatSync') {
+        const no = () => false;
+        return { isSymbolicLink: () => true, isFile: no, isDirectory: no, ino: 0n, dev: 0n };
+      }
+      if (fake.has(full) && name === 'readlinkSync') return fake.get(full);
+      return original(file, ...rest);
+    };
+  for (const name of LOOKUPS) fs[name] = recorder(name, originals[name]);
+  fs.realpathSync.native = recorder('realpathSync', nativeRealpath);
+  try {
+    action();
+  } finally {
+    Object.assign(fs, originals);
+    fs.realpathSync.native = nativeRealpath;
+  }
+  return calls;
 }
 
 /**
@@ -158,4 +241,32 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
       },
     );
   }
+
+  it(
+    'Scenario: Given a link in the folder whose target is a share in namespace form ' +
+      '(\\\\?\\UNC\\host.invalid\\share), as text a recorder reads in place of the file system, ' +
+      'when Bash checks cat with the link and with names through it on Windows, then each is ' +
+      'refused with the refusal of a link that escapes and no call is made on the share or ' +
+      'through the link',
+    async t => {
+      if (!WINDOWS) return t.skip('a namespace path is read on Windows only');
+      const made = fixture(t, MODES[0]);
+      if (!made) return;
+      const link = path.join(made.repo, 'N');
+      const fake = new Map([[link, '\\\\?\\UNC\\host.invalid\\share']]);
+      for (const word of ['N', 'N/x', 'N\\x']) {
+        let verdict;
+        const calls = beyondCalls(
+          made.repo,
+          [link],
+          () => {
+            verdict = judged(made.repo, [word]).verdict;
+          },
+          fake,
+        );
+        assert.deepEqual(calls, [], word);
+        assert.equal(verdict, 'escapes', word);
+      }
+    },
+  );
 });
