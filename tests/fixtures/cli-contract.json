@@ -5476,7 +5476,7 @@
      "default": null,
      "dest": "report",
      "flags": [],
-     "help": "Finding Review, Threat Model or Architecture Review Markdown report",
+     "help": "Finding Review, Threat Model, Architecture Review or specialist review Markdown report",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": null,
@@ -5530,6 +5530,7 @@
     {
      "choices": [
       "architecture-review",
+      "security-review",
       "threat-model"
      ],
      "default": "",
@@ -5559,7 +5560,7 @@
      "required": false
     }
    ],
-   "summary": "Write the one-page PDF summary of a Finding Review, Threat Model or Architecture Review"
+   "summary": "Write the one-page PDF summary of a Finding Review, Threat Model, Architecture Review or specialist security review"
   },
   "orchestrator": {
    "arguments": [],

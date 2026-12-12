@@ -129,7 +129,13 @@ const MODULES = [
     file: 'workbench-reports.js',
     namespace: 'ThreatlintWorkbenchReports',
     factory: 'createReports',
-    returns: ['openReportUrl', 'refreshReports', 'renderReports', 'wireReportReader'],
+    returns: [
+      'openReportUrl',
+      'refreshReports',
+      'renderReports',
+      'renderRunResults',
+      'wireReportReader',
+    ],
     wire: 'wireReportReader',
     wired: [
       ['refresh-reports', 'click'],

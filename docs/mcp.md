@@ -477,7 +477,11 @@ by `tools/list` describe the connected server's supported options.
 
 Use `list_reports` and `get_report` for structured reports. `list_reports` supports `offset` and
 `limit`; omitting both retains the original array response. `export_report` returns base64
-byte chunks for `md`, `json`, `docx`, or a one-finding `pdf` summary:
+byte chunks for `md`, `json`, `report-pdf` (the full PDF report), `docx` (reports saved before
+PDF export), or `pdf`, the one-page summary. With no `findingId`, `pdf` covers the whole review for
+a Threat Model, an Architecture Review or a specialist security review, and the top finding for
+any other report; a named `findingId` gets that finding's page, except in a Threat Model or
+Architecture Review, which refuses one:
 
 ```json
 {
@@ -494,12 +498,10 @@ byte chunks for `md`, `json`, `docx`, or a one-finding `pdf` summary:
 
 Decode each `content` chunk from base64, concatenate decoded bytes in offset order, and repeat
 with `nextOffset` until it is `null`. Offsets count bytes, not base64 characters. The maximum
-chunk size is 256 KiB. PDF report output requires successful report rendering. PPTX exports the
-selected `findingId`, or the primary finding when omitted. No Workbench download URL or
-server filesystem access is needed.
-PPTX artifacts are limited to 8 MiB; the profile retains eight generated presentations for
-stable chunk retrieval. If an export expires between chunks, discard the partial download
-and restart at offset zero.
+chunk size is 256 KiB. PDF report output requires successful report rendering. No Workbench
+download URL or server filesystem access is needed. The profile keeps the eight most recent
+one-page summaries for stable chunk retrieval. If an export expires between chunks, discard the
+partial download and restart at offset zero.
 
 `delete_report` removes one selected workspace report and its managed artifacts only after
 `confirm: true`; export content you need to keep before deleting it.

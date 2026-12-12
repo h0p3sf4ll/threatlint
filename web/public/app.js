@@ -1398,12 +1398,67 @@
         ? repoName(target.repoPath)
         : 'Repository';
   }
+  // This run's reports, one entry per reviewer and repository, listed under Live activity as they are
+  // saved: workbench-reports.js renders each with its detailed PDF, one-page summary and Markdown.
+  function runEntry(entry) {
+    if (!state.run) return;
+    const row = { sessionId: state.run.current, ...entry };
+    // A reviewer listed as unfinished (the run was reported ended while the server carried on) is
+    // replaced by what it did next, so each reviewer has one row per repository.
+    const index = state.run.entries.findIndex(
+      item =>
+        item.sessionId === row.sessionId &&
+        item.agentId &&
+        item.agentId === row.agentId &&
+        !item.report,
+    );
+    if (index >= 0) state.run.entries[index] = row;
+    else state.run.entries.push(row);
+    renderRunResults(state.run);
+  }
   // The outcomes a run ends with. pipeline_complete's status becomes a pipeline item's class and the
   // activity label, so a value off this list is shown as an error.
   const RUN_OUTCOMES = ['complete', 'error', 'cancelled', 'interrupted'];
-  function finishRun(status) {
+  // What the run list says for a reviewer still running or waiting when the run ends early. A report
+  // being saved as the run stopped can still land, so each points to Findings.
+  const UNFINISHED = {
+    cancelled: 'Review stopped before it finished · check Findings for a saved report',
+    interrupted: 'Connection lost before it finished · check Findings for a saved report',
+    error: 'The run ended before it finished · check Findings for a saved report',
+  };
+  // A run that ends before its reviewers start gets one row for the repository instead.
+  const UNSTARTED = {
+    cancelled: 'Stopped before the review started',
+    interrupted: 'Connection lost before the review started',
+    error: 'The review did not start',
+  };
+  function finishRun(status, message) {
     const result = RUN_OUTCOMES.includes(status) ? status : 'error';
     state.running = false;
+    if (state.run && result !== 'complete') {
+      const listed = new Set(
+        state.run.entries
+          .filter(entry => entry.sessionId === state.run.current)
+          .map(entry => entry.agentId),
+      );
+      // A repository that could not start already has its own row and runs no reviewer.
+      if (!listed.has('') && !state.run.started)
+        state.run.entries.push({
+          sessionId: state.run.current,
+          agentId: '',
+          label: 'Review could not start',
+          message: message || UNSTARTED[result],
+        });
+      else if (!listed.has(''))
+        for (const id of state.pipeline)
+          if (['running', 'ready'].includes(state.statuses[id]) && !listed.has(id))
+            state.run.entries.push({
+              sessionId: state.run.current,
+              agentId: id,
+              message: UNFINISHED[result],
+            });
+      renderRunResults(state.run);
+    }
     for (const id of state.pipeline)
       if (state.statuses[id] === 'running' || state.statuses[id] === 'ready')
         state.statuses[id] = result === 'complete' ? state.statuses[id] : result;
@@ -1416,10 +1471,15 @@
         interrupted: 'Connection interrupted',
       }[result] || result;
     $('activity-badge').replaceChildren(el('span', 'status-dot'), document.createTextNode(label));
+    const listed = state.run?.entries.some(entry => entry.report);
     $('activity-detail').textContent =
       result === 'complete'
-        ? 'Completed reports are available in your report library.'
-        : 'Completed reports remain available. Incomplete reviews are not saved as final reports.';
+        ? listed
+          ? 'Download each report below; all stay in your report library.'
+          : 'Completed reports are available in your report library.'
+        : listed
+          ? 'Saved reports are listed below. Incomplete reviews are not saved as final reports.'
+          : 'Completed reports remain available. Incomplete reviews are not saved as final reports.';
     const logKind = { complete: 'success', error: 'error' }[result] || '';
     log(label, logKind);
     renderPipelineViews();
@@ -1620,6 +1680,7 @@
         );
         break;
       case 'pipeline_start':
+        if (state.run) state.run.started = true;
         log(
           `Review started · ${event.agentIds.length} specialist${event.agentIds.length > 1 ? 's' : ''} · ${displayModel()}${event.execution ? ` · ${event.execution.mode} · concurrency ${event.execution.maxConcurrency}` : ''}`,
         );
@@ -1627,6 +1688,10 @@
       case 'agent_skipped':
         state.statuses[event.agentId] = 'skipped';
         renderPipeline();
+        runEntry({
+          agentId: event.agentId,
+          message: `Skipped · ${event.message || event.reason || 'required evidence unavailable'}`,
+        });
         log(
           `${agentById(event.agentId)?.label || event.agentId} skipped · ${event.message || event.reason || 'required evidence unavailable'}`,
         );
@@ -1663,6 +1728,11 @@
       case 'agent_complete':
         state.statuses[event.agentId] = 'complete';
         renderPipeline();
+        runEntry({
+          ...(event.sessionId ? { sessionId: event.sessionId } : {}),
+          agentId: event.agentId,
+          report: event.report || event,
+        });
         log(
           `${event.label} report saved ${profile?.web ? 'to your profile' : 'locally'}${event.hasPdf ? ' · PDF ready' : ''}`,
           'success',
@@ -1672,10 +1742,15 @@
       case 'agent_error':
         state.statuses[event.agentId] = 'error';
         renderPipeline();
+        runEntry({ agentId: event.agentId, message: `No report saved · ${event.message}` });
         log(event.message, 'error');
         toast(event.message, true);
         break;
       case 'pipeline_target': {
+        if (state.run) {
+          state.run.current = event.sessionId;
+          state.run.started = false;
+        }
         const target = state.runTargets?.find(item => item.id === event.sessionId);
         state.statuses = Object.fromEntries(state.pipeline.map(id => [id, 'ready']));
         renderPipeline();
@@ -1688,8 +1763,15 @@
         break;
       }
       case 'pipeline_target_error': {
+        if (state.run) state.run.current = event.sessionId;
         const name = targetName(state.runTargets?.find(item => item.id === event.sessionId));
         log(`${name} could not be reviewed: ${event.message}`, 'error');
+        runEntry({
+          sessionId: event.sessionId,
+          agentId: '',
+          label: 'Review could not start',
+          message: event.message,
+        });
         toast(`${name}: ${event.message}`, true);
         break;
       }
@@ -1717,7 +1799,7 @@
       case 'error':
         log(event.message, 'error');
         toast(event.message, true);
-        if (state.running) finishRun('error');
+        if (state.running) finishRun('error', event.message);
         break;
       default:
         break;
@@ -1922,6 +2004,14 @@
         ? state.targets.map(target => target.id)
         : null;
     state.runTargets = targets ? state.targets.map(publicWorkspace) : null;
+    const runTargets = state.runTargets || [publicWorkspace(state.session)];
+    state.run = {
+      entries: [],
+      current: state.session.id,
+      started: false,
+      groupName: sessionId => targetName(runTargets.find(target => target.id === sessionId)),
+    };
+    renderRunResults(state.run);
     const payload = {
       action: 'run_pipeline',
       sessionId: state.session.id,
@@ -2398,7 +2488,7 @@
       repoName,
       servicenowReady,
     });
-  const { refreshReports, renderReports, openReportUrl, wireReportReader } =
+  const { refreshReports, renderReports, openReportUrl, wireReportReader, renderRunResults } =
     window.ThreatlintWorkbenchReports.createReports(env, {
       $,
       state,

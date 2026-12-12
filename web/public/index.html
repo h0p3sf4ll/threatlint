@@ -680,6 +680,22 @@
                 aria-label="Agent activity"
                 aria-live="off"
               ></div>
+              <section
+                id="run-results"
+                class="run-results hidden"
+                aria-labelledby="run-results-title"
+              >
+                <div class="run-results-header">
+                  <h3 id="run-results-title">
+                    Reports from this run <span id="run-results-count" class="count-pill">0</span>
+                  </h3>
+                  <p class="micro subtle">
+                    Each reviewer's detailed PDF, one-page summary and Markdown, downloaded on its
+                    own.
+                  </p>
+                </div>
+                <div id="run-results-list" class="run-results-list"></div>
+              </section>
               <div class="activity-footer">
                 <span class="small subtle" id="activity-detail"
                   >Source inspection and tool activity appear here.</span

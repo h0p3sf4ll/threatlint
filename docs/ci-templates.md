@@ -368,13 +368,13 @@ from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, or a missing API k
 | 2 | `ide install` | A name in `--editors` is unknown, or `--target` is not a directory. Nothing is written | The reason on stderr | |
 | 3 | `avit` actions (`resolve`, `semgrep`, `note` and the others that change an AVIT) | Semgrep triage was blocked before any Semgrep write (a confirmed pre-write scope block) | `BLOCKED: ...` on stderr | Workbench AVIT batch |
 | 3 | `detect-xshell --fail-on SEVERITY` | A CONFIRMED or PLAUSIBLE finding at or above the severity. THEORETICAL findings do not count | The report as usual | CI pipelines ([\*-Shell exposure](detect-xshell.md)) |
-| 3 | `one-pager` | The report has no structured finding (`#### [ID] — Title`) to summarize. This holds for a Threat Model or an Architecture Review too, unless the report states that it has no material findings or threats: that review gets its APPROVED or LOW RISK page | `ERROR: ...` on stderr | Workbench (HTTP 409, `one_pager_no_findings`) |
+| 3 | `one-pager` | The report has no structured finding (`#### [ID] — Title`) to summarize. This holds for a Threat Model, an Architecture Review or a specialist security review too, unless the report states that it has no material findings or threats (a specialist may instead state a CLEAN or NO CHAINS risk level): that review gets its APPROVED or LOW RISK page | `ERROR: ...` on stderr | Workbench (HTTP 409, `one_pager_no_findings`) |
 | 4 | `avit` actions | The Semgrep rule was not tuned | `! Rule not tuned: ...` on stdout | Workbench AVIT batch |
 | 5 | `avit` actions | The AVIT was closed with its report; a Semgrep step was logged for repair later (`threatlint avit tuning-backlog`) | `! Semgrep follow-up needed ...` on stdout | Workbench AVIT batch ([AVIT integration](avit-integration.md)) |
 
 Limits: `run --targets-file` exits with the batch's own code. Integration commands added by plugins choose their
 own codes. `python -m threatlint.one_pager` rejects a bad command line with 2 from its own parser. It draws
-the Finding Review page only, so it has no `--review`; Threat Model and Architecture Review pages come from
+the Finding Review page only, so it has no `--review`; Threat Model, Architecture Review and specialist security review pages come from
 `threatlint one-pager` (`python -m threatlint.review_one_pager`), which also exits 2 when `--review` and
 `--finding` are given together. Ctrl-C ends a command through the interrupt (130 in POSIX shells) unless the
 command handles it. `sidekick` returns 2 for an

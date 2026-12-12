@@ -1089,6 +1089,74 @@
   .activity-footer button {
     font-size: 11px;
   }
+  .run-results {
+    padding: 14px 20px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .run-results-header h3 {
+    font-size: 14px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .run-results-header p {
+    margin-top: 4px;
+  }
+  .run-results-group + .run-results-group {
+    margin-top: 12px;
+  }
+  .run-results-group h4 {
+    margin: 12px 0 6px;
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .run-results-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .run-result {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    align-items: center;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .run-result-name {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+  .run-result-name strong {
+    font-size: 13px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .run-result-initials {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  .run-result-meta {
+    flex: 0 1 auto;
+  }
+  .run-result.is-missing .run-result-meta {
+    color: var(--amber);
+  }
+  .run-result-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-left: auto;
+  }
   .handoff-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

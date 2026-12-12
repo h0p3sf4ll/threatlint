@@ -4371,7 +4371,7 @@ Save a complete report written by the MCP client model. Marked as a client revie
 
 ### `export_report`
 
-Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary of a finding; for a Threat Model or Architecture Review, of the whole review, with no findingId), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.
+Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary: of the named findingId, or with none of the whole review for a Threat Model, Architecture Review or specialist security review, else of the top finding; a Threat Model or Architecture Review takes no findingId), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
 

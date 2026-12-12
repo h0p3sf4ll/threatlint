@@ -728,6 +728,9 @@ const URL_SINKS = [
   ['workbench-reports.js', 'file.href = profile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
   ['workbench-reports.js', '$(id).href = profile?.url?.(url) || url', SERVER_PATH],
   ['workbench-reports.js', 'summary.href = profile?.url?.(summaryUrl) || summaryUrl', SERVER_PATH],
+  // A library card's one-page summary and a run's downloads: the report's own server paths.
+  ['workbench-reports.js', 'page.href = profile?.url?.(summaryUrl) || summaryUrl', SERVER_PATH],
+  ['workbench-reports.js', 'link.href = profile?.url?.(url) || url', SERVER_PATH],
 ];
 
 /** Source text with its layout folded, so a sink keeps its key when Prettier rewraps it. */

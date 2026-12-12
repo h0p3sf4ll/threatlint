@@ -92,7 +92,7 @@ See [Scan source code](security-scanner.md) for engine setup, supported fixes, a
 3. Enter a focused question in **Scope and additional context**.
 4. Attach relevant findings or supporting documents.
 5. Confirm the model, then choose **Run pipeline**.
-6. Follow **Live activity**, then open the completed report in **Findings**.
+6. Follow **Live activity**. As each specialist finishes, **Reports from this run** lists its report with its own downloads; the reports also stay in **Findings**.
 
 **Attach findings** accepts one SARIF, JSON, Markdown, or text file (`.sarif`, `.json`, `.md`, `.txt`) up to 5 MiB as evidence for the selected specialists. This attachment path differs from **Finding triage → Scan report upload**, which parses the supported exports listed below and accepts up to 25 MB.
 
@@ -103,6 +103,18 @@ For example:
 Specialist analysis is read-only. Suggested fixes and tests remain proposals until a separately authorized workflow applies or runs them.
 
 **Stop review** requests cancellation. Completed reports remain available. Check the final status before starting another review. For optional worker and provider controls, see [Review orchestration](review-orchestration.md).
+
+<a name="run-results"></a>
+
+### Run several specialists and download each report {#run-results}
+
+Add every specialist you want to the pipeline and choose **Run pipeline** once. Each specialist saves a separate report. **Reports from this run**, under **Live activity**, groups them by repository (a run over several repositories or branches gets one group each) and gives every report three downloads of its own:
+
+- **Detailed PDF**: the full report. When PDF rendering fails, the entry says **PDF unavailable**; reports saved before PDF export offer **Detailed Word** instead.
+- **One page**: the one-page summary in the Finding Review page layout. It covers the whole review for a Threat Model, an Architecture Review and each specialist security review (the auth, API, IaC, CI/CD, secrets, dependency, code, privacy, crypto, client, AI, business-logic, runtime, secure-codegen, \*-Shell and chain reviewers). Other reports (a Finding Review, security test plan, threat delta, compliance mapping, attack tree, red team or fix verification) get the page for their top finding. A Threat Model, Architecture Review or specialist review with no structured finding offers one only when it says it found nothing material (for a specialist, a stated CLEAN or NO CHAINS level); any other report needs a structured finding.
+- **Markdown**: the report source, for diffs and review history.
+
+A specialist that fails, is skipped, or is still running when the review is stopped or the connection drops is listed with the reason and no downloads. Deleting a listed report removes its downloads. The list lasts until the next run starts; every report stays in **Findings**.
 
 <a name="model-a-system-from-source-and-design"></a>
 
@@ -151,7 +163,7 @@ Pulling, importing ticket IDs, or refreshing this inbox does not call a model, g
 
 ## Use findings and reports
 
-In **Findings**, open a saved report to inspect locations, evidence, proposed corrections, and verification steps. Download **Markdown** or **PDF**. **One pager (PDF)** summarizes one structured finding on a single page, either the report's top finding or the selected finding; for a Threat Model or Architecture Review it summarizes the whole review, and its findings have no page of their own. **Triage finding** prepares a review of that finding; it does not start the model automatically.
+In **Findings**, open a saved report to inspect locations, evidence, proposed corrections, and verification steps. Download **Markdown** or **PDF**. **One pager (PDF)** summarizes the report on a single page. A Threat Model or Architecture Review gets one page for the whole review, and its findings have no page of their own. A specialist security review also gets the whole review by default, and its **Findings** tab can still export one finding's page. A Finding Review gets its top finding or the selected finding. **Triage finding** prepares a review of that finding; it does not start the model automatically.
 
 Source-scanner engine results and scan history are separate from saved Findings reports. Runtime scans have their own **JSON, Markdown, and HTML** exports; their **Review evidence with specialists** action can start a report-producing specialist review. Metrics exports retained findings from selected report, runtime, and synced tracker sources as **CSV**. See [Reports and exports](reports.md) for the complete destination and format table.
 

@@ -82,6 +82,7 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
       sessionId,
       summary: parsed.summary,
       findings: parsed.findings,
+      noMaterial: parsed.noMaterial,
       quality: parsed.quality,
       conversionNote: hasPdf ? null : PDF_UNAVAILABLE,
       ...(title ? { title: String(title).slice(0, 300) } : {}),
@@ -112,6 +113,8 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
       previewUrl: `${base}/json`,
       summary: report.summary,
       findings: report.findings,
+      // Saved before this flag existed: null, and the reader checks the summary instead.
+      noMaterial: typeof report.noMaterial === 'boolean' ? report.noMaterial : null,
       quality: report.quality,
       conversionNote: report.conversionNote || null,
     };

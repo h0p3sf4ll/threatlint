@@ -601,6 +601,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "workbench-reports.js: $('finding-filters')",
       "workbench-reports.js: $('report-findings')",
       "workbench-reports.js: $('report-markdown')",
+      "workbench-reports.js: $('run-results')",
       'workbench-reports.js: $(id)',
     ]);
   });
@@ -675,6 +676,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           'remove-attachment',
           'report-findings',
           'report-markdown',
+          'run-results',
           'toast',
           'download-md',
           'download-pdf',
@@ -698,7 +700,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           return [label(node), outranksHidden(node)];
         })
         .sort(([left], [right]) => left.localeCompare(right));
-      assert.equal(table.length, 25);
+      assert.equal(table.length, 26);
       // .hidden is forced, so no display rule beats it. Before, two rows did: #api-key-label
       // ('.settings-card label:not(.checkbox-label)') and #fpreview-run ('.fp-run').
       assert.deepEqual(
