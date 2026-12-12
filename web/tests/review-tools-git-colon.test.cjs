@@ -655,13 +655,47 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   );
 
   it(
+    'Scenario: Given git words that give the same part after a colon when their path parts are ' +
+      'read then the part is given once, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      assert.deepEqual(
+        tools.gitColonPathParts(['HEAD:src/a.txt', 'v1:src/a.txt', 'HEAD~1:src/a.txt']),
+        ['src/a.txt'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given git words that hold 65 colons in all when Bash checks them then the outside ' +
+      'refusal answers, and honest words inside the folder that hold 64 colons in all run',
+    async t => {
+      const { repo } = fixture(t);
+      const words = count => Array.from({ length: count }, () => 'HEAD:src/a.txt').join(' ');
+      assert.equal(await verdict(repo, `git show ${words(64)}`), 'runs');
+      assert.deepEqual(await verdict(repo, `git show ${words(65)}`, { recorded: true }), {
+        verdict: 'outside',
+        outside: [],
+      });
+    },
+  );
+
+  it(
+    'Scenario: Given a git option whose value holds more than 64 colons when Bash checks it then ' +
+      'git starts: the colons of words the colon rule does not judge are not counted',
+    async t => {
+      const { repo } = fixture(t);
+      for (const command of [
+        `git log -1 --format=${'%h:'.repeat(70)}%s`,
+        `git grep -e${'a:'.repeat(70)}b`,
+      ])
+        assert.equal(await verdict(repo, command), 'runs', command);
+    },
+  );
+
+  it(
     'Scenario: Given a git word of up to 8,000 characters that holds thousands of colons when ' +
       'Bash checks it then the outside refusal answers within a second',
-    {
-      skip:
-        'pinned before the colon limit: today git grep x and 7,900 colons runs after 9 s ' +
-        '(the commit message has the numbers)',
-    },
     async t => {
       const { repo } = fixture(t);
       const { tools } = loadToolsWithFakeExecFile();

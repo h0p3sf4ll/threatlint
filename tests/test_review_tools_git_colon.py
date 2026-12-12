@@ -589,10 +589,43 @@ def test_given_a_scratch_repository_a_folder_outside_it_and_a_folder_that_does_n
         assert _verdict(folder.repo, f"git ls-files {word}") == "outside", word
 
 
-@pytest.mark.skip(
-    reason="pinned before the colon limit: today git grep x and 7,900 colons runs after 6 s "
-    "(the commit message has the numbers)"
-)
+def test_given_git_words_that_give_the_same_part_after_a_colon_when_their_path_parts_are_read_then_the_part_is_given_once_on_every_system():
+    words = ["HEAD:src/a.txt", "v1:src/a.txt", "HEAD~1:src/a.txt"]
+    assert agent_tools._git_colon_path_parts(words) == ["src/a.txt"]
+
+
+def _honest_words(count: int) -> str:
+    """count git words inside the folder, one colon each."""
+    return " ".join(["HEAD:src/a.txt"] * count)
+
+
+def test_given_git_words_that_hold_65_colons_in_all_when_validated_then_the_outside_refusal_answers_and_honest_words_inside_the_folder_that_hold_64_run(
+    folder,
+):
+    assert _verdict(folder.repo, f"git show {_honest_words(64)}") == "runs"
+    assert _verdict(folder.repo, f"git show {_honest_words(65)}") == "outside"
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_words_that_hold_65_colons_in_all_when_validated_with_a_forced_reading_then_the_outside_refusal_answers_before_their_parts_are_looked_up(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    part = "C:\\tl-fake\\repo\\src\\a.txt" if windows else "/tl-fake/repo/src/a.txt"
+    assert _verdict(root, f"git show {_honest_words(64)}") == "runs"
+    assert part in text_reading.asked
+    text_reading.asked.clear()
+    assert _verdict(root, f"git show {_honest_words(65)}") == "outside"
+    assert part not in text_reading.asked, text_reading.asked
+
+
+def test_given_a_git_option_whose_value_holds_more_than_64_colons_when_validated_then_it_runs_as_the_colons_of_words_the_colon_rule_does_not_judge_are_not_counted(
+    folder,
+):
+    for command in ("git log -1 --format=" + "%h:" * 70 + "%s", "git grep -e" + "a:" * 70 + "b"):
+        assert _verdict(folder.repo, command) == "runs", command
+
+
 def test_given_a_git_word_of_up_to_8000_characters_that_holds_thousands_of_colons_when_validated_then_the_outside_refusal_answers_within_a_second(
     folder,
 ):

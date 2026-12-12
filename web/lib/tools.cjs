@@ -868,18 +868,32 @@ async function walksALinkOutside(root, subcommand) {
  * :/<path>, :!<path>, :^<path> and :(<magic>)<path> are pathspecs with magic. When such a word names
  * neither a revision nor a file, git's diagnosis looks the part up on disk and prints whether it is
  * there, so each part is a path word whatever git makes of the word. The words are those that do not
- * start with '-' and every word after a standalone '--'; the values of options wait for the git
- * option table. Judging the part after every colon is as safe as git's own split, and refuses no
- * honest revision. agent_tools.py _git_colon_path_parts is the same.
+ * start with '-' and every word after a standalone '--' (gitColonWords); the values of options
+ * wait for the git option table. Judging the part after every colon is as safe as git's own split,
+ * and refuses no honest revision. A part two words give is given once. agent_tools.py
+ * _git_colon_path_parts is the same.
  */
 function gitColonPathParts(words) {
-  const parts = [];
+  return [...new Set(gitColonWords(words).flatMap(colonPathParts).filter(Boolean))];
+}
+
+/**
+ * The most colons the words the colon rule judges may hold in all (verifyGitColonParts). Each colon
+ * gives a part and each part a walk of the file system, so a word of thousands of colons took
+ * seconds; the honest git commands of the review corpus hold at most 4.
+ */
+const GIT_COLON_LIMIT = 64;
+
+/** The words of git's words the colon rule judges: those that do not start with '-', and every
+ * word after a standalone '--'. agent_tools.py _git_colon_words is the same. */
+function gitColonWords(words) {
+  const judged = [];
   let ended = false;
   for (const word of words) {
     if (word === '--' && !ended) ended = true;
-    else if (ended || !word.startsWith('-')) parts.push(...colonPathParts(word));
+    else if (ended || !word.startsWith('-')) judged.push(word);
   }
-  return parts.filter(Boolean);
+  return judged;
 }
 
 /**
@@ -917,10 +931,13 @@ function colonPathParts(word) {
  * drive-relative part on its text before anything looks a part up, then a part through a link that
  * leads to one, a rooted part and one that climbs above the drive or share root; on every system
  * one outside the root, and one whose links lead outside it. The whole word is judged as before.
+ * Words that hold more than GIT_COLON_LIMIT colons in all are refused before any part is built.
  * agent_tools.py _check_git_colon_parts refuses the same.
  */
 function verifyGitColonParts(repoPath, words) {
   const windows = process.platform === 'win32';
+  const colons = gitColonWords(words).reduce((sum, word) => sum + word.split(':').length - 1, 0);
+  if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
   const parts = gitColonPathParts(words);
   const readings = parts.map(part =>
     windows
