@@ -12,23 +12,36 @@ keeps it (threatlint.kernel.program_search.with_program_search).
 The observable is "it started" against "not found": a copy of hostname.exe under a made-up name
 (tl-probe-<random>.exe, on no PATH) in the test's own temporary folder. A real program's name is never planted.
 Each child starts with the variable removed, because a shell such as Git Bash exports it.
+
+A relative PATH entry (".", "rel\\bin", an empty one) names a folder below whatever folder its reader works in:
+CreateProcess joins it to this process's current folder, subprocess on macOS and Linux to the child's working
+folder, both the reviewed root when the command line runs there. The scenarios for it plant the program the review
+tools start (grep, git) under its own name in such a folder of the test's own temporary folder: on Windows a copy
+of System32's find.exe (a read-only text search, whose header line of dashes shows in the reply), elsewhere a shell
+script whose whole effect is to write a marker file there.
 """
 
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from threatlint import agent_tools, git_shadow
 from threatlint.kernel import program_search
 
 VARIABLE = "NoDefaultCurrentDirectoryInExePath"
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
+WINDOWS = sys.platform == "win32"
+# The line-endings reader itself, captured before tests/conftest.py replaces it for every test.
+READ_USER_LINE_ENDINGS = agent_tools._read_user_line_endings
 # The variable every reduced child environment carries on this platform.
 EXPECTED = "1" if sys.platform == "win32" else None
 WINDOWS_ONLY = pytest.mark.skipif(
@@ -353,3 +366,177 @@ def _direct_which_calls():
 
 def test_given_the_package_when_its_calls_are_read_then_no_module_calls_shutil_which_directly():
     assert _direct_which_calls() == [], "use find_program(name, shutil.which)"
+
+
+# --- PATH entries that name a folder below the working folder --------------------------------------------------
+
+RELATIVE_FOLDER = os.path.join("rel", "bin")
+# The header line find.exe writes before the lines it found in a file.
+DASHES = "----------"
+
+
+def _plant(folder: Path, name: str, marker: Path) -> Path:
+    """name as a program in folder: on Windows a copy of System32's find.exe, elsewhere a shell script that
+    only appends a line to marker (both in the test's own temporary folder)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if WINDOWS:
+        program = folder / f"{name}.exe"
+        shutil.copyfile(Path(os.environ["SYSTEMROOT"], "System32", "find.exe"), program)
+    else:
+        program = folder / name
+        program.write_text(f"#!/bin/sh\necho ran >> {shlex.quote(str(marker))}\n", encoding="utf-8")
+        program.chmod(0o755)
+    return program
+
+
+@pytest.fixture
+def relative_path_root(tmp_path, monkeypatch):
+    """A scratch root that holds rel/bin/grep and rel/bin/git, with rel/bin as the first entry of PATH and the
+    root as this process's current folder (monkeypatch restores both). ran(reply) says whether a planted program
+    ran: on Windows find.exe's header line shows in the reply, elsewhere the marker file exists."""
+    root = tmp_path / "root"
+    root.mkdir()
+    # find.exe takes its first argument as the search string: "token" for grep, "--no-pager" for git.
+    (root / "a.txt").write_text("alpha token\n--no-pager line\n", encoding="utf-8")
+    marker = tmp_path / "planted-program-ran"
+    for name in ("grep", "git"):
+        _plant(root / RELATIVE_FOLDER, name, marker)
+    monkeypatch.setenv("PATH", os.pathsep.join([RELATIVE_FOLDER, os.environ.get("PATH", "")]))
+    monkeypatch.chdir(root)
+
+    def ran(reply: str) -> bool:
+        return DASHES in reply if WINDOWS else marker.exists()
+
+    return SimpleNamespace(root=root, ran=ran)
+
+
+# Each start of a program by its bare name in the command line's review tools, by its reply.
+TOOL_STARTS = {
+    "bash-grep": lambda root: agent_tools._tool_bash(str(root), "grep token a.txt"),
+    "bash-git": lambda root: agent_tools._tool_bash(str(root), "git log -- a.txt"),
+    "grep-tool": lambda root: agent_tools._tool_grep(str(root), "token", "a.txt"),
+}
+
+
+@pytest.mark.parametrize("start", TOOL_STARTS)
+def test_given_a_first_path_entry_relative_to_the_root_that_holds_the_program_when_a_review_tool_starts_it_then_the_planted_program_starts(
+    relative_path_root, start
+):
+    reply = TOOL_STARTS[start](relative_path_root.root)
+    assert relative_path_root.ran(reply), reply
+
+
+@pytest.mark.parametrize(
+    ("start", "name"), [("bash-grep", "grep"), ("bash-git", "git"), ("grep-tool", "grep")]
+)
+def test_given_no_searched_folder_that_holds_the_program_when_a_review_tool_starts_it_then_the_reply_is_the_missing_program_error(
+    tmp_path, monkeypatch, start, name
+):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.txt").write_text("alpha token\n", encoding="utf-8")
+    empty = tmp_path / "no-programs"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.chdir(root)
+    # What subprocess raises when no folder it searches holds the program, through the tools' "Error: " text:
+    # CreateProcess's message on Windows (System32 and the other folders it searches hold neither), the C
+    # library's elsewhere.
+    expected = (
+        "Error: [WinError 2] The system cannot find the file specified"
+        if WINDOWS
+        else f"Error: [Errno 2] No such file or directory: '{name}'"
+    )
+    assert TOOL_STARTS[start](root) == expected
+
+
+def _path_after_import(tmp_path, value):
+    """PATH (or <absent>) in an isolated Python child started with PATH=value once it has imported the package."""
+    env = {key: item for key, item in os.environ.items() if key.upper() != "PATH"}
+    env["PATH"] = value
+    code = (
+        f"import os, sys\nsys.path.insert(0, {str(SRC)!r})\nimport threatlint\n"
+        "print(os.environ.get('PATH', '<absent>'))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def test_given_path_with_relative_and_empty_entries_when_the_package_is_imported_then_path_is_left_as_it_is(
+    tmp_path,
+):
+    value = os.pathsep.join(["rel", "", str(tmp_path / "made-up-program-folder"), "."])
+    assert _path_after_import(tmp_path, value) == value
+
+
+def test_given_path_with_relative_entries_only_when_the_package_is_imported_then_path_is_left_as_it_is(
+    tmp_path,
+):
+    value = os.pathsep.join([".", RELATIVE_FOLDER, ""])
+    assert _path_after_import(tmp_path, value) == value
+
+
+def test_given_a_program_only_below_a_relative_path_entry_when_find_program_looks_it_up_then_it_answers_that_relative_file(
+    tmp_path, monkeypatch
+):
+    name = f"tl-probe-{secrets.token_hex(4)}"
+    _plant(tmp_path / RELATIVE_FOLDER, name, tmp_path / "planted-program-ran")
+    monkeypatch.setenv("PATH", os.pathsep.join([RELATIVE_FOLDER, os.environ.get("PATH", "")]))
+    monkeypatch.chdir(tmp_path)
+    found = program_search.find_program(name, shutil.which)
+    assert found is not None and not os.path.isabs(found)
+
+
+def _environments_started(monkeypatch) -> list[dict[str, str]]:
+    """The environment of every program the Bash tool starts from now on, through the _run_program seam;
+    nothing starts, and each program answers "ok"."""
+    environments = []
+
+    def run(args, **options):
+        environments.append(options["env"])
+        return SimpleNamespace(stdout="ok", stderr="", returncode=0)
+
+    monkeypatch.setattr(agent_tools, "_run_program", run)
+    return environments
+
+
+def test_given_a_relative_first_path_entry_when_the_bash_tool_starts_programs_then_each_environment_keeps_it(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "a.txt").write_text("alpha\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", os.pathsep.join(["rel", os.environ.get("PATH", "")]))
+    environments = _environments_started(monkeypatch)
+    for command in ("cat a.txt", "git status"):
+        assert agent_tools._tool_bash(str(tmp_path), command) == "ok"
+    assert [env["PATH"].split(os.pathsep)[0] for env in environments] == ["rel", "rel"]
+
+
+def test_given_a_relative_first_path_entry_when_the_line_endings_reader_starts_git_then_its_environment_keeps_it(
+    monkeypatch,
+):
+    seen = []
+
+    def run(args, **options):
+        seen.append(options["env"])
+        return subprocess.CompletedProcess(args, 1, b"", b"")
+
+    monkeypatch.setattr(agent_tools.subprocess, "run", run)
+    environ = {"PATH": os.pathsep.join(["rel", os.environ.get("PATH", "")])}
+    assert READ_USER_LINE_ENDINGS(environ) == ()
+    assert seen[0]["PATH"].split(os.pathsep)[0] == "rel"
+
+
+def test_given_a_relative_first_path_entry_when_the_git_builder_writes_its_gits_environment_then_it_keeps_it(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("PATH", os.pathsep.join(["rel", os.environ.get("PATH", "")]))
+    assert git_shadow._git_env(str(tmp_path))["PATH"].split(os.pathsep)[0] == "rel"

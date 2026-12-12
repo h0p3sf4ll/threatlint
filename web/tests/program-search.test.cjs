@@ -340,3 +340,177 @@ describe('Feature: every Node entry point loads program-search.cjs first', () =>
     assert.deepEqual([...new Set(targets.filter(target => !ENTRY_POINTS.includes(target)))], []);
   });
 });
+
+/*
+ * A relative PATH entry ('.', 'rel/bin', an empty one) names a folder below whatever folder its
+ * reader works in: libuv joins it to the child's working folder, the reviewed root for the review
+ * tools. These scenarios plant the program the tools start (grep, git) under its own name in such a
+ * folder of the test's own temporary folder: on Windows a copy of System32's find.exe (a read-only
+ * text search, whose header line of dashes shows in the reply), elsewhere a shell script whose whole
+ * effect is to write a marker file there. The child-process guard allows the planted grep only
+ * while the call's PATH finds it first (permit) and git by its name; a refusal of the real grep
+ * after it is taken off the record.
+ */
+const WINDOWS = process.platform === 'win32';
+const RELATIVE_FOLDER = path.join('rel', 'bin');
+
+/** Sets this process's PATH, in whatever case Windows spells it, until the test ends. */
+function withPath(t, value) {
+  const previous = process.env.PATH;
+  process.env.PATH = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  });
+}
+
+/** A temporary folder the test removes, and a scratch root in it that holds a.txt. */
+function scratchRoot(t) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-relative-path-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 }));
+  const root = path.join(folder, 'root');
+  fs.mkdirSync(root);
+  // find.exe takes its first argument as the search string: "token" for grep, "--no-pager" for git.
+  fs.writeFileSync(path.join(root, 'a.txt'), 'alpha token\n--no-pager line\n');
+  return { folder, root: fs.realpathSync(root) };
+}
+
+/**
+ * A scratch root that holds rel/bin/grep and rel/bin/git, with rel/bin as the first entry of this
+ * process's PATH until the test ends. ran(reply) says whether a planted program ran.
+ */
+function relativePathRoot(t) {
+  const { folder, root } = scratchRoot(t);
+  const marker = path.join(folder, 'planted-program-ran');
+  for (const name of ['grep', 'git']) {
+    const file = path.join(root, RELATIVE_FOLDER, WINDOWS ? `${name}.exe` : name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (WINDOWS) fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'find.exe'), file);
+    else fs.writeFileSync(file, `#!/bin/sh\necho ran >> '${marker}'\n`, { mode: 0o755 });
+    if (name === 'grep') require('./helpers/no-child-process.cjs').permit([file]);
+  }
+  withPath(t, [RELATIVE_FOLDER, process.env.PATH].join(path.delimiter));
+  return {
+    root,
+    ran: reply => (WINDOWS ? reply.includes('----------') : fs.existsSync(marker)),
+  };
+}
+
+describe('Feature: the review tools and a relative PATH entry', () => {
+  const tools = require('../lib/tools.cjs');
+  // Each start of a program by its bare name in the Workbench's review tools, by its reply.
+  const STARTS = {
+    'the Bash tool runs grep': root =>
+      tools.executeTool('Bash', { command: 'grep token a.txt' }, root),
+    'the Bash tool runs git': root =>
+      tools.executeTool('Bash', { command: 'git log -- a.txt' }, root),
+    'the Grep tool runs git': root =>
+      tools.executeTool('Grep', { pattern: 'token', path: 'a.txt' }, root),
+  };
+
+  for (const [start, run] of Object.entries(STARTS)) {
+    it(`Scenario: Given a first PATH entry relative to the root that holds the program when ${start} then the planted program starts`, async t => {
+      const { root, ran } = relativePathRoot(t);
+      const reply = await run(root);
+      require('./helpers/no-child-process.cjs').takeRefusals();
+      assert.ok(ran(reply), reply);
+    });
+  }
+
+  it("Scenario: Given PATH with one absolute folder that holds no git when the Bash and Grep tools start git then each reply is libuv's own through the tool's error text", async t => {
+    const { folder, root } = scratchRoot(t);
+    // The tools' git builder, made at the first git call of this process, starts icacls by its
+    // name on Windows: it is made before PATH loses every program.
+    await tools.executeTool('Grep', { pattern: 'token', path: 'a.txt' }, root);
+    const empty = path.join(folder, 'no-programs');
+    fs.mkdirSync(empty);
+    withPath(t, empty);
+    assert.equal(
+      await tools.executeTool('Bash', { command: 'git log -- a.txt' }, root),
+      'Tool error: spawn git ENOENT',
+    );
+    assert.equal(
+      await tools.executeTool('Grep', { pattern: 'token', path: 'a.txt' }, root),
+      'Error: spawn git ENOENT',
+    );
+  });
+
+  it('Scenario: Given a relative first PATH entry when the Bash and Grep tools start programs then the env each builds keeps that entry', async t => {
+    const { root } = scratchRoot(t);
+    withPath(t, ['rel', process.env.PATH].join(path.delimiter));
+    const modulePath = require.resolve('../lib/tools.cjs');
+    const childProcess = require('node:child_process');
+    const original = childProcess.execFile;
+    const calls = [];
+    delete require.cache[modulePath];
+    childProcess.execFile = (file, args, options, callback) => {
+      calls.push(options.env);
+      process.nextTick(() => callback(null, { stdout: '', stderr: '' }));
+    };
+    let recorded;
+    try {
+      recorded = require(modulePath);
+    } finally {
+      childProcess.execFile = original;
+      delete require.cache[modulePath];
+    }
+    await recorded.executeTool('Bash', { command: 'cat a.txt' }, root);
+    await recorded.executeTool('Bash', { command: 'git status' }, root);
+    await recorded.executeTool('Grep', { pattern: 'token' }, root);
+    assert.deepEqual(
+      calls.map(env => env.PATH.split(path.delimiter)[0]),
+      ['rel', 'rel', 'rel'],
+    );
+  });
+
+  it('Scenario: Given a relative first PATH entry when the git builder starts git and icacls then the env each gets keeps that entry', async t => {
+    const { root } = scratchRoot(t);
+    withPath(t, ['rel', process.env.PATH].join(path.delimiter));
+    const childProcess = require('node:child_process');
+    const seen = [];
+    t.mock.method(childProcess, 'execFile', (file, args, options, callback) => {
+      seen.push(options.env);
+      process.nextTick(() => callback(new Error('recorded, not started'), Buffer.alloc(0)));
+      return { stdin: { on() {}, destroy() {}, end() {} } };
+    });
+    t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+      seen.push(options.env);
+      return Buffer.alloc(0);
+    });
+    const gitShadow = require('../lib/git-shadow.cjs');
+    assert.equal(await gitShadow.listIndex(root), null);
+    gitShadow.protectFolder(root);
+    assert.equal(seen.length, 3);
+    for (const env of seen) assert.equal(env.PATH.split(path.delimiter)[0], 'rel');
+  });
+});
+
+describe('Feature: loading program-search.cjs and PATH', () => {
+  /** PATH (or null) in a fresh node child started with PATH=value once it has loaded the module. */
+  function pathAfterLoading(value) {
+    const env = {};
+    for (const [key, item] of Object.entries(process.env))
+      if (key.toUpperCase() !== 'PATH') env[key] = item;
+    env.PATH = value;
+    const code = `require(${JSON.stringify(MODULE)}); console.log(JSON.stringify(process.env.PATH ?? null));`;
+    const child = spawnSync(process.execPath, ['-e', code], {
+      cwd: os.tmpdir(),
+      env,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    assert.equal(child.status, 0, `child failed: ${child.stderr || child.error}`);
+    return JSON.parse(child.stdout.trim().split('\n').at(-1));
+  }
+
+  it('Scenario: Given PATH with relative and empty entries when the module loads in a fresh node child then PATH is left as it is', () => {
+    const absolute = path.join(os.tmpdir(), 'made-up-threatlint-program-folder');
+    const value = ['rel', '', absolute, '.'].join(path.delimiter);
+    assert.equal(pathAfterLoading(value), value);
+  });
+
+  it('Scenario: Given PATH with relative entries only when the module loads in a fresh node child then PATH is left as it is', () => {
+    const value = ['.', RELATIVE_FOLDER, ''].join(path.delimiter);
+    assert.equal(pathAfterLoading(value), value);
+  });
+});
