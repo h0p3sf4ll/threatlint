@@ -15,10 +15,10 @@ if os.name == "nt":
 if "PYTHONPATH" in os.environ:
     os.environ["PYTHONPATH"] = _child_pythonpath(os.environ["PYTHONPATH"])
 
-# Every system: PATH keeps only its absolute entries, and is removed when none is left
-# (docs/development.md). A relative or empty entry names a folder below the reader's working
-# folder, so a program started by its bare name, or one of its own children, could run a file a
-# reviewed repository holds there.
+# Every system: PATH keeps only its absolute entries. When none is left it is removed on macOS and
+# Linux and is the System32 folder on Windows, also when there is no PATH (docs/development.md). A
+# relative or empty entry names a folder below the reader's working folder, so a program started by
+# its bare name, or one of its own children, could run a file a reviewed repository holds there.
 _keep_absolute_path(os.environ)
 
 __version__ = "1.0.0"
