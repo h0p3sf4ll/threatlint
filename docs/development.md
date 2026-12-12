@@ -1208,7 +1208,26 @@ there: its `exists()` answers `False`, and its `resolve()` gives a loop's own
 path, which the program then fails to open. Glob's walk of `**` (`glob.glob`)
 recurses once a folder, so on any Python a chain of about 1,000 folders
 raised `RecursionError` there (1,100 did, with 3.13 on Windows), which ended
-the run too; Glob now answers it with the outside refusal.
+the run too; Glob now answers it with the outside refusal. On Linux and macOS
+a program's arguments are bytes made from each word as the system's file
+names are (`os.fsencode`), and a word holding a lone surrogate (the model's
+JSON escape `\ud800`) cannot be made so: Python 3.12's `Path.exists` answered
+`False` for it, so the Bash tool's checks took it for no path, and starting
+the program raised `UnicodeEncodeError`, which ended the run (Grep, Read and
+Glob answered it there with an error of their own or no match). The Bash tool
+now refuses such a word with the outside refusal before any program starts;
+on Windows a program's command line holds it, as before. A word with an
+embedded NUL ended no run and still does not: the Bash tool refuses it as
+shell syntax, and Grep, Read and Glob answer with an error of their own or no
+match. Read has no time limit, and opening a FIFO for reading waits until a
+program opens it for writing, so a FIFO in the folder kept Read waiting for
+ever; Read now opens a file without waiting where the system can
+(`O_NONBLOCK`, on Linux and macOS), so such a FIFO reads as empty. On Windows
+the Bash tool decides whether a word without `/` that leaves the folder on
+its own text is a path by whether its first name outside the folder exists,
+asked with one lstat: any error but not found counts as exists, and Windows'
+`ERROR_INVALID_NAME` (123: a wildcard or a name too long in that name), which
+Node reads as `ENOENT`, counts as not found, so both runtimes read it alike.
 
 ## Find the right source
 
