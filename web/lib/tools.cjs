@@ -69,10 +69,9 @@ function inside(root, candidate) {
  * agent_tools.py _PATH_LOOKUP_LIMIT is the same.
  *
  * The count depends only on the command's text and on what lies in the root: no counted walk looks
- * up a name outside the root (onRootPath). Outside it the checks look up names only where a path
- * leaves the root on its own text, and do not count them: on Windows the share walk beyond the
- * root, on a bound of its own as large (linkReachesShare), and the system's own walk when the
- * existence of such a path is asked, which counts as one call.
+ * up a name outside the root (onRootPath). Outside it the checks look up one name only, on Windows:
+ * the first name outside the root of a word without '/' that leaves the root on its own text, with
+ * one lstat, counted whatever it answers (looksLikePath), and nothing beyond it.
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -109,8 +108,8 @@ const realpathNames = file => path.resolve(file).split(/[\\/]/).filter(Boolean).
  * any call could follow the link, whatever lies beyond: a word that would come back into the root
  * that way included. A walk that steps out on the word's own text (a '..' above the root, another
  * drive, a path written elsewhere) counts that step, as before, and stops there, and the checks on
- * the text decide the word; on Windows the share walk goes on beyond it on a count of its own
- * (linkReachesShare).
+ * the text decide the word. No check looks up a name beyond that first name outside the root; on
+ * Windows a word without '/' that steps out so is a path only when that name exists (looksLikePath).
  */
 const onRootPath = (root, file) => inside(file, root);
 
@@ -502,11 +501,41 @@ function isCommandSafe(command) {
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a URL
 // passes the checks below whenever it stays inside the root. Its existence is not asked: it is a
 // path whatever exists, and the checks below walk it. On Windows the shape is also read from the
-// walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens.
+// walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens. With a budget on
+// Windows, a form that leaves the root on its own text ('src\..\..\x', '\bfoo') is a path when its
+// first name outside the root exists (firstOutsideName), asked with one lstat, which follows no
+// link and counts one lookup and that name's text whatever it answers; any error but a missing name
+// counts as there. Nothing beyond that name is looked up, and the text checks refuse such a path.
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
   if (shape.test(arg) || shape.test(walk) || arg.includes('/')) return true;
-  return exists(budget, path.resolve(repoPath, form), repoPath);
+  const file = path.resolve(repoPath, form);
+  const outside =
+    budget && process.platform === 'win32' ? firstOutsideName(repoPath, file) : undefined;
+  if (outside === undefined) return exists(budget, file, repoPath);
+  lookUp(budget, 1, outside);
+  try {
+    fs.lstatSync(outside);
+    return true;
+  } catch (error) {
+    return error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR';
+  }
+}
+
+/**
+ * The first name outside `root` on the text of `file`, a full path made normal, walked from its
+ * drive or share root: the first that is neither the root, nor a folder above it on its own path
+ * (onRootPath), nor a name inside it. None for a path inside the root, or a drive's root alone.
+ */
+function firstOutsideName(root, file) {
+  const anchor = path.parse(file).root;
+  let current = anchor;
+  for (const name of file.slice(anchor.length).split(/[\\/]/)) {
+    if (!name) continue;
+    current = path.join(current, name);
+    if (!onRootPath(root, current) && !inside(root, current)) return current;
+  }
+  return undefined;
 }
 
 /**
@@ -588,37 +617,6 @@ function throughRoot(root, anchor, parts) {
 const WINDOWS_LINK_HOPS = 32;
 
 /**
- * What the share walks of one command meet beyond the root on a path's text (linkReachesShare),
- * kept for the command's budget: the root's own lstat (as bigints), looked up once and not counted,
- * as the root is no name outside it, to tell the root met by another name (an 8.3 short name,
- * another letter for its drive); and a budget of their own for the lookups made there, bounded as
- * the command's are (PATH_LOOKUP_LIMIT) while the command's own count depends on nothing beyond.
- * That bound does: where links loop beyond the root, words without '/' that leave it on their text
- * and run when they are missing there (looksLikePath) can be added to a command until its refusal
- * tells what a name beyond the root is.
- */
-const beyondRoots = new WeakMap();
-function beyondRoot(budget, root) {
-  if (!beyondRoots.has(budget)) {
-    let own = null;
-    try {
-      own = fs.lstatSync(root, { bigint: true });
-    } catch {
-      // A root that cannot be looked at is met by no walk.
-    }
-    beyondRoots.set(budget, { own, budget: { used: 0 } });
-  }
-  return beyondRoots.get(budget);
-}
-
-/**
- * Whether `stats` (lstat's, as bigints) are the root's own (beyondRoot); a file system that numbers
- * no file answers no.
- */
-const isTheRoot = (own, stats) =>
-  !!own && !!stats.ino && own.ino === stats.ino && own.dev === stats.dev;
-
-/**
  * On Windows, whether the links on the way to `arg`, read from `root` the way openedPath reads it
  * (a '..' after a link applies where the link leads), lead to a share, a namespace or a device. A
  * repository can hold a link to \\host\share, and existsSync or realpathSync through it would open
@@ -630,11 +628,9 @@ const isTheRoot = (own, stats) =>
  *
  * With a budget the walk counts what lies in the root and looks up nothing outside it (onRootPath):
  * a link in the root that leads out of it counts as such a target, so the word is refused before
- * anything follows the link, whatever lies beyond. A path that steps out of the root on its text is
- * counted to there and walked on beyond it, so that no later call follows a link there to a share,
- * on a budget of its own (beyondRoot) that the command's count does not see; one that comes back
- * into the root that way, by the root's path or by another name for it, counts as such a target
- * too, so no link in the root is followed uncounted.
+ * anything follows the link, whatever lies beyond. A path that steps out of the root on its own
+ * text is counted to its first name outside the root and walked no further: the checks on its text
+ * decide it, and no later check looks up a name beyond that one (looksLikePath).
  */
 function linkReachesShare(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
@@ -646,8 +642,6 @@ function linkReachesShare(root, arg, budget = undefined) {
     current = root;
     parts = path.relative(root, path.resolve(arg)).split(path.sep);
   }
-  // What the walk meets once it has stepped out of the root on the path's own text (beyondRoot).
-  let beyond = null;
   for (let hops = 0; parts.length;) {
     const part = parts.shift();
     if (part === '' || part === '.') continue;
@@ -656,29 +650,25 @@ function linkReachesShare(root, arg, budget = undefined) {
       continue;
     }
     const next = path.join(current, part);
-    if (!beyond) lookUp(budget, 1, next);
-    else if (inside(root, next)) return true;
+    lookUp(budget, 1, next);
     if (budget && onRootPath(root, next)) {
       current = next;
       continue;
     }
-    if (budget && !beyond && !inside(root, next)) {
-      if (hops) return true;
-      beyond = beyondRoot(budget, root);
-    }
-    if (beyond) lookUp(beyond.budget, 1, next);
+    // The first name outside the root: reached through a link, the word is refused; on the word's
+    // own text, the walk ends there.
+    if (budget && !inside(root, next)) return hops > 0;
     let stats;
     try {
-      stats = fs.lstatSync(next, { bigint: !!beyond });
+      stats = fs.lstatSync(next);
     } catch {
       return false;
     }
-    if (beyond && isTheRoot(beyond.own, stats)) return true;
     if (!stats.isSymbolicLink()) {
       current = next;
       continue;
     }
-    lookUp(beyond ? beyond.budget : budget, 1, next);
+    lookUp(budget, 1, next);
     let target;
     try {
       target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');

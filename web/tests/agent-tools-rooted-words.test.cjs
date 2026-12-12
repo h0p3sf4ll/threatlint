@@ -42,8 +42,9 @@ function loadToolsWithFakeExecFile() {
  * Runs fn with every file-system call the tools make answered on the text alone and never made:
  * existsSync is true only for a path in `present` (compared resolved and in lower case) once the
  * stand-in links in `links` (such a key mapped to an absolute target) are followed, lstat finds
- * such a link and nothing else, stat finds nothing, realpath gives the resolved text with the links
- * followed, and readlink gives a link's target and fails the test for anything else.
+ * such a link, a path in `present` and every folder that holds one (as no link), and nothing else,
+ * stat finds nothing, realpath gives the resolved text with the links followed, and readlink gives a
+ * link's target and fails the test for anything else.
  */
 async function withTextFileSystem(present, fn, links = new Map()) {
   const names = ['existsSync', 'realpathSync', 'statSync', 'lstatSync', 'readlinkSync'];
@@ -68,7 +69,15 @@ async function withTextFileSystem(present, fn, links = new Map()) {
   fs.realpathSync = realpath;
   fs.realpathSync.native = fs.realpathSync;
   fs.statSync = missing;
-  fs.lstatSync = p => (links.has(key(p)) ? { isSymbolicLink: () => true } : missing(p));
+  const holds = folded =>
+    [...present].some(
+      file =>
+        file === folded || file.startsWith(folded.endsWith(path.sep) ? folded : folded + path.sep),
+    );
+  fs.lstatSync = p => {
+    if (links.has(key(p))) return { isSymbolicLink: () => true };
+    return holds(key(p)) ? { isSymbolicLink: () => false } : missing(p);
+  };
   fs.readlinkSync = p => (links.has(key(p)) ? links.get(key(p)) : assert.fail(`readlink ${p}`));
   try {
     return await fn();

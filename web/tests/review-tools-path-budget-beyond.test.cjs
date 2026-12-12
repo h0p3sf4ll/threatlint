@@ -452,9 +452,9 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
   it(
     'Scenario: Given words that leave the folder on their text into a folder outside that holds a ' +
       'link to itself, 32 links a word, when Bash checks as many as fit on Windows, then the share ' +
-      'walk beyond the folder stops at a bound of its own with the outside refusal, and the ' +
-      "command's own count stays that of the words' text, their steps out of the folder and the " +
-      'folders above it',
+      'walk stops at the first name outside the folder, the words are refused with the outside ' +
+      "refusal on their text, and the command's own count stays that of the words' text, their " +
+      'steps out of the folder and the folders above it',
     async t => {
       if (!WINDOWS) return t.skip('the share walk runs on Windows only');
       const made = fixture(t, MODES[0]);
@@ -472,7 +472,7 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
   it(
     'Scenario: Given a word that leaves the folder on its text and comes back to it by another ' +
       'name for the root (an 8.3 short name, as a recorder answers lstat of it), when Bash checks ' +
-      'cat with it on Windows, then it is refused with the refusal of a link that escapes and no ' +
+      'cat with it on Windows, then it is refused with the outside refusal on its text and no ' +
       'name in the folder is looked up by that other name',
     async t => {
       if (!WINDOWS) return t.skip('the share walk runs on Windows only');
@@ -497,7 +497,7 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
         fs.lstatSync = original;
       }
       assert.deepEqual(through, []);
-      assert.equal(verdict, 'escapes');
+      assert.equal(verdict, 'outside');
     },
   );
 });
