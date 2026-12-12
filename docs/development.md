@@ -1096,7 +1096,27 @@ cluster cost seconds before any lookup. A command whose checks would pass
 it, so no check is cut short and no command runs unchecked. Each counted walk
 makes the lookups it counts, and the call it counts for makes at most as many
 again, so the checks of one command make at most 8,192 lookups; the names of
-a call's own path count by its text, as before. The honest commands of the
+a call's own path count by its text, as before. In the Workbench the count
+depends only on the command's text and on what lies in the folder, so no
+padding can be tuned to tell from the refusal that answers (its budget's or a
+link's that escapes) what lies outside it: no counted walk looks up a name
+outside the folder. The root and the folders above it are passed without a
+lookup and count one each, as before. A walk that would step out of the
+folder after following a link in it (the link's target, or a `..` after it,
+leads out) refuses the word there with the refusal of a link that escapes,
+before any call follows the link, whatever lies beyond: `cat jx`, where jx is
+a link to a missing folder outside, and a word that leaves through a link and
+comes back (`cat jx/../repo/src/a.txt`) are refused too. A walk that steps out
+on the word's own text counts that step and stops, and the checks on the text
+decide the word. Only such a path is looked up outside the folder, uncounted:
+on Windows by the share walk, which goes on beyond the folder (so that no
+later call follows a link there to a share) on a bound of its own of 4,096
+lookups and refuses a path that comes back into the folder, by its path or by
+another name for the root, and by the system's own walk when the existence of
+such a path is asked. A word holding `/` is a path whatever exists, so the
+Workbench does not ask its existence to decide that. The command line answers
+its budget and a link out of the folder with one refusal, so its count tells
+nothing. The honest commands of the
 review corpus count at most 150 (1,972 commands, both runtimes, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
@@ -1117,10 +1137,10 @@ and an option with an attached value longer than about 1,100 characters
 (`grep -e<pattern>`, whose every tail the Workbench reads) is refused by the
 Workbench, and one longer than about 1,350 by the command line on Windows.
 The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
-lookups. On Linux and macOS the walks add about 4 to 5 lookups a file in the
+lookups. On Linux and macOS the walks add about 1 to 2 lookups a file in the
 Workbench and 2 to 3 in the command line: in a root of 16 names a command may
-name 145 files instead of 173 (the Workbench) and 202 instead of 213 (the
-command line), and in one of 22 names 117 instead of 137 and 151 instead of
+name 165 files instead of 173 (the Workbench) and 202 instead of 213 (the
+command line), and in one of 22 names 129 instead of 137 and 151 instead of
 162; and the Workbench there refuses an attached value longer than about
 1,075 characters, as on Windows, where it took about 1,550 before (the
 command line there takes 7,989, as before).
