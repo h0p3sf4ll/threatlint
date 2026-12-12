@@ -27,6 +27,7 @@ after(() => {
 const INVICTI = fs.readFileSync(path.join(__dirname, 'fixtures', 'scan-import', 'invicti.json'));
 const INTERRUPTED =
   'Interrupted: the Workbench restarted before this import finished; upload it again.';
+const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 const UNRECOGNISED =
   'Threatlint could not recognize this scan report. Upload a PDF with selectable text or a supported XML or JSON findings export. Use Finding Review for SARIF or rule-based scan results.';
 
@@ -76,10 +77,11 @@ describe('Feature: the job index after a Workbench restart', () => {
     }
   });
 
-  it('Scenario: Given done and error jobs in scan-imports.json, when the imports are created, then they are kept exactly as they were', t => {
+  it('Scenario: Given done, error and cancelled jobs in scan-imports.json, when the imports are created, then they are kept exactly as they were', t => {
     const rows = [
       { id: 'job-done', status: 'done', detail: 'Report saved', createdAt: 1 },
       { id: 'job-error', status: 'error', error: 'boom', detail: '', createdAt: 2 },
+      { id: 'job-cancelled', status: 'cancelled', error: STOPPED, detail: '', createdAt: 3 },
     ];
     const root = storeDirectory(t, JSON.stringify(rows));
     const { imports: loaded } = imports(t, root);
@@ -87,6 +89,9 @@ describe('Feature: the job index after a Workbench restart', () => {
     assert.equal(loaded.get('job-done').error, undefined);
     assert.equal(loaded.get('job-error').status, 'error');
     assert.equal(loaded.get('job-error').error, 'boom');
+    assert.equal(loaded.get('job-cancelled').status, 'cancelled');
+    assert.equal(loaded.get('job-cancelled').error, STOPPED);
+    assert.deepEqual(loaded.cancel('job-cancelled'), { id: 'job-cancelled', accepted: false });
   });
 
   it('Scenario: Given rows without an id in scan-imports.json, when the imports are created, then those rows are dropped', t => {

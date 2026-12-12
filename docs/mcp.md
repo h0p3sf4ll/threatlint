@@ -233,11 +233,17 @@ Semgrep/Trivy JSON, DefectDojo, SonarQube, and supported scanner PDF/XML formats
 are limited to 25 MiB. With no valid provider settings, the import preserves observations and
 explicitly reports that model triage did not run. Select a provider for evidence-backed triage.
 Poll the returned import `id` with `get_import`; import status uses `queued`, `parsing`,
-`triaging`, `done`, or `error`, separately from review-job statuses.
+`triaging`, `done`, `error`, or `cancelled`, separately from review-job statuses. An import
+is `cancelled` when someone chose **Stop** on it in the Workbench before triage finished;
+nothing was posted, and it cannot be posted afterwards.
 
 `start_scanner_review` reviews explicit DefectDojo (`tool:"dojo"`) or SonarQube (`tool:"sonar"`)
 `references`, or a scanner-specific `filter`, through the shared scanner-review workflow;
-poll it with `get_review`.
+poll it with `get_review`. It is a workspace review job, not a review set: it is not listed
+in the Workbench's **Review sets** and does not count toward `THREATLINT_REVIEW_SETS`. Its
+finding reviews do take the Workbench's shared review slots, and a reference already in
+review in a running DefectDojo or SonarQube set, or in another such job, is reviewed once
+and both report that result.
 `triage_tickets` pulls explicit Jira, Azure Boards, or GitHub references into an import job;
 poll `get_import`. Configure the relevant integrations through the existing CLI before use.
 `post_import_review` performs a separate confirmed write to ServiceNow, DefectDojo, or
@@ -298,20 +304,51 @@ disposition and evidence gates. Inspect `ok` and every returned action because a
 write can partly succeed. See [DefectDojo resolve](integrations/defectdojo.md#resolve) and
 [SonarQube resolve](integrations/sonarqube.md#resolve) for destination behavior.
 
-### ServiceNow batch
+### ServiceNow review sets
 
-For the native ServiceNow batch, `start_avit_review` accepts AVIT/SCTASK/ISST `references`,
+For native ServiceNow review, `start_avit_review` accepts AVIT/SCTASK/ISST `references`,
 provider/model/options, and **both** `confirm:true` and `confirmWriteback:true`. This workflow
 **writes results back**: it can attach reports, close proven false positives, tune eligible
 scanner rules, and finalize tasks. Use it only when those actions are authorized.
 `createFixPr` defaults to `false`; set it explicitly to opt into supported fix PR creation.
-The native batch uses configured integration credentials and the existing evidence gates.
+Native review uses configured integration credentials and the existing evidence gates.
 
-Poll the returned `runId` with `get_avit_review`, using `offset`, `limit`, and `nextOffset`
-for event pages. `active:false` means the batch finished; inspect its outcome/error events.
-Omitting `runId` selects the current or latest profile-wide batch. Only one batch runs at a
-time, and only the latest is retained. `cancel_avit_review` takes `runId` and `confirm:true`;
-already-admitted external writes and cleanup drain before the batch becomes inactive.
+Each start creates a **review set** and returns its `runId`. Sets are numbered `Set N`
+together with the Workbench's DefectDojo and SonarQube sets; an optional `label` names the set
+`Set N · label`. It is cleaned as a page's is (one line, characters that show as nothing
+removed) and keeps its first 80 visible characters. Several sets can run at once in one Workbench, up to
+`THREATLINT_REVIEW_SETS` (default 4, or 2 in a hosted per-user worker), counting ServiceNow,
+DefectDojo, and SonarQube sets together; a start beyond that returns an error naming how
+many sets are running, until one finishes or is stopped. All sets share the Workbench's
+review slots (`THREATLINT_REVIEW_SLOTS`, default 8, or 4 hosted) with DefectDojo and
+SonarQube reviews, and ServiceNow sets share one external-update lane. A record already
+held by another running set is reviewed and updated once: this set's final event for it
+repeats that result, with `sharedFrom` naming the set that produced it. See
+[records in more than one set](avit-integration.md#records-in-more-than-one-set).
+
+`list_avit_reviews` returns one summary per ServiceNow set, newest first, paged with
+`offset`, `limit`, and `nextOffset`, plus the Workbench's `limits` (`sets` and `slots`).
+DefectDojo and SonarQube sets started on the page are not listed, but they count toward
+the same `sets` limit. A summary carries the set's `runId`, `name`, `origin` (`mcp` or
+`page`), `status` (`expanding`, `running`, `stopping`, `complete`, `cancelled`, or `error`),
+`active`, and counts such as `total`, `done`, `results`, and `shared`. Poll one set with
+`get_avit_review` and its `runId`, using `offset`, `limit`, and `nextOffset` for event
+pages. `active:false` means the set finished; inspect its outcome/error events. Omitting
+`runId` selects the most recently started ServiceNow set. The Workbench retains the 12 most
+recently finished review sets of every kind, fewer when their event histories are large,
+removing the set that finished first; a set that has just finished goes last, so its
+final result can still be polled. A set that finishes with more than the 400,000 events
+finished sets keep between them keeps only its final outcomes and set events, so its event
+offsets change once then. An unknown `runId` fails with
+`Finding triage run not found in this profile`.
+`cancel_avit_review` takes `runId` and `confirm:true` and stops that set only;
+`accepted:false` means it had already finished.
+Already-admitted external writes and cleanup drain before the set becomes inactive.
+
+Sets started over `/api/mcp` belong to the running Workbench: they appear in its
+**Review sets** list and share its limits with sets started on the page. The stdio server is
+its own Workbench process, so its sets are not coordinated with a running desktop Workbench,
+nor with CLI or CI runs.
 
 ### Runtime request configuration
 
@@ -467,7 +504,7 @@ by `tools/list` describe the connected server's supported options.
 | Conversations | `ask_question`, `list_conversations`, `get_conversation` |
 | Design inputs | `upload_design_inputs`, `remove_design_inputs` |
 | Imports and triage | `import_scan_report`, `list_imports`, `get_import`, `start_scanner_review`, `triage_tickets`, `post_import_review`, `post_scanner_review` |
-| ServiceNow batch with write-back | `start_avit_review`, `get_avit_review`, `cancel_avit_review` |
+| ServiceNow review sets with write-back | `start_avit_review`, `list_avit_reviews`, `get_avit_review`, `cancel_avit_review` |
 | Runtime | `start_runtime_scan`, `list_runtime_scans`, `get_runtime_scan`, `cancel_runtime_scan`, `export_runtime_scan`, `start_browser_signin`, `finish_browser_signin` |
 | Findings | `list_findings`, `get_finding`, `ingest_findings`, `sync_reports`, `review_finding`, `resolve_findings`, `correlate_findings`, `get_composite` |
 | Offline previews | `preview_composite_servicenow`, `preview_developer_risk` |

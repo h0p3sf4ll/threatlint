@@ -1114,9 +1114,10 @@ describe('Feature: the neighbours that stay in app.js beside the moved code', ()
       const since = f.requests.length;
       f.emit('threatlint:navigate', { view: 'fpreview' });
       await f.flush();
+      // The review-sets list reads the report sets (scan imports) as the view opens, too.
       assert.deepEqual(
         f.after(since).map(item => item.url),
-        ['/api/semgrep/settings', '/api/setup/status'],
+        ['/api/semgrep/settings', '/api/scan-import', '/api/setup/status'],
       );
       const box = f.node('fpreview-setup');
       assert.equal(box.className, 'field-note small fp-status-warn');
@@ -1155,7 +1156,7 @@ describe('Feature: the neighbours that stay in app.js beside the moved code', ()
       assert.equal(f.document.activeElement, f.node('avit-list'));
       assert.deepEqual(
         f.sockets[0].sent.map(message => message.action),
-        ['avit_batch_attach'],
+        ['avit_runs_attach', 'scanner_runs_attach'],
       );
     },
   );

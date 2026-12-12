@@ -1,17 +1,34 @@
 'use strict';
 
 /**
- * WebSocket protocol. One connection runs at most one pipeline or scanner batch and one conversation answer.
+ * WebSocket protocol. One connection runs at most one pipeline and one conversation answer.
  * run_pipeline reviews one workspace (sessionId) or, with sessionIds, several repositories or branches one after
  * another with the same specialists and context: pipeline_target precedes each, pipeline_target_error reports a
  * workspace that could not start, and one pipeline_complete ends the run (complete only when every target completed).
- * Actions: run_pipeline, cancel, run_scanner_batch, chat, chat_cancel, and for finding triage run_avit_batch,
- * avit_batch_attach, avit_batch_cancel. A finding-triage run belongs to the Workbench (avit-runs.cjs), not to the
- * connection: closing the page leaves it running, and any page attaches to replay it and follow its progress.
+ * cancel stops that pipeline, and only it. Actions: run_pipeline, cancel, chat, chat_cancel, and the review-set
+ * actions below.
+ *
+ * Review sets belong to the Workbench (review-set-registry.cjs), not to the connection: several run at once, closing
+ * the page leaves them running, and any page can follow them. Each kind answers with the same protocol under its own
+ * names: ServiceNow sets (avit-runs.cjs) as avit_*, DefectDojo and SonarQube sets (scanner-runs.cjs) as scanner_*.
+ * - avit_runs_attach / scanner_runs_attach watches every set of the kind: it answers avit_runs / scanner_runs
+ *   (summaries, limits, and the instance id that changes when the Workbench restarts) and one avit_batch_replay /
+ *   scanner_batch_replay per active set, then every set's events
+ *   (each with its runId) and the avit_run_update / scanner_run_update and avit_run_removed / scanner_run_removed
+ *   lifecycle messages. Attaching again re-sends the snapshot without a second subscription.
+ * - run_avit_batch / run_scanner_batch starts a set: avit_run_created / scanner_run_created (with the page's
+ *   requestId; scanner_* also names the tool) when it starts, or avit_batch_error / scanner_batch_error with that
+ *   requestId when it cannot.
+ * - avit_batch_attach / scanner_batch_attach replays one set; avit_batch_cancel / scanner_batch_cancel stops one
+ *   (_ack with accepted); avit_run_dismiss / scanner_run_dismiss removes a finished one (_ack with accepted).
+ * They name a set by runId. Without one, avit_batch_attach and avit_batch_cancel keep their single-run meaning (the
+ * most recent set; the only active set) for pages from before review sets; the scanner_* family, newer than review
+ * sets, always needs one. Disconnecting only stops following.
  */
 
 const { WebSocketServer } = require('ws');
 const { localRequest } = require('./http.cjs');
+const { scannerTool } = require('./scanner-runs.cjs');
 
 const MAX_PAYLOAD = 7 * 1024 * 1024;
 const MAX_TARGETS = 10;
@@ -31,7 +48,106 @@ function pipelineTargets(message) {
   return ids;
 }
 
-function attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch }) {
+/** The page's own id for a start, echoed so it can match the reply; anything else is not echoed. */
+function requestIdOf(message) {
+  const { requestId } = message;
+  return typeof requestId === 'string' && /^[\w-]{1,64}$/.test(requestId) ? requestId : undefined;
+}
+
+/**
+ * The review set a message names. Absent (or null) keeps the single-run meaning; any other value names a set, so
+ * a malformed id matches none instead of falling back to "the only active set". Ids are UUIDs; replies echo at
+ * most 64 characters of one.
+ */
+function runIdOf(message) {
+  return message.runId == null ? undefined : String(message.runId).slice(0, 64);
+}
+
+// The names one kind of review set answers under; the protocol is the same for every kind.
+const AVIT_MESSAGES = Object.freeze({
+  watch: 'avit_runs_attach',
+  runs: 'avit_runs',
+  replay: 'avit_batch_replay',
+  start: 'run_avit_batch',
+  created: 'avit_run_created',
+  refused: 'avit_batch_error',
+  attach: 'avit_batch_attach',
+  cancel: 'avit_batch_cancel',
+  cancelled: 'avit_batch_cancel_ack',
+  dismiss: 'avit_run_dismiss',
+  dismissed: 'avit_run_dismiss_ack',
+});
+const SCANNER_MESSAGES = Object.freeze({
+  watch: 'scanner_runs_attach',
+  runs: 'scanner_runs',
+  replay: 'scanner_batch_replay',
+  start: 'run_scanner_batch',
+  created: 'scanner_run_created',
+  refused: 'scanner_batch_error',
+  attach: 'scanner_batch_attach',
+  cancel: 'scanner_batch_cancel',
+  cancelled: 'scanner_batch_cancel_ack',
+  dismiss: 'scanner_run_dismiss',
+  dismissed: 'scanner_run_dismiss_ack',
+});
+
+/**
+ * One connection's actions for one kind of review set. `follow` receives the sets' events while the page is open;
+ * the sets never depend on it. `about(message)` adds the kind's own fields to a start's reply. `legacy` lets attach
+ * and cancel without a runId mean the most recent set and the only active set, as pages from before review sets
+ * expect; otherwise they match no set.
+ */
+function reviewSetActions(runs, names, { send, follow, about = () => ({}), legacy = false }) {
+  let watching = false;
+  const unnamed = runId => runId === undefined && !legacy;
+  return {
+    [names.watch]() {
+      const { runs: summaries, logs, limits, instance } = runs.watch(follow);
+      watching = true;
+      send({ type: names.runs, runs: summaries, limits, instance });
+      for (const log of logs) send({ type: names.replay, ...log });
+    },
+    [names.start](message) {
+      const requestId = requestIdOf(message);
+      try {
+        // A watching page already receives every set's events; an older page follows the set it started.
+        const runId = runs.start(message, watching ? undefined : follow);
+        send({ type: names.created, requestId, ...about(message), runId });
+      } catch (error) {
+        send({
+          type: names.refused,
+          requestId,
+          ...about(message),
+          code: error.code,
+          message: error.message,
+        });
+      }
+    },
+    [names.attach](message) {
+      const runId = runIdOf(message);
+      send({
+        type: names.replay,
+        ...(unnamed(runId)
+          ? { runId: null, active: false, events: [], missing: true }
+          : runs.attach(runId, follow)),
+      });
+    },
+    [names.cancel](message) {
+      const runId = runIdOf(message);
+      send({
+        type: names.cancelled,
+        runId: runId ?? null,
+        accepted: !unnamed(runId) && runs.cancel(runId),
+      });
+    },
+    [names.dismiss](message) {
+      const runId = runIdOf(message) ?? null;
+      send({ type: names.dismissed, runId, accepted: runId !== null && runs.dismiss(runId) });
+    },
+  };
+}
+
+function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   server.on('upgrade', (req, socket, head) => {
     if (!localRequest(req, server)) {
@@ -122,34 +238,8 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch 
       }
     }
 
-    // This page receives a finding-triage run's events while it is open; the run itself never depends on it.
+    // This page receives review-set events while it is open; the sets themselves never depend on it.
     const follow = event => send(event);
-    function runAvitBatch(message) {
-      try {
-        avitRuns.start(message, follow);
-      } catch (error) {
-        send({ type: 'avit_batch_error', code: error.code, message: error.message });
-      }
-    }
-    function attachAvitBatch() {
-      send({ type: 'avit_batch_replay', ...avitRuns.attach(follow) });
-    }
-
-    async function runScannerBatch(message) {
-      if (jobs.pipeline) {
-        send({ type: 'error', message: 'A review is already running on this connection' });
-        return;
-      }
-      const controller = new AbortController();
-      jobs.pipeline = controller;
-      try {
-        await scannerBatch.run(message, send, controller);
-      } catch (error) {
-        send({ type: 'scanner_batch_error', tool: message.tool, message: error.message });
-      } finally {
-        jobs.pipeline = null;
-      }
-    }
 
     async function chat(message) {
       if (jobs.chat) {
@@ -173,13 +263,15 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch 
 
     const actions = {
       run_pipeline: runPipeline,
-      run_avit_batch: runAvitBatch,
-      avit_batch_attach: attachAvitBatch,
-      avit_batch_cancel: () => send({ type: 'avit_batch_cancel_ack', accepted: avitRuns.cancel() }),
-      run_scanner_batch: runScannerBatch,
       cancel: () => jobs.pipeline?.abort(),
       chat,
       chat_cancel: () => jobs.chat?.abort(),
+      ...reviewSetActions(avitRuns, AVIT_MESSAGES, { send, follow, legacy: true }),
+      ...reviewSetActions(scannerRuns, SCANNER_MESSAGES, {
+        send,
+        follow,
+        about: message => ({ tool: scannerTool(message.tool) }),
+      }),
     };
 
     ws.on('message', raw => {
@@ -206,6 +298,7 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch 
     const disconnect = () => {
       abortAll();
       avitRuns.detach(follow);
+      scannerRuns.detach(follow);
     };
     ws.on('error', disconnect);
     ws.on('close', disconnect);

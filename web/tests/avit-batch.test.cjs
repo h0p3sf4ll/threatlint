@@ -1395,11 +1395,23 @@ describe('False positive review batch', () => {
       'the AVIT shared with an earlier task is reported as reviewed once',
     );
     assert.ok(
-      events.every(event => typeof event.at === 'string' && !Number.isNaN(Date.parse(event.at))),
-      'every event is timestamped',
+      events
+        .filter(event => event.type !== 'avit_run_created')
+        .every(event => typeof event.at === 'string' && !Number.isNaN(Date.parse(event.at))),
+      'every run event is timestamped (the start acknowledgement is a reply, not a run event)',
+    );
+    assert.ok(
+      events.every(event => event.runId === events[0].runId),
+      'every event names its review set',
     );
     const fp = events
-      .filter(event => event.avit === FP && !event.tool)
+      // Waiting for the shared update lane depends on timing, so it is not part of the pinned sequence.
+      .filter(
+        event =>
+          event.avit === FP &&
+          !event.tool &&
+          !event.detail?.startsWith('Waiting for another service update'),
+      )
       .map(event => event.action || event.stage);
     assert.deepEqual(
       fp,
@@ -1538,34 +1550,46 @@ describe('False positive review batch', () => {
     second.close();
   });
 
-  it('allows one active run, and any page can stop it', async () => {
+  it('runs review sets side by side, and any page stops one by its id without touching the other', async () => {
     holdSlowFetch();
     const a = await open(),
       b = await open();
-    a.send(
-      JSON.stringify({
-        action: 'run_avit_batch',
-        avits: `${SLOW} ${FP}`,
-        provider: 'lmstudio',
-        model: 'fixture',
-        execution: { maxConcurrency: 1 },
-      }),
-    );
+    const start = (socket, avits, requestId, extra = {}) =>
+      socket.send(
+        JSON.stringify({
+          action: 'run_avit_batch',
+          avits,
+          requestId,
+          provider: 'lmstudio',
+          model: 'fixture',
+          ...extra,
+        }),
+      );
+    start(a, `${SLOW} ${FP}`, 'first-set', { execution: { maxConcurrency: 1 } });
+    const first = await waitFor(a, event => event.type === 'avit_run_created');
+    assert.equal(first.requestId, 'first-set');
     await waitFor(a, event => event.avit === SLOW && event.stage === 'fetching');
-    b.send(
-      JSON.stringify({
-        action: 'run_avit_batch',
-        avits: TP,
-        provider: 'lmstudio',
-        model: 'fixture',
-      }),
-    );
-    const busy = await waitFor(b, event => event.type === 'avit_batch_error');
-    assert.equal(busy.code, 'run_active');
+    start(b, TP, 'second-set');
+    const second = await waitFor(b, event => event.type === 'avit_run_created');
+    assert.equal(second.requestId, 'second-set');
+    assert.notEqual(second.runId, first.runId);
     b.send(JSON.stringify({ action: 'avit_batch_cancel' }));
-    assert.equal(
-      (await waitFor(b, event => event.type === 'avit_batch_cancel_ack')).accepted,
-      true,
+    assert.deepEqual(
+      await waitFor(b, event => event.type === 'avit_batch_cancel_ack'),
+      { type: 'avit_batch_cancel_ack', runId: null, accepted: false },
+      'a Stop that names no set never guesses between two running sets',
+    );
+    const secondDone = await waitFor(b, event => event.type === 'avit_batch_complete');
+    assert.equal(secondDone.cancelled, false, 'the second set finishes while the first runs');
+    assert.equal(secondDone.runId, second.runId);
+    assert.ok(
+      b.seen.every(event => !event.avit || event.runId === second.runId),
+      'a page that started one set follows only that set',
+    );
+    b.send(JSON.stringify({ action: 'avit_batch_cancel', runId: first.runId }));
+    assert.deepEqual(
+      await waitFor(b, event => event.type === 'avit_batch_cancel_ack' && event.runId),
+      { type: 'avit_batch_cancel_ack', runId: first.runId, accepted: true },
     );
     gate.release();
     const complete = await waitFor(a, event => event.type === 'avit_batch_complete');
@@ -1574,6 +1598,20 @@ describe('False positive review batch', () => {
       a.seen.some(event => event.avit === FP && event.stage === 'cancelled'),
       'the remaining AVITs are reported cancelled',
     );
+    b.send(JSON.stringify({ action: 'avit_run_dismiss', runId: first.runId }));
+    assert.deepEqual(await waitFor(b, event => event.type === 'avit_run_dismiss_ack'), {
+      type: 'avit_run_dismiss_ack',
+      runId: first.runId,
+      accepted: true,
+    });
+    b.send(JSON.stringify({ action: 'avit_batch_attach', runId: first.runId }));
+    assert.deepEqual(await waitFor(b, event => event.type === 'avit_batch_replay'), {
+      type: 'avit_batch_replay',
+      runId: first.runId,
+      active: false,
+      events: [],
+      missing: true,
+    });
     a.close();
     b.close();
   });

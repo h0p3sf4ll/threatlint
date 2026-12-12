@@ -3,9 +3,10 @@
 // The Workbench shell. boot(env) waits for the profile, then creates and starts the Workbench;
 // createWorkbench(env) takes the page's capabilities from env, which is the global object in the
 // page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
-// Three slices live in their own scripts, created at the end of createWorkbench: integration
-// settings, false-positive actions, and the report library and reader (workbench-*.js). See
-// docs/development.md, "The Workbench shell and its modules", for what each owns and receives.
+// Four slices live in their own scripts, created at the end of createWorkbench: integration
+// settings, false-positive actions, the report library and reader, and Finding triage's review
+// sets (workbench-*.js). See docs/development.md, "The Workbench shell and its modules", for what
+// each owns and receives.
 (createWorkbench => {
   // What boot() looks up before it creates anything, as [namespace, function it holds, file]: the
   // kernel, which createWorkbench binds as its first statement, and the shell's modules, which
@@ -19,6 +20,7 @@
     ],
     ['ThreatlintWorkbenchFalsePositives', 'createFalsePositives', 'workbench-false-positives.js'],
     ['ThreatlintWorkbenchReports', 'createReports', 'workbench-reports.js'],
+    ['ThreatlintWorkbenchReviewSets', 'createReviewSets', 'workbench-review-sets.js'],
   ];
   async function boot(env) {
     const $ = id => env.document.getElementById(id);
@@ -208,6 +210,8 @@
     running: false,
     connected: false,
     ws: null,
+    // A ServiceNow review set start between its submit and its run_avit_batch (startAvitBatch).
+    avitStarting: false,
     preferences: {
       ...DEFAULTS,
       ...modelPreferences(saved),
@@ -1486,30 +1490,10 @@
     refreshReports().catch(error => toast(error.message, true));
     refreshSessions().catch(() => {});
   }
-  // ── False positive review (AVIT batch) ──
-  // Cards, history, and progress live in fpreview-run.js; created on first use so the page loads without it.
-  function fpRun() {
-    if (!state.fpRun && window.ThreatlintFpRun)
-      state.fpRun = window.ThreatlintFpRun.create($('fpreview-results'), {
-        getServiceNowInstance: () => state.preferences.snowInstance,
-      });
-    return state.fpRun;
-  }
-  function fpreviewRunning(running) {
-    state.fpreviewRunning = running;
-    $('fpreview-start').disabled = running;
-    $('fpreview-avits').disabled = running;
-    $('fpreview-fix-pr').disabled = running;
-    $('fpreview-concurrency').disabled = running;
-    $('fpreview-cancel').classList.toggle('hidden', !running);
-    $('fpreview-cancel').disabled = false;
-    $('fpreview-cancel').textContent = 'Stop batch';
-  }
-  function syncFpreviewExecution(event) {
-    const value = event?.execution?.maxConcurrency;
-    if (Number.isInteger(value) && value >= 1 && value <= 8)
-      $('fpreview-concurrency').value = String(value);
-  }
+  // ── Finding triage (ServiceNow review sets) ──
+  // The sets list, each set's run view (fpreview-run.js, or scanner-run.js for the DefectDojo and
+  // SonarQube sets that scanners.js starts) and their history live in workbench-review-sets.js;
+  // this form starts a set and never waits for running ones.
   // Required setup, as `threatlint setup --check` sees it; ServiceNow values typed this session also count.
   const SETUP_SECTIONS = {
     'ServiceNow OAuth client': 'servicenow',
@@ -1560,6 +1544,18 @@
   }
   async function startAvitBatch(event) {
     event.preventDefault();
+    // One start at a time until it is sent: a second submit (a double-click, or Enter and then a
+    // click) while the setup check below is awaited would start the same list again, as the start
+    // button waits only once the start is sent, and the Workbench runs identical sets side by side.
+    if (state.avitStarting) return;
+    state.avitStarting = true;
+    try {
+      await sendAvitBatch();
+    } finally {
+      state.avitStarting = false;
+    }
+  }
+  async function sendAvitBatch() {
     $('fpreview-error').textContent = '';
     // Any mix of AVIT and SCTASK numbers; the runner expands each SCTASK into its AVITs and deduplicates them.
     let parsed, maxConcurrency;
@@ -1596,8 +1592,8 @@
       toast('Configure ServiceNow before reviewing AVITs.', true);
       return;
     }
-    if (!state.connected || state.running || state.fpreviewRunning) {
-      toast('Another review is running, or the Workbench is not connected.', true);
+    if (!state.connected) {
+      toast('The Workbench is not connected. Start the set once it reconnects.', true);
       return;
     }
     await updateFpreviewSetup();
@@ -1606,13 +1602,15 @@
         `Finish the required setup first: ${state.setupMissing.join(', ')}.`;
       return;
     }
-    // The Workbench announces the run (fp_run_start) to every open page, so this one does not draw it first.
-    fpRun();
-    fpreviewRunning(true);
+    // The Workbench announces the set (avit_run_update, fp_run_start) to every open page and
+    // answers this one with avit_run_created for the request id, which selects the new set.
+    const requestId = beginReviewSet(order);
     const provider = state.preferences.provider;
     state.ws.send(
       JSON.stringify({
         action: 'run_avit_batch',
+        requestId,
+        label: $('fpreview-label').value.trim() || undefined,
         avits: order.join(' '),
         modelLabel: displayModel(),
         provider,
@@ -1634,41 +1632,41 @@
 
   function handleEvent(event) {
     switch (event.type) {
+      // Finding triage: every set's events carry its runId, and the review-sets module routes
+      // them to that set's view; avit_batch_error or scanner_batch_error without a runId refuses
+      // a start from this page (the ServiceNow form, or a DefectDojo or SonarQube one).
       case 'fp_run_start':
-        syncFpreviewExecution(event);
-        fpRun()?.handle(event);
-        fpreviewRunning(true);
-        break;
       case 'avit_batch_start':
-        syncFpreviewExecution(event);
-        fpRun()?.handle(event);
-        break;
       case 'sctask_item':
       case 'avit_item':
-        fpRun()?.handle(event);
-        break;
-      case 'avit_batch_replay':
-        resumeAvitBatch(event);
-        break;
-      case 'avit_batch_cancel_ack':
-        $('fpreview-cancel').disabled = !!event.accepted;
-        if (event.accepted) {
-          $('fpreview-cancel').textContent = 'Stopping…';
-          toast('Stopping active reviews. Service updates already underway may finish.');
-        }
-        break;
       case 'avit_batch_complete':
-        fpRun()?.handle(event);
-        fpreviewRunning(false);
-        toast(event.cancelled ? 'AVIT review stopped.' : 'AVIT review complete.');
-        break;
       case 'avit_batch_error':
-        // A second start while a run is active leaves that run (already shown here) untouched.
-        if (event.code !== 'run_active') {
-          fpRun()?.handle(event);
-          fpreviewRunning(false);
-        }
-        $('fpreview-error').textContent = event.message;
+      case 'avit_batch_replay':
+      case 'avit_batch_cancel_ack':
+      case 'avit_runs':
+      case 'avit_run_update':
+      case 'avit_run_removed':
+      case 'avit_run_created':
+      case 'avit_run_dismiss_ack':
+      case 'scanner_run_start':
+      case 'scanner_batch_start':
+      case 'scanner_item':
+      case 'scanner_posted':
+      case 'scanner_batch_complete':
+      case 'scanner_batch_error':
+      case 'scanner_batch_replay':
+      case 'scanner_batch_cancel_ack':
+      case 'scanner_runs':
+      case 'scanner_run_update':
+      case 'scanner_run_removed':
+      case 'scanner_run_created':
+      case 'scanner_run_dismiss_ack':
+        handleReviewSetEvent(event);
+        break;
+      case 'scan_import_update':
+        // Report sets in the list, and the import scan-import.js follows.
+        handleReviewSetEvent(event);
+        document.dispatchEvent(new CustomEvent('threatlint:scan-import-update', { detail: event }));
         break;
       case 'avit_fetch':
         log(`Fetching ${event.count} AVIT${event.count > 1 ? 's' : ''} from ${event.instance}…`);
@@ -1823,7 +1821,10 @@
       $('connection-status').textContent = 'Connected';
       $('connection-status').className = 'connection online';
       updateRunControls();
-      socket.send(JSON.stringify({ action: 'avit_batch_attach' })); // pick up a finding-triage run started earlier
+      // Follow every finding-triage review set: each list (ServiceNow, then DefectDojo and
+      // SonarQube), then the log of each running set.
+      socket.send(JSON.stringify({ action: 'avit_runs_attach' }));
+      socket.send(JSON.stringify({ action: 'scanner_runs_attach' }));
     });
     socket.addEventListener('message', message => {
       try {
@@ -1837,7 +1838,7 @@
       $('connection-status').textContent = 'Disconnected';
       $('connection-status').className = 'connection offline';
       if (state.running) finishRun('interrupted');
-      // A finding-triage run lives on the Workbench and continues; reconnecting replays it (resumeAvitBatch).
+      // Finding-triage review sets live on the Workbench and continue; reconnecting replays them.
       updateRunControls();
       if (profile?.web) profile.check().catch(() => {});
       if (!state.intentionalClose) state.reconnectTimer = setTimeout(connectSocket, 3000);
@@ -1845,26 +1846,6 @@
     socket.addEventListener('error', () => {
       $('connection-status').textContent = 'Reconnecting';
     });
-  }
-  /** The Workbench's log of its current or last finding-triage run, sent on every (re)connect. */
-  function resumeAvitBatch(event) {
-    const run = fpRun();
-    if (!run) return;
-    if (event.runId && event.events?.length) {
-      run.replay(event.events);
-      for (const entry of event.events)
-        if (entry.type === 'fp_run_start' || entry.type === 'avit_batch_start')
-          syncFpreviewExecution(entry);
-      fpreviewRunning(!!event.active);
-      return;
-    }
-    // The Workbench has no run: one this browser was following ended when the Workbench restarted.
-    if (run.running) {
-      run.interrupt(
-        'The Workbench restarted during the run; reviews already finished are recorded in ServiceNow',
-      );
-    }
-    fpreviewRunning(false);
   }
   function parseAvits(text) {
     const tokens = text
@@ -2217,20 +2198,15 @@
     });
     $('onboarding-model').addEventListener('click', showSettings);
   }
-  /** Finding triage (the AVIT batch): its form, stopping it, and its setup check on view. */
+  /** Finding triage: the new-set form, its setup check on view, and the review-sets list. */
   function wireTriageBatch() {
     $('fpreview-form').addEventListener('submit', startAvitBatch);
-    $('fpreview-cancel').addEventListener('click', () => {
-      if (state.ws?.readyState === 1) {
-        $('fpreview-cancel').disabled = true;
-        state.ws.send(JSON.stringify({ action: 'avit_batch_cancel' }));
-      }
-    });
     document.addEventListener('threatlint:view', event => {
       if (event.detail.view === 'fpreview') {
         void loadSemgrepSettings().then(updateFpreviewSetup);
       }
     });
+    wireReviewSets();
   }
   /** Handoffs and requests from other views, page exit and the open-repository shortcut. */
   function wireInboundEvents() {
@@ -2394,11 +2370,11 @@
     renderPipeline();
     renderReports();
     updateProviderDisplay();
-    // The last false positive review of this browser session, as far as it got (see fpreview-run.js).
+    // This browser session's review sets, as far as they got, before the Workbench is reached.
     try {
-      fpRun()?.restore();
+      restoreReviewSets();
     } catch (error) {
-      console.error('Could not restore the false positive review history', error.message);
+      console.error('Could not restore the review sets of this session', error.message);
     }
     if (desktop) {
       $('runtime-badge').textContent = 'DESKTOP WORKBENCH';
@@ -2508,6 +2484,15 @@
       tuneSourceScanner,
       openFalsePositiveActions,
     });
+  const { beginReviewSet, handleReviewSetEvent, restoreReviewSets, wireReviewSets } =
+    window.ThreatlintWorkbenchReviewSets.createReviewSets(env, {
+      $,
+      state,
+      profile,
+      request,
+      toast,
+      showView,
+    });
 
   return {
     start,
@@ -2517,7 +2502,6 @@
     startRun,
     startAvitBatch,
     handleEvent,
-    fpreviewRunning,
     showView,
   };
 });

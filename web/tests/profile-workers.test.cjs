@@ -103,6 +103,83 @@ it('gives process workers isolated homes and CLI stores without inheriting gatew
   assert.equal(parent.HOME, '/operator');
 });
 
+it('passes the operator review-set limits to process and container workers, and nothing when they are unset', () => {
+  const home = '/profiles/profile-a';
+  const parent = {
+    PATH: '/trusted/bin',
+    THREATLINT_REVIEW_SETS: '3',
+    THREATLINT_REVIEW_SLOTS: '6',
+    THREATLINT_BATCH_CONCURRENCY: '5',
+  };
+  const env = profileEnvironment(home, parent);
+  assert.equal(env.THREATLINT_REVIEW_SETS, '3');
+  assert.equal(env.THREATLINT_REVIEW_SLOTS, '6');
+  assert.equal(Object.hasOwn(env, 'THREATLINT_BATCH_CONCURRENCY'), false);
+  const unset = profileEnvironment(home, { PATH: '/trusted/bin' });
+  assert.equal(Object.hasOwn(unset, 'THREATLINT_REVIEW_SETS'), false);
+  assert.equal(Object.hasOwn(unset, 'THREATLINT_REVIEW_SLOTS'), false);
+
+  const names = {
+    name: 'p',
+    network: 'p-net',
+    volume: 'p-home',
+    image: 'threatlint-profile:local',
+  };
+  const args = containerArguments(names, parent);
+  const values = args.filter((_, index) => args[index - 1] === '--env');
+  assert.ok(values.includes('THREATLINT_REVIEW_SETS=3'));
+  assert.ok(values.includes('THREATLINT_REVIEW_SLOTS=6'));
+  assert.equal(
+    values.some(value => value.startsWith('THREATLINT_BATCH_CONCURRENCY')),
+    false,
+  );
+  assert.equal(args.at(-1), 'threatlint-profile:local');
+  assert.doesNotMatch(containerArguments(names, {}).join(' '), /THREATLINT_REVIEW_/);
+});
+
+it('accepts exactly the review-set limits a worker accepts, and refuses the others when the gateway starts', async t => {
+  const { createReviewSetRegistry } = require('../lib/review-set-registry.cjs');
+  const { createReviewSlots } = require('../lib/concurrency.cjs');
+  const keys = ['THREATLINT_REVIEW_SETS', 'THREATLINT_REVIEW_SLOTS', 'THREATLINT_PROFILE_WORKER'];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const key of keys)
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+  });
+  // What a hosted worker does with the value the gateway hands it, at module load.
+  const worker = {
+    THREATLINT_REVIEW_SETS: () => createReviewSetRegistry().limits.sets,
+    THREATLINT_REVIEW_SLOTS: () => createReviewSlots().limit,
+  };
+  process.env.THREATLINT_PROFILE_WORKER = '1';
+  for (const key of Object.keys(worker))
+    for (const value of ['0', '1', '3', ' 3 ', '8', '9', '16', '17', 'abc', '3.5', '-2']) {
+      for (const other of Object.keys(worker)) delete process.env[other];
+      let accepted;
+      try {
+        process.env[key] = value;
+        accepted = worker[key]();
+      } catch {
+        accepted = null;
+      }
+      const parent = { PATH: '/trusted/bin', [key]: value };
+      const gateway = () =>
+        createProfileWorkers({ directory: '/unused', mode: 'process', sweepIntervalMs: 0 });
+      if (accepted === null) {
+        const named = { message: new RegExp(`^${key} must be an integer from 1 to (8|16)$`) };
+        assert.throws(() => profileEnvironment('/profiles/p', parent), named, `${key}=${value}`);
+        assert.throws(() => containerArguments({ image: 'i' }, parent), named);
+        // The gateway itself does not start, so no user's Workbench is left failing to.
+        assert.throws(gateway, named);
+      } else {
+        assert.equal(profileEnvironment('/profiles/p', parent)[key], String(accepted));
+        assert.ok(containerArguments({ image: 'i' }, parent).includes(`${key}=${accepted}`));
+        await gateway().close();
+      }
+    }
+});
+
 it('uses named home volumes, separate networks, loopback ports and restricted container privileges', () => {
   const args = containerArguments({
     name: 'profile-a',
@@ -304,6 +381,34 @@ it('sweeps expired idle workers while preserving clients and background jobs', a
   assert.equal(await manager.sweep(), 0, 'releasing a client starts a fresh idle interval');
   time(IDLE_TIMEOUT_MS * 2);
   assert.equal(await manager.sweep(), 1);
+});
+
+it('stops one profile’s busy worker on request, which eviction never does, and starts it afresh later', async t => {
+  const { manager, states, started, stopped } = runtimeFixture(t, { maxWorkers: 2 });
+  const member = await manager.acquire(profile(1));
+  await manager.get(profile(2));
+  // Review sets running in it keep the worker busy, and an open page holds a lease.
+  states.get(profile(1).id).busy = true;
+  assert.equal(await manager.stopProfile(profile(3).id), false, 'no worker, nothing to stop');
+  assert.equal(await manager.stopProfile(profile(1).id), true);
+  assert.deepEqual(stopped, [profile(1).id], 'only that profile stops');
+  assert.equal(states.get(profile(2).id).alive, true);
+  member.release();
+  assert.equal(await manager.stopProfile(profile(1).id), false, 'already stopped');
+  const again = await manager.acquire(profile(1));
+  assert.notStrictEqual(again.worker, member.worker, 'a later request starts a fresh worker');
+  assert.deepEqual(started, [profile(1).id, profile(2).id, profile(1).id]);
+  again.release();
+  states.get(profile(1).id).stopError = true;
+  assert.equal(await manager.stopProfile(profile(1).id), false, 'a stop that fails is reported');
+  assert.equal(
+    (await manager.acquire(profile(1))).worker,
+    again.worker,
+    'and leaves it in service',
+  );
+  states.get(profile(1).id).stopError = false;
+  await manager.close();
+  assert.equal(await manager.stopProfile(profile(2).id), false, 'a closed manager stops nothing');
 });
 
 it('reserves capacity and shares readiness while concurrent requests start the same profile', async t => {

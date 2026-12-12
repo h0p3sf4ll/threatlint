@@ -193,20 +193,10 @@ const RECORDED = {
   'form#scanimport-form.settings-card.scanimport-form scan-import.js insertBefore':
     "inserts batchControls()' fieldset before div.settings-actions",
 };
-// Keyed by file and lookup: every use of that lookup.
-const RECORDED_LOOKUPS = {
-  'scanners.js document.getElementById(id)':
-    'card() names scanner-<tool>-<reference>, never a static id',
-};
-const RECORDED_UNRESOLVED = {
-  'scanners.js append $(ids.results(tool))': 'no static id is <tool>review-results',
-};
 
 function reason(item, record) {
   const key = `${inserts.describe(item.container)} ${record.file} ${record.method}`;
   if (RECORDED[key]) return RECORDED[key];
-  const lookup = RECORDED_LOOKUPS[`${record.file} ${record.lookup}`];
-  if (lookup) return lookup;
   if (record.emptiedFirst) return 'emptied first';
   if (record.removedAfter) return 'removed at once';
   if (record.inserted && markup.BLOCK.has(record.inserted)) return `inserts a ${record.inserted}`;
@@ -237,9 +227,7 @@ function inventory(name) {
     ...new Set(
       unresolved.map(entry => {
         const key = `${entry.file} ${entry.use} ${entry.lookup}`;
-        const why =
-          RECORDED_UNRESOLVED[key] || (entry.emptiedFirst ? 'emptied first' : 'UNEXPLAINED');
-        return `${key}: ${why}`;
+        return `${key}: ${entry.emptiedFirst ? 'emptied first' : 'UNEXPLAINED'}`;
       }),
     ),
   ];
@@ -256,15 +244,10 @@ describe('Feature: whitespace at the edge of a static container never renders be
       "form#scanimport-form.settings-card.scanimport-form (inside <input>) <- scan-import.js insertBefore: inserts batchControls()' fieldset before div.settings-actions",
       'nav.settings-nav (end <button>) <- unified-workflows.js append: a flex container at every width (styles.css), so edge whitespace has no box',
       'p#snow-access-note.field-note.small.subtle (end text "To triage ServiceNow application") <- app.js append: emptied first',
-      'form#scanner-post-form (inside <label>) <- scanners.js escapes (ReturnStatement): card() names scanner-<tool>-<reference>, never a static id; scanners.js escapes (CallExpression): card() names scanner-<tool>-<reference>, never a static id',
-      'div#scanner-post-reference-row (start <label>, inside <input>) <- scanners.js escapes (ReturnStatement): card() names scanner-<tool>-<reference>, never a static id; scanners.js escapes (CallExpression): card() names scanner-<tool>-<reference>, never a static id',
-      'div#scanner-post-url-row (start <label>, inside <input>) <- scanners.js escapes (ReturnStatement): card() names scanner-<tool>-<reference>, never a static id; scanners.js escapes (CallExpression): card() names scanner-<tool>-<reference>, never a static id',
-      'button#scanner-post-confirm.button.primary (start text "Confirm and post", end text "Confirm and post") <- scanners.js escapes (ReturnStatement): card() names scanner-<tool>-<reference>, never a static id; scanners.js append: card() names scanner-<tool>-<reference>, never a static id; scanners.js escapes (CallExpression): card() names scanner-<tool>-<reference>, never a static id',
     ]);
-    assert.deepEqual(open, [
-      'scanners.js append $(ids.status(tool)): emptied first',
-      'scanners.js append $(ids.results(tool)): no static id is <tool>review-results',
-    ]);
+    // scanner-run.js builds each DefectDojo and SonarQube set's view detached and finds its
+    // cards through the view's own map, so it looks nothing up by a static id.
+    assert.deepEqual(open, ['scanners.js append $(ids.status(tool)): emptied first']);
   });
 
   it('Scenario: Given login.html and the scripts it loads when the same list is made then it is empty', () => {
@@ -313,27 +296,5 @@ describe('Feature: whitespace at the edge of a static container never renders be
       read('scan-import.js'),
       /\$\('scanimport-form'\)\.insertBefore\(\s*window\.ThreatlintPlatformControls\.batchControls\('scanimport'\),/,
     );
-
-    // scanners.js card() and ids.results(): each tool is a TOOLS key, and no static id is a card
-    // id (scanner-<tool>-<reference>) or a results id (<tool>review-results) for one of them.
-    const scanners = read('scanners.js');
-    assert.match(scanners, /const id = `scanner-\$\{tool\}-\$\{reference\}`;/);
-    assert.match(scanners, /results: tool => `\$\{tool\}review-results`,/);
-    const toolLines = scanners.slice(scanners.indexOf('const TOOLS = {')).split('\n').slice(1);
-    const tools = toolLines
-      .slice(
-        0,
-        toolLines.findIndex(line => /^ {2}\};/.test(line)),
-      )
-      .filter(line => /^ {4}[a-z]+: \{/.test(line))
-      .map(line => line.trim().split(':')[0]);
-    assert.deepEqual(tools, ['dojo', 'sonar']);
-    const ids = [...read('index.html').matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
-    for (const tool of tools) {
-      assert.deepEqual(
-        ids.filter(id => id.startsWith(`scanner-${tool}-`) || id === `${tool}review-results`),
-        [],
-      );
-    }
   });
 });

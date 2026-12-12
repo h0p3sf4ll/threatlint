@@ -1234,7 +1234,7 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
       await f.flush();
       assert.deepEqual(
         socket.sent.map(item => item.action),
-        ['avit_batch_attach', 'run_pipeline'],
+        ['avit_runs_attach', 'scanner_runs_attach', 'run_pipeline'],
       );
       f.window.dispatchEvent(new Event('beforeunload'));
       assert.deepEqual(socket.sent.at(-1), { action: 'cancel' });
@@ -1244,22 +1244,30 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
   );
 
   it(
-    'Scenario: Given only a finding-triage batch running, when the page unloads, ' +
-      'then nothing is sent and the batch continues on the Workbench',
+    'Scenario: Given only a finding-triage review set running, when the page unloads, ' +
+      'then nothing is sent and the set continues on the Workbench',
     async () => {
       const f = await bootShell(options);
       const socket = f.sockets[0];
       socket.open();
-      socket.receive({ type: 'fp_run_start', execution: { maxConcurrency: 2 } });
-      assert.equal(f.node('fpreview-cancel').classList.contains('hidden'), false);
+      socket.receive({
+        type: 'avit_runs',
+        runs: [{ runId: 'r-1', seq: 1, name: 'Set 1', status: 'running', active: true }],
+        limits: { sets: 4, slots: 8 },
+      });
+      assert.equal(f.node('fpreview-nav-count').hidden, false);
+      assert.equal(f.node('fpreview-nav-count').textContent, '1');
       f.window.dispatchEvent(new Event('beforeunload'));
-      assert.deepEqual(socket.sent, [{ action: 'avit_batch_attach' }]);
+      assert.deepEqual(socket.sent, [
+        { action: 'avit_runs_attach' },
+        { action: 'scanner_runs_attach' },
+      ]);
     },
   );
 
   it(
     'Scenario: Given an unexpected close, when the reconnect fires, ' +
-      'then the new socket attaches to the triage batch and is republished',
+      'then the new socket attaches to the triage review sets and is republished',
     async () => {
       const f = await bootShell(options);
       const contexts = f.events('threatlint:context');
@@ -1271,7 +1279,10 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
       assert.equal(f.sockets.length, 2);
       assert.equal(f.sockets[1].url, 'ws://workbench.test/');
       f.sockets[1].open();
-      assert.deepEqual(f.sockets[1].sent, [{ action: 'avit_batch_attach' }]);
+      assert.deepEqual(f.sockets[1].sent, [
+        { action: 'avit_runs_attach' },
+        { action: 'scanner_runs_attach' },
+      ]);
       // Consumers such as chat.js send on context.socket, so they must be handed the new one.
       assert.equal(contexts.at(-1).socket, f.sockets[1]);
       assert.equal(contexts.at(-1).connected, true);

@@ -64,23 +64,33 @@ async function fixture(t, extra) {
 
 test('AVIT write-back requires both explicit authorizations and pins references and fix-PR consent', async t => {
   const starts = [],
-    subscribers = new Set();
-  let cancelled = 0;
+    attached = [],
+    cancelled = [];
   const events = Array.from({ length: 205 }, (_, n) => ({ type: 'avit_item', n }));
+  // The registry contract (avit-runs.cjs): one active set, one finished set, and summaries newest first.
+  const sets = {
+    'current-run': { runId: 'current-run', active: true, events },
+    'finished-run': { runId: 'finished-run', active: false, events: [] },
+  };
+  const summaries = Array.from({ length: 30 }, (_, n) => ({ runId: `set-${30 - n}` }));
+  const limits = { sets: 4, slots: 8 };
   const { call, rejected } = await fixture(t, {
     avitRuns: {
       start: message => {
         starts.push(message);
         return 'current-run';
       },
-      attach: subscriber => {
-        subscribers.add(subscriber);
-        return { runId: 'current-run', active: true, events };
+      attach: (runId, subscriber) => {
+        attached.push({ runId, subscriber });
+        if (runId === undefined) return sets['current-run'];
+        return sets[runId] || { runId, active: false, events: [], missing: true };
       },
-      detach: subscriber => subscribers.delete(subscriber),
-      cancel: () => {
-        cancelled++;
-        return true;
+      summary: runId => (sets[runId] ? { runId } : null),
+      list: () => summaries,
+      limits,
+      cancel: runId => {
+        cancelled.push(runId);
+        return !!sets[runId]?.active;
       },
     },
   });
@@ -105,6 +115,7 @@ test('AVIT write-back requires both explicit authorizations and pins references 
           createFixPr: true,
           provider: 'openai',
           model: 'overridden',
+          origin: 'page',
         },
       })
     ).runId,
@@ -114,32 +125,78 @@ test('AVIT write-back requires both explicit authorizations and pins references 
   assert.equal(starts[0].createFixPr, false);
   assert.equal(starts[0].provider, 'lmstudio');
   assert.equal(starts[0].model, 'fixture');
+  assert.equal(starts[0].origin, 'mcp', 'an MCP start is always labelled as one');
   await call('start_avit_review', {
     ...request,
+    label: 'Payments',
     createFixPr: true,
     confirm: true,
     confirmWriteback: true,
-    options: { createFixPr: false },
+    options: { createFixPr: false, label: 'overridden' },
   });
   assert.equal(starts[1].createFixPr, true);
+  assert.equal(starts[1].label, 'Payments');
+  // The Workbench cleans a label and keeps 80 visible characters of it, as for a page's start, so
+  // a label longer than that is passed on; only raw input past 1024 characters is refused.
+  const padded = `  ${'x'.repeat(80)}\u200b `;
+  await call('start_avit_review', {
+    ...request,
+    label: padded,
+    confirm: true,
+    confirmWriteback: true,
+  });
+  assert.equal(starts[2].label, padded);
+  await rejected('start_avit_review', {
+    ...request,
+    label: 'x'.repeat(1025),
+    confirm: true,
+    confirmWriteback: true,
+  });
+  assert.equal(starts.length, 3);
+
+  const listed = await call('list_avit_reviews', { offset: 25, limit: 10 });
+  assert.deepEqual(listed, {
+    items: summaries.slice(25),
+    total: 30,
+    nextOffset: null,
+    limits,
+  });
+  assert.equal((await call('list_avit_reviews', {})).nextOffset, 25);
+  await rejected('list_avit_reviews', { limit: 101 });
+
   const page = await call('get_avit_review', { runId: 'current-run', offset: 100, limit: 100 });
+  assert.equal(page.runId, 'current-run');
   assert.equal(page.total, 205);
   assert.equal(page.items.length, 100);
   assert.equal(page.items[0].n, 100);
   assert.equal(page.nextOffset, 200);
   assert.equal((await call('get_avit_review', { offset: 200, limit: 100 })).nextOffset, null);
-  assert.equal(subscribers.size, 0, 'polling must detach its temporary snapshot subscriber');
+  assert.deepEqual(await call('get_avit_review', { runId: 'finished-run' }), {
+    runId: 'finished-run',
+    active: false,
+    items: [],
+    total: 0,
+    nextOffset: null,
+  });
+  assert.ok(
+    attached.every(entry => entry.subscriber === undefined),
+    'polling takes a snapshot and never subscribes to live events',
+  );
   await rejected('get_avit_review', { runId: 'previous-run' }, /not found/);
   await rejected('get_avit_review', { limit: 101 });
   await rejected('get_avit_review', { offset: -1 });
   await rejected('cancel_avit_review', { runId: 'previous-run', confirm: true }, /not found/);
   await rejected('cancel_avit_review', { runId: 'current-run' });
-  assert.equal(cancelled, 0);
+  assert.deepEqual(cancelled, []);
+  assert.equal(
+    (await call('cancel_avit_review', { runId: 'finished-run', confirm: true })).accepted,
+    false,
+  );
   assert.equal(
     (await call('cancel_avit_review', { runId: 'current-run', confirm: true })).accepted,
     true,
   );
-  assert.equal(cancelled, 1);
+  assert.deepEqual(cancelled, ['finished-run', 'current-run'], 'cancel names the selected set');
 });
 
 test('conversation adapter maps report context, caps questions and preserves workspace boundaries', async t => {
