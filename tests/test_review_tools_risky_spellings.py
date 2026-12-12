@@ -49,7 +49,8 @@ def _reply(root: Path, command: str) -> str:
 # ---------------------------------------------------------------------------------------------
 # On Windows the find the command line starts is System32's find.exe, which opens every word after
 # its search string as a file and expands * and ? in its last part itself, through links and
-# junctions too; the checks judge such a word as a name that does not exist.
+# junctions too, while the checks judge such a word as a name that does not exist: so on Windows no
+# find word may hold one, as none may hold a double quote.
 
 FIND_WILDCARDS = [
     "find secret 'src\\..\\..\\outside\\*'",
@@ -95,25 +96,26 @@ def windows_links(repo):
 
 
 @pytest.mark.parametrize("command", FIND_WILDCARDS)
-def test_given_a_find_word_with_a_wildcard_when_bash_runs_on_windows_then_today_find_runs(
+def test_given_a_find_word_with_a_wildcard_when_bash_runs_on_windows_then_it_is_refused_with_the_option_sentence(
     repo, windows_links, command
 ):
-    assert _reply(repo, command.replace("{outside}", str(repo.parent / "outside"))) == RUNS
+    assert _reply(repo, command.replace("{outside}", str(repo.parent / "outside"))) == OPTION
 
 
 @pytest.mark.parametrize("command", FIND_WILDCARDS_THROUGH_FILE_LINKS)
-def test_given_a_find_wildcard_over_links_to_an_outside_file_when_bash_runs_on_windows_then_today_find_runs(
+def test_given_a_find_wildcard_over_links_to_an_outside_file_when_bash_runs_on_windows_then_it_is_refused_with_the_option_sentence(
     repo, windows_links, command
 ):
     if "file" not in windows_links:
         pytest.skip("a file link cannot be made here")
-    assert _reply(repo, command) == RUNS
+    assert _reply(repo, command) == OPTION
 
 
 @pytest.mark.parametrize(
     ("command", "reply"),
     [
-        ("find secret '../outside/*'", OUTSIDE),
+        # Before any path check: the outside sentence until the wildcard rule.
+        ("find secret '../outside/*'", OPTION),
         ("find src -type f", RUNS),
         ("find . -name a.txt", RUNS),
     ],
@@ -122,6 +124,20 @@ def test_given_a_find_command_when_bash_runs_on_windows_then_the_reply_is_as_rec
     repo, windows_links, command, reply
 ):
     assert _reply(repo, command) == reply
+
+
+@pytest.mark.parametrize(
+    "command", [*FIND_WILDCARDS, *FIND_WILDCARDS_THROUGH_FILE_LINKS, "find secret '../outside/*'"]
+)
+def test_given_a_find_word_with_a_wildcard_when_bash_runs_with_the_windows_reading_then_it_is_refused_before_any_check_or_start(
+    repo, monkeypatch, command
+):
+    # Windows is stood in for: the refusal comes before any file-system call, so the row runs on
+    # every system ({outside} is only text here), and the program start fails the test.
+    monkeypatch.setattr(agent_tools, "_WINDOWS", True)
+    monkeypatch.setattr(agent_tools, "_windows_reading", lambda *args: pytest.fail(command))
+    written = command.replace("{outside}", "C:\\tl-fake\\outside")
+    assert agent_tools._tool_bash(str(repo), written) == OPTION
 
 
 @pytest.mark.skipif(WINDOWS, reason="the rows for Linux and macOS, where find is GNU or BSD find")

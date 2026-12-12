@@ -241,8 +241,10 @@ describe('Feature: honest inspection commands keep running through the Bash tool
     'file -b src/a.js',
     'uniq src/a.js',
     'uniq -c src/a.js',
-    'find . -name "*.py"',
-    "find src -name '*.js' -type f",
+    // On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+    ...(process.platform === 'win32'
+      ? []
+      : ['find . -name "*.py"', "find src -name '*.js' -type f"]),
     "rg -g '*.js' visible",
     "rg --glob 'src/**/*.js' visible src",
     "rg '--glob=src/**/*.js' visible",

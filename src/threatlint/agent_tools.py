@@ -941,8 +941,11 @@ def _validate_bash(repo_root: str, command: str) -> list[str]:
     _check_bash_command(args)
     # The Windows find.exe (which CreateProcess finds in System32 before PATH) splits a quoted word
     # at an embedded double quote and takes no backslash as an escape, so one such word could hand
-    # it a switch and a file outside the root. Windows forbids a double quote in a file name.
-    if _WINDOWS and args[0] == "find" and any('"' in argument for argument in args[1:]):
+    # it a switch and a file outside the root. Windows forbids a double quote in a file name. It
+    # also expands * and ? in the last part of a word itself, through links and junctions too,
+    # while the checks below judge such a word as a name that does not exist, so no find word holds
+    # one either (the Workbench's PROGRAM_DENY.find refuses the same words).
+    if _WINDOWS and args[0] == "find" and any(mark in word for word in args[1:] for mark in '"*?'):
         raise ValueError(_UNSAFE_OPTION)
     if _WINDOWS:
         _check_windows_words(args[1:])

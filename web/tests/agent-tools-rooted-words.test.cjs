@@ -167,7 +167,8 @@ const CORPUS = [
   [String.raw`cat '\c\Windows\win.ini'`, 'runs', 'runs', 'runs'],
   [String.raw`grep '\d+' src/a.js`, 'runs', 'runs', 'runs'],
   [String.raw`grep '\bfoo' src`, 'runs', 'runs', 'runs'],
-  ["find . -name '*.py'", 'runs', 'runs', 'runs'],
+  // find.exe expands the wildcard itself, so no find word may hold one on Windows.
+  ["find . -name '*.py'", 'denied', 'denied', 'denied'],
   ['cat src/a.js', 'runs', 'runs', 'runs'],
   ['cat ./src/a.js', 'runs', 'runs', 'runs'],
   ['cat {other}/Windows/win.ini', 'outside', 'outside', 'runs'],

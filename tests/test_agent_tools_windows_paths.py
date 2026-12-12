@@ -46,7 +46,12 @@ def repo(tmp_path):
         # Unquoted, the backslash escapes the next letter (shlex): the word is srcapp.py.
         ("cat src\\app.py", ["cat", "srcapp.py"]),
         ("cut -d: -f2 src/app.py", ["cut", "-d:", "-f2", "src/app.py"]),
-        ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
+        # On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+        pytest.param(
+            "find . -name '*.py'",
+            ["find", ".", "-name", "*.py"],
+            marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
+        ),
         ("git log -- 'src/*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "src/*.py"]),
         # On Windows a word shaped like a drive-relative path (a:b) is refused whatever it is for,
         # so a pattern that starts with one letter and a colon is written with a bracket there.
@@ -675,7 +680,16 @@ def test_given_a_find_argument_with_a_double_quote_when_bash_runs_on_windows_the
     assert started == []
 
 
-@pytest.mark.parametrize("command", ["find . -name '*.py'", "find src -type f"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(
+            "find . -name '*.py'",
+            marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
+        ),
+        "find src -type f",
+    ],
+)
 def test_given_a_find_command_without_a_double_quote_when_validated_then_it_runs(repo, command):
     assert agent_tools._validate_bash(str(repo), command) == shlex.split(command)
 

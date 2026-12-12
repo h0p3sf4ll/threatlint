@@ -332,7 +332,8 @@ CORPUS = [
     ("cat '\\c\\Windows\\win.ini'", "runs", "runs"),
     ("grep '\\d+' src/app.py", "runs", "runs"),
     ("grep '\\bfoo' src", "runs", "runs"),
-    ("find . -name '*.py'", "runs", "runs"),
+    # find.exe expands the wildcard itself, so no find word may hold one on Windows.
+    ("find . -name '*.py'", "option", "option"),
     ("cat src/app.py", "runs", "runs"),
     ("cat ./src/app.py", "runs", "runs"),
     ("cat C:/Windows/win.ini", "outside", "outside"),

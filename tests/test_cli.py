@@ -186,7 +186,8 @@ class TestBashAllowed:
         "git ls-files",
         "git status",
         "git diff HEAD~1",
-        "find . -name '*.py'",
+        # On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+        *(() if os.name == "nt" else ("find . -name '*.py'",)),
         "grep -rn password src/",
         "cat README.md",
         "head -20 server.js",

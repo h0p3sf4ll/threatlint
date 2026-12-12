@@ -856,8 +856,17 @@ def test_given_the_tool_schemas_when_offered_to_models_then_the_names_and_parame
     [
         ("cat src/app.py", ["cat", "src/app.py"]),
         ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
-        ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
-        ("find src -name '*.py' -type f", ["find", "src", "-name", "*.py", "-type", "f"]),
+        # On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+        pytest.param(
+            "find . -name '*.py'",
+            ["find", ".", "-name", "*.py"],
+            marks=pytest.mark.skipif(os.name == "nt", reason="a find wildcard on Windows"),
+        ),
+        pytest.param(
+            "find src -name '*.py' -type f",
+            ["find", "src", "-name", "*.py", "-type", "f"],
+            marks=pytest.mark.skipif(os.name == "nt", reason="a find wildcard on Windows"),
+        ),
         ("grep -rn token src", ["grep", "-rn", "token", "src"]),
         ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
         ("git rev-list --all", ["rev-list", "--all"]),

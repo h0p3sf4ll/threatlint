@@ -40,7 +40,8 @@ describe('Actual read-only command parser', () => {
     'git diff HEAD~1',
     'git status',
     'git ls-files',
-    'find . -name "*.js"',
+    // On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+    ...(process.platform === 'win32' ? [] : ['find . -name "*.js"']),
     'grep -rn "name" src/',
     'ls -la',
     'cat src/example.js',

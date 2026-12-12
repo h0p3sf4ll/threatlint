@@ -207,8 +207,9 @@ describe('Feature: Bash file reads no magic list and starts no decompressor', ()
 
 describe('Feature: on Windows find gets no wildcard it would expand itself', () => {
   // The Windows find.exe opens every word after its search string as a file and expands * and ?
-  // in its last part itself, through links and junctions too; the checks judge such a word as a
-  // name that does not exist.
+  // in its last part itself, through links and junctions too, while the checks judge such a word
+  // as a name that does not exist: so on Windows no find word may hold one, as none may hold a
+  // double quote, and the parser refuses it before any path check.
   const fixture = useFixture({ windowsLinks: true });
   const WILDCARDS = [
     String.raw`find secret 'src\..\..\outside\*'`,
@@ -234,23 +235,19 @@ describe('Feature: on Windows find gets no wildcard it would expand itself', () 
     String.raw`find '..\outside\*'`,
     "find secret '../outside/*'",
   ];
-  scenarios(fixture, WILDCARDS, RUNS, 'today find starts on Windows', 'junction');
-  scenarios(fixture, THROUGH_FILE_LINKS, RUNS, 'today find starts on Windows', 'file');
-  scenarios(
-    fixture,
-    CLIMBING,
-    OUTSIDE_REPOSITORY,
-    `today ${REFUSED_OUTSIDE} on Windows`,
-    'windows',
-  );
+  scenarios(fixture, WILDCARDS, NOT_PERMITTED, `${REFUSED} on Windows`, 'junction');
+  scenarios(fixture, THROUGH_FILE_LINKS, NOT_PERMITTED, `${REFUSED} on Windows`, 'file');
+  // Before any path check: these got the outside sentence until the wildcard rule.
+  scenarios(fixture, CLIMBING, NOT_PERMITTED, `${REFUSED} on Windows`, 'windows');
   scenarios(fixture, ['find src -type f', 'find . -name a.txt'], RUNS, 'find starts', 'windows');
 
+  // The parser decides on the words alone, so the Windows reading is stood in for on every system.
   for (const command of [...WILDCARDS, ...THROUGH_FILE_LINKS, ...CLIMBING]) {
-    it(`Scenario: Given ${command} when the parser reads it with the Windows reading then today it passes`, () => {
+    it(`Scenario: Given ${command} when the parser reads it with the Windows reading then it refuses it`, () => {
       const { tools } = loadToolsWithFakeExecFile();
       assert.equal(
         onPlatform('win32', () => tools.isCommandSafe(command)),
-        true,
+        false,
       );
     });
   }

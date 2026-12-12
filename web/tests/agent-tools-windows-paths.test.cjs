@@ -80,7 +80,8 @@ describe('Feature: honest commands keep running through the Bash tool on every s
         'cat src\\a.js',
         'sort -t: -k2 src/a.txt',
         "rg -g '*.js' x .",
-        "find . -name '*.py'",
+        // On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+        ...(WINDOWS ? [] : ["find . -name '*.py'"]),
         "git log -- 'src/*.js'",
         "git log -- ':(glob)src/**/*.js'",
         // On Windows a word shaped like a drive-relative path (a:b) is refused whatever it is for,
@@ -365,7 +366,7 @@ describe('Feature: on Windows find gets no argument with a double quote', () => 
 
   it('Scenario: Given find commands without a double quote when Bash runs then find starts', async t => {
     const { repo } = fixture(t);
-    await assertRuns(repo, ["find . -name '*.py'", 'find src -type f']);
+    await assertRuns(repo, [...(WINDOWS ? [] : ["find . -name '*.py'"]), 'find src -type f']);
   });
 
   it(

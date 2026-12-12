@@ -834,6 +834,19 @@ relative to the root or with a separator after the colon (`D:/x`), and such a
 pattern with a bracket (`'[a]:b'`). A word with a drive, a colon and a
 separator is judged as any other path word.
 
+On Windows the find the review tools start is System32's `find.exe` (always
+in the command line; in the Workbench when System32 is the first `PATH`
+folder that holds a `find.exe`, as on a usual install). It opens every word
+after its search string as a file and expands `*` and `?` in the last part of
+a word itself, through links and junctions too, while the checks judge such a
+word as a name that does not exist: `find secret 'jx\*'`, with `jx` a
+junction to a folder outside, printed the matching lines of every file there.
+So on Windows both runtimes refuse every find word that holds `*` or `?`,
+before any path check and with the sentence a find word with a double quote
+gets (the option sentence of each runtime); `find . -name '*.py'` is refused
+there too, and the Glob tool lists files by pattern. On Linux and macOS find
+expands nothing, and these words keep their verdicts.
+
 On every system the Workbench refuses `file -m` and `--magic-file` (and
 Apple's `-M`) in every spelling, a short cluster and an abbreviation
 included: they read a colon-separated list of magic files and folders, which

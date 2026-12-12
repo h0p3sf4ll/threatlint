@@ -152,12 +152,14 @@ const PROGRAM_DENY = {
   // through links (agent_tools.py _SYMLINK_FOLLOWING_OPTIONS refuses it too). On Windows the
   // find.exe of System32 splits a quoted word at an embedded double quote and takes no backslash as
   // an escape, so one such word could hand it a switch and a file outside the root (agent_tools.py
-  // refuses it too); Windows forbids a double quote in a file name.
+  // refuses it too); Windows forbids a double quote in a file name. find.exe also expands * and ?
+  // in the last part of a word itself, through links and junctions too, while verifyCommandPaths
+  // judges such a word as a name that does not exist, so on Windows no find word holds one either.
   find: rest =>
     rest.some(
       arg =>
         /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg) ||
-        (process.platform === 'win32' && arg.includes('"')),
+        (process.platform === 'win32' && /["*?]/.test(arg)),
     ),
   // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
   // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
@@ -379,7 +381,8 @@ function verifyCommandPaths(repoPath, program, args) {
   if (process.platform === 'win32' && program !== 'git' && args.some(windowsDriveRelative))
     throw new Error('Command path is outside the repository');
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
-  // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name.
+  // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name to
+  // every program but the Windows find.exe, which expands it itself and gets none (PROGRAM_DENY).
   const operands = args.flatMap(pathOperands).filter(Boolean);
   // On Windows every word and attached value is read first, on its text alone: a share, namespace
   // or device word is refused before any file-system call could open it, and every check below
