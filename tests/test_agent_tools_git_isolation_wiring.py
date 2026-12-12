@@ -299,7 +299,7 @@ def test_given_the_tools_temporary_folder_spelled_another_way_when_bash_runs_git
 ):
     """git prints the tool's own git directory in its own spelling: as GIT_DIR names it, in its
     canonical letter case, relative to the folder (a split index's shared index), as UTF-8 bytes
-    the command line decodes in the locale's encoding. None of them reaches the model."""
+    the command line reads as UTF-8. None of them reaches the model."""
     from threatlint import git_shadow
 
     if spelling == "another-letter-case" and os.name != "nt":

@@ -777,10 +777,11 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   Workbench also spells it from the folder's native real path, since
   `fs.realpathSync` keeps an 8.3 short name such as GitHub's Windows runner's
   `C:\Users\RUNNER~1`), C-quoted as git quotes a path with a non-ASCII byte,
-  and in the command line as it decodes git's bytes in the locale's
-  encoding; on Windows in any letter case. `git rev-parse --path-format`,
-  which prints git's own canonical or relative spelling, is refused in both
-  validators with the option sentence.
+  and in the command line as it reads git's bytes of it as UTF-8, a byte
+  that is not UTF-8 as U+FFFD; on Windows in any letter case.
+  `git rev-parse --path-format`, which prints git's own canonical or
+  relative spelling, is refused in both validators with the option
+  sentence.
 - The command line's Bash and Grep tools read every program's output as
   UTF-8 whatever the locale, a byte that is not UTF-8 read as the
   replacement character U+FFFD (`_tool_bash`, `_tool_grep`), as the
