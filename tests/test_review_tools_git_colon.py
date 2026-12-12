@@ -217,6 +217,19 @@ def _cluster_line_range_words(file: str) -> list[str]:
     return [f"git log '-qL1,2:{file}'", f"git log -qL '-1,2:{file}'"]
 
 
+def _swallowed_line_range_words(file: str) -> list[str]:
+    """git log's and git show's -L after an option that takes the next word (--decorate-refs and
+    --decorate-refs-exclude), whose path is outside the folder: git gives the first -L to that
+    option as its value, and the second -L takes '-1,2:<file>', also after -q in one short-option
+    cluster (-qL)."""
+    return [
+        f"git log --oneline --decorate-refs -L -L '-1,2:{file}'",
+        f"git log --decorate-refs-exclude -L -L '-1,2:{file}'",
+        f"git show --decorate-refs -L -L '-1,2:{file}'",
+        f"git log --decorate-refs -qL -L '-1,2:{file}'",
+    ]
+
+
 def _drive_path_commands(file: str) -> list[str]:
     """On Windows, git words that name a file by its drive-absolute path (forward slashes): after
     "--", to git blame and after a revision, in forward slashes and in backslashes, and with the
@@ -785,6 +798,34 @@ def test_given_git_log_or_git_show_l_whose_path_is_a_windows_path_outside_a_root
     text_reading.asked.clear()
     assert _verdict(root, share) == ("outside" if windows else "option")
     assert all(_asked_inside(asked, root, windows) for asked in text_reading.asked)
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_log_or_git_show_l_after_an_option_that_takes_the_next_word_whose_path_is_outside_a_root_given_as_text_existing_or_not_when_validated_with_a_forced_reading_then_the_command_line_refuses_it_as_an_unsafe_option_as_before(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    file = WINDOWS_FILE if windows else POSIX_FILE
+    commands = [
+        *_swallowed_line_range_words(f"{file}/z"),
+        *_swallowed_line_range_words(file.replace("secret.txt", "nothere/z")),
+    ]
+    if windows:
+        commands += [
+            *_swallowed_line_range_words("C:\\tl-fake\\outside\\nothere\\z"),
+            "git log --decorate-refs -L -L '-1,2:\\Users\\nothere\\z'",
+        ]
+    for command in commands:
+        assert _verdict(root, command) == "option", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_log_l_with_a_range_of_a_file_in_the_folder_alone_or_after_an_option_that_takes_the_next_word_when_validated_with_a_forced_reading_then_the_command_line_refuses_it_as_an_unsafe_option_as_before(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    for command in ("git log -L 1,2:src/a.txt", "git log --decorate-refs -L -L 1,2:src/a.txt"):
+        assert _verdict(root, command) == "option", command
 
 
 def test_given_a_git_word_that_names_a_file_outside_a_root_given_as_text_by_its_drive_absolute_path_after_a_revision_or_a_rooted_path_or_another_drive_after_a_colon_when_validated_with_the_windows_reading_forced_then_the_outside_refusal_answers_and_a_word_after_a_revision_before_anything_outside_the_folder_is_looked_up(

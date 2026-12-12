@@ -303,6 +303,20 @@ function lineRangeCommands(file) {
 }
 
 /**
+ * git log's and git show's -L after an option that takes the next word (--decorate-refs and
+ * --decorate-refs-exclude): git gives the first -L to that option as its value, and the second -L
+ * takes '-1,2:<file>', also after -q in one short-option cluster (-qL).
+ */
+function swallowedLineRangeCommands(file) {
+  return [
+    `git log --oneline --decorate-refs -L -L '-1,2:${file}'`,
+    `git log --decorate-refs-exclude -L -L '-1,2:${file}'`,
+    `git show --decorate-refs -L -L '-1,2:${file}'`,
+    `git log --decorate-refs -qL -L '-1,2:${file}'`,
+  ];
+}
+
+/**
  * On Windows, git words that name a file by its drive-absolute path (forward slashes): after '--',
  * to git blame and after a revision, in forward slashes and in backslashes, and with the drive
  * letter in lower case.
@@ -1030,6 +1044,29 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
           { verdict: 'outside', outside: [] },
           command,
         );
+    },
+  );
+
+  it(
+    "Scenario: Given git log's or git show's -L after an option that takes the next word, whose " +
+      'path is outside the folder in forward slashes, existing or not, when Bash checks it then ' +
+      'the outside refusal answers and git does not start, and with a range of a file in the ' +
+      'folder git starts, on every system',
+    async t => {
+      const { top, repo } = fixture(t);
+      for (const name of [
+        ['secret.txt', 'z'],
+        ['nothere', 'z'],
+      ])
+        for (const command of swallowedLineRangeCommands(
+          slashed(path.join(top, 'outside', ...name)),
+        ))
+          assert.equal(await verdict(repo, command), 'outside', command);
+      for (const command of [
+        'git log -L 1,2:src/a.txt',
+        'git log --decorate-refs -L -L 1,2:src/a.txt',
+      ])
+        assert.equal(await verdict(repo, command), 'runs', command);
     },
   );
 
