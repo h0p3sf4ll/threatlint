@@ -914,6 +914,25 @@ def test_given_a_git_word_that_names_a_file_in_the_folder_existing_or_not_by_its
             assert _verdict(folder.repo, command) == "runs", command
 
 
+def test_given_a_folder_that_holds_a_git_entry_reached_through_a_link_when_the_review_tools_root_is_chosen_then_it_is_the_folders_final_path_so_a_rooted_part_after_a_letter_is_judged_on_the_drive_git_reads_it_on(
+    tmp_path, monkeypatch
+):
+    from threatlint import cli
+
+    real = tmp_path / "real"
+    (real / ".git").mkdir(parents=True)
+    link = tmp_path / "link"
+    if WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(real), str(link))
+    else:
+        link.symlink_to(real, target_is_directory=True)
+    monkeypatch.chdir(link)
+    final = os.path.realpath(real)
+    assert cli._review_root() == (final.replace(os.sep, "/") if WINDOWS else final)
+
+
 @pytest.mark.parametrize(
     ("word", "parts"),
     [

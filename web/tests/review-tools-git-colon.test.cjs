@@ -101,6 +101,25 @@ async function withRecordedFileSystem(repo, fn) {
   }
 }
 
+/**
+ * Runs fn with fs.realpathSync.native, which the validator asks for the root's final path, answering
+ * as final does with the real one at hand: a stand-in for a root on a drive that subst maps to a
+ * folder elsewhere, so no drive is ever mapped. Returns fn's result and every path it was asked.
+ */
+async function withFinalPath(final, fn) {
+  const native = fs.realpathSync.native;
+  const asked = [];
+  fs.realpathSync.native = (folder, ...rest) => {
+    asked.push(String(folder));
+    return final(folder, native, ...rest);
+  };
+  try {
+    return { result: await fn(), asked };
+  } finally {
+    fs.realpathSync.native = native;
+  }
+}
+
 const VERDICTS = new Map([
   ['fake-output\n', 'runs'],
   ['Tool error: Command path is outside the repository', 'outside'],
@@ -929,6 +948,23 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
             { verdict: 'runs', outside: [] },
             command,
           );
+    },
+  );
+
+  it(
+    'Scenario: Given a git word that names a file in the folder by its drive-absolute path when ' +
+      "Bash checks it on Windows with the root's final path on the root's own drive then it runs",
+    async t => {
+      if (!WINDOWS) {
+        t.skip('drive letters are read only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      const ownDrive = (folder, native, ...rest) => native(folder, ...rest);
+      for (const command of drivePathCommands(slashed(path.join(repo, 'src', 'a.txt')))) {
+        const { result } = await withFinalPath(ownDrive, () => verdict(repo, command));
+        assert.equal(result, 'runs', command);
+      }
     },
   );
 
