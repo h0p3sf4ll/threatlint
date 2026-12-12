@@ -189,9 +189,9 @@ const PROGRAM_DENY = {
         abbreviates(arg, '--files0-from'),
     ),
   // --files0-from (sort, wc) and file -f / --files-from read the names to open from a list file,
-  // which can name files outside the repository. Apple's wc hands its words to libxo, which takes
-  // --libxo from any word, after '--' too, and loads encoder plug-ins by name.
-  wc: rest => rest.some(arg => abbreviates(arg, '--files0-from') || arg.startsWith('--libxo')),
+  // which can name files outside the repository. A --libxo word is refused for every program
+  // (parseReadCommand).
+  wc: rest => rest.some(arg => abbreviates(arg, '--files0-from')),
   // tail -f, -F and --follow wait for the file to grow until the tool's time limit, and so does a
   // cluster or an obsolete form (-2f, -nf, +2f) that holds an f or F, before a '--'; getopt takes
   // any unique abbreviation of --follow.
@@ -265,6 +265,11 @@ function parseReadCommand(command) {
   const [program, ...rest] = args;
   // No shell, interpreters, repository scripts, env inspection, output flags, or command hooks.
   if (rest.some(arg => OUTPUT_OR_HOOK_FLAG.test(arg))) return null;
+  // Apple's wc hands its words to libxo, which takes a word that starts with --libxo from any word,
+  // after '--' too, and loads encoder plug-ins by name; whether another program allowed here links
+  // libxo (ls, for one) has not been measured. So such a word is refused here, where every
+  // program's words pass, as the command line refuses it.
+  if (rest.some(arg => arg.startsWith('--libxo'))) return null;
   if (program !== 'git' && !READ_COMMANDS.has(program)) return null;
   if (PROGRAM_DENY[program]?.(rest)) return null;
   return { program, args: rest };

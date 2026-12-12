@@ -935,11 +935,14 @@ with one `-` or with `+` and holds an `f` or `F` (`-2f`, `-nf`, `-fn 2`,
 the sentence `tail -f` gets: each makes tail wait for the file to grow until
 the tool's time limit. The Workbench refuses `uniq` with any word after its
 first operand, which Apple's uniq takes as OUTPUT and creates or truncates
-(`uniq src/a.js -c` would write a file named `-c` in the root on macOS), and
-`wc` with any word that starts with `--libxo`: Apple's wc hands its words to
-libxo, which takes `--libxo` from any word, after `--` too, and loads encoder
-plug-ins by name. The command line, which runs no `uniq`, refuses a word that
-starts with `--libxo` in every program.
+(`uniq src/a.js -c` would write a file named `-c` in the root on macOS); the
+command line runs no `uniq`. Both runtimes refuse a word that starts with
+`--libxo` in every program, after `--` too, with the option sentence of each:
+Apple's `wc` hands its words to libxo, which takes `--libxo` from any word
+and loads encoder plug-ins by name, and whether another allowed program links
+libxo (`ls`, for one) has not been measured. The Workbench checks it in
+`parseReadCommand`, which every program's words pass
+(`ls --libxo=json src`, `head -- --libxo src/a.js`, `git grep -e --libxo`).
 
 On every system a word that starts with `-` is tested for being a path by the
 test every other word gets, and one that is a path gets the same checks,

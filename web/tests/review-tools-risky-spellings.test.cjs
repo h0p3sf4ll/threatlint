@@ -4,7 +4,7 @@
  * The Workbench's Bash tool and option spellings that get round its refusals: file's magic lists
  * and decompressors, the Windows find.exe's own wildcards, BSD find's leading option clusters, rg's
  * decompressors, debug output and attached values with more than one '=', tail's follow forms,
- * uniq's output operand and wc --libxo. Each row asserts the reply executeTool gives, the exact
+ * uniq's output operand and a --libxo word. Each row asserts the reply executeTool gives, the exact
  * sentence a model reads. execFile is a recorder, so no program starts, and every path a row names
  * lies in the test's own temporary folder. tests/test_review_tools_risky_spellings.py holds the
  * command line's rows.
@@ -500,31 +500,25 @@ describe('Feature: Bash wc never gets a libxo option', () => {
     NOT_PERMITTED,
     REFUSED,
   );
-  scenarios(
-    fixture,
-    ['wc -l src/a.js', 'cat --libxo src/a.js', 'grep --libxo x src'],
-    RUNS,
-    'the program starts',
-  );
+  scenarios(fixture, ['wc -l src/a.js'], RUNS, 'the program starts');
   scenarios(fixture, ['wc --files0-from=src/list'], NOT_PERMITTED, REFUSED);
 });
 
-describe('Feature: Bash and a libxo word for any program', () => {
+describe('Feature: Bash gives no program a libxo word', () => {
   // libxo takes a word that starts with --libxo from any word a program linked to it hands it,
   // after '--' too, and loads encoder plug-ins by name; Apple's ls and other base programs link it.
+  // Such a word is refused for every program, as the command line refuses it.
   const fixture = useFixture();
   scenarios(
     fixture,
-    ['ls --libxo=json src', 'head -- --libxo src/a.js'],
-    RUNS,
-    'the program starts',
+    [
+      'ls --libxo=json src',
+      'cat --libxo src/a.js',
+      'grep --libxo x src',
+      'head -- --libxo src/a.js',
+      'git grep -e --libxo',
+    ],
+    NOT_PERMITTED,
+    REFUSED,
   );
-
-  it('Scenario: Given git grep -e --libxo when Bash runs then git starts with the word', async () => {
-    const { tools, calls } = loadToolsWithFakeExecFile();
-    const command = 'git grep -e --libxo';
-    assert.equal(await tools.executeTool('Bash', { command }, fixture.repo), RUNS);
-    assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].args.slice(-3), ['grep', '-e', '--libxo']);
-  });
 });
