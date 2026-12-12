@@ -994,7 +994,12 @@ reads as a path after a colon, as a path word of its own
 diagnosis looks the part up on disk and prints whether it is there
 (`exists on disk, but not in 'HEAD'`), so `git show HEAD:/x/y` told whether
 `/x/y` exists anywhere. The words are those after the subcommand that do not
-start with `-`, and every word after a standalone `--`. Their parts are: after
+start with `-`, every word after a standalone `--`, and the value of `-L` for
+`git log` and `git show`, which git reads as `<range>:<path>`: attached
+(`-L1,2:<path>`, `-L:<funcname>:<path>`) or the next word whatever its first
+character (`-L '-1,2:<path>'`), also after `-q` in one cluster (`-qL`). Its
+colons count toward the bound below. `git grep -L` takes no value and
+`git blame -L` names no path, so neither is judged. Their parts are: after
 long magic (`:(top)`), the path after the closing parenthesis; after short
 magic, both the rest after the first two characters (what git looks up) and
 the rest after the run of magic characters and one optional colon (the
@@ -1007,12 +1012,13 @@ reads there (git resolves each folder of an absolute one and answers
 `Invalid path ... No such file or directory` when one is missing, which
 `git ls-files ::/x/y/z` told). Every word that starts with a colon also gives
 the part after each later colon (`git log -L :<funcname>:<path>` names the
-path after the second one; the command line refuses every `-L` word). Each
-part is judged once, however many words give it, and words that hold more
-than 64 colons in all are refused with the outside refusal before any part is
-built: each part costs a walk of the file system, a word of thousands of
-colons took seconds, and no honest git command measured held more than 4
-(`GIT_COLON_LIMIT`, `_GIT_COLON_LIMIT`). Each part gets the rules
+path after the second one; the command line refuses every word that starts
+with `-L` as an unsafe option, and judges the value of `-qL` by this rule).
+Each part is judged once, however many words give it, and words that hold
+more than 64 colons in all are refused with the outside refusal before any
+part is built: each part costs a walk of the file system, a word of
+thousands of colons took seconds, and no honest git command measured held
+more than 4 (`GIT_COLON_LIMIT`, `_GIT_COLON_LIMIT`). Each part gets the rules
 a path word of a program other than git gets, whether or not it looks like a
 path or exists: it is refused outside the folder, its links walked, and on
 Windows a share, namespace, device or drive-relative part is refused on its

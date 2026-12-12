@@ -284,6 +284,25 @@ const LINE_RANGES_IN_THE_FOLDER = [
 ];
 
 /**
+ * git log's and git show's -L whose path is outside the folder: attached, separate and starting
+ * with '-', after a function name, its rooted spelling (no drive on Windows), a range that starts
+ * with '-', and after -q in one short-option cluster (-qL).
+ */
+function lineRangeCommands(file) {
+  const rooted = WINDOWS ? file.slice(2) : file;
+  return [
+    `git log '-L1,2:${file}'`,
+    `git log -L '-1,2:${file}'`,
+    `git log '-L:func:${file}'`,
+    `git log '-L:func:${rooted}'`,
+    `git log '-L-1,2:${file}'`,
+    `git show '-L1,2:${file}'`,
+    `git log '-qL1,2:${file}'`,
+    `git log -qL '-1,2:${file}'`,
+  ];
+}
+
+/**
  * On Windows, git words that name a file by its drive-absolute path (forward slashes): after '--',
  * to git blame and after a revision, in forward slashes and in backslashes, and with the drive
  * letter in lower case.
@@ -854,6 +873,75 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         verdict: 'outside',
         outside: [],
       });
+    },
+  );
+
+  it(
+    "Scenario: Given git log's or git show's -L with a value when its path parts are read then " +
+      'the value, attached or the next word whatever its first character, also after -q in one ' +
+      "cluster, is judged as a word; git grep's -L takes none, and other clusters are not -L, " +
+      'on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const rows = [
+        [['-L1,2:x/y'], 'log', ['x/y']],
+        [['-L', '-1,2:/x'], 'log', ['/x']],
+        [['-L', '1,2:x', 'HEAD:y'], 'show', ['x', 'y']],
+        [['-L:f:/x'], 'log', ['f:/x', '/x']],
+        [['-qL1,2:/x'], 'log', ['/x']],
+        [['-qqL', '-1,2:/x'], 'show', ['/x']],
+        [['-L', '--', '-x:/u'], 'log', []],
+        [['-L'], 'log', []],
+        [['-sL1,2:/x', '-pL1,2:/y', '-n1L1,2:/z'], 'log', []],
+        [['-L1,2:/x'], 'blame', []],
+        [['-L', '-e', 'a:b'], 'grep', ['b']],
+        [['-L', '-eroot:x:0:0'], 'grep', []],
+        [['-L1,2:/x'], '', []],
+      ];
+      for (const [words, subcommand, parts] of rows)
+        assert.deepEqual(
+          tools.gitColonPathParts(words, subcommand),
+          parts,
+          `${subcommand} ${words.join(' ')}`,
+        );
+    },
+  );
+
+  it(
+    "Scenario: Given git log's or git show's -L whose path is outside the folder, existing or " +
+      'not, when Bash checks it then the outside refusal answers before anything outside the ' +
+      'folder is looked up, and git does not start',
+    async t => {
+      const { top, repo } = fixture(t);
+      const outside = path.join(top, 'outside');
+      // Windows paths in backslashes, which the cluster's tails left to run; elsewhere absolute.
+      const spell = file => (WINDOWS ? file : slashed(file));
+      const commands = [
+        ...lineRangeCommands(spell(path.join(outside, 'secret.txt', 'z'))),
+        ...lineRangeCommands(spell(path.join(outside, 'nothere', 'z'))),
+        ...lineRangeCommands(spell(path.join(outside, 'secret.txt'))),
+        `git log '-L-1,2:${spell(path.join(outside, 'secret.txt'))}${path.sep}..'`,
+      ];
+      if (WINDOWS) commands.push(String.raw`git log '-L1,2:\\host.invalid\share\x'`);
+      for (const command of commands)
+        assert.deepEqual(
+          await verdict(repo, command, { recorded: true }),
+          { verdict: 'outside', outside: [] },
+          command,
+        );
+    },
+  );
+
+  it(
+    "Scenario: Given git words inside the folder that hold 64 colons in all and git log's -L " +
+      'attached to a range in the folder when Bash checks them then the outside refusal ' +
+      "answers: the colons of -L's value count",
+    async t => {
+      const { repo } = fixture(t);
+      const words = count => Array.from({ length: count }, () => 'HEAD:src/a.txt').join(' ');
+      const range = String.raw`'-L1,2:src\a.txt'`;
+      assert.equal(await verdict(repo, `git log ${words(63)} ${range}`), 'runs');
+      assert.equal(await verdict(repo, `git log ${words(64)} ${range}`), 'outside');
     },
   );
 });

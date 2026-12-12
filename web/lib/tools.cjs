@@ -432,7 +432,7 @@ function verifyCommandPaths(repoPath, program, args) {
   // The part of a git word git reads as a path after a colon is a path word too (gitColonPathParts).
   // Every part is judged on its text before any word's links are walked, so a part outside the
   // root (a drive path given after '--' included) is refused before anything outside is looked up.
-  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1));
+  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1), args[0]);
   // A link on the way to any of them that leads to a share is refused before existsSync or
   // realpath below could follow it, and before the program could open it (linkReachesShare).
   if (
@@ -875,13 +875,13 @@ async function walksALinkOutside(root, subcommand) {
  * :/<path>, :!<path>, :^<path> and :(<magic>)<path> are pathspecs with magic. When such a word names
  * neither a revision nor a file, git's diagnosis looks the part up on disk and prints whether it is
  * there, so each part is a path word whatever git makes of the word. The words are those that do not
- * start with '-' and every word after a standalone '--' (gitColonWords); the values of options
- * wait for the git option table. Judging the part after every colon is as safe as git's own split,
- * and refuses no honest revision. A part two words give is given once. agent_tools.py
- * _git_colon_path_parts is the same.
+ * start with '-', every word after a standalone '--', and the value of git log's and git show's -L
+ * (gitColonWords); the values of other options wait for the git option table. Judging the part
+ * after every colon is as safe as git's own split, and refuses no honest revision. A part two
+ * words give is given once. agent_tools.py _git_colon_path_parts is the same.
  */
-function gitColonPathParts(words) {
-  return [...new Set(gitColonWords(words).flatMap(colonPathParts).filter(Boolean))];
+function gitColonPathParts(words, subcommand = '') {
+  return [...new Set(gitColonWords(words, subcommand).flatMap(colonPathParts).filter(Boolean))];
 }
 
 /**
@@ -891,14 +891,30 @@ function gitColonPathParts(words) {
  */
 const GIT_COLON_LIMIT = 64;
 
-/** The words of git's words the colon rule judges: those that do not start with '-', and every
- * word after a standalone '--'. agent_tools.py _git_colon_words is the same. */
-function gitColonWords(words) {
+/**
+ * The git subcommands that read the value of -L as <range>:<path>, as the next word or attached to
+ * -L, also after -q in one short-option cluster (-qL); their own options hold no other short one
+ * and no long spelling of -L. git grep's -L takes no value, and git blame's names no path.
+ */
+const LINE_RANGE_SUBCOMMANDS = new Set(['log', 'show']);
+
+/**
+ * The words of git's words the colon rule judges: those that do not start with '-', every word
+ * after a standalone '--', and, for git log and git show (LINE_RANGE_SUBCOMMANDS), the value of -L
+ * before that '--', whatever its first character. agent_tools.py _git_colon_words is the same.
+ */
+function gitColonWords(words, subcommand = '') {
   const judged = [];
   let ended = false;
-  for (const word of words) {
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
     if (word === '--' && !ended) ended = true;
     else if (ended || !word.startsWith('-')) judged.push(word);
+    else if (LINE_RANGE_SUBCOMMANDS.has(subcommand) && /^-q*L/.test(word)) {
+      const value = word.slice(word.indexOf('L') + 1);
+      if (value) judged.push(value);
+      else if (index + 1 < words.length) judged.push(words[++index]);
+    }
   }
   return judged;
 }
@@ -942,11 +958,14 @@ function colonPathParts(word) {
  * Windows one that leads to a share first, then on every system one that leads outside the root.
  * The whole word is judged as before. agent_tools.py _check_git_colon_parts refuses the same.
  */
-function verifyGitColonParts(repoPath, words) {
+function verifyGitColonParts(repoPath, words, subcommand = '') {
   const windows = process.platform === 'win32';
-  const colons = gitColonWords(words).reduce((sum, word) => sum + word.split(':').length - 1, 0);
+  const colons = gitColonWords(words, subcommand).reduce(
+    (sum, word) => sum + word.split(':').length - 1,
+    0,
+  );
   if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
-  const readings = gitColonPathParts(words).map(part => {
+  const readings = gitColonPathParts(words, subcommand).map(part => {
     const reading = windows
       ? !windowsDriveRelative(part) && windowsReading(repoPath, part)
       : { form: part, walk: part };

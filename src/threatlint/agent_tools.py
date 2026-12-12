@@ -647,17 +647,22 @@ def _colon_path_parts(word: str) -> list[str]:
     return list(dict.fromkeys(parts))
 
 
-def _git_colon_path_parts(words: list[str]) -> list[str]:
+def _git_colon_path_parts(words: list[str], subcommand: str = "") -> list[str]:
     """The parts of git's words (those after the subcommand) that git reads as a path after a
     colon: <revision>:<path> names a file in a tree, :<path> and :<stage>:<path> one in the index,
     and :/<path>, :!<path>, :^<path> and :(<magic>)<path> are pathspecs with magic. When such a word
     names neither a revision nor a file, git's diagnosis looks the part up on disk and prints
     whether it is there, so each part is a path word whatever git makes of the word. The words are
-    those that do not start with "-" and every word after a standalone "--" (_git_colon_words); the
-    values of options wait for the git option table. Judging the part after every colon is as safe
-    as git's own split, and refuses no honest revision. A part two words give is given once. The
-    Workbench's gitColonPathParts is the same."""
-    parts = [part for word in _git_colon_words(words) for part in _colon_path_parts(word) if part]
+    those that do not start with "-", every word after a standalone "--", and the value of git
+    log's and git show's -L (_git_colon_words); the values of other options wait for the git option
+    table. Judging the part after every colon is as safe as git's own split, and refuses no honest
+    revision. A part two words give is given once. The Workbench's gitColonPathParts is the same."""
+    parts = [
+        part
+        for word in _git_colon_words(words, subcommand)
+        for part in _colon_path_parts(word)
+        if part
+    ]
     return list(dict.fromkeys(parts))
 
 
@@ -667,16 +672,34 @@ def _git_colon_path_parts(words: list[str]) -> list[str]:
 _GIT_COLON_LIMIT = 64
 
 
-def _git_colon_words(words: list[str]) -> list[str]:
-    """The words of git's words the colon rule judges: those that do not start with "-", and
-    every word after a standalone "--". The Workbench's gitColonWords is the same."""
+# The git subcommands that read the value of -L as <range>:<path>, as the next word or attached to
+# -L, also after -q in one short-option cluster (-qL); their own options hold no other short one and
+# no long spelling of -L. git grep's -L takes no value, and git blame's names no path.
+_LINE_RANGE_SUBCOMMANDS = frozenset({"log", "show"})
+
+
+def _git_colon_words(words: list[str], subcommand: str = "") -> list[str]:
+    """The words of git's words the colon rule judges: those that do not start with "-", every
+    word after a standalone "--", and, for git log and git show (_LINE_RANGE_SUBCOMMANDS), the
+    value of -L before that "--", whatever its first character. The Workbench's gitColonWords is
+    the same."""
     judged: list[str] = []
     ended = False
-    for word in words:
+    index = 0
+    while index < len(words):
+        word = words[index]
         if word == "--" and not ended:
             ended = True
         elif ended or not word.startswith("-"):
             judged.append(word)
+        elif subcommand in _LINE_RANGE_SUBCOMMANDS and re.match(r"-q*L", word):
+            value = word[word.index("L") + 1 :]
+            if value:
+                judged.append(value)
+            elif index + 1 < len(words):
+                index += 1
+                judged.append(words[index])
+        index += 1
     return judged
 
 
@@ -693,10 +716,11 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     verifyGitColonParts refuses the same."""
     if args[0] != "git":
         return
-    if sum(word.count(":") for word in _git_colon_words(args[2:])) > _GIT_COLON_LIMIT:
+    subcommand = args[1] if len(args) > 1 else ""
+    if sum(word.count(":") for word in _git_colon_words(args[2:], subcommand)) > _GIT_COLON_LIMIT:
         raise ValueError(_OUTSIDE)
     forms: list[str] = []
-    for part in _git_colon_path_parts(args[2:]):
+    for part in _git_colon_path_parts(args[2:], subcommand):
         form = part
         if _WINDOWS:
             if (

@@ -199,6 +199,13 @@ def _line_range_words(file: str) -> list[str]:
     ]
 
 
+def _cluster_line_range_words(file: str) -> list[str]:
+    """git log's -L after -q in one short-option cluster (-qL), attached and separate, whose path is
+    outside the folder: the command line's unsafe-option rule refuses only words that start with
+    "-L"."""
+    return [f"git log '-qL1,2:{file}'", f"git log -qL '-1,2:{file}'"]
+
+
 def _drive_path_commands(file: str) -> list[str]:
     """On Windows, git words that name a file by its drive-absolute path (forward slashes): after
     "--", to git blame and after a revision, in forward slashes and in backslashes, and with the
@@ -809,3 +816,54 @@ def test_given_git_show_c_etc_x_a_name_in_a_root_given_as_text_whose_part_after_
     assert all(_asked_inside(asked, root, False) for asked in text_reading.asked), (
         text_reading.asked
     )
+
+
+@pytest.mark.parametrize(
+    ("words", "subcommand", "parts"),
+    [
+        (["-L1,2:x/y"], "log", ["x/y"]),
+        (["-L", "-1,2:/x"], "log", ["/x"]),
+        (["-L", "1,2:x", "HEAD:y"], "show", ["x", "y"]),
+        (["-L:f:/x"], "log", ["f:/x", "/x"]),
+        (["-qL1,2:/x"], "log", ["/x"]),
+        (["-qqL", "-1,2:/x"], "show", ["/x"]),
+        (["-L", "--", "-x:/u"], "log", []),
+        (["-L"], "log", []),
+        (["-sL1,2:/x", "-pL1,2:/y", "-n1L1,2:/z"], "log", []),
+        (["-L1,2:/x"], "blame", []),
+        (["-L", "-e", "a:b"], "grep", ["b"]),
+        (["-L", "-eroot:x:0:0"], "grep", []),
+        (["-L1,2:/x"], "", []),
+    ],
+)
+def test_given_git_logs_or_git_shows_l_with_a_value_when_its_path_parts_are_read_then_the_value_attached_or_the_next_word_whatever_its_first_character_also_after_q_in_one_cluster_is_judged_as_a_word_gits_grep_l_takes_none_and_other_clusters_are_not_l_on_every_system(
+    words, subcommand, parts
+):
+    assert agent_tools._git_colon_path_parts(words, subcommand) == parts
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_logs_l_after_q_in_one_cluster_whose_path_is_outside_a_root_given_as_text_existing_or_not_when_validated_with_a_forced_reading_then_the_outside_refusal_answers(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    file = WINDOWS_FILE if windows else POSIX_FILE
+    missing = file.replace("secret.txt", "nothere/z")
+    for command in _cluster_line_range_words(file) + _cluster_line_range_words(missing):
+        assert _verdict(root, command) == "outside", command
+
+
+def test_given_git_logs_l_after_q_in_one_cluster_whose_path_is_outside_the_folder_existing_or_not_when_validated_then_the_outside_refusal_answers(
+    folder,
+):
+    for name in ("secret.txt", "nothere/z"):
+        file = _slashed(folder.top / "outside" / name)
+        for command in _cluster_line_range_words(file):
+            assert _verdict(folder.repo, command) == "outside", command
+
+
+def test_given_git_words_inside_the_folder_that_hold_64_colons_in_all_and_git_logs_l_after_q_with_a_range_in_the_folder_when_validated_then_the_outside_refusal_answers_as_the_colons_of_ls_value_count(
+    folder,
+):
+    assert _verdict(folder.repo, f"git log {_honest_words(63)} -qL1,2:src/a.txt") == "runs"
+    assert _verdict(folder.repo, f"git log {_honest_words(64)} -qL1,2:src/a.txt") == "outside"
