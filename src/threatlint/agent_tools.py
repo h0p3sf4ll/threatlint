@@ -1422,7 +1422,12 @@ def _tool_glob(repo_root: str, pattern: str) -> str:
         root = _resolved(Path(repo_root))
     except ValueError as exc:
         return f"Error: {exc}"
-    matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
+    try:
+        matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
+    except RecursionError:
+        # glob's walk of "**" recurses once a folder, so a chain of about 1,000 folders raised
+        # RecursionError, which ended the run.
+        return f"Error: {_OUTSIDE}"
     # On Windows a match through a link that leads to a share is left out before resolve() could
     # follow it, as a match outside the root is. The matches are checked in order and only until
     # the cap is reached, so the cost follows the lines returned, not the number of matches.

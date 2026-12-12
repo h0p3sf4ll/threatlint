@@ -164,3 +164,16 @@ def test_given_a_link_to_itself_in_the_folder_when_read_grep_and_glob_ask_for_it
         assert read.startswith("Error: "), read
         assert "alpha" not in grep, grep
         assert glob.splitlines() == ["loop", "src"], glob
+
+
+def test_given_a_folder_chain_so_deep_that_globs_walk_of_two_stars_raises_recursion_error_when_glob_lists_it_then_the_outside_refusal_answers_and_no_exception_escapes(
+    folder: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+):
+    # glob's walk of "**" recurses once a folder: a chain of 1,100 folders raised RecursionError
+    # (measured with Python 3.13 on Windows); a stand-in raises it here.
+    def deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(agent_tools._glob_module, "glob", deep)
+    answer = agent_tools._execute_tool(folder.repo, "Glob", {"pattern": "**"})
+    assert answer == f"Error: {agent_tools._OUTSIDE}"

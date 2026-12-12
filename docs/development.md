@@ -1183,7 +1183,10 @@ text). Every resolve() of the tools (`_resolved`) now reads such an error as
 the outside refusal, and Glob leaves out a match whose resolve() raises one,
 as it leaves out a match outside the folder. Python 3.13 raises none of these
 there: its `exists()` answers `False`, and its `resolve()` gives a loop's own
-path, which the program then fails to open.
+path, which the program then fails to open. Glob's walk of `**` (`glob.glob`)
+recurses once a folder, so on any Python a chain of about 1,000 folders
+raised `RecursionError` there (1,100 did, with 3.13 on Windows), which ended
+the run too; Glob now answers it with the outside refusal.
 
 ## Find the right source
 
