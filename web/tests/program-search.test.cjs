@@ -353,6 +353,16 @@ describe('Feature: every Node entry point loads program-search.cjs first', () =>
  */
 const WINDOWS = process.platform === 'win32';
 const RELATIVE_FOLDER = path.join('rel', 'bin');
+// What PATH is on Windows when none of its entries is kept: System32 below the Windows folder this
+// process's environment names, SystemRoot or else windir when written with a drive letter and a
+// separator, else C:\Windows.
+const SYSTEM_FOLDER = path.win32.join(
+  [process.env.SystemRoot, process.env.windir].find(value => /^[A-Za-z]:[\\/]/.test(value ?? '')) ??
+    'C:\\Windows',
+  'System32',
+);
+// How tests/fixtures/path-entries.json writes that folder.
+const SYSTEM_FOLDER_PLACEHOLDER = '<system folder>';
 
 /** Sets this process's PATH, in whatever case Windows spells it, until the test ends. */
 function withPath(t, value) {
@@ -422,7 +432,7 @@ describe('Feature: the review tools and a relative PATH entry', () => {
   // a relative entry to the child's working folder, and hands that PATH to the child. On macOS and
   // Linux it searches its default folders (/usr/bin, /bin) then.
   it(
-    "Scenario: Given this process's PATH is only a folder relative to the root that holds grep when the Bash tool runs grep then the planted program starts",
+    "Scenario: Given this process's PATH is only a folder relative to the root that holds grep when the Bash tool runs grep then the planted program does not start",
     {
       skip:
         !WINDOWS &&
@@ -432,7 +442,7 @@ describe('Feature: the review tools and a relative PATH entry', () => {
       const { root, ran } = relativePathRoot(t, []);
       const reply = await STARTS['the Bash tool runs grep'](root);
       require('./helpers/no-child-process.cjs').takeRefusals();
-      assert.ok(ran(reply), reply);
+      assert.ok(!ran(reply), reply);
     },
   );
 
@@ -534,14 +544,14 @@ describe('Feature: loading program-search.cjs and PATH', () => {
     assert.equal(pathAfterLoading(value), absolute);
   });
 
-  it('Scenario: Given PATH with relative entries only when the module loads in a fresh node child then PATH is removed', () => {
+  it('Scenario: Given PATH with relative entries only when the module loads in a fresh node child then PATH is the System32 folder on Windows and removed elsewhere', () => {
     const value = ['.', RELATIVE_FOLDER, ''].join(path.delimiter);
-    assert.equal(pathAfterLoading(value), null);
+    assert.equal(pathAfterLoading(value), WINDOWS ? SYSTEM_FOLDER : null);
   });
 });
 
 describe('Feature: PATH keeps only its absolute entries, on either system reading', () => {
-  const { absolutePath, keepAbsolutePath } = require(MODULE);
+  const { absolutePath, keepAbsolutePath, windowsSystemFolder } = require(MODULE);
   // The misspelt entry a user PATH can hold: %USERPOFILE% is no variable, so it never expands and
   // is read as a folder below the working folder.
   const MISSPELT = '%USERPOFILE%\\AppData\\Local\\Programs\\Python\\Python313\\';
@@ -556,22 +566,42 @@ describe('Feature: PATH keeps only its absolute entries, on either system readin
 
   for (const { system, path: value, kept } of rows) {
     it(`Scenario: Given the ${system} PATH ${JSON.stringify(value)} when its absolute entries are kept then ${JSON.stringify(kept)} is left`, () => {
-      assert.equal(absolutePath(value, system), kept);
+      assert.equal(
+        absolutePath(value, system),
+        kept === SYSTEM_FOLDER_PLACEHOLDER ? SYSTEM_FOLDER : kept,
+      );
     });
   }
 
-  it('Scenario: Given Windows and PATH in another case when the env is cleaned then that name is cleaned in place and removed when nothing is left', () => {
+  it('Scenario: Given Windows and PATH in another case when the env is cleaned then that name is cleaned in place and is the System32 folder when nothing is left', () => {
     const env = { Path: `${MISSPELT};C:\\bin`, Other: 'rel' };
     assert.equal(keepAbsolutePath(env, 'win32'), env);
     assert.deepEqual(env, { Path: 'C:\\bin', Other: 'rel' });
     const relative = { PATH: '.;rel' };
-    assert.deepEqual(keepAbsolutePath(relative, 'win32'), {});
+    assert.deepEqual(keepAbsolutePath(relative, 'win32'), { PATH: SYSTEM_FOLDER });
     const empty = { path: '' };
-    assert.deepEqual(keepAbsolutePath(empty, 'win32'), {});
+    assert.deepEqual(keepAbsolutePath(empty, 'win32'), { path: SYSTEM_FOLDER });
   });
 
-  it('Scenario: Given Windows and an env without PATH when the env is cleaned then it is left without PATH', () => {
-    assert.deepEqual(keepAbsolutePath({ Other: 'rel' }, 'win32'), { Other: 'rel' });
+  it('Scenario: Given Windows and an env without PATH when the env is cleaned then PATH is the System32 folder', () => {
+    assert.deepEqual(keepAbsolutePath({ Other: 'rel' }, 'win32'), {
+      Other: 'rel',
+      PATH: SYSTEM_FOLDER,
+    });
+  });
+
+  it('Scenario: Given the Windows folder named by SystemRoot, windir or neither when the System32 folder is chosen then it is below the first one written with a drive letter and a separator, else below C:\\Windows', () => {
+    assert.equal(
+      windowsSystemFolder({ SystemRoot: 'D:\\Win', windir: 'E:\\W' }),
+      'D:\\Win\\System32',
+    );
+    assert.equal(windowsSystemFolder({ SystemRoot: 'Win', windir: 'E:/W' }), 'E:\\W\\System32');
+    assert.equal(
+      windowsSystemFolder({ SystemRoot: '\\\\host.invalid\\share', windir: '\\Windows' }),
+      'C:\\Windows\\System32',
+    );
+    assert.equal(windowsSystemFolder({}), 'C:\\Windows\\System32');
+    assert.equal(windowsSystemFolder(), SYSTEM_FOLDER);
   });
 
   it('Scenario: Given macOS or Linux when the env is cleaned then only PATH in its own case is cleaned', () => {

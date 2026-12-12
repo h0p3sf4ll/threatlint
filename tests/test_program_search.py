@@ -374,6 +374,24 @@ def test_given_the_package_when_its_calls_are_read_then_no_module_calls_shutil_w
 # --- PATH entries that name a folder below the working folder --------------------------------------------------
 
 RELATIVE_FOLDER = os.path.join("rel", "bin")
+
+
+def _system_directory() -> str:
+    """What PATH is on Windows when none of its entries is kept: the System32 folder GetSystemDirectoryW answers,
+    and C:\\Windows\\System32 for a value read as Windows elsewhere."""
+    if not WINDOWS:
+        return "C:\\Windows\\System32"
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
+    assert 0 < length < len(buffer)
+    return buffer.value
+
+
+SYSTEM_FOLDER = _system_directory()
+# How tests/fixtures/path-entries.json writes that folder.
+SYSTEM_FOLDER_PLACEHOLDER = "<system folder>"
 # The header line find.exe writes before the lines it found in a file.
 DASHES = "----------"
 
@@ -484,15 +502,17 @@ def test_given_path_with_relative_and_empty_entries_when_the_package_is_imported
     assert _path_after_import(tmp_path, value) == absolute
 
 
-def test_given_path_with_relative_entries_only_when_the_package_is_imported_then_path_is_removed(
+def test_given_path_with_relative_entries_only_when_the_package_is_imported_then_path_is_the_system_folder_on_windows_and_removed_elsewhere(
     tmp_path,
 ):
     value = os.pathsep.join([".", RELATIVE_FOLDER, ""])
-    assert _path_after_import(tmp_path, value) == "<absent>"
+    assert _path_after_import(tmp_path, value) == (SYSTEM_FOLDER if WINDOWS else "<absent>")
 
 
-def test_given_no_path_when_the_package_is_imported_then_it_stays_absent(tmp_path):
-    assert _path_after_import(tmp_path, None) == "<absent>"
+def test_given_no_path_when_the_package_is_imported_then_path_is_the_system_folder_on_windows_and_stays_absent_elsewhere(
+    tmp_path,
+):
+    assert _path_after_import(tmp_path, None) == (SYSTEM_FOLDER if WINDOWS else "<absent>")
 
 
 def test_given_a_program_only_below_a_relative_path_entry_when_find_program_looks_it_up_then_none_is_found(
@@ -583,22 +603,25 @@ def test_given_a_path_value_read_on_either_system_when_its_absolute_entries_are_
     row,
 ):
     kept = program_search.absolute_path(row["path"], row["system"])
-    assert kept == row["kept"]
+    assert kept == (SYSTEM_FOLDER if row["kept"] == SYSTEM_FOLDER_PLACEHOLDER else row["kept"])
     if row["kept"] == row["path"]:
         assert kept is row["path"]
 
 
-def test_given_windows_and_path_in_another_case_when_the_env_is_cleaned_then_that_name_is_cleaned_in_place_and_removed_when_nothing_is_left():
+def test_given_windows_and_path_in_another_case_when_the_env_is_cleaned_then_that_name_is_cleaned_in_place_and_is_the_system_folder_when_nothing_is_left():
     misspelt = "%USERPOFILE%\\AppData\\Local\\Programs\\Python\\Python313\\"
     env = {"Path": f"{misspelt};C:\\bin", "Other": "rel"}
     assert program_search.keep_absolute_path(env, "win32") is env
     assert env == {"Path": "C:\\bin", "Other": "rel"}
-    assert program_search.keep_absolute_path({"PATH": ".;rel"}, "win32") == {}
-    assert program_search.keep_absolute_path({"path": ""}, "win32") == {}
+    assert program_search.keep_absolute_path({"PATH": ".;rel"}, "win32") == {"PATH": SYSTEM_FOLDER}
+    assert program_search.keep_absolute_path({"path": ""}, "win32") == {"path": SYSTEM_FOLDER}
 
 
-def test_given_windows_and_an_env_without_path_when_the_env_is_cleaned_then_it_is_left_without_path():
-    assert program_search.keep_absolute_path({"Other": "rel"}, "win32") == {"Other": "rel"}
+def test_given_windows_and_an_env_without_path_when_the_env_is_cleaned_then_path_is_the_system_folder():
+    assert program_search.keep_absolute_path({"Other": "rel"}, "win32") == {
+        "Other": "rel",
+        "PATH": SYSTEM_FOLDER,
+    }
 
 
 def test_given_macos_or_linux_when_the_env_is_cleaned_then_only_path_in_its_own_case_is_cleaned():

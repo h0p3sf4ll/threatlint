@@ -107,30 +107,49 @@ def _is_kept_entry(entry: str, platform: str) -> bool:
     return _is_absolute_entry(entry.removeprefix('"').removesuffix('"'), platform)
 
 
+def _system_folder() -> str:
+    """The System32 folder PATH is on Windows when none of its entries is kept: what GetSystemDirectoryW
+    answers (read once, with the folders CreateProcess searches before PATH), or C:\\Windows\\System32 when
+    it answers nothing absolute or this system is not Windows (a value read as Windows)."""
+    folder = _windows_system_folders()[0] if sys.platform == "win32" else ""
+    return folder if _is_absolute_entry(folder, "win32") else "C:\\Windows\\System32"
+
+
 def absolute_path(value: str, platform: str = sys.platform) -> str:
     """The entries of a PATH value on platform that name the same folder whatever the reader's working
-    folder, joined, in order and as written: value itself when every entry does, "" when none does. Split
-    at every separator, inside quotes too, as CreateProcess and the C libraries read it. The Workbench's
-    absolutePath is the same (tests/fixtures/path-entries.json holds the rows both are read against)."""
+    folder, joined, in order and as written: value itself when every entry does. When none does, "" on
+    macOS and Linux and the System32 folder on Windows, where PATH is never empty (an MSYS2 program reads
+    an empty PATH as the working folder). Split at every separator, inside quotes too, as CreateProcess and
+    the C libraries read it. The Workbench's absolutePath is the same (tests/fixtures/path-entries.json
+    holds the rows both are read against)."""
     delimiter = ";" if platform == "win32" else ":"
     entries = value.split(delimiter)
     kept = [entry for entry in entries if _is_kept_entry(entry, platform)]
-    return value if len(kept) == len(entries) else delimiter.join(kept)
+    if len(kept) == len(entries):
+        return value
+    if not kept and platform == "win32":
+        return _system_folder()
+    return delimiter.join(kept)
 
 
 def keep_absolute_path(
     env: MutableMapping[str, str], platform: str = sys.platform
 ) -> MutableMapping[str, str]:
-    """Keeps only the absolute entries of PATH in env, in place (in any case on Windows), and removes it
-    when none is left: an empty PATH is one empty entry, the working folder, for a POSIX reader, while
-    without one each reader takes its own default folders. A value whose entries are all absolute is not
+    """Keeps only the absolute entries of PATH in env, in place (in any case on Windows). When none is
+    left it is removed on macOS and Linux: an empty PATH is one empty entry, the working folder, for a
+    POSIX reader, while without one each reader takes its own default folders. On Windows it is the
+    System32 folder, also when env has no PATH, as the Workbench's rule has it (libuv searches the
+    Workbench's own PATH for a child whose env has none). A value whose entries are all absolute is not
     touched. Returns env."""
-    for name in [key for key in env if (key.upper() if platform == "win32" else key) == "PATH"]:
+    names = [key for key in env if (key.upper() if platform == "win32" else key) == "PATH"]
+    for name in names:
         kept = absolute_path(env[name], platform)
         if not kept:
             del env[name]
         elif kept != env[name]:
             env[name] = kept
+    if platform == "win32" and not names:
+        env["PATH"] = _system_folder()
     return env
 
 

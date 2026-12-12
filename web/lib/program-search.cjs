@@ -25,8 +25,9 @@
  *   the sources for it), so every child, inherited or copied, gets the cleaned value. The
  *   Workbench's own Python children still find the package: python-cli.cjs puts its absolute
  *   folder first.
- * - Every system: PATH keeps only its absolute entries by the same rule, and is removed when none
- *   is left. libuv looks for a program named without a folder in the child's PATH (on Windows in
+ * - Every system: PATH keeps only its absolute entries by the same rule. When none is left it is
+ *   the System32 folder on Windows and is removed elsewhere (see below). libuv looks for a program
+ *   named without a folder in the child's PATH (on Windows in
  *   this process's when the child's env has none) and joins a relative or empty entry to the
  *   child's working folder, which for the review tools is the reviewed repository: a first entry
  *   such as rel\bin, ".", an empty one, or a misspelt %VARIABLE% folder that never expands, would
@@ -36,10 +37,14 @@
  *   entry counts by the text inside, and an entry that opens a double quote without closing it is
  *   dropped, since libuv would read the entries after it as part of it; a single quote is part of a
  *   name. The review tools clean PATH again in each environment they write for a child
- *   (keepAbsolutePath), in case something changed it since. Removed rather than left empty: an
- *   empty PATH is one empty entry, the working folder, for a POSIX reader (libuv on macOS and
- *   Linux, an MSYS2 program on Windows), while without one each reader takes its own default
- *   folders.
+ *   (keepAbsolutePath), in case something changed it since. Never left empty: an empty PATH is
+ *   one empty entry, the working folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2
+ *   program on Windows). On macOS and Linux it is removed, and each reader takes its own default
+ *   folders. On Windows it is never removed: for a child whose env has no PATH, libuv searches
+ *   this process's own PATH, which code may have set again since this module loaded, joins a
+ *   relative entry of it to the child's working folder, and hands that PATH to the child. So on
+ *   Windows a PATH of which nothing is kept, or a missing one, is the System32 folder
+ *   (windowsSystemFolder), where Windows' own programs are.
  */
 const path = require('node:path');
 
@@ -93,29 +98,49 @@ function isKeptPathEntry(entry, platform) {
 }
 
 /**
+ * The System32 folder PATH is on Windows when none of its entries is kept: System32 below the
+ * Windows folder env names, SystemRoot or else windir, each taken only when written with a drive
+ * letter and a separator (a relative value would name a folder below the working folder, a share
+ * one on another host), else below C:\Windows. env is this process's environment unless a caller
+ * names another; the folder is the machine's, so a child's env is never asked.
+ */
+function windowsSystemFolder(env = process.env) {
+  const windows = [env.SystemRoot, env.windir].find(value => /^[A-Za-z]:[\\/]/.test(value ?? ''));
+  return path.win32.join(windows ?? 'C:\\Windows', 'System32');
+}
+
+/**
  * The entries of a PATH value on platform that name the same folder whatever the reader's working
- * folder, joined, in order and as written; the value itself when every entry does, '' when none
- * does. Split at every separator, inside quotes too, as CreateProcess and the C libraries read it.
+ * folder, joined, in order and as written; the value itself when every entry does. When none does,
+ * '' on macOS and Linux and the System32 folder (windowsSystemFolder) on Windows, where PATH is
+ * never empty. Split at every separator, inside quotes too, as CreateProcess and the C libraries
+ * read it.
  */
 function absolutePath(value, platform = process.platform) {
   const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
   const text = String(value ?? '');
   const entries = text.split(delimiter);
   const kept = entries.filter(entry => isKeptPathEntry(entry, platform));
-  return kept.length === entries.length ? text : kept.join(delimiter);
+  if (kept.length === entries.length) return text;
+  if (kept.length === 0 && platform === 'win32') return windowsSystemFolder();
+  return kept.join(delimiter);
 }
 
 /**
- * Keeps only the absolute entries of PATH in env, in place (in any case on Windows), and removes it
- * when none is left; a value whose entries are all absolute is not touched. Returns env.
+ * Keeps only the absolute entries of PATH in env, in place (in any case on Windows); a value whose
+ * entries are all absolute is not touched. When none is left PATH is removed on macOS and Linux;
+ * on Windows it is the System32 folder, also when env has no PATH. Returns env.
  */
 function keepAbsolutePath(env, platform = process.platform) {
-  for (const name of Object.keys(env)) {
-    if (platform === 'win32' ? name.toUpperCase() !== 'PATH' : name !== 'PATH') continue;
+  const names = Object.keys(env).filter(name =>
+    platform === 'win32' ? name.toUpperCase() === 'PATH' : name === 'PATH',
+  );
+  for (const name of names) {
     const kept = absolutePath(env[name], platform);
     if (!kept) delete env[name];
     else if (kept !== env[name]) env[name] = kept;
   }
+  if (platform === 'win32' && names.length === 0) env.PATH = windowsSystemFolder();
   return env;
 }
 
@@ -147,5 +172,6 @@ module.exports = {
   keepAbsolutePythonPath,
   absolutePath,
   keepAbsolutePath,
+  windowsSystemFolder,
   isAbsoluteEntry,
 };

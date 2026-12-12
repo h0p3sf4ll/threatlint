@@ -378,19 +378,27 @@ Workbench's programs look a bare name up in the child's `PATH` (libuv joins a
 relative entry to the child's working folder), and so do their own children
 (a decompressor `file -z` starts, git's helpers). Loading
 `web/lib/program-search.cjs` keeps only the absolute entries of `PATH` in the
-process environment, in any case on Windows, and removes it when none is
-left; a value whose entries are all absolute stays as it is. On Windows a
+process environment, in any case on Windows; a value whose entries are all
+absolute stays as it is. When none is left, `PATH` is removed on macOS and
+Linux and is the System32 folder on Windows (below). On Windows a
 double quote at either end of an entry is set aside before the check, since
 libuv reads the entry without it, and an entry that opens a double quote
 without closing it is dropped, since libuv would read the entries after it as
 part of it; a single quote is part of a name, and the
 value is split at every `;`, inside quotes too
 (`tests/fixtures/path-entries.json` holds the values the rule is checked
-against). Removed rather than left empty: an empty `PATH` is one empty entry,
-the working folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2
-program on Windows), while without one each reader takes its own default
-folders (libuv on Windows takes the Workbench's own `PATH`, which loading the
-module cleaned). The review tools (`web/lib/tools.cjs`,
+against). Never left empty: an empty `PATH` is one empty entry, the working
+folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2 program on
+Windows). On macOS and Linux it is removed, and each reader takes its own
+default folders. On Windows it is never removed: for a child whose
+environment has no `PATH`, libuv searches the Workbench's own `PATH`, joins a
+relative entry of it to the child's working folder and hands that `PATH` to
+the child, and code may have set the Workbench's `PATH` again since loading
+the module. So on Windows a `PATH` of which nothing is kept, or a missing one,
+is the System32 folder: in the Workbench System32 below `SystemRoot`, else
+below `windir` (each only when written with a drive letter and a separator),
+else `C:\Windows\System32` (`windowsSystemFolder`), and in the command line
+the folder `GetSystemDirectoryW` answers. The review tools (`web/lib/tools.cjs`,
 `web/lib/git-shadow.cjs`) clean `PATH` again in every environment they write
 for a child (`keepAbsolutePath`), in case something changed it since. A
 program no absolute entry holds is not found, and the reply is libuv's own
