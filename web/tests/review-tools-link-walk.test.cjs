@@ -4,10 +4,14 @@
  * Feature: the Workbench Bash tool's path checks and links in the folder.
  *
  * realpath, stat and existsSync follow a link to its target, so every name of the target is a name
- * looked up. The rows plant links in a scratch folder in the test's own temporary folder (a
- * junction on Windows, where a symbolic link needs a privilege), start no program (execFile is a
- * recorder, and no git directory is built), and judge the work of the file-system calls the checks
- * make from what they planted, never from the budget's own count.
+ * looked up. The path checks of one command count each against the command's budget
+ * (PATH_LOOKUP_LIMIT in web/lib/tools.cjs) before the call that follows it: on Linux and macOS the
+ * counted walks (followLinks, countRealpath), on Windows the share walk (linkReachesShare). A walk
+ * that follows more links than its limit (40 on Linux and macOS, 32 on Windows) refuses the
+ * command. The rows plant links in a scratch folder in the test's own temporary folder (a junction
+ * on Windows, where a symbolic link needs a privilege), start no program (execFile is a recorder,
+ * and no git directory is built), and judge the work of the file-system calls the checks make from
+ * what they planted, never from the budget's own count.
  */
 
 const { describe, it } = require('node:test');
@@ -117,7 +121,83 @@ async function judged(repo, command, { link = '', walked = 0, followed = 0 } = {
   return seen;
 }
 
+/**
+ * The most work the checks of one command may do: twice the bound (each counted walk looks a name
+ * up once, and the call it counts for at most once more), and the tool's own realpath of the
+ * folder, before any check.
+ */
+const bound = repo => 2 * LIMIT + names(repo);
+
+/** count words that each name a different file through the link at. */
+const wordsThrough = (at, count) =>
+  Array.from({ length: count }, (_, i) => `${at}/x${i}`).join(' ');
+
 describe('Feature: the Bash tool path checks and links in the folder', () => {
+  it(
+    'Scenario: Given a link in the folder to a folder 200 names deep, as deep as Windows allows ' +
+      'there, when Bash checks one word through it and then 60 then the first runs and the ' +
+      'second is refused with the outside refusal, and its checks look up at most twice the ' +
+      'bound, the names realpath and the system follow through the link included',
+    async t => {
+      const { repo } = fixture(t);
+      const depth = WINDOWS ? Math.floor((259 - path.join(repo, 'deep').length) / 2) : 200;
+      const target = path.join('deep', ...Array(depth).fill('a'));
+      fs.mkdirSync(path.join(repo, target), { recursive: true });
+      plant(repo, target, 'lnk');
+      const link = { link: path.join(repo, 'lnk'), walked: depth + 1, followed: depth + 1 };
+      const one = await judged(repo, `cat ${wordsThrough('lnk', 1)}`, link);
+      assert.equal(one.verdict, 'runs');
+      // Off Windows 60 words name 60 times the names the target holds through the link: more than
+      // twice the bound. On Windows the share walk counts them.
+      if (!WINDOWS) assert.ok(60 * (depth + 1) > 2 * LIMIT);
+      const many = await judged(repo, `cat ${wordsThrough('lnk', 60)}`, link);
+      assert.equal(many.verdict, 'outside');
+      assert.ok(many.work <= bound(repo), `${many.work} names looked up`);
+      assert.ok(many.seconds < 15, `${many.seconds} s`);
+    },
+  );
+
+  it(
+    'Scenario: Given a link in the folder whose target climbs 400 times (a/../a/...) when Bash ' +
+      'checks 30 words through it on Linux or macOS then the outside refusal answers and its ' +
+      'checks look up at most twice the bound, the names the system follows through the link ' +
+      'included',
+    async t => {
+      // Windows applies a '..' in a link's target on its text, as the share walk reads it, so
+      // there the target is one name.
+      if (WINDOWS) return t.skip("on Windows a link's '..' applies on its text");
+      const { repo } = fixture(t);
+      fs.mkdirSync(path.join(repo, 'a'));
+      fs.symlinkSync([...Array(400).fill('a/..'), 'a'].join('/'), path.join(repo, 'clb'));
+      // realpath reads the target on its text, one name; the system follows its 401 folders.
+      const link = { link: path.join(repo, 'clb'), walked: 1, followed: 401 };
+      const one = await judged(repo, `cat ${wordsThrough('clb', 1)}`, link);
+      assert.equal(one.verdict, 'runs');
+      const many = await judged(repo, `cat ${wordsThrough('clb', 30)}`, link);
+      assert.equal(many.verdict, 'outside');
+      assert.ok(many.work <= bound(repo), `${many.work} names looked up`);
+      assert.ok(many.seconds < 15, `${many.seconds} s`);
+    },
+  );
+
+  it(
+    'Scenario: Given a chain of 41 links in the folder, or a link to itself, when Bash checks a ' +
+      'word through it then the command is refused before its bound: with the outside refusal ' +
+      'on Linux and macOS, past their limit of 40 links, and on Windows, past its 32, with the ' +
+      'refusal of a link that escapes, as before',
+    async t => {
+      const { repo } = fixture(t);
+      for (let i = 0; i < 40; i += 1) plant(repo, `c${i + 1}`, `c${i}`);
+      plant(repo, 'src', 'c40');
+      plant(repo, 'lp', 'lp');
+      for (const command of ['cat c0/a.txt', 'cat lp/a.txt']) {
+        const seen = await judged(repo, command);
+        assert.equal(seen.verdict, WINDOWS ? 'escapes' : 'outside', command);
+        assert.ok(seen.work < LIMIT / 4, `${command}: ${seen.work} names looked up`);
+      }
+    },
+  );
+
   it(
     'Scenario: Given a link in the folder to a folder in it when Bash checks a word through it ' +
       'then it runs as before',

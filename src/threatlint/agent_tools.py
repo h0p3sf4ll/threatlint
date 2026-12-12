@@ -172,13 +172,18 @@ _OUTSIDE = "Access outside the selected repository is denied"
 _WINDOWS = os.name == "nt"
 # The most lookups the path checks may make for one command (_validate_bash). A lookup is one name
 # looked up on the file system: os.lstat, os.stat, an existence check and os.readlink each look up
-# one, and resolve() every name of its path; the root's own resolve(), which the checks keep for
-# the command, counts one each time it is asked again. Text counts too: every 1,024 characters of a
-# word, an attached value or a part after a colon that a check reads, and of a path it looks up,
-# count one more, since reading every tail of a long short-option cluster took seconds before any
-# lookup. The honest commands of the review corpus make at most 150. A command that needs more is
-# refused with _OUTSIDE before the lookup that would pass the bound, so no check is cut short and no
-# command runs unchecked. The Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs) is the same.
+# one, and resolve() every name it walks; a call that follows a link also looks up every name of the
+# link's target, counted before it by a walk of its own on Linux and macOS (_follow_links) and by
+# the share walk on Windows (_windows_link_reaches_share). Each walk makes the lookups it counts and
+# the call it counts for at most as many again, so one command's checks make at most twice the
+# bound's lookups; the names of a call's own path count by its text. The root's own resolve(), which
+# the checks keep for the command, counts one each time it is asked again. Text counts too: every
+# 1,024 characters of a word, an attached value or a part after a colon that a check reads, and of a
+# path it looks up, count one more, since reading every tail of a long short-option cluster took
+# seconds before any lookup. The honest commands of the review corpus make at most 150. A command
+# that needs more is refused with _OUTSIDE before the lookup that would pass the bound, so no check
+# is cut short and no command runs unchecked. The Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs)
+# is the same.
 _PATH_LOOKUP_LIMIT = 4096
 _TEXT_PER_LOOKUP = 1024
 
@@ -216,8 +221,84 @@ def _resolve_names(path: str) -> int:
     return len([name for name in re.split(r"[\\/]", os.path.abspath(path)) if name])
 
 
-def _exists(path: Path) -> bool:
-    """Path.exists, counted against the command's budget (_look_up) before it is asked."""
+# The most links one counted walk follows on Linux and macOS (_follow_links) before the command is
+# refused with _OUTSIDE: Linux's own limit for one path (macOS stops at 32). On Windows the share
+# walk (_windows_link_reaches_share) counts the links instead, up to _WINDOWS_LINK_HOPS.
+_LINK_HOPS = 40
+
+
+def _path_names(text: str) -> list[str]:
+    """The names of a path's text, split at the system's separators."""
+    return re.split(r"[\\/]", text) if os.altsep else text.split(os.sep)
+
+
+def _follow_links(folder: str, names: list[str]) -> None:
+    """On Linux and macOS, count against the command's budget every name looked up when names are
+    followed from folder, as posixpath.realpath follows them for resolve() and the system for
+    exists(): each name is looked at with os.lstat, which follows no link, and a link's target is
+    read with os.readlink and followed in its place, from its root when it is absolute; a ".." goes
+    to the parent of the folder the walk has reached. Each lstat and readlink counts one lookup and
+    the path it reads (_look_up). A walk that follows more than _LINK_HOPS links refuses the command
+    with _OUTSIDE; a name that cannot be looked at is passed as written, as realpath passes it."""
+    current = folder
+    # The names still to follow, the next one last.
+    rest = names[::-1]
+    hops = 0
+    while rest:
+        name = rest.pop()
+        if name in ("", "."):
+            continue
+        if name == "..":
+            current = os.path.dirname(current)
+            continue
+        candidate = os.path.join(current, name)
+        _look_up(1, candidate)
+        try:
+            link = stat.S_ISLNK(os.lstat(candidate).st_mode)
+        except (OSError, ValueError):
+            link = False
+        if not link:
+            current = candidate
+            continue
+        _look_up(1, candidate)
+        try:
+            target = os.readlink(candidate)
+        except (OSError, ValueError):
+            current = candidate
+            continue
+        hops += 1
+        if hops > _LINK_HOPS:
+            raise ValueError(_OUTSIDE)
+        drive, root, tail = os.path.splitroot(target)
+        if root:
+            current = drive + root
+        rest.extend(_path_names(tail)[::-1])
+
+
+def _count_resolve(path: str) -> None:
+    """Count against the command's budget what resolve() looks up for path, before it runs. On
+    Linux and macOS posixpath.realpath walks the path from its root, every name and every link's
+    target (_follow_links), and Python 3.12's resolve() then looks the result up once more. On
+    Windows the share walk (_windows_link_reaches_share) has walked and counted every link on the
+    way, and each name of the path counts one. Without a budget nothing is counted."""
+    if _COMMAND_BUDGET.get() is None:
+        return
+    if _WINDOWS:
+        _look_up(_resolve_names(path), path)
+        return
+    drive, root, tail = os.path.splitroot(path)
+    _follow_links(drive + root if root else os.getcwd(), _path_names(tail))
+    _look_up(1, path)
+
+
+def _exists(repo_root: str, form: str) -> bool:
+    """Path.exists of form in the root, counted against the command's budget (_look_up) before it
+    is asked; on Linux and macOS with every name the system follows on the way from the root
+    (_follow_links)."""
+    path = Path(repo_root) / form
+    if not _WINDOWS and _COMMAND_BUDGET.get() is not None:
+        drive, root, tail = os.path.splitroot(form)
+        _follow_links(drive + root if root else repo_root, _path_names(tail))
     _look_up(1, str(path))
     return path.exists()
 
@@ -417,12 +498,12 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
     if root is not None:
         _look_up(1)
     else:
-        _look_up(_resolve_names(repo_root), repo_root)
+        _count_resolve(repo_root)
         root = Path(repo_root).resolve()
         if budget is not None:
             budget.real_roots[repo_root] = root
     full = root / file_path
-    _look_up(_resolve_names(str(full)), str(full))
+    _count_resolve(str(full))
     candidate = full.resolve()
     if not candidate.is_relative_to(root):
         raise ValueError(_OUTSIDE)
@@ -527,7 +608,7 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         "/" in argument
         or (program == "git" and argument.startswith("-") and separated)
         or argument in {".", ".."}
-        or _exists(Path(repo_root) / form)
+        or _exists(repo_root, form)
     )
     if looks_like_path:
         _check_path_word(repo_root, argument, form, program)

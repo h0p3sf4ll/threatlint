@@ -1068,19 +1068,40 @@ realpath) count their work against a budget of the command's own, never
 shared with another command (`PATH_LOOKUP_LIMIT` in `web/lib/tools.cjs`,
 `_PATH_LOOKUP_LIMIT` in `src/threatlint/agent_tools.py`). An lstat, a stat,
 an existence check and a readlink each count one lookup, and realpath one for
-every name of its path; the root's own realpath, which the checks keep for
-the command, counts one each time it is asked again. Text counts too: every
+every name it walks. A stat, an existence check or a realpath that follows a
+link also looks up every name of the link's target, so those names count one
+lookup each too, before the call: on Linux and macOS by a walk of the checks'
+own that looks each name up with lstat and reads each link with readlink, as
+realpath and the system follow them (`followLinks` and `countRealpath`,
+`_follow_links`), and on Windows by the share walk, which walks every link on
+the way before any such call. A walk that follows more than 40 links on Linux
+and macOS (Linux's own limit; macOS stops at 32), or more than 32 on Windows,
+is refused with the outside refusal (the Workbench's share walk answers with
+its refusal of a link that escapes, as before). Python's resolve() on Windows
+asks the system for the final path (`GetFinalPathNameByHandleW`) through the
+links the share walk has counted, so it counts as before. The root's own
+realpath, which the checks keep for the command, counts one each time it is
+asked again. Text counts too: every
 1,024 characters of a word, a value or a part that a check reads, and of a
 path it looks up, count one more, since reading every tail of a long option
 cluster cost seconds before any lookup. A command whose checks would pass
 4,096 is refused with the outside refusal before the lookup that would pass
-it, so no check is cut short and no command runs unchecked. The honest
-commands of the review corpus count at most 150 (1,972 commands, both
-runtimes, both roots). Before the budget one command kept the checks busy for
+it, so no check is cut short and no command runs unchecked. Each counted walk
+makes the lookups it counts, and the call it counts for makes at most as many
+again, so the checks of one command make at most 8,192 lookups; the names of
+a call's own path count by its text, as before. The honest commands of the
+review corpus count at most 150 (1,972 commands, both runtimes, both roots;
+at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
+reading). Before the budget one command kept the checks busy for
 over a minute (`cat -n` before a 7,800-character chain of `src/../`, or 64
-colons before `a/../a/...`); each is now decided in under 0.2 s. The checks
-also look up a word or a colon part given twice once, and the Workbench walks
-a path with lstat from the folder it has resolved. The cost to an honest
+colons before `a/../a/...`); each is now decided in under 0.2 s. Before the
+names of link targets counted, 140 words through a link to a folder 2,000
+names deep cost 283,360 file-system calls (41 s) in the Workbench's Linux
+code run on Windows and 282,660 (26 s) in Python's realpath; the Workbench
+and the command line now refuse them after at most 1,580 calls, in under
+0.7 s. The checks also look up a word or a colon part given twice once, and
+the Workbench walks a path with lstat from the folder it has resolved. The
+cost to an honest
 command, measured on Windows: each file a command names costs about 15 to 27
 lookups, most of them the realpath of the root's own names, so a command that
 names more than about 200 files (the Workbench) or 260 (the command line) in
@@ -1089,7 +1110,13 @@ and an option with an attached value longer than about 1,100 characters
 (`grep -e<pattern>`, whose every tail the Workbench reads) is refused by the
 Workbench, and one longer than about 1,350 by the command line on Windows.
 The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
-lookups.
+lookups. On Linux and macOS the walks add about 4 to 5 lookups a file in the
+Workbench and 2 to 3 in the command line: in a root of 16 names a command may
+name 145 files instead of 173 (the Workbench) and 202 instead of 213 (the
+command line), and in one of 22 names 117 instead of 137 and 151 instead of
+162; and the Workbench there refuses an attached value longer than about
+1,075 characters, as on Windows, where it took about 1,550 before (the
+command line there takes 7,989, as before).
 
 ## Find the right source
 

@@ -55,14 +55,18 @@ function inside(root, candidate) {
 /**
  * The most lookups the path checks may make for one command (verifyCommandPaths). A lookup is one
  * name looked up on the file system: lstat, stat, an existence check and readlink each look up one,
- * and realpath every name of its path, as Node looks up each; the root's own realpath, which the
- * checks keep for the command, counts one each time it is asked again. Text counts too: every 1,024
- * characters of a word, an attached value or a part after a colon that a check reads, and of a
- * path it looks up, count one more, since reading every tail of a long short-option cluster took
- * seconds before any lookup. The honest commands of the review corpus make at most 150. A command
- * that needs more is refused with the outside refusal before the lookup that would pass the bound,
- * so no check is cut short and no command runs unchecked. agent_tools.py _PATH_LOOKUP_LIMIT is the
- * same.
+ * and realpath every name it walks, as Node looks up each; a call that follows a link also looks up
+ * every name of the link's target, counted before it by a walk of its own on Linux and macOS
+ * (followLinks, countRealpath) and by the share walk on Windows (linkReachesShare). Each walk makes
+ * the lookups it counts and the call it counts for at most as many again, so one command's checks
+ * make at most twice the bound's lookups; the names of a call's own path count by its text. The
+ * root's own realpath, which the checks keep for the command, counts one each time it is asked
+ * again. Text counts too: every 1,024 characters of a word, an attached value or a part after a
+ * colon that a check reads, and of a path it looks up, count one more, since reading every tail of
+ * a long short-option cluster took seconds before any lookup. The honest commands of the review
+ * corpus make at most 150. A command that needs more is refused with the outside refusal before the
+ * lookup that would pass the bound, so no check is cut short and no command runs unchecked.
+ * agent_tools.py _PATH_LOOKUP_LIMIT is the same.
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -87,8 +91,126 @@ function lookUp(budget, count, text = '') {
 /** The names realpath looks up for a path: each of its folders and itself, the drive included. */
 const realpathNames = file => path.resolve(file).split(/[\\/]/).filter(Boolean).length;
 
-/** fs.existsSync, counted against the command's budget (lookUp) before it is asked. */
-function exists(budget, file) {
+/**
+ * The most links one counted walk follows on Linux and macOS (followLinks, countRealpath) before the
+ * command is refused with the outside refusal: Linux's own limit for one path (macOS stops at 32).
+ * On Windows the share walk (linkReachesShare) counts the links instead, up to WINDOWS_LINK_HOPS.
+ */
+const LINK_HOPS = 40;
+
+/**
+ * On Linux and macOS, counts against the command's budget every name the system looks up when it
+ * follows `names` from `folder`, a folder with no link on its way, as stat and existsSync follow a
+ * path: each name is looked at with lstat, which follows no link, and a link's target is read with
+ * readlink and followed in its place, from its root when it is absolute; a '..' goes to the parent
+ * of the folder the walk has reached. Each lstat and readlink counts one lookup and the path it
+ * reads (lookUp). A walk that follows more than LINK_HOPS links refuses the command with the
+ * outside refusal; a name that cannot be looked at ends it, as it ends the system's own walk.
+ */
+function followLinks(budget, folder, names) {
+  let current = folder;
+  // The names still to follow, the next one last.
+  const rest = names.slice().reverse();
+  for (let hops = 0; rest.length;) {
+    const name = rest.pop();
+    if (name === '' || name === '.') continue;
+    if (name === '..') {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, name);
+    lookUp(budget, 1, next);
+    let link;
+    try {
+      link = fs.lstatSync(next).isSymbolicLink();
+    } catch {
+      return;
+    }
+    if (!link) {
+      current = next;
+      continue;
+    }
+    lookUp(budget, 1, next);
+    let target;
+    try {
+      target = fs.readlinkSync(next);
+    } catch {
+      return;
+    }
+    hops += 1;
+    if (hops > LINK_HOPS) throw new Error('Command path is outside the repository');
+    const root = path.isAbsolute(target) ? path.parse(target).root : '';
+    if (root) current = root;
+    const parts = target.slice(root.length).split(path.sep);
+    for (let index = parts.length - 1; index >= 0; index -= 1) rest.push(parts[index]);
+  }
+}
+
+/**
+ * Counts against the command's budget every name fs.realpathSync looks up for `file`, before it
+ * runs. On Linux and macOS realpath walks the path from its root with lstat, each name once, and at
+ * a link asks stat, which follows the link in the system (followLinks counts what that follows),
+ * reads the target with readlink, resolves it on its text from the link's folder and walks the
+ * result from the root again, a name it found to be no link excepted. Each lstat and readlink
+ * counts one lookup and the path it reads, and a walk that passes more than LINK_HOPS links refuses
+ * the command with the outside refusal; a name that cannot be looked at ends the walk, as it ends
+ * realpath. On Windows the share walk (linkReachesShare) has walked and counted every link on the
+ * way, and each name of the path counts one. Without a budget nothing is counted.
+ */
+function countRealpath(budget, file) {
+  if (!budget) return;
+  if (process.platform === 'win32') {
+    lookUp(budget, realpathNames(file), file);
+    return;
+  }
+  const known = new Set();
+  let folder = path.parse(path.resolve(file)).root;
+  let names = path.resolve(file).slice(folder.length).split(path.sep);
+  for (let hops = 0, index = 0; index < names.length;) {
+    const name = names[index];
+    index += 1;
+    if (name === '') continue;
+    const next = path.join(folder, name);
+    if (known.has(next)) {
+      folder = next;
+      continue;
+    }
+    lookUp(budget, 1, next);
+    let link;
+    try {
+      link = fs.lstatSync(next).isSymbolicLink();
+    } catch {
+      return;
+    }
+    if (!link) {
+      known.add(next);
+      folder = next;
+      continue;
+    }
+    followLinks(budget, folder, [name]);
+    lookUp(budget, 1, next);
+    let target;
+    try {
+      target = fs.readlinkSync(next);
+    } catch {
+      return;
+    }
+    hops += 1;
+    if (hops > LINK_HOPS) throw new Error('Command path is outside the repository');
+    const resolved = path.resolve(folder, target, names.slice(index).join(path.sep));
+    folder = path.parse(resolved).root;
+    names = resolved.slice(folder.length).split(path.sep);
+    index = 0;
+  }
+}
+
+/**
+ * fs.existsSync, counted against the command's budget (lookUp) before it is asked; on Linux and
+ * macOS with every name the system follows on the way from the root (followLinks).
+ */
+function exists(budget, file, root = undefined) {
+  if (budget && root && process.platform !== 'win32')
+    followLinks(budget, root, path.relative(root, file).split(path.sep));
   lookUp(budget, 1, file);
   return fs.existsSync(file);
 }
@@ -120,7 +242,7 @@ function safeResolvePath(repoPath, filePath, budget = undefined) {
   let root = budget?.realRoots.get(repoPath);
   if (root) lookUp(budget, 1);
   else {
-    lookUp(budget, realpathNames(repoPath), repoPath);
+    countRealpath(budget, repoPath);
     try {
       root = fs.realpathSync(repoPath);
     } catch {
@@ -129,7 +251,7 @@ function safeResolvePath(repoPath, filePath, budget = undefined) {
     budget?.realRoots.set(repoPath, root);
   }
   const full = path.resolve(root, filePath);
-  lookUp(budget, realpathNames(full), full);
+  countRealpath(budget, full);
   try {
     const resolved = fs.realpathSync(full);
     return inside(root, resolved) ? resolved : null;
@@ -339,7 +461,7 @@ function isCommandSafe(command) {
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
   if (shape.test(arg) || shape.test(walk)) return true;
-  if (exists(budget, path.resolve(repoPath, form))) return true;
+  if (exists(budget, path.resolve(repoPath, form), repoPath)) return true;
   return arg.includes('/');
 }
 
@@ -379,7 +501,7 @@ function openedPath(root, arg, budget = undefined) {
       current = next;
       continue;
     }
-    lookUp(budget, realpathNames(next), next);
+    countRealpath(budget, next);
     try {
       current = fs.realpathSync(next);
     } catch {
@@ -588,7 +710,7 @@ function verifyCommandPaths(repoPath, program, args, budget = pathBudget()) {
       !inside(repoPath, openedPath(repoPath, walk, budget)) ||
       (walked !== resolved &&
         !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved), budget))) ||
-      (exists(budget, resolved) && !safeResolvePath(repoPath, form, budget))
+      (exists(budget, resolved, repoPath) && !safeResolvePath(repoPath, form, budget))
     )
       throw new Error('Command path escapes through a symlink');
   }
@@ -1136,7 +1258,7 @@ function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefine
       !inside(repoPath, openedPath(repoPath, walk, budget)) ||
       (walked !== resolved &&
         !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved), budget))) ||
-      (exists(budget, resolved) && !safeResolvePath(repoPath, form, budget))
+      (exists(budget, resolved, repoPath) && !safeResolvePath(repoPath, form, budget))
     )
       throw new Error('Command path escapes through a symlink');
   }
