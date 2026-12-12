@@ -1,0 +1,514 @@
+'use strict';
+
+/**
+ * The Workbench's Bash tool and option spellings that get round its refusals: file's magic lists
+ * and decompressors, the Windows find.exe's own wildcards, BSD find's leading option clusters, rg's
+ * decompressors, debug output and attached values with more than one '=', tail's follow forms,
+ * uniq's output operand and wc --libxo. Each row asserts the reply executeTool gives, the exact
+ * sentence a model reads. execFile is a recorder, so no program starts, and every path a row names
+ * lies in the test's own temporary folder. tests/test_review_tools_risky_spellings.py holds the
+ * command line's rows.
+ */
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { startedArguments } = require('./helpers/windows-command-line.cjs');
+
+const WINDOWS = process.platform === 'win32';
+const RUNS = 'fake-output\n';
+const NOT_PERMITTED =
+  'Error: command not permitted; use one read-only command without shell operators';
+const OUTSIDE_REPOSITORY = 'Tool error: Command path is outside the repository';
+const FOLLOWING = 'Tool error: Following symlinks is not allowed';
+
+/** A private copy of tools.cjs whose execFile is a recorder, so no command really runs. */
+function loadToolsWithFakeExecFile() {
+  const modulePath = require.resolve('../lib/tools.cjs');
+  const original = childProcess.execFile;
+  const calls = [];
+  delete require.cache[modulePath];
+  childProcess.execFile = (file, args, options, callback) => {
+    calls.push({ file, args: startedArguments(args, options) });
+    process.nextTick(() => callback(null, { stdout: RUNS, stderr: '' }));
+  };
+  try {
+    return { tools: require(modulePath), calls };
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+}
+
+/**
+ * The reviewed root and an outside folder beside it, made once for a feature in the run's
+ * temporary folder: repo/src holds a.js, a.txt, a.magic and f.txt, repo/pat.txt a pattern, and
+ * outside/secret.txt the file no command may reach. On Windows `links` names the links made:
+ * repo/jx, a junction to the outside folder (no privilege needed), and where file links can be
+ * made, repo/links/lnk.txt and repo/zlink.txt, links to the outside file.
+ */
+function useFixture({ windowsLinks = false } = {}) {
+  const made = { links: new Set() };
+  before(() => {
+    made.root = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-risky-spellings-')),
+    );
+    made.repo = path.join(made.root, 'repo');
+    made.outside = path.join(made.root, 'outside');
+    fs.mkdirSync(path.join(made.repo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(made.repo, 'src', 'a.js'), 'const visible = 1;\n');
+    fs.writeFileSync(path.join(made.repo, 'src', 'a.txt'), 'visible text\n');
+    fs.writeFileSync(path.join(made.repo, 'src', 'a.magic'), '0 string x X\n');
+    fs.writeFileSync(path.join(made.repo, 'src', 'f.txt'), 'line\n');
+    fs.writeFileSync(path.join(made.repo, 'pat.txt'), 'visible\n');
+    fs.mkdirSync(made.outside);
+    const secret = path.join(made.outside, 'secret.txt');
+    fs.writeFileSync(secret, 'outside-secret\n');
+    if (!(windowsLinks && WINDOWS)) return;
+    fs.symlinkSync(made.outside, path.join(made.repo, 'jx'), 'junction');
+    made.links.add('junction');
+    try {
+      fs.mkdirSync(path.join(made.repo, 'links'));
+      fs.symlinkSync(secret, path.join(made.repo, 'links', 'lnk.txt'), 'file');
+      fs.symlinkSync(secret, path.join(made.repo, 'zlink.txt'), 'file');
+      made.links.add('file');
+    } catch {
+      // Without the privilege to make file links the rows that need them are skipped.
+    }
+  });
+  after(() =>
+    fs.rmSync(made.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+  );
+  return made;
+}
+
+/**
+ * One scenario per command: Bash replies `reply`, and the program starts once with the words as
+ * given exactly when the reply is the program's output. {outside} in a command stands for the
+ * outside folder's full path. `needs` skips a scenario where its Given cannot hold: 'windows' (or
+ * 'junction' and 'file', the Windows links the fixture makes) and 'posix'.
+ */
+function scenarios(fixture, commands, reply, outcome, needs) {
+  for (const written of commands) {
+    it(`Scenario: Given ${written} when Bash runs then ${outcome}`, async t => {
+      if (['windows', 'junction', 'file'].includes(needs) && !WINDOWS) {
+        t.skip('find.exe and the Windows reading of a word exist only on Windows');
+        return;
+      }
+      if (needs === 'posix' && WINDOWS) {
+        t.skip('the rows for Linux and macOS, where find is GNU or BSD find');
+        return;
+      }
+      if (['junction', 'file'].includes(needs) && !fixture.links.has(needs)) {
+        t.skip(`a ${needs} link cannot be made here`);
+        return;
+      }
+      const command = written.replace('{outside}', fixture.outside);
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      assert.equal(await tools.executeTool('Bash', { command }, fixture.repo), reply, command);
+      assert.equal(calls.length, reply === RUNS ? 1 : 0, command);
+      if (reply === RUNS) assert.deepEqual(calls[0].args, tools.parseReadCommand(command).args);
+    });
+  }
+}
+
+/** Runs action with process.platform reading as `platform`, then restores it. */
+function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
+const REFUSED = 'it is refused with the option sentence before any process starts';
+const REFUSED_OUTSIDE = 'it is refused with the outside sentence before any process starts';
+const REFUSED_FOLLOWING =
+  'it is refused with the link-following sentence before any process starts';
+
+describe('Feature: Bash file and its magic lists and decompressors', () => {
+  // file -m / --magic-file (and Apple's -M) read a colon-separated list of magic files and
+  // folders, which can name any file, and a folder loads every file in it through links; -z, -Z
+  // and --uncompress start decompressor programs found through PATH.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'file -m src/a.magic:../outside/secret.txt src/a.js',
+      'file -m . src/a.js',
+      'file -m src src/a.js',
+      'file --magic-file src src/a.js',
+      'file --magic-file=x:y src/a.js',
+      'file --magic-file=src/a.magic:../outside/secret.txt src/a.js',
+      'file -c -m src/a.magic:../outside/secret.txt',
+      'file -v -m src/a.magic',
+      'file -M src/a.magic:../outside/secret.txt src/a.js',
+      'file -mC src/a.js',
+      'file -z src/a.js',
+      'file -Z src/a.js',
+      'file -bz src/a.js',
+      'file -kZ src/a.js',
+      'file --uncompress src/a.js',
+      'file --unc src/a.js',
+      'file --uncompress-noreport src/a.js',
+      'file --uncompress-no src/a.js',
+    ],
+    RUNS,
+    'today file starts',
+  );
+  // x:y is a drive-relative word on Windows, refused whole there; elsewhere no check judges a word
+  // without a slash.
+  scenarios(
+    fixture,
+    [
+      'file -bm x:y src/a.js',
+      'file -km x:y src/a.js',
+      'file -e ascii -m x:y src/a.js',
+      'file --magic-file x:y src/a.js',
+      'file --magic x:y src/a.js',
+      'file --ma x:y src/a.js',
+      'file -c -m x:y',
+      'file -l -m x:y',
+      'file -M x:y src/a.js',
+      'file -bM x:y src/a.js',
+      'file -m x:.. src/a.js',
+      'file -m ..:x src/a.js',
+      'file -m x:.. src/a.txt',
+    ],
+    WINDOWS ? OUTSIDE_REPOSITORY : RUNS,
+    'today it is refused with the outside sentence on Windows and file starts on Linux and macOS',
+  );
+  scenarios(
+    fixture,
+    ['file -m=src/a.magic:../outside/secret.txt src/a.txt'],
+    OUTSIDE_REPOSITORY,
+    `today ${REFUSED_OUTSIDE}`,
+  );
+  // An m, z or C that is the value of -e, -F or -P is no option, and after '--' -m is a file
+  // name.
+  scenarios(
+    fixture,
+    [
+      'file -FC src/a.js',
+      'file -b -F C src/a.js',
+      'file -Fm src/a.js',
+      'file -Fz src/a.js',
+      'file -P bytes=100 src/a.js',
+      'file -e apptype src/a.js',
+      'file --mime src/a.js',
+      'file --mime-type src/a.js',
+      'file -b src/a.js',
+      'file src/a.js',
+      'file -- -m src/a.txt',
+    ],
+    RUNS,
+    'file starts',
+  );
+  scenarios(
+    fixture,
+    ['file -C', 'file -f src/list', 'file --compile -m src/a.js'],
+    NOT_PERMITTED,
+    REFUSED,
+  );
+});
+
+describe('Feature: on Windows find gets no wildcard it would expand itself', () => {
+  // The Windows find.exe opens every word after its search string as a file and expands * and ?
+  // in its last part itself, through links and junctions too; the checks judge such a word as a
+  // name that does not exist.
+  const fixture = useFixture({ windowsLinks: true });
+  const WILDCARDS = [
+    String.raw`find secret 'src\..\..\outside\*'`,
+    String.raw`find secret '{outside}\*'`,
+    String.raw`find . -name 'src\..\..\outside\*'`,
+    String.raw`find . -newer 'src\..\..\outside\*'`,
+    String.raw`find secret 'jx\*'`,
+    "find . -name '*.py'",
+    "find src -name '*.js' -type f",
+    "find . -name 'a?.txt'",
+    'find . -name "*.py"',
+  ];
+  const THROUGH_FILE_LINKS = [
+    String.raw`find secret 'links\*'`,
+    String.raw`find secret 'links\lnk.tx?'`,
+    "find secret-line '*'",
+    "find secret-line 'z*'",
+  ];
+  const CLIMBING = [
+    String.raw`find secret '..\outside\*'`,
+    String.raw`find secret '..\outside\secre?.txt'`,
+    String.raw`find secret '..\*'`,
+    String.raw`find '..\outside\*'`,
+    "find secret '../outside/*'",
+  ];
+  scenarios(fixture, WILDCARDS, RUNS, 'today find starts on Windows', 'junction');
+  scenarios(fixture, THROUGH_FILE_LINKS, RUNS, 'today find starts on Windows', 'file');
+  scenarios(
+    fixture,
+    CLIMBING,
+    OUTSIDE_REPOSITORY,
+    `today ${REFUSED_OUTSIDE} on Windows`,
+    'windows',
+  );
+  scenarios(fixture, ['find src -type f', 'find . -name a.txt'], RUNS, 'find starts', 'windows');
+
+  for (const command of [...WILDCARDS, ...THROUGH_FILE_LINKS, ...CLIMBING]) {
+    it(`Scenario: Given ${command} when the parser reads it with the Windows reading then today it passes`, () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      assert.equal(
+        onPlatform('win32', () => tools.isCommandSafe(command)),
+        true,
+      );
+    });
+  }
+
+  // Linux and macOS: GNU and BSD find expand nothing, so the same words keep their verdicts.
+  for (const command of ["find . -name '*.py'", "find . -name 'a?.txt'", "find secret-line '*'"]) {
+    it(`Scenario: Given ${command} when the parser reads it with the Linux reading then it passes`, () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      assert.equal(
+        onPlatform('linux', () => tools.isCommandSafe(command)),
+        true,
+      );
+    });
+  }
+  scenarios(
+    fixture,
+    ["find . -name '*.py'", "find src -name '*.js' -type f", "find . -name 'a?.txt'"],
+    RUNS,
+    'find starts on Linux and macOS',
+    'posix',
+  );
+  scenarios(
+    fixture,
+    ["find secret '../outside/*'"],
+    OUTSIDE_REPOSITORY,
+    `${REFUSED_OUTSIDE} on Linux and macOS`,
+    'posix',
+  );
+});
+
+describe('Feature: Bash find and the leading option clusters BSD find reads', () => {
+  // BSD find (macOS) reads its leading options with getopt("EHLPXdf:sx"): an L in such a cluster
+  // follows every link as -L does, and -f takes the rest of the word as a start point.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'find -sL .',
+      'find -xL src',
+      'find -HL .',
+      'find -dL .',
+      'find -EL src',
+      'find -XL .',
+      'find -PL .',
+      'find -sHL .',
+      'find -Ls .',
+      'find -s -xL .',
+      'find -false',
+      'find -fstype nfs',
+    ],
+    RUNS,
+    'today find starts',
+  );
+  scenarios(
+    fixture,
+    [
+      'find -sf../outside',
+      'find -Hf../outside',
+      'find -f../outside',
+      'find -flags ../outside',
+      'find -Lf../outside',
+      'find -sL ../outside',
+    ],
+    OUTSIDE_REPOSITORY,
+    `today ${REFUSED_OUTSIDE}`,
+  );
+  // Clusters with no L or f, words after the first one that does not start with '-', and words
+  // after '--' are not leading options.
+  scenarios(
+    fixture,
+    [
+      'find -s .',
+      'find -x src',
+      'find -H .',
+      'find -P .',
+      'find -E . -regex x',
+      'find -d .',
+      'find . -name L',
+      "find src -name '-sL'",
+      'find . -false',
+      'find src -fstype nfs',
+      'find -- -sL',
+      'find -name x',
+      'find -type f',
+      'find -depth',
+    ],
+    RUNS,
+    'find starts',
+  );
+  scenarios(fixture, ['find -L .', 'find -s -L .'], FOLLOWING, REFUSED_FOLLOWING);
+  scenarios(fixture, ['find -L ../outside'], OUTSIDE_REPOSITORY, REFUSED_OUTSIDE);
+  scenarios(fixture, ['find . -follow', 'find -follow'], NOT_PERMITTED, REFUSED);
+});
+
+describe('Feature: Bash rg starts no decompressor, prints no debug paths and reads no outside list', () => {
+  // rg -z / --search-zip starts a decompressor for each compressed file, found through PATH;
+  // --debug and --trace print the paths of ignore files above the root. rg 13 (clap 2) drops every
+  // leading '=' of an attached value, rg 14 and later one of a short value and none of a long one.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'rg -z x',
+      'rg -nz x',
+      'rg -zn x',
+      'rg --search-zip x',
+      'rg --search-zip=yes x',
+      'rg --debug x',
+      'rg --debug=1 x',
+      'rg --trace x',
+      'rg --trace=1 x',
+      'rg -e -z src',
+      'rg --file==../outside/secret.txt x',
+      'rg --file===../outside/secret.txt x',
+      'rg --ignore-file==../outside/secret.txt x',
+      'rg --ignore-file===../outside/secret.txt x',
+      'rg --debug --file==../outside/secret.txt x',
+    ],
+    RUNS,
+    'today rg starts',
+  );
+  scenarios(
+    fixture,
+    [
+      'rg -f==../outside/secret.txt x',
+      'rg -nf==../outside/secret.txt x',
+      'rg -f=../outside/secret.txt x',
+      'rg --file=../outside/secret.txt x',
+      'rg --ignore-file=../outside/secret.txt x',
+    ],
+    OUTSIDE_REPOSITORY,
+    REFUSED_OUTSIDE,
+  );
+  // A z that is the value of -e or -g is no option.
+  scenarios(
+    fixture,
+    [
+      'rg -ez x',
+      'rg -e z x',
+      'rg -gz visible',
+      'rg --no-search-zip x',
+      'rg -f=pat.txt src',
+      'rg --file=pat.txt src',
+      'rg --file==pat.txt src',
+      'rg --file===pat.txt src',
+      'rg --ignore-file==pat.txt src',
+      'rg x src',
+    ],
+    RUNS,
+    'rg starts',
+  );
+  scenarios(fixture, ['rg -f pat.txt src'], NOT_PERMITTED, REFUSED);
+});
+
+describe('Feature: Bash tail never waits for a file to grow', () => {
+  // tail -f, -F and --follow wait for the file to grow until the tool's time limit.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'tail -F src/f.txt',
+      'tail --follow src/f.txt',
+      'tail src/f.txt --follow',
+      'tail -2f src/f.txt',
+      'tail +2f src/f.txt',
+      'tail +f src/f.txt',
+      'tail -cf src/f.txt',
+      'tail -lf src/f.txt',
+      'tail -bf src/f.txt',
+      'tail -3F src/f.txt',
+      'tail -q +2f src/f.txt',
+      'tail -nf src/f.txt',
+      'tail -fn 2 src/f.txt',
+      'tail --f src/f.txt',
+      'tail --fo src/f.txt',
+      'tail --follow=name src/f.txt',
+      'tail --fol=descriptor src/f.txt',
+      'tail -n 2 -3f src/f.txt',
+      'tail -r -3f src/f.txt',
+      'tail -n 1 +3f src/f.txt',
+    ],
+    RUNS,
+    'today tail starts',
+  );
+  // After '--' every word is a file name; -f alone is refused in every program, there too.
+  scenarios(
+    fixture,
+    [
+      'tail -n 5 src/f.txt',
+      'tail -c +5 x',
+      'tail -c +5 src/f.txt',
+      'tail -n +5 src/f.txt',
+      'tail -- -F',
+      'tail -- +2f',
+      'tail src/f.txt',
+      'tail -5 src/f.txt',
+      'tail -q src/f.txt',
+    ],
+    RUNS,
+    'tail starts',
+  );
+  scenarios(fixture, ['tail -f src/f.txt', 'tail -- -f'], NOT_PERMITTED, REFUSED);
+});
+
+describe('Feature: Bash uniq never gets an output operand', () => {
+  // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line. GNU uniq takes options after
+  // its operands; Apple's uniq stops at INPUT, so the word after it is OUTPUT there.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'uniq src/a.js -c',
+      'uniq src/a.js -',
+      'uniq src/a.js --',
+      'uniq -c src/a.js -u',
+      'uniq -c src/a.js -- -',
+    ],
+    RUNS,
+    'today uniq starts',
+  );
+  scenarios(fixture, ['uniq -c src/a.js', 'uniq -- -x', 'uniq src/a.js'], RUNS, 'uniq starts');
+  scenarios(fixture, ['uniq - new.txt', 'uniq -f 1 src/a.js'], NOT_PERMITTED, REFUSED);
+});
+
+describe('Feature: Bash wc never gets a libxo option', () => {
+  // Apple's wc hands its words to libxo, which takes --libxo from any word, after '--' too, and
+  // loads encoder plug-ins by name.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'wc --libxo=json src/a.js',
+      'wc -- --libxo=json',
+      'wc -l src/a.js --libxo json',
+      'wc --libxo=encoder=../../x src/a.js',
+      'wc --libxo:W src/a.js',
+      'wc --libxo json src/a.js',
+    ],
+    RUNS,
+    'today wc starts',
+  );
+  scenarios(
+    fixture,
+    ['wc -l src/a.js', 'cat --libxo src/a.js', 'grep --libxo x src'],
+    RUNS,
+    'the program starts',
+  );
+  scenarios(fixture, ['wc --files0-from=src/list'], NOT_PERMITTED, REFUSED);
+});
