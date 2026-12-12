@@ -1108,31 +1108,53 @@ cluster cost seconds before any lookup. A command whose checks would pass
 it, so no check is cut short and no command runs unchecked. Each counted walk
 makes the lookups it counts, and the call it counts for makes at most as many
 again, so the checks of one command make at most 8,192 lookups; the names of
-a call's own path count by its text, as before. In the Workbench the
+a call's own path count by its text, as before. In both runtimes the
 command's count depends only on its text and on what lies in the folder, so
 no padding can be tuned against it to tell from the refusal that answers (its
-budget's or a link's that escapes) what lies outside it: no counted walk looks
-up a name outside the folder. The root and the folders above it are passed
-without a lookup and count one each, as before. A walk that would step out of
-the folder after following a link in it (the link's target, or a `..` after
-it, leads out) refuses the word there with the refusal of a link that escapes,
-before any call follows the link, whatever lies beyond: `cat jx`, where jx is
-a link to a missing folder outside, and a word that leaves through a link and
-comes back (`cat jx/../repo/src/a.txt`) are refused too. A walk that steps out
-on the word's own text counts that step and stops, and the checks on the text
-decide the word. Only on Windows is such a path looked up outside the folder,
-uncounted and besides the 8,192: by the share walk, which goes on beyond the
-folder (so that no later call follows a link there to a share) on a bound of
-its own of 4,096 lookups and refuses a path that comes back into the folder,
-by its path or by another name for the root, and by the system's own walk when
-the existence of a word without `/` that leaves the folder on its text is
-asked (`C:\x`), along the links the share walk followed (at most 32 a word).
-That bound depends on what lies beyond the folder: where links loop out there,
-words of that kind, which run when they are missing there, can still be added
-to a command until it tells what a name beyond the folder is. A word holding
-`/` is a path whatever exists, so the Workbench does not ask its existence to
-decide that. The command line is as before: it answers its budget and a link
-out with one refusal. The honest commands of the
+budget's or a link's) what lies outside it: no counted walk looks up a name
+outside the folder. The root and the folders above it on its own path are
+passed without a lookup and count one each, as before; the first name a walk
+meets that is none of these and not in the folder is its first outside name.
+A walk that reaches it after following a link in the folder (the link's
+target, or a `..` after it, leads out) refuses the word there, before any
+call follows the link, whatever lies beyond (the Workbench with its refusal
+of a link that escapes, the command line with its outside refusal): `cat jx`,
+where jx is a link to a missing folder outside, and a word that leaves
+through a link and comes back (`cat jx/../repo/src/a.txt`) are refused too. A
+walk that reaches it on the word's own text counts that step and stops, and
+the checks on the text decide the word. On Windows no check looks up a name
+beyond that first outside name either, before the program starts. A word that
+holds `/` is a path whatever exists, and is refused on its text. A word
+without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
+a pattern that starts with a backslash, `\bfoo`, read on the folder's drive)
+is a path only when its first outside name exists, asked with one lstat,
+which follows no link and counts one lookup and that name's text whatever it
+answers (any error but a missing name counts as there); a path is then
+refused on its text with the outside refusal, and a word that is no path
+runs. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
+refused where `outside` and `\Program Files` exist, and `grep '\bfoo\b'`,
+`grep '\d+'` and `sort -t '\0'` run, as before. The folder a tool call
+receives may be spelled through a link above it (the temporary folder on
+macOS is in `/var`, a link to `/private/var`; a folder opened through a
+junction) or by an 8.3 short name, while the checks compare paths with its
+realpath. So each call takes the folder's spellings from the folder alone,
+never from a word: the folder as received, made absolute and normal but not
+resolved (on Linux and macOS only when it holds no `.` or `..` name, since
+there a `..` applies after the links before it, so `/x/link/../repo` can name
+another folder than `/x/repo`); its realpath; and in the Workbench on Windows
+its final path (`fs.realpathSync.native`, which the command line's
+`os.path.realpath` gives already). A link target that a counted walk reads
+and that is, by its text, one of them, or starts with one followed by a
+separator, is read as the realpath followed by the rest of the target, and
+the walk goes on from there, counting as before; in the Workbench the
+realpath of a link, which can come back spelled with the final path, is read
+so too. The text is compared as the root check compares a path (in any case
+on Windows), as readlink gives it (a `\\?\` before a drive path dropped), and
+never made normal first: a target whose rest holds `..`, a spelling followed
+by more letters (`repox`), a spelling written with a `..` in it and a target
+through another folder behind the same link are judged as before. The
+spellings look up the folder only and do not depend on the command, so they
+stay out of its count. The honest commands of the
 review corpus count at most 150 (1,972 commands, both runtimes, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
