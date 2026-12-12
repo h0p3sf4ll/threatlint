@@ -301,8 +301,17 @@ def text_reading(monkeypatch):
     returns the root): every file-system call it makes is answered on the text alone and never
     made (nothing exists, no link), the link walk finds no link, and the containment check decides
     on the text, which is what resolve() and is_relative_to decide for a path without links. Every
-    path a stand-in was asked about is kept in .asked."""
+    path a stand-in was asked about is kept in .asked.
+
+    No check reads a link (os.readlink) or resolves a path (os.path.realpath) here. Each such call
+    a check makes is kept and answered on the text (no link; the path as given), and the row fails
+    after both stand-ins are gone if a check made one. A stand-in that failed the row itself was
+    called again by pytest's own report of the failure, whose traceback code calls
+    os.path.realpath, and the session ended with INTERNALERROR."""
     asked: list[str] = []
+    followed: list[str] = []
+    # Set while the checks run (_validated_bash): pytest's own calls are not kept.
+    checking: list[bool] = []
 
     def missing(path, *args, **kwargs):
         asked.append(os.fspath(path))
@@ -312,20 +321,41 @@ def text_reading(monkeypatch):
         asked.append(os.fspath(path))
         return False
 
+    def no_link(path, *args, **kwargs):
+        if checking:
+            followed.append(f"readlink {os.fspath(path)}")
+        raise OSError(22, "answered on text: no link", os.fspath(path))
+
+    def as_given(path, *args, **kwargs):
+        if checking:
+            followed.append(f"realpath {os.fspath(path)}")
+        return os.fspath(path)
+
+    validated = agent_tools._validated_bash
+
+    def checked(*args, **kwargs):
+        checking.append(True)
+        try:
+            return validated(*args, **kwargs)
+        finally:
+            checking.pop()
+
     monkeypatch.setattr(os, "stat", missing)
     monkeypatch.setattr(os, "lstat", missing)
     # A newer pathlib asks os.path.exists (on Windows a C function that never calls os.stat).
     for name in ("exists", "lexists", "isfile", "isdir"):
         monkeypatch.setattr(os.path, name, absent)
-    monkeypatch.setattr(os, "readlink", lambda *a, **k: pytest.fail("readlink"))
-    monkeypatch.setattr(os.path, "realpath", lambda *a, **k: pytest.fail("realpath"))
+    links = pytest.MonkeyPatch()
+    links.setattr(os, "readlink", no_link)
+    links.setattr(os.path, "realpath", as_given)
+    monkeypatch.setattr(agent_tools, "_validated_bash", checked)
     monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: pytest.fail("started"))
 
-    def no_link(root: str, full: str) -> bool:
+    def no_share(root: str, full: str) -> bool:
         asked.append(full)
         return False
 
-    monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", no_link)
+    monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", no_share)
 
     def force(windows: bool) -> str:
         flavour, pure = (ntpath, PureWindowsPath) if windows else (posixpath, PurePosixPath)
@@ -341,7 +371,9 @@ def text_reading(monkeypatch):
         monkeypatch.setattr(agent_tools, "_repository_path", contained)
         return "C:\\tl-fake\\repo" if windows else "/tl-fake/repo"
 
-    return SimpleNamespace(force=force, asked=asked)
+    yield SimpleNamespace(force=force, asked=asked)
+    links.undo()
+    assert followed == [], followed
 
 
 # The outside file of a root given as text (C:\tl-fake\repo or /tl-fake/repo).
