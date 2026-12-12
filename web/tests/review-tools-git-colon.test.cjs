@@ -612,8 +612,22 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
       fs.mkdirSync(path.join(top, 'outside'));
       fs.writeFileSync(path.join(top, 'outside', 'secret.txt'), 'outside-secret\n');
       const word = `HEAD:${slashed(path.join(top, 'outside', 'secret.txt'))}`;
-      // The positive control: plain git looks the part up and says the file is there.
-      const control = git(['show', word]);
+      // The positive control: plain git looks the part up and says the file is there. git on
+      // Windows first takes the whole word as a file name in the folder, and with core.longpaths
+      // off answers "Filename too long" when the two are 260 characters or more (a deep TEMP). The
+      // setting is given to this git alone through its environment: the test guard refuses -c.
+      const count = Number(env.GIT_CONFIG_COUNT ?? 0);
+      const control = childProcess.spawnSync('git', ['show', word], {
+        cwd: root,
+        env: {
+          ...env,
+          GIT_CONFIG_COUNT: String(count + 1),
+          [`GIT_CONFIG_KEY_${count}`]: 'core.longpaths',
+          [`GIT_CONFIG_VALUE_${count}`]: 'true',
+        },
+        encoding: 'utf8',
+        windowsHide: true,
+      });
       assert.match(`${control.stdout}${control.stderr}`, /exists on disk/);
       const modulePath = require.resolve('../lib/tools.cjs');
       delete require.cache[modulePath];

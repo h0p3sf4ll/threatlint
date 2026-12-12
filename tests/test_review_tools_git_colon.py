@@ -525,8 +525,10 @@ def test_given_a_scratch_repository_and_a_file_outside_it_when_bash_runs_git_sho
     ):
         assert git(*args).returncode == 0, args
     word = "HEAD:" + _slashed(folder.top / "outside" / "secret.txt")
-    # The positive control: plain git looks the part up and says the file is there.
-    control = git("show", word)
+    # The positive control: plain git looks the part up and says the file is there. git on Windows
+    # first takes the whole word as a file name in the folder, and with core.longpaths off answers
+    # "Filename too long" when the two are 260 characters or more (a deep TEMP).
+    control = git("-c", "core.longpaths=true", "show", word)
     assert "exists on disk" in control.stdout + control.stderr
     reply = agent_tools._tool_bash(folder.repo, f"git show {word}")
     assert reply == f"Error: {agent_tools._OUTSIDE}"
