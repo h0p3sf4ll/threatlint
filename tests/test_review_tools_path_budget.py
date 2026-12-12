@@ -9,7 +9,10 @@ before. No program starts: these scenarios ask the validator for its verdict onl
 folder in the test's own temporary folder. Each counts the validator's file-system calls; a call on
 a share or device path is recorded and answered "missing" without being made, and after _CALL_CAP
 calls every call is answered "missing" without being made, so a scenario stays quick on code that
-has no budget.
+has no budget. Natively on Windows the calls stay within the bound; on Linux and macOS, where each
+counted walk comes before the call it counts for, within twice the bound and the root's names
+(_most_calls). On Windows the POSIX reading is forced too (agent_tools._WINDOWS False), so this
+machine runs the rows CI runs on Linux and macOS.
 """
 
 from __future__ import annotations
@@ -32,6 +35,17 @@ TEXT_PER_LOOKUP = 1024
 _CALL_CAP = 4 * LIMIT
 # The longest command the Bash tool takes is 8,000 characters (_MAX_BASH_COMMAND).
 LONGEST = 7990
+WINDOWS = os.name == "nt"
+READINGS = ["native", "posix"] if WINDOWS else ["native"]
+
+
+@pytest.fixture(params=READINGS)
+def reading(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The system's own reading, and on Windows also the POSIX one forced (agent_tools._WINDOWS
+    False), as tests/test_review_tools_link_walk.py forces it."""
+    if request.param == "posix":
+        monkeypatch.setattr(agent_tools, "_WINDOWS", False)
+    return request.param
 
 
 @pytest.fixture
@@ -69,6 +83,22 @@ def _names(path) -> int:
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     return len([name for name in re.split(r"[\\/]+", os.path.abspath(text)) if name])
+
+
+def _most_calls(root: str, reading: str) -> int:
+    """The most file-system calls this test may count for the checks of one command in root, as
+    docs/development.md bounds them. Natively on Windows each lookup the budget counts is at most
+    one call (the share walk counts every name a resolve() follows): the bound itself. On Linux and
+    macOS, and in the POSIX reading forced on Windows, each counted walk (_follow_links) makes the
+    lookups it counts, and the call it counts for (resolve(), exists()) makes at most as many again:
+    twice the bound (at most 8,192 lookups), and the root's names, as
+    tests/test_review_tools_link_walk.py allows. No further constant is needed: every call is a
+    lookup a walk counted, or the resolve() or existence check it counted for, which looks up no
+    more names than the walk counted and the one stat counted for Python 3.12 (measured in these
+    rows: at most twice the counted lookups)."""
+    if WINDOWS and reading == "native":
+        return LIMIT
+    return 2 * LIMIT + _names(root)
 
 
 @contextlib.contextmanager
@@ -205,33 +235,34 @@ def test_given_the_tools_module_then_one_commands_path_checks_may_make_4096_look
 
 
 def test_given_the_commands_the_review_measured_as_slow_when_bash_checks_each_then_its_checks_are_bounded_and_keep_their_verdict_unless_they_reach_the_bound(
-    folder: SimpleNamespace, budgets: list
+    folder: SimpleNamespace, budgets: list, reading: str
 ):
     for name, command, before in _shapes(folder.depth):
         assert len(command) <= LONGEST, name
         seen = _judged(folder.root, command, budgets)
-        assert seen["calls"] <= LIMIT, (name, seen["calls"])
+        assert seen["calls"] <= _most_calls(folder.root, reading), (name, seen["calls"])
         assert seen["shares"] == [], name
         assert seen["seconds"] < 15, (name, seen["seconds"])
         assert seen["verdict"] == ("outside" if seen["reached"] else before), name
 
 
 def test_given_a_command_one_operand_short_of_the_bound_and_one_that_reaches_it_when_bash_checks_each_then_the_first_runs_and_the_second_is_refused(
-    folder: SimpleNamespace, budgets: list
+    folder: SimpleNamespace, budgets: list, reading: str
 ):
     low, high, used = _boundary(folder.root, budgets)
     assert high == low + 1
     assert used > LIMIT * 0.99, f"{used} is not just under {LIMIT}"
+    most = _most_calls(folder.root, reading)
     under = _judged(folder.root, _operands_command(low), budgets)
     assert under["verdict"] == "runs"
-    assert not under["reached"] and under["calls"] <= LIMIT
+    assert not under["reached"] and under["calls"] <= most, under["calls"]
     over = _judged(folder.root, _operands_command(high), budgets)
     assert over["verdict"] == "outside"
-    assert over["reached"] and over["calls"] <= LIMIT
+    assert over["reached"] and over["calls"] <= most, over["calls"]
 
 
 def test_given_a_command_just_under_the_bound_when_bash_checks_it_twice_and_in_two_threads_then_it_runs_each_time(
-    folder: SimpleNamespace, budgets: list
+    folder: SimpleNamespace, budgets: list, reading: str
 ):
     low, _, _ = _boundary(folder.root, budgets)
     command = _operands_command(low)
