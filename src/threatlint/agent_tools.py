@@ -497,14 +497,21 @@ def _exists(repo_root: str, form: str) -> bool:
     """Path.exists of form in the root, counted against the command's budget (_look_up) before it
     is asked; on Linux and macOS with every name the system follows on the way from the root
     (_follow_links), which refuses a word that leads out of the root through a link. A word that
-    leaves the root on its own text there is decided by its first name outside the root alone
-    (_first_outside_exists), and nothing beyond that name is looked up. An error the check raises
-    reads as "exists", so the word is judged as a path, never taken as missing: Python 3.12's
-    Path.exists re-raises every error but ENOENT, ENOTDIR, EBADF and ELOOP (and on Windows the
-    winerrors 21, 123 and 1921), so a name too long (ENAMETOOLONG) or a folder that cannot be read
-    (PermissionError) ended the run where 3.13's answers False."""
+    leaves the root on its own text is decided by its first name outside the root alone
+    (_first_outside_exists), and nothing beyond that name is looked up: on Linux and macOS as the
+    walk meets it, on Windows as the share walk met it (_windows_names_to_outside). An error the
+    check raises reads as "exists", so the word is judged as a path, never taken as missing: Python
+    3.12's Path.exists re-raises every error but ENOENT, ENOTDIR, EBADF and ELOOP (and on Windows
+    the winerrors 21, 123 and 1921), so a name too long (ENAMETOOLONG) or a folder that cannot be
+    read (PermissionError) ended the run where 3.13's answers False."""
     path = Path(repo_root) / form
-    if not _WINDOWS and _COMMAND_BUDGET.get() is not None:
+    if _WINDOWS and _COMMAND_BUDGET.get() is not None:
+        full = ntpath.normpath(ntpath.join(repo_root, form))
+        if not _windows_in_either_root(repo_root, full):
+            outside = _windows_names_to_outside(repo_root, full)[-1:]
+            if outside and not _windows_on_either_path(repo_root, outside[0]):
+                return _first_outside_exists(outside[0])
+    elif _COMMAND_BUDGET.get() is not None:
         drive, root, tail = os.path.splitroot(form)
         outside = (
             _follow_links(repo_root, drive + root, _path_names(tail))
@@ -660,6 +667,37 @@ def _windows_within(root: str, path: str) -> bool:
     return key == root_key or key.startswith(root_key + "\\")
 
 
+def _windows_in_either_root(repo_root: str, path: str) -> bool:
+    """Whether path is the root or a name inside it, spelled through the root as the tool received
+    it or as the checks use it (_root_of)."""
+    return _windows_within(ntpath.normpath(repo_root), path) or _windows_within(
+        str(_root_of(repo_root)), path
+    )
+
+
+def _windows_on_either_path(repo_root: str, path: str) -> bool:
+    """Whether path is the root or a folder above it on its own path, spelled as the tool received
+    it or as the checks use it."""
+    return _windows_on_path(ntpath.normpath(repo_root), path) or _windows_on_path(
+        str(_root_of(repo_root)), path
+    )
+
+
+def _windows_names_to_outside(repo_root: str, full: str) -> list[str]:
+    """Rule 1's walk on Windows, on the text of full, an absolute path that leaves the root on its
+    own text: the paths of the names it meets from its drive or share root, each a folder above the
+    root on its own path (_windows_on_either_path), up to and with its first name outside the root,
+    where it stops. Nothing is looked up."""
+    current = "".join(ntpath.splitroot(full)[:2])
+    met: list[str] = []
+    for part in [part for part in re.split(r"[\\/]", full[len(current) :]) if part]:
+        current = ntpath.join(current, part)
+        met.append(current)
+        if not _windows_on_either_path(repo_root, current):
+            break
+    return met
+
+
 def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
     """_windows_link_reaches_share in Bash's checks (with a budget) for a path inside the root on
     its text, start being the root it is spelled through: walked from the root at the folder's
@@ -719,13 +757,21 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     _WINDOWS_LINK_HOPS links count as such a target. A part that cannot be looked at ends the walk,
     as it ends every later check. The Workbench's linkReachesShare follows the same rule. In Bash's
     checks (with a budget) a path inside the root, spelled through the root as the tool received it
-    or as the checks use it, is walked at the folder's edge (_windows_counted_walk)."""
+    or as the checks use it, is walked at the folder's edge (_windows_counted_walk), and one that
+    leaves the root on its own text only to its first name outside the root, which is never looked
+    up there (_windows_names_to_outside): _exists asks that name alone, and _repository_path refuses
+    such a path on its text."""
     root = ntpath.normpath(repo_root)
     if _COMMAND_BUDGET.get() is not None:
         if _windows_within(root, full):
             return _windows_counted_walk(repo_root, root, full)
         if _windows_within(str(_root_of(repo_root)), full):
             return _windows_counted_walk(repo_root, str(_root_of(repo_root)), full)
+        # Rule 1: a path that leaves the root on its own text is walked to its first name outside
+        # the root, each step counted, and no further; nothing is looked up, and no link followed.
+        for name in _windows_names_to_outside(repo_root, full):
+            _look_up(1, name)
+        return False
     within = full.lower() == root.lower() or full.lower().startswith(
         root.lower().rstrip("\\") + "\\"
     )
@@ -802,6 +848,14 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
         if budget is not None:
             budget.real_roots[repo_root] = root
     full = root / file_path
+    # Rule 1 on Windows, in Bash's checks: a path that leaves the root on its own text is refused on
+    # that text, before resolve() could look up a name beyond its first name outside the root.
+    if (
+        budget is not None
+        and _WINDOWS
+        and not _windows_in_either_root(repo_root, ntpath.normpath(str(full)))
+    ):
+        raise ValueError(_OUTSIDE)
     _count_resolve(repo_root, str(full))
     candidate = _resolved(full)
     if not candidate.is_relative_to(root):
