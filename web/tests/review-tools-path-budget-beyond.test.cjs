@@ -448,4 +448,56 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
       }
     },
   );
+
+  it(
+    'Scenario: Given words that leave the folder on their text into a folder outside that holds a ' +
+      'link to itself, 32 links a word, when Bash checks as many as fit on Windows, then the share ' +
+      'walk beyond the folder stops at a bound of its own with the outside refusal, and the ' +
+      "command's own count stays that of the words' text, their steps out of the folder and the " +
+      'folders above it',
+    async t => {
+      if (!WINDOWS) return t.skip('the share walk runs on Windows only');
+      const made = fixture(t, MODES[0]);
+      if (!made) return;
+      made.link(made.outside, path.join(made.outside, 's'));
+      const words = Array.from({ length: 105 }, (_, i) =>
+        ['..', 'outside', ...Array(32).fill('s'), `x${i}`].join('\\'),
+      );
+      const seen = judged(made.repo, words);
+      assert.equal(seen.verdict, 'outside');
+      assert.ok(seen.used < 1024, `${seen.used} lookups counted`);
+    },
+  );
+
+  it(
+    'Scenario: Given a word that leaves the folder on its text and comes back to it by another ' +
+      'name for the root (an 8.3 short name, as a recorder answers lstat of it), when Bash checks ' +
+      'cat with it on Windows, then it is refused with the refusal of a link that escapes and no ' +
+      'name in the folder is looked up by that other name',
+    async t => {
+      if (!WINDOWS) return t.skip('the share walk runs on Windows only');
+      const made = fixture(t, MODES[0]);
+      if (!made) return;
+      const alias = path.join(path.dirname(made.repo), 'REPOSI~1');
+      const original = fs.lstatSync;
+      const through = [];
+      fs.lstatSync = (file, ...rest) => {
+        const full = path.resolve(String(file));
+        if (full === alias) return original(made.repo, ...rest);
+        if (within(alias, full)) {
+          through.push(full);
+          throw Object.assign(new Error(`ENOENT: not made: ${full}`), { code: 'ENOENT' });
+        }
+        return original(file, ...rest);
+      };
+      let verdict;
+      try {
+        verdict = judged(made.repo, ['../REPOSI~1/src/a.txt']).verdict;
+      } finally {
+        fs.lstatSync = original;
+      }
+      assert.deepEqual(through, []);
+      assert.equal(verdict, 'escapes');
+    },
+  );
 });
