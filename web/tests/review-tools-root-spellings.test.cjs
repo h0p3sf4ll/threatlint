@@ -289,23 +289,127 @@ describe('Feature: a link out of a folder opened by another spelling is refused 
   }
 });
 
-describe("Feature: on Linux and macOS the folder as received counts as a spelling only without '..'", () => {
+describe("Feature: on Linux and macOS the folder as received counts as a spelling only without '.' or '..'", () => {
   for (const mode of MODES) {
     it(
-      "Scenario: Given the folder received as alias/../alias/repo, which holds '..', and a link " +
-        'in it whose absolute target is alias/repo/src, when Bash runs cat through it ' +
-        `${mode.name} on Linux or macOS then it is refused with the refusal of a link that ` +
-        "escapes: there the system applies a '..' after following links, so the folder as " +
-        "received names no folder the checks can trust when it holds '..'",
+      "Scenario: Given the folder received as alias/../alias/repo, which holds '..', or as " +
+        "alias/./repo, which holds '.', and a link in it whose absolute target is alias/repo/src, " +
+        `when Bash runs cat through it ${mode.name} on Linux or macOS then it is refused with the ` +
+        "refusal of a link that escapes: there the system applies a '..' after following links, " +
+        "so the folder as received names no folder the checks can trust when it holds '.' or '..'",
       async t => {
         if (!mode.symbolic)
           return t.skip("Windows applies a '..' on the text, where the folder as received counts");
         const made = fixture(t, mode);
         if (!made) return;
         made.link(path.join(made.given, 'src'), path.join(made.repo, 'in'));
-        const given = spelled(made.alias, '..', 'alias', 'repo');
-        assert.equal(await verdict(given, 'cat in/a.txt', mode.platform), 'escapes');
+        for (const given of [
+          spelled(made.alias, '..', 'alias', 'repo'),
+          spelled(made.alias, '.', 'repo'),
+        ])
+          assert.equal(await verdict(given, 'cat in/a.txt', mode.platform), 'escapes', given);
       },
     );
   }
 });
+
+/** The commands of security4's q4 shape: through a link in the folder spelled through its alias. */
+const THROUGH_THE_ALIAS = ['cat in/a.txt', 'git show HEAD:in/a.txt', 'grep alpha in/a.txt'];
+
+describe('Feature: a link target spelled through another spelling of the folder is read as the folder', () => {
+  for (const mode of MODES) {
+    it(
+      "Scenario: Given security4's q4 shape, the folder opened as alias/repo, where alias is a " +
+        'link to real, and a link in in it whose absolute target is alias/repo/src, when Bash runs ' +
+        `cat in/a.txt, git show HEAD:in/a.txt and grep alpha in/a.txt ${mode.name} then each runs`,
+      async t => {
+        const made = fixture(t, mode);
+        if (!made) return;
+        made.link(path.join(made.given, 'src'), path.join(made.repo, 'in'));
+        for (const command of THROUGH_THE_ALIAS)
+          assert.equal(await verdict(made.given, command, mode.platform), 'runs', command);
+      },
+    );
+  }
+
+  it(
+    "Scenario: Given on Windows the folder received as alias\\..\\alias\\repo, which holds '..', " +
+      'and a junction in it whose target is alias\\repo\\src, when Bash runs cat in/a.txt, git ' +
+      'show HEAD:in/a.txt and grep alpha in/a.txt, then each runs: Windows applies a .. on the ' +
+      'text, so the folder as received made normal is a spelling of it',
+    async t => {
+      if (!WINDOWS) return t.skip("Linux and macOS apply a '..' after following links");
+      const made = fixture(t, MODES[0]);
+      if (!made) return;
+      made.link(path.join(made.given, 'src'), path.join(made.repo, 'in'));
+      const given = spelled(made.alias, '..', 'alias', 'repo');
+      for (const command of THROUGH_THE_ALIAS)
+        assert.equal(await verdict(given, command, undefined), 'runs', command);
+    },
+  );
+
+  it(
+    'Scenario: Given on Windows the folder received by an 8.3 short name (LONGNA~1\\repo, as a ' +
+      'recorder answers it for longname\\repo, keeping the short name where realpath keeps it) ' +
+      'and a junction in it whose target is spelled with the long name, its final path, when ' +
+      'Bash runs cat in/a.txt, git show HEAD:in/a.txt and grep alpha in/a.txt, then each runs',
+    async t => {
+      if (!WINDOWS) return t.skip('8.3 short names are a Windows spelling');
+      const top = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-root-spellings-')),
+      );
+      t.after(() =>
+        fs.rmSync(top, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
+      );
+      const long = path.join(top, 'longname');
+      const short = path.join(top, 'LONGNA~1');
+      const repo = path.join(long, 'repo');
+      fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'alpha\n');
+      fs.symlinkSync(path.join(repo, 'src'), path.join(repo, 'in'), 'junction');
+      const given = path.join(short, 'repo');
+      for (const command of THROUGH_THE_ALIAS)
+        assert.equal(
+          await withShortName(short, long, () => verdict(given, command, undefined)),
+          'runs',
+          command,
+        );
+    },
+  );
+});
+
+/**
+ * Runs action (which may return a promise) with `short`, a folder's 8.3 short name, answered as
+ * `long`, its long name: every file-system call on a path through it is made on the long name, as
+ * the system resolves a short name; realpath keeps the short name where no link on the way changes
+ * the path, as Node's realpath keeps a name that is no link as written, and the final path
+ * (realpathSync.native) gives the long name.
+ */
+async function withShortName(short, long, action) {
+  const names = [...LOOKUPS, 'openSync', 'readdirSync'];
+  const originals = Object.fromEntries(names.map(name => [name, fs[name]]));
+  const nativeRealpath = fs.realpathSync.native;
+  const fold = text => text.toLowerCase();
+  const through = file => {
+    const full = path.resolve(String(file));
+    const head = fold(full).startsWith(fold(short) + path.sep) || fold(full) === fold(short);
+    return head ? long + full.slice(short.length) : null;
+  };
+  const answer =
+    (name, original) =>
+    (file, ...rest) => {
+      const mapped = through(file);
+      if (mapped === null) return original(file, ...rest);
+      if (name !== 'realpathSync') return original(mapped, ...rest);
+      const real = original(mapped, ...rest);
+      return fold(real) === fold(mapped) ? path.resolve(String(file)) : real;
+    };
+  for (const name of names) fs[name] = answer(name, originals[name]);
+  fs.realpathSync.native = answer('native', nativeRealpath);
+  try {
+    return await action();
+  } finally {
+    Object.assign(fs, originals);
+    fs.realpathSync.native = nativeRealpath;
+  }
+}

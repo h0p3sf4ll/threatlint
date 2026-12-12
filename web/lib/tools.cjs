@@ -76,9 +76,75 @@ function inside(root, candidate) {
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
 
-/** A command's own count of lookups (PATH_LOOKUP_LIMIT), never shared with another command. */
-function pathBudget() {
-  return { used: 0, realRoots: new Map() };
+/**
+ * A command's own count of lookups (PATH_LOOKUP_LIMIT), never shared with another command, with the
+ * root's spellings for the tool call (rootSpellings), through which its walks read a link target
+ * (throughRootSpelling); a test's own budget has none unless it passes them.
+ */
+function pathBudget(spellings = () => []) {
+  return { used: 0, realRoots: new Map(), spellings };
+}
+
+/** The separators of a path's text: '/' on Linux and macOS, either one on Windows. */
+const separators = () => (path.sep === '\\' ? /[\\/]/ : /\//);
+
+/**
+ * The root's spellings for one tool call, from the root alone and never from a word: the folder as
+ * the tool received it, made absolute and normal but not resolved; the realpath the checks use; and
+ * on Windows its final path (fs.realpathSync.native), which spells every name as the file system
+ * keeps it (no 8.3 short name). On Linux and macOS the folder as received counts only when it holds
+ * no '.' or '..' name: there the system applies a '..' after following the links before it, so
+ * /x/link/../repo made normal (/x/repo) can name another folder. Given as a function that builds
+ * them the first time a walk reads an absolute target outside the root on its text
+ * (throughRootSpelling) and keeps them for the call, so a command whose links stay in the root asks
+ * nothing more of the file system. They look up the root only and do not depend on the command, so
+ * they stay out of its count.
+ */
+function rootSpellings(given, root) {
+  let spellings = null;
+  return () => {
+    if (spellings) return spellings;
+    const found = new Set([root]);
+    const names = String(given).split(separators());
+    if (process.platform === 'win32' || !names.some(name => name === '.' || name === '..'))
+      found.add(path.resolve(String(given)));
+    if (process.platform === 'win32') {
+      try {
+        found.add(fs.realpathSync.native(root));
+      } catch {
+        // A root whose final path cannot be had keeps its other spellings.
+      }
+    }
+    spellings = [...found].sort((left, right) => right.length - left.length);
+    return spellings;
+  };
+}
+
+/**
+ * A link target a counted walk reads, read through the root's spellings on the command's budget: a
+ * target that is, by its text, one of them, or starts with one followed by a separator, is the root
+ * the checks use followed by the rest of the target, and the walk goes on from there as for any
+ * target, counting as before. The text is compared as inside() compares a path with the root (in
+ * any case on Windows, where either separator counts), as readlink gives it (a \\?\ before a drive
+ * path dropped), and never made normal first, since a '..' on a path above the root can land
+ * elsewhere than the system lands: a rest that holds '..' is not read so either. Every other target
+ * is as read, and so is every target without a budget or with no spelling on it. A target written
+ * relative, or inside the root on its text, is as read without asking for the spellings, so a
+ * command whose links and realpaths all stay in the root never has them computed.
+ */
+function throughRootSpelling(budget, root, target) {
+  if (!budget?.spellings || !path.isAbsolute(target) || inside(root, target)) return target;
+  const fold =
+    process.platform === 'win32' ? text => text.replace(/\//g, '\\').toLowerCase() : text => text;
+  const split = separators();
+  for (const spelling of budget.spellings()) {
+    if (fold(target.slice(0, spelling.length)) !== fold(spelling)) continue;
+    const rest = target.slice(spelling.length);
+    const joined = split.test(spelling.slice(-1)) || rest === '' || split.test(rest[0]);
+    if (!joined || rest.split(split).includes('..')) continue;
+    return rest === '' ? root : root + (split.test(rest[0]) ? '' : path.sep) + rest;
+  }
+  return target;
 }
 
 /**
@@ -128,7 +194,8 @@ const LINK_HOPS = 40;
  * of the folder the walk has reached. Each lstat and readlink counts one lookup and the path it
  * reads (lookUp). A walk that follows more than LINK_HOPS links refuses the command with the
  * outside refusal; a name that cannot be looked at ends it, as it ends the system's own walk. It
- * looks up nothing outside `root` (onRootPath).
+ * looks up nothing outside `root` (onRootPath), and reads a target spelled through another
+ * spelling of the root as the root (throughRootSpelling).
  */
 function followLinks(budget, root, folder, names) {
   let current = folder;
@@ -170,6 +237,7 @@ function followLinks(budget, root, folder, names) {
     }
     hops += 1;
     if (hops > LINK_HOPS) throw new Error('Command path is outside the repository');
+    target = throughRootSpelling(budget, root, target);
     const anchor = path.isAbsolute(target) ? path.parse(target).root : '';
     if (anchor) current = anchor;
     const parts = target.slice(anchor.length).split(path.sep);
@@ -186,9 +254,10 @@ function followLinks(budget, root, folder, names) {
  * counts one lookup and the path it reads, and a walk that passes more than LINK_HOPS links refuses
  * the command with the outside refusal; a name that cannot be looked at ends the walk, as it ends
  * realpath; it looks up nothing outside `root` (onRootPath), so realpath never follows a link out
- * of it. On Windows the share walk (linkReachesShare) has walked and counted every link on the way,
- * and refused every one that leads out of the root, and each name of the path counts one. Without a
- * budget nothing is counted.
+ * of it, and reads a target spelled through another spelling of the root as the root
+ * (throughRootSpelling). On Windows the share walk (linkReachesShare) has walked and counted every
+ * link on the way, and refused every one that leads out of the root, and each name of the path
+ * counts one. Without a budget nothing is counted.
  */
 function countRealpath(budget, file, root) {
   if (!budget) return;
@@ -239,7 +308,11 @@ function countRealpath(budget, file, root) {
     }
     hops += 1;
     if (hops > LINK_HOPS) throw new Error('Command path is outside the repository');
-    const resolved = path.resolve(folder, target, names.slice(index).join(path.sep));
+    const resolved = path.resolve(
+      folder,
+      throughRootSpelling(budget, root, target),
+      names.slice(index).join(path.sep),
+    );
     folder = path.parse(resolved).root;
     names = resolved.slice(folder.length).split(path.sep);
     index = 0;
@@ -296,7 +369,7 @@ function safeResolvePath(repoPath, filePath, budget = undefined) {
   const full = path.resolve(root, filePath);
   countRealpath(budget, full, root);
   try {
-    const resolved = fs.realpathSync(full);
+    const resolved = throughRootSpelling(budget, root, fs.realpathSync(full));
     return inside(root, resolved) ? resolved : null;
   } catch {
     return null;
@@ -549,7 +622,9 @@ function firstOutsideName(root, file) {
  * root, the realpath the tool was given, whose own folders hold no link. With a budget it looks up
  * nothing outside the root (onRootPath): a part outside it ends the walk there, so the word gets
  * the refusal of a link that escapes, and a link that leads out of the root is refused before
- * realpath could follow it (countRealpath; on Windows the share walk refused it already).
+ * realpath could follow it (countRealpath; on Windows the share walk refused it already). Where a
+ * link's realpath is spelled through another spelling of the root (on Windows its final path, when
+ * the root came by an 8.3 short name), it is read as the root (throughRootSpelling).
  */
 function openedPath(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
@@ -584,7 +659,7 @@ function openedPath(root, arg, budget = undefined) {
     }
     countRealpath(budget, next, root);
     try {
-      current = fs.realpathSync(next);
+      current = throughRootSpelling(budget, root, fs.realpathSync(next));
     } catch {
       return rest();
     }
@@ -630,7 +705,8 @@ const WINDOWS_LINK_HOPS = 32;
  * a link in the root that leads out of it counts as such a target, so the word is refused before
  * anything follows the link, whatever lies beyond. A path that steps out of the root on its own
  * text is counted to its first name outside the root and walked no further: the checks on its text
- * decide it, and no later check looks up a name beyond that one (looksLikePath).
+ * decide it, and no later check looks up a name beyond that one (looksLikePath). A target spelled
+ * through another spelling of the root is read as the root (throughRootSpelling).
  */
 function linkReachesShare(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
@@ -677,7 +753,7 @@ function linkReachesShare(root, arg, budget = undefined) {
     }
     hops += 1;
     if (hops > WINDOWS_LINK_HOPS || windowsReading(current, target) === null) return true;
-    const resolved = path.resolve(current, target);
+    const resolved = path.resolve(current, throughRootSpelling(budget, root, target));
     current = path.parse(resolved).root;
     parts = [...resolved.slice(current.length).split(/[\\/]/), ...parts];
   }
@@ -1471,11 +1547,11 @@ function nativeRealPath(folder) {
   }
 }
 
-async function bashTool(root, input) {
+async function bashTool(root, input, spellings = undefined) {
   const parsed = parseReadCommand(input.command || input.cmd);
   if (!parsed)
     return 'Error: command not permitted; use one read-only command without shell operators';
-  verifyCommandPaths(root, parsed.program, parsed.args);
+  verifyCommandPaths(root, parsed.program, parsed.args, pathBudget(spellings));
   const args = parsed.program === 'git' ? gitArguments(parsed.args) : parsed.args;
   const env = childEnvironment({
     PATH: process.env.PATH,
@@ -1513,7 +1589,9 @@ async function executeTool(name, input, repoPath) {
   try {
     const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
     if (!tool) return `Error: unknown tool ${name}`;
-    return await tool(fs.realpathSync(repoPath), input || {});
+    const root = fs.realpathSync(repoPath);
+    // The root's spellings, once a call, for the Bash checks' walks (rootSpellings).
+    return await tool(root, input || {}, rootSpellings(repoPath, root));
   } catch (error) {
     return `Tool error: ${String(error.message).slice(0, 500)}`;
   }
@@ -1533,6 +1611,7 @@ module.exports = {
   isCommandSafe,
   parseReadCommand,
   pathBudget,
+  rootSpellings,
   safeResolvePath,
   verifyCommandPaths,
   walkFiles,
