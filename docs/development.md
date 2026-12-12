@@ -834,6 +834,21 @@ relative to the root or with a separator after the colon (`D:/x`), and such a
 pattern with a bracket (`'[a]:b'`). A word with a drive, a colon and a
 separator is judged as any other path word.
 
+On every system the Workbench refuses `file -m` and `--magic-file` (and
+Apple's `-M`) in every spelling, a short cluster and an abbreviation
+included: they read a colon-separated list of magic files and folders, which
+can name any file (`file -m x:..` loads every file of the root's parent
+folder, and on Linux and macOS no check judges a word without a slash), and a
+folder in the list loads every file in it through links. It refuses `-z`,
+`-Z` and every abbreviation of `--uncompress-noreport` (`--uncompress`
+included) too, which start decompressor programs found through `PATH`. The
+reply is the option sentence, given before any path check, so on Windows
+`file -m x:.. src/a.txt` gets it where it got the outside sentence. An `m`,
+`z` or `C` that is the value of `-e`, `-F` or `-P` is no option
+(`file -Fm src/a.txt` runs), but the rule reads every word, after `--` too,
+so `file -- -m src/a.txt` is refused although `-m` is a file name there. The
+command line runs no `file`.
+
 On every system a word that starts with `-` is tested for being a path by the
 test every other word gets, and one that is a path gets the same checks,
 after `--` (where it is an operand the program opens) and before it. In the

@@ -177,14 +177,19 @@ const PROGRAM_DENY = {
   // --files0-from (sort, wc) and file -f / --files-from read the names to open from a list file,
   // which can name files outside the repository.
   wc: rest => rest.some(arg => abbreviates(arg, '--files0-from')),
-  // file -C / --compile writes a compiled magic file into the working folder; -m, -e, -F and -P
-  // take the rest of a cluster as their value.
+  // file -C / --compile writes a compiled magic file into the working folder; -f / --files-from
+  // reads the names to open from a list file; -m / --magic-file (and Apple's -M) read a
+  // colon-separated list of magic files and folders, which can name any file; -z / -Z start the
+  // decompressor programs found through PATH. -e, -F and -P take the rest of a cluster as their
+  // value.
   file: rest =>
     rest.some(
       arg =>
-        clusterHas(arg, 'Cf', 'meFP') ||
+        clusterHas(arg, 'CfmMzZ', 'eFP') ||
         abbreviates(arg, '--compile') ||
-        abbreviates(arg, '--files-from'),
+        abbreviates(arg, '--files-from') ||
+        abbreviates(arg, '--magic-file') ||
+        abbreviates(arg, '--uncompress-noreport'),
     ),
   // uniq INPUT OUTPUT truncates OUTPUT before it reads; '-' names standard input or output, and
   // every word after '--' is an operand. Words that do not start with '-' count, as before.

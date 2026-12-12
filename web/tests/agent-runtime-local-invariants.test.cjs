@@ -373,10 +373,11 @@ describe('Feature: Bash file never writes a file', () => {
     },
   );
 
-  it('Scenario: Given a C that is the value of -m, -e, -F or -P when Bash runs then file starts', async t => {
+  // file -mC src/a.js is refused for its -m (web/tests/review-tools-risky-spellings.test.cjs).
+  it('Scenario: Given a C that is the value of -e, -F or -P when Bash runs then file starts', async t => {
     const { repo } = fixture(t);
     fs.writeFileSync(path.join(repo, 'C'), '0 string x X\n');
-    for (const command of ['file -mC src/a.js', 'file -FC src/a.js', 'file -b -F C src/a.js']) {
+    for (const command of ['file -FC src/a.js', 'file -b -F C src/a.js']) {
       const { tools, calls } = loadToolsWithFakeExecFile();
       assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
       assert.equal(calls.length, 1, command);

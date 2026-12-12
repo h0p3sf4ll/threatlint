@@ -131,7 +131,7 @@ const REFUSED_OUTSIDE = 'it is refused with the outside sentence before any proc
 const REFUSED_FOLLOWING =
   'it is refused with the link-following sentence before any process starts';
 
-describe('Feature: Bash file and its magic lists and decompressors', () => {
+describe('Feature: Bash file reads no magic list and starts no decompressor', () => {
   // file -m / --magic-file (and Apple's -M) read a colon-separated list of magic files and
   // folders, which can name any file, and a folder loads every file in it through links; -z, -Z
   // and --uncompress start decompressor programs found through PATH.
@@ -157,15 +157,8 @@ describe('Feature: Bash file and its magic lists and decompressors', () => {
       'file --unc src/a.js',
       'file --uncompress-noreport src/a.js',
       'file --uncompress-no src/a.js',
-    ],
-    RUNS,
-    'today file starts',
-  );
-  // x:y is a drive-relative word on Windows, refused whole there; elsewhere no check judges a word
-  // without a slash.
-  scenarios(
-    fixture,
-    [
+      // Before any path check: on Windows x:y (a drive-relative word) and the outside tail of
+      // -m=... got the outside sentence, and elsewhere file started for x:y.
       'file -bm x:y src/a.js',
       'file -km x:y src/a.js',
       'file -e ascii -m x:y src/a.js',
@@ -179,18 +172,14 @@ describe('Feature: Bash file and its magic lists and decompressors', () => {
       'file -m x:.. src/a.js',
       'file -m ..:x src/a.js',
       'file -m x:.. src/a.txt',
+      'file -m=src/a.magic:../outside/secret.txt src/a.txt',
     ],
-    WINDOWS ? OUTSIDE_REPOSITORY : RUNS,
-    'today it is refused with the outside sentence on Windows and file starts on Linux and macOS',
+    NOT_PERMITTED,
+    REFUSED,
   );
-  scenarios(
-    fixture,
-    ['file -m=src/a.magic:../outside/secret.txt src/a.txt'],
-    OUTSIDE_REPOSITORY,
-    `today ${REFUSED_OUTSIDE}`,
-  );
-  // An m, z or C that is the value of -e, -F or -P is no option, and after '--' -m is a file
-  // name.
+  // An over-refusal: the option rule reads every word, so after '--', where -m is a file name, too.
+  scenarios(fixture, ['file -- -m src/a.txt'], NOT_PERMITTED, REFUSED);
+  // An m, z or C that is the value of -e, -F or -P is no option.
   scenarios(
     fixture,
     [
@@ -204,7 +193,6 @@ describe('Feature: Bash file and its magic lists and decompressors', () => {
       'file --mime-type src/a.js',
       'file -b src/a.js',
       'file src/a.js',
-      'file -- -m src/a.txt',
     ],
     RUNS,
     'file starts',
