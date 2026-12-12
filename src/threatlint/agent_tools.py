@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob as _glob_module
 import itertools
+import contextvars
 import ntpath
 import os
 import re
@@ -169,6 +170,56 @@ _GIT_BLAME_FILE_OPTIONS = (("--con", "--contents"), ("--ignore-revs", "--ignore-
 _GIT_BLAME_VALUE_LETTERS = "LCM"
 _OUTSIDE = "Access outside the selected repository is denied"
 _WINDOWS = os.name == "nt"
+# The most lookups the path checks may make for one command (_validate_bash). A lookup is one name
+# looked up on the file system: os.lstat, os.stat, an existence check and os.readlink each look up
+# one, and resolve() every name of its path; the root's own resolve(), which the checks keep for
+# the command, counts one each time it is asked again. Text counts too: every 1,024 characters of a
+# word, an attached value or a part after a colon that a check reads, and of a path it looks up,
+# count one more, since reading every tail of a long short-option cluster took seconds before any
+# lookup. The honest commands of the review corpus make at most 150. A command that needs more is
+# refused with _OUTSIDE before the lookup that would pass the bound, so no check is cut short and no
+# command runs unchecked. The Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs) is the same.
+_PATH_LOOKUP_LIMIT = 4096
+_TEXT_PER_LOOKUP = 1024
+
+
+class _PathBudget:
+    """One command's own count of lookups (_PATH_LOOKUP_LIMIT), never shared with another."""
+
+    def __init__(self) -> None:
+        self.used = 0.0
+        self.real_roots: dict[str, Path] = {}
+
+
+# The budget of the command _validate_bash is judging in this thread, or None (a path given to
+# Read, Grep or Glob, which nothing counts).
+_COMMAND_BUDGET: contextvars.ContextVar[_PathBudget | None] = contextvars.ContextVar(
+    "_COMMAND_BUDGET", default=None
+)
+
+
+def _look_up(count: int, text: str = "") -> None:
+    """Count count lookups and the text they read against the command's budget, before they are
+    made, and refuse the command when they would pass _PATH_LOOKUP_LIMIT. Called outside any try
+    block, so the refusal is never read as a missing file."""
+    budget = _COMMAND_BUDGET.get()
+    if budget is None:
+        return
+    budget.used += count + len(text) / _TEXT_PER_LOOKUP
+    if budget.used > _PATH_LOOKUP_LIMIT:
+        raise ValueError(_OUTSIDE)
+
+
+def _resolve_names(path: str) -> int:
+    """The names resolve() looks up for a path: each of its folders and itself, the drive
+    included."""
+    return len([name for name in re.split(r"[\\/]", os.path.abspath(path)) if name])
+
+
+def _exists(path: Path) -> bool:
+    """Path.exists, counted against the command's budget (_look_up) before it is asked."""
+    _look_up(1, str(path))
+    return path.exists()
 
 
 def _trimmed_windows_names(names: list[str], last_is_name: bool) -> list[str]:
@@ -273,8 +324,10 @@ def _check_windows_words(arguments: list[str]) -> None:
     """On Windows every word and attached value is read first, on its text alone: a share,
     namespace or device word is refused before any file-system call could open it."""
     for argument in arguments:
-        if any(_windows_refused(operand) for operand in _path_operands(argument) if operand):
-            raise ValueError(_OUTSIDE)
+        for operand in filter(None, _path_operands(argument)):
+            _look_up(0, operand)
+            if _windows_refused(operand):
+                raise ValueError(_OUTSIDE)
 
 
 def _windows_refused_path(repo_root: str, file_path: str) -> bool:
@@ -314,14 +367,19 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     parts = [part for part in re.split(r"[\\/]", full[len(current) :]) if part]
     while parts:
         candidate = ntpath.join(current, parts.pop(0))
+        _look_up(1, candidate)
         try:
             status = os.lstat(candidate)
-            if not (
-                stat.S_ISLNK(status.st_mode)
-                or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
-            ):
-                current = candidate
-                continue
+        except (OSError, ValueError):
+            return False
+        if not (
+            stat.S_ISLNK(status.st_mode)
+            or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
+        ):
+            current = candidate
+            continue
+        _look_up(1, candidate)
+        try:
             target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
         except (OSError, ValueError):
             return False
@@ -353,8 +411,19 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
         or _windows_path_reaches_share(repo_root, file_path)
     ):
         raise ValueError(_OUTSIDE)
-    root = Path(repo_root).resolve()
-    candidate = (root / file_path).resolve()
+    # The root's resolve() is kept for the command: asked again, it counts one lookup.
+    budget = _COMMAND_BUDGET.get()
+    root = budget.real_roots.get(repo_root) if budget is not None else None
+    if root is not None:
+        _look_up(1)
+    else:
+        _look_up(_resolve_names(repo_root), repo_root)
+        root = Path(repo_root).resolve()
+        if budget is not None:
+            budget.real_roots[repo_root] = root
+    full = root / file_path
+    _look_up(_resolve_names(str(full)), str(full))
+    candidate = full.resolve()
     if not candidate.is_relative_to(root):
         raise ValueError(_OUTSIDE)
     return candidate
@@ -436,6 +505,7 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         # the way to the word and to a value attached to an option (grep --file=lnk, -flnk), which
         # the program opens, as the Workbench's verifyCommandPaths walks them.
         for operand in filter(None, _path_operands(argument)):
+            _look_up(0, operand)
             reading = _windows_reading(repo_root, operand)
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
@@ -457,7 +527,7 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         "/" in argument
         or (program == "git" and argument.startswith("-") and separated)
         or argument in {".", ".."}
-        or (Path(repo_root) / form).exists()
+        or _exists(Path(repo_root) / form)
     )
     if looks_like_path:
         _check_path_word(repo_root, argument, form, program)
@@ -721,6 +791,7 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
         raise ValueError(_OUTSIDE)
     forms: list[str] = []
     for part in _git_colon_path_parts(args[2:], subcommand):
+        _look_up(0, part)
         form = part
         if _WINDOWS:
             if (
@@ -1036,7 +1107,18 @@ def _without_generation(text: str, shadow) -> str:
 
 
 def _validate_bash(repo_root: str, command: str) -> list[str]:
-    """Return the argv to execute, or raise ValueError when the command is outside policy."""
+    """Return the argv to execute, or raise ValueError when the command is outside policy. Every
+    lookup of the path checks, and the text they read, counts against the command's own budget
+    (_PATH_LOOKUP_LIMIT)."""
+    token = _COMMAND_BUDGET.set(_PathBudget())
+    try:
+        return _validated_bash(repo_root, command)
+    finally:
+        _COMMAND_BUDGET.reset(token)
+
+
+def _validated_bash(repo_root: str, command: str) -> list[str]:
+    """_validate_bash's checks, run with the command's budget set."""
     # An MSYS2 program receives only the first 8,186 characters of a quoted word, so a longer word
     # judged inside the root could reach it as a path outside; no word of a command of at most
     # 8,000 characters (len counts them as MSYS2 does) is that long. The Workbench's tokenize

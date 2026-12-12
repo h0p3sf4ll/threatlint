@@ -1057,6 +1057,35 @@ the rule stays. A pattern given to `-e` as a word of its own is judged as
 well (`git grep -e 'root:x:0:0'` is refused on Windows too); the -e form
 that still runs attaches it: `git grep -e'root:x:0:0'`.
 
+On every system the path checks of one command (the whole words, the attached
+values and tails, the colon parts, their link walks, existence checks and
+realpath) count their work against a budget of the command's own, never
+shared with another command (`PATH_LOOKUP_LIMIT` in `web/lib/tools.cjs`,
+`_PATH_LOOKUP_LIMIT` in `src/threatlint/agent_tools.py`). An lstat, a stat,
+an existence check and a readlink each count one lookup, and realpath one for
+every name of its path; the root's own realpath, which the checks keep for
+the command, counts one each time it is asked again. Text counts too: every
+1,024 characters of a word, a value or a part that a check reads, and of a
+path it looks up, count one more, since reading every tail of a long option
+cluster cost seconds before any lookup. A command whose checks would pass
+4,096 is refused with the outside refusal before the lookup that would pass
+it, so no check is cut short and no command runs unchecked. The honest
+commands of the review corpus count at most 150 (1,972 commands, both
+runtimes, both roots). Before the budget one command kept the checks busy for
+over a minute (`cat -n` before a 7,800-character chain of `src/../`, or 64
+colons before `a/../a/...`); each is now decided in under 0.2 s. The checks
+also look up a word or a colon part given twice once, and the Workbench walks
+a path with lstat from the folder it has resolved. The cost to an honest
+command, measured on Windows: each file a command names costs about 15 to 27
+lookups, most of them the realpath of the root's own names, so a command that
+names more than about 200 files (the Workbench) or 260 (the command line) in
+a root whose path has 8 names, or 150 and 180 in one of 15 names, is refused;
+and an option with an attached value longer than about 1,100 characters
+(`grep -e<pattern>`, whose every tail the Workbench reads) is refused by the
+Workbench, and one longer than about 1,350 by the command line on Windows.
+The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
+lookups.
+
 ## Find the right source
 
 The new platform boundaries are documented in [Security platform](security-platform.md).

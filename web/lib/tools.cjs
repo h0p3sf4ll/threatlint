@@ -52,7 +52,48 @@ function inside(root, candidate) {
   );
 }
 
-function safeResolvePath(repoPath, filePath) {
+/**
+ * The most lookups the path checks may make for one command (verifyCommandPaths). A lookup is one
+ * name looked up on the file system: lstat, stat, an existence check and readlink each look up one,
+ * and realpath every name of its path, as Node looks up each; the root's own realpath, which the
+ * checks keep for the command, counts one each time it is asked again. Text counts too: every 1,024
+ * characters of a word, an attached value or a part after a colon that a check reads, and of a
+ * path it looks up, count one more, since reading every tail of a long short-option cluster took
+ * seconds before any lookup. The honest commands of the review corpus make at most 150. A command
+ * that needs more is refused with the outside refusal before the lookup that would pass the bound,
+ * so no check is cut short and no command runs unchecked. agent_tools.py _PATH_LOOKUP_LIMIT is the
+ * same.
+ */
+const PATH_LOOKUP_LIMIT = 4096;
+const TEXT_PER_LOOKUP = 1024;
+
+/** A command's own count of lookups (PATH_LOOKUP_LIMIT), never shared with another command. */
+function pathBudget() {
+  return { used: 0, realRoots: new Map() };
+}
+
+/**
+ * Counts `count` lookups and the text they read against a command's budget, before they are made,
+ * and refuses the command when they would pass PATH_LOOKUP_LIMIT. Called outside any try block, so
+ * the refusal is never read as a missing file. Without a budget (a path given to Read, Grep or
+ * Glob) nothing is counted.
+ */
+function lookUp(budget, count, text = '') {
+  if (!budget) return;
+  budget.used += count + text.length / TEXT_PER_LOOKUP;
+  if (budget.used > PATH_LOOKUP_LIMIT) throw new Error('Command path is outside the repository');
+}
+
+/** The names realpath looks up for a path: each of its folders and itself, the drive included. */
+const realpathNames = file => path.resolve(file).split(/[\\/]/).filter(Boolean).length;
+
+/** fs.existsSync, counted against the command's budget (lookUp) before it is asked. */
+function exists(budget, file) {
+  lookUp(budget, 1, file);
+  return fs.existsSync(file);
+}
+
+function safeResolvePath(repoPath, filePath, budget = undefined) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) return null;
   // On Windows a share, namespace or device path is refused on its text, before realpath could
   // open it. A share path that names a place inside the root is the repository's own (one kept on
@@ -71,13 +112,26 @@ function safeResolvePath(repoPath, filePath) {
   const written = path.resolve(repoPath, filePath);
   if (
     reading !== undefined &&
-    ((reading && linkReachesShare(repoPath, reading.form)) ||
-      ((!reading || reading.form !== written) && linkReachesShare(repoPath, written)))
+    ((reading && linkReachesShare(repoPath, reading.form, budget)) ||
+      ((!reading || reading.form !== written) && linkReachesShare(repoPath, written, budget)))
   )
     return null;
+  // The root's realpath is kept for the command: asked again, it counts one lookup.
+  let root = budget?.realRoots.get(repoPath);
+  if (root) lookUp(budget, 1);
+  else {
+    lookUp(budget, realpathNames(repoPath), repoPath);
+    try {
+      root = fs.realpathSync(repoPath);
+    } catch {
+      return null;
+    }
+    budget?.realRoots.set(repoPath, root);
+  }
+  const full = path.resolve(root, filePath);
+  lookUp(budget, realpathNames(full), full);
   try {
-    const root = fs.realpathSync(repoPath);
-    const resolved = fs.realpathSync(path.resolve(root, filePath));
+    const resolved = fs.realpathSync(full);
     return inside(root, resolved) ? resolved : null;
   } catch {
     return null;
@@ -282,10 +336,10 @@ function isCommandSafe(command) {
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a
 // URL passes the checks below whenever it stays inside the root. On Windows the shape is also read
 // from the walk ('C:..\x' walks '..\x') and existence is asked of the form a program opens.
-function looksLikePath(repoPath, arg, form = arg, walk = arg) {
+function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
   if (shape.test(arg) || shape.test(walk)) return true;
-  if (fs.existsSync(path.resolve(repoPath, form))) return true;
+  if (exists(budget, path.resolve(repoPath, form))) return true;
   return arg.includes('/');
 }
 
@@ -299,7 +353,7 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg) {
  * of one a folder of the prefix. A path written from the drive through the root starts at the
  * root, the realpath the tool was given, whose own folders hold no link.
  */
-function openedPath(root, arg) {
+function openedPath(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
   const parts = arg.slice(anchor.length).split(process.platform === 'win32' ? /[\\/]/ : '/');
   let current = anchor ? path.resolve(anchor) : root;
@@ -314,6 +368,7 @@ function openedPath(root, arg) {
     }
     const next = path.join(current, part);
     const rest = () => path.resolve(next, ...parts.slice(index + 1));
+    lookUp(budget, 1, next);
     let link;
     try {
       link = fs.lstatSync(next).isSymbolicLink();
@@ -324,6 +379,7 @@ function openedPath(root, arg) {
       current = next;
       continue;
     }
+    lookUp(budget, realpathNames(next), next);
     try {
       current = fs.realpathSync(next);
     } catch {
@@ -367,7 +423,7 @@ const WINDOWS_LINK_HOPS = 32;
  * (\\?\C:\x) names that drive path. More than WINDOWS_LINK_HOPS links count as such a target. A part
  * that cannot be looked at ends the walk, as it ends every later check.
  */
-function linkReachesShare(root, arg) {
+function linkReachesShare(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
   let current = anchor ? path.resolve(anchor) : root;
   let parts = arg.slice(anchor.length).split(/[\\/]/);
@@ -385,12 +441,20 @@ function linkReachesShare(root, arg) {
       continue;
     }
     const next = path.join(current, part);
+    lookUp(budget, 1, next);
+    let link;
+    try {
+      link = fs.lstatSync(next).isSymbolicLink();
+    } catch {
+      return false;
+    }
+    if (!link) {
+      current = next;
+      continue;
+    }
+    lookUp(budget, 1, next);
     let target;
     try {
-      if (!fs.lstatSync(next).isSymbolicLink()) {
-        current = next;
-        continue;
-      }
       target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
     } catch {
       return false;
@@ -452,7 +516,12 @@ function pathOperands(arg, program) {
   return [arg, ...Array.from({ length: Math.max(0, arg.length - 2) }, (_, i) => arg.slice(i + 2))];
 }
 
-function verifyCommandPaths(repoPath, program, args) {
+/**
+ * Refuses a command whose path words, attached values or git colon parts are not paths inside the
+ * root, or that would pass its budget (PATH_LOOKUP_LIMIT). budget is the command's own; a test may
+ * pass a fresh one (pathBudget) to read its count.
+ */
+function verifyCommandPaths(repoPath, program, args, budget = pathBudget()) {
   // Nobody writes a drive-relative word honestly, and the checks and the programs do not read it
   // alike, so on Windows one given to a program other than git is refused whole at every root,
   // before anything looks it up; one with a separator after the colon (Q:/x) is judged below.
@@ -461,36 +530,39 @@ function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name to
   // every program but the Windows find.exe, which expands it itself and gets none (PROGRAM_DENY).
+  // Every lookup below, and the text it reads, counts against this command's own budget
+  // (PATH_LOOKUP_LIMIT).
   // A word given twice is checked once: its checks would answer the same again.
   const operands = [...new Set(args.flatMap(arg => pathOperands(arg, program)).filter(Boolean))];
   // On Windows every word and attached value is read first, on its text alone: a share, namespace
   // or device word is refused before any file-system call could open it, and every check below
   // runs on the path a Win32 program opens (form) and on the parts as written (walk), so the check
   // and the program read the same path. Elsewhere both are the word itself.
-  const readings = operands.map(arg =>
-    process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg },
-  );
+  const readings = operands.map(arg => {
+    lookUp(budget, 0, arg);
+    return process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg };
+  });
   if (readings.includes(null)) throw new Error('Command path is outside the repository');
   // The part of a git word git reads as a path after a colon is a path word too (gitColonPathParts).
   // Every part is judged on its text before any word's links are walked, so a part outside the
   // root (a drive path given after '--' included) is refused before anything outside is looked up.
-  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1), args[0]);
+  if (program === 'git') verifyGitColonParts(repoPath, args.slice(1), args[0], budget);
   // A link on the way to any of them that leads to a share is refused before existsSync or
   // realpath below could follow it, and before the program could open it (linkReachesShare).
   if (
     process.platform === 'win32' &&
     readings.some(
       ({ form, walk }) =>
-        linkReachesShare(repoPath, form) ||
+        linkReachesShare(repoPath, form, budget) ||
         // The walk is another path only where it holds '..' or Win32's trimming changed a name.
         ((walk.split(/[\\/]/).includes('..') || path.resolve(repoPath, walk) !== form) &&
-          linkReachesShare(repoPath, walk)),
+          linkReachesShare(repoPath, walk, budget)),
     )
   )
     throw new Error('Command path escapes through a symlink');
   const candidates = readings
     .map((reading, index) => ({ ...reading, operand: operands[index] }))
-    .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk));
+    .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk, budget));
   for (const { form, walk, operand } of candidates) {
     // The check and the program must read a word the same way, and for a rooted word without a
     // drive they do not on Windows, so it is never a path inside the root (git excepted).
@@ -513,10 +585,10 @@ function verifyCommandPaths(repoPath, program, args) {
     // The form is walked too where Win32's trimming makes it another place than the walk
     // ('lnk. /.' opens lnk); never on Linux and macOS, where both are the word.
     if (
-      !inside(repoPath, openedPath(repoPath, walk)) ||
+      !inside(repoPath, openedPath(repoPath, walk, budget)) ||
       (walked !== resolved &&
-        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved)))) ||
-      (fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
+        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved), budget))) ||
+      (exists(budget, resolved) && !safeResolvePath(repoPath, form, budget))
     )
       throw new Error('Command path escapes through a symlink');
   }
@@ -1001,7 +1073,7 @@ function colonPathParts(word) {
  * one that leads outside the root. The whole word is judged as before. agent_tools.py
  * _check_git_colon_parts refuses the same.
  */
-function verifyGitColonParts(repoPath, words, subcommand = '') {
+function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefined) {
   const windows = process.platform === 'win32';
   const colons = gitColonWords(words, subcommand).reduce(
     (sum, word) => sum + word.split(':').length - 1,
@@ -1009,6 +1081,7 @@ function verifyGitColonParts(repoPath, words, subcommand = '') {
   );
   if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
   const readings = gitColonPathParts(words, subcommand).map(part => {
+    lookUp(budget, 0, part);
     const reading = windows
       ? !windowsDriveRelative(part) && windowsReading(repoPath, part)
       : { form: part, walk: part };
@@ -1032,9 +1105,9 @@ function verifyGitColonParts(repoPath, words, subcommand = '') {
     windows &&
     distinct.some(
       ({ form, walk }) =>
-        linkReachesShare(repoPath, form) ||
+        linkReachesShare(repoPath, form, budget) ||
         ((walk.split(/[\\/]/).includes('..') || path.resolve(repoPath, walk) !== form) &&
-          linkReachesShare(repoPath, walk)),
+          linkReachesShare(repoPath, walk, budget)),
     )
   )
     throw new Error('Command path escapes through a symlink');
@@ -1042,10 +1115,10 @@ function verifyGitColonParts(repoPath, words, subcommand = '') {
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
     if (
-      !inside(repoPath, openedPath(repoPath, walk)) ||
+      !inside(repoPath, openedPath(repoPath, walk, budget)) ||
       (walked !== resolved &&
-        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved)))) ||
-      (fs.existsSync(resolved) && !safeResolvePath(repoPath, form))
+        !inside(repoPath, openedPath(repoPath, path.relative(repoPath, resolved), budget))) ||
+      (exists(budget, resolved) && !safeResolvePath(repoPath, form, budget))
     )
       throw new Error('Command path escapes through a symlink');
   }
@@ -1180,13 +1253,17 @@ function osNull() {
 }
 
 module.exports = {
+  PATH_LOOKUP_LIMIT,
+  TEXT_PER_LOOKUP,
   executeTool,
   gitColonPathParts,
   gitLocation,
   gitShadowFor,
   isCommandSafe,
   parseReadCommand,
+  pathBudget,
   safeResolvePath,
+  verifyCommandPaths,
   walkFiles,
   walkFilesAsync,
   inside,
