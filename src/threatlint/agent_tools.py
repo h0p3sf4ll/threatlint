@@ -232,27 +232,192 @@ def _path_names(text: str) -> list[str]:
     return re.split(r"[\\/]", text) if os.altsep else text.split(os.sep)
 
 
-def _follow_links(folder: str, names: list[str]) -> None:
+def _joined(folder: str, name: str) -> str:
+    """A name of a path's text (_path_names) after its folder, joined on the text: os.path.join on
+    Linux and macOS; on Windows, where tests force the Linux and macOS walk, a name with a colon
+    stays a name, never a drive."""
+    return folder + name if folder.endswith(("/", os.sep)) else folder + os.sep + name
+
+
+# The folder's edge, in Bash's checks (with a budget), as the Workbench keeps it (onRootPath in
+# web/lib/tools.cjs). Every counted walk counts a step before it looks. The root and the folders
+# above it on its own path are passed without a lookup and count one each. The first name a walk
+# meets that is none of these and not inside the root, its first outside name, is never looked up
+# by the walk: one met after following a link refuses the word with _OUTSIDE at once; one met on the
+# word's own text counts that step and ends the walk, and the word is judged on its text (on
+# Windows by that name's existence alone, _first_outside_exists; a path is refused). So the
+# command's count, and its verdict, depend on nothing that lies outside the folder. A link's target
+# spelled through another spelling of the root is read on the root (_on_the_root).
+
+
+def _count_root_resolve(repo_root: str) -> None:
+    """Count against the command's budget what resolve() looks up for the root itself, before it
+    runs: on Windows each name of its path; on Linux and macOS each name walked from its root (from
+    the working folder for a relative root), one lookup and the path it reads each, and the root
+    once more, as Python 3.12's resolve() looks the result up again. The root's own folders are the
+    ones the user chose: they are counted without a lookup, so the count depends on the root's text
+    alone (for a root without links, what the walk counted before)."""
+    if _COMMAND_BUDGET.get() is None:
+        return
+    if _WINDOWS:
+        _look_up(_resolve_names(repo_root), repo_root)
+        return
+    drive, root, tail = os.path.splitroot(repo_root)
+    current = drive + root if root else os.getcwd()
+    for name in _path_names(tail):
+        if name == "..":
+            current = os.path.dirname(current)
+        elif name not in ("", "."):
+            current = _joined(current, name)
+            _look_up(1, current)
+    _look_up(1, repo_root)
+
+
+def _root_of(repo_root: str) -> Path:
+    """The root the checks use (its resolve()), kept for the command as _repository_path keeps it
+    (budget.real_roots); a walk asks for it only once it leaves the root's own names, through a link
+    or a ".." above the root. The first ask counts the root's resolve() (_count_root_resolve), so the
+    count stays one constant per command: no walk counts it again."""
+    budget = _COMMAND_BUDGET.get()
+    root = budget.real_roots.get(repo_root) if budget is not None else None
+    if root is None:
+        _count_root_resolve(repo_root)
+        root = _resolved(Path(repo_root))
+        if budget is not None:
+            budget.real_roots[repo_root] = root
+    return root
+
+
+def _root_spellings(repo_root: str, windows: bool) -> list[str]:
+    """The root's spellings, taken from the root alone, never from a word: the root as the tool
+    receives it, made absolute and normal but not resolved, and the root the checks use (_root_of:
+    its realpath, on Windows its final path). On Linux and macOS the first counts only where the
+    root as given holds no "." or ".." segment: there the system applies a ".." after following the
+    links before it, so a normalised /x/link/../repo can name another folder than the root; on
+    Windows the system applies a ".." on the text, so normalising is exact there. The root the checks
+    use comes last."""
+    if windows:
+        given: str | None = ntpath.normpath(repo_root)
+    elif any(name in (".", "..") for name in _path_names(repo_root)):
+        given = None
+    else:
+        given = os.path.abspath(repo_root)
+    return [spelling for spelling in (given, str(_root_of(repo_root))) if spelling]
+
+
+def _separators(windows: bool) -> str:
+    """The separators of a path's text in the reading of one system."""
+    return "\\/" if windows or os.altsep else os.sep
+
+
+def _rest_after(spelling: str, path: str, windows: bool) -> str | None:
+    """What follows spelling in path when path is spelling or starts with it followed by a
+    separator, compared as the root check compares (on Windows in any case, either separator), on
+    the path's text as given, never normalised first; None when it does not."""
+    fold = ntpath.normcase if windows else os.path.normcase
+    stem = spelling.rstrip(_separators(windows))
+    rest = path[len(stem) :]
+    if fold(path[: len(stem)]) != fold(stem) or (rest and rest[0] not in _separators(windows)):
+        return None
+    return rest
+
+
+def _climbs(rest: str, windows: bool) -> bool:
+    """Whether a rest of a path, read name by name, climbs above the folder it starts at."""
+    depth = 0
+    for name in re.split(r"[\\/]", rest) if windows else _path_names(rest):
+        if name == "..":
+            depth -= 1
+            if depth < 0:
+                return True
+        elif name not in ("", "."):
+            depth += 1
+    return False
+
+
+def _on_the_root(repo_root: str, path: str, windows: bool) -> str:
+    """An absolute path a counted walk is to follow (a link's target as os.readlink gives it, the
+    namespace prefix of a drive path dropped, or a path of the word's own) read on the root: one
+    that is, by its text, one of the root's spellings (_root_spellings), or starts with one followed
+    by a separator, is read as the root the checks use followed by the rest of the path, so a link
+    spelled through a linked folder above the root (macOS's /var, a junction, an 8.3 name) leads
+    where it did. One whose rest climbs above the spelling is not: the system applies such a ".."
+    where the spelling leads, which its text does not tell. Every other path is returned as it is,
+    and judged as before."""
+    spellings = _root_spellings(repo_root, windows)
+    real = spellings[-1]
+    for spelling in spellings:
+        rest = _rest_after(spelling, path, windows)
+        if rest is not None and not _climbs(rest, windows):
+            return real.rstrip(_separators(windows)) + rest if rest else real
+    return path
+
+
+def _anchored_names(path: str) -> list[str]:
+    """A path's drive and root, then its names, each as the root check compares it."""
+    drive, root, tail = os.path.splitroot(path)
+    names = [name for name in _path_names(tail) if name]
+    return [os.path.normcase(drive + root)] + [os.path.normcase(name) for name in names]
+
+
+def _posix_place(root: str, candidate: str) -> str:
+    """Where a name a counted walk meets lies for the root the checks use, on their texts: "path"
+    (the root, or a folder above it on its own path), "inside", or "outside"."""
+    root_names, names = _anchored_names(root), _anchored_names(candidate)
+    if len(names) <= len(root_names) and root_names[: len(names)] == names:
+        return "path"
+    return "inside" if names[: len(root_names)] == root_names else "outside"
+
+
+def _follow_links(
+    repo_root: str, folder: str, names: list[str], at_root: bool = False
+) -> str | None:
     """On Linux and macOS, count against the command's budget every name looked up when names are
     followed from folder, as posixpath.realpath follows them for resolve() and the system for
     exists(): each name is looked at with os.lstat, which follows no link, and a link's target is
     read with os.readlink and followed in its place, from its root when it is absolute; a ".." goes
-    to the parent of the folder the walk has reached. Each lstat and readlink counts one lookup and
-    the path it reads (_look_up). A walk that follows more than _LINK_HOPS links refuses the command
-    with _OUTSIDE; a name that cannot be looked at is passed as written, as realpath passes it."""
+    to the parent of the folder the walk has reached. Each step counts one lookup and the path it
+    reads (_look_up) before it looks, and a readlink one more. A walk that follows more than
+    _LINK_HOPS links refuses the command with _OUTSIDE; a name that cannot be looked at is passed as
+    written, as realpath passes it.
+
+    The walk keeps to the folder's edge: the root and the folders above it on its own path are
+    passed without a lookup, an absolute target is read on the root (_on_the_root), and the first
+    name met outside the root is never looked up: met after following a link, it refuses the word
+    with _OUTSIDE; met on the word's own text, it ends the walk and is returned. A walk from the root
+    itself (at_root, folder being the root as given) compares nothing while it stays below the root;
+    once it climbs above it or follows a link to an absolute target, it compares with the root the
+    checks use (_root_of). None when the walk met no outside name."""
     current = folder
     # The names still to follow, the next one last.
     rest = names[::-1]
     hops = 0
+    # How many names below the root the walk is while it is known to be inside it, or None.
+    depth: int | None = 0 if at_root else None
     while rest:
         name = rest.pop()
         if name in ("", "."):
             continue
         if name == "..":
-            current = os.path.dirname(current)
+            if depth == 0:
+                current, depth = os.path.dirname(str(_root_of(repo_root))), None
+            else:
+                current = os.path.dirname(current)
+                depth = None if depth is None else depth - 1
             continue
-        candidate = os.path.join(current, name)
+        candidate = _joined(current, name)
         _look_up(1, candidate)
+        if depth is not None:
+            depth += 1
+        else:
+            place = _posix_place(str(_root_of(repo_root)), candidate)
+            if place == "path":
+                current = candidate
+                continue
+            if place == "outside":
+                if hops:
+                    raise ValueError(_OUTSIDE)
+                return candidate
         try:
             link = stat.S_ISLNK(os.lstat(candidate).st_mode)
         except (OSError, ValueError):
@@ -269,40 +434,85 @@ def _follow_links(folder: str, names: list[str]) -> None:
         hops += 1
         if hops > _LINK_HOPS:
             raise ValueError(_OUTSIDE)
+        if os.altsep:
+            # The Linux and macOS walk read on Windows (tests force it): a drive path's target in
+            # namespace form names that drive path, as the share walk reads it.
+            target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", target)
+        if os.path.splitroot(target)[1]:
+            target = _on_the_root(repo_root, target, False)
         drive, root, tail = os.path.splitroot(target)
         if root:
-            current = drive + root
+            current, depth = drive + root, None
+        elif depth is not None:
+            # A relative target is read from the link's own folder.
+            depth -= 1
         rest.extend(_path_names(tail)[::-1])
+    return None
 
 
-def _count_resolve(path: str) -> None:
-    """Count against the command's budget what resolve() looks up for path, before it runs. On
-    Linux and macOS posixpath.realpath walks the path from its root, every name and every link's
-    target (_follow_links), and Python 3.12's resolve() then looks the result up once more. On
-    Windows the share walk (_windows_link_reaches_share) has walked and counted every link on the
-    way, and each name of the path counts one. Without a budget nothing is counted."""
+def _count_resolve(repo_root: str, path: str) -> None:
+    """Count against the command's budget what resolve() looks up for path, a path a check judges,
+    before it runs. On Linux and macOS posixpath.realpath walks the path from its root, every name
+    and every link's target (_follow_links), and Python 3.12's resolve() then looks the result up
+    once more; a path spelled through the root as given is walked on the root (_on_the_root), and
+    one that leaves the root on its own text is refused with _OUTSIDE there, before resolve() could
+    look up a name outside it (as the Workbench's text checks refuse it). On Windows the share walk
+    (_windows_link_reaches_share) has walked and counted every link on the way, and each name of the
+    path counts one. Without a budget nothing is counted."""
     if _COMMAND_BUDGET.get() is None:
         return
     if _WINDOWS:
         _look_up(_resolve_names(path), path)
         return
-    drive, root, tail = os.path.splitroot(path)
-    _follow_links(drive + root if root else os.getcwd(), _path_names(tail))
+    walked = _on_the_root(repo_root, path, False) if os.path.splitroot(path)[1] else path
+    drive, root, tail = os.path.splitroot(walked)
+    if _follow_links(repo_root, drive + root if root else os.getcwd(), _path_names(tail)):
+        raise ValueError(_OUTSIDE)
     _look_up(1, path)
+
+
+# Windows' "the file name, directory name, or volume label syntax is incorrect": a name no folder
+# can hold (a wildcard, a name too long), which Node's libuv reports as ENOENT.
+_ERROR_INVALID_NAME = 123
+
+
+def _first_outside_exists(name: str) -> bool:
+    """Whether the first name outside the root that a word meets on its own text exists, asked
+    with one os.lstat, which follows no link, and counted as one lookup and the name's text,
+    whatever it answers. Not found (ENOENT, ENOTDIR, and Windows' ERROR_INVALID_NAME, which Node
+    reads as ENOENT too) answers no; any other error counts as exists."""
+    _look_up(1, name)
+    try:
+        os.lstat(name)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        return getattr(error, "winerror", None) != _ERROR_INVALID_NAME
+    except ValueError:
+        return True
+    return True
 
 
 def _exists(repo_root: str, form: str) -> bool:
     """Path.exists of form in the root, counted against the command's budget (_look_up) before it
     is asked; on Linux and macOS with every name the system follows on the way from the root
-    (_follow_links). An error the check raises reads as "exists", so the word is judged as a path,
-    never taken as missing: Python 3.12's Path.exists re-raises every error but ENOENT, ENOTDIR,
-    EBADF and ELOOP (and on Windows the winerrors 21, 123 and 1921), so a name too long
-    (ENAMETOOLONG) or a folder that cannot be read (PermissionError) ended the run where 3.13's
-    answers False."""
+    (_follow_links), which refuses a word that leads out of the root through a link. A word that
+    leaves the root on its own text there is decided by its first name outside the root alone
+    (_first_outside_exists), and nothing beyond that name is looked up. An error the check raises
+    reads as "exists", so the word is judged as a path, never taken as missing: Python 3.12's
+    Path.exists re-raises every error but ENOENT, ENOTDIR, EBADF and ELOOP (and on Windows the
+    winerrors 21, 123 and 1921), so a name too long (ENAMETOOLONG) or a folder that cannot be read
+    (PermissionError) ended the run where 3.13's answers False."""
     path = Path(repo_root) / form
     if not _WINDOWS and _COMMAND_BUDGET.get() is not None:
         drive, root, tail = os.path.splitroot(form)
-        _follow_links(drive + root if root else repo_root, _path_names(tail))
+        outside = (
+            _follow_links(repo_root, drive + root, _path_names(tail))
+            if root
+            else _follow_links(repo_root, repo_root, _path_names(form), at_root=True)
+        )
+        if outside is not None:
+            return _first_outside_exists(outside)
     _look_up(1, str(path))
     try:
         return path.exists()
@@ -437,6 +647,68 @@ _WINDOWS_LINK_HOPS = 32
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 
 
+def _windows_on_path(root: str, path: str) -> bool:
+    """Whether path is root or a folder above it on root's own path, compared as the root check
+    compares (in any case, either separator)."""
+    root_key, key = ntpath.normcase(root).rstrip("\\"), ntpath.normcase(path).rstrip("\\")
+    return key == root_key or root_key.startswith(key + "\\")
+
+
+def _windows_within(root: str, path: str) -> bool:
+    """Whether path is root or a name inside it, compared as the root check compares."""
+    root_key, key = ntpath.normcase(root).rstrip("\\"), ntpath.normcase(path).rstrip("\\")
+    return key == root_key or key.startswith(root_key + "\\")
+
+
+def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
+    """_windows_link_reaches_share in Bash's checks (with a budget) for a path inside the root on
+    its text, start being the root it is spelled through: walked from the root at the folder's
+    edge, each name counted (_look_up) before it is looked at. Once a link is
+    followed, the root and the folders above it on its own path are passed without a lookup, a
+    target that names the root through one of its spellings is read on the root (_on_the_root,
+    after the share check), and a name outside the root counts as a target that reaches a share:
+    the word is refused before anything looks that name up or follows the link to it."""
+    current, inside, hops = start, True, 0
+    parts = [part for part in re.split(r"[\\/]", full[len(start) :]) if part]
+    while parts:
+        candidate = ntpath.join(current, parts.pop(0))
+        _look_up(1, candidate)
+        if not inside:
+            real = str(_root_of(repo_root))
+            if _windows_on_path(real, candidate):
+                current = candidate
+                continue
+            if not _windows_within(real, candidate):
+                return True
+        try:
+            status = os.lstat(candidate)
+        except (OSError, ValueError):
+            return False
+        if not (
+            stat.S_ISLNK(status.st_mode)
+            or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
+        ):
+            current = candidate
+            continue
+        _look_up(1, candidate)
+        try:
+            target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
+        except (OSError, ValueError):
+            return False
+        hops += 1
+        if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
+            return True
+        if inside:
+            # The link's folder, spelled on the root the checks use, which a relative target is
+            # read from.
+            current = ntpath.join(str(_root_of(repo_root)), current[len(start) :].lstrip("\\"))
+            inside = False
+        resolved = ntpath.normpath(ntpath.join(current, _on_the_root(repo_root, target, True)))
+        current = "".join(ntpath.splitroot(resolved)[:2])
+        parts = [part for part in re.split(r"[\\/]", resolved[len(current) :]) if part] + parts
+    return False
+
+
 def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     """On Windows, whether the links on the way to an absolute path lead to a share, a namespace or
     a device; a path inside the root is walked from the root, whose own folders the user chose. A repository can hold a link to \\\\host\\share, and Path.exists or Path.resolve
@@ -445,8 +717,15 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     with os.readlink and decided on its text (_windows_refused) before anything opens it; a target
     in the namespace form of a drive path (\\\\?\\C:\\x) names that drive path. More than
     _WINDOWS_LINK_HOPS links count as such a target. A part that cannot be looked at ends the walk,
-    as it ends every later check. The Workbench's linkReachesShare follows the same rule."""
+    as it ends every later check. The Workbench's linkReachesShare follows the same rule. In Bash's
+    checks (with a budget) a path inside the root, spelled through the root as the tool received it
+    or as the checks use it, is walked at the folder's edge (_windows_counted_walk)."""
     root = ntpath.normpath(repo_root)
+    if _COMMAND_BUDGET.get() is not None:
+        if _windows_within(root, full):
+            return _windows_counted_walk(repo_root, root, full)
+        if _windows_within(str(_root_of(repo_root)), full):
+            return _windows_counted_walk(repo_root, str(_root_of(repo_root)), full)
     within = full.lower() == root.lower() or full.lower().startswith(
         root.lower().rstrip("\\") + "\\"
     )
@@ -518,12 +797,12 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
     if root is not None:
         _look_up(1)
     else:
-        _count_resolve(repo_root)
+        _count_root_resolve(repo_root)
         root = _resolved(Path(repo_root))
         if budget is not None:
             budget.real_roots[repo_root] = root
     full = root / file_path
-    _count_resolve(str(full))
+    _count_resolve(repo_root, str(full))
     candidate = _resolved(full)
     if not candidate.is_relative_to(root):
         raise ValueError(_OUTSIDE)

@@ -22,7 +22,7 @@ import posixpath
 import shutil
 import subprocess
 import time
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -303,10 +303,11 @@ def text_reading(monkeypatch):
     on the text, which is what resolve() and is_relative_to decide for a path without links. Every
     path a stand-in was asked about is kept in .asked.
 
-    No check reads a link (os.readlink) or resolves a path (os.path.realpath) here. Each such call
+    No check reads a link (os.readlink) or resolves a path other than the root (os.path.realpath)
+    here: a walk that leaves the root's own names asks for the root the checks use. Each such call
     a check makes is kept and answered on the text (no link; the path as given), and the row fails
-    after both stand-ins are gone if a check made one. A stand-in that failed the row itself was
-    called again by pytest's own report of the failure, whose traceback code calls
+    after both stand-ins are gone if a check made another. A stand-in that failed the row itself
+    was called again by pytest's own report of the failure, whose traceback code calls
     os.path.realpath, and the session ended with INTERNALERROR."""
     asked: list[str] = []
     followed: list[str] = []
@@ -369,11 +370,14 @@ def text_reading(monkeypatch):
 
         monkeypatch.setattr(agent_tools, "_WINDOWS", windows)
         monkeypatch.setattr(agent_tools, "_repository_path", contained)
-        return "C:\\tl-fake\\repo" if windows else "/tl-fake/repo"
+        root = "C:\\tl-fake\\repo" if windows else "/tl-fake/repo"
+        roots.append(f"realpath {os.fspath(Path(root))}")
+        return root
 
+    roots: list[str] = []
     yield SimpleNamespace(force=force, asked=asked)
     links.undo()
-    assert followed == [], followed
+    assert [call for call in followed if call not in roots] == [], followed
 
 
 # The outside file of a root given as text (C:\tl-fake\repo or /tl-fake/repo).

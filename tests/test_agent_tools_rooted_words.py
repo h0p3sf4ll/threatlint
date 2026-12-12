@@ -448,7 +448,8 @@ CORPUS = [
     ("grep -e../../x src", "runs", "runs"),
     ("ls -la src", "runs", "runs"),
     ("grep -rn -i -e TODO -- src", "runs", "runs"),
-    ("git log -- -lnk", "runs", "runs"),
+    # -lnk is a link out of the folder: the share walk refuses it at the folder's edge.
+    ("git log -- -lnk", "outside", "outside"),
     # An option whose whole word holds a slash is judged whole, as every such word since d2f45ff
     # (the value attached to it is not judged on its own): these two leave the folder.
     ("grep -rn --regexp=../../../etc/passwd tests", "outside", "outside"),
