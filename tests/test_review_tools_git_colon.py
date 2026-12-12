@@ -558,10 +558,12 @@ def test_given_git_check_ignore_or_a_git_log_l_word_whose_path_follows_the_funct
 ):
     root = text_reading.force(windows)
     file = WINDOWS_FILE if windows else POSIX_FILE
-    # The command line runs no git check-ignore, and refuses every -L word as an unsafe option.
+    # The command line runs no git check-ignore, refuses an -L word whose path is outside on that
+    # path's text first, and every other -L word as an unsafe option.
     assert _verdict(root, f"git check-ignore ::{file}") == "denied"
-    for command in _line_log_commands(file) + ["git log -L :main:src/a.txt"]:
-        assert _verdict(root, command) == "option", command
+    for command in _line_log_commands(file):
+        assert _verdict(root, command) == "outside", command
+    assert _verdict(root, "git log -L :main:src/a.txt") == "option"
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
@@ -744,7 +746,9 @@ def test_given_git_log_or_git_show_l_with_a_range_of_a_file_in_the_folder_git_gr
     folder,
 ):
     for command in LINE_RANGES_IN_THE_FOLDER:
-        assert _verdict(folder.repo, command) == "option", command
+        # On Windows a pattern word with a drive-relative part is refused on its text first.
+        refused = "outside" if WINDOWS and command.endswith("-e 'root:x:0:0'") else "option"
+        assert _verdict(folder.repo, command) == refused, command
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
@@ -753,7 +757,8 @@ def test_given_git_log_or_git_show_l_with_a_range_of_a_file_in_the_folder_git_gr
 ):
     root = text_reading.force(windows)
     for command in LINE_RANGES_IN_THE_FOLDER:
-        assert _verdict(root, command) == "option", command
+        refused = "outside" if windows and command.endswith("-e 'root:x:0:0'") else "option"
+        assert _verdict(root, command) == refused, command
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
@@ -770,7 +775,8 @@ def test_given_git_log_or_git_show_l_whose_path_is_a_windows_path_outside_a_root
     ]
     for command in words:
         text_reading.asked.clear()
-        assert _verdict(root, command) == "option", command
+        # On Windows the path is refused on its text before the option.
+        assert _verdict(root, command) == ("outside" if windows else "option"), command
         assert all(_asked_inside(asked, root, windows) for asked in text_reading.asked), (
             command,
             text_reading.asked,
@@ -827,8 +833,21 @@ def test_given_a_git_word_whose_part_after_a_colon_that_follows_a_letter_is_a_sh
             command,
             text_reading.asked,
         )
-    # The command line judges each whole word first, as before: this one is looked up.
+    # Judged on its colon part's text too (the row below).
     assert _verdict(root, "git log -- C:/../x") == "outside"
+
+
+def test_given_git_log_with_a_drive_path_outside_a_root_given_as_text_after_a_double_dash_or_git_blame_with_one_when_validated_with_the_windows_reading_forced_then_the_outside_refusal_answers_before_anything_outside_the_folder_is_looked_up(
+    text_reading,
+):
+    root = text_reading.force(True)
+    for command in ("git log -- Z:/x/y", "git blame Z:/x/y", "git log -- C:/../x"):
+        text_reading.asked.clear()
+        assert _verdict(root, command) == "outside", command
+        assert all(_asked_inside(asked, root, True) for asked in text_reading.asked), (
+            command,
+            text_reading.asked,
+        )
 
 
 def test_given_a_git_word_that_names_a_file_in_a_root_given_as_text_by_its_drive_absolute_path_when_validated_with_the_windows_reading_forced_then_it_runs_and_nothing_outside_the_folder_is_looked_up(

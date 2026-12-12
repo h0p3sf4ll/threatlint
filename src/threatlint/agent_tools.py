@@ -801,8 +801,9 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     share root, a rooted part right after a letter and its colon having been read as that drive's
     path (_colon_path_parts); on every system one outside the root (_colon_part_inside_on_text).
     Only then are the parts' links walked, each reading once: on Windows one that leads to a share
-    first, then on every system one that leads outside the root. The whole word was judged as
-    before. The Workbench's verifyGitColonParts refuses the same."""
+    first, then on every system one that leads outside the root. It runs before the checks of each
+    whole word (_validated_bash), which judge the word as before. The Workbench's
+    verifyGitColonParts refuses the same."""
     if args[0] != "git":
         return
     subcommand = args[1] if len(args) > 1 else ""
@@ -1160,6 +1161,10 @@ def _validated_bash(repo_root: str, command: str) -> list[str]:
         raise ValueError(_UNSAFE_OPTION)
     if _WINDOWS:
         _check_windows_words(args[1:])
+    # git's colon parts are judged before any word's links are walked, so a part outside the root
+    # (a drive path given after "--" included) is refused before anything outside is looked up, as
+    # the Workbench's verifyCommandPaths judges them.
+    _check_git_colon_parts(repo_root, args)
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
@@ -1167,7 +1172,6 @@ def _validated_bash(repo_root: str, command: str) -> list[str]:
     _check_git_grep_pager(args)
     _check_git_blame_files(repo_root, args)
     _check_git_options(args)
-    _check_git_colon_parts(repo_root, args)
     return _harden_git(args) if args[0] == "git" else args
 
 

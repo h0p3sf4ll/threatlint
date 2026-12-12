@@ -1012,8 +1012,9 @@ reads there (git resolves each folder of an absolute one and answers
 `Invalid path ... No such file or directory` when one is missing, which
 `git ls-files ::/x/y/z` told). Every word that starts with a colon also gives
 the part after each later colon (`git log -L :<funcname>:<path>` names the
-path after the second one; the command line refuses every word that starts
-with `-L` as an unsafe option, and judges the value of `-qL` by this rule).
+path after the second one; the command line judges the value of `-L` and of
+`-qL` by this rule first, then refuses every word that starts with `-L` as an
+unsafe option).
 Each part is judged once, however many words give it, and words that hold
 more than 64 colons in all are refused with the outside refusal before any
 part is built: each part costs a walk of the file system, a word of
@@ -1030,7 +1031,7 @@ any part up, so `git show HEAD:Z:/x/y` no longer looks up `Z:\x`; only then
 are the parts' links walked. The Workbench does all this before it walks the
 links of any whole word, so a drive path outside the folder given to git
 (`git log -- Z:/x/y`) is refused before anything outside the folder is
-looked up; the command line judges each whole word first, as before. The
+looked up. The command line does the same. The
 whole word is judged as before. A
 refused part gets the refusal an outside path gets (in the Workbench, the
 link refusal when a link on its way leads outside, unless another part of the
