@@ -363,19 +363,21 @@ describe('Feature: Bash rg starts no decompressor, prints no debug paths and rea
       'rg --debug=1 x',
       'rg --trace x',
       'rg --trace=1 x',
+      // An over-refusal: the rule reads every word, so -z as the value of -e (a pattern) too.
       'rg -e -z src',
-      'rg --file==../outside/secret.txt x',
-      'rg --file===../outside/secret.txt x',
-      'rg --ignore-file==../outside/secret.txt x',
-      'rg --ignore-file===../outside/secret.txt x',
       'rg --debug --file==../outside/secret.txt x',
     ],
-    RUNS,
-    'today rg starts',
+    NOT_PERMITTED,
+    REFUSED,
   );
   scenarios(
     fixture,
     [
+      // Until rg's long values were judged with one and with every leading '=' removed, these ran.
+      'rg --file==../outside/secret.txt x',
+      'rg --file===../outside/secret.txt x',
+      'rg --ignore-file==../outside/secret.txt x',
+      'rg --ignore-file===../outside/secret.txt x',
       'rg -f==../outside/secret.txt x',
       'rg -nf==../outside/secret.txt x',
       'rg -f=../outside/secret.txt x',

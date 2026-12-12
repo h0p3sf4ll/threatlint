@@ -218,12 +218,15 @@ const PROGRAM_DENY = {
     );
   },
   // rg -L follows links in a short cluster too; -A, -B, -C, -E, -M, -T, -d, -e, -f, -g, -j, -m, -r
-  // and -t take the rest of a cluster as their value ("rg -eL" searches for L).
+  // and -t take the rest of a cluster as their value ("rg -eL" searches for L). -z and
+  // --search-zip start a decompressor for each compressed file, found through PATH; --debug and
+  // --trace print the paths of ignore files above the root (rg takes no abbreviation).
   rg: rest =>
     rest.some(
       arg =>
         /^(?:--(?:pre|hostname-bin)|--no-ignore|--follow|-L$)/.test(arg) ||
-        clusterHas(arg, 'L', 'ABCEMTdefgjmrt'),
+        /^--(?:search-zip|debug|trace)(?:=|$)/.test(arg) ||
+        clusterHas(arg, 'Lz', 'ABCEMTdefgjmrt'),
     ),
   // grep -R and every abbreviation of --dereference-recursive follow links, and so does BSD grep's
   // -S (macOS); -e, -f, -m, -A, -B, -C, -d and -D take the rest of a cluster as their value.
@@ -379,10 +382,19 @@ function windowsClimbsAboveVolume(root, word) {
 
 // A value attached to a flag is a possible path: --flag=value, or any tail of a short cluster (-fFILE, -nfFILE).
 // The whole argument is one too: after a '--' marker, '--x/../file' is a bare operand.
-function pathOperands(arg) {
+// rg 13 (clap 2) drops every leading '=' of an attached value, rg 14 and later one '=' of a short
+// value and none of a long one, so the value of rg's --file= and --ignore-file= is judged as
+// written, with one leading '=' removed and with every one removed; the tails of a short cluster
+// (rg -f==../x) hold those forms already.
+function pathOperands(arg, program) {
   if (!arg.startsWith('-')) return [arg];
-  if (arg.startsWith('--'))
-    return arg.includes('=') ? [arg, arg.slice(arg.indexOf('=') + 1)] : [arg];
+  if (arg.startsWith('--')) {
+    if (!arg.includes('=')) return [arg];
+    const value = arg.slice(arg.indexOf('=') + 1);
+    return program === 'rg' && /^--(?:file|ignore-file)=/.test(arg)
+      ? [arg, value, value.replace(/^=/, ''), value.replace(/^=+/, '')]
+      : [arg, value];
+  }
   return [arg, ...Array.from({ length: Math.max(0, arg.length - 2) }, (_, i) => arg.slice(i + 2))];
 }
 
@@ -395,7 +407,7 @@ function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name to
   // every program but the Windows find.exe, which expands it itself and gets none (PROGRAM_DENY).
-  const operands = args.flatMap(pathOperands).filter(Boolean);
+  const operands = args.flatMap(arg => pathOperands(arg, program)).filter(Boolean);
   // On Windows every word and attached value is read first, on its text alone: a share, namespace
   // or device word is refused before any file-system call could open it, and every check below
   // runs on the path a Win32 program opens (form) and on the parts as written (walk), so the check

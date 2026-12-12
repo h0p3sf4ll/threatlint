@@ -876,6 +876,20 @@ ends in `L`, and with the option sentence, before them, for one that ends in
 costs `-false` and `-fstype` written first without a start point
 (`find . -false` runs).
 
+The Workbench refuses rg's `-z` (alone or in a short cluster before a letter
+that takes a value) and `--search-zip`, which start a decompressor for each
+compressed file, found through `PATH`, and `--debug` and `--trace`, which
+print the paths of ignore files above the root, each also with `=value` (rg
+takes no abbreviation). The reply is the option sentence, before any path
+check, and the rule reads every word, so `rg -e -z src`, whose `-z` is the
+pattern, is refused too. rg 13 (clap 2, the rg Ubuntu 22.04 and Debian 12
+install) drops every leading `=` of an attached value, rg 14 and later one
+`=` of a short value and none of a long one, so the value of rg's `--file=`
+and `--ignore-file=` is judged as written, with one leading `=` removed and
+with every leading `=` removed, and an outside path in any of them gets the
+outside sentence (`rg --file==../x`); the tails of a short cluster hold those
+forms already (`rg -f==../x`). The command line runs no `rg`.
+
 On every system a word that starts with `-` is tested for being a path by the
 test every other word gets, and one that is a path gets the same checks,
 after `--` (where it is an operand the program opens) and before it. In the
