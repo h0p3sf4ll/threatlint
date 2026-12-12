@@ -1013,8 +1013,8 @@ reads there (git resolves each folder of an absolute one and answers
 `git ls-files ::/x/y/z` told). Every word that starts with a colon also gives
 the part after each later colon (`git log -L :<funcname>:<path>` names the
 path after the second one; the command line judges the value of `-L` and of
-`-qL` by this rule first, then refuses every word that starts with `-L` as an
-unsafe option).
+`-qL` by this rule first, then refuses every word that starts with `-L` or
+with `-q` before `L` as an unsafe option).
 Each part is judged once, however many words give it, and words that hold
 more than 64 colons in all are refused with the outside refusal before any
 part is built: each part costs a walk of the file system, a word of

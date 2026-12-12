@@ -764,6 +764,10 @@ _GIT_COLON_LIMIT = 64
 # -L, also after -q in one short-option cluster (-qL); their own options hold no other short one and
 # no long spelling of -L. git grep's -L takes no value, and git blame's names no path.
 _LINE_RANGE_SUBCOMMANDS = frozenset({"log", "show"})
+# Their -L after one or more -q in one cluster (-qL, -qqL) is git's -L, so the command line refuses
+# such a word as an unsafe option where it refuses every word that starts with -L
+# (_BLOCKED_OPTION_PREFIXES, in _validated_bash); the colon rule has judged its value first.
+_GIT_QUIET_LINE_RANGE = re.compile(r"-q+L")
 
 
 def _git_colon_words(words: list[str], subcommand: str = "") -> list[str]:
@@ -1165,9 +1169,12 @@ def _validated_bash(repo_root: str, command: str) -> list[str]:
     # (a drive path given after "--" included) is refused before anything outside is looked up, as
     # the Workbench's verifyCommandPaths judges them.
     _check_git_colon_parts(repo_root, args)
+    line_ranges = args[0] == "git" and len(args) > 1 and args[1] in _LINE_RANGE_SUBCOMMANDS
     for argument in args[1:]:
         _check_symlink_following(args[0], argument)
         _check_file_list_option(args[0], argument)
+        if line_ranges and _GIT_QUIET_LINE_RANGE.match(argument):
+            raise ValueError(_UNSAFE_OPTION)
         _check_bash_argument(repo_root, argument, args[0])
     _check_git_grep_pager(args)
     _check_git_blame_files(repo_root, args)

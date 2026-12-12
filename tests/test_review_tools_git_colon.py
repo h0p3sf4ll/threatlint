@@ -962,8 +962,36 @@ def test_given_git_logs_l_after_q_in_one_cluster_whose_path_is_outside_the_folde
             assert _verdict(folder.repo, command) == "outside", command
 
 
+def test_given_git_logs_or_git_shows_l_after_one_or_more_q_in_one_cluster_with_a_range_of_a_file_in_the_folder_existing_or_not_when_validated_then_the_unsafe_option_refusal_answers_as_for_every_l_word(
+    folder,
+):
+    for subcommand in ("log", "show"):
+        for word in ("-qL1,2:src/a.txt", "-qqL1,2:src/a.txt", "-qL1,2:src/nothere.txt"):
+            command = f"git {subcommand} {word}"
+            assert _verdict(folder.repo, command) == "option", command
+        for words in ("-qL 1,2:src/a.txt", "-qqL :main:src/a.txt", "-qL '/re/,+1:src/a.txt'"):
+            command = f"git {subcommand} {words}"
+            assert _verdict(folder.repo, command) == "option", command
+
+
+def test_given_git_logs_l_after_q_in_one_cluster_whose_path_is_outside_the_folder_when_validated_then_the_outside_refusal_answers_first_as_the_colon_rule_judges_its_value(
+    folder,
+):
+    outside = _slashed(folder.top / "outside" / "secret.txt")
+    for command in (f"git log -qL1,2:{outside}", f"git show -qL '1,2:{outside}'"):
+        assert _verdict(folder.repo, command) == "outside", command
+
+
+def test_given_git_grep_l_after_q_in_one_cluster_or_git_log_q_alone_when_validated_then_it_runs_as_before(
+    folder,
+):
+    for command in ("git grep -qL pattern", "git grep -qL -e pattern", "git log -q --oneline"):
+        assert _verdict(folder.repo, command) == "runs", command
+
+
 def test_given_git_words_inside_the_folder_that_hold_64_colons_in_all_and_git_logs_l_after_q_with_a_range_in_the_folder_when_validated_then_the_outside_refusal_answers_as_the_colons_of_ls_value_count(
     folder,
 ):
-    assert _verdict(folder.repo, f"git log {_honest_words(63)} -qL1,2:src/a.txt") == "runs"
+    # Within the bound the -qL word is refused as an unsafe option, as every -L word is.
+    assert _verdict(folder.repo, f"git log {_honest_words(63)} -qL1,2:src/a.txt") == "option"
     assert _verdict(folder.repo, f"git log {_honest_words(64)} -qL1,2:src/a.txt") == "outside"
