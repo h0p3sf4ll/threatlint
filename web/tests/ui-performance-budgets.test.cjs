@@ -104,8 +104,9 @@ describe('Feature: the activity log reads its streaming entry back only to trunc
 });
 
 describe('Feature: a finding-triage replay summarises the run and follows its log once', () => {
-  // A page with the run view, counting summaries (each rebuilds #fpreview-counts) and the log
-  // height reads a browser answers with a layout.
+  // A page with the run view, counting summaries (each sets the progress bar's maximum; the
+  // counts line is redrawn only when its words change) and the log height reads a browser
+  // answers with a layout.
   function page(entries = new Map()) {
     const document = createDocument({ autoCreate: true });
     const root = document.createElement('main');
@@ -133,11 +134,11 @@ describe('Feature: a finding-triage replay summarises the run and follows its lo
     });
     const run = window.ThreatlintFpRun.create(root);
     const counted = { summaries: 0, heightReads: 0 };
-    const counts = mounted('fpreview-counts');
-    const rebuild = counts.replaceChildren.bind(counts);
-    counts.replaceChildren = (...nodes) => {
-      counted.summaries++;
-      rebuild(...nodes);
+    const bar = mounted('fpreview-progress');
+    const set = bar.setAttribute.bind(bar);
+    bar.setAttribute = (name, value) => {
+      if (name === 'aria-valuemax') counted.summaries++;
+      set(name, value);
     };
     const log = mounted('fpreview-run-log');
     Object.defineProperty(log, 'scrollHeight', {

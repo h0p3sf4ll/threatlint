@@ -216,9 +216,9 @@ function createAvitReview({ cli, store, reports, override, cleanup }) {
   }
 
   /**
-   * The write-back of one reviewed AVIT, run inside the batch's single write-back slot and without a signal: once
-   * ServiceNow writes start they finish, so an AVIT is never left half-updated. Resolves the AVIT, records each
-   * action, then opens the fix PR for a ready true positive. Returns the final step.
+   * The write-back of one reviewed AVIT, run in the Workbench's single update lane (shared by every review set) and
+   * without a signal: once ServiceNow writes start they finish, so an AVIT is never left half-updated. Resolves the
+   * AVIT, records each action, then opens the fix PR for a ready true positive. Returns the final step.
    */
   async function publishResolution({
     avit,

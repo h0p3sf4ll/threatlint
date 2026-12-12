@@ -22,9 +22,10 @@
     <!-- 2. Vendor: Markdown and the sanitizer every Markdown view goes through. -->
     <script src="/vendor/marked.js" defer></script>
     <script src="/vendor/purify.js" defer></script>
-    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the false-positive run view, the activity log, polling and paging, and the review-builder controls. -->
+    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the review-set run views (ServiceNow, then DefectDojo and SonarQube), the activity log, polling and paging, and the review-builder controls. -->
     <script src="/ui-kernel.js" defer></script>
     <script src="/fpreview-run.js" defer></script>
+    <script src="/scanner-run.js" defer></script>
     <script src="/activity-log.js" defer></script>
     <script src="/poller-pager.js" defer></script>
     <script src="/platform-controls.js" defer></script>
@@ -32,6 +33,7 @@
     <script src="/workbench-integration-settings.js" defer></script>
     <script src="/workbench-false-positives.js" defer></script>
     <script src="/workbench-reports.js" defer></script>
+    <script src="/workbench-review-sets.js" defer></script>
     <script src="/app.js" defer></script>
     <!-- 5. Feature modules, each after the shell and the helpers it uses. -->
     <script src="/operations-shared.js" defer></script>
@@ -94,7 +96,12 @@
           >
         </button>
         <button class="nav-item" data-view="fpreview" aria-controls="view-fpreview">
-          <span class="nav-icon" aria-hidden="true">✓</span>Finding triage
+          <span class="nav-icon" aria-hidden="true">✓</span>Finding triage<span
+            class="nav-count"
+            id="fpreview-nav-count"
+            hidden
+            >0</span
+          >
         </button>
         <div class="sidebar-label">2 · FIX</div>
         <button class="nav-item" data-view="reports" aria-controls="view-reports">
@@ -2777,92 +2784,178 @@
               </p>
             </div>
           </div>
-          <div id="unified-triage"></div>
-          <form id="fpreview-form" class="settings-card fpreview-form">
-            <label for="fpreview-avits"
-              >AVIT, SCTASK, and ISST numbers<span data-tip="fpreview-input"></span
-            ></label>
-            <textarea
-              id="fpreview-avits"
-              rows="4"
-              spellcheck="false"
-              aria-describedby="fpreview-avits-note"
-              placeholder="ISST0012345&#10;SCTASK14120565, SCTASK14120571&#10;AVIT000000092808580; AVIT000000095995078&#10;AVIT000000041277488 SCTASK14120590"
-            ></textarea>
-            <p class="field-note small subtle" id="fpreview-avits-note">
-              Any number of AVITs (AVIT plus 7 to 15 digits, e.g. AVIT000000095938462 or
-              AVIT0042599), catalog tasks (SCTASK plus 7 to 10 digits, e.g. SCTASK14120565), and
-              ISSTs (ISST plus 7 to 15 digits, e.g. ISST0012345), in any mix, separated by commas,
-              spaces, semicolons, or new lines; a pasted list works. Each SCTASK is expanded into
-              the AVITs in its description; each ISST is expanded into the AVITs on its exact
-              repository and branch; an AVIT named more than once is reviewed once. There is no
-              limit on how many AVITs a run reviews. Findings are reviewed concurrently up to the
-              limit below, and each result appears as soon as it is ready. The run keeps going if
-              you leave this page, reload it, or lose the connection: come back to see it exactly
-              where it is. Quitting the Workbench stops it. A SCTASK gets every AVIT report attached
-              and is closed once all its AVITs are decided; an ISST gets only its true-positive
-              reports attached and a comment, and is left open for remediation (Threatlint never
-              closes an ISST). One record failing does not stop the others.
-            </p>
-            <label for="fpreview-concurrency">Parallel reviews</label
-            ><input
-              id="fpreview-concurrency"
-              class="fpreview-concurrency"
-              type="number"
-              min="1"
-              max="8"
-              step="1"
-              value="3"
-              required
-              inputmode="numeric"
-              aria-describedby="fpreview-concurrency-note"
-            />
-            <p class="field-note small subtle" id="fpreview-concurrency-note">
-              Review up to 8 findings at once. Choose 1 for sequential reviews, or lower the limit
-              for local models and provider rate limits. Shared service updates are applied one at a
-              time. Stopping cancels queued and active reviews; updates already underway may finish.
-            </p>
-            <div class="fpreview-outcomes small subtle">
-              <div>
-                <strong>False positive</strong> · PDF report attached to the AVIT only, which is
-                closed (state 3 / substate 3) with “Closed by Threatlint as a false positive, see
-                attached report.”, the Semgrep finding ignored, and for SAST/Secrets the rule tuned
-                once.
-              </div>
-              <div>
-                <strong>True positive</strong> · PDF report attached to the AVIT — and to the ISST
-                when the AVIT came from one — left open with “True positive, see attached report.”
-              </div>
-              <div>
-                <strong>Ambiguous</strong> · PDF report attached, left open with “Ambiguous, see
-                attached report.”
-              </div>
-            </div>
-            <div id="fpreview-setup" class="field-note small" aria-live="polite"></div>
-            <label class="check-row"
-              ><input id="fpreview-fix-pr" type="checkbox" checked /> Open PRs for proposed
-              fixes</label
-            >
-            <p class="field-note small subtle">
-              Uses the configured service account from AWS Parameter Store. True-positive findings
-              with a concrete fix get a pull request against the reviewed branch. Branch-policy
-              reviewers, code owners and the developers who last changed the code are notified.
-            </p>
-            <p class="form-error" id="fpreview-error" role="alert"></p>
-            <div class="settings-actions">
-              <span class="small subtle" id="fpreview-model"
-                >Uses the model chosen in Settings.</span
-              >
-              <div class="input-row">
-                <button class="button secondary hidden" id="fpreview-cancel" type="button">
-                  Stop batch</button
-                ><button class="button primary" id="fpreview-start" type="submit">
-                  Review AVITs
+          <div class="triage-workspace">
+            <aside class="review-sets" id="review-sets" aria-labelledby="review-sets-title">
+              <div class="review-sets-header">
+                <h2 id="review-sets-title">Review sets</h2>
+                <button
+                  class="button primary small-button"
+                  id="review-sets-new"
+                  type="button"
+                  aria-controls="triage-pane"
+                  aria-current="true"
+                >
+                  <span aria-hidden="true">+</span> New review set
                 </button>
               </div>
+              <p
+                class="review-sets-status small"
+                id="review-sets-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <section
+                class="review-sets-group"
+                id="review-sets-running-group"
+                aria-labelledby="review-sets-running-title"
+                hidden
+              >
+                <h3 class="review-sets-group-title" id="review-sets-running-title">
+                  Running · <span id="review-sets-running-count">0</span>
+                </h3>
+                <ul class="review-sets-list" id="review-sets-running"></ul>
+              </section>
+              <section
+                class="review-sets-group"
+                id="review-sets-finished-group"
+                aria-labelledby="review-sets-finished-title"
+                hidden
+              >
+                <div class="review-sets-group-header">
+                  <h3 class="review-sets-group-title" id="review-sets-finished-title">
+                    Finished · <span id="review-sets-finished-count">0</span>
+                  </h3>
+                  <button
+                    class="text-button small"
+                    id="review-sets-clear"
+                    type="button"
+                    aria-label="Clear finished review sets"
+                  >
+                    Clear finished
+                  </button>
+                </div>
+                <ul class="review-sets-list" id="review-sets-finished"></ul>
+              </section>
+              <p class="review-sets-empty small subtle" id="review-sets-empty">
+                No review sets yet. Each list you start, DefectDojo or SonarQube review, scan report
+                you upload and ticket triage becomes a set here, and several can run at once.
+              </p>
+              <p class="review-sets-limits small subtle" id="review-sets-limits"></p>
+            </aside>
+            <div class="triage-pane" id="triage-pane">
+              <div class="review-set-new" id="review-set-new">
+                <div id="unified-triage"></div>
+                <form id="fpreview-form" class="settings-card fpreview-form">
+                  <label for="fpreview-avits"
+                    >AVIT, SCTASK, and ISST numbers<span data-tip="fpreview-input"></span
+                  ></label>
+                  <textarea
+                    id="fpreview-avits"
+                    rows="4"
+                    spellcheck="false"
+                    aria-describedby="fpreview-avits-note"
+                    placeholder="ISST0012345&#10;SCTASK14120565, SCTASK14120571&#10;AVIT000000092808580; AVIT000000095995078&#10;AVIT000000041277488 SCTASK14120590"
+                  ></textarea>
+                  <p class="field-note small subtle" id="fpreview-avits-note">
+                    Any number of AVITs (AVIT plus 7 to 15 digits, e.g. AVIT000000095938462 or
+                    AVIT0042599), catalog tasks (SCTASK plus 7 to 10 digits, e.g. SCTASK14120565),
+                    and ISSTs (ISST plus 7 to 15 digits, e.g. ISST0012345), in any mix, separated by
+                    commas, spaces, semicolons, or new lines; a pasted list works. Each SCTASK is
+                    expanded into the AVITs in its description; each ISST is expanded into the AVITs
+                    on its exact repository and branch; an AVIT named more than once is reviewed
+                    once. There is no limit on how many AVITs a set reviews. Findings are reviewed
+                    concurrently up to the limit below, and each result appears as soon as it is
+                    ready. Each list becomes its own review set, and you can start another while
+                    sets run. A set keeps going if you leave this page, reload it, or lose the
+                    connection: come back to see it exactly where it is. Quitting the Workbench
+                    stops every set. A SCTASK gets every AVIT report attached and is closed once all
+                    its AVITs are decided; an ISST gets only its true-positive reports attached and
+                    a comment, and is left open for remediation (Threatlint never closes an ISST).
+                    One record failing does not stop the others.
+                  </p>
+                  <label for="fpreview-label">Set name (optional)</label
+                  ><input
+                    id="fpreview-label"
+                    type="text"
+                    maxlength="80"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="e.g. Payments sprint findings"
+                    aria-describedby="fpreview-label-note"
+                  />
+                  <p class="field-note small subtle" id="fpreview-label-note">
+                    Names the set in Review sets. Without a name, sets are numbered: Set 1, Set 2,
+                    and so on.
+                  </p>
+                  <label for="fpreview-concurrency">Parallel reviews</label
+                  ><input
+                    id="fpreview-concurrency"
+                    class="fpreview-concurrency"
+                    type="number"
+                    min="1"
+                    max="8"
+                    step="1"
+                    value="3"
+                    required
+                    inputmode="numeric"
+                    aria-describedby="fpreview-concurrency-note"
+                  />
+                  <p class="field-note small subtle" id="fpreview-concurrency-note">
+                    Reviews at once in this set, from 1 to 8; choose 1 for sequential reviews, or
+                    fewer for local models and provider rate limits. All running sets share the
+                    Workbench's review slots, so a set may wait for a free one, and service updates
+                    run one at a time across all sets. Stopping a set cancels its queued and active
+                    reviews; updates already underway may finish.
+                  </p>
+                  <div class="fpreview-outcomes small subtle">
+                    <div>
+                      <strong>False positive</strong> · PDF report attached to the AVIT only, which
+                      is closed (state 3 / substate 3) with “Closed by Threatlint as a false
+                      positive, see attached report.”, the Semgrep finding ignored, and for
+                      SAST/Secrets the rule tuned once.
+                    </div>
+                    <div>
+                      <strong>True positive</strong> · PDF report attached to the AVIT — and to the
+                      ISST when the AVIT came from one — left open with “True positive, see attached
+                      report.”
+                    </div>
+                    <div>
+                      <strong>Ambiguous</strong> · PDF report attached, left open with “Ambiguous,
+                      see attached report.”
+                    </div>
+                  </div>
+                  <div id="fpreview-setup" class="field-note small" aria-live="polite"></div>
+                  <label class="check-row"
+                    ><input id="fpreview-fix-pr" type="checkbox" checked /> Open PRs for proposed
+                    fixes</label
+                  >
+                  <p class="field-note small subtle">
+                    Uses the configured service account from AWS Parameter Store. True-positive
+                    findings with a concrete fix get a pull request against the reviewed branch.
+                    Branch-policy reviewers, code owners and the developers who last changed the
+                    code are notified.
+                  </p>
+                  <p class="form-error" id="fpreview-error" role="alert"></p>
+                  <p
+                    class="field-note small fpreview-overlap"
+                    id="fpreview-overlap"
+                    role="status"
+                  ></p>
+                  <div class="settings-actions">
+                    <span class="small subtle" id="fpreview-model"
+                      >Uses the model chosen in Settings.</span
+                    >
+                    <div class="input-row">
+                      <button class="button primary" id="fpreview-start" type="submit">
+                        Start review set
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+              <div id="fpreview-results" class="fpreview-results" hidden></div>
             </div>
-          </form>
-          <div id="fpreview-results" class="fpreview-results"></div>
+          </div>
         </section>
         <section class="view" id="view-dojoreview" aria-labelledby="dojoreview-title" hidden>
           <div class="page-heading compact">

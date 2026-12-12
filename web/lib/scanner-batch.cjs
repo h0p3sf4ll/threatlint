@@ -9,6 +9,11 @@
  * Nothing is written back during the run. Posting is a separate, explicit call per finding
  * (POST /api/scanners/:tool/resolve with {confirm: true}) that runs `threatlint dojo|sonar resolve --yes`.
  * The checkout is deleted as soon as the report is written.
+ *
+ * A run is a DefectDojo or SonarQube review set (scanner-runs.cjs) or an MCP scanner job (mcp-reviews.cjs). Every run
+ * takes the Workbench's review slots and record claims, shared with ServiceNow sets (avit-batch.cjs): reviews in
+ * progress stay within the slots, and a finding another running set or job holds is reviewed once, then shown in
+ * both (review-claims.cjs).
  */
 
 const fs = require('node:fs');
@@ -21,13 +26,23 @@ const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
 const { runCli } = require('./python-cli.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
-const { mapBounded, batchExecution, checkAbort } = require('./concurrency.cjs');
+const { mapBounded, batchExecution, createReviewSlots } = require('./concurrency.cjs');
+const {
+  createClaims,
+  scannerClaimKey,
+  reviewRecord,
+  stoppedBy,
+  CANCELLED_BEFORE_STARTING,
+} = require('./review-claims.cjs');
 
 const AGENT_ID = 'appsec-fp-reviewer';
 const lastLine = text => String(text).trim().split(/\r?\n/).filter(Boolean).pop() || '';
 const errorOf = result =>
   (lastLine(result.stderr) || lastLine(result.stdout)).replace(/^ERROR:\s*/, '');
 const REFERENCE_HEADING = /^## ((?:DOJO-\d+)|(?:SONAR-(?:HOTSPOT-)?[A-Za-z0-9_-]{6,64}))\b/gm;
+
+// What a set copies from another set's final finding event when it shows that result.
+const MIRRORED_FIELDS = ['stage', 'detail', 'disposition', 'findingId', 'report', 'unverified'];
 
 const DOJO_SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info'];
 const SONAR_TYPES = ['VULNERABILITY', 'BUG', 'CODE_SMELL', 'SECURITY_HOTSPOT'];
@@ -125,7 +140,35 @@ function filterArgs(toolId, filter) {
   return limit ? [...args, '--limit', String(limit)] : args;
 }
 
-function createScannerBatch({ store, reports, override, integrations = {} }) {
+/** The model-run budget once the references are known: none to review is an error, as is going over it. */
+function budgeted(execution, count, searched, label) {
+  if (!count)
+    throw new HttpError(
+      searched
+        ? `The ${label} search returned no findings`
+        : `Enter ${label} references or a filter`,
+    );
+  try {
+    return batchExecution(execution, count);
+  } catch (error) {
+    throw new HttpError(error.message);
+  }
+}
+
+/**
+ * `reviewSlots` (concurrency.cjs createReviewSlots) and `claims` (review-claims.cjs createClaims) are the
+ * Workbench's, shared with every other kind of set. Without them (tests, older callers) the runner makes its own:
+ * `slots` review slots (default THREATLINT_REVIEW_SLOTS) and claims among its own runs.
+ */
+function createScannerBatch({
+  store,
+  reports,
+  override,
+  integrations = {},
+  slots,
+  reviewSlots = createReviewSlots(slots),
+  claims = createClaims(),
+}) {
   const cli = integrations.threatlintCli || runCli;
 
   /** The session that holds scanner-review reports (the checkouts themselves are deleted). */
@@ -287,88 +330,130 @@ function createScannerBatch({ store, reports, override, integrations = {} }) {
     }
   }
 
-  async function run(message, send, controller) {
+  /**
+   * Checks a review before any network, CLI or model work: the tool and its saved connection, the model settings,
+   * the AWS profile, explicit references and the filter, and, when no search adds references, the model-run budget.
+   * A review set calls it to refuse a bad start before the set exists; run() calls it again.
+   */
+  function plan(message) {
     let execution;
     try {
       execution = batchExecution(message.execution);
     } catch (error) {
       throw new HttpError(error.message);
     }
-    checkAbort(controller.signal);
     const toolId = scanners.tool(message.tool).id;
     const spec = scanners.tool(toolId);
     const settings = providerRequest(message);
-    scanners.connection(toolId);
+    const { url } = scanners.connection(toolId);
     if (typeof message.awsProfile === 'string' && message.awsProfile.startsWith('-'))
       throw new HttpError('Invalid AWS profile name');
     const profile =
       typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile)
         ? ['--aws-profile', message.awsProfile]
         : [];
-    const explicit = String(message.references || '').trim()
+    const references = String(message.references || '').trim()
       ? scanners.parseReferences(toolId, message.references)
       : [];
     const filter = filterArgs(toolId, message.filter);
+    if (!filter.length) execution = budgeted(execution, references.length, false, spec.label);
+    return { toolId, spec, settings, url, profile, references, filter, execution };
+  }
+
+  /**
+   * Runs one review. A long one keeps the Mac from idle-sleeping until it ends, as ServiceNow sets do. `context`
+   * ({ runId, name }) is how other sets name this one when they share a finding with it.
+   */
+  async function run(message, rawSend, controller, context = {}) {
+    const release = (integrations.keepAwake || require('./keep-awake.cjs').keepAwake)();
+    const member = claims.join(context);
+    try {
+      return await runQueue(message, rawSend, controller, member);
+    } finally {
+      // However the run ended, whatever it still holds is released, so a set waiting on it takes over.
+      member.leave();
+      release();
+    }
+  }
+
+  async function runQueue(message, rawSend, controller, member) {
+    const { signal } = controller;
+    // The last final event of each finding: what its claim settles with, and proof that none is left without one.
+    const finals = new Map();
+    // Every event carries the time it happened, as ServiceNow set events do.
+    const send = event => {
+      const stamped = { at: new Date().toISOString(), ...event };
+      rawSend(stamped);
+      if (stamped.type === 'scanner_item' && stamped.done) finals.set(stamped.reference, stamped);
+    };
+    const planned = plan(message);
+    const { toolId, spec, settings, url, profile, references: explicit, filter } = planned;
+    let { execution } = planned;
     let found = [];
-    if (filter.length) {
+    // A Stop before or during the search ends the run as stopped, as a Stop during its reviews does, not as failed:
+    // each finding entered by reference ends as cancelled before starting, below.
+    if (filter.length && !signal.aborted) {
       const work = fs.mkdtempSync(path.join(os.tmpdir(), `threatlint-${spec.name}-search-`));
       try {
         const searched = await cli(
           [toolId, 'fetch', ...filter, ...profile, '-o', path.join(work, 'findings.md')],
-          { signal: controller.signal },
+          { signal },
         );
         if (searched.code !== 0)
           throw new HttpError(errorOf(searched) || `The ${spec.label} search failed`, 502);
         found = [
           ...fs.readFileSync(path.join(work, 'findings.md'), 'utf8').matchAll(REFERENCE_HEADING),
         ].map(match => match[1]);
+      } catch (error) {
+        if (!signal.aborted) throw error;
       } finally {
         fs.rmSync(work, { recursive: true, force: true });
       }
     }
     const all = [...new Set([...explicit, ...found])];
-    if (!all.length)
-      throw new HttpError(
-        filter.length
-          ? `The ${spec.label} search returned no findings`
-          : `Enter ${spec.label} references or a filter`,
-      );
-    try {
-      execution = batchExecution(execution, all.length);
-    } catch (error) {
-      throw new HttpError(error.message);
-    }
-    checkAbort(controller.signal);
+    // Only now does a search say how many findings there are; plan() budgeted explicit references alone.
+    if (filter.length && !signal.aborted)
+      execution = budgeted(execution, all.length, true, spec.label);
     send({ type: 'scanner_batch_start', tool: toolId, references: all, execution });
-    const started = new Set();
+    const key = reference => scannerClaimKey(toolId, url, reference);
+    const stopped = stoppedBy(signal);
+    // Findings another set holds are reviewed last: this set does its own work first, and by the time it reaches
+    // those they are usually decided, so it shows that result without waiting.
+    const held = new Set(all.filter(reference => member.holder(key(reference))));
+    const queue = [...all.filter(reference => !held.has(reference)), ...held];
     try {
       await mapBounded(
-        all,
-        async reference => {
-          started.add(reference);
-          await reviewOne(toolId, reference, {
-            settings,
-            message,
-            signal: controller.signal,
+        queue,
+        reference =>
+          reviewRecord(member, key(reference), {
+            item: { type: 'scanner_item', tool: toolId, reference },
+            mirrored: MIRRORED_FIELDS,
+            slots: reviewSlots,
+            signal,
+            stopped,
             send,
-            profile,
-          });
-        },
-        { concurrency: execution.maxConcurrency, signal: controller.signal },
+            final: () => finals.get(reference),
+            // A review posts nothing (posting is resolve(), confirmed per finding), so its error changed nothing in
+            // the tool and may come from this run's own model or AWS profile: a waiting set reviews it itself.
+            retryable: ending => ending.stage === 'error',
+            review: () =>
+              reviewOne(toolId, reference, { settings, message, signal, send, profile }),
+          }),
+        { concurrency: execution.maxConcurrency, signal },
       );
     } catch (error) {
-      if (!controller.signal.aborted) throw error;
+      if (!signal.aborted) throw error;
     }
-    for (const reference of all.filter(reference => !started.has(reference)))
+    for (const reference of all.filter(reference => !finals.has(reference)))
       send({
         type: 'scanner_item',
         tool: toolId,
         reference,
         stage: 'cancelled',
-        detail: 'Cancelled before starting',
+        detail: CANCELLED_BEFORE_STARTING,
         done: true,
       });
-    send({ type: 'scanner_batch_complete', tool: toolId, cancelled: controller.signal.aborted });
+    send({ type: 'scanner_batch_complete', tool: toolId, cancelled: signal.aborted });
   }
 
   /** The explicit second step: `threatlint dojo|sonar resolve --yes` for one reviewed finding, only with {confirm: true}. */
@@ -452,7 +537,7 @@ function createScannerBatch({ store, reports, override, integrations = {} }) {
     };
   }
 
-  return { run, resolve };
+  return { plan, run, resolve, slots: reviewSlots.limit };
 }
 
 module.exports = { createScannerBatch, filterArgs };

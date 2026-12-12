@@ -393,6 +393,7 @@ describe('Feature: pages load only deferred same-origin scripts, the profile fir
         '/vendor/marked.js',
         '/vendor/purify.js',
         '/fpreview-run.js',
+        '/scanner-run.js',
         '/activity-log.js',
         '/platform-controls.js',
         ...modules,

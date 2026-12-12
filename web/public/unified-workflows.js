@@ -252,8 +252,8 @@
     controls.append(upload);
     function choose(value = selector.value) {
       selector.value = value;
+      // #fpreview-results is the review-sets pane: the selected set decides it, not the source.
       for (const [id, panel] of Object.entries(panels)) panel.hidden = id !== value;
-      $('fpreview-results').hidden = value !== 'servicenow';
       form.hidden = !Object.hasOwn(trackers, value);
       upload.hidden = value !== 'report';
       refs.placeholder =

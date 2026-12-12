@@ -12,9 +12,14 @@ function positiveLimit(value, fallback, maximum = 16) {
   return value;
 }
 
-function environmentLimit(name, fallback, maximum = 16) {
-  const value = process.env[name];
-  return value === undefined ? fallback : positiveLimit(Number(value), fallback, maximum);
+/** A limit from the environment (`env`, normally process.env): unset is `fallback`; a value out of range throws, naming it. */
+function environmentLimit(name, fallback, maximum = 16, env = process.env) {
+  const value = env[name];
+  if (value === undefined) return fallback;
+  const limit = Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > maximum)
+    throw new Error(`${name} must be an integer from 1 to ${maximum}`);
+  return limit;
 }
 
 /** The same per-run controls for independent scanner/import work, before model dispatch. */
@@ -82,8 +87,16 @@ async function mapBounded(items, mapper, { concurrency = 4, signal } = {}) {
   return results;
 }
 
-/** FIFO, process-local admission for whole model runs across sockets and workflow types. */
-function createLimiter(limit, maxQueue = 128) {
+/**
+ * FIFO, process-local admission for whole model runs across sockets and workflow types. The returned function also
+ * reports `active` (admitted work still running) and `queued` (work waiting for admission), so a caller can tell
+ * the user why something is waiting before it queues.
+ */
+function createLimiter(
+  limit,
+  maxQueue = 128,
+  { fullMessage = 'Model request queue is full; retry after active reviews finish' } = {},
+) {
   positiveLimit(limit, 4, 64);
   const queue = [];
   let active = 0;
@@ -108,7 +121,7 @@ function createLimiter(limit, maxQueue = 128) {
         });
     }
   }
-  return (work, { signal } = {}) =>
+  const admit = (work, { signal } = {}) =>
     new Promise((resolve, reject) => {
       try {
         checkAbort(signal);
@@ -117,7 +130,7 @@ function createLimiter(limit, maxQueue = 128) {
         return;
       }
       if (queue.length >= maxQueue) {
-        reject(new Error('Model request queue is full; retry after active reviews finish'));
+        reject(new Error(fullMessage));
         return;
       }
       const entry = { work, signal, resolve, reject, abort: null };
@@ -131,6 +144,31 @@ function createLimiter(limit, maxQueue = 128) {
       queue.push(entry);
       drain();
     });
+  return Object.defineProperties(admit, {
+    active: { get: () => active },
+    queued: { get: () => queue.length },
+  });
+}
+
+/**
+ * The review slots every review set shares, FIFO: a limiter that also says its `limit`. `slots` defaults to
+ * THREATLINT_REVIEW_SLOTS (8, or 4 in a hosted per-user worker). A Workbench creates one and hands it to each batch
+ * runner, so ServiceNow, DefectDojo and SonarQube reviews (MCP scanner jobs included) are bounded together.
+ */
+function createReviewSlots(slots) {
+  const limit = positiveLimit(
+    slots,
+    environmentLimit(
+      'THREATLINT_REVIEW_SLOTS',
+      process.env.THREATLINT_PROFILE_WORKER === '1' ? 4 : 8,
+      16,
+    ),
+    16,
+  );
+  const admit = createLimiter(limit, 4096, {
+    fullMessage: 'Too many reviews are waiting; retry after active review sets finish',
+  });
+  return Object.defineProperty(admit, 'limit', { value: limit });
 }
 
 module.exports = {
@@ -140,4 +178,5 @@ module.exports = {
   batchExecution,
   mapBounded,
   createLimiter,
+  createReviewSlots,
 };

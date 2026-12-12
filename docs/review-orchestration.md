@@ -255,8 +255,8 @@ coordination control, not a filesystem lock against another editor or another ap
 | --- | --- | --- |
 | Workbench specialist review pipeline | Dependency graph; now one pipeline-wide model limiter at `execution.maxConcurrency` | Yes, through `run_pipeline` |
 | Workbench conversation/chat | Existing single conversational provider; shared process model admission | No |
-| Workbench scan-import / scanner-review batches | Per-run `execution.maxConcurrency`, default `THREATLINT_BATCH_CONCURRENCY` (3), range 1–8; per-run model budget 64; import queue up to 32 waiting jobs | Independent findings or groups of 20 imported findings; no ensemble |
-| Workbench AVIT review batches | **Parallel reviews** 1–8, default 3; isolated per-finding checkouts and reports; external updates run one at a time | No ensemble; write authorization and idempotency unchanged |
+| Workbench scan-import batches and DefectDojo/SonarQube review sets | Per-run `execution.maxConcurrency`, default `THREATLINT_BATCH_CONCURRENCY` (3), range 1–8; per-run model budget 64; import queue up to 32 waiting jobs; each import can be stopped on its own; DefectDojo and SonarQube sets count toward `THREATLINT_REVIEW_SETS` and take `THREATLINT_REVIEW_SLOTS` review slots with ServiceNow sets | Independent findings or groups of 20 imported findings; no ensemble |
+| Workbench ServiceNow review sets | **Parallel reviews** 1–8, default 3, per set; up to `THREATLINT_REVIEW_SETS` ServiceNow, DefectDojo, and SonarQube sets sharing `THREATLINT_REVIEW_SLOTS` review slots; isolated per-finding checkouts and reports; external updates run one at a time across all sets | No ensemble; write authorization and idempotency unchanged |
 | Python CLI specialist runs | `--targets-file`, `--workers` (1–8), `--max-model-runs` (1–64, default 24); shared Python bounded scheduler | Same-role independent explicit source scopes; separate reports, no automatic partition/ensemble |
 | Python AVIT queue/orchestrator | Existing queue lifecycle and runner behavior | No; not migrated |
 | Sidekick report generation | Existing `--workers`, default 10, clamped 1–32 | No |
@@ -273,19 +273,22 @@ same-turn inspection calls in Threatlint-owned Node/Python API loops (default 4,
 
 ## Control independent findings batches
 
-Finding triage exposes **Parallel reviews** in both Guided and Advanced mode.
-It defaults to **3** and accepts **1–8**. Fetches, checkouts, and model reviews can
-overlap; each finding keeps its own progress and result. Selecting **1** retains
-sequential reviews. ServiceNow, Semgrep, fix PR, and SCTASK/ISST updates
-run one at a time, after the relevant reviews finish. **Stop** cancels queued work
-and active reviews while allowing an external update already in progress to finish.
-The same setting is available as `execution.maxConcurrency` on `run_avit_batch`.
-AVIT lists retain no total finding limit. These limits apply to one Workbench batch;
-separate users and Workbench processes do not share a write queue.
+Finding triage exposes **Parallel reviews** in both Guided and Advanced mode. It defaults
+to **3** and accepts **1–8**, and it bounds one review set: the ServiceNow list being
+started. Fetches, checkouts, and model reviews can overlap; each finding keeps its own
+progress and result. Selecting **1** retains sequential reviews within that set.
+ServiceNow, Semgrep, fix PR, and SCTASK/ISST updates run one at a time across all sets,
+after the relevant reviews finish. **Stop** cancels a set's queued work and active reviews
+while allowing an external update already in progress to finish. The same setting is
+available as `execution.maxConcurrency` on `run_avit_batch`. AVIT lists retain no total
+finding limit. Several sets can run at once under Workbench-wide limits; see
+[Review sets and shared limits](#review-sets-and-shared-limits).
 
 Advanced mode exposes **Parallel reviewers** and **Maximum model runs** in the scan-import,
 DefectDojo review, and SonarQube review forms. These use the same bounded mapper and process
-model admission as the existing runners. For JSON API requests, supply:
+model admission as the existing runners. A DefectDojo or SonarQube review is a review set:
+its **Parallel reviewers** bounds that set, and its finding reviews also wait for the
+Workbench's shared review slots. For JSON API requests, supply:
 
 ```json
 {"execution": {"maxConcurrency": 2, "maxModelRuns": 12}}
@@ -304,6 +307,141 @@ parsing and fail the background job before model calls if over budget. Counts de
 whole review calls, not tokens, currency, or native-client internal calls. Each import
 stores its execution plan in job and report provenance. Posting findings remains a separate
 explicitly authorized operation.
+
+### Review sets and shared limits
+
+A Workbench runs several **review sets** side by side. A ServiceNow set is one
+AVIT/SCTASK/ISST list with its own **Parallel reviews**; a DefectDojo or SonarQube set is
+one review of explicit references, a filter, or both, with its own **Parallel reviewers**
+and model-run budget; a report set is one uploaded scan report or ticket triage import. On
+top of each set's own limit, ServiceNow, DefectDojo, and SonarQube sets share these
+Workbench-wide controls:
+
+| Control | Default | Accepted values and meaning |
+| --- | --- | --- |
+| `THREATLINT_REVIEW_SETS` | `4`, or `2` in a hosted per-user worker | Integer `1–8`; ServiceNow, DefectDojo, and SonarQube sets active at once, counted together. A further start of any of them is refused with code `set_limit` until a set finishes or is stopped |
+| `THREATLINT_REVIEW_SLOTS` | `8`, or `4` in a hosted per-user worker | Integer `1–16`; AVIT reviews and DefectDojo/SonarQube finding reviews in progress across all sets, and across `start_scanner_review` MCP jobs, admitted first come, first served. Each set also stays within its own **Parallel reviews** or **Parallel reviewers** |
+| External update lane | `1`, fixed | ServiceNow resolution and removed-repository closure, fix PRs, Semgrep tuning, SCTASK closure, and ISST summaries from every ServiceNow set; up to 512 updates wait. DefectDojo and SonarQube sets write nothing while they run, so they never use it |
+
+The limits are read when the Workbench starts, and a value out of range stops it with an
+error naming the variable. A hosted gateway passes its own `THREATLINT_REVIEW_SETS` and
+`THREATLINT_REVIEW_SLOTS` to every per-user worker it starts, so one setting applies to each
+user's Workbench; it checks them by the same rule when it starts and refuses to start with a
+value a worker would refuse. A card waiting for a slot or for the update
+lane says so. Model calls inside a slot still pass `THREATLINT_MODEL_CONCURRENCY`, so with
+more slots than model runs, fetches and checkouts continue while reviews wait for the model.
+Report sets keep the scan-import admission: `THREATLINT_BATCH_CONCURRENCY` imports at once
+and up to 32 waiting. **Stop** on an import, or `POST /api/scan-import/:id/cancel`, aborts
+it or removes it from the queue; it ends as `cancelled` and posts nothing. A stop that arrives
+while the finished report is being saved lets that save complete, and the import ends `done`.
+
+A ServiceNow set claims an AVIT, SCTASK, or ISST before working on it, keyed by instance
+and number. The first set to claim a record reviews and updates it; another set that names
+it waits and then reports the same result with `sharedFrom` naming the owner, without a
+second review or update. A set started after the record was decided reviews it again, as
+any rerun does; the sets that were already running when it was decided keep using that
+decision, and never wait on the rerun or review the record again if the rerun stops.
+Claims are always taken before a review slot and a slot before the
+update lane, and a waiting record holds neither, so sets cannot deadlock on each other;
+each set also plans the records another set holds after its own. If the owner stops before
+deciding an AVIT, or fails before its update began (fetch, checkout, model, or report
+errors, which can come from that set's own model, credentials, or AWS profile), the next
+waiting set takes it over and reviews it with its own settings. An error once the update
+began is the AVIT's result in every set, so a partly updated AVIT is never updated twice.
+A waiting set never expands or finalizes a SCTASK or ISST another set holds; if the owner
+stops before finalizing it, including while reading it, the waiting set ends that record as
+skipped and asks for it to be started again in a new set.
+
+DefectDojo and SonarQube sets claim each finding, issue, or hotspot by tool, configured
+server URL, and reference, always before a review slot. A reference another set is reviewing shows `stage:"queued"`
+with `waitingOn` naming the owner, then the owner's final result (stage, disposition,
+`findingId`, and report) with `sharedFrom`, so it is reviewed and reported once. If the
+owner stops before deciding it, or its review fails (nothing is posted during a review), the
+waiting set reviews it itself. Each reference ends with
+exactly one final `scanner_item`. `start_scanner_review` jobs over MCP take the same
+claims.
+
+Claims, slots, and the update lane belong to one Workbench process. Separate hosted users
+(each with their own worker), a stdio MCP server, and Python CLI or CI runs keep their own
+and are not coordinated with each other on the same records. Manual writes in the same
+Workbench, such as the report reader's false-positive closure, Sidekick, posting an
+import, and posting a DefectDojo or SonarQube result, do not consult the claims either.
+
+### Review sets over the WebSocket
+
+Every event of a ServiceNow, DefectDojo, or SonarQube set carries the set's `runId`. A
+client follows ServiceNow sets with these messages:
+
+| Client sends | Server replies |
+| --- | --- |
+| `{"action":"avit_runs_attach"}` | `avit_runs` with `runs` (set summaries, newest first), `limits` (`sets`, `slots`), and `instance`, then one `avit_batch_replay` per active set. Afterwards the socket receives every set's events, plus `avit_run_update` (a changed summary) and `avit_run_removed` (`runId`). Sending it again re-sends the snapshot without a second subscription |
+| `run_avit_batch` with the settings, an optional `label` (up to 80 characters), and an optional `requestId` (up to 64 letters, digits, `_`, or `-`) | `avit_run_created` with `requestId` and `runId`; or `avit_batch_error` with `requestId`, `code`, and `message`, and no `runId` |
+| `{"action":"avit_batch_attach","runId":"…"}` | `avit_batch_replay` with that set's `runId`, `active`, and `events`; `missing:true` when the set is no longer retained |
+| `{"action":"avit_batch_cancel","runId":"…"}` | `avit_batch_cancel_ack` with `runId` and `accepted` |
+| `{"action":"avit_run_dismiss","runId":"…"}` | `avit_run_dismiss_ack` with `runId` and `accepted`; only a finished set can be dismissed |
+
+Without `runId`, `avit_batch_attach` replays the most recently started set, and
+`avit_batch_cancel` stops the only active set and refuses (`accepted:false`) when several
+are running.
+
+`instance` names this run of the Workbench: the same in both families' lists, and new
+whenever the Workbench starts. A set leaves the lists only once it has finished (dismissed,
+or past the retention below) or when the Workbench restarts, so a page that showed a set
+running and no longer finds it listed marks it interrupted only when `instance` changed;
+under the same `instance` the set finished while the page was away, with its outcome no
+longer available. An `avit_batch_replay` for a set the page does not hold is a running set's
+log (`active:true`); the page ignores any other, such as the answer to an attach sent just
+before the set was dismissed.
+
+DefectDojo and SonarQube sets have the parallel `scanner_*` family. Its messages always
+name a set by `runId`:
+
+| Client sends | Server replies |
+| --- | --- |
+| `{"action":"scanner_runs_attach"}` | `scanner_runs` with `runs`, `limits`, and `instance`, then one `scanner_batch_replay` per active DefectDojo or SonarQube set. Afterwards the socket receives every such set's events, plus `scanner_run_update` (a changed summary) and `scanner_run_removed` (`runId`). Sending it again re-sends the snapshot without a second subscription |
+| `run_scanner_batch` with `tool` (`dojo` or `sonar`), explicit `references`, a `filter`, or both, `execution`, the settings, an optional `label`, and an optional `requestId` (both as for `run_avit_batch`) | `scanner_run_created` with `requestId`, `runId`, and `tool`; or `scanner_batch_error` with `requestId`, `tool`, `code`, and `message`, and no `runId` |
+| `{"action":"scanner_batch_attach","runId":"…"}` | `scanner_batch_replay` with that set's `runId`, `active`, and `events`; `missing:true` when the set is no longer retained |
+| `{"action":"scanner_batch_cancel","runId":"…"}` | `scanner_batch_cancel_ack` with `runId` and `accepted` |
+| `{"action":"scanner_run_dismiss","runId":"…"}` | `scanner_run_dismiss_ack` with `runId` and `accepted`; only a finished set can be dismissed |
+
+A scanner set's log starts with `scanner_run_start` (`runId`, `seq`, `label`, `origin`,
+`tool`, the explicit `references`, whether a `filter` was given, `model`, and `execution`).
+`scanner_batch_start` follows with every reference once any filter search has run, then a
+`scanner_item` for each stage of each reference, and `scanner_batch_complete`. A confirmed
+post of a reviewed finding (`POST /api/scanners/:tool/resolve` with the set's `runId`) adds
+`scanner_posted` to that set's log, running or finished, and to every watching socket:
+`runId`, `tool`, `reference`, the outcome `lines` the tool reported, and `at`, never a
+credential. It is recorded only while the set is retained, for the set's tool, and when the
+set's final `scanner_item` for that reference holds the posted report; the response's
+`recorded` says whether it was. Every other retained set of that tool whose final result for
+the reference holds the same report (a set that shared the finding) records the post too, so
+no set offers it again. The post itself does not depend on it. A set
+summary has the same envelope in both families: `runId`, `seq`, `label`, `name`, `kind`
+(`servicenow`, `dojo`, or `sonar`), `origin`, `status`, `active`, `createdAt`,
+`finishedAt`, `input`, `preview`, `total`, `done`, `results`, `shared`, `execution`,
+`model`, and `error`; a ServiceNow summary adds `groups`, and a scanner summary adds
+`posted`, the number of its findings with a recorded post. `label` is the name the user
+gave, cleaned to one visible line of at most 80 characters (`null` when nothing visible is
+left); `name` is `Set N · label`, or `Set N` without one, so a label never passes for
+another set's number. A scanner set's `status` is
+`searching` while its filter search runs, then `running`, `stopping`, `complete`,
+`cancelled`, or `error`; its `results` count `falsePositive`, `truePositive`, `ambiguous`,
+`error`, and `skipped` (stopped before a decision) references. A set stopped during its
+search ends `cancelled`, not `error`: it searches no further, and each explicit reference
+is skipped. `seq` is shared, so **Set 3** names one set whatever its kind.
+
+The logs of running sets share one bound of 200,000 events, however many sets run: past it,
+intermediate stages of records are dropped from the logs, while every final outcome and
+every set-level event is kept. A finished set keeps its log within the finished sets' own
+bounds: the 12 most recently finished sets of every kind and 400,000 events between them.
+Past either, the set that finished first is removed first (`avit_run_removed` or
+`scanner_run_removed`), so a long set started before the others is kept when it finishes
+last. A set that has just finished goes last: if its own log is over the event bound, it
+drops its records' intermediate stages, keeping every final outcome and set-level event.
+
+Closing the socket never stops a set, and the generic `cancel` action stops only the
+connection's own `run_pipeline` review, never a review set. Report sets publish their
+progress as `scan_import_update` messages.
 
 ## Run independent CLI source scopes
 

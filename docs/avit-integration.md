@@ -77,8 +77,8 @@ can be closed; it does not change the ISST state. A partial review or any true
 positive keeps that closure suggestion out of the comment.
 
 Or open **Finding triage** in the Workbench, select **ServiceNow** as the finding
-source, enter an AVIT, SCTASK, or ISST, and choose **Review AVITs** with the configured
-model. Desktop use does not require a Threatlint account; the selected model and
+source, enter an AVIT, SCTASK, or ISST, and choose **Start review set** with the
+configured model. Desktop use does not require a Threatlint account; the selected model and
 connected services still need their own configured access. **These workflows can write to
 ServiceNow and Semgrep**; use records and credentials you are authorized to change.
 
@@ -499,27 +499,37 @@ include that table and its attachments.
 ## Workbench: Finding triage
 
 The Workbench reviews AVITs concurrently, including AVITs expanded from SCTASKs
-and ISSTs (an ISST may name any number). **Parallel reviews** defaults to **3** and
-accepts **1–8**; select **1** to review one finding at a time. There is no total AVIT
-limit. Each review uses its own checkout and report, so a slow finding does not block
-the next available review slot. Within a batch, updates to ServiceNow, Semgrep, and
-fix PRs run one at a time. The run belongs to the Workbench,
-not the page: leaving Finding triage, reloading, closing the tab, or a dropped connection
-does not stop it. Returning, from any tab, replays the run's history and continues with
-live progress. One run is active at a time; **Stop** works from any tab, and quitting the
-Workbench ends the run. The headless CLI (`threatlint avit headless`) has no AVIT limit
+and ISSTs (an ISST may name any number). Each list you start is a **review set**, and
+several sets can run at once, beside DefectDojo and SonarQube sets and scan report and
+ticket imports. **Parallel reviews** caps how many of one set's AVITs are in review at
+once: it defaults to **3** and accepts **1–8**, and **1** reviews that set one finding at
+a time. There is no total AVIT limit. Each review uses its own checkout and report, so a
+slow finding does not block the next available review slot. The slots are shared by
+every ServiceNow, DefectDojo, and SonarQube set in the Workbench
+(`THREATLINT_REVIEW_SLOTS`, default **8**, or **4** in the web app), and up to
+`THREATLINT_REVIEW_SETS` of those sets run at once, counted together (default **4**, or
+**2** in the web app); a start beyond that is refused until a set finishes or is
+stopped. Updates to ServiceNow, Semgrep, and fix PRs, and SCTASK and ISST finalization,
+run one at a time across every set, so two sets never update records or tune rules
+concurrently.
+
+Sets belong to the Workbench, not the page: leaving Finding triage, reloading, closing
+the tab, or a dropped connection does not stop them. Returning, from any tab, lists every
+set, replays each running set's history, and continues with live progress. **Stop** on
+a set's row or header stops that set only, from any tab, and quitting the Workbench ends
+every set. The headless CLI (`threatlint avit headless`) has no AVIT limit
 either; long lists are fetched from ServiceNow in batches. Each card shows fetch, checkout, model review, report, and
 write-back. One failure does not stop the remaining AVITs. Missing repositories
 trigger an ADO removal check before a no-report closure is attempted. A SCTASK is
 closed once its AVITs have non-conservative decisions and reports; an ISST gets its true-positive reports attached
 and a comment and is left open (Threatlint never closes an ISST).
 
-**Stop is not rollback.** Stop prevents queued reviews and updates from starting
-and cancels active review/fetch stages. An external update that has already started
-finishes before the run stops. Network or API failures can still leave partial
-external updates.
+**Stop is not rollback.** Stop prevents the set's queued reviews and updates from
+starting and cancels its active review/fetch stages. An external update that has
+already started finishes before the set stops. Network or API failures can still
+leave partial external updates.
 
-The batch attempts to remove local reports, history entries, and working files even
+Each set attempts to remove local reports, history entries, and working files even
 when a review or external update fails. A failed attachment does not leave a retained
 local review report. Check each result for a successful attachment before relying on
 ServiceNow as the retained copy, and address any reported cleanup warning.
@@ -529,6 +539,30 @@ are heuristically redacted from the generated report (see
 
 The desktop app bundles Python source under `Resources/python`. It chooses an
 interpreter favoring `keyring` (PDF export needs only the standard library); set `THREATLINT_PYTHON` if needed.
+
+### Records in more than one set
+
+Within one set, a record named more than once is reviewed once. Across sets, one set
+works on a record at a time: the first set to claim an AVIT, SCTASK, or ISST reviews
+and updates it, and every other running set that names it waits and then shows that
+result, marked with the set it came from, without a second review or a second
+ServiceNow update. A set started after the record was decided reviews it again, as any
+rerun does; sets that were already running when it was decided keep using that result.
+A waiting record holds no review slot, and each set works through its own
+records first. If the set holding an AVIT stops before deciding it, or fails before its
+ServiceNow update began, the next waiting set takes the AVIT over and reviews it with its
+own model, credentials, and AWS profile. An error once the update began is shown in every
+set, so a partly updated AVIT is not updated again. A SCTASK or ISST is different: when its
+holder stops before finalizing it, the waiting set does not finish it, and the card asks you
+to start that record again in a new set.
+
+This coordination covers one Workbench process. Separate web app users, a stdio MCP
+server, and CLI or CI runs (`/fp-review`, `threatlint run fp-review`,
+`threatlint avit headless`) are not coordinated with the Workbench or with each other,
+so two of them can review and update the same record. Manual writes in the same
+Workbench, such as **Close FP & tune Semgrep…** in the report reader, Sidekick AVIT
+closures, and posting an uploaded report to ServiceNow, do not wait for a set that
+holds the record either. Do not point them at the same records at the same time.
 
 ## Workbench: report reader
 
@@ -706,7 +740,7 @@ not treated as citations.
 | OAuth client | Saved config or AWS Parameter Store → ServiceNow token endpoint |
 | AVIT evidence | ServiceNow → Markdown → reviewer; treat record content as untrusted data |
 | Source | ADO/GitHub → checkout → reviewer/model tools; not just a local-only operation when using a hosted model |
-| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench batches attempt cleanup even after failure |
+| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench review sets attempt cleanup even after failure |
 | Semgrep token | Credential source → Semgrep API and rule publishing |
 | ADO service-account PAT | Configured AWS parameter → runtime memory → Azure DevOps; no local PAT copy |
 | Proposed fix | Reviewed diff → isolated applicability check → separate Azure DevOps or GitHub branch and PR with reviewers notified |

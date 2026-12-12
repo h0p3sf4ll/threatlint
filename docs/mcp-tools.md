@@ -8,7 +8,7 @@ toc_max_heading_level: 3
 
 # MCP tool reference
 
-The full Threatlint server exposes **73 tools** over stdio and Streamable HTTP.
+The full Threatlint server exposes **74 tools** over stdio and Streamable HTTP.
 This reference is generated from the same `tools/list` response clients receive. Custom
 embedders may expose fewer tools when they omit backing services; discover the connected
 server before calling a tool.
@@ -62,7 +62,7 @@ fields record explicit intent; underlying authorization and evidence gates still
 | Conversations | [`ask_question`](#ask_question), [`list_conversations`](#list_conversations), [`get_conversation`](#get_conversation) |
 | Design inputs | [`upload_design_inputs`](#upload_design_inputs), [`remove_design_inputs`](#remove_design_inputs) |
 | Imports and triage | [`import_scan_report`](#import_scan_report), [`list_imports`](#list_imports), [`get_import`](#get_import), [`start_scanner_review`](#start_scanner_review), [`triage_tickets`](#triage_tickets), [`post_import_review`](#post_import_review), [`post_scanner_review`](#post_scanner_review) |
-| ServiceNow batch with write-back | [`start_avit_review`](#start_avit_review), [`get_avit_review`](#get_avit_review), [`cancel_avit_review`](#cancel_avit_review) |
+| ServiceNow review sets with write-back | [`start_avit_review`](#start_avit_review), [`list_avit_reviews`](#list_avit_reviews), [`get_avit_review`](#get_avit_review), [`cancel_avit_review`](#cancel_avit_review) |
 | Runtime | [`start_runtime_scan`](#start_runtime_scan), [`list_runtime_scans`](#list_runtime_scans), [`get_runtime_scan`](#get_runtime_scan), [`cancel_runtime_scan`](#cancel_runtime_scan), [`export_runtime_scan`](#export_runtime_scan), [`start_browser_signin`](#start_browser_signin), [`finish_browser_signin`](#finish_browser_signin) |
 | Findings | [`list_findings`](#list_findings), [`get_finding`](#get_finding), [`ingest_findings`](#ingest_findings), [`sync_reports`](#sync_reports), [`review_finding`](#review_finding), [`resolve_findings`](#resolve_findings), [`correlate_findings`](#correlate_findings), [`get_composite`](#get_composite) |
 | Offline previews | [`preview_composite_servicenow`](#preview_composite_servicenow), [`preview_developer_risk`](#preview_developer_risk) |
@@ -2278,7 +2278,7 @@ Poll a scan-report import and read its report ID and triage status.
 
 ### `start_scanner_review`
 
-Review selected DefectDojo or SonarQube findings with the existing scanner-review workflow. Poll get_review.
+Review selected DefectDojo or SonarQube findings with the existing scanner-review workflow. Poll get_review. The job shares the Workbench review slots with review sets, and a finding a running review set already holds is reviewed once and its result reused.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=true`.
 
@@ -2575,19 +2575,20 @@ Post a completed Finding Review to its exact DefectDojo or SonarQube reference. 
 
 </details>
 
-## ServiceNow batch with write-back
+## ServiceNow review sets with write-back
 
 [Workflow guide and examples](mcp.md#imports-tracker-triage-and-runtime-scans).
 
 ### `start_avit_review`
 
-Review ServiceNow AVIT/SCTASK/ISST references and WRITE BACK results using the existing batch workflow: attach reports, close proven false positives, tune eligible rules and finalize tasks. Optional fix PRs require createFixPr. Explicit write-back authorization is mandatory.
+Start a ServiceNow review set: review AVIT/SCTASK/ISST references and WRITE BACK results using the existing batch workflow: attach reports, close proven false positives, tune eligible rules and finalize tasks. Several sets can run at once; a record another running set already holds is reviewed once and shown in both. Optional fix PRs require createFixPr. Explicit write-back authorization is mandatory.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`, `openWorldHint=true`.
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `references` | string | **Yes** | Min length: 1; Max length: 1048576 |
+| `label` | string | No | Max length: 1024; Optional name shown for this review set: one line; invisible characters are dropped and at most 80 visible characters are kept. |
 | `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
@@ -2606,6 +2607,11 @@ Review ServiceNow AVIT/SCTASK/ISST references and WRITE BACK results using the e
       "type": "string",
       "minLength": 1,
       "maxLength": 1048576
+    },
+    "label": {
+      "description": "Optional name shown for this review set: one line; invisible characters are dropped and at most 80 visible characters are kept.",
+      "type": "string",
+      "maxLength": 1024
     },
     "provider": {
       "type": "string",
@@ -2658,9 +2664,44 @@ Review ServiceNow AVIT/SCTASK/ISST references and WRITE BACK results using the e
 
 </details>
 
+### `list_avit_reviews`
+
+List the ServiceNow review sets in this profile, newest first: running sets and finished sets still retained, each with its status, progress and result counts, plus the Workbench limits on sets and shared review slots. DefectDojo and SonarQube review sets started in the Workbench count toward the set limit but are not listed here.
+
+**MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
+
+| Argument | Type | Required | Defaults and constraints |
+| --- | --- | --- | --- |
+| `offset` | integer | No | Minimum: 0; Maximum: 9007199254740991 |
+| `limit` | integer | No | Minimum: 1; Maximum: 100 |
+
+<details>
+<summary>Full input schema</summary>
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
+```
+
+</details>
+
 ### `get_avit_review`
 
-Poll the current or most recent profile-wide ServiceNow batch. Event offsets are stable; only one batch is retained.
+Poll one ServiceNow review set by runId, or the most recent one without it. Several review sets can run at once; finished sets are retained up to a bound. Event offsets are stable.
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`.
 
@@ -2701,7 +2742,7 @@ Poll the current or most recent profile-wide ServiceNow batch. Event offsets are
 
 ### `cancel_avit_review`
 
-Stop the selected ServiceNow batch; already-admitted external writes and cleanup drain before completion.
+Stop the selected ServiceNow review set; other sets keep running, and already-admitted external writes and cleanup drain before completion. accepted is false when the set already finished.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=false`.
 
