@@ -459,13 +459,15 @@ describe('Feature: the Bash tool path checks count nothing beyond the folder', (
       if (!WINDOWS) return t.skip('the share walk runs on Windows only');
       const made = fixture(t, MODES[0]);
       if (!made) return;
-      made.link(made.outside, path.join(made.outside, 's'));
       const words = Array.from({ length: 105 }, (_, i) =>
         ['..', 'outside', ...Array(32).fill('s'), `x${i}`].join('\\'),
       );
+      // The same words before the link is made: the count may not tell it is there.
+      const before = judged(made.repo, words);
+      made.link(made.outside, path.join(made.outside, 's'));
       const seen = judged(made.repo, words);
       assert.equal(seen.verdict, 'outside');
-      assert.ok(seen.used < 1024, `${seen.used} lookups counted`);
+      assert.deepEqual(seen, before);
     },
   );
 
