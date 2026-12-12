@@ -605,6 +605,36 @@ describe('Feature: PATH keeps only its absolute entries, on either system readin
     assert.equal(windowsSystemFolder(), SYSTEM_FOLDER);
   });
 
+  // libuv splits a PATH value at every ';' and reads a quote at either end of an entry as a quote:
+  // 'C:\Windows;rel\System32' is C:\Windows and a relative rel\System32 for it (CR-205).
+  const SEPARATOR_OR_QUOTE = ['C:\\Windows;rel', 'C:\\Win;dows', 'C:\\Windows"', "C:\\Win'dows"];
+
+  it("Scenario: Given a SystemRoot or windir that holds a ';', '\"' or \"'\" after its drive letter when the System32 folder is chosen then System32 is joined below it as written", () => {
+    for (const value of SEPARATOR_OR_QUOTE) {
+      const joined = `${value}\\System32`;
+      assert.equal(windowsSystemFolder({ SystemRoot: value, windir: 'E:\\W' }), joined, value);
+      assert.equal(windowsSystemFolder({ SystemRoot: value }), joined, value);
+      assert.equal(windowsSystemFolder({ windir: value }), joined, value);
+    }
+  });
+
+  it('Scenario: Given a SystemRoot or windir in quotes when the System32 folder is chosen then it is passed over for windir, else C:\\Windows', () => {
+    for (const value of ['"C:\\Windows"', "'C:\\Windows'"]) {
+      assert.equal(windowsSystemFolder({ SystemRoot: value, windir: 'E:\\W' }), 'E:\\W\\System32');
+      assert.equal(windowsSystemFolder({ SystemRoot: value }), 'C:\\Windows\\System32', value);
+      assert.equal(windowsSystemFolder({ windir: value }), 'C:\\Windows\\System32', value);
+    }
+  });
+
+  it("Scenario: Given SystemRoot 'C:\\Windows' or 'D:/Win' when the System32 folder is chosen then it is below that folder", () => {
+    assert.equal(
+      windowsSystemFolder({ SystemRoot: 'C:\\Windows', windir: 'E:\\W' }),
+      'C:\\Windows\\System32',
+    );
+    assert.equal(windowsSystemFolder({ SystemRoot: 'D:/Win' }), 'D:\\Win\\System32');
+    assert.equal(windowsSystemFolder({ windir: 'D:/Win' }), 'D:\\Win\\System32');
+  });
+
   it('Scenario: Given macOS or Linux when the env is cleaned then only PATH in its own case is cleaned', () => {
     for (const platform of ['darwin', 'linux']) {
       const env = { PATH: '/usr/bin:rel:', Path: 'rel', OTHER: '.' };
