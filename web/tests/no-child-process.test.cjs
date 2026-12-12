@@ -1719,6 +1719,27 @@ describe('Feature: the suite policy names what a test may start and how it decla
     });
   });
 
+  it("Scenario: Given a permitted stub in a folder of this process's PATH when a call spells only its name with an env that has no PATH, then it is allowed on Windows, where libuv searches this process's PATH then, and refused elsewhere", t => {
+    // verdict() only. A child env without PATH makes libuv on Windows look the name up in its own
+    // process's PATH (and hand that PATH to the child); on macOS and Linux libuv searches its
+    // default folders (/usr/bin and /bin), where no stub is.
+    const windows = process.platform === 'win32';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const stub = path.join(base, 'own', windows ? 'made-up-tool.exe' : 'made-up-tool');
+    fs.mkdirSync(path.dirname(stub));
+    fs.writeFileSync(stub, '');
+    fs.chmodSync(stub, 0o755);
+    const run = runGuarded([
+      `guard.permit([${JSON.stringify(stub)}]);`,
+      `process.env.PATH = ${JSON.stringify(path.dirname(stub))};`,
+      `out.noPath = guard.verdict('made-up-tool', [], false, {}, ${JSON.stringify(base)}).refused;`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, { noPath: windows ? [] : ['made-up-tool'] });
+  });
+
   it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-python-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

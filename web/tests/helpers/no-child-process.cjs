@@ -35,7 +35,8 @@
  * KiB may be a copied interpreter, so it is judged by the Python rule, as is a permitted path that
  * has stopped being such a stub by the time it starts. A permitted path also matches a call that
  * spells only its base name when the call's PATH finds that file first, as Node's spawn would (on
- * Windows after the working folder; on macOS and Linux never when the call's env has no PATH): a
+ * Windows after the working folder, and through this process's PATH when the call's env has none,
+ * as libuv searches it then; on macOS and Linux never when the call's env has no PATH): a
  * stub curl first on PATH for code that runs curl by name. restrict(allow) replaces the list for
  * the rest of the process (the render proof allows git only while it reads a commit, then only
  * its browser). verdict(file, args, shell, env, cwd) gives the decision without recording or
@@ -540,8 +541,8 @@ function windowsPathFolders(value) {
  * folder in order (an empty entry is the working folder), the first executable file. Null when
  * there is none, when the name is a path, and on macOS and Linux when the env has no PATH: libuv
  * then searches its default folders (/usr/bin, /bin), where a real program of that name may be.
- * On Windows an env without PATH is searched in the working folder only, which libuv searches
- * first too.
+ * On Windows libuv searches this process's own PATH when the env has none (and hands it to the
+ * child), so such an env is searched in the working folder and then in this process's PATH.
  */
 function resolveOnPath(name, view, cwd) {
   const spelled = String(name);
@@ -550,7 +551,7 @@ function resolveOnPath(name, view, cwd) {
   const value = view.get('PATH');
   if (value === undefined && !windows) return null;
   const folders = windows
-    ? [cwd, ...windowsPathFolders(String(value ?? ''))]
+    ? [cwd, ...windowsPathFolders(String(value ?? process.env.PATH ?? ''))]
     : String(value)
         .split(path.delimiter)
         .map(folder => folder || cwd);
