@@ -1006,7 +1006,18 @@ whatever git makes of it, a search pattern included
 `git grep -n 'http://'`, `git log --grep 'http://x'`; the value attached to
 an option, `--grep=http://x`, is not judged), and on Windows an absolute path
 with a drive letter given to git (`git log -- C:/repo/src/a.txt`) is refused
-for its rooted part, so an agent writes such a path relative to the root.
+for its rooted part, so an agent writes such a path relative to the root. On
+Windows a part that reads as a drive-relative path (a letter and a colon with
+no separator after them) or as a device name is refused on its text too, so a
+search pattern that holds one after a colon is refused there and runs on
+Linux and macOS: `git grep 'root:x:0:0'`, `git grep -n 'nobody:x:'`,
+`git grep 'a:b:c'`, `git grep 'li:a:hover'`, `git grep -n 'ns::a::b'`,
+`git grep -n 'std::a::b'`, `git log --grep 'fix:a:b'` (the value as a word
+of its own), `git grep 'id:con'` and `git grep 'type:aux.x'`. git can read
+each such word as `<revision>:<path>`, and a branch can be named `root`, so
+the rule stays. A pattern given to `-e` as a word of its own is judged as
+well (`git grep -e 'root:x:0:0'` is refused on Windows too); the -e form
+that still runs attaches it: `git grep -e'root:x:0:0'`.
 
 ## Find the right source
 
