@@ -711,9 +711,9 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     the first refused ends the check before anything looks any part up: on Windows a share,
     namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
     share root; on every system one outside the root (_colon_part_inside_on_text). Only then are
-    the parts' links walked: on Windows one that leads to a share first, then on every system one
-    that leads outside the root. The whole word was judged as before. The Workbench's
-    verifyGitColonParts refuses the same."""
+    the parts' links walked, each reading once: on Windows one that leads to a share first, then on
+    every system one that leads outside the root. The whole word was judged as before. The
+    Workbench's verifyGitColonParts refuses the same."""
     if args[0] != "git":
         return
     subcommand = args[1] if len(args) > 1 else ""
@@ -734,6 +734,8 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
         if not _colon_part_inside_on_text(repo_root, form):
             raise ValueError(_OUTSIDE)
         forms.append(form)
+    # Two parts read alike are looked up once: their checks would answer the same again.
+    forms = list(dict.fromkeys(forms))
     if _WINDOWS and any(_windows_link_reaches_share(repo_root, form) for form in forms):
         raise ValueError(_OUTSIDE)
     for form in forms:

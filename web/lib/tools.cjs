@@ -292,26 +292,67 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg) {
 /**
  * Where a program really opens a path: each existing part is resolved, links included, before a
  * following '..' applies, as a POSIX kernel reads it (path.resolve drops 'link/..' on the text).
- * A part that cannot be resolved ends the walk and the rest is read on its text.
+ * A part that cannot be resolved ends the walk and the rest is read on its text. Each part is
+ * looked up with lstat from the folder already resolved, which holds no link, and only a link is
+ * resolved with realpath: what realpath of the whole prefix gives, as Node's realpath keeps a name
+ * that is no link as written (its case and an 8.3 name included), with one lookup a part instead
+ * of one a folder of the prefix. A path written from the drive through the root starts at the
+ * root, the realpath the tool was given, whose own folders hold no link.
  */
 function openedPath(root, arg) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
   const parts = arg.slice(anchor.length).split(process.platform === 'win32' ? /[\\/]/ : '/');
   let current = anchor ? path.resolve(anchor) : root;
+  // The root's names as written, as realpath keeps them.
+  const through = anchor ? throughRoot(root, current, parts) : 0;
+  if (through) current = path.resolve(current, ...parts.slice(0, through));
   for (const [index, part] of parts.entries()) {
-    if (part === '' || part === '.') continue;
+    if (index < through || part === '' || part === '.') continue;
     if (part === '..') {
       current = path.dirname(current);
       continue;
     }
     const next = path.join(current, part);
+    const rest = () => path.resolve(next, ...parts.slice(index + 1));
+    let link;
+    try {
+      link = fs.lstatSync(next).isSymbolicLink();
+    } catch {
+      return rest();
+    }
+    if (!link) {
+      current = next;
+      continue;
+    }
     try {
       current = fs.realpathSync(next);
     } catch {
-      return path.resolve(next, ...parts.slice(index + 1));
+      return rest();
     }
   }
   return current;
+}
+
+/**
+ * How many of `parts`, read from the drive or share root `anchor`, spell the names of `root` (in
+ * any case on Windows, with '' and '.' between them), or 0 when they do not.
+ */
+function throughRoot(root, anchor, parts) {
+  const same =
+    process.platform === 'win32'
+      ? (a, b) => a.toLowerCase() === b.toLowerCase()
+      : (a, b) => a === b;
+  const rootAnchor = path.parse(root).root;
+  if (!same(path.resolve(rootAnchor), anchor)) return 0;
+  const names = root.slice(rootAnchor.length).split(path.sep).filter(Boolean);
+  let matched = 0;
+  for (const [index, part] of parts.entries()) {
+    if (matched === names.length) return index;
+    if (part === '' || part === '.') continue;
+    if (!same(part, names[matched])) return 0;
+    matched += 1;
+  }
+  return matched === names.length ? parts.length : 0;
 }
 
 const WINDOWS_LINK_HOPS = 32;
@@ -420,7 +461,8 @@ function verifyCommandPaths(repoPath, program, args) {
   // Check explicit path-shaped arguments, including non-existent destinations, against symlinks.
   // A wildcard is checked too: execFile expands nothing, so a quoted 'k*' is that literal name to
   // every program but the Windows find.exe, which expands it itself and gets none (PROGRAM_DENY).
-  const operands = args.flatMap(arg => pathOperands(arg, program)).filter(Boolean);
+  // A word given twice is checked once: its checks would answer the same again.
+  const operands = [...new Set(args.flatMap(arg => pathOperands(arg, program)).filter(Boolean))];
   // On Windows every word and attached value is read first, on its text alone: a share, namespace
   // or device word is refused before any file-system call could open it, and every check below
   // runs on the path a Win32 program opens (form) and on the parts as written (walk), so the check
@@ -954,9 +996,10 @@ function colonPathParts(word) {
  * colons in all are refused before any part is built. Every part is then judged on its text alone,
  * and the first refused ends the check before anything looks any part up: on Windows a share,
  * namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
- * share root; on every system one outside the root. Only then are the parts' links walked: on
- * Windows one that leads to a share first, then on every system one that leads outside the root.
- * The whole word is judged as before. agent_tools.py _check_git_colon_parts refuses the same.
+ * share root; on every system one outside the root. Only then are the parts' links walked, each
+ * reading (form and walk) once: on Windows one that leads to a share first, then on every system
+ * one that leads outside the root. The whole word is judged as before. agent_tools.py
+ * _check_git_colon_parts refuses the same.
  */
 function verifyGitColonParts(repoPath, words, subcommand = '') {
   const windows = process.platform === 'win32';
@@ -981,9 +1024,13 @@ function verifyGitColonParts(repoPath, words, subcommand = '') {
       throw new Error('Command path is outside the repository');
     return reading;
   });
+  // Two parts read alike are looked up once: their checks would answer the same again.
+  const distinct = [
+    ...new Map(readings.map(reading => [`${reading.form}\0${reading.walk}`, reading])).values(),
+  ];
   if (
     windows &&
-    readings.some(
+    distinct.some(
       ({ form, walk }) =>
         linkReachesShare(repoPath, form) ||
         ((walk.split(/[\\/]/).includes('..') || path.resolve(repoPath, walk) !== form) &&
@@ -991,7 +1038,7 @@ function verifyGitColonParts(repoPath, words, subcommand = '') {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  for (const { form, walk } of readings) {
+  for (const { form, walk } of distinct) {
     const resolved = path.resolve(repoPath, form);
     const walked = path.resolve(repoPath, walk);
     if (
