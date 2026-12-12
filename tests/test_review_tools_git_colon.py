@@ -156,6 +156,67 @@ LONG_COLON_RUNS = [
 ]
 
 
+# git -L words that name a file in the folder: git log's and git show's -L reads <range>:<path>,
+# git grep's -L is a flag (the files without a match) and git blame's -L takes lines only. The
+# command line refuses every word that starts with "-L" as an unsafe option.
+LINE_RANGES_IN_THE_FOLDER = [
+    "git log -L1,2:src/a.txt",
+    "git log -L 1,2:src/a.txt",
+    "git log '-L1,2:src\\a.txt'",
+    "git log -L :main:src/a.txt",
+    "git log '-L:main:src\\a.txt'",
+    "git log -L '/re/,+1:src/a.txt'",
+    "git log -L '^:main:src/a.txt'",
+    "git grep -L pattern",
+    "git grep -L -e pattern",
+    "git grep -L -e'root:x:0:0'",
+    "git grep -L -e 'root:x:0:0'",
+    "git blame -L 1,2 src/a.txt",
+    "git blame -L :main src/a.txt",
+]
+# On Windows, git words whose part after a colon is a rooted path, or a drive path on another drive
+# than the root's: git reads a rooted path on the root's drive.
+ROOTED_AND_OTHER_DRIVE_WORDS = [
+    "git show HEAD:/x/y",
+    "git log HEAD:/x/y",
+    "git show 'HEAD:\\x\\y'",
+    "git show HEAD:Z:/x/y",
+]
+
+
+def _line_range_words(file: str) -> list[str]:
+    """git log's and git show's -L whose path is a Windows path outside the folder (backslashes):
+    attached, separate and starting with "-", after a function name, rooted, and a range that
+    starts with "-"."""
+    rooted = _rooted(file)
+    return [
+        f"git log '-L1,2:{file}'",
+        f"git log -L '-1,2:{file}'",
+        f"git log '-L:func:{file}'",
+        f"git log '-L:func:{rooted}'",
+        f"git log '-L-1,2:{file}'",
+        f"git show '-L1,2:{file}'",
+    ]
+
+
+def _drive_path_commands(file: str) -> list[str]:
+    """On Windows, git words that name a file by its drive-absolute path (forward slashes): after
+    "--", to git blame and after a revision, in forward slashes and in backslashes, and with the
+    drive letter in lower case."""
+    back = file.replace("/", "\\")
+    lower = file[0].lower() + file[1:]
+    return [
+        f"git log -- {file}",
+        f"git log -- '{back}'",
+        f"git blame {file}",
+        f"git blame '{back}'",
+        f"git show HEAD:{file}",
+        f"git show 'HEAD:{back}'",
+        f"git log -- {lower}",
+        f"git show HEAD:{lower}",
+    ]
+
+
 def _empty_magic_commands(file: str) -> list[str]:
     """git's empty short magic for the absolute path of a file: git's parse_short_magic reads ':',
     a run of '/', '!' and '^' that may be empty, and one optional ':', so '::<path>' is the
@@ -657,3 +718,94 @@ def test_given_a_git_word_of_up_to_8000_characters_that_holds_thousands_of_colon
         took = time.perf_counter() - started
         assert verdict == "outside", command[:40]
         assert took < 1, (command[:40], took)
+
+
+def test_given_git_log_or_git_show_l_with_a_range_of_a_file_in_the_folder_git_grep_l_or_git_blame_l_when_validated_then_the_command_line_refuses_it_as_an_unsafe_option_as_before(
+    folder,
+):
+    for command in LINE_RANGES_IN_THE_FOLDER:
+        assert _verdict(folder.repo, command) == "option", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_log_or_git_show_l_with_a_range_of_a_file_in_the_folder_git_grep_l_or_git_blame_l_when_validated_with_a_forced_reading_then_the_command_line_refuses_it_as_an_unsafe_option_as_before(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    for command in LINE_RANGES_IN_THE_FOLDER:
+        assert _verdict(root, command) == "option", command
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+def test_given_git_log_or_git_show_l_whose_path_is_a_windows_path_outside_a_root_given_as_text_existing_or_not_when_validated_with_a_forced_reading_then_the_command_line_refuses_it_as_an_unsafe_option_or_a_share_as_outside_before_anything_outside_the_folder_is_looked_up(
+    text_reading, windows
+):
+    root = text_reading.force(windows)
+    outside = "C:\\tl-fake\\outside"
+    words = [
+        *_line_range_words(f"{outside}\\secret.txt\\z"),
+        *_line_range_words(f"{outside}\\nothere\\z"),
+        f"git log '-L-1,2:{outside}\\secret.txt\\..'",
+        f"git log '-L-1,2:{outside}\\nothere\\..'",
+    ]
+    for command in words:
+        text_reading.asked.clear()
+        assert _verdict(root, command) == "option", command
+        assert all(_asked_inside(asked, root, windows) for asked in text_reading.asked), (
+            command,
+            text_reading.asked,
+        )
+    share = "git log '-L1,2:\\\\host.invalid\\share\\x'"
+    text_reading.asked.clear()
+    assert _verdict(root, share) == ("outside" if windows else "option")
+    assert all(_asked_inside(asked, root, windows) for asked in text_reading.asked)
+
+
+def test_given_a_git_word_that_names_a_file_outside_a_root_given_as_text_by_its_drive_absolute_path_after_a_revision_or_a_rooted_path_or_another_drive_after_a_colon_when_validated_with_the_windows_reading_forced_then_the_outside_refusal_answers_and_a_word_after_a_revision_before_anything_outside_the_folder_is_looked_up(
+    text_reading,
+):
+    root = text_reading.force(True)
+    for name in ("secret.txt", "nothere.txt"):
+        for command in _drive_path_commands(f"C:/tl-fake/outside/{name}"):
+            text_reading.asked.clear()
+            assert _verdict(root, command) == "outside", command
+            if command.startswith("git show"):
+                assert all(_asked_inside(asked, root, True) for asked in text_reading.asked), (
+                    command,
+                    text_reading.asked,
+                )
+    for command in ("git log -- Z:/x/y", "git blame Z:/x/y"):
+        assert _verdict(root, command) == "outside", command
+    for command in ROOTED_AND_OTHER_DRIVE_WORDS:
+        text_reading.asked.clear()
+        assert _verdict(root, command) == "outside", command
+        assert all(_asked_inside(asked, root, True) for asked in text_reading.asked), (
+            command,
+            text_reading.asked,
+        )
+
+
+@pytest.mark.skipif(not WINDOWS, reason="drive letters are read only on Windows")
+def test_given_a_git_word_that_names_a_file_outside_the_folder_existing_or_not_by_its_drive_absolute_path_when_validated_on_windows_then_the_outside_refusal_answers(
+    folder,
+):
+    for name in ("secret.txt", "nothere.txt"):
+        for command in _drive_path_commands(_slashed(folder.top / "outside" / name)):
+            assert _verdict(folder.repo, command) == "outside", command
+    for command in ROOTED_AND_OTHER_DRIVE_WORDS:
+        assert _verdict(folder.repo, command) == "outside", command
+
+
+def test_given_a_git_word_that_starts_with_a_drive_letter_and_a_colon_when_its_path_parts_are_read_then_the_part_after_the_colon_is_the_rooted_path_on_every_system():
+    assert agent_tools._git_colon_path_parts(["C:/etc/x"]) == ["/etc/x"]
+    assert agent_tools._git_colon_path_parts(["HEAD:C:/etc/x"]) == ["C:/etc/x", "/etc/x"]
+
+
+def test_given_git_show_c_etc_x_a_name_in_a_root_given_as_text_whose_part_after_the_colon_is_the_absolute_path_etc_x_when_validated_with_the_posix_reading_forced_then_the_outside_refusal_answers_before_anything_outside_the_folder_is_looked_up(
+    text_reading,
+):
+    root = text_reading.force(False)
+    assert _verdict(root, "git show C:/etc/x") == "outside"
+    assert all(_asked_inside(asked, root, False) for asked in text_reading.asked), (
+        text_reading.asked
+    )

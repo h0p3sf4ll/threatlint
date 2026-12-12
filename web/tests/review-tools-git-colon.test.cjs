@@ -262,6 +262,59 @@ const LONG_COLON_RUNS = [
 ];
 
 /**
+ * git -L words that name a file in the folder, with the Workbench's verdict on d7c5f464: git log's
+ * and git show's -L reads <range>:<path>, git grep's -L is a flag (the files without a match) and
+ * git blame's -L takes lines only. A tail of a short-option cluster that starts with '/'
+ * (-L1,2:src/a.txt gives /a.txt) and a word that starts with '/' are refused, as before.
+ */
+const LINE_RANGES_IN_THE_FOLDER = [
+  ['git log -L1,2:src/a.txt', 'outside'],
+  ['git log -L 1,2:src/a.txt', 'runs'],
+  [String.raw`git log '-L1,2:src\a.txt'`, 'runs'],
+  ['git log -L :main:src/a.txt', 'runs'],
+  [String.raw`git log '-L:main:src\a.txt'`, 'runs'],
+  ["git log -L '/re/,+1:src/a.txt'", 'outside'],
+  ["git log -L '^:main:src/a.txt'", 'runs'],
+  ['git grep -L pattern', 'runs'],
+  ['git grep -L -e pattern', 'runs'],
+  ["git grep -L -e'root:x:0:0'", 'runs'],
+  ["git grep -L -e 'root:x:0:0'", WINDOWS ? 'outside' : 'runs'],
+  ['git blame -L 1,2 src/a.txt', 'runs'],
+  ['git blame -L :main src/a.txt', 'runs'],
+];
+
+/**
+ * On Windows, git words that name a file by its drive-absolute path (forward slashes): after '--',
+ * to git blame and after a revision, in forward slashes and in backslashes, and with the drive
+ * letter in lower case.
+ */
+function drivePathCommands(file) {
+  const back = file.split('/').join('\\');
+  const lower = file[0].toLowerCase() + file.slice(1);
+  return [
+    `git log -- ${file}`,
+    `git log -- '${back}'`,
+    `git blame ${file}`,
+    `git blame '${back}'`,
+    `git show HEAD:${file}`,
+    `git show 'HEAD:${back}'`,
+    `git log -- ${lower}`,
+    `git show HEAD:${lower}`,
+  ];
+}
+
+/**
+ * On Windows, git words whose part after a colon is a rooted path, or a drive path on another
+ * drive than the root's: git reads a rooted path on the root's drive.
+ */
+const ROOTED_AND_OTHER_DRIVE_WORDS = [
+  'git show HEAD:/x/y',
+  'git log HEAD:/x/y',
+  String.raw`git show 'HEAD:\x\y'`,
+  'git show HEAD:Z:/x/y',
+];
+
+/**
  * A scratch repository with one commit in the test's own temporary folder, and git there with no
  * system configuration, an empty global one of its own and a private HOME.
  */
@@ -733,6 +786,72 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
         assert.equal(reply, OUTSIDE, command.slice(0, 40));
         assert.ok(seconds < 1, `${command.slice(0, 40)}: ${seconds} s`);
       }
+    },
+  );
+
+  it(
+    'Scenario: Given git log or git show -L with a range of a file in the folder, git grep -L or ' +
+      'git blame -L when Bash checks it then the verdict is the one it had before',
+    async t => {
+      const { repo } = fixture(t);
+      for (const [command, expected] of LINE_RANGES_IN_THE_FOLDER)
+        assert.equal(await verdict(repo, command), expected, command);
+    },
+  );
+
+  it(
+    'Scenario: Given a git word that names a file outside the folder, existing or not, by its ' +
+      'drive-absolute path, after a revision, or a rooted path or another drive after a colon, ' +
+      'when Bash checks it on Windows then the outside refusal answers, and a word after a ' +
+      'revision before anything outside the folder is looked up',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('drive letters are read only on Windows');
+        return;
+      }
+      const { top, repo } = fixture(t);
+      for (const name of ['secret.txt', 'nothere.txt'])
+        for (const command of drivePathCommands(slashed(path.join(top, 'outside', name)))) {
+          const result = await verdict(repo, command, { recorded: true });
+          assert.equal(result.verdict, 'outside', command);
+          if (command.startsWith('git show'))
+            assert.deepEqual(result.outside, [], `${command}: ${result.outside}`);
+        }
+      for (const command of ['git log -- Z:/x/y', 'git blame Z:/x/y'])
+        assert.equal(await verdict(repo, command), 'outside', command);
+      for (const command of ROOTED_AND_OTHER_DRIVE_WORDS)
+        assert.deepEqual(
+          await verdict(repo, command, { recorded: true }),
+          { verdict: 'outside', outside: [] },
+          command,
+        );
+    },
+  );
+
+  it(
+    'Scenario: Given a git word that starts with a drive letter and a colon (C:/etc/x) when its ' +
+      'path parts are read then the part after the colon is the rooted path, on every system',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      assert.deepEqual(tools.gitColonPathParts(['C:/etc/x']), ['/etc/x']);
+      assert.deepEqual(tools.gitColonPathParts(['HEAD:C:/etc/x']), ['C:/etc/x', '/etc/x']);
+    },
+  );
+
+  it(
+    'Scenario: Given git show C:/etc/x, a name in the folder whose part after the colon is the ' +
+      'absolute path /etc/x, when Bash checks it on Linux or macOS then the outside refusal ' +
+      'answers before anything outside the folder is looked up',
+    async t => {
+      if (WINDOWS) {
+        t.skip('on Windows C:/etc/x is a drive path');
+        return;
+      }
+      const { repo } = fixture(t);
+      assert.deepEqual(await verdict(repo, 'git show C:/etc/x', { recorded: true }), {
+        verdict: 'outside',
+        outside: [],
+      });
     },
   );
 });
