@@ -46,7 +46,6 @@ function fakes(document, state, answers = {}) {
     servicenowReady: () => false,
     profile: undefined,
     agentById: () => undefined,
-    formatTime: value => String(value),
     FP_REVIEWER: 'appsec-fp-reviewer',
   };
   for (const name of [
@@ -129,7 +128,14 @@ const MODULES = [
     file: 'workbench-reports.js',
     namespace: 'ThreatlintWorkbenchReports',
     factory: 'createReports',
-    returns: ['openReportUrl', 'refreshReports', 'renderReports', 'wireReportReader'],
+    returns: [
+      'openReportUrl',
+      'openRequestedReport',
+      'refreshLibrary',
+      'refreshReports',
+      'showFindings',
+      'wireReportReader',
+    ],
     wire: 'wireReportReader',
     wired: [
       ['refresh-reports', 'click'],
@@ -142,6 +148,19 @@ const MODULES = [
       ['severity-filter', 'change'],
       ['disposition-filter', 'change'],
       ['report-resolve-selected', 'click'],
+      ['findings-filters', 'submit'],
+      ['findings-search', 'input'],
+      ['findings-severity', 'change'],
+      ['findings-disposition', 'change'],
+      ['findings-source', 'change'],
+      ['findings-mine', 'change'],
+      ['findings-report-clear', 'click'],
+      ['findings-more', 'click'],
+      ['library-filters', 'submit'],
+      ['library-search', 'input'],
+      ['library-source', 'change'],
+      ['library-mine', 'change'],
+      ['library-more', 'click'],
     ],
   },
 ];

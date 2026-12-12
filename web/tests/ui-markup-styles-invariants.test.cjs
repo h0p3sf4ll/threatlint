@@ -420,13 +420,9 @@ describe('Feature: only the default view is visible when the page loads', () => 
     );
   });
 
-  const EXPORTS = [
-    'runtime-export-json',
-    'runtime-export-md',
-    'runtime-export-html',
-    'scanimport-download-md',
-    'scanimport-download-pdf',
-  ];
+  // The scan import result has no download links: its report is downloaded from the Report
+  // library on the Findings page (pinned in ui-operations-satellites-invariants).
+  const EXPORTS = ['runtime-export-json', 'runtime-export-md', 'runtime-export-html'];
   for (const id of EXPORTS) {
     it(`Scenario: Given #${id} before any data when read then it is a disabled link`, () => {
       const link = INDEX.byId(id);

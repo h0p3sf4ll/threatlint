@@ -807,10 +807,12 @@ describe('Feature: selectors only scripts can match are still styled', () => {
     ['.settings-nav a', 'unified-workflows.js', "querySelector('.settings-nav').append(link)"],
     ['.fp-status-ok', 'workbench-false-positives.js', 'fp-status-${tone}'],
     ['.fp-status-warn', 'workbench-false-positives.js', 'fp-status-${tone}'],
-    ['.scanimport-disposition-tp', 'scan-import.js', "'TRUE POSITIVE' ? 'tp'"],
-    ['.scanimport-disposition-ambiguous', 'scan-import.js', ": 'ambiguous'}"],
     ['.scanimport-pill-done', 'scan-import.js', 'scanimport-pill-${status}'],
     ['.scanimport-pill-error', 'scan-import.js', 'scanimport-pill-${status}'],
+    // The ServiceNow upload pill of a scan import while queued or uploading, and when not
+    // uploaded (its uploaded tone, is-connected, is also in the markup).
+    ['.operations-pill.is-running', 'scan-import.js', "tone: 'is-running'"],
+    ['.operations-pill.is-failed', 'scan-import.js', "tone: 'is-failed'"],
     ['.tone-good', 'two-shell.js', 'tone-${tone}'],
     ['.tone-warn', 'two-shell.js', 'tone-${tone}'],
     ['.tone-bad', 'two-shell.js', 'tone-${tone}'],
@@ -842,8 +844,12 @@ describe('Feature: disabled export links look disabled', () => {
       [value(runtime, 'opacity'), value(runtime, 'cursor')],
       ['0.35', 'not-allowed'],
     );
-    const imports = ruleWith('styles.css', '.scanimport-actions a[aria-disabled=true]');
-    assert.deepEqual([value(imports, 'opacity'), value(imports, 'cursor')], ['0.4', 'not-allowed']);
+    // The scan import result links to the Findings page instead of offering downloads, so no
+    // rule styles a link there.
+    assert.equal(
+      allRules().some(rule => rule.selector.includes('.scanimport-actions a')),
+      false,
+    );
   });
 });
 

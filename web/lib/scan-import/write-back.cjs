@@ -6,8 +6,10 @@
  * that hands a Semgrep AVIT to the Python CLI's shared Finding Review), the pure planners
  * planServiceNowPost and sonarReportLocation, and createPosting, which builds the post and postScanner
  * that createScanImports exposes. The posts to ServiceNow, DefectDojo and SonarQube run only when post
- * or postScanner is called with confirm: true. reviewSemgrepAvit runs only when resolveAvit hands it a
- * code-scanner false positive: from post, or from POST /api/servicenow/close-false-positive.
+ * or postScanner is called with confirm: true; a ServiceNow post records its outcome, success or
+ * failure, in job.upload (trigger 'manual', see record-upload.cjs) as well as job.servicenow.
+ * reviewSemgrepAvit runs only when resolveAvit hands it a code-scanner false positive: from post, or
+ * from POST /api/servicenow/close-false-positive.
  */
 
 const fs = require('node:fs');
@@ -23,6 +25,7 @@ const { dispositionState } = require('../finding-disposition.cjs');
 const { runCli, errorOf } = require('../python-cli.cjs');
 const { resolveOutcome } = require('../avit-review-policy.cjs');
 const { fail } = require('./vocabulary.cjs');
+const { trackUpload, isLiveUpload, uploadRecords, listOf } = require('./record-upload.cjs');
 
 // ── AVIT mapping ─────────────────────────────────────────────────────────────
 
@@ -323,6 +326,29 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   };
 }
 
+const SUMMARY_PREFIX = /^The one-page summary could not be generated, so nothing was posted: /;
+
+/**
+ * The summary-render step of a post to `record`: the AVIT's one-page summary could not be produced, so
+ * nothing was sent to it. The error names the record and the step like the ServiceNow step errors.
+ */
+function summaryRenderFailure(error, record) {
+  const cause = String(error?.message || 'no output')
+    .replace(SUMMARY_PREFIX, '')
+    .replace(/\.+$/, '');
+  const reason = `the one-page summary could not be rendered, so nothing was uploaded (${cause}). Check that Python 3 is installed (or set THREATLINT_PYTHON), then retry.`;
+  return Object.assign(
+    new HttpError(
+      `Could not upload the report to ${record}: ${reason}`,
+      Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
+        ? error.status
+        : 500,
+    ),
+    { record, step: 'summary-render', reason },
+    typeof error?.code === 'string' ? { code: error.code } : {},
+  );
+}
+
 /**
  * What a ServiceNow post of a finished import does, decided before anything is read or sent. It refuses,
  * in this order: an unconfirmed body (400), an unfinished job (409), a body with both a ticket number and
@@ -385,93 +411,122 @@ function sonarReportLocation(reportUrl, title, document) {
  * and integrations.fetchImpl is the tracker transport.
  */
 function createPosting({ jobFor, update, reports, integrations }) {
-  /** Attach the report after confirmation. AVITs retain the reviewed verdict workflow. */
+  /**
+   * Attach the report after confirmation. AVITs retain the reviewed verdict workflow. Once the body is
+   * planned and its mapping checked, job.upload records the attempt, and its outcome per record (an
+   * error included) before the answer or the error goes back.
+   */
   async function post(id, body = {}) {
     const job = jobFor(id);
     const { number, attachmentOnly, mapping } = planServiceNowPost(job, body);
-    const located = job.reportId && reports.find(job.reportId);
-    if (!located) fail('The triage report is no longer available', 404);
-    const { report } = located;
+    if (isLiveUpload(job.upload))
+      fail(
+        `The report is still being uploaded to ${listOf(uploadRecords(job))}; post once that upload finishes`,
+        409,
+      );
     const attachmentNumber = attachmentOnly
       ? number
       : !job.findings.length && typeof mapping === 'string'
         ? mapping
         : null;
-    const document = reportDocument(report);
-    if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
-    const credentials = servicenow.validateCredentials(body.servicenow);
-    if (attachmentNumber) {
-      const action = await servicenow.attachReview(credentials, attachmentNumber, report, {
-        fetchImpl: integrations.fetchImpl,
+    const targets = attachmentNumber ? null : avitTargets(mapping, job.findings);
+    const numbers = attachmentNumber ? [attachmentNumber] : targets.map(target => target.avit);
+    const tracker = trackUpload(job, update, { trigger: 'manual', numbers });
+    try {
+      const located = job.reportId && reports.find(job.reportId);
+      if (!located) fail('The triage report is no longer available', 404);
+      const { report } = located;
+      const document = reportDocument(report);
+      if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
+      const credentials = servicenow.validateCredentials(body.servicenow, {
+        record: listOf(numbers),
       });
-      update(job, {
-        number: attachmentNumber,
-        servicenow: { postedAt: Date.now(), ok: true, actions: [action] },
-      });
-      return { ok: true, actions: [action] };
-    }
-    const targets = avitTargets(mapping, job.findings);
-    const content = fs.readFileSync(document.path);
-    const actions = [];
-    for (const target of targets) {
-      const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
-      try {
-        const files = [
-          { name, content, type: document.type },
-          await onePager.attachment(report.mdPath, name, {
-            avit: target.avit,
-            findingId: target.findings[0],
-          }),
-        ];
-        const result = await servicenow.resolveAvit(
-          credentials,
-          target.avit,
-          { disposition: target.disposition, unverified: target.unverified, files },
-          {
-            fetchImpl: integrations.fetchImpl,
-            reviewSemgrep: avit =>
-              reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
-          },
-        );
-        const attached = result.attachments
-          .map(item => `${item.name}${item.alreadyAttached ? ' (already attached)' : ''}`)
-          .join(', ');
-        const detail =
-          result.detail ||
-          (result.action === 'closed'
-            ? `Attached ${attached}; closed as false positive${result.substateNote ? ` (${result.substateNote})` : ''}`
-            : result.action === 'noted'
-              ? `Attached ${attached}; ${target.disposition} work note added; left open`
-              : `Attached ${attached}; ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?)`);
-        actions.push({ ...result, number: target.avit, detail, findings: target.findings });
-      } catch (error) {
-        // One AVIT: its error is the response. Several: each outcome is reported, so a partial post is never hidden.
-        if (targets.length === 1) throw error;
-        actions.push({
-          avit: target.avit,
-          number: target.avit,
-          action: error.code === 'avit_review_blocked' ? 'blocked' : 'error',
-          disposition: target.disposition,
-          findings: target.findings,
-          detail: error.message,
-          error: error.message,
-          ...(error.code ? { code: error.code } : {}),
+      if (attachmentNumber) {
+        tracker.uploading(attachmentNumber);
+        const action = await servicenow.attachReview(credentials, attachmentNumber, report, {
+          fetchImpl: integrations.fetchImpl,
+          source: job.source,
         });
+        tracker.succeeded(attachmentNumber, action);
+        tracker.finish({
+          number: attachmentNumber,
+          servicenow: { postedAt: Date.now(), ok: true, actions: [action] },
+        });
+        return { ok: true, actions: [action] };
       }
+      const content = fs.readFileSync(document.path);
+      const actions = [];
+      for (const target of targets) {
+        const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
+        tracker.uploading(target.avit);
+        try {
+          let summary;
+          try {
+            summary = await onePager.attachment(report.mdPath, name, {
+              avit: target.avit,
+              findingId: target.findings[0],
+            });
+          } catch (error) {
+            throw summaryRenderFailure(error, target.avit);
+          }
+          const files = [{ name, content, type: document.type }, summary];
+          const result = await servicenow.resolveAvit(
+            credentials,
+            target.avit,
+            { disposition: target.disposition, unverified: target.unverified, files },
+            {
+              fetchImpl: integrations.fetchImpl,
+              source: job.source,
+              reviewSemgrep: avit =>
+                reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
+            },
+          );
+          const attached = result.attachments
+            .map(item => `${item.name}${item.alreadyAttached ? ' (already attached)' : ''}`)
+            .join(', ');
+          const detail =
+            result.detail ||
+            (result.action === 'closed'
+              ? `Attached ${attached}; closed as false positive${result.substateNote ? ` (${result.substateNote})` : ''}`
+              : result.action === 'noted'
+                ? `Attached ${attached}; ${target.disposition} work note added; left open`
+                : `Attached ${attached}; ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?)`);
+          actions.push({ ...result, number: target.avit, detail, findings: target.findings });
+          tracker.succeeded(target.avit, { ...result, detail });
+        } catch (error) {
+          tracker.failed(target.avit, error);
+          // One AVIT: its error is the response. Several: each outcome is reported, so a partial post is never hidden.
+          if (targets.length === 1) throw error;
+          actions.push({
+            avit: target.avit,
+            number: target.avit,
+            action: error.code === 'avit_review_blocked' ? 'blocked' : 'error',
+            disposition: target.disposition,
+            findings: target.findings,
+            detail: error.message,
+            error: error.message,
+            ...(error.code ? { code: error.code } : {}),
+          });
+        }
+      }
+      const ok = actions.every(
+        action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+      );
+      tracker.finish({
+        avit: mapping,
+        number: null,
+        servicenow: {
+          postedAt: Date.now(),
+          ok,
+          actions: actions.map(({ sysId, ...action }) => action),
+        },
+      });
+      return { ok, actions };
+    } catch (error) {
+      tracker.failRemaining(error);
+      tracker.finish();
+      throw error;
     }
-    const ok = actions.every(
-      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
-    );
-    update(job, {
-      avit: mapping,
-      number: null,
-      servicenow: {
-        postedAt: Date.now(),
-        ok,
-        actions: actions.map(({ sysId, ...action }) => action),
-      },
-    });
-    return { ok, actions };
   }
 
   /**

@@ -644,58 +644,112 @@ async function openReader(report, options = {}) {
   return f;
 }
 
+/** A report of the library (GET /api/library/reports) as the desktop lists it: the viewer's own. */
+const LIBRARY_REPORT = {
+  id: 'r1',
+  title: 'Code review',
+  label: 'Code review',
+  agentId: 'appsec-code-reviewer',
+  sourceKind: 'agent-review',
+  sourceLabel: 'Code review',
+  workspace: 'payments-api',
+  createdAt: Date.parse('2026-01-01T00:00:00.000Z'),
+  findingCount: 2,
+  owner: null,
+  mine: true,
+  formats: { md: true, pdf: true, docx: false },
+  mdUrl: '/api/library/reports/r1/md',
+  pdfUrl: '/api/library/reports/r1/pdf',
+  docxUrl: null,
+  previewUrl: '/api/report/r1/json',
+  sessionId: 's1',
+  upload: null,
+  quality: { status: 'needs-review', issueCount: 2 },
+};
+
 describe('Feature: the report library lists saved reports or offers the example', () => {
   it(
-    'Scenario: Given no workspace and then an empty workspace, when the library renders, then ' +
-      'it explains what to do and offers the sample report',
+    'Scenario: Given an empty library, when the Findings page opens, then both the findings ' +
+      'table and the Report library explain what to do and offer the sample report',
     async () => {
-      const none = await bootShell();
-      assert.match(
-        none.node('report-list').textContent,
-        /Open a repository to access its saved reports/,
-      );
-      const empty = await bootShell({ sessions: [SESSION], lastSession: 's1' });
-      assert.match(empty.node('report-list').textContent, /Run a specialist to create your first/);
+      const empty = await bootShell({ sessions: [SESSION], lastSession: 's1', hash: '#reports' });
+      assert.match(empty.node('report-list').textContent, /Run a specialist from Review code/);
+      assert.match(empty.node('report-list').textContent, /saved on this computer/);
       assert.equal(
         buttonsIn(empty.node('report-list'), 'See a sample findings report ↗').length,
         1,
       );
+      assert.equal(empty.node('findings-empty').hidden, false);
+      assert.match(empty.node('findings-empty').textContent, /No findings yet\./);
+      assert.equal(empty.node('findings-table').hidden, true);
+      assert.equal(empty.node('report-nav-count').textContent, '0');
       assert.equal(empty.node('stat-reports-note').textContent, 'Ready when you are');
     },
   );
 
   it(
-    'Scenario: Given saved reports, when the library renders, then each card shows its counts, ' +
-      'formats and warnings and links its downloads, and the counters add up the findings',
+    'Scenario: Given saved reports, when the library renders, then each card shows its ' +
+      'source, workspace, finding count and warnings and links its downloads, the nav counts ' +
+      'every finding of the library and the Review code stats count the open workspace',
     async () => {
       const reports = [
-        { ...REPORT, hasPdf: true, findings: [{}, {}], quality: { issues: ['a', 'b'] } },
+        LIBRARY_REPORT,
         {
-          ...REPORT,
+          ...LIBRARY_REPORT,
           id: 'r9',
           title: 'Docx',
-          pdfUrl: undefined,
-          docxUrl: '/api/r9/docx',
-          hasDocx: true,
-          findings: [],
+          sourceKind: 'scan-import',
+          sourceLabel: '',
+          findingCount: 0,
+          formats: { md: true, pdf: false, docx: true },
+          mdUrl: '/api/library/reports/r9/md',
+          pdfUrl: null,
+          docxUrl: '/api/library/reports/r9/docx',
+          quality: { status: 'pass', issueCount: 0 },
         },
       ];
-      const f = await bootShell({ sessions: [SESSION], lastSession: 's1', reports });
+      const facets = { reports: 2, findings: 7, mine: { reports: 2, findings: 7 } };
+      const f = await bootShell({
+        sessions: [SESSION],
+        lastSession: 's1',
+        reports: [{ ...REPORT, findings: [{}] }],
+        library: { reports, facets },
+        hash: '#reports',
+      });
       const cards = f.node('report-list').children;
       assert.equal(cards.length, 2);
-      assert.match(cards[0].textContent, / · 2 parsed findings · Markdown \+ PDF/);
+      assert.match(
+        cards[0].textContent,
+        /^TLCode reviewCode review · payments-api · .+ · 2 findings/,
+      );
       assert.match(cards[0].textContent, /2 format items need review/);
-      assert.match(cards[1].textContent, / · 0 parsed findings · Markdown \+ Word/);
-      const links = descendants(cards[0], item => item.localName === 'a');
+      assert.match(cards[1].textContent, /Scan report upload · payments-api · .+ · 0 findings/);
+      const links = card => descendants(card, item => item.localName === 'a');
       assert.deepEqual(
-        links.map(link => [link.textContent, link.href]),
+        links(cards[0]).map(link => [link.textContent, link.href, link.getAttribute('aria-label')]),
         [
-          ['↓ Markdown', '/api/report/r1/md'],
-          ['↓ PDF', '/api/report/r1/pdf'],
+          ['↓ Markdown', '/api/library/reports/r1/md', 'Download Code review as Markdown'],
+          ['↓ PDF', '/api/library/reports/r1/pdf', 'Download Code review as PDF'],
         ],
       );
-      assert.equal(f.node('stat-reports').textContent, '2');
-      assert.equal(f.node('report-nav-count').textContent, '2');
+      assert.deepEqual(
+        links(cards[1]).map(link => [link.textContent, link.href]),
+        [
+          ['↓ Markdown', '/api/library/reports/r9/md'],
+          ['↓ Word', '/api/library/reports/r9/docx'],
+        ],
+      );
+      // A report without findings offers no View findings; neither shows an owner on the desktop.
+      assert.equal(buttonsIn(cards[0], 'View findings').length, 1);
+      assert.equal(buttonsIn(cards[1], 'View findings').length, 0);
+      assert.doesNotMatch(f.node('report-list').textContent, /Yours|Unknown owner/);
+      assert.equal(f.node('report-nav-count').textContent, '7');
+      assert.equal(
+        f.node('reports-workspace').textContent,
+        '7 findings in 2 reports saved on this computer, from every workspace.',
+      );
+      assert.equal(f.node('library-status').textContent, 'Showing 2 of 2 reports.');
+      assert.equal(f.node('stat-reports').textContent, '1');
       assert.equal(f.node('stat-reports-note').textContent, 'Saved locally · ready for handoff');
     },
   );
@@ -706,7 +760,7 @@ describe('Feature: the report library lists saved reports or offers the example'
     async () => {
       const example = { example: true, label: 'Example', markdown: '# Example', findings: [] };
       const route = routeFrom({ '/api/examples/fp-review': example });
-      const f = await bootShell({ route });
+      const f = await bootShell({ route, hash: '#reports' });
       buttonIn(f.node('report-list'), 'See a sample findings report ↗').click();
       await f.flush();
       assert.equal(f.node('report-dialog').open, true);
@@ -723,16 +777,19 @@ describe('Feature: the report library lists saved reports or offers the example'
 
   it(
     'Scenario: Given a report on view, when it is deleted after confirming, then the encoded ' +
-      'DELETE is sent, the reader closes, report-deleted fires and the lists refresh',
+      'library DELETE is sent, the reader closes, report-deleted fires and the library, the ' +
+      'workspace stats and the workspaces refresh',
     async () => {
-      const saved = { ...REPORT, id: 'r/1', previewUrl: '/api/report/r1/json', findings: [] };
+      const listed = { ...LIBRARY_REPORT, id: 'r/1' };
+      const saved = { ...listed, markdown: '# CR', findings: [] };
       const route = routeFrom({ '/api/report/r1/json': saved });
       const f = await bootShell({
         sessions: [SESSION],
         lastSession: 's1',
-        reports: [saved],
+        library: { reports: [listed] },
         route,
         confirm: true,
+        hash: '#reports',
       });
       buttonIn(f.node('report-list'), 'Read report ↗').click();
       await f.flush();
@@ -743,19 +800,22 @@ describe('Feature: the report library lists saved reports or offers the example'
       await f.flush();
       assert.equal(
         f.confirmations.at(-1),
-        'Delete "Code review" from this workspace? Downloaded copies and tracker attachments will remain.',
+        'Delete "Code review" from the report library? Downloaded copies and tracker attachments will remain.',
       );
       assert.deepEqual(
         f.after(since).map(item => `${item.method} ${item.url}`),
         [
-          'DELETE /api/session/s1/reports/r%2F1',
+          'DELETE /api/library/reports/r%2F1',
+          'GET /api/library/facets',
+          'GET /api/library/findings?offset=0&limit=50',
+          'GET /api/library/reports?offset=0&limit=50',
           'GET /api/session/s1/reports',
           'GET /api/sessions',
         ],
       );
       assert.equal(f.node('report-dialog').open, false);
       assert.deepEqual(plain(deleted), [{ reportId: 'r/1' }]);
-      assert.equal(f.toast(), 'Saved report deleted.');
+      assert.equal(f.toast(), 'Report deleted from the library.');
     },
   );
 });

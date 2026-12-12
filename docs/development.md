@@ -1153,7 +1153,7 @@ group 4, immediately before `/app.js`:
 | --- | --- | --- | --- |
 | `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms | `$`, `state`, `request`, `toast`, `button`, `cachePreferences` | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings` |
 | `workbench-false-positives.js` | Scanner tuning and the false-positive action dialog | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady` | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions` |
-| `workbench-reports.js` | The report library, the reader and its findings and handoffs | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `formatTime`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FP_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `renderReports`, `openReportUrl`, `wireReportReader` |
+| `workbench-reports.js` | The Findings page (findings across all reports, the Report library), the reader and its findings and handoffs | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FP_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `refreshLibrary`, `openReportUrl`, `openRequestedReport`, `showFindings`, `wireReportReader` |
 
 - A module is one IIFE in app.js's own shape:
   `(createX => { window.ThreatlintWorkbenchX = Object.freeze({ createX }); })(function createX(env, shell) { ... })`.

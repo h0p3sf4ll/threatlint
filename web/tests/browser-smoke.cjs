@@ -281,7 +281,7 @@ async function trackerMetrics(page) {
 
 /**
  * Triage a scan report against stubbed /api/scan-import endpoints. The finished import points at the report the
- * smoke run already saved, so Open report and the downloads use the real Findings routes.
+ * smoke run already saved, so View findings and the report reader use the real Findings routes.
  */
 async function scanImport(page) {
   const [session] = await page.evaluate(() =>
@@ -295,9 +295,20 @@ async function scanImport(page) {
     )
   ).find(item => item.agentId === 'appsec-fp-reviewer');
   const hostile = '<img src=x onerror="window.__scanImportXss=1">Reflected XSS in search';
+  const recordUrl = 'https://snow.example.test/nav_to.do?uri=x_avit.do%3Fsys_id%3D0123456789';
   const done = {
     id: 'imp-1',
     status: 'done',
+    avit: 'AVIT0042599',
+    upload: {
+      trigger: 'auto',
+      state: 'succeeded',
+      records: [{ number: 'AVIT0042599', state: 'succeeded', url: recordUrl }],
+      message: 'Uploaded to AVIT0042599.',
+      attempts: 1,
+      startedAt: 1,
+      finishedAt: 2,
+    },
     source: 'generic',
     format: 'pdf',
     title: 'PDF scan · staging.example.test · 3 findings',
@@ -388,6 +399,7 @@ async function scanImport(page) {
               status,
               counts: { total: 0, tp: 0, fp: 0, ambiguous: 0 },
               reportId: undefined,
+              upload: null,
               findings: [],
             }
           : done,
@@ -574,30 +586,40 @@ async function scanImport(page) {
     await page.locator('#scanimport-count-unverified-label').innerText(),
     'Unverified true positives',
   );
-  assert.equal(await page.locator('#scanimport-findings tr').count(), 3);
   assert.equal(
-    await page.locator('#scanimport-findings tr').first().locator('td').nth(1).innerText(),
-    hostile,
-    'Report values render as text',
+    await page.locator('#scanimport-findings').count(),
+    0,
+    'The findings are listed on the Findings page, not on the triage page',
   );
-  assert.equal(await page.locator('#scanimport-findings img').count(), 0);
   assert.equal(await page.evaluate(() => window.__scanImportXss), undefined);
-  await page.waitForFunction(() =>
-    document.getElementById('scanimport-download-md').getAttribute('href'),
+  assert.equal(
+    await page.locator('#scanimport-upload-message').innerText(),
+    'Uploaded to AVIT0042599.',
   );
-  assert.equal(await page.locator('#scanimport-download-md').getAttribute('href'), saved.mdUrl);
+  assert.equal(await page.locator('#scanimport-upload-records a').getAttribute('href'), recordUrl);
   assert.equal((await page.request.get(base(page) + saved.mdUrl)).status(), 200);
   await page.locator('#scanimport-history .report-card').first().waitFor();
   assert.equal(await page.locator('#scanimport-history .report-card').count(), 2);
   assert.match(await page.locator('#scanimport-history').innerText(), /Not a MobSF report/);
 
-  await page.locator('#scanimport-open-report').click();
-  await page.locator('#report-dialog[open]').waitFor();
+  await page.locator('#scanimport-view-findings').click();
+  await page.locator('#view-reports:not([hidden])').waitFor();
   assert.equal(
     await page.locator('#view-reports').isVisible(),
     true,
-    'Open report shows it in Findings',
+    'View findings shows the import in Findings',
   );
+  // The reader opens the saved report from the Findings page, as its Report library does.
+  await page.evaluate(
+    report =>
+      document.dispatchEvent(
+        new CustomEvent('threatlint:open-report', {
+          detail: { sessionId: report.sessionId, previewUrl: report.previewUrl },
+        }),
+      ),
+    saved,
+  );
+  await page.locator('#report-dialog[open]').waitFor();
   assert.equal(await page.locator('#download-md').getAttribute('href'), saved.mdUrl);
   await page.locator('#report-attach-review').click();
   await page.locator('#scanimport-snow-avit').fill('isst0012345');
@@ -1387,6 +1409,10 @@ async function fpReviewRun(page) {
     // Completion arrives on the socket before the asynchronous report-history refresh finishes.
     await page.waitForFunction(() => document.getElementById('stat-reports').textContent === '1');
     assert.equal(await page.locator('#stat-reports').innerText(), '1');
+    // The badge counts library findings, fetched after the report list, so wait for it too.
+    await page.waitForFunction(
+      () => document.getElementById('report-nav-count').textContent === '2',
+    );
     assert.equal(
       await page.locator('#report-nav-count').innerText(),
       '2',

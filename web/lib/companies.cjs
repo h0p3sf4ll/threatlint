@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { writeFileAtomic } = require('./atomic-file.cjs');
+const { documentsOption } = require('./data/documents.cjs');
 
 const RESERVED = new Set(['auth', 'api', 'login', 'admin', 'vendor', 'www', 'app', 'personal']);
 const SLUG = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
@@ -41,14 +41,20 @@ function publicCompany(company) {
   return Object.freeze({ slug: value.slug, name: value.name });
 }
 
-/** Operator seeds plus verified discovered organizations. URL slugs never establish membership. */
+/**
+ * Operator seeds plus verified discovered organizations. URL slugs never establish membership.
+ * organizations.json is read and written through `documents` (the file adapter unless one is given);
+ * the operator's seed file is always read from disk.
+ */
 function createCompanies({
   companies,
   file = process.env.THREATLINT_COMPANIES_FILE,
   directory,
+  documents: documentsAdapter,
 } = {}) {
   if (directory !== undefined && !path.isAbsolute(directory))
     throw new Error('Persistent organization storage requires an absolute directory');
+  const documents = documentsOption(documentsAdapter);
   let records = companies;
   if (records === undefined && file !== undefined && file !== '') {
     if (typeof file !== 'string' || !path.isAbsolute(file))
@@ -86,11 +92,11 @@ function createCompanies({
   const seeded = new Set(byOrganization.keys());
   const dynamicFile = directory ? path.join(directory, 'organizations.json') : null;
   let dynamic = [];
-  if (dynamicFile && fs.existsSync(dynamicFile)) {
+  if (dynamicFile) {
     try {
-      const stat = fs.statSync(dynamicFile);
-      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error();
-      const data = JSON.parse(fs.readFileSync(dynamicFile, 'utf8'));
+      const saved = documents.read(dynamicFile, { maxBytes: 2 * 1024 * 1024 });
+      // A missing registry holds no discovered organizations yet.
+      const data = saved === null ? { version: 1, companies: [] } : JSON.parse(saved);
       if (data.version !== 1 || !Array.isArray(data.companies) || data.companies.length > 1000)
         throw new Error();
       const ids = new Set(),
@@ -120,8 +126,7 @@ function createCompanies({
     if (bySlug.has(company.slug) || byOrganization.size >= 1000)
       throw new Error('The organization registry is full or the workspace name is already in use');
     const next = [...dynamic, company];
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileAtomic(dynamicFile, `${JSON.stringify({ version: 1, companies: next }, null, 2)}\n`);
+    documents.write(dynamicFile, `${JSON.stringify({ version: 1, companies: next }, null, 2)}\n`);
     dynamic = next;
     bySlug.set(company.slug, company);
     byOrganization.set(company.organizationId, company);

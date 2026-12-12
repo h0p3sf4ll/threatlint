@@ -11,7 +11,7 @@ description: Configure Auth0, organization access, isolated workers, and persist
 - **Before you start:** A server, an Auth0 tenant and Node.js.
 :::
 
-The web app adds Auth0 sign-in to the same Workbench used by the desktop app. Users sign in through the configured Google, Apple, GitHub or approved enterprise SSO connections. The login page advertises only providers explicitly enabled in the deployment configuration. Threatlint does not provide a local username/password login or password registration. Each verified identity has its own settings, repository sessions, reports, conversations, dashboards and running jobs. Visitors cannot select another identity's workspace by supplying a profile ID.
+The web app adds Auth0 sign-in to the same Workbench used by the desktop app. Users sign in through the configured Google, Apple, GitHub or approved enterprise SSO connections. The login page advertises only providers explicitly enabled in the deployment configuration. Threatlint does not provide a local username/password login or password registration. Each verified identity has its own settings, repository sessions, reports, conversations, dashboards and running jobs. Visitors cannot select another identity's workspace by supplying a profile ID. In a company, finished reports and their findings are also published to a library that every member of that company can browse; see [Shared findings and reports](#shared-findings-and-reports).
 
 The default deployment runs each user's Workbench in a separate Docker container with a separate named home volume. The gateway authenticates HTTP and WebSocket requests before forwarding them to that user's container. Desktop startup remains available through `npm run desktop` and the original local Workbench through `npm start`. Those local entry points keep the operating-system user's existing storage and credentials; they require neither Auth0 nor a company registry.
 
@@ -103,7 +103,7 @@ Alternatively, a trusted Auth0 Action may put `['administrator']`, `['analyst']`
 
 Use **Settings > Roles & access** to list actual Auth0 members, including people who have never opened Threatlint, and assign their roles. To add someone, search their exact sign-in email, including its recorded letter case, and choose the intended provider identity from the results; the person must already have an account in the tenant. Matching email addresses never link identities or enroll other accounts. An administrator assignment persists across later logins, including subsequent identity-provider role claims. Membership and roles are always bound to this organization and the exact verified issuer/subject. The API prevents demoting or removing the last current administrator. Role changes affect the next API request immediately; a demotion to viewer also closes an existing review socket. Removal preserves profile files and revokes the removed identity's company sessions. If a removal's Auth0 call fails, local access stays blocked until an administrator explicitly re-adds the member.
 
-The gateway stores roles and central connection/finding records under `management/organizations/<sha256 of verified organization ID>/` inside `THREATLINT_WEB_STATE_DIR`. Personal central records use `management/personal/<profile UUID>/`. Company rename/slug changes retain this shared scope. These directories are private gateway state and are never mounted in a profile worker. Keep the gateway state volume persistent and access-restricted alongside `identities.json`. Existing individual repository sessions, reports and legacy integration credentials remain isolated in each profile; only connections and findings configured through the organization management interface are shared.
+The gateway stores roles and central connection/finding records under `management/organizations/<sha256 of verified organization ID>/` inside `THREATLINT_WEB_STATE_DIR`. Personal central records use `management/personal/<profile UUID>/`. Company rename/slug changes retain this shared scope. These directories are private gateway state and are never mounted in a profile worker. Keep the gateway state volume persistent and access-restricted alongside `identities.json`. With [PostgreSQL](#postgresql) configured, these records and `identities.json` are kept in the database instead; only the encryption key files stay in the directory. Repository sessions, conversations and legacy integration credentials remain isolated in each profile. Connections and findings configured through the organization management interface are shared, and so are finished reports through the [report library](#shared-findings-and-reports).
 
 `GET /api/access` exposes the current `role`, boolean `permissions`, supported `roles`, and (for company administrators with Management configured) all current `members`. `POST /api/access/members` accepts `{ "subject": "github|123456", "role": "viewer" }`; the earlier profile-UUID form is retained. `DELETE /api/access/members/<encoded-subject>` removes an existing member. The administrator-only exact-email candidate lookup returns only identity labels needed for selection. Normal session, same-origin and active-profile checks apply; none of these requests accepts a client-selected organization scope.
 
@@ -113,6 +113,7 @@ The gateway stores roles and central connection/finding records under `managemen
 - Docker Engine, with the Docker CLI available to the gateway service account.
 - A persistent, access-restricted directory for profile identity and session data.
 - An HTTPS reverse proxy for a public deployment.
+- PostgreSQL 14 or later for a production deployment (see [PostgreSQL](#postgresql)). Without it, the gateway keeps its state in files in the state directory, which suits a single gateway on one host.
 - Network access to the configured Auth0 domain and from profile containers to the model providers, source hosts, trackers and applications users choose to assess.
 
 The gateway needs permission to create containers and named volumes. Run it as a dedicated service account on a dedicated host. Profile containers do not receive the Docker socket, gateway credentials, gateway state directory or another profile's volume.
@@ -143,6 +144,7 @@ export THREATLINT_WEB_ORIGIN=https://app.threatlint.dev
 export THREATLINT_WEB_STATE_DIR=/var/lib/threatlint-web
 export THREATLINT_PROFILE_IMAGE=threatlint-profile:local
 export THREATLINT_PROFILE_NAMESPACE=threatlint-production
+export THREATLINT_DATABASE_URL='postgres://threatlint:<password>@127.0.0.1:5432/threatlint'
 ```
 
 Or in PowerShell:
@@ -155,6 +157,7 @@ $env:THREATLINT_WEB_ORIGIN = 'https://app.threatlint.dev'
 $env:THREATLINT_WEB_STATE_DIR = 'C:\ProgramData\ThreatlintWeb'
 $env:THREATLINT_PROFILE_IMAGE = 'threatlint-profile:local'
 $env:THREATLINT_PROFILE_NAMESPACE = 'threatlint-production'
+$env:THREATLINT_DATABASE_URL = 'postgres://threatlint:<password>@127.0.0.1:5432/threatlint'
 ```
 
 Start the gateway in the configured environment:
@@ -182,6 +185,30 @@ location / {
 }
 ```
 
+## PostgreSQL
+
+Set `THREATLINT_DATABASE_URL` to a `postgres://` URL to keep the gateway's state in PostgreSQL: the shared report library and the gateway's records (identities, organizations, company access and integration settings). Provision a dedicated role, database and schema with [`deploy/postgres/provision.sql`](https://github.com/h0p3sf4ll/threatlint/blob/main/deploy/postgres/README.md); the role needs no superuser, database-creation or role-creation rights. Bind PostgreSQL to loopback, or require TLS (`?sslmode=verify-full`) for a server on another host. Percent-encode reserved characters in the password.
+
+The URL is gateway-only. The gateway removes it from its own environment at startup and never passes it, or any PostgreSQL credential, to a profile worker. Workers have no database access: the gateway pulls their reports over the private worker connection and writes them itself.
+
+At startup the gateway applies any missing schema migrations, one transaction each, under an advisory lock so two gateways never migrate at once. Migrations only add tables, columns and indexes, so an older release still runs against the migrated database. On the first start with a database, it imports the gateway records already on disk once; a record already in the database is never overwritten, and the files stay where they were. If the database cannot be reached or a migration fails, the gateway prints the reason, never the URL or password, and exits with status 1.
+
+`GET /healthz` adds `database` (`ok` or `unavailable`) and `documents` (`ok`, or `retrying` while a gateway record waits to be saved again) and answers 503 with `"status": "degraded"` when either is not `ok`. Without a database it answers `{"status":"ok"}` as before.
+
+Back up the database (`pg_dump --format=custom`) together with the state directory: integration settings in the database are encrypted with key files that stay in the state directory. The [PostgreSQL runbook](https://github.com/h0p3sf4ll/threatlint/blob/main/deploy/postgres/README.md) has the provisioning, backup, restore and password-rotation steps.
+
+## Shared findings and reports
+
+In a company, every finished report of every member is published to that company's report library. The **Findings** page and its **Report library** then list the findings and reports of the whole company, not only your own. Each report shows its owner; your own are marked **Yours**, and **Only mine** narrows the lists to them. Members of another company, and personal sign-ins, never see them. A personal profile has a library of its own that only its owner sees.
+
+What is shared: each report's title, agent, source, creation time, summary, quality result, ServiceNow upload outcome and findings (severity, confidence, disposition, rule, location, evidence and the finding text), with its Markdown, PDF and Word files. A repository path is reduced to its folder name. Reports of AVIT batch reviews stay in ServiceNow and are never published.
+
+How reports arrive: the gateway reads new and changed reports from a member's running Workbench when that member opens the library (at most every 15 seconds), every minute while the Workbench runs, and once more before an idle Workbench is stopped. A colleague's new report therefore appears within about a minute. The gateway never starts a Workbench to do so: a report still in a stopped Workbench appears the next time its owner signs in. The gateway takes the owner and company from the owner's verified session, never from the report. Reports from before the library existed are published the first time their owner's Workbench runs.
+
+Who can delete: the owner, unless their role is viewer, and any administrator or analyst. Deleting removes the report and its findings for every member and is not undone by the next sync. When the owner deletes it, the copy in their own Workbench is deleted too; another member's delete leaves the owner's copy in place but unpublished. A report of a member who has left the company stays in the library until an administrator or analyst deletes it.
+
+Without PostgreSQL, the library is kept in files under `library/` in the state directory, one folder per company with hashed names.
+
 ## What is saved to a profile
 
 Model selections and other non-secret preferences are saved on the server, so signing into the same account restores them on another browser. ServiceNow, Semgrep, Azure DevOps and GitHub settings use the account's own Threatlint configuration directory. Reports, repository history, conversations and dashboards use the account's Workbench directory. The application does not import the gateway host's desktop credentials or an earlier visitor's browser preferences.
@@ -208,6 +235,6 @@ Container isolation is required for a shared deployment. The Workbench intention
 
 Keep the gateway state directory and every named profile volume across restarts and upgrades. Do not prune these volumes as disposable containers. Repository checkouts use `/home/threatlint/tmp` in the persistent home volume, so saved sessions can reopen their repositories after a restart; `/tmp` remains disposable.
 
-Back up the profile identity/session directory and profile volumes together, stop the gateway before restoration or migration, and recreate workers from the matching image. An exclusive state lock prevents two gateways from writing the same state directory. Preserve `THREATLINT_PROFILE_NAMESPACE` when moving hosts or changing the absolute state-directory path: the namespace determines named profile-volume identities. If this setting is omitted, its default is the first 12 hexadecimal characters of SHA-256 of the resolved absolute state-directory path. Record that default before a move and explicitly configure the same value on the destination; changing it selects different, initially empty profile volumes. The example above sets a stable explicit namespace to simplify migration. Namespace values use lowercase letters, digits and hyphens, start with a letter or digit, and contain at most 40 characters.
+Back up the profile identity/session directory, the PostgreSQL database (when configured) and profile volumes together, stop the gateway before restoration or migration, and recreate workers from the matching image. An exclusive state lock prevents two gateways from writing the same state directory. Preserve `THREATLINT_PROFILE_NAMESPACE` when moving hosts or changing the absolute state-directory path: the namespace determines named profile-volume identities. If this setting is omitted, its default is the first 12 hexadecimal characters of SHA-256 of the resolved absolute state-directory path. Record that default before a move and explicitly configure the same value on the destination; changing it selects different, initially empty profile volumes. The example above sets a stable explicit namespace to simplify migration. Namespace values use lowercase letters, digits and hyphens, start with a letter or digit, and contain at most 40 characters.
 
 Each namespace must belong exclusively to one gateway on a Docker host, including when gateways use different state directories. Before admitting its first profile, a gateway removes orphaned containers and networks with its exact namespace and profile-ID naming pattern; volumes and unrelated resources remain intact. Failed inventory or uncertain cleanup blocks new admission until recovery can be confirmed.

@@ -129,11 +129,21 @@ Open **Finding triage** and choose **Finding source**. The current source option
 - **ServiceNow:** configure **Settings → Scanning & triage → ServiceNow AVIT triage** and finish the required setup shown on the form. Enter AVIT, SCTASK, or ISST numbers. Tasks and ISSTs expand to their AVITs; duplicates are reviewed once. See [ServiceNow AVITs](avit-integration.md).
 - **DefectDojo or SonarQube:** configure the matching connection under **Settings → Scanning & triage**. Enter finding IDs, issue/hotspot keys, or a scoped filter. Each reference gets its own report in Findings; posting the result back is a separate confirmation. See [DefectDojo](integrations/defectdojo.md) and [SonarQube](integrations/sonarqube.md).
 - **Jira, Azure DevOps Boards, or GitHub Issues:** configure that system's dedicated connection under **Settings → Scanning & triage**, enter ticket IDs, and choose **Triage tickets**. Optionally select the current workspace or supply a source link and branch. The tickets are imported into a consolidated Finding Review; a ticket's text alone is not proof of its scanner claim.
-- **Scan report upload:** choose **Upload a scan report**, provide the scanner's complete export, and check the extracted findings. Select source at the scanned revision where available, and add sanitized supporting evidence for deployment-specific claims.
+- **Scan report upload:** choose **Upload a scan report**, provide the scanner's complete export, and check the extracted findings. Select source at the scanned revision where available, and add sanitized supporting evidence for deployment-specific claims. See [Upload the report to ServiceNow](#scan-report-servicenow-upload).
 
 Supported upload formats are **Invicti XML/JSON/PDF, MobSF JSON/PDF, DefectDojo JSON, SonarQube issues/hotspots JSON, Semgrep JSON, Trivy JSON, SARIF (including CodeSonar and Datadog SAIST), and the OWASP ABAP Code Scanner XLSX report**. **Auto-detect** can also extract identifiable findings from other scanner PDFs with selectable text. Upload one file up to 25 MB; image-only PDFs need OCR outside Threatlint. See [Supported uploaded reports](reports.md#supported-uploaded-reports) for exact shapes and limits. Architecture and design attachments under **Add supporting docs** remain context for a specialist review rather than a scanner import.
 
 Model triage uses **Settings → Model provider**. **Import without review** makes no model request and saves unverified true positives with a not-triaged explanation. Inspect each disposition, evidence gap, and coverage note before deciding on an action. Do not treat an imported scanner verdict as independently verified.
+
+<a name="scan-report-servicenow-upload"></a>
+
+### Upload the report to ServiceNow {#scan-report-servicenow-upload}
+
+The optional **ServiceNow record** field takes the AVIT, ISST, or SCTASK the scan belongs to, or a `finding-id=AVIT` mapping. When triage finishes, the saved report and its one-page summary are attached to that record automatically, using the profile's ServiceNow connection under **Settings → Scanning & triage → ServiceNow**. The automatic upload only attaches files: it never closes an AVIT, writes a work note, or changes another field. An upload attaches to at most 25 records; post to a larger mapping with **Post to ServiceNow…**.
+
+The result shows the upload status: **Uploading**, **Uploaded to ISST…** with **Open record ↗** for each record, or **Not uploaded** with the reason. A failed upload names the record, the step that failed (for example the OAuth token, the record lookup, or the attachment), the HTTP status ServiceNow returned, and what to fix. The import itself stays complete. Fix the cause, then press **Retry upload**. Import history shows each import's upload outcome. If the Workbench restarts during an upload, the upload is marked interrupted and can be retried.
+
+The triage page shows the counts and the upload; the findings and the report are on the **Findings** page. Choose **View findings →** to see this import's findings, or **Report library →** to read or download its report. **Post to ServiceNow…**, **DefectDojo…**, and **SonarQube…** remain confirmed actions for posting verdicts or attaching to another destination.
 
 ### Follow an asynchronous ServiceNow batch
 
@@ -151,7 +161,13 @@ Pulling, importing ticket IDs, or refreshing this inbox does not call a model, g
 
 ## Use findings and reports
 
-In **Findings**, open a saved report to inspect locations, evidence, proposed corrections, and verification steps. Download **Markdown** or **PDF**. **One pager (PDF)** summarizes one structured finding on a single page, either the report's top finding or the selected finding. **Triage finding** prepares a review of that finding; it does not start the model automatically.
+The **Findings** page lists every finding from every saved report, across all workspaces, most severe first. Filter by search text, severity, disposition (including **Unverified true positive** and **No disposition**), and source, and choose **Load more findings** for the next page. Select a finding to open its report at that finding. The navigation count is the number of findings.
+
+Below the findings, the **Report library** lists every saved report with its source, date, finding count, and ServiceNow upload status. Download **Markdown** or **PDF** (older reports offer **Word**) from each card, choose **Read report ↗** to open it, **View findings** to filter the table to that report, or **Delete…** to remove it. AVIT batch reviews are not listed: their reports stay in ServiceNow.
+
+In the reader, inspect locations, evidence, proposed corrections, and verification steps. **One pager (PDF)** summarizes one structured finding on a single page, either the report's top finding or the selected finding. **Triage finding** prepares a review of that finding; it does not start the model automatically.
+
+In the web app, a company's members see the same findings and reports. Each finding and report shows its owner, your own are marked **Yours**, and **Only mine** narrows both lists to them. Another member's report opens read-only from the shared library: asking about it, triage, tuning, tickets, ServiceNow attachments, and one pagers run in the owner's Workbench, so they are not offered. Its owner, an administrator, or an analyst can delete it. See [Shared findings and reports](web-app.md#shared-findings-and-reports).
 
 Source-scanner engine results and scan history are separate from saved Findings reports. Runtime scans have their own **JSON, Markdown, and HTML** exports; their **Review evidence with specialists** action can start a report-producing specialist review. Metrics exports retained findings from selected report, runtime, and synced tracker sources as **CSV**. See [Reports and exports](reports.md) for the complete destination and format table.
 

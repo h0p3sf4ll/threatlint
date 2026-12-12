@@ -1,8 +1,16 @@
 'use strict';
-// Never read the developer's saved ~/.threatlint config.
+// Never read the developer's saved ~/.threatlint config or ServiceNow connection: without one, an
+// import that names a record stops its automatic upload at the credentials step, before any request.
 process.env.THREATLINT_HOME = require('node:fs').mkdtempSync(
   require('node:path').join(require('node:os').tmpdir(), 'threatlint-home-'),
 );
+for (const name of [
+  'THREATLINT_SNOW_INSTANCE',
+  'THREATLINT_SNOW_CLIENT_ID',
+  'THREATLINT_SNOW_CLIENT_SECRET',
+  'THREATLINT_PROFILE_WORKER',
+])
+  delete process.env[name];
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -1196,13 +1204,35 @@ describe('Scan import routes', () => {
     const created = await upload('invicti.xml', { number: ISST.toLowerCase() });
     const job = await finished(created.body.id);
     assert.equal(job.number, ISST);
-    assert.equal(snowCalls.length, callsBefore, 'import never posts to ServiceNow');
+    assert.equal(job.status, 'done');
+    assert.equal(snowCalls.length, callsBefore, 'without a saved connection nothing is sent');
+    assert.deepEqual(
+      [job.upload.trigger, job.upload.state, job.upload.records[0].step],
+      ['auto', 'failed', 'credentials'],
+    );
+    assert.match(
+      job.upload.message,
+      new RegExp(`^Not uploaded to ${ISST}: ServiceNow is not connected for this profile\\. `),
+    );
+    const retried = await api(`/api/scan-import/${job.id}/upload`, { confirm: true });
+    assert.equal(retried.status, 200, JSON.stringify(retried.body));
+    assert.deepEqual(
+      [retried.body.upload.trigger, retried.body.upload.state, retried.body.upload.attempts],
+      ['retry', 'pending', 2],
+    );
+    assert.equal((await finished(job.id)).upload.records[0].step, 'credentials');
+    assert.equal(snowCalls.length, callsBefore, 'a retry without a saved connection sends nothing');
     const endpoint = `/api/scan-import/${job.id}/servicenow`;
     let result = await api(endpoint, { confirm: true, servicenow: CREDENTIALS });
     assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.deepEqual(
       [result.body.actions[0].number, result.body.actions[0].action],
       [ISST, 'attached'],
+    );
+    const posted = (await api(`/api/scan-import/${job.id}`)).body.upload;
+    assert.deepEqual(
+      [posted.trigger, posted.state, posted.attempts, posted.message],
+      ['manual', 'succeeded', 3, `Uploaded to ${ISST}.`],
     );
     result = await api(endpoint, { confirm: true, number: SCTASK, servicenow: CREDENTIALS });
     assert.equal(result.status, 200, JSON.stringify(result.body));

@@ -63,3 +63,20 @@ describe('Feature: the member routes module', () => {
     ]);
   });
 });
+
+describe('Feature: the report library routes module', () => {
+  it('Scenario: Given an app when registerLibraryRoutes runs then it registers the five GET routes, the DELETE and the /api/library catch-all in order and nothing else', () => {
+    const { registerLibraryRoutes } = require('../lib/gateway/library-routes.cjs');
+    const { app, rows } = recordingApp();
+    registerLibraryRoutes(app, {});
+    assert.deepEqual(rows, [
+      'GET /api/library/reports 1',
+      'GET /api/library/findings 1',
+      'GET /api/library/facets 1',
+      'GET /api/library/reports/:id 1',
+      'GET /api/library/reports/:id/:format 1',
+      'DELETE /api/library/reports/:id 1',
+      'USE /api/library 1',
+    ]);
+  });
+});

@@ -59,6 +59,25 @@ Do not assume code, secrets, personal data, or proprietary diagrams are fully re
 Workbench is loopback-oriented and single-user, without multi-user authentication. Do not
 publish it through a public proxy. Use disposable OS/container isolation for untrusted source.
 
+### Web gateway, shared report library and PostgreSQL
+
+The [web app](web-app.md) puts an authenticating gateway in front of one Workbench per signed-in
+profile (a profile worker in its own container). Each worker reviews untrusted repositories, so the
+gateway treats everything a worker sends as untrusted data, and the shared report library and the
+database sit on the gateway's side of that boundary:
+
+| Boundary | Data flow | Enforcement and limitations |
+| --- | --- | --- |
+| Browser → gateway | Every `/api/library/*` request | Answered by the gateway itself after its session and role checks (read to list, read and download; review to delete), never forwarded to a worker. Scope is `org:<organizationId>` for a company profile or `personal:<userId>`, and the viewer is the verified session user; no request field selects either. |
+| Gateway → worker | The gateway pulls each running worker's manifest, changed reports and their files | Over the private loopback transport with the per-launch worker token; workers cannot call the gateway. A worker is never started to sync. Answers are size- and time-bounded, artifact bytes must match the size and SHA-256 the worker described, and every field is bounded, typed and stripped of local paths by the shared library model. The owner and scope come from the gateway's session user, never from the worker; a report id another member owns is refused. AVIT batch reports are never published. |
+| Gateway → PostgreSQL | Shared reports, findings, files, and the gateway's records (identities, organizations, company access, integration settings) | Only the gateway connects: `THREATLINT_DATABASE_URL` is removed from its environment at startup and never reaches a worker. Every statement is parameterized and every library query is filtered by scope. Migrations only add. Integration-settings encryption keys stay in gateway files, not in the database. Without a database the same data stays in gateway state files. |
+| Library → browser | Lists, reader payloads and downloads | Other members' reports open read-only from the library copy; actions that need the report in a Workbench stay with the owner. Downloads use the library's own content types and sanitized file names. Deletion is limited to the owner (with review rights) and members who manage findings, and is a tombstone that a later sync cannot undo. |
+
+The desktop Workbench serves the same `/api/library/*` answers from its local store, needs no
+database, and every report is the local user's own. One module,
+[library-model.cjs](../web/lib/data/library-model.cjs), holds the filters, order, paging, facets,
+download names and answers for both, so the desktop and web libraries answer alike.
+
 ## Components and source of truth
 
 Paths link to implementation. The detailed contracts below describe intended analysis behavior;
@@ -78,6 +97,10 @@ tests and actual runner configuration determine what a particular entry point en
 | Design evidence | Bounded extraction and multimodal context; not document instruction execution | [design_inputs.py](../src/threatlint/design_inputs.py), [design-inputs.cjs](../web/lib/design-inputs.cjs) |
 | Model configuration | Provider defaults, explicit overrides, environment/organization policy | [models.py](../src/threatlint/models.py), [model-policy.cjs](../web/lib/model-policy.cjs) |
 | Reports | Persistence, conversion, parsing, and format warnings | [report_output.py](../src/threatlint/report_output.py), [report-writer.cjs](../web/lib/report-writer.cjs), [reports.cjs](../web/lib/reports.cjs) |
+| Report library | The Findings page and Report library API over every saved report; what a profile worker publishes; the rules every library shares | [report-library.cjs](../web/lib/report-library.cjs), [routes/library.cjs](../web/lib/routes/library.cjs), [library-model.cjs](../web/lib/data/library-model.cjs) |
+| Scan-report ServiceNow upload | Attach an import's report to the record it names after triage, record the outcome, retry | [record-upload.cjs](../web/lib/scan-import/record-upload.cjs), [servicenow-attachments.cjs](../web/lib/servicenow-attachments.cjs) |
+| Web gateway | Sign-in, per-profile workers, the shared report library and its sync, the gateway's records | [web-server.cjs](../web/web-server.cjs), [profile-workers.cjs](../web/lib/profile-workers.cjs), [gateway/](../web/lib/gateway/) |
+| Gateway data | PostgreSQL connection and migrations, report library repositories (PostgreSQL or files), gateway document stores | [database.cjs](../web/lib/data/database.cjs), [migrations.cjs](../web/lib/data/migrations.cjs), [report-library-pg.cjs](../web/lib/data/report-library-pg.cjs), [report-library-file.cjs](../web/lib/data/report-library-file.cjs), [documents.cjs](../web/lib/data/documents.cjs), [deploy/postgres/](../deploy/postgres/) |
 | CI and conversations | Snapshot-oriented CI analysis and supplied-evidence chat | [.github/scripts/](../.github/scripts/), [GitHub action](../.github/actions/threatlint/), [reusable workflow](../.github/workflows/threatlint-reusable.yml), [azure-pipelines/](../azure-pipelines/), [gitlab-ci/](../gitlab-ci/), [bitbucket-pipelines/](../bitbucket-pipelines/), [jenkins/](../jenkins/) with [vars/](../vars/), the shared runner and comment posters in [ci/](../ci/), [teams-app/](../teams-app/) |
 | Offline guard | Model-free patterns, alternatives, severity threshold | [guard/](../src/threatlint/guard/), [IDE guide](ide.md) |
 | Integrations and operational work | Findings adapters, source-control, tracker, model-provider, scanner-engine and report-source registries, authorized write-back, queue/runtime execution | [integrations/](../src/threatlint/integrations/), [scm/](../src/threatlint/scm/), [model_providers.py](../src/threatlint/model_providers.py), [engines.py](../src/threatlint/security_scanner/engines.py), [scm.cjs](../web/lib/scm.cjs), [trackers/](../web/lib/trackers/), [model-providers.cjs](../web/lib/model-providers.cjs), [scan-sources.cjs](../web/lib/scan-sources.cjs), [AVIT guide](avit-integration.md), [runtime guide](runtime-redteam.md) |

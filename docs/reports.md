@@ -67,10 +67,20 @@ Connected DefectDojo and SonarQube reviews use one model run per finding, with a
 ## View and export in the Workbench
 
 1. Finish a review that saves to Findings, such as [scan-report triage](workbench.md#triaging-a-scan-report). ServiceNow AVIT batches have the separate destination described below.
-2. Open **Findings**, then choose **Read report** on its card.
+2. Open **Findings**. Select a finding in the findings table to open its report at that finding, or find the report in the **Report library** section and choose **Read report ↗** on its card.
 3. Check the finding ID, inspected file/line, impact, proposed correction, and validation status.
-4. Download **Markdown** or **PDF**. Reports saved before PDF export offer **Word** instead. Choose **One pager (PDF)** for a one-page summary of the top finding; the report's **Findings** tab can export a specific finding.
+4. Download **Markdown** or **PDF** from the report's library card or the reader. Reports saved before PDF export offer **Word** instead. Choose **One pager (PDF)** in the reader for a one-page summary of the top finding; the report's **Findings** tab can export a specific finding.
 5. Keep the original Markdown when you need a diffable review history.
+
+<a name="report-library-downloads"></a>
+
+### Report library downloads {#report-library-downloads}
+
+The **Report library** lists every saved report from every workspace, newest first, with its source, date, finding count, and ServiceNow upload status. Search by title, source, or workspace, or filter by source. Each card downloads the report as **↓ Markdown**, **↓ PDF**, or, for older reports, **↓ Word**; the file is named after the report title. A format the report does not have is not offered, and a file that is no longer on disk answers with what to do instead. AVIT batch reviews are not listed, because their reports stay in ServiceNow.
+
+In the web app, the library is shared by the members of a company: each member can read and download every member's reports. Each card shows the owner and marks your own **Yours**; **Only mine** narrows the list. The files are the shared library's copies, so a colleague's report downloads even while their Workbench is stopped. See [Shared findings and reports](web-app.md#shared-findings-and-reports).
+
+The same downloads are available from the library API at `/api/library/reports/<id>/md`, `/pdf`, and `/docx`; `/api/library/reports` and `/api/library/findings` list reports and findings with the page's filters.
 
 The one pager is a **single-finding summary**, not a conversion of the whole report. It is available when the report has a structured finding. It leads with the verdict and a specific bottom line: the confidence, severity, and file:line of the finding; what an attacker can do, taken from the report's impact; and the fix. A true positive shows the risk, the code reviewed, the proposed fix code (not applied) beside the steps to apply it, and acceptance criteria. A false positive shows why the finding is not exploitable and what any scanner change requires. Long content is shrunk and shortened so the summary always fits one US Letter page; the PDF report keeps the full evidence.
 
@@ -78,7 +88,7 @@ The report API also exposes its structured JSON view. Markdown, the PDF report, 
 
 Wherever Threatlint attaches a Finding Review PDF report to a tracker record (AVIT, ISST, SCTASK, or DefectDojo finding), it attaches the one-page summary beside it as `[ONE PAGER SUMMARY] <report name>.pdf`. Threatlint renders the summary before any write; if it cannot, nothing is posted. A narrative-only review with no structured finding is attached without a summary. ServiceNow cannot overwrite an attachment, so before attaching to an AVIT, ISST, or SCTASK, Threatlint deletes that record's earlier Threatlint reports and summaries for the same AVIT or ticket and confirms they are gone; if it cannot, nothing new is posted. See [AVIT write-back](avit-integration.md#write-back).
 
-To remove a saved report and its files, choose **Delete…** on its card and confirm. Scan run history, downloaded copies, and tracker attachments remain.
+To remove a saved report and its files, choose **Delete…** on its Report library card and confirm. Scan run history, downloaded copies, and tracker attachments remain. In the web app, deleting a shared report removes it, and its findings, for every member of the company; the owner, an administrator, or an analyst can delete it.
 
 ## What to expect
 
@@ -92,8 +102,8 @@ A proposed test is **NOT RUN** unless execution and its result are recorded. Rea
 
 | Workflow | Report or export destination |
 | --- | --- |
-| Workbench specialist review | Saved in **Findings** for its workspace; Markdown, a PDF report when rendering succeeds, and a single-finding one-page PDF |
-| Uploaded report or Jira / Azure Boards / GitHub ticket triage | A consolidated Finding Review in **Findings**, under the selected workspace or **Scan imports**; Markdown and the PDF report when available |
+| Workbench specialist review | Saved in **Findings** for its workspace and listed in its **Report library**; Markdown, a PDF report when rendering succeeds, and a single-finding one-page PDF. In the web app it is also published to the company's shared library |
+| Uploaded report or Jira / Azure Boards / GitHub ticket triage | A consolidated Finding Review in **Findings** and its **Report library**, under the selected workspace or **Scan imports**; Markdown and the PDF report when available. An uploaded report that names a ServiceNow record is also attached to it when triage finishes |
 | DefectDojo / SonarQube connected review | A separate report per reference in the corresponding review workspace in **Findings**; posting back is a later confirmed action |
 | ServiceNow AVIT batch | The PDF report is attached to the AVIT; SCTASKs receive their AVIT reports, and ISSTs receive true-positive reports. The batch attempts to remove temporary local reports, workspace entries, and checkouts, including on failure; check any cleanup warnings |
 | Issue management Pull / Import ticket IDs | Saved issue inbox rows with source links and status; no review report is generated |
@@ -110,7 +120,7 @@ For a ServiceNow batch, inspect each item's attachment and error history before 
 
 ServiceNow batches review up to **three findings concurrently by default**, with **Parallel reviews** from **1–8**. Each finding can finish independently; shared external updates run one at a time. **Stop batch** cancels queued and cancellable active work, waits for updates already started, and retains completed outcomes. Reloading the page replays the active run. Normal Workbench shutdown also waits for started updates; unfinished reviews do not automatically resume after restart. See [ServiceNow batch progress](avit-integration.md).
 
-DefectDojo posting attaches the PDF report and applies the confirmed note/status action. SonarQube stores no attachments: posting adds a summary/report-location comment and the supported issue or hotspot transition. An uploaded report can also be posted to ServiceNow, DefectDojo, or SonarQube after confirmation and exact destination mapping; importing or reviewing alone does not perform that post.
+DefectDojo posting attaches the PDF report and applies the confirmed note/status action. SonarQube stores no attachments: posting adds a summary/report-location comment and the supported issue or hotspot transition. An uploaded report can also be posted to ServiceNow, DefectDojo, or SonarQube after confirmation and exact destination mapping. When the upload names a ServiceNow record (an AVIT, ISST, or SCTASK number, or an AVIT mapping), the report and its one-page summary are attached to that record automatically once triage finishes, using the profile's saved ServiceNow connection; nothing else on the record changes, the import stays done if the upload fails, and the import shows the failed step so the upload can be retried. Closing or noting an AVIT, and DefectDojo or SonarQube posts, still happen only after confirmation.
 
 Use `--output-dir DIR` for a direct CLI destination; otherwise it uses the repository root. Its basename is:
 

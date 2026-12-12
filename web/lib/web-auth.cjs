@@ -3,8 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('./atomic-file.cjs');
 const { companyMetadata } = require('./companies.cjs');
+const { documentsOption } = require('./data/documents.cjs');
 const COOKIE_NAME = 'threatlint_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -154,8 +154,14 @@ function validateState(value) {
  * Identities are keyed by the exact issuer, subject and organization ID, never by email or company slug.
  * The gateway validates company membership from a verified JWT before passing registry metadata here.
  * A company slug or org_id received directly from a client grants no access. Legacy accounts.json is ignored.
+ * identities.json is read and written through `documents` (the file adapter unless one is given).
  */
-function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now } = {}) {
+function createAuth({
+  directory,
+  sessionTtlMs = SESSION_TTL_MS,
+  now = Date.now,
+  documents: documentsAdapter,
+} = {}) {
   if (typeof directory !== 'string' || !directory)
     throw new TypeError('An identity storage directory is required');
   if (
@@ -164,19 +170,19 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
     sessionTtlMs > 30 * 24 * 60 * 60 * 1000
   )
     throw new TypeError('Invalid session lifetime');
+  const documents = documentsOption(documentsAdapter);
   const file = path.join(directory, 'identities.json');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   let state = { version: 3, users: [], sessions: [] };
-  if (fs.existsSync(file)) {
-    try {
-      state = validateState(JSON.parse(fs.readFileSync(file, 'utf8')));
-    } catch {
-      throw new Error('The identity store could not be read; original data was preserved');
-    }
+  try {
+    const saved = documents.read(file);
+    if (saved !== null) state = validateState(JSON.parse(saved));
+  } catch {
+    throw new Error('The identity store could not be read; original data was preserved');
   }
 
   function persist(next) {
-    writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+    documents.write(file, `${JSON.stringify(next, null, 2)}\n`);
     state = next;
   }
   function issue(user, identityExpiry, nextUsers) {

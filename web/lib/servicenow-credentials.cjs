@@ -7,6 +7,7 @@
  */
 
 const { HttpError } = require('./http.cjs');
+const { ServiceNowStepError, SETTINGS } = require('./servicenow-client.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
 const { awsRegion, readParameters } = require('./parameter-store.cjs');
@@ -61,8 +62,33 @@ function validateInstanceUrl(value) {
   return url.origin;
 }
 
-/** Credentials from the request, with any field left empty taken from the saved Threatlint config. */
-function validateCredentials(value) {
+/**
+ * Where to add the client ID and secret. A web profile worker cannot sign in to AWS (aws-parameters.cjs
+ * refuses it there), so it is not sent to Parameter Store.
+ */
+function missingCredentialsRemedy() {
+  return process.env.THREATLINT_PROFILE_WORKER === '1'
+    ? `Add the ServiceNow instance URL, client ID and secret for this profile in ${SETTINGS}.`
+    : 'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.';
+}
+
+/** The credentials step of an upload to `record`: ServiceNow is not connected for this profile. */
+function notConnected(record, remedy) {
+  return new ServiceNowStepError({
+    record,
+    step: 'credentials',
+    status: 400,
+    what: 'ServiceNow is not connected for this profile',
+    remedy,
+  });
+}
+
+/**
+ * Credentials from the request, with any field left empty taken from the saved Threatlint config.
+ * With options.record (the AVIT, ISST or SCTASK an upload is for), a missing or unusable connection is
+ * a ServiceNowStepError of the credentials step that names that record.
+ */
+function validateCredentials(value, { record } = {}) {
   const sent = value && typeof value === 'object' ? value : {};
   const saved = readServiceNow();
   const pick = name => (typeof sent[name] === 'string' && sent[name].trim()) || saved[name];
@@ -80,15 +106,21 @@ function validateCredentials(value) {
     clientId.length > 500 ||
     clientSecret.length > 2000
   ) {
-    throw new HttpError(
-      'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.',
-    );
+    if (record)
+      throw notConnected(
+        record,
+        `No client ID and secret are saved. ${missingCredentialsRemedy().replace(/\.$/, ', then retry.')}`,
+      );
+    throw new HttpError(missingCredentialsRemedy());
   }
-  return {
-    instance: validateInstanceUrl(credentials.instance),
-    clientId: clientId.trim(),
-    clientSecret: clientSecret.trim(),
-  };
+  let instance;
+  try {
+    instance = validateInstanceUrl(credentials.instance);
+  } catch (error) {
+    if (record) throw notConnected(record, `${error.message.replace(/\.?$/, '.')} Then retry.`);
+    throw error;
+  }
+  return { instance, clientId: clientId.trim(), clientSecret: clientSecret.trim() };
 }
 
 /** Client ID and secret via the local AWS CLI and the user's own SSO-derived credentials. */

@@ -12,6 +12,7 @@ const exec = promisify(execFile);
 const ENTRY = path.join(__dirname, '../profile-worker.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const IDLE_TIMEOUT_MS = 15 * 60_000;
+const BEFORE_RETIRE_TIMEOUT_MS = 30_000;
 const PROFILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const pendingCleanup = cleanup =>
   Object.assign(new Error('Profile startup cleanup could not be confirmed'), {
@@ -238,6 +239,8 @@ function createProfileWorkers({
   startWorker,
   activityProbe = probeWorkerActivity,
   recoverRuntime,
+  beforeRetire,
+  beforeRetireTimeoutMs = BEFORE_RETIRE_TIMEOUT_MS,
 }) {
   if (!['docker', 'process'].includes(mode)) throw new Error('Unknown profile worker mode');
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(namespace)) throw new Error('Invalid profile namespace');
@@ -254,9 +257,12 @@ function createProfileWorkers({
     typeof now !== 'function' ||
     typeof activityProbe !== 'function' ||
     (startWorker !== undefined && typeof startWorker !== 'function') ||
-    (recoverRuntime !== undefined && typeof recoverRuntime !== 'function')
+    (recoverRuntime !== undefined && typeof recoverRuntime !== 'function') ||
+    (beforeRetire !== undefined && typeof beforeRetire !== 'function')
   )
     throw new Error('Invalid profile runtime adapter');
+  if (!Number.isSafeInteger(beforeRetireTimeoutMs) || beforeRetireTimeoutMs < 1)
+    throw new Error('Invalid profile retirement timeout');
   const workers = new Map();
   let closed = false,
     recovered = false,
@@ -451,6 +457,26 @@ function createProfileWorkers({
     if (workers.get(entry.id) === entry) workers.delete(entry.id);
     return true;
   }
+  /**
+   * Gives beforeRetire (the report library's last sync) the idle worker it is about to retire, for at
+   * most beforeRetireTimeoutMs. The hook reports its own failures; retirement never waits longer.
+   */
+  async function runBeforeRetire(entry) {
+    let timer;
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => beforeRetire(entry.user || { id: entry.id }, entry.worker)),
+        new Promise(resolve => {
+          timer = setTimeout(resolve, beforeRetireTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } catch {
+      /* the hook logs its own failure; the worker is retired regardless */
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function evict({ pressure = false } = {}) {
     let removed = 0;
     const candidates = [...workers.values()]
@@ -469,6 +495,13 @@ function createProfileWorkers({
         }
         // Missing, failed or malformed worker activity information always fails closed.
         if (activity?.busy !== false) continue;
+        // leaseIfReady() is not serialized: a sync lease taken while this sweep waited keeps the
+        // worker, and a later sweep retires it.
+        if (entry.leases !== 0) continue;
+        if (beforeRetire) {
+          await runBeforeRetire(entry);
+          if (entry.leases !== 0 || entry.state !== 'ready' || closed) continue;
+        }
       }
       if (await retire(entry)) removed++;
       if (pressure && removed) break;
@@ -501,6 +534,7 @@ function createProfileWorkers({
           lastUsed: now(),
           worker: null,
           ready: null,
+          user: null,
         };
         workers.set(user.id, entry);
         entry.ready = Promise.resolve()
@@ -523,6 +557,7 @@ function createProfileWorkers({
       }
       if (leased) entry.leases++;
       entry.lastUsed = now();
+      entry.user = profileSnapshot(user);
       return entry;
     });
     let released = false;
@@ -547,6 +582,36 @@ function createProfileWorkers({
   // Compatibility for callers that only inspect a worker. Proxied requests must use acquire().
   async function get(user) {
     return (await reserve(user, false)).worker;
+  }
+  /**
+   * A lease on userId's worker only when it is already running and ready: never starts, waits for or
+   * recovers one, and returns null otherwise. The lease keeps the worker from being retired, but
+   * neither it nor its release counts as use, so a background sync never postpones idle retirement.
+   * user is the profile the worker was last acquired for (the gateway's session user).
+   * @returns {{ worker: object, user: object, release(): void } | null}
+   */
+  function leaseIfReady(userId) {
+    if (closed) return null;
+    const entry = workers.get(userId);
+    if (!entry || entry.state !== 'ready' || !entry.worker?.alive()) return null;
+    entry.leases++;
+    let released = false;
+    return {
+      worker: entry.worker,
+      user: entry.user || { id: entry.id },
+      release: () => {
+        if (released) return;
+        released = true;
+        entry.leases--;
+      },
+    };
+  }
+  /** The profile ids whose workers are running and ready now. */
+  function runningIds() {
+    if (closed) return [];
+    return [...workers.values()]
+      .filter(entry => entry.state === 'ready' && entry.worker?.alive())
+      .map(entry => entry.id);
   }
   function sweep() {
     if (closed) return Promise.resolve(0);
@@ -581,7 +646,16 @@ function createProfileWorkers({
     });
     return closing;
   }
-  return { get, acquire, sweep, close };
+  return { get, acquire, leaseIfReady, runningIds, sweep, close };
+}
+
+/** A frozen copy of the gateway's session user for a worker entry: id, name and company only. */
+function profileSnapshot(user) {
+  return Object.freeze({
+    id: user.id,
+    ...(typeof user.displayName === 'string' ? { displayName: user.displayName } : {}),
+    ...(user.company ? { company: Object.freeze({ ...user.company }) } : {}),
+  });
 }
 
 module.exports = {
@@ -591,4 +665,5 @@ module.exports = {
   probeWorkerActivity,
   recoverNamespace,
   IDLE_TIMEOUT_MS,
+  BEFORE_RETIRE_TIMEOUT_MS,
 };

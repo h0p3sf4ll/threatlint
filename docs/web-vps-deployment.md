@@ -57,6 +57,7 @@ THREATLINT_PROFILE_NAMESPACE=threatlint-production
 THREATLINT_MAX_PROFILES=3
 THREATLINT_WEB_HOST=127.0.0.1
 PORT=3000
+THREATLINT_DATABASE_URL=postgres://threatlint:<password>@127.0.0.1:5432/threatlint
 ```
 
 The three-worker example leaves operating-system and gateway headroom on the selected 8 GiB server; adjust `THREATLINT_MAX_PROFILES` to the actual server's capacity. Keep the namespace stable across updates and migrations. Do not put integration credentials or an Auth0 client secret in the profile image.
@@ -70,6 +71,18 @@ sudoedit /etc/threatlint-web/companies.json
 
 Replace every example organization ID with a real tenant Organization ID. Then set `THREATLINT_COMPANIES_FILE=/etc/threatlint-web/companies.json` in `web.env`. Leave it unset for personal-only sign-in. See [company configuration and membership](web-app.md#company-sign-in).
 
+Set up PostgreSQL on the same host before the first start. It holds the shared findings and reports of each company and the gateway's records. Follow [`deploy/postgres/README.md`](../deploy/postgres/README.md): install it bound to loopback, run `provision.sql`, set the role's password with `\password`, put that password in `THREATLINT_DATABASE_URL` above, and add the drop-in that starts the gateway after PostgreSQL. In short:
+
+```sh
+sudo apt-get install -y postgresql
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 --file /opt/threatlint/current/deploy/postgres/provision.sql
+sudo -u postgres psql --no-psqlrc -c '\password threatlint'
+sudoedit /etc/threatlint-web/web.env
+sudo systemctl edit threatlint-web   # [Unit] Wants=postgresql.service and After=postgresql.service
+```
+
+The gateway alone uses the URL; it removes it from its environment at startup and never gives it to a profile worker. On an existing deployment, the first start with the URL imports the gateway records from `/var/lib/threatlint-web` into the database once and leaves the files in place. Leaving the URL unset keeps all state in files, as before.
+
 Install and start the service:
 
 ```sh
@@ -80,7 +93,7 @@ sudo systemctl status threatlint-web --no-pager
 curl --fail --header 'Host: app.threatlint.dev' http://127.0.0.1:3000/healthz
 ```
 
-The unit runs the gateway on the host with Docker CLI access. The application runs each user's Workbench in its own restricted container. Gateway state is stored in `/var/lib/threatlint-web`; profile data remains in named Docker volumes. Logs are available through `journalctl -u threatlint-web`.
+With a database configured, `/healthz` answers `{"status":"ok","database":"ok","documents":"ok"}`; a 503 with `"database":"unavailable"` means the gateway cannot reach PostgreSQL. The unit runs the gateway on the host with Docker CLI access. The application runs each user's Workbench in its own restricted container. Gateway state is stored in `/var/lib/threatlint-web`; profile data remains in named Docker volumes. Logs are available through `journalctl -u threatlint-web`.
 
 ## Configure DNS and HTTPS
 
@@ -125,7 +138,8 @@ Verify the deployed release through the public hostname:
 3. Save a model preference. Sign out, confirm the session endpoint returns 401, then sign back in and confirm the same profile restores it. Repeat in another browser to verify server persistence.
 4. For a configured company, use `/c/<slug>/login` with a real member. Confirm its profile settings are separate from personal sign-in and from another organization. Confirm a nonmember cannot enter that company profile.
 5. Confirm a second user does not inherit the first user's settings, reports or running jobs, and that WebSocket activities function through HTTPS.
-6. Restart the gateway and repeat the settings check to verify state and volume persistence.
+6. With two members of the same company, finish a review as each. Within a minute, confirm each sees both reports and their findings on the **Findings** page, with the owner shown and their own marked **Yours**, and that each can download the other's PDF. Confirm a member of another company, and a personal sign-in, see neither.
+7. Restart the gateway and repeat the settings and report library checks to verify state, database and volume persistence.
 
 Mocked-issuer tests and local process-mode tests do not establish these live results. Record any unavailable social provider, organization entitlement, real-member account or optional workflow tool as an explicit verification limit.
 
@@ -209,4 +223,4 @@ sudo systemctl start threatlint-web
 curl --fail --header 'Host: app.threatlint.dev' http://127.0.0.1:3000/healthz
 ```
 
-Back up `/var/lib/threatlint-web`, `/etc/threatlint-web` and all profile volumes together while the service is stopped. Preserve `THREATLINT_PROFILE_NAMESPACE`, identity-to-profile mappings and organization IDs when restoring. Do not prune profile volumes as deployment cleanup. Restore to the same public origin and repeat the live sign-in and persistence checks before reopening access.
+Back up `/var/lib/threatlint-web`, `/etc/threatlint-web`, the PostgreSQL database (`pg_dump`, see [`deploy/postgres/README.md`](../deploy/postgres/README.md#back-up-and-restore)) and all profile volumes together while the service is stopped. The database's integration settings need the key files in `/var/lib/threatlint-web`: restore both from the same backup. Schema migrations run when the new release starts and only add tables, columns and indexes, so the update script's rollback to the previous release needs no database change. Preserve `THREATLINT_PROFILE_NAMESPACE`, identity-to-profile mappings and organization IDs when restoring. Do not prune profile volumes as deployment cleanup. Restore to the same public origin and repeat the live sign-in and persistence checks before reopening access.

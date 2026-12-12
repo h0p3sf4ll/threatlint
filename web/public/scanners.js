@@ -3,7 +3,8 @@
 /**
  * DefectDojo and SonarQube in the Workbench: their Settings sections, the DefectDojo / SonarQube review pages, and
  * Post to DefectDojo / SonarQube for imported scan reports. Independent of app.js state: workspace, model settings and
- * the runner socket come from threatlint:context; reports open through threatlint:open-report.
+ * the runner socket come from threatlint:context; a reviewed item's findings open on the Findings page through
+ * threatlint:show-findings.
  * Every write is a separate confirmed request. CSP-safe: DOM nodes and textContent only; values from the tools render as text.
  */
 (() => {
@@ -455,26 +456,18 @@
     }
     if (event.report && !node.querySelector('.avit-actions button')) {
       const actions = node.querySelector('.avit-actions');
-      actions.append(
-        button('Read report ↗', 'button secondary small-button', () =>
-          document.dispatchEvent(
-            new CustomEvent('threatlint:open-report', {
-              detail: { sessionId: event.report.sessionId, previewUrl: event.report.previewUrl },
-            }),
+      // The saved report lives on the Findings page and in its Report library, not on this card.
+      const reportId = text(event.report.id);
+      if (reportId)
+        actions.append(
+          button('View findings →', 'button secondary small-button', () =>
+            document.dispatchEvent(
+              new CustomEvent('threatlint:show-findings', {
+                detail: { reportId, section: 'findings' },
+              }),
+            ),
           ),
-        ),
-      );
-      const documentUrl = event.report.pdfUrl || event.report.docxUrl;
-      if (documentUrl) {
-        const file = el(
-          'a',
-          'button secondary small-button',
-          event.report.pdfUrl ? '↓ PDF' : '↓ Word',
         );
-        file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl;
-        file.download = '';
-        actions.append(file);
-      }
       if (['TRUE POSITIVE', 'FALSE POSITIVE'].includes(event.disposition)) {
         const post = button(
           `Post to ${TOOLS[event.tool].label}…`,

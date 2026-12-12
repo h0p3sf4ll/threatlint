@@ -5,6 +5,7 @@ require('./lib/program-search.cjs');
 
 const express = require('express');
 const http = require('node:http');
+const path = require('node:path');
 const { createAuth } = require('./lib/web-auth.cjs');
 const { createProfileWorkers } = require('./lib/profile-workers.cjs');
 const { stateDirectory, acquireStateLock } = require('./lib/web-state.cjs');
@@ -22,6 +23,12 @@ const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
+const { registerLibraryRoutes } = require('./lib/gateway/library-routes.cjs');
+const { createLibrarySync } = require('./lib/gateway/library-sync.cjs');
+const { createFileReportLibrary } = require('./lib/data/report-library-file.cjs');
+const { createPgReportLibrary } = require('./lib/data/report-library-pg.cjs');
+const { createDatabase } = require('./lib/data/database.cjs');
+const { loadDocumentSnapshot, createPgDocuments } = require('./lib/data/documents.cjs');
 // One loopback set for the Workbench: lib/http.cjs guards the local runner with the same three hosts.
 const { LOOPBACK_HOSTS } = require('./lib/http.cjs');
 
@@ -63,14 +70,24 @@ function createWebApp(options = {}) {
   if (mode === 'process' && !LOOPBACK_HOSTS.has(origin.hostname))
     throw new Error('Process profiles are only available for trusted loopback development');
   const release = acquireStateLock(directory);
-  let auth, workers, access, companies, organizations;
+  let auth, workers, access, companies, organizations, librarySync;
+  // The gateway's PostgreSQL database (web/lib/data/database.cjs), when main() or a test gives one.
+  const database = options.database || null;
+  // The gateway's JSON document stores: files under `directory` unless a documents adapter is given.
+  const documents = options.documents;
   try {
-    companies = createCompanies({ companies: options.companies, directory });
-    auth = createAuth({ directory, sessionTtlMs: options.sessionTtlMs, now: options.now });
+    companies = createCompanies({ companies: options.companies, directory, documents });
+    auth = createAuth({
+      directory,
+      sessionTtlMs: options.sessionTtlMs,
+      now: options.now,
+      documents,
+    });
     access = createAccessControl({
       directory,
       adminSubjects: options.adminSubjects,
       issuer: `${tenantOrigin}/`,
+      documents,
     });
     const management = createAuth0Management({
       ...(options.auth0Management || {}),
@@ -84,6 +101,7 @@ function createWebApp(options = {}) {
       companies,
       management,
       grantCreator: (identity, company) => access.grantCreator(identity, company),
+      documents,
     });
     workers =
       options.workers ||
@@ -95,11 +113,33 @@ function createWebApp(options = {}) {
         ...(process.env.THREATLINT_PROFILE_NAMESPACE
           ? { namespace: process.env.THREATLINT_PROFILE_NAMESPACE }
           : {}),
+        // An idle worker's new reports reach the shared library before it stops.
+        beforeRetire: (user, worker) => librarySync?.beforeRetire(user, worker),
       });
   } catch (error) {
     release();
     throw error;
   }
+  // The shared report library: PostgreSQL with a database, else files under the state directory.
+  const library =
+    options.library ||
+    (database
+      ? createPgReportLibrary({ db: database })
+      : createFileReportLibrary({ directory: path.join(directory, 'library') }));
+  librarySync = createLibrarySync({
+    library,
+    workers,
+    // A member removed from their company publishes nothing more.
+    canPublish: user => {
+      try {
+        access.permissionsFor(user);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    ...(options.librarySync || {}),
+  });
   const secure = origin.protocol === 'https:';
   // The gateway's own security headers. The first middleware sets them on every reply, and the worker
   // proxy writes them over a worker's, so the gateway's value always wins.
@@ -141,7 +181,19 @@ function createWebApp(options = {}) {
       return res.status(403).json({ error: 'Use the configured same-origin web app' });
     next();
   });
-  app.get('/healthz', (_req, res) => res.json({ status: 'ok' }));
+  app.get('/healthz', (_req, res) => {
+    if (!database) return res.json({ status: 'ok' });
+    // Public and unauthenticated: states only, never an error message or address.
+    database.healthy().then(up => {
+      const saving = documents?.status?.().failures > 0 ? 'retrying' : 'ok';
+      const ok = up && saving === 'ok';
+      res.status(ok ? 200 : 503).json({
+        status: ok ? 'ok' : 'degraded',
+        database: up ? 'ok' : 'unavailable',
+        documents: saving,
+      });
+    });
+  });
   // Worker lifecycle probes are gateway-internal and are never forwarded from browser requests.
   app.use('/internal', (_req, res) => res.status(404).json({ error: 'Not found' }));
   registerAccountRoutes(app, {
@@ -221,7 +273,10 @@ function createWebApp(options = {}) {
     userForRequest: req => req.threatlintSession.user,
     workers,
     integrations: options.integrations || {},
+    documents,
   });
+  // The company-shared report library, served by the gateway; the worker's own library is never reached.
+  registerLibraryRoutes(app, { library, sync: librarySync, access });
   const { forward, upgrade } = createWorkerProxy({
     workers,
     access,
@@ -272,6 +327,7 @@ function createWebApp(options = {}) {
     // close() rejects with the first error.
     const steps = [
       () => organizations.close(),
+      () => librarySync.close(),
       () => workers.close(),
       async () => {
         if (server.listening) {
@@ -279,6 +335,9 @@ function createWebApp(options = {}) {
           await new Promise(resolve => server.close(resolve));
         }
       },
+      // Every gateway document write reaches the database before its connections end.
+      () => documents?.flush?.(),
+      () => database?.close(),
     ];
     closePromise = (async () => {
       const failures = [];
@@ -294,29 +353,72 @@ function createWebApp(options = {}) {
     })();
     return closePromise;
   }
-  return { app, server, auth, workers, access, organizations, close, origin: origin.origin };
+  librarySync.start();
+  return {
+    app,
+    server,
+    auth,
+    workers,
+    access,
+    organizations,
+    library,
+    librarySync,
+    close,
+    origin: origin.origin,
+  };
+}
+
+/**
+ * Connects to the gateway database, applies the schema migrations and loads the gateway documents
+ * (importing existing JSON files under root on first use). The pool is closed again on failure.
+ */
+async function prepareDatabase(url, root) {
+  const database = createDatabase({ url });
+  try {
+    await database.migrate();
+    const snapshot = await loadDocumentSnapshot(database, { root });
+    return { database, documents: createPgDocuments({ db: database, root, snapshot }) };
+  } catch (error) {
+    await database.close().catch(() => {});
+    throw new Error(`The PostgreSQL database could not be prepared: ${error.message}`, {
+      cause: error,
+    });
+  }
+}
+
+async function main() {
+  const host = process.env.THREATLINT_WEB_HOST || '127.0.0.1';
+  if (process.env.THREATLINT_PROFILE_MODE === 'process' && !LOOPBACK_HOSTS.has(host))
+    throw new Error('Process mode must bind to loopback');
+  const url = process.env.THREATLINT_DATABASE_URL;
+  // Only this process holds the credential: no program the gateway starts (the Docker CLI) inherits it.
+  delete process.env.THREATLINT_DATABASE_URL;
+  const directory = stateDirectory();
+  const prepared = url ? await prepareDatabase(url, directory) : {};
+  let web;
+  try {
+    web = createWebApp({ directory, ...prepared });
+  } catch (error) {
+    await prepared.database?.close().catch(() => {});
+    throw error;
+  }
+  web.server.listen(Number(process.env.PORT || 3000), host, () =>
+    console.log(`Threatlint web app: ${web.origin}`),
+  );
+  web.server.once('error', error => {
+    console.error(error.message);
+    web.close().then(() => {
+      process.exitCode = 1;
+    });
+  });
+  process.once('SIGINT', () => web.close().then(() => process.exit(0)));
+  process.once('SIGTERM', () => web.close().then(() => process.exit(0)));
 }
 
 if (require.main === module) {
-  try {
-    const host = process.env.THREATLINT_WEB_HOST || '127.0.0.1';
-    if (process.env.THREATLINT_PROFILE_MODE === 'process' && !LOOPBACK_HOSTS.has(host))
-      throw new Error('Process mode must bind to loopback');
-    const web = createWebApp();
-    web.server.listen(Number(process.env.PORT || 3000), host, () =>
-      console.log(`Threatlint web app: ${web.origin}`),
-    );
-    web.server.once('error', error => {
-      console.error(error.message);
-      web.close().then(() => {
-        process.exitCode = 1;
-      });
-    });
-    process.once('SIGINT', () => web.close().then(() => process.exit(0)));
-    process.once('SIGTERM', () => web.close().then(() => process.exit(0)));
-  } catch (error) {
+  main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;
-  }
+  });
 }
 module.exports = { createWebApp, webOrigin };

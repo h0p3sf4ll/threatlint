@@ -55,6 +55,11 @@ const {
   ingestionFromScan,
 } = require('./lib/finding-intelligence.cjs');
 const { registerFindingIntelligenceRoutes } = require('./lib/routes/finding-intelligence.cjs');
+const { createLocalReportLibrary } = require('./lib/report-library.cjs');
+const {
+  registerLibraryRoutes,
+  registerInternalLibraryRoutes,
+} = require('./lib/routes/library.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
@@ -133,6 +138,9 @@ function createWorkbench(options = {}) {
     override: options.runProvider,
     integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
   });
+  // Every saved report in this store, for the Findings page and Report library (the web gateway
+  // serves those paths itself and pulls each profile's reports through /internal/library/*).
+  const library = createLocalReportLibrary({ store, reports, scanImports });
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
   const scannerBatch = createScannerBatch({
     store,
@@ -234,6 +242,7 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store });
+  registerLibraryRoutes(app, { library });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     store,
@@ -290,6 +299,10 @@ function createWorkbench(options = {}) {
     if (!located) return res.status(404).json({ error: 'Report not found' });
     res.json({ report: reports.metadata(located.report), parsed: reports.read(located.report) });
   });
+  // The gateway publishes this profile's reports to the company library through these: the
+  // manifest of { id, version }, each published report with artifact hashes, the raw artifact
+  // bytes, and deleting the local copy when the owner deletes the shared one.
+  registerInternalLibraryRoutes(app, { library });
   app.post('/internal/management/source', async (req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
       return res.status(404).json({ error: 'Not found' });

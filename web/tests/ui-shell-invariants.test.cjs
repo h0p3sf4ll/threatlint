@@ -20,6 +20,13 @@ const {
 const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const MB = 1024 * 1024;
+// What opening the Findings page requests before anything else: the library's count and its two
+// lists, each first page unfiltered (workbench-reports.js reloads them on every visit).
+const LIBRARY_LOAD = [
+  '/api/library/facets',
+  '/api/library/findings?offset=0&limit=50',
+  '/api/library/reports?offset=0&limit=50',
+];
 const MASK = '\u2022'.repeat(12);
 const SESSION_KEY = 'synthetic-session-key-7f3a';
 const { KERNEL_SANITIZE_CONFIG: SANITIZE_CONFIG } = require('./helpers/markdown-sanitizer.cjs');
@@ -243,7 +250,8 @@ describe('Feature: only report URLs open in the report reader', () => {
 
   it(
     'Scenario: Given a /api/report/ previewUrl, when open-report arrives, ' +
-      'then exactly that URL is requested and the Findings view opens',
+      'then the Findings view opens and loads its library, and the reader requests exactly ' +
+      'that URL',
     async () => {
       const f = await bootShell();
       const since = f.requests.length;
@@ -251,7 +259,7 @@ describe('Feature: only report URLs open in the report reader', () => {
       await f.flush();
       assert.deepEqual(
         f.after(since).map(item => item.url),
-        ['/api/report/r1/json'],
+        [...LIBRARY_LOAD, '/api/report/r1/json'],
       );
       assert.equal(f.node('report-dialog').open, true);
       assert.equal(f.replaced.at(-1), '#reports');
@@ -327,7 +335,7 @@ describe('Feature: only report URLs open in the report reader', () => {
         const inside = resolved.startsWith('/api/report/');
         assert.deepEqual(
           f.after(since).map(item => item.url),
-          inside ? [previewUrl] : [],
+          inside ? [...LIBRARY_LOAD, previewUrl] : [],
           previewUrl,
         );
         if (!inside) assert.equal(f.node('report-dialog').open, undefined, previewUrl);
@@ -1306,15 +1314,20 @@ describe('Feature: streamed agent output is text-only, bounded and written synch
 
 describe('Feature: destructive actions wait for the user to confirm', () => {
   const session = { id: 's1', repoPath: '/repos/payments-api' };
+  // A report of the library (GET /api/library/reports) on the desktop: the viewer's own.
   const savedReport = {
     id: 'r1',
     sessionId: 's1',
+    agentId: 'appsec-threat-modeler',
     label: 'Threat model',
     title: 'Threat model',
-    timestamp: '2026-01-01T00:00:00.000Z',
-    findings: [],
+    sourceKind: 'agent-review',
+    createdAt: Date.parse('2026-01-01T00:00:00.000Z'),
+    findingCount: 0,
+    owner: null,
+    mine: true,
     previewUrl: '/api/report/r1/json',
-    mdUrl: '/api/report/r1/md',
+    mdUrl: '/api/library/reports/r1/md',
   };
 
   it(
@@ -1322,13 +1335,19 @@ describe('Feature: destructive actions wait for the user to confirm', () => {
       'then the DELETE is sent only after the confirmation',
     async () => {
       for (const confirm of [false, true]) {
-        const reports = [savedReport];
-        const f = await bootShell({ sessions: [session], lastSession: 's1', reports, confirm });
+        const library = { reports: [savedReport] };
+        const f = await bootShell({
+          sessions: [session],
+          lastSession: 's1',
+          library,
+          confirm,
+          hash: '#reports',
+        });
         buttonIn(f.node('report-list'), 'Delete…').click();
         await f.flush();
         assert.equal(f.confirmations.length, 1);
         const deletes = f.requests.filter(item => item.method === 'DELETE').map(item => item.url);
-        assert.deepEqual(deletes, confirm ? ['/api/session/s1/reports/r1'] : []);
+        assert.deepEqual(deletes, confirm ? ['/api/library/reports/r1'] : []);
       }
     },
   );
@@ -1553,9 +1572,10 @@ describe('Feature: the shell publishes context on request and on every agent eve
       socket.receive({ type: 'agent_complete', agentId, label: 'Threat model' });
       assert.equal(contexts.length - before, 1, 'one context synchronously');
       await f.flush();
+      // The open workspace's reports (the Review code stats), then the library's findings count.
       assert.deepEqual(
         f.after(since).map(item => item.url),
-        ['/api/session/s1/reports'],
+        ['/api/session/s1/reports', '/api/library/facets'],
       );
       assert.equal(contexts.length - before, 2, 'a second once the reports request resolves');
     },
@@ -1811,12 +1831,13 @@ describe('Feature: the report reader hands findings to other views', () => {
     'Scenario: Given a saved report, when its deletion is confirmed, then report-deleted ' +
       'carries only the report id',
     async () => {
-      const saved = { ...report, id: 'r1', title: 'Code review', findings: [] };
+      const saved = { ...report, id: 'r1', title: 'Code review', findingCount: 0, mine: true };
       const f = await bootShell({
         sessions: [session],
         lastSession: 's1',
-        reports: [saved],
+        library: { reports: [saved] },
         confirm: true,
+        hash: '#reports',
       });
       const deleted = f.events('threatlint:report-deleted');
       buttonIn(f.node('report-list'), 'Delete…').click();

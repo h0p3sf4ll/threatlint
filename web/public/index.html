@@ -1203,18 +1203,141 @@
               <div class="eyebrow">FROM FINDING TO FIX</div>
               <h1 id="reports-title">Your findings, ready to fix.</h1>
               <p class="page-description">
-                Individual findings, evidence, dispositions, proposed fixes, and validation plans.
-                Compare repository risk and trends in Metrics.
+                Every finding from every saved report, with its evidence, disposition, and proposed
+                fix. Download the reports themselves from the Report library below. Compare
+                repository risk and trends in Metrics.
               </p>
             </div>
             <button class="button secondary" id="reports-example">View sample report ↗</button>
           </div>
           <div class="report-workspace-label">
             <span class="status-dot"></span
-            ><span id="reports-workspace">Open a repository to see its reports.</span
-            ><button class="text-button" id="refresh-reports">↻ Refresh</button>
+            ><span id="reports-workspace">Findings and reports from every saved review.</span
+            ><button class="text-button" id="refresh-reports" type="button">↻ Refresh</button>
           </div>
-          <div id="report-list" class="report-list"></div>
+          <section class="library-section" id="findings-section" aria-labelledby="findings-heading">
+            <div class="library-section-heading">
+              <h2 id="findings-heading">Findings</h2>
+              <p class="small subtle" id="findings-status" role="status" aria-live="polite"></p>
+            </div>
+            <form
+              class="library-toolbar findings-toolbar"
+              id="findings-filters"
+              role="search"
+              aria-label="Filter findings"
+            >
+              <label class="search-field"
+                ><span aria-hidden="true">⌕</span
+                ><input
+                  id="findings-search"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Search ID, title, rule, location or report…"
+                  aria-label="Search findings" /></label
+              ><select id="findings-severity" aria-label="Filter findings by severity">
+                <option value="">All severities</option>
+                <option value="CRITICAL">Critical</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+                <option value="INFO">Info</option>
+                <option value="UNSPECIFIED">Unspecified</option></select
+              ><select id="findings-disposition" aria-label="Filter findings by disposition">
+                <option value="">All dispositions</option>
+                <option value="TRUE POSITIVE">True positive</option>
+                <option value="UNVERIFIED">Unverified true positive</option>
+                <option value="FALSE POSITIVE">False positive</option>
+                <option value="AMBIGUOUS">Ambiguous</option>
+                <option value="REMEDIATED">Remediated</option>
+                <option value="PARTIALLY FIXED">Partially fixed</option>
+                <option value="STILL PRESENT">Still present</option>
+                <option value="REGRESSED">Regressed</option>
+                <option value="RESOLVED">Resolved</option>
+                <option value="NEW">New</option>
+                <option value="CANT ASSESS">Cannot assess</option>
+                <option value="WONT FIX">Will not fix</option>
+                <option value="NONE">No disposition</option></select
+              ><select id="findings-source" aria-label="Filter findings by source">
+                <option value="">All sources</option>
+                <option value="agent-review">Specialist reviews</option>
+                <option value="scan-import">Scan report uploads</option>
+                <option value="scanner-review">Scanner reviews</option>
+                <option value="mcp-client-review">MCP client reviews</option>
+                <option value="other">Other</option></select
+              ><label class="checkbox-label" id="findings-mine-filter" hidden
+                ><input id="findings-mine" type="checkbox" /><span>Only mine</span></label
+              >
+            </form>
+            <p class="library-scope" id="findings-report-scope" hidden>
+              <span id="findings-report-name"></span
+              ><button class="text-button" id="findings-report-clear" type="button">
+                Show findings from every report
+              </button>
+            </p>
+            <div class="sk-table-wrap">
+              <table class="sk-table library-table" id="findings-table" hidden>
+                <caption class="operations-sr-only">
+                  Findings from every saved report. Choose a finding to read it in its report.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Finding</th>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Disposition</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Report</th>
+                    <th scope="col" id="findings-owner-heading" hidden>Owner</th>
+                    <th scope="col">Date</th>
+                  </tr>
+                </thead>
+                <tbody id="findings-rows"></tbody>
+              </table>
+            </div>
+            <div class="empty-state library-empty" id="findings-empty" hidden></div>
+            <div class="library-more">
+              <button class="button secondary small-button" id="findings-more" type="button" hidden>
+                Load more findings
+              </button>
+            </div>
+          </section>
+          <section class="library-section" id="report-library" aria-labelledby="library-heading">
+            <div class="library-section-heading">
+              <h2 id="library-heading">Report library</h2>
+              <p class="small subtle" id="library-status" role="status" aria-live="polite"></p>
+            </div>
+            <form
+              class="library-toolbar findings-toolbar"
+              id="library-filters"
+              role="search"
+              aria-label="Filter reports"
+            >
+              <label class="search-field"
+                ><span aria-hidden="true">⌕</span
+                ><input
+                  id="library-search"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Search title, source or workspace…"
+                  aria-label="Search reports" /></label
+              ><select id="library-source" aria-label="Filter reports by source">
+                <option value="">All sources</option>
+                <option value="agent-review">Specialist reviews</option>
+                <option value="scan-import">Scan report uploads</option>
+                <option value="scanner-review">Scanner reviews</option>
+                <option value="mcp-client-review">MCP client reviews</option>
+                <option value="other">Other</option></select
+              ><label class="checkbox-label" id="library-mine-filter" hidden
+                ><input id="library-mine" type="checkbox" /><span>Only mine</span></label
+              >
+            </form>
+            <div id="report-list" class="report-list"></div>
+            <div class="library-more">
+              <button class="button secondary small-button" id="library-more" type="button" hidden>
+                Load more reports
+              </button>
+            </div>
+          </section>
         </section>
 
         <section class="view" id="view-skills" aria-labelledby="skills-title" hidden>
@@ -3004,7 +3127,8 @@
                   aria-describedby="scanimport-avit-note scanimport-avit-error"
                 />
                 <p class="field-note small subtle" id="scanimport-avit-note">
-                  You can also enter the ticket number after triage.
+                  When triage finishes, the report is attached to this record automatically. If the
+                  upload fails, the result says why and offers a retry.
                 </p>
                 <p class="form-error" id="scanimport-avit-error" role="alert"></p>
               </div>
@@ -3034,14 +3158,22 @@
                 <strong>Triage</strong> · review the evidence with your model and the matching
                 workspace, if selected.
               </div>
-              <div><strong>Report</strong> · save a Finding Review as Markdown and PDF.</div>
+              <div>
+                <strong>Report</strong> · save a Finding Review as Markdown and PDF, list its
+                findings in Findings and keep it in the Report library.
+              </div>
+              <div>
+                <strong>Upload</strong> · attach the report to the ServiceNow record, if you entered
+                one.
+              </div>
             </div>
             <div class="privacy-notice">
               <span aria-hidden="true">◇</span>
               <p id="scanimport-privacy">
                 Threatlint reads the report locally. Model review shares extracted findings,
                 supporting evidence, and any source inspected in the selected workspace with your
-                model provider. Posting results to a tracker requires confirmation.
+                model provider. A ServiceNow record you enter receives the saved report when triage
+                finishes; any other post to a tracker requires confirmation.
               </p>
             </div>
             <div class="settings-actions">
@@ -3088,6 +3220,36 @@
               aria-atomic="true"
               >Waiting for the runner…</output
             >
+            <div
+              class="scanimport-upload"
+              id="scanimport-upload"
+              role="group"
+              aria-labelledby="scanimport-upload-title"
+              hidden
+            >
+              <div class="scanimport-upload-heading">
+                <span class="eyebrow" id="scanimport-upload-title">SERVICENOW UPLOAD</span
+                ><span class="operations-pill" id="scanimport-upload-state">UPLOAD</span>
+              </div>
+              <p
+                class="scanimport-upload-message"
+                id="scanimport-upload-message"
+                aria-live="polite"
+                aria-atomic="true"
+              ></p>
+              <div class="scanimport-upload-actions">
+                <span class="scanimport-upload-records" id="scanimport-upload-records"></span
+                ><button
+                  class="button secondary small-button"
+                  type="button"
+                  id="scanimport-upload-retry"
+                  hidden
+                >
+                  Retry upload
+                </button>
+              </div>
+              <p class="form-error" id="scanimport-upload-error" role="alert"></p>
+            </div>
             <div id="scanimport-result" class="scanimport-result" hidden>
               <div class="stat-grid scanimport-stats" aria-label="Triage counts">
                 <div class="stat-card">
@@ -3125,21 +3287,15 @@
                 <button
                   class="button primary small-button"
                   type="button"
-                  id="scanimport-open-report"
+                  id="scanimport-view-findings"
                 >
-                  Open report ↗</button
-                ><a
+                  View findings →</button
+                ><button
                   class="button secondary small-button"
-                  id="scanimport-download-md"
-                  aria-disabled="true"
-                  download
-                  >↓ Markdown</a
-                ><a
-                  class="button secondary small-button"
-                  id="scanimport-download-pdf"
-                  aria-disabled="true"
-                  download
-                  >↓ PDF</a
+                  type="button"
+                  id="scanimport-view-library"
+                >
+                  Report library →</button
                 ><button class="button secondary small-button" type="button" id="scanimport-post">
                   Post to ServiceNow…</button
                 ><span data-tip="scanimport-servicenow"></span
@@ -3158,26 +3314,6 @@
                 >
                   Post to SonarQube…
                 </button>
-              </div>
-              <div class="sk-table-wrap scanimport-table-wrap">
-                <table class="sk-table scanimport-table">
-                  <caption class="operations-sr-only">
-                    Triaged findings
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">ID</th>
-                      <th scope="col">Finding</th>
-                      <th scope="col">Severity</th>
-                      <th scope="col">
-                        Disposition<span data-tip="scanimport-disposition"></span>
-                      </th>
-                      <th scope="col">Confidence</th>
-                      <th scope="col">Location</th>
-                    </tr>
-                  </thead>
-                  <tbody id="scanimport-findings"></tbody>
-                </table>
               </div>
             </div>
           </section>

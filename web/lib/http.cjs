@@ -56,6 +56,14 @@ const MODULE_LOAD_FAILED =
   'A Workbench module could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
 const MODULE_LOAD_CODES = new Set(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND']);
 
+/** A short text field of an error (step, record) that may reach a client, or null. */
+const errorField = value =>
+  typeof value === 'string' && value && value.length <= 120 ? value : null;
+
+/**
+ * Answers an error as JSON: { error, code?, step?, record? }. step and record come from an error that
+ * names the integration step that failed and the record it was for (ServiceNowStepError).
+ */
 function sendError(res, error, fallback = 'Request could not be processed') {
   // A failed require names install paths and a require stack, so its own message never reaches a client.
   if (MODULE_LOAD_CODES.has(error?.code) && !Number.isInteger(error.status)) {
@@ -66,9 +74,14 @@ function sendError(res, error, fallback = 'Request could not be processed') {
     Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
       ? error.status
       : 400;
-  res
-    .status(status)
-    .json({ error: error?.message || fallback, ...(error?.code ? { code: error.code } : {}) });
+  const step = errorField(error?.step);
+  const record = errorField(error?.record);
+  res.status(status).json({
+    error: error?.message || fallback,
+    ...(error?.code ? { code: error.code } : {}),
+    ...(step ? { step } : {}),
+    ...(record ? { record } : {}),
+  });
 }
 
 /**

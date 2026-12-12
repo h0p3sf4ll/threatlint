@@ -567,3 +567,148 @@ it('uses the internal worker token and internal Host when probing runtime activi
   body = '{"busy":false}';
   assert.equal(await probeWorkerActivity(worker), null);
 });
+
+it('never gives a worker the gateway database URL or PostgreSQL credentials, in process or Docker mode', t => {
+  const home = path.join(directory(t), 'profile-a');
+  const database = {
+    THREATLINT_DATABASE_URL: 'postgres://threatlint:private-db-pass@127.0.0.1:5432/threatlint',
+    DATABASE_URL: 'postgres://threatlint:private-db-pass@127.0.0.1:5432/threatlint',
+    PGPASSWORD: 'private-db-pass',
+    PGUSER: 'threatlint',
+    PGHOST: '127.0.0.1',
+    PGDATABASE: 'threatlint',
+    PGSERVICEFILE: '/operator/pg_service.conf',
+  };
+  const environment = profileEnvironment(home, { PATH: '/trusted/bin', ...database });
+  for (const key of Object.keys(database))
+    assert.equal(Object.hasOwn(environment, key), false, key);
+  assert.equal(JSON.stringify(environment).includes('private-db-pass'), false);
+  const prior = process.env.THREATLINT_DATABASE_URL;
+  process.env.THREATLINT_DATABASE_URL = database.THREATLINT_DATABASE_URL;
+  t.after(() => {
+    if (prior === undefined) delete process.env.THREATLINT_DATABASE_URL;
+    else process.env.THREATLINT_DATABASE_URL = prior;
+  });
+  assert.equal(Object.hasOwn(profileEnvironment(home), 'THREATLINT_DATABASE_URL'), false);
+  const args = containerArguments({
+    name: 'profile-a',
+    network: 'profile-a-net',
+    volume: 'profile-a-home',
+    image: 'threatlint-profile:local',
+  });
+  assert.doesNotMatch(args.join(' '), /DATABASE|PGPASS|PGUSER|PGHOST|postgres:/);
+  // Every --env names its value: a bare `--env NAME` would copy NAME from the gateway's environment.
+  for (const [index, value] of args.entries())
+    if (value === '--env') assert.match(args[index + 1], /^[A-Z][A-Z0-9_]*=/);
+});
+
+it('leases only a worker that is already running, never starts one, and a sync lease neither counts as use nor lets the worker be retired', async t => {
+  const { manager, started, stopped, time } = runtimeFixture(t, { maxWorkers: 2 });
+  assert.equal(manager.leaseIfReady(profile(1).id), null);
+  assert.deepEqual(manager.runningIds(), []);
+  assert.deepEqual(started, []);
+  const client = await manager.acquire({
+    ...profile(1),
+    displayName: 'Alice',
+    company: { organizationId: 'org_Acme123' },
+  });
+  client.release();
+  assert.deepEqual(manager.runningIds(), [profile(1).id]);
+  time(IDLE_TIMEOUT_MS - 10);
+  const lease = manager.leaseIfReady(profile(1).id);
+  assert.strictEqual(lease.worker, client.worker);
+  assert.deepEqual(lease.user, {
+    id: profile(1).id,
+    displayName: 'Alice',
+    company: { organizationId: 'org_Acme123' },
+  });
+  assert.ok(Object.isFrozen(lease.user));
+  time(IDLE_TIMEOUT_MS * 2);
+  assert.equal(await manager.sweep(), 0, 'a leased worker is never retired');
+  lease.release();
+  lease.release();
+  assert.equal(await manager.sweep(), 1, 'the lease did not postpone idle retirement');
+  assert.deepEqual(stopped, [profile(1).id]);
+  assert.equal(manager.leaseIfReady(profile(1).id), null);
+  assert.deepEqual(started, [profile(1).id]);
+});
+
+it('refuses a sync lease on a starting, stopped or closed worker', async t => {
+  const ready = deferred(),
+    entered = deferred();
+  const fixture = runtimeFixture(t, {
+    startWorker: async user => {
+      entered.resolve();
+      await ready.promise;
+      return fixture.startWorker(user);
+    },
+  });
+  const pending = fixture.manager.acquire(profile(1));
+  await entered.promise;
+  assert.equal(fixture.manager.leaseIfReady(profile(1).id), null, 'still starting');
+  ready.resolve();
+  (await pending).release();
+  fixture.states.get(profile(1).id).alive = false;
+  assert.equal(fixture.manager.leaseIfReady(profile(1).id), null, 'exited');
+  assert.deepEqual(fixture.manager.runningIds(), []);
+  fixture.states.get(profile(1).id).alive = true;
+  await fixture.manager.close();
+  assert.equal(fixture.manager.leaseIfReady(profile(1).id), null, 'closed');
+  assert.deepEqual(fixture.manager.runningIds(), []);
+});
+
+it('runs beforeRetire with the idle worker and its user before stopping it, and keeps a worker leased meanwhile', async t => {
+  const calls = [];
+  let fixture;
+  fixture = runtimeFixture(t, {
+    maxWorkers: 2,
+    beforeRetire: async (user, worker) => {
+      calls.push([user.id, worker.id, fixture.stopped.length]);
+      if (user.id === profile(2).id) fixture.manager.leaseIfReady(user.id);
+    },
+  });
+  (await fixture.manager.acquire({ ...profile(1), displayName: 'Alice' })).release();
+  (await fixture.manager.acquire(profile(2))).release();
+  fixture.time(IDLE_TIMEOUT_MS);
+  assert.equal(await fixture.manager.sweep(), 1);
+  assert.deepEqual(calls, [
+    [profile(1).id, profile(1).id, 0],
+    [profile(2).id, profile(2).id, 1],
+  ]);
+  assert.deepEqual(
+    fixture.stopped,
+    [profile(1).id],
+    'a lease taken during the hook kept profile 2',
+  );
+});
+
+it('retires the worker when beforeRetire fails or does not finish in time', async t => {
+  let fixture;
+  fixture = runtimeFixture(t, {
+    maxWorkers: 2,
+    beforeRetireTimeoutMs: 20,
+    beforeRetire: user =>
+      user.id === profile(1).id ? Promise.reject(new Error('sync failed')) : new Promise(() => {}),
+  });
+  (await fixture.manager.acquire(profile(1))).release();
+  (await fixture.manager.acquire(profile(2))).release();
+  fixture.time(IDLE_TIMEOUT_MS);
+  assert.equal(await fixture.manager.sweep(), 2);
+  assert.deepEqual(fixture.stopped.sort(), [profile(1).id, profile(2).id]);
+});
+
+it('does not run beforeRetire for a busy worker and refuses an invalid hook or timeout', async t => {
+  let calls = 0;
+  const fixture = runtimeFixture(t, {
+    beforeRetire: async () => {
+      calls++;
+    },
+  });
+  (await fixture.manager.acquire(profile(1))).release();
+  fixture.states.get(profile(1).id).busy = true;
+  fixture.time(IDLE_TIMEOUT_MS);
+  assert.equal(await fixture.manager.sweep(), 0);
+  assert.equal(calls, 0);
+  for (const options of [{ beforeRetire: 'sync' }, { beforeRetireTimeoutMs: 0 }])
+    assert.throws(() => createProfileWorkers({ directory: directory(t), ...options }));
+});

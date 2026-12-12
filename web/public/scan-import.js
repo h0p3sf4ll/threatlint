@@ -1,13 +1,16 @@
 'use strict';
 
 /**
- * Triage a scan report: upload a PDF or supported XML/JSON export, follow its triage, open or download
- * the saved findings report, and post the outcome to ServiceNow. Independent of app.js state; workspace and
- * model come from threatlint:context, and reports open through threatlint:open-report.
- * CSP-safe: DOM nodes and textContent only. Every value from a scan report is rendered as text.
+ * Triage a scan report: upload a PDF or supported XML/JSON export, follow its triage and the
+ * automatic upload of the saved report to the ServiceNow record entered with it, retry a failed
+ * upload, and post the outcome to ServiceNow on request. The saved report itself lives on the
+ * Findings page and in its Report library, which this page opens through threatlint:show-findings.
+ * Independent of app.js state; workspace and model come from threatlint:context.
+ * CSP-safe: DOM nodes and textContent only. Every value from a scan report or from ServiceNow is
+ * rendered as text, and a record link opens only an https URL the kernel accepts.
  */
 (() => {
-  const { el, button, toast } = window.ThreatlintKernel;
+  const { el, button, toast, checkedHttpsUrl } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
   // The scan import endpoint accepts files up to 25 MB before base64 encoding.
   const MAX_BYTES = 25 * 1024 * 1024;
@@ -26,6 +29,14 @@
     parsing: 'Parsing the report into findings…',
     triaging: 'Triaging each finding against the evidence…',
   };
+  // The upload of the saved report to the job's ServiceNow record: its pill text and the
+  // operations-pill state class that colours it.
+  const UPLOAD_STATES = {
+    pending: { label: 'Upload queued', tone: 'is-running' },
+    uploading: { label: 'Uploading', tone: 'is-running' },
+    succeeded: { label: 'Uploaded', tone: 'is-connected' },
+    failed: { label: 'Not uploaded', tone: 'is-failed' },
+  };
   const SOURCES = {
     invicti: 'Invicti',
     mobsf: 'MobSF',
@@ -41,8 +52,6 @@
     tickets: 'Tracker tickets',
     auto: 'Auto-detect',
   };
-  // The severities a finding badge names as a class; any other value names severity-UNSPECIFIED.
-  const SEVERITY_CLASSES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
   const AVIT = /^AVIT\d{7,15}$/;
   const TICKET = /^(?:(?:AVIT|ISST)\d{7,15}|SCTASK\d{7,10})$/;
   const state = {
@@ -52,9 +61,14 @@
     job: null,
     jobId: null,
     lastStep: 'queued',
-    report: null,
+    // The followed job's last published and last settled states, so threatlint:scanimport-job
+    // and the history reload happen once per change rather than once per poll.
+    published: null,
+    settled: null,
+    uploadShown: null,
     submitting: false,
     posting: false,
+    retrying: false,
     snow: null,
   };
 
@@ -66,11 +80,9 @@
       'scanimport-workspace':
         'For source-based review, pick the workspace at the scanned revision. For findings about a deployed service, add evidence from the matching environment.',
       'scanimport-avit':
-        'Optional ServiceNow destination. Enter an AVIT, ISST, or SCTASK now or when you post.',
+        'Optional AVIT, ISST, or SCTASK. When triage finishes, the saved report is attached to this record automatically and the result shows whether the upload succeeded. If it fails, fix the cause and press Retry upload.',
       'scanimport-servicenow':
-        'Choose an AVIT, ISST, or SCTASK and confirm the attachment. Scan imports keep the existing AVIT verdict workflow. ISST and SCTASK posting attaches the report only.',
-      'scanimport-disposition':
-        'TRUE POSITIVE = supported or retained as unverified when safety is not proven. FALSE POSITIVE = evidence disproves the finding beyond reasonable doubt.',
+        'Attach the report to a ServiceNow record after confirming. Scan imports keep the existing AVIT verdict workflow. ISST and SCTASK posting attaches the report only.',
     },
     topics: [
       {
@@ -81,14 +93,20 @@
           'Export a detailed report with individual findings. Choose PDF with selectable text, or use a supported XML or JSON export.',
           'Open Test → Triage a scan report and drop the file, or press Choose file.',
           'Leave Report format on Auto-detect unless you know the export format. Select the workspace at the scanned revision, or add sanitized evidence from the matching deployment.',
+          'Optionally enter the AVIT, ISST, or SCTASK the report belongs to. When triage finishes, the saved report is attached to that record automatically.',
           'Choose a model in Settings. Press Triage findings to review the evidence. Without a model, the import extracts findings for later review.',
-          'Review the counts and the findings table, then press Open report, or download it as Markdown or PDF. It is also listed in Findings.',
-          'To post a result, choose a connected tracker and review what will change before confirming.',
+          'Review the counts and whether the ServiceNow upload succeeded. If it failed, the result names the cause; fix it and press Retry upload.',
+          'Press View findings to see each finding on the Findings page. The saved report is in the Report library, where you can read it or download it as Markdown or PDF.',
+          'To post a verdict or attach the report to another record or tracker, review what will change before confirming.',
         ],
       },
     ],
   };
 
+  /**
+   * Same-origin JSON request through the profile fetch. A refusal throws an Error carrying the
+   * server's message, the HTTP status and, when the body names them, its code, step and record.
+   */
   async function api(url, options = {}) {
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
       cache: 'no-store',
@@ -96,11 +114,16 @@
       headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     });
     const payload = await response.json().catch(() => ({}));
-    if (response.status === 413)
-      throw new Error(payload.error || 'The report is too large for the runner to accept.');
-    if (!response.ok || payload?.error)
-      throw new Error(payload?.error || `Request failed (${response.status})`);
-    return payload;
+    if (response.ok && !payload?.error) return payload;
+    const fallback =
+      response.status === 413
+        ? 'The report is too large for the runner to accept.'
+        : `Request failed (${response.status})`;
+    const error = new Error(text(payload?.error) || fallback);
+    error.status = response.status;
+    for (const key of ['code', 'step', 'record'])
+      if (typeof payload?.[key] === 'string' && payload[key]) error[key] = payload[key];
+    throw error;
   }
   const text = value => (value == null ? '' : String(value));
   const count = value => (Number.isFinite(Number(value)) ? Number(value) : 0);
@@ -231,7 +254,8 @@
       setError('Choose a scan report first.', { reveal: true });
       return;
     }
-    const number = normalizeTicket($('scanimport-avit').value);
+    const numberDraft = $('scanimport-avit').value;
+    const number = normalizeTicket(numberDraft);
     const invalid = ticketError(number, false);
     setAvitError(invalid);
     if (invalid) {
@@ -272,7 +296,9 @@
       if (number) body[AVIT.test(number) ? 'avit' : 'number'] = number;
       if (supportingEvidence) body.supportingEvidence = supportingEvidence;
       const created = await api('/api/scan-import', { method: 'POST', body: JSON.stringify(body) });
-      $('scanimport-avit').value = number;
+      // One import, one record: the saved report replaces earlier Threatlint reports on the record
+      // it is attached to, so the next import is attached only to a number entered for it.
+      if ($('scanimport-avit').value === numberDraft) $('scanimport-avit').value = '';
       startJob(
         {
           id: created.id,
@@ -297,19 +323,27 @@
   function isLive(status) {
     return ['queued', 'parsing', 'triaging'].includes(status);
   }
+  /** Whether the job's ServiceNow upload has yet to finish, so the job is still followed. */
+  function uploadBusy(upload) {
+    return upload?.state === 'pending' || upload?.state === 'uploading';
+  }
   function startJob(job, fresh) {
     jobPoller.stop();
     state.jobId = job.id;
     state.job = job;
-    state.report = null;
     state.lastStep = 'queued';
+    state.published = null;
+    state.settled = null;
+    state.uploadShown = null;
+    setUploadError('');
     renderJob(job);
     $('scanimport-job').hidden = false;
     if (fresh) $('scanimport-job').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     jobPoller.start(0); // following the same job again replaces its poll and drops the old answer
   }
   // One chain per followed job: the next poll leaves POLL_MS after a live answer, three times that
-  // after a failed one. An answer for a job no longer followed is dropped by the poller.
+  // after a failed one. A finished triage is still followed while its ServiceNow upload runs. An
+  // answer for a job no longer followed is dropped by the poller.
   const jobPoller = window.ThreatlintPollerPager.createPoller({
     request: () => api(`/api/scan-import/${encodeURIComponent(state.jobId)}`),
     onResult(job) {
@@ -318,8 +352,12 @@
         renderJob(job);
         if (isLive(job.status)) return POLL_MS;
         updateControls();
-        void loadHistory();
-        if (job.status === 'done') void resolveReport(job);
+        const settled = `${job.status}|${job.upload?.state || ''}`;
+        if (settled !== state.settled) {
+          state.settled = settled;
+          void loadHistory();
+        }
+        if (uploadBusy(job.upload)) return POLL_MS;
       } catch {
         // An answer the page cannot render stops polling, as it always has; it is not retried.
       }
@@ -367,10 +405,13 @@
     else if (status === 'done') {
       const summary = parsedOnly ? 'Report saved without model review' : 'Triage complete';
       const reportStatus = job.reportUnavailable
-        ? 'The saved report has been removed from Findings.'
-        : 'Saved in Findings.';
-      output.textContent = `${summary} · ${total} finding${total === 1 ? '' : 's'}. ${reportStatus}${warning ? ` ${warning}` : ''}`;
+        ? 'The saved report has been deleted from the Report library.'
+        : 'Posted to Findings; the report is in the Report library.';
+      // The warning ("not triaged: …") starts its own sentence after the report status.
+      const note = warning ? ` ${warning.charAt(0).toUpperCase()}${warning.slice(1)}` : '';
+      output.textContent = `${summary} · ${total} finding${total === 1 ? '' : 's'}. ${reportStatus}${note}`;
     } else output.textContent = warning || STATUS_DETAIL[status];
+    renderUpload(job);
     $('scanimport-result').hidden = status !== 'done';
     if (status === 'done') renderResult(job);
     updateControls();
@@ -393,116 +434,139 @@
     $('scanimport-count-unverified-label').textContent = legacy
       ? 'Ambiguous'
       : 'Unverified true positives';
-    const rows = (Array.isArray(job.findings) ? job.findings : []).map(finding => {
-      const row = el('tr');
-      const cell = (value, className) => {
-        const td = el('td', className);
-        if (value instanceof Node) td.append(value);
-        else td.textContent = text(value);
-        return td;
-      };
-      const severity = text(finding.severity).toUpperCase() || 'UNSPECIFIED';
-      const badge = el(
-        'span',
-        `severity-badge severity-${SEVERITY_CLASSES.has(severity) ? severity : 'UNSPECIFIED'}`,
-        severity,
-      );
-      const disposition = text(finding.disposition).toUpperCase();
-      const dispositionBadge = disposition
-        ? el(
-            'span',
-            `disposition-badge scanimport-disposition-${disposition === 'TRUE POSITIVE' ? 'tp' : disposition === 'FALSE POSITIVE' ? 'fp' : 'ambiguous'}`,
-            disposition,
-          )
-        : '—';
-      row.append(
-        cell(finding.id, 'scanimport-mono'),
-        cell(finding.title, 'scanimport-wrap'),
-        cell(badge),
-        cell(dispositionBadge),
-        cell(finding.confidence || '—'),
-        cell(finding.location || '—', 'scanimport-mono scanimport-wrap'),
-      );
-      return row;
-    });
-    if (!rows.length) {
-      const row = el('tr');
-      const td = el('td', 'operations-empty-note', 'The report contained no findings.');
-      td.colSpan = 6;
-      row.append(td);
-      rows.push(row);
-    }
-    $('scanimport-findings').replaceChildren(...rows);
-    setReportLinks(state.report);
-    $('scanimport-post').disabled = !job.reportId;
-    // scanners.js offers Post to DefectDojo / SonarQube for the same finished import.
+    const saved = Boolean(job.reportId) && !job.reportUnavailable;
+    $('scanimport-view-findings').disabled = !saved;
+    $('scanimport-post').disabled = !saved;
+    publish(job);
+  }
+  // scanners.js offers Post to DefectDojo / SonarQube for the same finished import, and the shell
+  // refreshes its workspaces. Published once per change of the finished job, not once per poll.
+  function publish(job) {
+    const key = [job.id, job.status, job.reportId || '', job.upload?.state || ''].join('|');
+    if (key === state.published) return;
+    state.published = key;
     document.dispatchEvent(new CustomEvent('threatlint:scanimport-job', { detail: job }));
   }
-  function setReportLinks(report) {
-    for (const [id, url] of [
-      ['scanimport-download-md', report?.mdUrl],
-      ['scanimport-download-pdf', report?.pdfUrl || report?.docxUrl],
-    ]) {
-      const link = $(id);
-      if (url) {
-        link.href = window.ThreatlintProfile?.url?.(url) || url;
-        link.removeAttribute('aria-disabled');
-        link.removeAttribute('tabindex');
-      } else {
-        link.removeAttribute('href');
-        link.setAttribute('aria-disabled', 'true');
-        link.tabIndex = -1;
-      }
-    }
-    $('scanimport-download-pdf').title =
-      report && !report.pdfUrl && !report.docxUrl
-        ? 'The PDF could not be generated on this machine'
-        : '';
-    $('scanimport-open-report').disabled = !report;
+  /** Shows the finished import on the Findings page: its findings, or its Report library entry. */
+  function showFindings(section) {
+    const reportId = state.job?.reportUnavailable ? undefined : state.job?.reportId || undefined;
+    if (section === 'findings' && !reportId) return;
+    document.dispatchEvent(
+      new CustomEvent('threatlint:show-findings', { detail: { reportId, section } }),
+    );
   }
-  // The finished import is a normal saved report: find its metadata (download and reader URLs) by id.
-  async function resolveReport(job) {
-    if (!job.reportId) {
-      setReportLinks(null);
+
+  // ── ServiceNow upload status ─────────────────────────────────────────────
+  /** The records of an upload that name a number; anything else in the list is ignored. */
+  function uploadRecords(upload) {
+    const records = Array.isArray(upload?.records) ? upload.records : [];
+    return records.filter(record => record && typeof record === 'object' && text(record.number));
+  }
+  /**
+   * The server's one-line summary ("Uploaded to ISST0035859." or "Not uploaded to ISST0035859:
+   * <the specific reason>"). Without one, the same lines are built from the records: one per
+   * outcome, and a waiting line for records still in progress.
+   */
+  function uploadSummary(upload) {
+    const summary = text(upload.message).trim();
+    if (summary) return summary;
+    const records = uploadRecords(upload);
+    const numbers = list => list.map(record => text(record.number)).join(', ');
+    if (!records.length)
+      return uploadBusy(upload)
+        ? 'Uploading the report to ServiceNow…'
+        : upload.state === 'succeeded'
+          ? 'Uploaded to ServiceNow.'
+          : 'Not uploaded to ServiceNow: no reason was recorded. Retry the upload.';
+    const lines = [];
+    const succeeded = records.filter(record => record.state === 'succeeded');
+    if (succeeded.length) lines.push(`Uploaded to ${numbers(succeeded)}.`);
+    for (const record of records.filter(item => item.state === 'failed'))
+      lines.push(
+        `Not uploaded to ${text(record.number)}: ${text(record.message) || 'no reason was recorded. Retry the upload.'}`,
+      );
+    const waiting = records.filter(record => !['succeeded', 'failed'].includes(record.state));
+    if (waiting.length)
+      lines.push(
+        upload.state === 'pending'
+          ? `Waiting to upload the report to ${numbers(waiting)}…`
+          : `Uploading the report to ${numbers(waiting)}…`,
+      );
+    return lines.join(' ');
+  }
+  function setUploadError(message) {
+    $('scanimport-upload-error').textContent = message;
+  }
+  function renderUpload(job) {
+    const upload = job.upload && typeof job.upload === 'object' ? job.upload : null;
+    const known = upload && UPLOAD_STATES[upload.state];
+    $('scanimport-upload').hidden = !known;
+    if (!known) {
+      $('scanimport-upload-records').replaceChildren();
+      $('scanimport-upload-retry').hidden = true;
       return;
     }
-    let found = null;
-    if (job.report?.previewUrl)
-      found = { report: job.report, sessionId: job.report.sessionId || job.workspaceId || null };
-    else {
-      try {
-        const sessions = await api('/api/sessions');
-        const preferred = job.workspaceId || $('scanimport-workspace').value;
-        sessions.sort((a, b) => (b.id === preferred) - (a.id === preferred));
-        for (const session of sessions) {
-          const reports = await api(`/api/session/${encodeURIComponent(session.id)}/reports`).catch(
-            () => [],
-          );
-          const report = reports.find(item => item.id === job.reportId);
-          if (report) {
-            found = { report, sessionId: session.id };
-            break;
-          }
-        }
-      } catch {
-        /* shown below */
-      }
+    // A retry's error stays until the upload it was about changes.
+    const shown = [upload.state, upload.attempts, upload.finishedAt].join('|');
+    if (shown !== state.uploadShown) {
+      state.uploadShown = shown;
+      setUploadError('');
     }
-    if (job.id !== state.jobId) return;
-    if (state.job?.reportUnavailable) return;
-    state.report = found ? { ...found.report, sessionId: found.sessionId } : null;
-    setReportLinks(state.report);
-    if (!found)
-      $('scanimport-status').textContent =
-        'Triage complete, but the saved report could not be found in any workspace. Refresh Findings, or import the file again.';
-  }
-  function openReport() {
-    if (!state.report) return;
-    document.dispatchEvent(
-      new CustomEvent('threatlint:open-report', {
-        detail: { sessionId: state.report.sessionId, previewUrl: state.report.previewUrl },
+    const pill = $('scanimport-upload-state');
+    pill.textContent = known.label.toUpperCase();
+    pill.className = `operations-pill ${known.tone}`;
+    $('scanimport-upload-message').textContent = uploadSummary(upload);
+    // A link per uploaded record whose address the server gave as a plain https URL, named by
+    // its number when the upload went to several records.
+    const records = uploadRecords(upload);
+    const opened = records
+      .filter(record => record.state === 'succeeded')
+      .map(record => ({ number: text(record.number), href: checkedHttpsUrl(text(record.url)) }))
+      .filter(record => record.href);
+    $('scanimport-upload-records').replaceChildren(
+      ...opened.map(({ number, href }) => {
+        const label = `Open ${records.length > 1 ? number : 'record'} ↗`;
+        const link = el('a', 'button secondary small-button', label);
+        link.href = href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.setAttribute('aria-label', `Open ${number} in ServiceNow (new tab)`);
+        return link;
       }),
     );
+    const retry = $('scanimport-upload-retry');
+    retry.hidden = upload.state !== 'failed' || job.status !== 'done' || !!job.reportUnavailable;
+    retry.disabled = state.retrying;
+  }
+  /** Asks the server to attach the saved report to the job's record again, then follows it. */
+  async function retryUpload() {
+    const job = state.job;
+    if (!job?.id || state.retrying) return;
+    state.retrying = true;
+    $('scanimport-upload-retry').disabled = true;
+    setUploadError('');
+    let follow = false;
+    try {
+      const summary = await api(`/api/scan-import/${encodeURIComponent(job.id)}/upload`, {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (state.jobId !== job.id) return;
+      if (summary?.id === job.id) {
+        state.job = summary;
+        renderJob(summary);
+      }
+      follow = true;
+    } catch (error) {
+      if (state.jobId !== job.id) return;
+      setUploadError(`Could not retry the upload: ${error.message}`);
+      // 409: the import is not finished or an upload already runs; show where it stands.
+      follow = error.status === 409;
+    } finally {
+      state.retrying = false;
+      if (state.jobId === job.id) renderUpload(state.job);
+    }
+    if (follow) jobPoller.start(POLL_MS);
   }
 
   // ── ServiceNow ───────────────────────────────────────────────────────────
@@ -535,8 +599,10 @@
       if (job?.status !== 'done' || !job.reportId || job.reportUnavailable) return;
       state.snow = { jobId: job.id, reportId: job.reportId, counts: job.counts };
       $('scanimport-snow-summary').textContent = text(job.title || 'Scan import');
-      const savedNumber = job.number || (typeof job.avit === 'string' ? job.avit : '');
-      $('scanimport-snow-avit').value = savedNumber || normalizeTicket($('scanimport-avit').value);
+      // Only this job's own record: the import form may already hold the next report's number.
+      $('scanimport-snow-avit').value = normalizeTicket(
+        job.number || (typeof job.avit === 'string' ? job.avit : ''),
+      );
     }
     updateServiceNowSteps();
     $('scanimport-snow-error').textContent = '';
@@ -608,14 +674,14 @@
       if (response.ok !== false) toast(`Posted to ServiceNow ${number}.`);
     } catch (error) {
       result.replaceChildren();
-      let message = error.message;
-      if (/not readable|cannot read|not found|no access|permission/i.test(message))
-        message += ' Check the ticket number and the integration account’s access.';
-      $('scanimport-snow-error').textContent = message;
+      // The server's message names the record, the step that failed and what to do about it.
+      $('scanimport-snow-error').textContent = error.message;
       $('scanimport-snow-confirm').disabled = false;
     } finally {
       state.posting = false;
     }
+    // The server records a confirmed post, successful or not, as the job's upload outcome.
+    if (destination.jobId && destination.jobId === state.jobId) jobPoller.start(0);
   }
 
   // ── History ──────────────────────────────────────────────────────────────
@@ -674,6 +740,8 @@
         );
         if (item.status === 'error' && item.error)
           info.append(el('div', 'report-card-status', text(item.error)));
+        const upload = historyUpload(item.upload);
+        if (upload) info.append(upload);
         const status = STATUS_LABELS[item.status] ? item.status : 'queued';
         const actions = el('div', 'report-card-actions');
         actions.append(
@@ -701,6 +769,24 @@
         return row;
       }),
     );
+  }
+  /** A history row's one-line upload outcome; the full reason is on the job's result. */
+  function historyUpload(upload) {
+    if (!upload || typeof upload !== 'object' || !UPLOAD_STATES[upload.state]) return null;
+    // The records the outcome is about: the uploaded ones, the failed ones, or all while it runs.
+    const records = uploadRecords(upload).filter(
+      record => !['succeeded', 'failed'].includes(upload.state) || record.state === upload.state,
+    );
+    const numbers = records.map(record => text(record.number)).join(', ') || 'ServiceNow';
+    if (upload.state === 'succeeded')
+      return el('p', 'small operations-break fp-status-ok', `Uploaded to ${numbers}.`);
+    if (upload.state === 'failed')
+      return el(
+        'p',
+        'small operations-break fp-status-warn',
+        `Not uploaded to ${numbers}. View the result for the reason and to retry.`,
+      );
+    return el('p', 'small operations-break subtle', `Uploading to ${numbers}…`);
   }
 
   // ── Wiring ───────────────────────────────────────────────────────────────
@@ -758,7 +844,11 @@
       void loadHistory();
       void loadWorkspaces();
     });
-    $('scanimport-open-report').addEventListener('click', openReport);
+    $('scanimport-view-findings').addEventListener('click', () => showFindings('findings'));
+    $('scanimport-view-library').addEventListener('click', () => showFindings('library'));
+    $('scanimport-upload-retry').addEventListener('click', () => {
+      void retryUpload();
+    });
     $('scanimport-post').addEventListener('click', () => openServiceNow());
     document.addEventListener('threatlint:triage-accepted', event => startJob(event.detail, true));
     document.addEventListener('threatlint:attach-review-servicenow', event =>
@@ -772,10 +862,6 @@
     $('scanimport-snow-cancel').addEventListener('click', () =>
       $('scanimport-snow-dialog').close(),
     );
-    for (const id of ['scanimport-download-md', 'scanimport-download-pdf'])
-      $(id).addEventListener('click', event => {
-        if (!$(id).getAttribute('href')) event.preventDefault();
-      });
     document.addEventListener('threatlint:context', event => {
       const previous = state.context?.session?.id;
       state.context = event.detail;
@@ -792,7 +878,6 @@
     });
     document.addEventListener('threatlint:report-deleted', event => {
       if (state.job?.reportId !== event.detail?.reportId) return;
-      state.report = null;
       state.job = { ...state.job, reportId: null, reportUnavailable: true, report: null };
       renderJob(state.job);
     });

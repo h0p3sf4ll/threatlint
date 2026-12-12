@@ -469,6 +469,13 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'POST /api/access/members [3,3]',
       'DELETE /api/access/members/:subject [3]',
       'management',
+      'GET /api/library/reports [2]',
+      'GET /api/library/findings [2]',
+      'GET /api/library/facets [2]',
+      'GET /api/library/reports/:id [2]',
+      'GET /api/library/reports/:id/:format [2]',
+      'DELETE /api/library/reports/:id [2]',
+      'USE /api/library [2]',
       'USE * [3]',
       'USE * [4]',
     ]);

@@ -136,6 +136,8 @@ function defaultRoute(request, options) {
   }
   if (path === '/api/sessions') return reply(sessions);
   if (/^\/api\/session\/[^/]+\/reports$/.test(path)) return reply(options.reports || []);
+  const library = libraryAnswer(path, options.library);
+  if (library) return reply(library);
   const session = /^\/api\/session\/([^/]+)$/.exec(path);
   if (session) return reply(sessions.find(item => item.id === session[1]) || {});
   if (path === '/api/models') {
@@ -144,6 +146,39 @@ function defaultRoute(request, options) {
   if (path === '/api/setup/status') return reply({ items: [] });
   if (path === '/api/intelligence/overview') return reply({ revisionFindings: [] });
   return reply({});
+}
+
+/**
+ * The report library's answers (GET /api/library/facets, /findings and /reports) from
+ * options.library = { reports, findings, facets }: every row on one page, whatever the query,
+ * and facets counted from the rows unless given. A test that filters or pages answers through
+ * its own route. Any other path: null.
+ */
+function libraryAnswer(path, library = {}) {
+  const reports = library.reports || [];
+  const findings = library.findings || [];
+  if (path === '/api/library/facets') {
+    return (
+      library.facets || {
+        reports: reports.length,
+        findings: findings.length,
+        mine: {
+          reports: reports.filter(report => report.mine).length,
+          findings: findings.filter(finding => finding.report?.mine).length,
+        },
+        severity: {},
+        disposition: {},
+        source: {},
+      }
+    );
+  }
+  if (path === '/api/library/findings') {
+    return { findings, total: findings.length, offset: 0, limit: 50 };
+  }
+  if (path === '/api/library/reports') {
+    return { reports, total: reports.length, offset: 0, limit: 50 };
+  }
+  return null;
 }
 
 /** Static markup app.js queries by selector rather than by id. */
@@ -208,7 +243,8 @@ function addSelectorBoundControls(document) {
 /**
  * Boots app.js as the page would and waits for initialize() to finish.
  *
- * options: preferences (what the server returns), sessions, lastSession, reports, config,
+ * options: preferences (what the server returns), sessions, lastSession, reports (the open
+ * workspace's), library ({ reports, findings, facets } for /api/library/*), config,
  * snowSaved, profile ({ review, company, id } for a web profile), desktop, hash, protocol,
  * route (request => reply | undefined), confirm (answer), markdown ({ marked, DOMPurify }),
  * allowInnerHTML, hidden, stored (entries already in localStorage), profileStored (entries

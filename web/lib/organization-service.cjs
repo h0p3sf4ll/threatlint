@@ -1,9 +1,8 @@
 'use strict';
 
-const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('./atomic-file.cjs');
+const { documentsOption } = require('./data/documents.cjs');
 const { companyMetadata, validSlug } = require('./companies.cjs');
 const { unavailable } = require('./auth0-management.cjs');
 const { permittedSubject } = require('./auth0-config.cjs');
@@ -14,26 +13,39 @@ function fail(message, status = 400) {
     ...(status === 503 ? { code: 'organization_operation_unavailable' } : {}),
   });
 }
+const UNREADABLE =
+  'The organization operation store could not be read; original data was preserved';
 function digest(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
+/**
+ * Creates and discovers Auth0 organizations for the gateway. Creation requests are journaled in
+ * organization-operations.json, read and written through `documents` (the file adapter unless one is given).
+ */
 function createOrganizationService({
   directory,
   issuer,
   companies,
   management,
   grantCreator,
+  documents: documentsAdapter,
 } = {}) {
+  const documents = documentsOption(documentsAdapter);
   const file = path.join(directory, 'organization-operations.json');
   let operations = [],
     tail = Promise.resolve(),
     closed = false,
     pendingOperations = 0;
-  if (fs.existsSync(file)) {
+  let saved;
+  try {
+    saved = documents.read(file, { maxBytes: 32 * 1024 * 1024 });
+  } catch {
+    throw new Error(UNREADABLE);
+  }
+  // A missing journal holds no operations yet.
+  if (saved !== null) {
     try {
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error();
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const data = JSON.parse(saved);
       if (data.version !== 1 || !Array.isArray(data.operations) || data.operations.length > 10000)
         throw new Error();
       const keys = new Set();
@@ -66,15 +78,12 @@ function createOrganizationService({
       }
       operations = data.operations;
     } catch {
-      throw new Error(
-        'The organization operation store could not be read; original data was preserved',
-      );
+      throw new Error(UNREADABLE);
     }
   }
   function save(next) {
     if (closed) throw unavailable();
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, `${JSON.stringify({ version: 1, operations: next }, null, 2)}\n`);
+    documents.write(file, `${JSON.stringify({ version: 1, operations: next }, null, 2)}\n`);
     operations = next;
   }
   function requireIdentity(identity) {

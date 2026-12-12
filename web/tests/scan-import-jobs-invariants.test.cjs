@@ -104,6 +104,73 @@ describe('Feature: the job index after a Workbench restart', () => {
     );
   });
 
+  const UPLOAD_INTERRUPTED =
+    'Interrupted: the Workbench restarted before the upload finished. Retry the upload.';
+
+  for (const state of ['pending', 'uploading'])
+    it(`Scenario: Given a done job whose upload was ${state} in scan-imports.json, when the imports are created, then the upload and its live records failed as interrupted, a finished record keeps its outcome, and the import stays done`, t => {
+      const upload = {
+        trigger: 'auto',
+        state,
+        records: [
+          { number: 'AVIT0042599', state: 'succeeded', url: 'https://example.service-now.com/x' },
+          { number: 'AVIT0042600', state: 'uploading' },
+          { number: 'AVIT0042601', state: 'pending' },
+        ],
+        message: 'Uploading the report to AVIT0042599, AVIT0042600 and AVIT0042601.',
+        attempts: 2,
+        startedAt: 5,
+        finishedAt: null,
+      };
+      const root = storeDirectory(
+        t,
+        JSON.stringify([{ id: 'job-up', status: 'done', upload, createdAt: 1 }]),
+      );
+      const { imports: loaded } = imports(t, root);
+      const job = loaded.get('job-up');
+      assert.equal(job.status, 'done');
+      assert.equal(job.error, undefined);
+      assert.equal(job.upload.state, 'failed');
+      assert.equal(job.upload.message, `Uploaded to AVIT0042599. ${UPLOAD_INTERRUPTED}`);
+      assert.equal(job.upload.trigger, 'auto');
+      assert.equal(job.upload.attempts, 2);
+      assert.equal(job.upload.startedAt, 5);
+      assert.ok(Number.isInteger(job.upload.finishedAt));
+      assert.deepEqual(job.upload.records[0], upload.records[0]);
+      for (const record of job.upload.records.slice(1)) {
+        assert.deepEqual(Object.keys(record), ['number', 'state', 'message', 'finishedAt']);
+        assert.equal(record.state, 'failed');
+        assert.equal(record.message, UPLOAD_INTERRUPTED);
+      }
+    });
+
+  it('Scenario: Given finished and absent uploads in scan-imports.json, when the imports are created, then they are kept as they were and an absent one reads as null', t => {
+    const failed = {
+      trigger: 'retry',
+      state: 'failed',
+      records: [{ number: 'ISST0012345', state: 'failed', message: 'x', finishedAt: 3 }],
+      message: 'Not uploaded to ISST0012345: x',
+      attempts: 1,
+      startedAt: 2,
+      finishedAt: 3,
+    };
+    const root = storeDirectory(
+      t,
+      JSON.stringify([
+        { id: 'job-failed', status: 'done', upload: failed, createdAt: 1 },
+        { id: 'job-old', status: 'done', createdAt: 2 },
+      ]),
+    );
+    const { imports: loaded } = imports(t, root);
+    assert.deepEqual(loaded.get('job-failed').upload, failed);
+    assert.equal(loaded.get('job-old').upload, null);
+    assert.equal(
+      loaded.list().find(job => job.id === 'job-old').upload,
+      null,
+      'list summaries carry upload too',
+    );
+  });
+
   it('Scenario: Given an unreadable scan-imports.json, when the imports are created, then the list starts empty', t => {
     for (const text of ['not json', '{"id":"not-a-list"}']) {
       const root = storeDirectory(t, text);
@@ -133,6 +200,7 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     'warning',
     'detail',
     'servicenow',
+    'upload',
     'scanners',
     'createdAt',
     'updatedAt',
@@ -172,6 +240,38 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     const expected = [...JOB_KEYS];
     expected.splice(expected.indexOf('avit') + 1, 0, 'number');
     assert.deepEqual(Object.keys(job), expected);
+  });
+
+  it('Scenario: Given a finished import with an ISST ticket number whose report the store cannot find, when scan-imports.json is read, then upload records the failed automatic attempt in the recorded keys', async t => {
+    const [job] = await persistedAfter(t, { number: 'ISST0012345' });
+    assert.equal(job.status, 'done');
+    assert.equal(job.upload.trigger, 'auto');
+    assert.equal(job.upload.state, 'failed');
+    assert.deepEqual(Object.keys(job.upload), [
+      'trigger',
+      'state',
+      'records',
+      'message',
+      'attempts',
+      'startedAt',
+      'finishedAt',
+    ]);
+    assert.deepEqual(Object.keys(job.upload.records[0]), [
+      'number',
+      'state',
+      'step',
+      'code',
+      'message',
+      'finishedAt',
+    ]);
+    assert.deepEqual(
+      [job.upload.records[0].step, job.upload.records[0].code],
+      ['upload-report', 'report_unavailable'],
+    );
+    assert.equal(
+      job.upload.message,
+      'Not uploaded to ISST0012345: the triage report is no longer saved, so there is nothing to attach. Upload the scan report again to recreate it.',
+    );
   });
 
   it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit and error last', () => {

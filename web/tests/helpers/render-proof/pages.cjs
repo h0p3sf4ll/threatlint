@@ -80,7 +80,6 @@ const TONE_SPECIMENS = Object.freeze([
   ],
   ['p', 'scanimport-status scanimport-status-error', 'Import failed'],
   ['span', 'scanimport-pill scanimport-pill-error', 'error'],
-  ['span', 'scanimport-disposition scanimport-disposition-ambiguous', 'ambiguous'],
   [
     'div',
     'avit-card',
@@ -142,7 +141,6 @@ const TONE_SPECIMEN_SELECTORS = Object.freeze(
     '.scanimport-steps li:not(.error)',
     '.scanimport-status.scanimport-status-error',
     '.scanimport-pill-error',
-    '.scanimport-disposition-ambiguous',
     '.avit-card .stage-error',
     '.avit-card .stage-cancelled',
     '.avit-card .stage-out-of-scope',

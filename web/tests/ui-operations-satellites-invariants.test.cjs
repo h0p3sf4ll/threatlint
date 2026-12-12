@@ -1495,6 +1495,39 @@ describe('Feature: DefectDojo and SonarQube writes are confirmed, one request ea
   });
 
   it(
+    'Scenario: Given a reviewed item with a saved report, when its card is shown, then it ' +
+      'offers View findings, which sends threatlint:show-findings with the report id, and no ' +
+      'report reader or download link',
+    async () => {
+      const page = scannersPage();
+      const shown = [];
+      page.document.addEventListener('threatlint:show-findings', event =>
+        shown.push(plain(event.detail)),
+      );
+      await settle(2);
+      page.item({
+        tool: 'sonar',
+        reference: 'AYx2',
+        disposition: 'FALSE POSITIVE',
+        report: { ...report, pdfUrl: '/api/report/s1/a/1/pdf', docxUrl: '/api/report/s1/a/1/docx' },
+      });
+      const actions = page.document
+        .getElementById('scanner-sonar-AYx2')
+        .querySelector('.avit-actions');
+      assert.deepEqual(
+        actions.children.map(child => [child.localName, child.textContent]),
+        [
+          ['button', 'View findings →'],
+          ['button', 'Post to SonarQube…'],
+        ],
+      );
+      actions.children[0].click();
+      assert.deepEqual(shown, [{ reportId: 'rep-1', section: 'findings' }]);
+      assert.deepEqual(writes(page.requests), []);
+    },
+  );
+
+  it(
     'Scenario: Given a finished import from another tool, when it is posted to DefectDojo, ' +
       'then the dialog explains the combined reference and one confirmed request is sent',
     async () => {
@@ -1600,10 +1633,12 @@ function scanImportPage(table = [], globals = {}) {
     },
   });
   // scan-import.js follows a job through poller-pager.js, loaded after the kernel as on the page.
+  // URL is the page's own: the kernel's checkedHttpsUrl parses each ServiceNow record link.
   const context = loadWithKernel('poller-pager.js', {
     document,
     window,
     fetch,
+    URL,
     CustomEvent: DetailEvent,
     Node: FakeElement,
     ...fakeTimers(),
@@ -1705,18 +1740,43 @@ describe('Feature: ServiceNow posting from a scan import is confirmed', () => {
   );
 
   it(
-    'Scenario: Given ServiceNow refuses access, when posting, then the server text is shown ' +
-      'with the access hint and the confirm button is usable again',
+    'Scenario: Given ServiceNow refuses a step of the attachment, when posting, then the ' +
+      "server's specific text is shown as sent, with no remedy added, and the confirm button " +
+      'is usable again',
     async () => {
-      const refusal = response({ error: 'Ticket not found.' }, { status: 404 });
+      const message =
+        'Could not upload the report to ISST1234567: ServiceNow refused the report upload ' +
+        '(HTTP 403). Give the integration account create access to attachments on this table.';
+      const refusal = response(
+        { error: message, code: 'servicenow_upload', step: 'upload-report', record: 'ISST1234567' },
+        { status: 502 },
+      );
       const page = scanImportPage([['/api/servicenow/attach-review', refusal]]);
       attachReview(page, review);
       await page.post('ISST1234567');
-      assert.equal(
-        page.node('scanimport-snow-error').textContent,
-        'Ticket not found. Check the ticket number and the integration account’s access.',
-      );
+      assert.equal(page.node('scanimport-snow-error').textContent, message);
+      assert.equal(page.node('scanimport-snow-result').children.length, 0);
       assert.equal(page.node('scanimport-snow-confirm').disabled, false);
+    },
+  );
+
+  it(
+    'Scenario: Given the import is unknown to the server, when its post is refused with 404, ' +
+      'then only the server text is shown and no ticket or access hint is appended',
+    async () => {
+      const job = { id: 'job-1', status: 'done', reportId: 'rep-9', title: 'scan.pdf', counts: {} };
+      const page = scanImportPage([
+        ['/api/scan-import/job-1', response(job)],
+        [
+          '/api/scan-import/job-1/servicenow',
+          response({ error: 'Scan import not found' }, { status: 404 }),
+        ],
+      ]);
+      page.document.dispatchEvent(new DetailEvent('threatlint:triage-accepted', { detail: job }));
+      await settle(6);
+      page.node('scanimport-post').dispatchEvent(new Event('click'));
+      await page.post('ISST1234567');
+      assert.equal(page.node('scanimport-snow-error').textContent, 'Scan import not found');
     },
   );
 
@@ -1749,6 +1809,88 @@ describe('Feature: ServiceNow posting from a scan import is confirmed', () => {
         posts(page.requests, '/api/scan-import/job-1/servicenow').map(i => i.body),
         [{ avit: 'AVIT1234567', confirm: true }],
       );
+    },
+  );
+
+  it(
+    'Scenario: Given a finished import that names no record and another number typed in the ' +
+      "import form, when Post to ServiceNow is opened, then the record field is empty: the form's " +
+      'number belongs to the next report',
+    async () => {
+      const job = { id: 'job-1', status: 'done', reportId: 'rep-9', title: 'old.pdf', counts: {} };
+      const page = scanImportPage([['/api/scan-import/job-1', response(job)]]);
+      page.document.dispatchEvent(new DetailEvent('threatlint:triage-accepted', { detail: job }));
+      await settle(6);
+      page.node('scanimport-avit').value = 'ISST7654321';
+      page.node('scanimport-post').dispatchEvent(new Event('click'));
+      assert.equal(page.node('scanimport-snow-dialog').open, true);
+      assert.equal(page.node('scanimport-snow-avit').value, '');
+    },
+  );
+
+  it(
+    'Scenario: Given a confirmed post for the followed import that ServiceNow refuses, when it ' +
+      'fails, then the dialog shows the server text and the job is read again, so the panel ' +
+      'shows the failure the server recorded with a retry',
+    async () => {
+      const message =
+        'Could not upload the report to ISST1234567: ServiceNow did not issue an access token ' +
+        '(HTTP 401). Check the ServiceNow client ID and secret in Settings.';
+      const job = {
+        id: 'job-1',
+        status: 'done',
+        reportId: 'rep-9',
+        title: 'scan.pdf',
+        number: 'ISST1234567',
+        counts: {},
+      };
+      const recorded = {
+        ...job,
+        upload: {
+          trigger: 'manual',
+          state: 'failed',
+          records: [
+            {
+              number: 'ISST1234567',
+              state: 'failed',
+              step: 'token',
+              upstreamStatus: 401,
+              message,
+            },
+          ],
+          message: `Not uploaded to ISST1234567: ${message}`,
+          attempts: 1,
+          startedAt: 1,
+          finishedAt: 2,
+        },
+      };
+      let answer = job;
+      const page = scanImportPage([
+        ['/api/scan-import/job-1', () => response(answer)],
+        [
+          '/api/scan-import/job-1/servicenow',
+          () => {
+            answer = recorded;
+            return response(
+              { error: message, step: 'token', record: 'ISST1234567' },
+              { status: 502 },
+            );
+          },
+        ],
+      ]);
+      page.document.dispatchEvent(new DetailEvent('threatlint:triage-accepted', { detail: job }));
+      await settle(6);
+      assert.equal(page.node('scanimport-upload').hidden, true);
+      page.node('scanimport-post').dispatchEvent(new Event('click'));
+      await page.post('ISST1234567');
+      await settle(4);
+      assert.equal(page.node('scanimport-snow-error').textContent, message);
+      assert.equal(page.node('scanimport-upload').hidden, false);
+      assert.equal(
+        page.node('scanimport-upload-message').textContent,
+        `Not uploaded to ISST1234567: ${message}`,
+      );
+      assert.equal(page.node('scanimport-upload-retry').hidden, false);
     },
   );
 
@@ -2011,55 +2153,578 @@ describe('Feature: a scan import is followed until it ends', () => {
   );
 });
 
-describe('Feature: a scan-import finding badge takes its class from a known severity', () => {
-  // The severity, upper-cased, names the class only when it is one of CRITICAL, HIGH, MEDIUM, LOW
-  // and INFO, the severity colours; any other value names severity-UNSPECIFIED, so a later rule
-  // for another severity-<word> cannot be borrowed. The badge's text is the severity as given.
-  const BADGES = {
-    critical: 'severity-badge severity-CRITICAL',
-    High: 'severity-badge severity-HIGH',
-    medium: 'severity-badge severity-MEDIUM',
-    LOW: 'severity-badge severity-LOW',
-    INFO: 'severity-badge severity-INFO',
-    informational: 'severity-badge severity-UNSPECIFIED',
-    NONE: 'severity-badge severity-UNSPECIFIED',
-    BADGE: 'severity-badge severity-UNSPECIFIED',
-    'low hidden': 'severity-badge severity-UNSPECIFIED',
-    'high-toast': 'severity-badge severity-UNSPECIFIED',
-    '': 'severity-badge severity-UNSPECIFIED',
+describe('Feature: the triage page leaves the saved report to the Findings page', () => {
+  const done = (extra = {}) =>
+    importAnswer('done', {
+      reportId: 'rep-9',
+      counts: { total: 3, tp: 2, fp: 1, unverified: 1 },
+      reviewedCount: 3,
+      findings: [{ id: 'F-1', title: '<img src=x onerror=alert(1)>', severity: 'HIGH' }],
+      ...extra,
+    });
+  const shownFindings = page => {
+    const details = [];
+    page.document.addEventListener('threatlint:show-findings', event =>
+      details.push(plain(event.detail)),
+    );
+    return details;
   };
 
   it(
-    'Scenario: Given a done import whose findings carry each severity of BADGES, when it ' +
-      'arrives, then each badge has exactly the class the table holds and shows the severity ' +
-      'upper-cased',
+    'Scenario: Given index.html, when the import result is read, then it holds the counts, View ' +
+      'findings, Report library and the posting actions, and no report link, download or ' +
+      'findings table',
+    () => {
+      const html = publicSource('index.html');
+      const result = /<div id="scanimport-result"[\s\S]*?<\/section>/.exec(html)[0];
+      for (const id of [
+        'scanimport-view-findings',
+        'scanimport-view-library',
+        'scanimport-post',
+        'scanimport-post-dojo',
+        'scanimport-post-sonar',
+        'scanimport-count-total',
+      ])
+        assert.ok(result.includes(`id="${id}"`), id);
+      for (const gone of [
+        'scanimport-open-report',
+        'scanimport-download-md',
+        'scanimport-download-pdf',
+        'scanimport-findings',
+        '<table',
+        '<a ',
+      ])
+        assert.equal(result.includes(gone), false, gone);
+      assert.match(result, /View findings →/);
+      assert.match(result, /Report library →/);
+    },
+  );
+
+  it(
+    'Scenario: Given a finished import, when it arrives, then the status says where the ' +
+      'findings and the report went and no finding of the report is rendered on the page',
     async () => {
       const job = await importPolling();
       job.follow();
       await settle(2);
-      const severities = Object.keys(BADGES);
-      const findings = severities.map((severity, index) => ({
-        id: `F-${index}`,
-        title: 'finding',
-        severity,
-      }));
-      job.answers[0].resolve(
-        importAnswer('done', { counts: { total: findings.length }, reviewedCount: 1, findings }),
-      );
+      job.answers[0].resolve(done());
       await settle(6);
-      const rows = job.page.node('scanimport-findings').children;
-      const classes = Object.fromEntries(
-        rows.map(row => [
-          severities[Number(/F-(\d+)/.exec(row.textContent)[1])],
-          row.querySelector('.severity-badge').className,
-        ]),
+      assert.equal(
+        job.status(),
+        'Triage complete · 3 findings. Posted to Findings; the report is in the Report library.',
       );
-      assert.deepEqual(classes, BADGES);
-      const shown = rows.map(row => row.querySelector('.severity-badge').textContent);
+      assert.equal(job.page.node('scanimport-result').hidden, false);
+      assert.equal(job.page.node('scanimport-findings'), null);
+      assert.equal(job.page.node('scanimport-view-findings').disabled, false);
+      assert.equal(job.page.node('scanimport-upload').hidden, true, 'no record, no upload');
+      const pageText = IDS.map(({ id }) => job.page.node(id)?.textContent || '').join('\n');
+      assert.doesNotMatch(pageText, /onerror/, "the report's findings stay on the Findings page");
+    },
+  );
+
+  it(
+    'Scenario: Given a finished import, when View findings and then Report library are ' +
+      'pressed, then threatlint:show-findings carries its report id with the findings and then ' +
+      'the library section, and nothing else is requested',
+    async () => {
+      const job = await importPolling();
+      const details = shownFindings(job.page);
+      job.follow();
+      await settle(2);
+      job.answers[0].resolve(done());
+      await settle(6);
+      const before = job.page.requests.length;
+      job.page.node('scanimport-view-findings').click();
+      job.page.node('scanimport-view-library').click();
+      assert.deepEqual(details, [
+        { reportId: 'rep-9', section: 'findings' },
+        { reportId: 'rep-9', section: 'library' },
+      ]);
+      assert.equal(job.page.requests.length, before);
+    },
+  );
+
+  it(
+    'Scenario: Given the saved report was deleted, when the result is shown, then View ' +
+      'findings is disabled and Report library opens the library without a report id',
+    async () => {
+      const job = await importPolling();
+      const details = shownFindings(job.page);
+      job.follow();
+      await settle(2);
+      job.answers[0].resolve(done());
+      await settle(6);
+      job.page.document.dispatchEvent(
+        new DetailEvent('threatlint:report-deleted', { detail: { reportId: 'rep-9' } }),
+      );
+      assert.match(job.status(), /The saved report has been deleted from the Report library\.$/);
+      assert.equal(job.page.node('scanimport-view-findings').disabled, true);
+      assert.equal(job.page.node('scanimport-post').disabled, true);
+      job.page.node('scanimport-view-library').click();
+      assert.deepEqual(details, [{ section: 'library' }]);
+    },
+  );
+});
+
+// --- Scan import: the automatic upload of the saved report to its ServiceNow record
+
+const RECORD = 'ISST0035859';
+const RECORD_URL = 'https://snow.example.test/nav_to.do?uri=u_isst.do%3Fsys_id%3D0123456789';
+// The step error's reason, and the full message the record keeps (record-upload.cjs shapes both).
+const REASON =
+  'ServiceNow refused the report upload (HTTP 403). Give the integration account create access ' +
+  'to attachments on this table.';
+const FAILURE = `Could not upload the report to ISST0035859: ${REASON}`;
+const uploadOf = (state, records, extra = {}) => ({
+  trigger: 'auto',
+  state,
+  records,
+  message: '',
+  attempts: 1,
+  startedAt: 1,
+  finishedAt: ['succeeded', 'failed'].includes(state) ? 2 : null,
+  ...extra,
+});
+const uploadedJob = upload => ({
+  id: 'job-1',
+  source: 'mobsf',
+  title: 'scan.pdf',
+  status: 'done',
+  reportId: 'rep-9',
+  number: RECORD,
+  counts: { total: 31, tp: 27, fp: 4, unverified: 27 },
+  reviewedCount: 31,
+  upload,
+});
+
+/**
+ * A scan-import page following job-1, whose polls answer `answers` in order (the last one
+ * repeats); `table` routes any other request first.
+ */
+async function uploadPage(answers, table = []) {
+  const timers = recordingTimers();
+  const queue = [...answers];
+  const page = scanImportPage(
+    [
+      ...table,
+      ['/api/scan-import/job-1', () => response(queue.length > 1 ? queue.shift() : queue[0])],
+    ],
+    timers.globals,
+  );
+  const published = [];
+  page.document.addEventListener('threatlint:scanimport-job', event =>
+    published.push(event.detail),
+  );
+  await settle(4);
+  page.document.dispatchEvent(
+    new DetailEvent('threatlint:triage-accepted', { detail: { ...IMPORT_QUEUED } }),
+  );
+  await settle(6);
+  const node = page.node;
+  return {
+    page,
+    timers,
+    published,
+    polls: () => page.requests.filter(request => request.url === '/api/scan-import/job-1').length,
+    history: () =>
+      page.requests.filter(request => request.url === '/api/scan-import' && !request.method).length,
+    async tick() {
+      timers.fire();
+      await settle(6);
+    },
+    upload: () => ({
+      hidden: node('scanimport-upload').hidden,
+      pill: node('scanimport-upload-state').textContent,
+      tone: node('scanimport-upload-state').className,
+      message: node('scanimport-upload-message').textContent,
+      links: node('scanimport-upload-records').children.map(link => ({
+        text: link.textContent,
+        href: link.getAttribute('href'),
+        target: link.getAttribute('target'),
+        rel: link.getAttribute('rel'),
+        label: link.getAttribute('aria-label'),
+      })),
+      retry: !node('scanimport-upload-retry').hidden,
+      error: node('scanimport-upload-error').textContent,
+    }),
+  };
+}
+
+describe('Feature: the upload of a finished import to its ServiceNow record is shown and followed', () => {
+  it(
+    'Scenario: Given triage finished and the upload is pending then uploading, when each answer ' +
+      'arrives, then the pill and line say so and the job is polled every 1000 ms until the ' +
+      'upload succeeds, after which polling stops',
+    async () => {
+      const job = await uploadPage([
+        uploadedJob(uploadOf('pending', [{ number: RECORD, state: 'pending' }])),
+        uploadedJob(uploadOf('uploading', [{ number: RECORD, state: 'uploading' }])),
+        uploadedJob(
+          uploadOf('succeeded', [{ number: RECORD, state: 'succeeded', url: RECORD_URL }]),
+        ),
+      ]);
+      assert.deepEqual(job.upload(), {
+        hidden: false,
+        pill: 'UPLOAD QUEUED',
+        tone: 'operations-pill is-running',
+        message: `Waiting to upload the report to ${RECORD}…`,
+        links: [],
+        retry: false,
+        error: '',
+      });
+      assert.equal(
+        job.page.node('scanimport-status').textContent,
+        'Triage complete · 31 findings. Posted to Findings; the report is in the Report library.',
+      );
+      assert.deepEqual(job.timers.list(), ['timeout 1000'], 'a pending upload is still followed');
+      await job.tick();
+      assert.equal(job.upload().pill, 'UPLOADING');
+      assert.equal(job.upload().message, `Uploading the report to ${RECORD}…`);
+      assert.deepEqual(job.timers.list(), ['timeout 1000']);
+      await job.tick();
+      assert.equal(job.polls(), 3);
+      assert.deepEqual(job.timers.list(), [], 'a finished upload ends the polling');
+      assert.equal(job.upload().pill, 'UPLOADED');
+      assert.equal(job.upload().tone, 'operations-pill is-connected');
+      assert.equal(job.upload().message, `Uploaded to ${RECORD}.`);
+    },
+  );
+
+  it(
+    'Scenario: Given the upload changes state twice after triage, when the job is followed, ' +
+      'then threatlint:scanimport-job is published and the history reloaded once per change, ' +
+      'not once per poll',
+    async () => {
+      const uploading = uploadedJob(
+        uploadOf('uploading', [{ number: RECORD, state: 'uploading' }]),
+      );
+      const job = await uploadPage([
+        uploading,
+        uploading,
+        uploadedJob(uploadOf('succeeded', [{ number: RECORD, state: 'succeeded' }])),
+      ]);
+      const history = job.history();
+      await job.tick();
+      assert.equal(job.published.length, 1, 'the same uploading answer publishes nothing new');
+      assert.equal(job.history(), history);
+      await job.tick();
       assert.deepEqual(
-        shown,
-        severities.map(severity => severity.toUpperCase() || 'UNSPECIFIED'),
+        job.published.map(item => item.upload.state),
+        ['uploading', 'succeeded'],
       );
+      assert.equal(job.history(), history + 1);
+    },
+  );
+
+  it(
+    'Scenario: Given a succeeded upload with the record URL from the server, when it is shown, ' +
+      'then Open record links to that https URL in a new tab without opener or referrer',
+    async () => {
+      const job = await uploadPage([
+        uploadedJob(
+          uploadOf('succeeded', [{ number: RECORD, state: 'succeeded', url: RECORD_URL }]),
+        ),
+      ]);
+      assert.deepEqual(job.upload().links, [
+        {
+          text: 'Open record ↗',
+          href: RECORD_URL,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          label: `Open ${RECORD} in ServiceNow (new tab)`,
+        },
+      ]);
+      assert.equal(job.upload().retry, false);
+    },
+  );
+
+  it(
+    'Scenario: Given record URLs that are not plain https (http, javascript:, credentials, ' +
+      'relative, missing), when the succeeded upload is shown, then no link is made for them',
+    async () => {
+      const urls = [
+        'http://snow.example.test/nav_to.do',
+        'javascript:alert(1)',
+        'https://user:secret@snow.example.test/nav_to.do',
+        '/nav_to.do?uri=x',
+        undefined,
+      ];
+      const job = await uploadPage([
+        uploadedJob(
+          uploadOf(
+            'succeeded',
+            urls.map((url, index) => ({
+              number: `ISST00000000${index}`,
+              state: 'succeeded',
+              url,
+            })),
+          ),
+        ),
+      ]);
+      assert.deepEqual(job.upload().links, []);
+      assert.match(job.upload().message, /^Uploaded to ISST000000000, ISST000000001, /);
+    },
+  );
+
+  it(
+    'Scenario: Given an upload to two AVITs of which one failed, when it is shown, then each ' +
+      'record has its own line, the uploaded one links by number and Retry upload is offered',
+    async () => {
+      const job = await uploadPage([
+        uploadedJob(
+          uploadOf('failed', [
+            { number: 'AVIT0000001', state: 'succeeded', url: `${RECORD_URL}1` },
+            { number: 'AVIT0000002', state: 'failed', step: 'upload-report', message: 'Refused.' },
+          ]),
+        ),
+      ]);
+      assert.equal(
+        job.upload().message,
+        'Uploaded to AVIT0000001. Not uploaded to AVIT0000002: Refused.',
+      );
+      assert.deepEqual(
+        job.upload().links.map(link => [link.text, link.href]),
+        [['Open AVIT0000001 ↗', `${RECORD_URL}1`]],
+      );
+      assert.equal(job.upload().retry, true);
+    },
+  );
+
+  it(
+    'Scenario: Given a failed upload, when it is shown, then the pill reads NOT UPLOADED, the ' +
+      "line is the server's summary naming the record and the specific reason, and Retry upload " +
+      'is offered',
+    async () => {
+      const job = await uploadPage([
+        uploadedJob(
+          uploadOf(
+            'failed',
+            [
+              {
+                number: RECORD,
+                state: 'failed',
+                step: 'upload-report',
+                upstreamStatus: 403,
+                code: 'servicenow_upload',
+                message: FAILURE,
+              },
+            ],
+            { message: `Not uploaded to ${RECORD}: ${REASON}` },
+          ),
+        ),
+      ]);
+      assert.deepEqual(job.upload(), {
+        hidden: false,
+        pill: 'NOT UPLOADED',
+        tone: 'operations-pill is-failed',
+        message: `Not uploaded to ${RECORD}: ${REASON}`,
+        links: [],
+        retry: true,
+        error: '',
+      });
+      assert.equal(
+        job.page.node('scanimport-job-status').textContent,
+        'DONE',
+        'an upload failure never turns the triage into an error',
+      );
+      assert.deepEqual(job.timers.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given a failed upload without a summary, when it is shown, then the line is built ' +
+      "from each record: the server's specific error for a failed one",
+    async () => {
+      const job = await uploadPage([
+        uploadedJob(uploadOf('failed', [{ number: RECORD, state: 'failed', message: FAILURE }])),
+      ]);
+      assert.equal(job.upload().message, `Not uploaded to ${RECORD}: ${FAILURE}`);
+    },
+  );
+
+  it(
+    'Scenario: Given a failed upload whose record says nothing, or with no record at all, when ' +
+      'it is shown, then the line still says it was not uploaded and asks for a retry',
+    async () => {
+      const silent = await uploadPage([
+        uploadedJob(uploadOf('failed', [{ number: RECORD, state: 'failed' }])),
+      ]);
+      assert.equal(
+        silent.upload().message,
+        `Not uploaded to ${RECORD}: no reason was recorded. Retry the upload.`,
+      );
+      const summary = 'Not uploaded: the ServiceNow settings are missing.';
+      const bare = await uploadPage([uploadedJob(uploadOf('failed', [], { message: summary }))]);
+      assert.equal(bare.upload().message, summary);
+    },
+  );
+
+  it(
+    'Scenario: Given a failed upload, when Retry upload is pressed, then one confirmed request ' +
+      'is sent, the answer is shown and the job is followed again until the upload ends',
+    async () => {
+      const failed = uploadedJob(
+        uploadOf('failed', [{ number: RECORD, state: 'failed', message: FAILURE }]),
+      );
+      const retried = uploadedJob(
+        uploadOf('pending', [{ number: RECORD, state: 'pending' }], {
+          trigger: 'retry',
+          attempts: 2,
+        }),
+      );
+      const job = await uploadPage(
+        [
+          failed,
+          uploadedJob(
+            uploadOf('succeeded', [{ number: RECORD, state: 'succeeded', url: RECORD_URL }], {
+              trigger: 'retry',
+            }),
+          ),
+        ],
+        [['/api/scan-import/job-1/upload', response(retried)]],
+      );
+      assert.deepEqual(job.timers.list(), []);
+      job.page.node('scanimport-upload-retry').click();
+      await settle(6);
+      assert.deepEqual(
+        posts(job.page.requests, '/api/scan-import/job-1/upload').map(request => request.body),
+        [{ confirm: true }],
+      );
+      assert.equal(job.upload().pill, 'UPLOAD QUEUED');
+      assert.equal(job.upload().retry, false);
+      assert.deepEqual(job.timers.list(), ['timeout 1000'], 'the retried upload is followed');
+      await job.tick();
+      assert.equal(job.upload().message, `Uploaded to ${RECORD}.`);
+      assert.deepEqual(job.timers.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given the retry is refused because an upload already runs (409), when it ' +
+      'answers, then the server text is shown under the status and the job is read again',
+    async () => {
+      const failed = uploadedJob(
+        uploadOf('failed', [{ number: RECORD, state: 'failed', message: FAILURE }]),
+      );
+      const job = await uploadPage(
+        [failed, uploadedJob(uploadOf('uploading', [{ number: RECORD, state: 'uploading' }]))],
+        [
+          [
+            '/api/scan-import/job-1/upload',
+            response(
+              { error: `The report is already being uploaded to ${RECORD}.` },
+              { status: 409 },
+            ),
+          ],
+        ],
+      );
+      const polls = job.polls();
+      job.page.node('scanimport-upload-retry').click();
+      await settle(6);
+      assert.equal(
+        job.upload().error,
+        `Could not retry the upload: The report is already being uploaded to ${RECORD}.`,
+      );
+      assert.equal(job.page.node('scanimport-upload-retry').disabled, false);
+      await job.tick();
+      assert.equal(job.polls(), polls + 1);
+      assert.equal(job.upload().pill, 'UPLOADING');
+      assert.equal(job.upload().error, '', 'the explanation goes once the upload moves on');
+    },
+  );
+
+  it(
+    'Scenario: Given the retry fails for another reason (500), when it answers, then the ' +
+      'server text is shown, Retry upload is usable again and nothing is polled',
+    async () => {
+      const failed = uploadedJob(
+        uploadOf('failed', [{ number: RECORD, state: 'failed', message: FAILURE }]),
+      );
+      const job = await uploadPage(
+        [failed],
+        [['/api/scan-import/job-1/upload', response({ error: 'Runner busy.' }, { status: 500 })]],
+      );
+      job.page.node('scanimport-upload-retry').click();
+      await settle(6);
+      assert.equal(job.upload().error, 'Could not retry the upload: Runner busy.');
+      assert.equal(job.upload().retry, true);
+      assert.equal(job.page.node('scanimport-upload-retry').disabled, false);
+      assert.deepEqual(job.timers.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given imports whose uploads succeeded, failed and run, when the history is ' +
+      'listed, then each row states its upload outcome and an import without one states none',
+    async () => {
+      const items = [
+        {
+          ...uploadedJob(uploadOf('succeeded', [{ number: RECORD, state: 'succeeded' }])),
+          id: 'a',
+        },
+        {
+          ...uploadedJob(uploadOf('failed', [{ number: 'SCTASK0012345', state: 'failed' }])),
+          id: 'b',
+        },
+        {
+          ...uploadedJob(uploadOf('uploading', [{ number: 'AVIT0000001', state: 'uploading' }])),
+          id: 'c',
+        },
+        { ...uploadedJob(null), id: 'd' },
+      ];
+      const page = scanImportPage([['/api/scan-import', response(items)]]);
+      await settle(8);
+      const rows = page.node('scanimport-history').children;
+      assert.deepEqual(
+        rows.map(row =>
+          row
+            .querySelectorAll('p')
+            .map(line => line.textContent)
+            .slice(1),
+        ),
+        [
+          [`Uploaded to ${RECORD}.`],
+          ['Not uploaded to SCTASK0012345. View the result for the reason and to retry.'],
+          ['Uploading to AVIT0000001…'],
+          [],
+        ],
+      );
+    },
+  );
+});
+
+describe('Feature: a record entered with an import is attached to that import only', () => {
+  it(
+    'Scenario: Given a report submitted with a ServiceNow record, when the import is accepted, ' +
+      'then the record field is cleared so the next report is not attached to it unasked',
+    async () => {
+      class FileReader {
+        readAsDataURL() {
+          this.result = 'data:application/pdf;base64,QUJD';
+          queueMicrotask(() => this.onload());
+        }
+      }
+      const page = scanImportPage(
+        [
+          [
+            '/api/scan-import',
+            request =>
+              request.method === 'POST'
+                ? response({ id: 'job-1', status: 'queued' })
+                : response([]),
+          ],
+          ['/api/scan-import/job-1', response({ ...IMPORT_QUEUED })],
+        ],
+        { FileReader },
+      );
+      page.node('scanimport-file').files = [{ name: 'scan.pdf', size: 3 }];
+      page.node('scanimport-file').dispatchEvent(new Event('change'));
+      page.node('scanimport-avit').value = ' isst0035859 ';
+      page.node('scanimport-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(8);
+      const [upload] = posts(page.requests, '/api/scan-import');
+      assert.equal(upload.body.number, RECORD);
+      assert.equal(page.node('scanimport-avit').value, '');
     },
   );
 });

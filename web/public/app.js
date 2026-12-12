@@ -281,14 +281,6 @@
   function repoName(repoPath) {
     return repoPath.split(/[\\/]/).findLast(Boolean) || repoPath;
   }
-  function formatTime(value) {
-    return new Date(value).toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  }
   function selectedModel() {
     return state.preferences.models[state.preferences.provider] || '';
   }
@@ -803,7 +795,6 @@
       state.session = null;
       $('workspace-label').textContent = 'Open repository';
       $('workspace-label').title = '';
-      $('reports-workspace').textContent = '';
       await refreshReports();
       renderSessions();
       updateRunControls();
@@ -827,7 +818,6 @@
     saveTargets();
     $('workspace-label').textContent = repoName(data.repoPath);
     $('workspace-label').title = data.repoPath;
-    $('reports-workspace').textContent = data.repoPath;
     preferencesStorage.setItem('threatlint.last-session.v2', data.id);
     await refreshReports();
     renderSessions();
@@ -1424,6 +1414,7 @@
     log(label, logKind);
     renderPipelineViews();
     refreshReports().catch(error => toast(error.message, true));
+    void refreshLibrary();
     refreshSessions().catch(() => {});
   }
   // ── False positive review (AVIT batch) ──
@@ -1668,6 +1659,7 @@
           'success',
         );
         refreshReports().catch(error => toast(error.message, true));
+        void refreshLibrary();
         break;
       case 'agent_error':
         state.statuses[event.agentId] = 'error';
@@ -2002,6 +1994,7 @@
     document.addEventListener('threatlint:scanimport-job', event => {
       if (event.detail?.status === 'done') {
         void refreshSessions();
+        void refreshLibrary();
         if (event.detail.sessionId === state.session?.id) void refreshReports();
       }
     });
@@ -2230,21 +2223,15 @@
         toast('Credentials loaded; reopen Settings to refresh connection status.', true);
       }
     });
-    // Other views (e.g. Triage a scan report) open a saved report in Findings, switching to its workspace when idle.
+    // Other views open a saved report in the Findings reader: by { reportId } through the report
+    // library, or by its { previewUrl }, switching to its workspace when idle (workbench-reports.js
+    // checks both).
     document.addEventListener('threatlint:open-report', event => {
-      const { sessionId, previewUrl } = event.detail || {};
-      if (typeof previewUrl !== 'string' || !previewUrl.startsWith('/api/report/')) return;
-      // fetch resolves dot segments (also %2e) and backslashes first: judge the path it requests.
-      const requested = new URL(previewUrl, 'http://workbench.invalid').pathname;
-      if (!requested.startsWith('/api/report/')) return;
-      const switching = sessionId && sessionId !== state.session?.id && !state.running;
-      (switching ? openSession({ id: sessionId }) : Promise.resolve())
-        .then(() => {
-          showView('reports');
-          return openReportUrl(previewUrl);
-        })
-        .catch(error => toast(error.message, true));
+      void openRequestedReport(event.detail);
     });
+    // Other views (Triage a scan report, scanner reviews) show the Findings page, narrowed to a
+    // report's findings or at the Report library.
+    document.addEventListener('threatlint:show-findings', event => showFindings(event.detail));
     document.addEventListener('threatlint:asked', () => {
       state.asked = true;
       try {
@@ -2302,7 +2289,6 @@
     wireEvents();
     renderPresets();
     renderPipeline();
-    renderReports();
     updateProviderDisplay();
     // The last false positive review of this browser session, as far as it got (see fpreview-run.js).
     try {
@@ -2360,6 +2346,8 @@
         await openSession({ id: last });
       state.initialized = true;
       updateRunControls();
+      // The Findings nav count covers the whole report library, not only the open workspace.
+      void refreshLibrary();
       connectSocket();
     } catch (error) {
       toast(`Workbench could not initialize: ${error.message}`, true);
@@ -2398,7 +2386,7 @@
       repoName,
       servicenowReady,
     });
-  const { refreshReports, renderReports, openReportUrl, wireReportReader } =
+  const { refreshReports, refreshLibrary, openRequestedReport, showFindings, wireReportReader } =
     window.ThreatlintWorkbenchReports.createReports(env, {
       $,
       state,
@@ -2407,7 +2395,6 @@
       toast,
       request,
       agentById,
-      formatTime,
       showView,
       openSession,
       refreshSessions,
