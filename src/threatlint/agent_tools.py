@@ -687,12 +687,19 @@ def _check_git_options(args: list[str]) -> None:
         raise ValueError(_UNSAFE_OPTION)
 
 
-def _colon_path_parts(word: str) -> list[str]:
+def _colon_path_parts(word: str, windows: bool = False) -> list[str]:
     """The parts of one git word git reads as a path after a colon (_git_colon_path_parts), each
     once. A word that starts with ":" also gives what git's parse_short_magic leaves: the word
     after ":", a run of "/", "!" and "^" that may be empty, and one optional ":" ("::<path>" is
     the pathspec <path>); and, as every other word, the part after each colon after its first
-    character (git log -L ":<funcname>:<path>" names the path after the second one)."""
+    character (git log -L ":<funcname>:<path>" names the path after the second one). With windows,
+    a rooted part (one slash or backslash first, _windows_rooted_without_drive) right after a colon
+    that follows a letter is given as the path the letter, the colon and the part spell (C:\\x for
+    C:\\x, D:/x for HEAD:/x): git reads a rooted part on the drive of its working folder, the
+    root's, so that path names the same file when the letter is the root's drive, and lies outside
+    the root when it is another. A part after another character, and a share after a letter
+    (HEAD://host/share), is given as it is. Never off Windows, where C:/x is a relative path and git
+    reads the absolute /x."""
     parts: list[str] = []
     # Long pathspec magic: the path after the magic's closing parenthesis.
     if word.startswith(":("):
@@ -711,13 +718,22 @@ def _colon_path_parts(word: str) -> list[str]:
     if word.startswith(":") and not word.startswith(":("):
         parts.append(re.sub(r"^[/!^]*:?", "", word[1:]))
     # <revision>:<path>, judged after every colon; a leading colon was read above.
-    parts += [
-        word[index + 1 :] for index, character in enumerate(word) if character == ":" and index
-    ]
+    for index, character in enumerate(word):
+        if character != ":" or not index:
+            continue
+        part = word[index + 1 :]
+        drive = (
+            windows
+            and re.match(r"[A-Za-z]", word[index - 1]) is not None
+            and _windows_rooted_without_drive(part)
+        )
+        parts.append(word[index - 1 :] if drive else part)
     return list(dict.fromkeys(parts))
 
 
-def _git_colon_path_parts(words: list[str], subcommand: str = "") -> list[str]:
+def _git_colon_path_parts(
+    words: list[str], subcommand: str = "", windows: bool = False
+) -> list[str]:
     """The parts of git's words (those after the subcommand) that git reads as a path after a
     colon: <revision>:<path> names a file in a tree, :<path> and :<stage>:<path> one in the index,
     and :/<path>, :!<path>, :^<path> and :(<magic>)<path> are pathspecs with magic. When such a word
@@ -726,11 +742,13 @@ def _git_colon_path_parts(words: list[str], subcommand: str = "") -> list[str]:
     those that do not start with "-", every word after a standalone "--", and the value of git
     log's and git show's -L (_git_colon_words); the values of other options wait for the git option
     table. Judging the part after every colon is as safe as git's own split, and refuses no honest
-    revision. A part two words give is given once. The Workbench's gitColonPathParts is the same."""
+    revision. With windows, a rooted part right after a letter and its colon is read as the drive's
+    path they spell (_colon_path_parts). A part two words give is given once. The Workbench's
+    gitColonPathParts is the same."""
     parts = [
         part
         for word in _git_colon_words(words, subcommand)
-        for part in _colon_path_parts(word)
+        for part in _colon_path_parts(word, windows)
         if part
     ]
     return list(dict.fromkeys(parts))
@@ -780,17 +798,18 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     in all are refused before any part is built. Every part is then judged on its text alone, and
     the first refused ends the check before anything looks any part up: on Windows a share,
     namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
-    share root; on every system one outside the root (_colon_part_inside_on_text). Only then are
-    the parts' links walked, each reading once: on Windows one that leads to a share first, then on
-    every system one that leads outside the root. The whole word was judged as before. The
-    Workbench's verifyGitColonParts refuses the same."""
+    share root, a rooted part right after a letter and its colon having been read as that drive's
+    path (_colon_path_parts); on every system one outside the root (_colon_part_inside_on_text).
+    Only then are the parts' links walked, each reading once: on Windows one that leads to a share
+    first, then on every system one that leads outside the root. The whole word was judged as
+    before. The Workbench's verifyGitColonParts refuses the same."""
     if args[0] != "git":
         return
     subcommand = args[1] if len(args) > 1 else ""
     if sum(word.count(":") for word in _git_colon_words(args[2:], subcommand)) > _GIT_COLON_LIMIT:
         raise ValueError(_OUTSIDE)
     forms: list[str] = []
-    for part in _git_colon_path_parts(args[2:], subcommand):
+    for part in _git_colon_path_parts(args[2:], subcommand, _WINDOWS):
         _look_up(0, part)
         form = part
         if _WINDOWS:

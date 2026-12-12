@@ -829,6 +829,59 @@ def test_given_a_git_word_whose_part_after_a_colon_that_follows_a_letter_is_a_sh
     assert _verdict(root, "git log -- C:/../x") == "outside"
 
 
+def test_given_a_git_word_that_names_a_file_in_a_root_given_as_text_by_its_drive_absolute_path_when_validated_with_the_windows_reading_forced_then_it_runs_and_nothing_outside_the_folder_is_looked_up(
+    text_reading,
+):
+    root = text_reading.force(True)
+    for name in ("a.txt", "nothere.txt"):
+        for command in _drive_path_commands(f"C:/tl-fake/repo/src/{name}"):
+            text_reading.asked.clear()
+            assert _verdict(root, command) == "runs", command
+            assert all(_asked_inside(asked, root, True) for asked in text_reading.asked), (
+                command,
+                text_reading.asked,
+            )
+
+
+@pytest.mark.skipif(not WINDOWS, reason="drive letters are read only on Windows")
+def test_given_a_git_word_that_names_a_file_in_the_folder_existing_or_not_by_its_drive_absolute_path_when_validated_on_windows_then_it_runs(
+    folder,
+):
+    for name in ("a.txt", "nothere.txt"):
+        for command in _drive_path_commands(_slashed(os.path.join(folder.repo, "src", name))):
+            assert _verdict(folder.repo, command) == "runs", command
+
+
+@pytest.mark.parametrize(
+    ("word", "parts"),
+    [
+        ("C:/etc/x", ["C:/etc/x"]),
+        ("HEAD:C:/etc/x", ["C:/etc/x"]),
+        ("c:/etc/x", ["c:/etc/x"]),
+        ("HEAD:C:\\etc\\x", ["C:\\etc\\x"]),
+        ("HEAD:/x/y", ["D:/x/y"]),
+        ("HEAD:\\x", ["D:\\x"]),
+        ("HEAD:Z:/x/y", ["Z:/x/y"]),
+        ("main:/x", ["n:/x"]),
+        (":C:/x", ["C:/x"]),
+        (":/C:/x", ["C:/x"]),
+        ("v1:/x", ["/x"]),
+        (":!/x", ["/x", "x"]),
+        (":0:/x", ["/x", "0:/x"]),
+        ("::/x", [":/x", "/x"]),
+        (":(top)/x", ["/x"]),
+        ("HEAD://host.invalid/share", ["//host.invalid/share"]),
+        ("HEAD:/\\host.invalid\\share", ["/\\host.invalid\\share"]),
+        ("HEAD:a:b", ["a:b", "b"]),
+        ("HEAD:src/a.txt", ["src/a.txt"]),
+    ],
+)
+def test_given_a_git_word_whose_part_after_a_colon_that_follows_a_letter_is_a_rooted_path_when_its_path_parts_are_read_for_windows_then_the_part_is_the_drive_path_the_letter_the_colon_and_the_part_spell(
+    word, parts
+):
+    assert agent_tools._git_colon_path_parts([word], "", True) == parts
+
+
 def test_given_a_git_word_that_starts_with_a_drive_letter_and_a_colon_when_its_path_parts_are_read_then_the_part_after_the_colon_is_the_rooted_path_on_every_system():
     assert agent_tools._git_colon_path_parts(["C:/etc/x"]) == ["/etc/x"]
     assert agent_tools._git_colon_path_parts(["HEAD:C:/etc/x"]) == ["C:/etc/x", "/etc/x"]

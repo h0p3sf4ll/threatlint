@@ -884,6 +884,59 @@ describe('Feature: the Bash tool judges the part of a git word after a colon as 
   );
 
   it(
+    'Scenario: Given a git word that names a file in the folder, existing or not, by its ' +
+      'drive-absolute path, in forward slashes or backslashes and with a lower-case drive ' +
+      'letter, when Bash checks it on Windows then it runs, and nothing outside the folder is ' +
+      'looked up',
+    async t => {
+      if (!WINDOWS) {
+        t.skip('drive letters are read only on Windows');
+        return;
+      }
+      const { repo } = fixture(t);
+      for (const name of ['a.txt', 'nothere.txt'])
+        for (const command of drivePathCommands(slashed(path.join(repo, 'src', name))))
+          assert.deepEqual(
+            await verdict(repo, command, { recorded: true }),
+            { verdict: 'runs', outside: [] },
+            command,
+          );
+    },
+  );
+
+  it(
+    'Scenario: Given a git word whose part after a colon that follows a letter is a rooted path ' +
+      'when its path parts are read for Windows then the part is the drive path the letter, the ' +
+      'colon and the part spell, and any other part is read as before',
+    () => {
+      const { tools } = loadToolsWithFakeExecFile();
+      const rows = [
+        [['C:/etc/x'], ['C:/etc/x']],
+        [['HEAD:C:/etc/x'], ['C:/etc/x']],
+        [['c:/etc/x'], ['c:/etc/x']],
+        [[String.raw`HEAD:C:\etc\x`], [String.raw`C:\etc\x`]],
+        [['HEAD:/x/y'], ['D:/x/y']],
+        [[String.raw`HEAD:\x`], [String.raw`D:\x`]],
+        [['HEAD:Z:/x/y'], ['Z:/x/y']],
+        [['main:/x'], ['n:/x']],
+        [[':C:/x'], ['C:/x']],
+        [[':/C:/x'], ['C:/x']],
+        [['v1:/x'], ['/x']],
+        [[':!/x'], ['/x', 'x']],
+        [[':0:/x'], ['/x', '0:/x']],
+        [['::/x'], [':/x', '/x']],
+        [[':(top)/x'], ['/x']],
+        [['HEAD://host.invalid/share'], ['//host.invalid/share']],
+        [[String.raw`HEAD:/\host.invalid\share`], [String.raw`/\host.invalid\share`]],
+        [['HEAD:a:b'], ['a:b', 'b']],
+        [['HEAD:src/a.txt'], ['src/a.txt']],
+      ];
+      for (const [words, parts] of rows)
+        assert.deepEqual(tools.gitColonPathParts(words, '', true), parts, words[0]);
+    },
+  );
+
+  it(
     'Scenario: Given a git word that starts with a drive letter and a colon (C:/etc/x) when its ' +
       'path parts are read then the part after the colon is the rooted path, on every system',
     () => {

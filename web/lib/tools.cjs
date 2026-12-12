@@ -991,11 +991,19 @@ async function walksALinkOutside(root, subcommand) {
  * there, so each part is a path word whatever git makes of the word. The words are those that do not
  * start with '-', every word after a standalone '--', and the value of git log's and git show's -L
  * (gitColonWords); the values of other options wait for the git option table. Judging the part
- * after every colon is as safe as git's own split, and refuses no honest revision. A part two
- * words give is given once. agent_tools.py _git_colon_path_parts is the same.
+ * after every colon is as safe as git's own split, and refuses no honest revision. With windows, a
+ * rooted part right after a letter and its colon is read as the drive's path they spell
+ * (colonPathParts). A part two words give is given once. agent_tools.py _git_colon_path_parts is
+ * the same.
  */
-function gitColonPathParts(words, subcommand = '') {
-  return [...new Set(gitColonWords(words, subcommand).flatMap(colonPathParts).filter(Boolean))];
+function gitColonPathParts(words, subcommand = '', windows = false) {
+  return [
+    ...new Set(
+      gitColonWords(words, subcommand)
+        .flatMap(word => colonPathParts(word, windows))
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /**
@@ -1038,9 +1046,15 @@ function gitColonWords(words, subcommand = '') {
  * word that starts with ':' also gives what git's parse_short_magic leaves: the word after ':', a
  * run of '/', '!' and '^' that may be empty, and one optional ':' ('::<path>' is the pathspec
  * <path>); and, as every other word, the part after each colon after its first character (git log
- * -L ':<funcname>:<path>' names the path after the second one).
+ * -L ':<funcname>:<path>' names the path after the second one). With windows, a rooted part (one
+ * slash or backslash first, windowsRootedWithoutDrive) right after a colon that follows a letter is
+ * given as the path the letter, the colon and the part spell (C:\x for C:\x, D:/x for HEAD:/x):
+ * git reads a rooted part on the drive of its working folder, the root's, so that path names the
+ * same file when the letter is the root's drive, and lies outside the root when it is another. A
+ * part after another character, and a share after a letter (HEAD://host/share), is given as it is.
+ * Never off Windows, where C:/x is a relative path and git reads the absolute /x.
  */
-function colonPathParts(word) {
+function colonPathParts(word, windows = false) {
   const parts = [];
   // Long pathspec magic: the path after the magic's closing parenthesis.
   if (word.startsWith(':(')) {
@@ -1056,8 +1070,11 @@ function colonPathParts(word) {
   if (word.startsWith(':') && !word.startsWith(':('))
     parts.push(word.slice(1).replace(/^[/!^]*:?/, ''));
   // <revision>:<path>, judged after every colon; a leading colon was read above.
-  for (let index = word.indexOf(':', 1); index !== -1; index = word.indexOf(':', index + 1))
-    parts.push(word.slice(index + 1));
+  for (let index = word.indexOf(':', 1); index !== -1; index = word.indexOf(':', index + 1)) {
+    const part = word.slice(index + 1);
+    const drive = windows && /[A-Za-z]/.test(word[index - 1]) && windowsRootedWithoutDrive(part);
+    parts.push(drive ? word.slice(index - 1) : part);
+  }
   return [...new Set(parts)];
 }
 
@@ -1068,9 +1085,10 @@ function colonPathParts(word) {
  * colons in all are refused before any part is built. Every part is then judged on its text alone,
  * and the first refused ends the check before anything looks any part up: on Windows a share,
  * namespace, device or drive-relative part, a rooted part and one that climbs above the drive or
- * share root; on every system one outside the root. Only then are the parts' links walked, each
- * reading (form and walk) once: on Windows one that leads to a share first, then on every system
- * one that leads outside the root. The whole word is judged as before. agent_tools.py
+ * share root, a rooted part right after a letter and its colon having been read as that drive's
+ * path (colonPathParts); on every system one outside the root. Only then are the parts' links
+ * walked, each reading (form and walk) once: on Windows one that leads to a share first, then on
+ * every system one that leads outside the root. The whole word is judged as before. agent_tools.py
  * _check_git_colon_parts refuses the same.
  */
 function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefined) {
@@ -1080,7 +1098,7 @@ function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefine
     0,
   );
   if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
-  const readings = gitColonPathParts(words, subcommand).map(part => {
+  const readings = gitColonPathParts(words, subcommand, windows).map(part => {
     lookUp(budget, 0, part);
     const reading = windows
       ? !windowsDriveRelative(part) && windowsReading(repoPath, part)

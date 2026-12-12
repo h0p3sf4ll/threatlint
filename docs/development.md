@@ -1042,9 +1042,13 @@ its own that holds a colon before a rooted or outside path is refused
 whatever git makes of it, a search pattern included
 (`git grep 'https://x.com'`, `git grep -e 'https://x.com/a'`,
 `git grep -n 'http://'`, `git log --grep 'http://x'`; the value attached to
-an option, `--grep=http://x`, is not judged), and on Windows an absolute path
-with a drive letter given to git (`git log -- C:/repo/src/a.txt`) is refused
-for its rooted part, so an agent writes such a path relative to the root. On
+an option, `--grep=http://x`, is not judged). On Windows a rooted part right
+after a colon that follows a letter is judged as the drive path that letter,
+colon and part spell, since git reads a rooted path on the drive of its
+working folder, the root: an absolute path inside the root runs
+(`git log -- C:/repo/src/a.txt`, `git show HEAD:C:/repo/src/a.txt`),
+`HEAD:/x` is judged as `D:/x`, and on Linux and macOS, where `C:/x` is a
+relative path, the part stays `/x`. On
 Windows a part that reads as a drive-relative path (a letter and a colon with
 no separator after them) or as a device name is refused on its text too, so a
 search pattern that holds one after a colon is refused there and runs on
