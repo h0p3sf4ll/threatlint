@@ -801,7 +801,7 @@ def test_given_git_log_or_git_show_l_whose_path_is_a_windows_path_outside_a_root
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
-def test_given_git_log_or_git_show_l_after_an_option_that_takes_the_next_word_whose_path_is_outside_a_root_given_as_text_existing_or_not_when_validated_with_a_forced_reading_then_the_command_line_refuses_it_as_an_unsafe_option_as_before(
+def test_given_git_log_or_git_show_l_after_an_option_that_takes_the_next_word_whose_path_is_outside_a_root_given_as_text_existing_or_not_when_validated_with_a_forced_reading_then_the_outside_refusal_answers(
     text_reading, windows
 ):
     root = text_reading.force(windows)
@@ -816,7 +816,7 @@ def test_given_git_log_or_git_show_l_after_an_option_that_takes_the_next_word_wh
             "git log --decorate-refs -L -L '-1,2:\\Users\\nothere\\z'",
         ]
     for command in commands:
-        assert _verdict(root, command) == "option", command
+        assert _verdict(root, command) == "outside", command
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
@@ -968,7 +968,7 @@ def test_given_git_show_c_etc_x_a_name_in_a_root_given_as_text_whose_part_after_
         (["-L:f:/x"], "log", ["f:/x", "/x"]),
         (["-qL1,2:/x"], "log", ["/x"]),
         (["-qqL", "-1,2:/x"], "show", ["/x"]),
-        (["-L", "--", "-x:/u"], "log", []),
+        (["-L", "--", "-x:/u"], "log", ["/u"]),
         (["-L"], "log", []),
         (["-sL1,2:/x", "-pL1,2:/y", "-n1L1,2:/z"], "log", []),
         (["-L1,2:/x"], "blame", []),
@@ -981,6 +981,30 @@ def test_given_git_logs_or_git_shows_l_with_a_value_when_its_path_parts_are_read
     words, subcommand, parts
 ):
     assert agent_tools._git_colon_path_parts(words, subcommand) == parts
+
+
+@pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
+@pytest.mark.parametrize(
+    ("words", "subcommand", "parts"),
+    [
+        (["--oneline", "--decorate-refs", "-L", "-L", "-1,2:/x"], "log", ["/x"]),
+        (["--decorate-refs-exclude", "-L", "-L", "-1,2:/x"], "log", ["/x"]),
+        (["--decorate-refs", "-L", "-L", "-1,2:/x"], "show", ["/x"]),
+        (["--decorate-refs", "-qL", "-L", "-1,2:/x"], "log", ["/x"]),
+        (["--decorate-refs", "-L", "-qL", "-1,2:/x"], "log", ["/x"]),
+        (["--decorate-refs", "-L", "-L", "1,2:x"], "log", ["x"]),
+        (["-L", "-L", "-L", "-1,2:/x"], "show", ["/x"]),
+    ],
+)
+def test_given_git_logs_or_git_shows_bare_l_whose_next_word_starts_with_a_dash_when_its_path_parts_are_read_then_that_word_is_judged_as_the_value_and_is_still_read_as_a_word_of_its_own_so_an_l_or_ql_there_judges_its_own_next_word_also_after_an_option_that_takes_the_next_word_in_both_readings_on_every_system(
+    words, subcommand, parts, windows
+):
+    assert agent_tools._git_colon_path_parts(words, subcommand, windows) == parts
+
+
+def test_given_git_logs_l_after_an_option_that_takes_the_next_word_whose_value_is_a_rooted_windows_path_when_its_path_parts_are_read_in_the_windows_reading_then_the_rooted_path_is_judged_on_every_system():
+    words = ["--decorate-refs", "-L", "-L", "-1,2:\\Users\\nothere\\z"]
+    assert agent_tools._git_colon_path_parts(words, "log", True) == ["\\Users\\nothere\\z"]
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
