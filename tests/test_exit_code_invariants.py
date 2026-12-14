@@ -4,7 +4,8 @@ The codes 2 to 5 come from nine return statements in six modules (avit_cli, dete
 one_pager and sidekick.cli). CI templates, the Workbench and Claude Code's hook protocol read them as literals, so
 each scenario drives `threatlint ...` through cli.main with the command line that produces the code and pins the
 code with its stream. The neighbouring codes those scenarios could be confused with (one-pager's 1, detect-xshell's
-0 for THEORETICAL-only findings) are pinned beside them. Handlers that would reach ServiceNow or git are fakes, and
+0 for THEORETICAL-only findings, an AVIT write that another Threatlint process holds the lock for (1), and a close
+skipped because the AVIT is already closed (0)) are pinned beside them. Handlers that would reach ServiceNow or git are fakes, and
 every file is synthetic under tmp_path.
 """
 
@@ -96,6 +97,62 @@ def test_given_an_avit_command_whose_handler_raises_when_main_runs_then_it_exits
     assert _main(cli, monkeypatch, argv) == code
     captured = capsys.readouterr()
     assert (captured.out, captured.err) == (out, err)
+
+
+def _avit_record(fields):
+    return {"sys_id": "a" * 32, "fields": fields, "context": {}, "in_view": False}
+
+
+def test_given_another_process_holds_the_avit_lock_when_avit_note_runs_then_it_exits_one_and_sends_nothing(
+    cli, monkeypatch, capsys
+):
+    from test_record_lock import held_elsewhere
+    from threatlint import avit_resolve
+
+    monkeypatch.setenv("THREATLINT_LOCK_TIMEOUT", "0")
+    monkeypatch.setattr(
+        avit_resolve, "_session", lambda _args: ("https://example.service-now.com", "t")
+    )
+    monkeypatch.setattr(avit_resolve, "_record", lambda *_args: _avit_record({"state": "Open"}))
+    monkeypatch.setattr(
+        avit_resolve, "update", lambda *_args: pytest.fail("no write without the lock")
+    )
+    argv = ["avit", "note", "AVIT0000001", "--message", "synthetic note", "--yes"]
+    with held_elsewhere("avit", "AVIT0000001") as other:
+        assert _main(cli, monkeypatch, argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"ERROR: Another Threatlint process (pid {other.pid}, since ")
+    assert captured.err.endswith(
+        " UTC) is updating AVIT0000001; this step waited 0 s and sent no write. "
+        "Retry once that process finishes (THREATLINT_LOCK_TIMEOUT sets how long to wait).\n"
+    )
+
+
+def test_given_an_avit_already_closed_when_close_removed_runs_then_it_exits_zero_with_a_skipped_line(
+    cli, monkeypatch, capsys
+):
+    from threatlint import avit_resolve, servicenow
+
+    monkeypatch.setattr(
+        avit_resolve, "_session", lambda _args: ("https://example.service-now.com", "t")
+    )
+    monkeypatch.setattr(avit_resolve, "_record", lambda *_args: _avit_record({"state": "Closed"}))
+    monkeypatch.setattr(
+        servicenow, "repository_target", lambda _context: {"name": "web", "organization": "contoso"}
+    )
+    monkeypatch.setattr(avit_resolve, "repository_removed", lambda _target: True)
+    monkeypatch.setattr(avit_resolve, "renamed_ado_repository", lambda *_args: False)
+    monkeypatch.setattr(
+        avit_resolve, "update", lambda *_args: pytest.fail("a closed AVIT is not closed again")
+    )
+    assert _main(cli, monkeypatch, ["avit", "close-removed", "AVIT0000001", "--yes"]) == 0
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == (
+        "  SKIPPED: AVIT0000001 is already closed in ServiceNow (state Closed). This run attached no report, "
+        "did not close it again and left Semgrep unchanged.\n",
+        "",
+    )
 
 
 # ── detect-xshell: 3 from --fail-on ──────────────────────────────────────────────────────────────────────────────

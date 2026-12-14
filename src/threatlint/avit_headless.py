@@ -442,7 +442,12 @@ def _write_back(
     triage_reason = ""
     scanner_error = ""
     try:
-        completed = avit_resolve.cmd_resolve(resolve_args) == 0
+        # A close skipped because another writer changed the AVIT left it open without this report: not completed.
+        # One skipped because the AVIT was already closed completed: the AVIT stands closed.
+        completed = (
+            avit_resolve.cmd_resolve(resolve_args) == 0
+            and getattr(resolve_args, "write_skipped", "") != "changed"
+        )
     except RuleNotTuned as exc:
         completed, state.tuning_reason, triage_reason = (
             True,

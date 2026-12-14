@@ -337,9 +337,11 @@ def test_tuning_commands_pass_the_exact_project_name(
         "rule": "synthetic.rule",
         "finding_source": "SAST",
     }
+    closed = {"state": "Closed", "work_notes": ar.CLOSING_COMMENT}
     record = {
         "sys_id": "a" * 32,
-        "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
+        # `avit semgrep` acts on an AVIT Threatlint closed; `avit resolve` skips one already closed.
+        "fields": closed if command == "semgrep" else {"state": "Open"},
         "context": context,
         "in_view": True,
     }
@@ -401,9 +403,11 @@ def test_incomplete_proposal_can_close_an_avit_but_cannot_publish_a_rule(
         "rule": rule,
         "finding_source": finding_source,
     }
+    closed = {"state": "Closed", "work_notes": ar.CLOSING_COMMENT}
     record = {
         "sys_id": "a" * 32,
-        "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
+        # `avit semgrep` acts on an AVIT Threatlint closed; `avit resolve` skips one already closed.
+        "fields": closed if command == "semgrep" else {"state": "Open"},
         "context": context,
         "in_view": True,
     }

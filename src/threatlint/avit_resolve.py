@@ -11,6 +11,9 @@ from the report the FP reviewer wrote and then:
                     they stay open, with Semgrep untouched and no claim of independent verification.
 `threatlint avit note <AVIT> --message TEXT` adds a work note only (e.g. why an AVIT could not be reviewed).
 Every write needs confirmation (--yes for non-interactive use). Tokens are used per run and never stored.
+Writes to one AVIT hold its advisory lock (servicenow.avit_lock), shared by every Threatlint process on this
+machine. Under the lock, closing re-reads the AVIT first and is skipped, with a SKIPPED line and exit 0, when it
+is already closed or changed since this run read it.
 """
 
 from __future__ import annotations
@@ -41,9 +44,13 @@ from threatlint.avit_report import (
 )
 from threatlint.finding_review import CONSERVATIVE_REASON, is_conservative
 from threatlint.avit_semgrep import same_path as _same_path, tail as _tail
+from threatlint.kernel import record_lock
+from threatlint.servicenow_records import is_closed_state, record_changes
 
 # Work notes, exactly as AppSec asked for them.
 CLOSING_COMMENT = "Closed by Threatlint as a false positive, see attached report."
+# What `avit semgrep` looks for in the notes of an AVIT Threatlint closed as a false positive.
+THREATLINT_FP_CLOSURE = "Closed by Threatlint as a false positive"
 TRUE_POSITIVE_COMMENT = "True positive, see attached report."
 UNVERIFIED_COMMENT = (
     "Threatlint has not confirmed the scanner claim. See the report for the remaining evidence."
@@ -94,6 +101,55 @@ def _false_positive_choices() -> tuple[str, str]:
     return os.environ.get("THREATLINT_SNOW_FP_STATE") or CLOSED_STATE, os.environ.get(
         "THREATLINT_SNOW_FP_SUBSTATE"
     ) or CLOSED_SUBSTATE
+
+
+def _shown(value: str) -> str:
+    """A ServiceNow value quoted in a SKIPPED line: one line, short, 'blank' when empty."""
+    text = " ".join(str(value or "").split())
+    return (text[:60] + "…" if len(text) > 60 else text) or "blank"
+
+
+def closing_skip(avit: str, before: dict, after: dict) -> tuple[str, str]:
+    """Whether closing `avit` must be skipped, from the record this run read first and the one re-read under its
+    lock: ("closed" or "changed", the reason), or ("", "") when the close may go ahead.
+
+    Already closed (by an earlier run, another Threatlint process or a person) wins over changed; changed compares
+    sys_id, state, substate and sys_updated_on between the two reads."""
+    fields = after.get("fields", {})
+    state = fields.get("state", "")
+    if is_closed_state(state, _false_positive_choices()[0]):
+        notes = fields.get("work_notes", "") + "\n" + fields.get("close_notes", "")
+        hint = (
+            f" If its Semgrep finding still needs triage, run `threatlint avit semgrep {avit}`."
+            if THREATLINT_FP_CLOSURE in notes
+            else ""
+        )
+        updated = fields.get("sys_updated_on", "")
+        return "closed", (
+            f"{avit} is already closed in ServiceNow (state {_shown(state)}"
+            f"{', updated ' + _shown(updated) if updated else ''}). This run attached no report, did not close it "
+            f"again and left Semgrep unchanged.{hint}"
+        )
+    changes = record_changes(before.get("fields", {}), fields)
+    if before.get("sys_id") != after.get("sys_id"):
+        changes.insert(0, ("sys_id", str(before.get("sys_id", "")), str(after.get("sys_id", ""))))
+    if not changes:
+        return "", ""
+    listed = "; ".join(f"{name} {_shown(old)} → {_shown(new)}" for name, old, new in changes)
+    return "changed", (
+        f"{avit} changed in ServiceNow after this run read it ({listed}); another writer updated it. This run "
+        "attached no report and did not close it. Review the current record, then run resolve again."
+    )
+
+
+def _skip(args, skipped: tuple[str, str]) -> int:
+    """Report a skipped close: a SKIPPED line on standard output and exit 0 (another writer is not an error).
+
+    args.write_skipped ("closed" or "changed") tells an in-process caller, such as the headless runner, why."""
+    kind, reason = skipped
+    print(f"  SKIPPED: {reason}")
+    args.write_skipped = kind
+    return 0
 
 
 def attach(
@@ -184,9 +240,38 @@ def replace_reports(
 
     Nothing is uploaded unless the deletion is confirmed. Returns {file name: new attachment sys_id}.
     """
+    label = label or number
+    # Delete-then-upload is two steps: another Threatlint process must not interleave its own on the same record.
+    with record_lock.hold(
+        "servicenow-record", f"{table}/{sys_id}", label=label, error_type=ResolveError
+    ):
+        return _replace_reports_locked(
+            instance,
+            token,
+            sys_id,
+            number,
+            files,
+            table=table,
+            label=label,
+            partial=partial,
+            out=out,
+        )
+
+
+def _replace_reports_locked(
+    instance: str,
+    token: str,
+    sys_id: str,
+    number: str,
+    files: list[tuple[str, bytes, str]],
+    *,
+    table: str,
+    label: str,
+    partial: str,
+    out,
+) -> dict[str, str]:
     from threatlint.servicenow_table import attachment_url  # noqa: PLC0415 - loaded on use, not with --help
 
-    label = label or number
     previous = _report_attachments(instance, token, sys_id, number, table)
     if previous:
         failure: Exception | None = None
@@ -627,7 +712,8 @@ def cmd_note(args) -> int:
     instance, token = _session(args)
     record = _record(instance, token, avit)
     _confirm(f"{avit}: add the work note?", args.yes)
-    update(instance, token, record["sys_id"], {"work_notes": message})
+    with sn.avit_lock(avit, ResolveError):
+        update(instance, token, record["sys_id"], {"work_notes": message})
     print(f"  ✓ Work note added to {avit}; state unchanged")
     return 0
 
@@ -650,12 +736,19 @@ def cmd_close_removed(args) -> int:
         args.yes,
     )
     state, substate = _false_positive_choices()
-    stored = update(
-        instance,
-        token,
-        record["sys_id"],
-        {"state": state, "work_notes": REPO_REMOVED_COMMENT, "close_notes": REPO_REMOVED_COMMENT},
-    )
+    with sn.avit_lock(avit, ResolveError):
+        if (skipped := closing_skip(avit, record, _record(instance, token, avit)))[0]:
+            return _skip(args, skipped)
+        stored = update(
+            instance,
+            token,
+            record["sys_id"],
+            {
+                "state": state,
+                "work_notes": REPO_REMOVED_COMMENT,
+                "close_notes": REPO_REMOVED_COMMENT,
+            },
+        )
     closed = str(stored.get("state")) == str(state)
     print(
         f"  {'✓ Closed ' + avit + ': repository ' + target['name'] + ' removed' if closed else '! ServiceNow kept state ' + str(stored.get('state'))}"
@@ -707,7 +800,6 @@ def cmd_resolve(args) -> int:
         f"{avit}: replace any previous Threatlint report, attach this report and its one-page summary, and {action}?",
         args.yes,
     )
-    _replace_report(instance, token, record["sys_id"], avit, name, content, summary)
     note = CLOSING_COMMENT if false_positive else TRUE_POSITIVE_COMMENT
     if is_conservative(verdict):
         note += " " + CONSERVATIVE_REASON
@@ -717,7 +809,16 @@ def cmd_resolve(args) -> int:
     if false_positive:
         state, substate = _false_positive_choices()
         values.update({"state": state, "substate": substate, "close_notes": note})
-    stored = update(instance, token, record["sys_id"], values)
+    # The report replacement and the state update are one write to the AVIT: no other Threatlint process
+    # interleaves with them, and a close acts only on the AVIT as it stands under the lock.
+    with sn.avit_lock(avit, ResolveError):
+        if (
+            false_positive
+            and (skipped := closing_skip(avit, record, _record(instance, token, avit)))[0]
+        ):
+            return _skip(args, skipped)
+        _replace_report(instance, token, record["sys_id"], avit, name, content, summary)
+        stored = update(instance, token, record["sys_id"], values)
     if false_positive:
         # The state decides whether it closed; AVR business rules may clear the substate, which is reported, not failed.
         closed = str(stored.get("state")) == str(values["state"])
@@ -834,10 +935,7 @@ def cmd_semgrep(args) -> int:
     instance, token = _session(args)
     record = _record(instance, token, avit)
     notes = record["fields"].get("work_notes", "") + "\n" + record["fields"].get("close_notes", "")
-    if (
-        record["fields"].get("state", "").lower() != "closed"
-        or "Closed by Threatlint as a false positive" not in notes
-    ):
+    if record["fields"].get("state", "").lower() != "closed" or THREATLINT_FP_CLOSURE not in notes:
         raise ResolveError(
             f"{avit} is not closed as a false positive by Threatlint; run `avit resolve` with a report instead"
         )

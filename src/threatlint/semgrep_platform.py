@@ -61,7 +61,7 @@ from threatlint.semgrep_rule_text import (
     tuned_rule_from_report,
 )
 from threatlint import tls
-from threatlint.kernel import secret_store, transport
+from threatlint.kernel import record_lock, secret_store, transport
 from threatlint.tls import ssl_context as ssl_context, tool_env
 
 API = os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/")
@@ -810,8 +810,53 @@ def tune_rule(
     (deployment check and receipt), a fresh re-read of the live rule, then activation. The Workbench
     reads the progress lines into its history (resolveOutcome and outcomeActions in
     web/lib/avit-review-policy.cjs);
-    tests/test_semgrep_tune_rule_invariants.py pins their text and order."""
+    tests/test_semgrep_tune_rule_invariants.py pins their text and order.
+
+    The whole read-prove-publish-activate sequence holds the rule's advisory lock (threatlint.kernel.record_lock),
+    so a second Threatlint process tuning the same rule waits for this one, or stops before any write with a
+    SemgrepError naming the rule, and then starts from the rule this one left live."""
     _refuse_supply_chain(kind, original_rule)
+    with rule_lock(dep, kind, original_rule):
+        return _tune_rule(
+            report,
+            kind,
+            original_rule,
+            target_file,
+            line,
+            token,
+            dep,
+            out,
+            project=project,
+            verified_finding=verified_finding,
+            allow_live_shortcut=allow_live_shortcut,
+        )
+
+
+def rule_lock(dep: dict, kind: str, original_rule: str):
+    """The advisory lock for writes that tune one original rule in one deployment."""
+    deployment_key = str(dep.get("slug") or dep.get("id") or "")
+    return record_lock.hold(
+        "semgrep-rule",
+        f"{deployment_key}/{kind}/{original_rule}",
+        label=f"Semgrep rule {original_rule}",
+        error_type=SemgrepError,
+    )
+
+
+def _tune_rule(
+    report: str,
+    kind: str,
+    original_rule: str,
+    target_file: str,
+    line: int | None,
+    token: str,
+    dep: dict,
+    out,
+    *,
+    project: str | None,
+    verified_finding: bool,
+    allow_live_shortcut: bool,
+) -> list[dict]:
     out = sys.stdout if out is None else out
     t = _start_tuning(
         kind,
