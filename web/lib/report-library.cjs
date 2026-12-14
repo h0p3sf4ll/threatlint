@@ -304,8 +304,8 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
 
     /**
      * GET /api/library/reports/:id: the reader payload. It carries the fields the report reader reads
-     * from GET /api/report/:sid/:agent/:ts/json (markdown, summary, findings with bodies, quality
-     * issues, source, timestamp, hasPdf, hasDocx, conversionNote) plus the LibraryReport fields.
+     * from GET /api/report/:sid/:agent/:ts/json (markdown, summary, findings with bodies, noMaterial,
+     * quality issues, source, timestamp, hasPdf, hasDocx, conversionNote) plus the LibraryReport fields.
      */
     get(id) {
       const { report, record } = located(id);
@@ -329,6 +329,8 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
         findings: Array.isArray(report.findings)
           ? locatedFindings(report)
           : locatedFindings({ findings: parsed.findings }),
+        // As the reader JSON has it (report-writer.cjs): null for a report saved before the flag.
+        noMaterial: typeof report.noMaterial === 'boolean' ? report.noMaterial : null,
         quality: { ...quality, issueCount: dto.quality.issueCount },
       };
     },

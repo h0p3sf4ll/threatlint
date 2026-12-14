@@ -116,16 +116,20 @@ For a status-neutral note, use
 ## Workbench
 
 1. Save URL/token in **Settings → Scanning & triage → SonarQube**.
-2. Open **Finding triage**, select **SonarQube** as the finding source, and enter keys or project/branch filters. Run and inspect each report
-   in **Findings**.
-3. Select **Post to SonarQube…**, supply an optional HTTPS report location, and confirm.
+2. Open **Finding triage**, select **SonarQube** as the finding source, enter keys or project/branch filters, optionally name the set, and run.
+   The review is a [review set](../workbench.md#run-review-sets-side-by-side): it keeps running if you leave or reload the page,
+   and other sets can run beside it. Inspect each report in **Findings**; the review itself posts nothing to SonarQube.
+3. In the set's view, select **Post to SonarQube…**, supply an optional HTTPS report location, and confirm.
+   The set records the post, so every page showing the set shows the finding as posted and does not offer it again.
 
 **Triage a scan report** also accepts `/api/issues/search` and `/api/hotspots/search` JSON exports;
 posting maps each imported result back to its issue/hotspot.
-Direct Workbench reviews use one model run per finding, with up to **64** model runs per batch.
+Direct Workbench reviews use one model run per finding, with up to **64** model runs per set.
 Narrow a filter or split a longer list before reviewing. Reviews run concurrently, normally **3** at a time.
 In **Advanced** experience, **Parallel review and budget** lets you choose **1–8** parallel reviewers
-and a lower model-run budget. Reports remain in Findings after temporary checkouts are removed.
+and a lower model-run budget. All ServiceNow, DefectDojo, and SonarQube sets share the Workbench's review
+slots and set limit, and an issue or hotspot already being reviewed in another set is reviewed once; this set shows
+that result. **Stop** on a set stops only that set. Reports remain in Findings after temporary checkouts are removed.
 Company administrators configure the connection; administrators and analysts can review and post.
 The desktop app uses its local profile without a Threatlint login.
 See [Workbench import limits](../workbench.md#triaging-a-scan-report).

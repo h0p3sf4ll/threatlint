@@ -384,7 +384,7 @@ def _entry(source, kind, **extra):
         "expires": "2999-01-01",
         "fileHash": hashlib.sha256(source.read_bytes()).hexdigest(),
         "reportId": "report",
-        "findingId": "FP-001",
+        "findingId": "FR-001",
     }
     record.update(extra)
     return record

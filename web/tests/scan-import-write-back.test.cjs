@@ -72,7 +72,7 @@ describe('Feature: planServiceNowPost decides what a ServiceNow post does', () =
 
   for (const number of ['ISST0012345', 'SCTASK14120565'])
     it(`Scenario: Given the ticket ${number}, when the post is planned, then it only attaches the report and keeps the job mapping`, () => {
-      const job = { ...DONE, avit: { 'FP-001': 'AVIT0042599' } };
+      const job = { ...DONE, avit: { 'FR-001': 'AVIT0042599' } };
       assert.deepEqual(planServiceNowPost(job, { confirm: true, number }), {
         number,
         attachmentOnly: true,
@@ -100,7 +100,7 @@ describe('Feature: planServiceNowPost decides what a ServiceNow post does', () =
   });
 
   it('Scenario: Given explicit finding-id=AVIT pairs, when the post is planned, then number is null and the mapping is the parsed pairs', () => {
-    const avit = 'FP-001=AVIT0042599\nFP-002=AVIT0042600';
+    const avit = 'FR-001=AVIT0042599\nFR-002=AVIT0042600';
     assert.deepEqual(
       planServiceNowPost({ ...DONE, number: 'ISST0012345' }, { confirm: true, avit }),
       {

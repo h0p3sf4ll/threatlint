@@ -886,7 +886,7 @@ index 1111111..2222222 100644
 +    return ast.literal_eval(value)
 """
 REPORT = (
-    f"#### [FP-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
+    f"#### [FR-001] — Unsafe expression evaluation\n**Original finding**: {AVIT}; rule; scanner; app.py:2\n"
     "**Disposition**: TRUE POSITIVE\n**Confidence**: CONFIRMED\n"
     "**Evidence**: `app.py:1-2` passes the caller's value to `eval(value)` without validation.\n"
     "**Exploit path**: The caller controls value, which reaches eval at app.py:2 without a guard.\n"

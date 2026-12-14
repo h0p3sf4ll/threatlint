@@ -109,6 +109,22 @@ describe('Feature: the desktop Workbench serves the report library API', () => {
     assert.equal(payload.body.owner, null);
   });
 
+  it('Scenario: Given a saved threat model with no material findings, when its library reader payload is read, then noMaterial is true, as the reader JSON says', async t => {
+    const { call, harness, repoPath } = await libraryWorkbench(t);
+    const { store, generateReport } = harness.workbench;
+    const clean = await generateReport(
+      'appsec-threat-modeler',
+      '# Threat model\n\n## EXECUTIVE SUMMARY\nNo material findings.\n',
+      store.create(path.join(repoPath, '..', 'clean-api')),
+      { title: 'Clean threat model' },
+    );
+    const payload = await call('GET', `/api/library/reports/${clean.id}`);
+    assert.equal(payload.status, 200);
+    assert.deepEqual(payload.body.findings, []);
+    assert.equal(payload.body.noMaterial, true);
+    assert.equal((await call('GET', payload.body.previewUrl)).body.noMaterial, true);
+  });
+
   it('Scenario: Given a saved report, when Markdown and PDF are downloaded, then each is an attachment named from the title', async t => {
     const { download, report } = await libraryWorkbench(t);
     const md = await download(`/api/library/reports/${report.id}/md`);

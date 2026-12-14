@@ -8,7 +8,7 @@ import pytest
 from threatlint import avit_cli, avit_resolve, cli, semgrep_platform as sp
 
 AVIT = "AVIT0001234"
-HEADER = f"""#### [FP-001] — Literal example
+HEADER = f"""#### [FR-001] — Literal example
 **Original finding**: {AVIT}; demo.literal; Semgrep Code; src.py:1
 **Disposition**: FALSE POSITIVE
 **Evidence**: `src.py:1` passes the documented literal.

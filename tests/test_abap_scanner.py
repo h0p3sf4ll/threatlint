@@ -186,7 +186,7 @@ def test_scan_runs_the_scanner_in_a_temp_dir_with_the_config(tmp_path):
 
 def _report(tmp_path, entries):
     body = "# Review\n\n" + "\n".join(
-        f"### [FP-{n:03d}] finding\n**Original finding**: {orig}\n**Disposition**: {disp}\n**Confidence**: High\n"
+        f"### [FR-{n:03d}] finding\n**Original finding**: {orig}\n**Disposition**: {disp}\n**Confidence**: High\n"
         + (
             "**Evidence**: The value is a constant from the configuration table.\n**Verified Safe Behavior**: No user input reaches the statement.\n"
             if disp == "FALSE POSITIVE"
@@ -223,7 +223,7 @@ def test_plan_scopes_concentrated_false_positives_and_keeps_exact_suppressions_e
 def test_unproven_false_positives_never_tune(tmp_path):
     path = tmp_path / "r.md"
     path.write_text(
-        "### [FP-001] x\n**Original finding**: CheckHardcodedUrls; tests/fixtures/a.abap:3\n**Disposition**: FALSE POSITIVE\n"
+        "### [FR-001] x\n**Original finding**: CheckHardcodedUrls; tests/fixtures/a.abap:3\n**Disposition**: FALSE POSITIVE\n"
     )
     assert abap.reviewed_verdicts([str(path)]) == []
 

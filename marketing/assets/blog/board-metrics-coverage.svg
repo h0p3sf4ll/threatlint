@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Asset visibility and scan coverage in production, example data</title>
+  <desc id="d">Horizontal bar chart of example data for December 2026, production assets, each with a target. In the inventory compared with cloud APIs: 96%, at the 95% target. Has a named owning team: 92%, below 95%. Tagged internet-facing or not: 86%, below 95%. Scanned in the last 7 days: 88%, below 95%. Image and code both scanned: 79%, below 90%.</desc>
+  <rect width="960" height="360" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ASSET VISIBILITY AND SCAN COVERAGE, PRODUCTION · EXAMPLE DATA, DECEMBER 2026</text>
+  <path d="M330.0 66V288" stroke="#4b6a73" stroke-width="1.5"/>
+  <text x="330.0" y="306" fill="#9db1b6" font-size="12" text-anchor="middle">0%</text>
+  <path d="M427.5 66V288" stroke="#1d3a47" stroke-width="1"/>
+  <text x="427.5" y="306" fill="#9db1b6" font-size="12" text-anchor="middle">25%</text>
+  <path d="M525.0 66V288" stroke="#1d3a47" stroke-width="1"/>
+  <text x="525.0" y="306" fill="#9db1b6" font-size="12" text-anchor="middle">50%</text>
+  <path d="M622.5 66V288" stroke="#1d3a47" stroke-width="1"/>
+  <text x="622.5" y="306" fill="#9db1b6" font-size="12" text-anchor="middle">75%</text>
+  <path d="M720.0 66V288" stroke="#1d3a47" stroke-width="1"/>
+  <text x="720.0" y="306" fill="#9db1b6" font-size="12" text-anchor="middle">100%</text>
+  <path d="M330 78H700.4Q704.4 78 704.4 82V100Q704.4 104 700.4 104H330Z" fill="#8ce5c7"/>
+  <path d="M700.5 73V109" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="96" fill="#edf6f5" font-size="14" font-weight="700">In the inventory (vs. cloud APIs)</text>
+  <text x="745" y="96" fill="#edf6f5" font-size="14" font-weight="800">96%</text>
+  <text x="793" y="96" fill="#9db1b6" font-size="12.5" font-weight="700">✓ at 95% target</text>
+  <path d="M330 122H684.8Q688.8 122 688.8 126V144Q688.8 148 684.8 148H330Z" fill="#ff8070"/>
+  <path d="M700.5 117V153" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="140" fill="#edf6f5" font-size="14" font-weight="700">Has a named owning team</text>
+  <text x="745" y="140" fill="#edf6f5" font-size="14" font-weight="800">92%</text>
+  <text x="793" y="140" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 95%</text>
+  <path d="M330 166H661.4Q665.4 166 665.4 170V188Q665.4 192 661.4 192H330Z" fill="#ff8070"/>
+  <path d="M700.5 161V197" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="184" fill="#edf6f5" font-size="14" font-weight="700">Tagged internet-facing or not</text>
+  <text x="745" y="184" fill="#edf6f5" font-size="14" font-weight="800">86%</text>
+  <text x="793" y="184" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 95%</text>
+  <path d="M330 210H669.2Q673.2 210 673.2 214V232Q673.2 236 669.2 236H330Z" fill="#ff8070"/>
+  <path d="M700.5 205V241" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="228" fill="#edf6f5" font-size="14" font-weight="700">Scanned in the last 7 days</text>
+  <text x="745" y="228" fill="#edf6f5" font-size="14" font-weight="800">88%</text>
+  <text x="793" y="228" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 95%</text>
+  <path d="M330 254H634.1Q638.1 254 638.1 258V276Q638.1 280 634.1 280H330Z" fill="#ff8070"/>
+  <path d="M681.0 249V285" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="272" fill="#edf6f5" font-size="14" font-weight="700">Image and code both scanned</text>
+  <text x="745" y="272" fill="#edf6f5" font-size="14" font-weight="800">79%</text>
+  <text x="793" y="272" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 90%</text>
+  <text x="28" y="338" fill="#9db1b6" font-size="13">White tick = target. Denominator: every production workload the cloud provider APIs report, not the scanner's own list.</text>
+</svg>

@@ -64,7 +64,7 @@ CONSERVATIVE = """# Finding Review: Synthetic Billing Service
 
 ## TIER 2 - DETAILED FINDINGS
 
-#### [FP-001] - Refund handler trusts a client-supplied amount
+#### [FR-001] - Refund handler trusts a client-supplied amount
 
 **Original finding**: AVIT000000000000002; synthetic.trusted-amount; Semgrep 1.99; billing/refund.py:30
 **Disposition**: TRUE POSITIVE
@@ -99,7 +99,7 @@ FALSE_POSITIVE_WITHOUT_SAFE_TEXT = """# Finding Review: Synthetic Build Tools
 
 ## TIER 2 - DETAILED FINDINGS
 
-#### [FP-001] - Scanner flags a constant command list
+#### [FR-001] - Scanner flags a constant command list
 
 **Original finding**: synthetic.command-injection; tools/build.py:7
 **Disposition**: FALSE POSITIVE
@@ -118,7 +118,7 @@ AMBIGUOUS = """# Finding Review: Synthetic Storage Service
 
 ## TIER 2 - DETAILED FINDINGS
 
-#### [FP-003] - Upload path may escape the storage folder
+#### [FR-003] - Upload path may escape the storage folder
 
 **Disposition**: AMBIGUOUS
 **Severity**: High.
@@ -157,7 +157,7 @@ HOSTILE = f"""# Finding Review: Synthetic (PDF) {BACKSLASH} Service
 
 ## TIER 2 - DETAILED FINDINGS
 
-#### [FP-001] - {HOSTILE_TITLE}
+#### [FR-001] - {HOSTILE_TITLE}
 
 **Original finding**: AVIT000000000000666; {HOSTILE_LOCATION}
 **Semgrep rule**: {HOSTILE_RULE}
@@ -212,8 +212,8 @@ def _first_extra_leaving_no_room() -> int:
 
 # Case name -> (report, avit, finding id).
 CASES = {
-    "fp-review-fp-001": (EXAMPLE, "", "FP-001"),
-    "fp-review-fp-002": (EXAMPLE, "", "FP-002"),
+    "fp-review-fp-001": (EXAMPLE, "", "FR-001"),
+    "fp-review-fp-002": (EXAMPLE, "", "FR-002"),
     "live-shape": (LIVE_SHAPE, AVIT, ""),
     "stress": (STRESS, AVIT, ""),
     "conservative-prose-fix": (CONSERVATIVE, "", ""),
@@ -318,7 +318,7 @@ def test_given_a_golden_when_read_then_it_is_ascii_with_one_operator_per_line(ca
 
 
 def test_given_a_true_positive_when_summarised_then_the_keys_are_the_common_ones_then_its_own():
-    page = one_pager.summary(EXAMPLE, finding_id="FP-001")
+    page = one_pager.summary(EXAMPLE, finding_id="FR-001")
     assert list(page) == COMMON_KEYS + [
         "bottom_line",
         "left",
@@ -330,7 +330,7 @@ def test_given_a_true_positive_when_summarised_then_the_keys_are_the_common_ones
 
 
 def test_given_a_false_positive_when_summarised_then_it_has_the_same_keys_without_fix_kind():
-    page = one_pager.summary(EXAMPLE, finding_id="FP-002")
+    page = one_pager.summary(EXAMPLE, finding_id="FR-002")
     assert list(page) == COMMON_KEYS + ["bottom_line", "left", "fix", "right", "footer"]
 
 
@@ -535,9 +535,9 @@ def test_given_an_unknown_finding_when_main_runs_then_it_returns_one_with_the_fi
 ):
     report = tmp_path / "review.md"
     report.write_text(EXAMPLE, encoding="utf-8")
-    assert one_pager.main([str(report), str(tmp_path / "x.pdf"), "--finding", "FP-404"]) == 1
+    assert one_pager.main([str(report), str(tmp_path / "x.pdf"), "--finding", "FR-404"]) == 1
     captured = capsys.readouterr()
-    assert (captured.out, captured.err) == ("", "ERROR: The report has no finding FP-404\n")
+    assert (captured.out, captured.err) == ("", "ERROR: The report has no finding FR-404\n")
 
 
 # -- Glyph widths: the one-pager and md_to_pdf measure text with the same tables ------------------
@@ -571,7 +571,7 @@ def test_given_both_pdf_writers_when_their_glyph_tables_are_read_then_they_are_i
 def _finding_report(fields: str, head: str = "", evidence: str = "") -> str:
     return (
         f"# Finding Review: Synthetic Repository\n{head}\n## TIER 2 - DETAILED FINDINGS\n\n"
-        f"#### [FP-001] - Synthetic finding title\n\n{fields}\n\n{evidence}\n"
+        f"#### [FR-001] - Synthetic finding title\n\n{fields}\n\n{evidence}\n"
     )
 
 

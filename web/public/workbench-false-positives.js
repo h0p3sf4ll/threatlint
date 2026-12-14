@@ -181,7 +181,7 @@
         fpStatus(
           'fp-snow-status',
           result.detail,
-          result.error || result.scannerWarning ? 'warn' : 'ok',
+          result.error || result.scannerWarning || result.fixPrWarning ? 'warn' : 'ok',
         );
       else if (result.closed)
         fpStatus(

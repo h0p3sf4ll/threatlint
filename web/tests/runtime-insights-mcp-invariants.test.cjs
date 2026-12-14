@@ -344,6 +344,7 @@ const TOOL_ANNOTATIONS = {
   get_xshell_scan: 'R',
   cancel_xshell_scan: 'W',
   start_avit_review: 'WDO',
+  list_avit_reviews: 'R',
   get_avit_review: 'R',
   cancel_avit_review: 'W',
   start_scan: 'WO',

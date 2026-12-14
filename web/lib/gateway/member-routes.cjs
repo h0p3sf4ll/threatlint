@@ -19,6 +19,11 @@ const { unavailable } = require('../auth0-management.cjs');
  * by it, so that answer is a success either way, with saved: false and the warning when the database
  * has not confirmed it, as a sign-out is. A new member's role is saved before Auth0 makes them a
  * member, so a member is never added whose least-privilege role a restart could lose.
+ *
+ * Taking review away from a member (removing them, or making them a viewer) also stops their Workbench through
+ * workers.stopProfile: review sets, imports and jobs they started would otherwise run on for hours with the
+ * company's saved connections, and a busy worker is never evicted. The stop comes before the save, so a
+ * database that does not confirm the change (its 503) never leaves that Workbench running.
  */
 function registerMemberRoutes(
   app,
@@ -26,6 +31,7 @@ function registerMemberRoutes(
     access,
     auth,
     organizations,
+    workers,
     limit,
     expireTunnels,
     forgetMemberships,
@@ -35,6 +41,26 @@ function registerMemberRoutes(
   },
 ) {
   const ROLE_CHANGED = 'The role change is in effect on this gateway.';
+  /** Whether a company profile may review; a removed member, or a role store that cannot be read, may not. */
+  function reviews(profileId, company) {
+    try {
+      return access.permissionsFor({ id: profileId, company }).permissions.review === true;
+    } catch {
+      return false;
+    }
+  }
+  /** The company profile of a federated identity, if it ever signed in there. */
+  function profileOf(subject, company) {
+    return auth.profile({
+      issuer: `${tenantOrigin}/`,
+      subject,
+      organizationId: company.organizationId,
+    })?.id;
+  }
+  /** After a role change and its socket sweep: stops the member's Workbench if the change took review away. */
+  async function stopIfReviewTaken(profileId, company, before) {
+    if (before && !reviews(profileId, company)) await workers.stopProfile(profileId);
+  }
   async function memberAccess(actor) {
     if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
       return access.access(actor);
@@ -109,8 +135,10 @@ function registerMemberRoutes(
       const actor = req.threatlintSession.user;
       // Legacy observed-profile updates remain available when Management has not been configured.
       if (!organizations.available && req.body?.userId) {
+        const before = reviews(req.body.userId, actor.company);
         const current = access.update(actor, req.body);
         await expireTunnels();
+        await stopIfReviewTaken(req.body.userId, actor.company, before);
         await saved(ROLE_CHANGED);
         return res.json(current);
       }
@@ -119,6 +147,12 @@ function registerMemberRoutes(
       if (!organizations.available) throw unavailable();
       await organizations.serialize(async () => {
         const current = await memberAccess(actor);
+        const profileId = req.body?.userId
+          ? req.body.userId
+          : permittedSubject(req.body?.subject)
+            ? profileOf(req.body.subject, actor.company)
+            : undefined;
+        const before = !!profileId && reviews(profileId, actor.company);
         if (req.body?.userId) access.update(actor, req.body);
         else {
           if (
@@ -168,6 +202,7 @@ function registerMemberRoutes(
         }
         forgetMemberships();
         await expireTunnels();
+        await stopIfReviewTaken(profileId, actor.company, before);
         await saved(ROLE_CHANGED);
         res.json(await memberAccess(actor));
       });
@@ -193,6 +228,9 @@ function registerMemberRoutes(
         auth.revoke({ ...target, organizationId: actor.company.organizationId });
         access.removeIdentity(actor, target);
         await expireTunnels();
+        // Their Workbench stops before the network request too, so an ambiguous removal leaves nothing running.
+        const removedProfile = profileOf(target.subject, actor.company);
+        if (removedProfile) await workers.stopProfile(removedProfile);
         await organizations.management.removeMember(actor.company.organizationId, target.subject);
         forgetMemberships();
         const signedOut = auth.identity(actor.id)?.subject === target.subject;

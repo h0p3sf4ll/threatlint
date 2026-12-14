@@ -301,7 +301,10 @@ describe('Feature: each gateway store persists through the documents adapter it 
     const routes = registerGatewayManagement(express(), {
       scopeDirectory: () => path.join(db.root, 'management', 'organizations', COMPANY_HASH),
       userForRequest: () => ({ id: 'member-1' }),
-      workers: { acquire: async () => assert.fail('no worker call is expected') },
+      workers: {
+        acquire: async () => assert.fail('no worker call is expected'),
+        stopProfile: async () => false,
+      },
       documents,
     });
     const store = await routes.storeFor({});
@@ -436,11 +439,20 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
     const port = reserve.address().port;
     await new Promise(resolve => reserve.close(resolve));
     const origin = `http://127.0.0.1:${port}`;
+    // The profiles whose Workbench a role change or removal stopped (none of them runs here).
+    const stopped = [];
     const web = createWebApp({
       directory: root,
       origin,
       mode: 'process',
-      workers: { acquire: async () => assert.fail('no worker'), close: async () => {} },
+      workers: {
+        acquire: async () => assert.fail('no worker'),
+        stopProfile: async id => {
+          stopped.push(id);
+          return false;
+        },
+        close: async () => {},
+      },
       companies: COMPANIES,
       auth0: provider.configuration,
       auth0Fetch: provider.fetch,
@@ -499,6 +511,7 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
       table,
       documents,
       lines,
+      stopped,
       call,
       login,
       web,
@@ -578,6 +591,9 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
       'The role change is in effect on this gateway. The database has not confirmed it yet: the gateway keeps saving it, and if the gateway restarts before it is saved, the change is undone. Check again in a few seconds.',
     );
     assert.equal(await role(), 'viewer');
+    // Review was taken away: the member's Workbench is stopped before the save, so the 503 does not
+    // leave it running.
+    assert.deepEqual(gateway.stopped, [userId]);
     const refused = await change('administrator');
     assert.equal(refused.status, 503);
     assert.equal(refused.retryAfter, '5');
@@ -716,6 +732,7 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
     );
     assert.equal((await gateway.call('/auth/session', { cookie: member.cookie })).status, 401);
     assert.equal(gateway.management.memberships.get('org_Acme123').has('github|member'), false);
+    assert.deepEqual(gateway.stopped, [member.body.user.id], 'their Workbench is stopped too');
     assert.ok(await sessionAfterRestart(gateway, member.cookie), 'not saved yet');
     database.answer();
     await gateway.documents.flush();

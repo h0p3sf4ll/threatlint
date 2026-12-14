@@ -112,7 +112,7 @@ def dojo_routes(extra=None):
 
 REPORT = """# FP Review
 
-#### [FP-001] — Parameterized query, not injectable
+#### [FR-001] — Parameterized query, not injectable
 
 **Original finding**: DOJO-123; python.lang.security.audit.formatted-sql-query; Semgrep; src/app/search.py:42
 **Disposition**: {disposition}
@@ -120,7 +120,7 @@ REPORT = """# FP Review
 **Evidence**: `src/synthetic.py:12` — the inspected sink receives a bound value.
 **Verified Safe Behavior**: The binding treats the supplied value as data, never query syntax.
 
-#### [FP-002] — Different finding
+#### [FR-002] — Different finding
 
 **Original finding**: DOJO-1234; other.rule; Semgrep; src/other.py:1
 **Disposition**: TRUE POSITIVE
@@ -735,7 +735,7 @@ def test_sonar_false_positive_comments_then_transitions_and_names_where_the_repo
     comment = urllib.parse.parse_qs(fake.calls[-2]["data"].decode())["text"][0]
     assert (
         comment.startswith("Closed by Threatlint as a false positive.")
-        and "FP-001 (CONFIRMED)" in comment
+        and "FR-001 (CONFIRMED)" in comment
     )
     assert (
         comment.endswith("Full report: https://wiki.example.test/reports/42.")

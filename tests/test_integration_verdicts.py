@@ -7,7 +7,7 @@ import pytest
 from threatlint.integrations import common as base, verdicts
 
 
-def finding(reference="DOJO-123", disposition="FALSE POSITIVE", identifier="FP-001"):
+def finding(reference="DOJO-123", disposition="FALSE POSITIVE", identifier="FR-001"):
     return (
         f"#### [{identifier}] — Example\n\n"
         f"**Original finding**: {reference}; rule; tool; src/file.py:42\n"
@@ -24,19 +24,26 @@ def test_candidates_retain_original_finding_and_normalize_fields():
     )
     assert original == "DOJO-123; rule; tool; src/file.py:42"
     assert verdict == {
-        "id": "FP-001",
+        "id": "FR-001",
         "title": "Example",
         "disposition": "FALSE POSITIVE",
         "confidence": "CONFIRMED",
     }
 
 
+def test_reports_written_before_the_fr_prefix_still_parse():
+    """Finding reviews number findings FR-NNN; saved reports and ticket attachments still say FP-NNN."""
+    [(_, verdict)] = verdicts.candidates("# Report\n\n" + finding(identifier="FP-001"))
+    assert (verdict["id"], verdict["disposition"]) == ("FP-001", "FALSE POSITIVE")
+    assert base.verdict_for(finding(identifier="FP-004"), "DOJO-123")["id"] == "FP-004"
+
+
 @pytest.mark.parametrize("heading", ["##", "###", "####", "#####", "######"])
 def test_heading_fallback_and_verdict_alias(heading):
-    report = f"{heading} [FP-009] SONAR-abcdef\nVerdict: ambiguous\n"
+    report = f"{heading} [FR-009] SONAR-abcdef\nVerdict: ambiguous\n"
     verdict = base.verdict_for(report, "SONAR-abcdef")
     assert {key: verdict[key] for key in ("id", "title", "disposition", "confidence")} == {
-        "id": "FP-009",
+        "id": "FR-009",
         "title": "SONAR-abcdef",
         "disposition": "TRUE POSITIVE",
         "confidence": "",
@@ -51,14 +58,14 @@ def test_original_finding_takes_precedence_over_a_reference_in_the_title():
 
 
 def test_conflicting_dispositions_remain_an_actionable_error():
-    report = finding() + "\n" + finding(disposition="TRUE POSITIVE", identifier="FP-002")
+    report = finding() + "\n" + finding(disposition="TRUE POSITIVE", identifier="FR-002")
     with pytest.raises(base.IntegrationError, match="conflicting dispositions"):
         base.verdict_for(report, "DOJO-123")
 
 
 def test_repeated_consistent_dispositions_keep_first_verdict():
-    report = finding() + "\n" + finding(identifier="FP-002")
-    assert base.verdict_for(report, "DOJO-123")["id"] == "FP-001"
+    report = finding() + "\n" + finding(identifier="FR-002")
+    assert base.verdict_for(report, "DOJO-123")["id"] == "FR-001"
 
 
 def test_missing_disposition_is_not_inferred():
@@ -89,7 +96,7 @@ def test_report_line_and_base_import_remain_compatible():
 
 def test_base_reference_matcher_remains_patchable(monkeypatch):
     monkeypatch.setattr(base, "mentions", lambda text, reference: reference == "synthetic")
-    assert base.verdict_for(finding(), "synthetic")["id"] == "FP-001"
+    assert base.verdict_for(finding(), "synthetic")["id"] == "FR-001"
 
 
 def test_base_disposition_pattern_remains_patchable(monkeypatch):

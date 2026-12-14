@@ -61,7 +61,7 @@ def test_headless_batch_attaches_each_verdict_from_temporary_artifacts(monkeypat
         avit = AVIT_FP if AVIT_FP in prompt else AVIT_TP
         reviewed.append((avit, repo, prompt))
         disposition = "FALSE POSITIVE" if avit == AVIT_FP else "TRUE POSITIVE"
-        return f"# False Positive Review\n\n#### [FP-001] — Finding\n**Original finding**: {avit}; js.rule; Semgrep; src/flagged.js:2\n**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
+        return f"# False Positive Review\n\n#### [FR-001] — Finding\n**Original finding**: {avit}; js.rule; Semgrep; src/flagged.js:2\n**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
 
     monkeypatch.setattr(codex_cli, "run_agent", model)
     monkeypatch.setattr(
@@ -120,7 +120,7 @@ def test_headless_true_positive_runs_draft_pr_after_report_writeback(monkeypatch
     monkeypatch.setattr(avit_headless, "_rule_base", lambda *_: "")
     monkeypatch.setattr(sn, "avits_markdown", lambda *_: "AVIT evidence")
     markdown = (
-        f"# Finding Review\n\n#### [FP-001] — Finding\n**Original finding**: {AVIT_TP}; rule; scanner; src/flagged.js:2\n"
+        f"# Finding Review\n\n#### [FR-001] — Finding\n**Original finding**: {AVIT_TP}; rule; scanner; src/flagged.js:2\n"
         "**Disposition**: TRUE POSITIVE\n**Confidence**: CONFIRMED\n**Evidence**: src/flagged.js:2\n"
     )
 
@@ -142,7 +142,12 @@ def test_headless_true_positive_runs_draft_pr_after_report_writeback(monkeypatch
     def publish(avit, report, checkout, reviewed_target, **options):
         assert calls == ["resolve"]
         assert avit == AVIT_TP and report == markdown and Path(checkout).is_dir()
-        assert reviewed_target == {**target, "file_path": "src/flagged.js", "line": "2"}
+        assert reviewed_target == {
+            **target,
+            "kind": "sast",
+            "file_path": "src/flagged.js",
+            "line": "2",
+        }
         assert options["instance"] == "https://test.service-now.com"
         calls.append("pr")
         if pr_status == "error":
@@ -216,6 +221,39 @@ def test_given_a_target_scm_when_the_review_prompt_is_built_then_only_the_five_p
     assert ("Wait for Threatlint to explicitly request a unified diff" in prompts[0]) is appended
 
 
+@pytest.mark.parametrize("no_fix_pr", [False, True])
+def test_given_a_secrets_avit_when_the_review_prompt_is_built_then_it_asks_for_rotation_not_fix_code(
+    monkeypatch, no_fix_pr
+):
+    from threatlint import avit_pr
+
+    args = _args(AVIT_TP)
+    args.no_fix_pr = no_fix_pr
+    target = {"scm": "github", "organization": "contoso", "name": "repo", "branch": "main"}
+    monkeypatch.setattr(
+        avit_headless, "_checkout", lambda _item, _args, repo: repo.mkdir() or target
+    )
+    monkeypatch.setattr(avit_headless, "_rule_base", lambda *_: "")
+    monkeypatch.setattr(sn, "avits_markdown", lambda *_: "AVIT evidence")
+    monkeypatch.setattr(sn, "finding_kind", lambda _item: "secrets")
+    prompts = []
+
+    def review(_provider, _system, prompt, *_):
+        prompts.append(prompt)
+        raise _PromptSeen
+
+    monkeypatch.setattr(avit_headless, "_run_review_model", review)
+    with pytest.raises(_PromptSeen):
+        avit_headless._review_one(
+            args, _item(AVIT_TP), "https://test.service-now.com", "reviewer", "", "1.99"
+        )
+    [prompt] = prompts
+    assert prompt.endswith("\n" + avit_pr.SECRETS_REMEDIATION)
+    assert (avit_pr.SECRETS_EVIDENCE in prompt) is not no_fix_pr
+    assert "Wait for Threatlint to explicitly request a unified diff" not in prompt
+    assert "fenced before/after code blocks" not in prompt
+
+
 def test_no_resolve_when_word_report_fails_but_later_avit_continues(monkeypatch):
     args = _args(AVIT_FP, AVIT_TP)
     monkeypatch.setattr(sn, "requested_avits", lambda _args: [AVIT_FP, AVIT_TP])
@@ -235,7 +273,7 @@ def test_no_resolve_when_word_report_fails_but_later_avit_continues(monkeypatch)
         lambda _system,
         prompt,
         *_args,
-        **_kwargs: f"# Review\n\n#### [FP-001] — Finding\n**Original finding**: {AVIT_FP if AVIT_FP in prompt else AVIT_TP}; rule; scanner; src/flagged.js:2\n**Disposition**: TRUE POSITIVE\n",
+        **_kwargs: f"# Review\n\n#### [FR-001] — Finding\n**Original finding**: {AVIT_FP if AVIT_FP in prompt else AVIT_TP}; rule; scanner; src/flagged.js:2\n**Disposition**: TRUE POSITIVE\n",
     )
     converted = []
 
@@ -401,7 +439,7 @@ def test_headless_rule_repair_precedes_any_avit_write(monkeypatch):
     monkeypatch.setattr(avit_headless, "_checkout", checkout)
     monkeypatch.setattr(avit_headless, "_rule_base", lambda *_args: "original rule source")
     header = (
-        f"#### [FP-001] — Finding\n**Original finding**: {AVIT_FP}; js.rule; Semgrep; src/flagged.js:2\n"
+        f"#### [FR-001] — Finding\n**Original finding**: {AVIT_FP}; js.rule; Semgrep; src/flagged.js:2\n"
         "**Disposition**: FALSE POSITIVE\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
     )
     complete = (
@@ -495,7 +533,7 @@ def test_headless_reports_fp_closure_independently_from_semgrep(
             raise RuntimeError("Synthetic provider unavailable")
         disposition = "FALSE POSITIVE"
         return (
-            f"#### [FP-001] — Finding\n**Original finding**: {AVIT_FP}; js.rule; Semgrep; src/flagged.js:2\n"
+            f"#### [FR-001] — Finding\n**Original finding**: {AVIT_FP}; js.rule; Semgrep; src/flagged.js:2\n"
             f"**Disposition**: {disposition}\n**Evidence**: `src/flagged.js:2` uses a literal.\n"
             "**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
         )
@@ -697,7 +735,7 @@ def test_deleted_avit_branch_cannot_auto_close_false_positive(monkeypatch):
         codex_cli,
         "run_agent",
         lambda *_args,
-        **_kwargs: f"#### [FP-001] — Finding\n**Original finding**: {AVIT_FP}; rule; scanner; src/flagged.js:2\n**Disposition**: FALSE POSITIVE\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n",
+        **_kwargs: f"#### [FR-001] — Finding\n**Original finding**: {AVIT_FP}; rule; scanner; src/flagged.js:2\n**Disposition**: FALSE POSITIVE\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n",
     )
     monkeypatch.setattr(
         avit_resolve, "cmd_resolve", lambda *_args: pytest.fail("deleted-branch FP must stay open")
@@ -833,7 +871,7 @@ def _overturn_setup(monkeypatch, revisions, prepare_fix=False, readiness=None):
         prompts.append(prompt)
         disposition = dispositions[min(len(prompts), len(dispositions)) - 1]
         return (
-            f"#### [FP-001] — Finding\n**Original finding**: {AVIT_FP}; js.rule; Semgrep; src/flagged.js:2\n"
+            f"#### [FR-001] — Finding\n**Original finding**: {AVIT_FP}; js.rule; Semgrep; src/flagged.js:2\n"
             f"**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n**Evidence**: `src/flagged.js:2` passes caller input.\n"
             "**Verified Safe Behavior**: Synthetic.\n"
         )

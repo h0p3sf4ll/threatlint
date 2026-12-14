@@ -77,8 +77,8 @@ def test_rule_base_refuses_sca_before_any_semgrep_call(monkeypatch, kind, rule):
 
 def test_local_tune_report_skips_sca_false_positives():
     sca = report(rule=SSC_RULE)
-    sast = report().replace("# Finding Review: example\n", "").replace("FP-001", "FP-002")
-    assert [row["finding"] for row in semgrep_review.candidates(sca + sast)] == ["FP-002"]
+    sast = report().replace("# Finding Review: example\n", "").replace("FR-001", "FR-002")
+    assert [row["finding"] for row in semgrep_review.candidates(sca + sast)] == ["FR-002"]
 
 
 def test_local_rule_context_supplies_no_sca_rule_for_tuning(tmp_path, monkeypatch):

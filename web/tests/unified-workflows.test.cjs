@@ -399,7 +399,7 @@ test('scanner tuning rejects unproven verdicts and targets SonarQube or Trivy wi
     rule: 'CVE-2026-1111',
     path: 'package-lock.json',
   });
-  const markdown = `# Finding Review\n\n#### [FP-001] Sonar finding\n**Disposition**: FALSE POSITIVE\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Original finding**: SONAR-AYxExampleKey01\n**Scanner origin**: sonarqube\n\n#### [FP-002] Trivy finding\n**Disposition**: FALSE POSITIVE\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Scanner origin**: trivy\n**Scanner target**: ${target}\n\n#### [FP-003] Remains open\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH\n**Scanner origin**: trivy\n**Scanner target**: ${target}`;
+  const markdown = `# Finding Review\n\n#### [FR-001] Sonar finding\n**Disposition**: FALSE POSITIVE\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Original finding**: SONAR-AYxExampleKey01\n**Scanner origin**: sonarqube\n\n#### [FR-002] Trivy finding\n**Disposition**: FALSE POSITIVE\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n**Scanner origin**: trivy\n**Scanner target**: ${target}\n\n#### [FR-003] Remains open\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH\n**Scanner origin**: trivy\n**Scanner target**: ${target}`;
   const evidenced = markdown.replaceAll(
     '**Disposition**: FALSE POSITIVE',
     '**Evidence**: src/test.js:1 uses the verified control.\n**Verified Safe Behavior**: All input reaches the parameterized call.\n**Disposition**: FALSE POSITIVE',
@@ -416,15 +416,15 @@ test('scanner tuning rejects unproven verdicts and targets SonarQube or Trivy wi
     return { status: response.status, body: await response.json() };
   };
   try {
-    assert.equal((await tune('FP-001', false)).status, 400);
-    assert.equal((await tune('FP-003', true)).status, 400);
+    assert.equal((await tune('FR-001', false)).status, 400);
+    assert.equal((await tune('FR-003', true)).status, 400);
     assert.equal(calls.length, 0);
-    const sonar = await tune('FP-001', true);
+    const sonar = await tune('FR-001', true);
     assert.equal(sonar.status, 200);
     assert.equal(sonar.body.scanner, 'sonarqube');
     assert.equal(calls.length, 2);
     assert.ok(calls.every(call => call.url.includes('/api/issues/')));
-    const trivy = await tune('FP-002', true);
+    const trivy = await tune('FR-002', true);
     assert.equal(trivy.status, 200);
     assert.equal(trivy.body.action, 'saved-local-policy');
     assert.equal(trivy.body.appliedLocally, true);

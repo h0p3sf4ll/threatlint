@@ -60,6 +60,35 @@
   const UNPUBLISHED_REASON_MAX = 300;
   // The longest ServiceNow upload message a library card shows.
   const UPLOAD_MESSAGE_MAX = 500;
+  // Reports whose one-page summary covers the whole review rather than one finding. The server's
+  // list is REVIEW_KINDS in web/lib/one-pager.cjs; web/tests/one-pager.test.cjs keeps them in step.
+  const WHOLE_REVIEW_ONE_PAGER = new Set(['appsec-threat-modeler', 'appsec-architecture-reviewer']);
+  // Specialists whose default one-pager covers the whole review; a named finding still gets its own
+  // page. The list is SECURITY_REVIEWERS in web/lib/one-pager.cjs (web/tests/one-pager.test.cjs).
+  const SECURITY_REVIEW_ONE_PAGER = new Set([
+    'appsec-ai-security-reviewer',
+    'appsec-api-security-reviewer',
+    'appsec-auth-reviewer',
+    'appsec-business-logic-reviewer',
+    'appsec-chain-analyst',
+    'appsec-cicd-auditor',
+    'appsec-client-security-reviewer',
+    'appsec-code-reviewer',
+    'appsec-crypto-reviewer',
+    'appsec-dependency-auditor',
+    'appsec-iac-reviewer',
+    'appsec-privacy-reviewer',
+    'appsec-runtime-reviewer',
+    'appsec-secrets-scanner',
+    'appsec-secure-codegen-reviewer',
+    'appsec-xshell-detector',
+  ]);
+  // A review with no finding has a page only when it says it found nothing material: the same
+  // pattern as _NO_MATERIAL in src/threatlint/review_one_pager.py and NO_MATERIAL in
+  // web/lib/one-pager.cjs (web/tests/one-pager.test.cjs). Saved reports carry the server's answer for
+  // the whole report as noMaterial; the summary is only TIER 1, so it is the fallback for older ones.
+  const NO_MATERIAL_FINDINGS =
+    /^(?![ \t]*>)(?:.*(?:\bno material (?:findings|threats|security regressions)\b|\bno chains in the supplied findings\b|\*\*(?:threats|findings) reviewed\*\*(?::|[ \t]*[—–-])[ \t]*(?:0|none)\b)|[ \t]{0,3}#{2,6}[ \t]+(?:\S[^\n]*?[ \t])?(?:risk[ \t]+level|overall[ \t]+risk)[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?:\*\*)?(?:clean|no chains)\b|[ \t]*(?:[-*+][ \t]+)?(?:\*\*[ \t]*)?(?:[^\s*:][^*\n:]*?)?\b(?:risk|security|exposure)[ \t]+level(?:\*\*)?[ \t]*(?::|[—–]|-(?=[ \t])|is\b)(?:\*\*)?[ \t]*(?:\*\*)?(?:clean|no chains)\b)/im;
 
   /**
    * One of the Findings page's lists. Each request takes the next sequence number, and an answer
@@ -1019,6 +1048,17 @@
       if (apiPath(url))
         actions.append(downloadLink(label, apiPath(url), `Download ${title} as ${format}`));
     }
+    // The one-page PDF summary: of the whole review, or of its top finding (onePagerTitle).
+    const summaryUrl = apiPath(onePagerUrl(report));
+    if (summaryUrl) {
+      const page = downloadLink(
+        '↓ One page',
+        summaryUrl,
+        `Download a one-page PDF summary of ${title}`,
+      );
+      page.title = onePagerTitle(report);
+      actions.append(page);
+    }
     if (canDelete(report))
       actions.append(
         button(
@@ -1066,6 +1106,7 @@
     document.dispatchEvent(
       new CustomEvent('threatlint:report-deleted', { detail: { reportId: report.id } }),
     );
+    forgetRunReport(report.id);
     toast('Report deleted from the library.');
     // The card goes with its Delete button: the next card (else the one before) takes the focus.
     const items = library.reports.items;
@@ -1160,16 +1201,32 @@
   // Another member's report (mine === false): its actions that need the report in the viewer's
   // own Workbench (ask, attach, triage, tuning, resolve, ticket, one pager) are not offered.
   const foreign = report => report?.mine === false;
+  // How many parsed findings a report has: its findings (a saved report, the reader's payload) or,
+  // on a Report library card, which lists none, its findingCount.
+  const findingTotal = report =>
+    Array.isArray(report?.findings) ? report.findings.length : whole(report?.findingCount);
   function onePagerUrl(report, findingId) {
-    if (
-      report?.example ||
-      foreign(report) ||
-      !report?.findings?.length ||
-      !report.previewUrl?.endsWith('/json')
-    )
-      return '';
+    if (report?.example || foreign(report) || !report?.previewUrl?.endsWith('/json')) return '';
     const download = report.previewUrl.replace(/\/json$/, '/onepager');
+    const wholeReview =
+      findingTotal(report) ||
+      (report.markdown
+        ? NO_MATERIAL_FINDINGS.test(report.markdown)
+        : (report.noMaterial ?? NO_MATERIAL_FINDINGS.test(report.summary || '')))
+        ? download
+        : '';
+    // A Threat Model or Architecture Review has one page for the whole review and none per finding.
+    if (WHOLE_REVIEW_ONE_PAGER.has(report.agentId)) return findingId ? '' : wholeReview;
+    // A specialist's default page covers the whole review; a named finding gets its own page.
+    if (SECURITY_REVIEW_ONE_PAGER.has(report.agentId) && !findingId) return wholeReview;
+    if (!findingTotal(report)) return '';
     return findingId ? `${download}?finding=${encodeURIComponent(findingId)}` : download;
+  }
+  function onePagerTitle(report) {
+    return WHOLE_REVIEW_ONE_PAGER.has(report.agentId) ||
+      SECURITY_REVIEW_ONE_PAGER.has(report.agentId)
+      ? 'One-page PDF summary of the whole review'
+      : 'One-page PDF summary of the top finding';
   }
   function openReport(report, { findingId = '' } = {}) {
     state.report = report;
@@ -1212,6 +1269,7 @@
     $('report-attach-review').hidden =
       !!report.example || !report.id || report.agentId !== FP_REVIEWER || foreign(report);
     $('download-pdf').textContent = !report.pdfUrl && report.docxUrl ? '↓ Word' : '↓ PDF';
+    $('download-onepager').title = onePagerTitle(report);
     for (const [id, url] of [
       ['download-md', report.mdUrl],
       ['download-pdf', report.pdfUrl || report.docxUrl],
@@ -1563,6 +1621,105 @@
     renderLibrarySummary();
   }
 
+  // ── This run's reports ──
+  // Every reviewer of the run in progress or just finished, grouped by repository: its detailed
+  // PDF, its one-page summary and its Markdown, each downloaded on its own. run: { entries, groupName }
+  // where each entry is { sessionId, agentId, report } for a saved report or { sessionId, agentId,
+  // message } for a reviewer that saved none; groupName(sessionId) names a repository.
+  const SEVERITY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
+  function runFindingSummary(report) {
+    const findings = report.findings || [];
+    if (!findings.length) return 'No parsed findings';
+    const highest = SEVERITY_ORDER.find(severity =>
+      findings.some(finding => finding.severity === severity),
+    );
+    return `${findings.length} finding${findings.length === 1 ? '' : 's'}${highest ? ` · highest ${highest}` : ''}`;
+  }
+  function runDownloads(report) {
+    const detailed = report.pdfUrl || report.docxUrl;
+    return [
+      [detailed, report.pdfUrl ? '↓ Detailed PDF' : '↓ Detailed Word', 'detailed', 'Full report'],
+      [onePagerUrl(report), '↓ One page', 'onepager', onePagerTitle(report)],
+      [report.mdUrl, '↓ Markdown', 'markdown', 'Report source in Markdown'],
+    ].filter(([url]) => url);
+  }
+  function runResultItem(entry, controls) {
+    const agent = agentById(entry.agentId);
+    const item = el('li', entry.report ? 'run-result' : 'run-result is-missing');
+    const name = el('div', 'run-result-name');
+    name.append(
+      el('span', 'run-result-initials', agent?.initials || '•'),
+      el('strong', '', entry.report?.label || entry.label || agent?.label || entry.agentId),
+    );
+    item.append(name);
+    if (!entry.report) {
+      item.append(el('span', 'small subtle run-result-meta', entry.message || 'No report saved'));
+      return item;
+    }
+    const meta = [runFindingSummary(entry.report)];
+    if (!entry.report.pdfUrl && !entry.report.docxUrl) meta.push('PDF unavailable');
+    item.append(el('span', 'small subtle run-result-meta', meta.join(' · ')));
+    const links = el('div', 'run-result-links');
+    for (const [url, label, kind, title] of runDownloads(entry.report)) {
+      const link = el('a', `button secondary small-button run-result-${kind}`, label);
+      link.href = profile?.url?.(url) || url;
+      link.download = '';
+      link.title = title;
+      controls.set(`${entry.report.id}:${kind}`, link);
+      links.append(link);
+    }
+    const read = button('Read ↗', 'text-button', () =>
+      openReportUrl(entry.report.previewUrl).catch(error => toast(error.message, true)),
+    );
+    controls.set(`${entry.report.id}:read`, read);
+    links.append(read);
+    item.append(links);
+    return item;
+  }
+  // A deleted report keeps its reviewer's row in the run list, without links to a report that is gone.
+  function forgetRunReport(reportId) {
+    if (!state.run?.entries.some(entry => entry.report?.id === reportId)) return;
+    state.run.entries = state.run.entries.map(entry =>
+      entry.report?.id === reportId
+        ? {
+            sessionId: entry.sessionId,
+            agentId: entry.agentId,
+            label: entry.report.label,
+            message: 'Report deleted',
+          }
+        : entry,
+    );
+    renderRunResults(state.run);
+  }
+  // The run list's links and Read buttons by report and kind, to put focus back after a redraw.
+  let runControls = new Map();
+  function renderRunResults(run) {
+    const entries = run?.entries || [];
+    $('run-results').classList.toggle('hidden', !entries.length);
+    const list = $('run-results-list');
+    // The list is redrawn as each reviewer finishes; a keyboard user keeps their place in it.
+    const focused = [...runControls].find(([, control]) => control === document.activeElement)?.[0];
+    const controls = new Map();
+    runControls = controls;
+    list.replaceChildren();
+    const groups = new Map();
+    for (const entry of entries) {
+      if (!groups.has(entry.sessionId)) groups.set(entry.sessionId, []);
+      groups.get(entry.sessionId).push(entry);
+    }
+    for (const [sessionId, grouped] of groups) {
+      const group = el('section', 'run-results-group');
+      group.append(el('h4', '', run.groupName?.(sessionId) || 'Repository'));
+      const items = el('ul', 'run-results-items');
+      for (const entry of grouped) items.append(runResultItem(entry, controls));
+      group.append(items);
+      list.append(group);
+    }
+    const saved = entries.filter(entry => entry.report).length;
+    $('run-results-count').textContent = `${saved} of ${entries.length}`;
+    if (focused) controls.get(focused)?.focus({ preventScroll: true });
+  }
+
   return {
     refreshReports,
     refreshLibrary,
@@ -1570,5 +1727,6 @@
     openRequestedReport,
     showFindings,
     wireReportReader,
+    renderRunResults,
   };
 });

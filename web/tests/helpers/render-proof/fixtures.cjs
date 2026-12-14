@@ -637,7 +637,7 @@ const AGENTS = [
   }),
   agent('appsec-code-reviewer', 'Code review', 'Review', 'CR'),
   agent('appsec-secrets-scanner', 'Secrets', 'Review', 'SS'),
-  agent('appsec-fp-reviewer', 'Finding review', 'Triage', 'FP'),
+  agent('appsec-fp-reviewer', 'Finding review', 'Triage', 'FR'),
 ];
 
 const SKILLS = [
@@ -760,6 +760,8 @@ const API = Object.freeze({
   'GET /api/library/findings': { findings: [], total: 0, offset: 0, limit: 50 },
   // unpublished: the viewer's own reports the shared library did not take; [] on a Workbench.
   'GET /api/library/reports': { reports: [], total: 0, offset: 0, limit: 50, unpublished: [] },
+  // Finding triage's review-sets list reads the scan imports (its report sets) when it opens.
+  'GET /api/scan-import': [],
 });
 
 /**
@@ -779,7 +781,7 @@ const CLI_API = Object.freeze({
  */
 const FINDINGS_SESSION = { id: 'proof-session', repoPath: '/repos/render-proof', reportCount: 2 };
 const FP_FINDING = {
-  id: 'FP-001',
+  id: 'FR-001',
   title: `Hostile finding title ${PAYLOAD}`,
   severity: 'LOW',
   disposition: 'FALSE POSITIVE',

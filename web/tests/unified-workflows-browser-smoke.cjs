@@ -20,7 +20,7 @@ const { createWorkbench } = require('../server.js');
       JSON.stringify({
         verdicts: [
           {
-            id: 'FP-001',
+            id: 'FR-001',
             disposition: 'TRUE POSITIVE',
             rationale: 'Synthetic fixture review',
             evidence: 'src/query.js:2',
@@ -198,7 +198,7 @@ const { createWorkbench } = require('../server.js');
     await page.screenshot({ path: '/tmp/threatlint-unified-runtime.png', fullPage: true });
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: all 24 agent entry points, accessible grouped tabs, mobile layouts, control spacing, unified scanner triage, GitHub ticket ingestion, private tracker settings, finding counts, persisted multi-source metrics, Pro descriptor, and source-runtime prompts.',
+      'PASS: all 25 agent entry points, accessible grouped tabs, mobile layouts, control spacing, unified scanner triage, GitHub ticket ingestion, private tracker settings, finding counts, persisted multi-source metrics, Pro descriptor, and source-runtime prompts.',
     );
   } catch (error) {
     console.error(error);

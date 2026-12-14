@@ -8,7 +8,7 @@
 
 ## TIER 2 — FINDINGS
 
-#### [FP-001] — SQL injection in LedgerController.Index: request region is formatted into SQL text through a static field
+#### [FR-001] — SQL injection in LedgerController.Index: request region is formatted into SQL text through a static field
 **Original finding**: AVIT000000000000001; csharp.dotnet-core.sqli.systemdata-taint.systemdata-taint; Semgrep Code; webApp/Contoso_Ledger_LATEST_PROD/Controllers/LedgerController.cs:96
 **Disposition**: TRUE POSITIVE
 **Confidence**: CONFIRMED.

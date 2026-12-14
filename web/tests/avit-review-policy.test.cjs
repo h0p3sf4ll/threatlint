@@ -58,15 +58,45 @@ describe('Feature: the first review prompt', () => {
   for (const prepareFix of [false, true])
     it(`Scenario: Given an SCA finding and prepareFix ${prepareFix}, when the guidance is built, then it asks for no tuned rule`, () => {
       const sca = policy.reviewGuidance(ID, prepareFix, 'sca');
-      assert.doesNotMatch(sca, /tuned rule fixtures\*\*:`|MUST include a tuned rule|annotated statements/);
+      assert.doesNotMatch(
+        sca,
+        /tuned rule fixtures\*\*:`|MUST include a tuned rule|annotated statements/,
+      );
       assert.doesNotMatch(sca, /Proven false positives still require the narrow tuned rule/);
       assert.match(sca, /Threatlint never tunes rules for SCA findings/);
-      assert.equal(policy.reviewGuidance(ID, prepareFix, 'sast'), policy.reviewGuidance(ID, prepareFix));
+      assert.equal(
+        policy.reviewGuidance(ID, prepareFix, 'sast'),
+        policy.reviewGuidance(ID, prepareFix),
+      );
       assert.equal(
         sca.includes('For a supported TRUE POSITIVE'),
         prepareFix,
         'the fix instruction is kept for SCA true positives',
       );
+    });
+
+  for (const prepareFix of [false, true])
+    it(`Scenario: Given a Secrets finding and prepareFix ${prepareFix}, when the guidance is built, then it asks for rotation and never for fix code`, () => {
+      const secrets = policy.reviewGuidance(ID, prepareFix, 'secrets').split('\n');
+      const base = policy.reviewGuidance(ID, false).split('\n');
+      assert.deepEqual(
+        secrets.slice(0, base.length),
+        base,
+        'the shared review and tuning guidance is kept',
+      );
+      assert.deepEqual(
+        secrets.slice(base.length),
+        prepareFix
+          ? [policy.SECRETS_EVIDENCE, policy.SECRETS_REMEDIATION]
+          : [policy.SECRETS_REMEDIATION],
+      );
+      const text = secrets.join('\n');
+      assert.doesNotMatch(
+        text,
+        /before\/after code blocks|Wait for Threatlint to explicitly request a unified diff/,
+      );
+      assert.match(text, /revoke and rotate it/);
+      assert.match(text, /from source and from Git history/);
     });
 
   for (const line of ['0', 'x', '', undefined])
@@ -572,11 +602,20 @@ describe('Feature: what a resolved true positive says about its fix PR', () => {
       pullRequest: { status: 'blocked', reason },
     });
   });
-  it('Scenario: Given a refinement that is not unverified and has no issues, when the true positive is resolved, then a terminal error gives the default reason', () => {
+  it('Scenario: Given an evidence refinement that is not unverified and has no issues, when the true positive is resolved, then a terminal error gives the default reason', () => {
     const reason = 'The review could not establish the vulnerability and a safe, applicable fix';
     assert.deepEqual(pr(0, TP, { status: 'refine', issues: [] }), {
       terminal: true,
       stage: 'error',
+      detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
+      pullRequest: { status: 'blocked', reason },
+    });
+  });
+  it('Scenario: Given a patch refinement that is not unverified, when the true positive is resolved, then the terminal fix-not-prepared warning names its issues', () => {
+    const reason = `a ${BULLET} b`;
+    assert.deepEqual(pr(0, TP, { status: 'refine', issues: ['a', 'b'], phase: 'patch' }), {
+      terminal: true,
+      stage: 'fix-not-prepared',
       detail: `Report attached, but evidence investigation could not produce a validated fix: ${reason}`,
       pullRequest: { status: 'blocked', reason },
     });

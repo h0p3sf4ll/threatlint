@@ -592,7 +592,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-threat-model.yml",
         "prompt",
-    ): "b5069ff4f28b5e4dc0769fa1476d97827c66d01b9674d81cdd559ece04fc298f",
+    ): "0a1eed5d602a03c431fbe3eaf63903a84e02763b9e29cea4af7e38f87da682ba",
     (
         "appsec-threat-model.yml",
         "claude_args",

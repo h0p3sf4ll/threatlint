@@ -8,7 +8,7 @@ from threatlint import avit_resolve
 AVIT = "AVIT000000000000001"
 
 
-def finding(disposition="FALSE POSITIVE", identifier="FP-001", avit=AVIT):
+def finding(disposition="FALSE POSITIVE", identifier="FR-001", avit=AVIT):
     return (
         f"#### [{identifier}] — Synthetic finding\n"
         f"**Original finding**: {avit}; rule; src/a.py:42\n"
@@ -22,7 +22,7 @@ def finding(disposition="FALSE POSITIVE", identifier="FP-001", avit=AVIT):
 @pytest.mark.parametrize("disposition", ["TRUE POSITIVE", "FALSE POSITIVE"])
 def test_numbered_verdicts_keep_metadata(disposition):
     assert avit_report.verdict_for(finding(disposition.lower()), AVIT) == {
-        "id": "FP-001",
+        "id": "FR-001",
         "title": "Synthetic finding",
         "disposition": disposition,
         "confidence": "HIGH",
@@ -43,21 +43,21 @@ def test_plain_single_finding_uses_report_title_and_verdict_alias():
 
 
 def test_heading_fallback_keeps_the_avit_without_an_original_finding_line():
-    report = f"## FP-001 — {AVIT}\nDisposition: TRUE POSITIVE\n"
+    report = f"## FR-001 — {AVIT}\nDisposition: TRUE POSITIVE\n"
     assert avit_report.verdict_for(report, AVIT)["disposition"] == "TRUE POSITIVE"
 
 
 def test_duplicate_consistent_findings_keep_the_first_but_conflicts_fail():
-    assert avit_report.verdict_for(finding() + finding(identifier="FP-002"), AVIT)["id"] == "FP-001"
+    assert avit_report.verdict_for(finding() + finding(identifier="FR-002"), AVIT)["id"] == "FR-001"
     with pytest.raises(avit_report.ResolveError, match="conflicting dispositions"):
-        avit_report.verdict_for(finding() + finding("TRUE POSITIVE", "FP-002"), AVIT)
+        avit_report.verdict_for(finding() + finding("TRUE POSITIVE", "FR-002"), AVIT)
     with pytest.raises(avit_report.ResolveError, match="conflicting dispositions"):
         avit_report.verdict_for(finding() + "**Verdict**: TRUE POSITIVE\n", AVIT)
 
 
 def test_prefix_avit_numbers_are_distinct_in_numbered_and_plain_reports():
     short, long = "AVIT1234567", "AVIT12345678"
-    numbered = finding("TRUE POSITIVE", "FP-001", long) + finding("FALSE POSITIVE", "FP-002", short)
+    numbered = finding("TRUE POSITIVE", "FR-001", long) + finding("FALSE POSITIVE", "FR-002", short)
     assert avit_report.verdict_for(numbered, short)["disposition"] == "FALSE POSITIVE"
     assert avit_report.verdict_for(numbered, long)["disposition"] == "TRUE POSITIVE"
 
@@ -72,7 +72,7 @@ def test_avit_embedded_in_another_identifier_is_not_selected():
         with pytest.raises(avit_report.ResolveError, match="no finding"):
             avit_report.verdict_for(finding(avit=source), target)
         with pytest.raises(avit_report.ResolveError, match="no finding"):
-            avit_report.verdict_for(f"## FP-001 — {source}\nDisposition: FALSE POSITIVE\n", target)
+            avit_report.verdict_for(f"## FR-001 — {source}\nDisposition: FALSE POSITIVE\n", target)
 
 
 @pytest.mark.parametrize(
@@ -167,7 +167,7 @@ def test_report_line_requires_an_exact_avit_in_an_anchored_original_field():
 
 
 def test_report_line_rejects_conflicting_duplicates_and_accepts_consistent_locations():
-    assert avit_report.report_line(finding() + finding(identifier="FP-002"), AVIT) == 42
+    assert avit_report.report_line(finding() + finding(identifier="FR-002"), AVIT) == 42
     for changed in ("src/a.py:43", "src/other.py:42", "src/a.py:42-45", "unknown"):
         assert (
             avit_report.report_line(finding() + finding().replace("src/a.py:42", changed), AVIT)
@@ -207,7 +207,7 @@ def test_metadata_fields_accept_consistent_markdown_formatting(label):
 @pytest.mark.parametrize("fence", ["```", "~~~"])
 def test_fenced_example_decisions_and_finding_headings_cannot_override_real_verdict(fence):
     example = (
-        f"{fence}markdown\n#### [FP-999] — Quoted example\n"
+        f"{fence}markdown\n#### [FR-999] — Quoted example\n"
         f"**Original finding**: {AVIT}; rule; src/other.py:99\n"
         "**Disposition**: AMBIGUOUS\n**Confidence**: THEORETICAL\n"
         "**Decision basis**: CONSERVATIVE DEFAULT\n" + fence + "\n"
@@ -238,7 +238,7 @@ def test_crlf_metadata_is_parsed_the_same_as_lf():
 @pytest.mark.parametrize("indent", ["    ", "\t"])
 def test_indented_code_examples_cannot_supply_a_missing_verdict(indent):
     report = (
-        f"#### [FP-001] — Synthetic finding\n**Original finding**: {AVIT}; src/a.py:42\n"
+        f"#### [FR-001] — Synthetic finding\n**Original finding**: {AVIT}; src/a.py:42\n"
         f"\n{indent}**Disposition**: TRUE POSITIVE\n{indent}**Confidence**: CONFIRMED\n"
     )
     with pytest.raises(avit_report.ResolveError, match="has no TRUE POSITIVE"):

@@ -194,7 +194,27 @@ function runner(t, { report = true } = {}) {
     type: 'application/pdf',
   }));
   const index = () => JSON.parse(fs.readFileSync(path.join(root, 'scan-imports.json'), 'utf8'));
-  return { imports, snow, events, index, root };
+  return { imports, snow, events, index, root, reports };
+}
+
+/** A gate a fake step waits at: `reached` settles when the step first arrives, `open()` lets it go on. */
+function gate() {
+  let open;
+  let arrived;
+  const opened = new Promise(resolve => {
+    open = resolve;
+  });
+  const reached = new Promise(resolve => {
+    arrived = resolve;
+  });
+  return {
+    reached,
+    open,
+    async wait() {
+      arrived();
+      await opened;
+    },
+  };
 }
 
 /** Imports the Invicti fixture with `fields` and waits for triage and the upload after it. */
@@ -270,7 +290,7 @@ describe('Feature: an import that names a record uploads its report once triage 
 
   it('Scenario: Given a finding-id=AVIT mapping, when the import finishes, then the report is attached to each distinct AVIT in mapping order, and nothing else changes', async t => {
     const { imports, snow } = runner(t);
-    const job = await imported(imports, { avit: `FP-002=${AVIT2}\nFP-001=${AVIT}` });
+    const job = await imported(imports, { avit: `FR-002=${AVIT2}\nFR-001=${AVIT}` });
     assert.equal(job.upload.state, 'succeeded');
     assert.equal(job.upload.message, `Uploaded to ${AVIT2} and ${AVIT}.`);
     assert.deepEqual(
@@ -446,7 +466,7 @@ describe('Feature: a failed upload is recorded with its step and leaves the impo
     const { imports, snow } = runner(t);
     snow.failing.lookup = url =>
       new URL(url).searchParams.get('sysparm_query') === `number=${AVIT2}` ? reply({}, 403) : null;
-    const job = await imported(imports, { avit: `FP-001=${AVIT}\nFP-002=${AVIT2}` });
+    const job = await imported(imports, { avit: `FR-001=${AVIT}\nFR-002=${AVIT2}` });
     assert.deepEqual(
       job.upload.records.map(record => [record.number, record.state, record.step ?? null]),
       [
@@ -1063,5 +1083,68 @@ describe('Feature: POST /api/scan-import/:id/upload', () => {
         `^Could not upload the report to ${SCTASK}: ServiceNow rejected the OAuth token request \\(HTTP 401\\)\\. `,
       ),
     );
+  });
+});
+
+describe('Feature: a stop never leaves the automatic upload running or stuck', () => {
+  it('Scenario: Given a finished import whose automatic upload is running, when it is stopped, then the stop is not accepted and the upload finishes', async t => {
+    const { imports, snow } = runner(t);
+    const lookup = gate();
+    snow.failing.lookup = async () => {
+      await lookup.wait();
+      return null;
+    };
+    const created = await imports.create({
+      filename: 'invicti.json',
+      content: INVICTI,
+      fields: { number: ISST },
+    });
+    const { id } = created.job;
+    await lookup.reached;
+    assert.deepEqual([imports.get(id).status, imports.get(id).upload.state], ['done', 'uploading']);
+
+    assert.deepEqual(imports.cancel(id), { id, accepted: false });
+    lookup.open();
+    await created.done;
+    const job = imports.get(id);
+    assert.equal(job.status, 'done');
+    assert.deepEqual([job.upload.state, job.upload.message], ['succeeded', `Uploaded to ${ISST}.`]);
+  });
+
+  it('Scenario: Given a stop accepted while the finished report is being saved, when the import ends, then it ends done, nothing is sent to ServiceNow, job.upload says the report was not attached, and a retry uploads it', async t => {
+    const { imports, snow, reports } = runner(t);
+    const saving = gate();
+    const save = reports.save;
+    reports.save = async (...args) => {
+      await saving.wait();
+      return save(...args);
+    };
+    const created = await imports.create({
+      filename: 'invicti.json',
+      content: INVICTI,
+      fields: { number: ISST },
+    });
+    const { id } = created.job;
+    await saving.reached;
+
+    assert.deepEqual(imports.cancel(id), { id, accepted: true });
+    saving.open();
+    await created.done;
+    const job = imports.get(id);
+    assert.equal(job.status, 'done');
+    assert.deepEqual(
+      [job.upload.trigger, job.upload.state, job.upload.message],
+      [
+        'auto',
+        'failed',
+        'Not uploaded: stopped before the report was attached. Nothing was posted.',
+      ],
+    );
+    assert.deepEqual(snow.calls, []);
+    assert.equal(job.upload.retryable, true);
+
+    await imports.upload(id, { confirm: true });
+    await imports.idle();
+    assert.equal(imports.get(id).upload.state, 'succeeded');
   });
 });

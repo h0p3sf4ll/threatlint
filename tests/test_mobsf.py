@@ -188,7 +188,7 @@ def test_mobsf_is_never_run_unless_requested():
 
 def _report(tmp_path, entries):
     body = "\n".join(
-        f"### [FP-{n:03d}] f\n**Original finding**: {orig}\n**Disposition**: {disp}\n"
+        f"### [FR-{n:03d}] f\n**Original finding**: {orig}\n**Disposition**: {disp}\n"
         + (
             "**Evidence**: Test-only code.\n**Verified Safe Behavior**: Not compiled into the release build.\n"
             if disp == "FALSE POSITIVE"

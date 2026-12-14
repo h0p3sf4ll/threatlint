@@ -11,6 +11,26 @@
   },
   "posts": [
     {
+      "slug": "board-ready-security-metrics",
+      "date": "2026-12-14",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 6,
+      "title": "Ten security metrics your board will actually read, ranked by impact",
+      "summary": "Boards govern liabilities, not findings. Ten metrics on a security balance sheet, ranked by how directly each moves breach likelihood, with the data source, formula and target for each.",
+      "image": { "src": "/assets/blog/board-metrics-count-to-consequence.svg", "width": 960, "height": 360 }
+    },
+    {
+      "slug": "agent-excess-access",
+      "date": "2026-12-14",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 5,
+      "title": "Your AI agent doesn't need the keys. Make sure it can't find them.",
+      "summary": "A goal-driven agent with an ambient credential will use it. A small simulation shows how an agent ends up with more access than its task needs, and the rule that closes it: a credential granted when an approved action starts and destroyed when it completes.",
+      "image": { "src": "/assets/blog/agent-excess-access.svg", "width": 960, "height": 360 }
+    },
+    {
       "slug": "artex-agentic-attacks",
       "date": "2026-12-05",
       "type": "security-briefing",

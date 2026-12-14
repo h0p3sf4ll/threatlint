@@ -12,6 +12,9 @@ This file configures AI coding agents to perform evidence-based application secu
 **Threat modeling** — "threat-model", "analyze security risks", "review security posture", "discover threats".
 → Follow the [Threat Modeling](#threat-modeling) instructions below.
 
+**Architecture review** — "architecture review", "security architecture review", "review this design", "is this architecture secure", "approve this architecture".
+→ Use `appsec-architecture-reviewer` and the [architecture review protocol](src/threatlint/data/agents/appsec-architecture-reviewer.md). Produce an **AppSec Architecture Review** in the Finding Review layout: an architecture decision (APPROVED / APPROVED WITH CONDITIONS / CHANGES REQUIRED), a control-domain assessment with enforcement locations, and `SA-NNN` design findings with proposed changes. A design document is intent, not an implemented control.
+
 **Security code review** — "security-review a diff / pull request / branch / commit range / code change".
 → Follow the [Security Code Review](#security-code-review) instructions below.
 
@@ -125,8 +128,22 @@ git remote get-url origin 2>/dev/null | sed 's/.*[:/]\([^/]*\)\(\.git\)\{0,1\}$/
 ```
 # Threat Model: <Repo Name>
 **Date**: YYYY-MM-DD
-**Scope**: <component, "Full Repository Discovery", or user-supplied target>
 **Reviewed by**: appsec-threat-modeler
+**Scope**: <component, "Full Repository Discovery", or user-supplied target>
+**Revision**: <branch and commit, or "working tree">
+**Design inputs**: <design inputs used, or "none">
+**Threats reviewed**: <number of TM findings>
+```
+
+**Architecture review header:**
+```
+# AppSec Architecture Review: <Repo Name>
+**Date**: YYYY-MM-DD
+**Reviewed by**: appsec-architecture-reviewer
+**Scope**: <system, component, or proposed design reviewed>
+**Revision**: <branch and commit, or "working tree">
+**Design inputs**: <design inputs used, or "none">
+**Findings reviewed**: <number of SA findings>
 ```
 
 **Code review header:**
@@ -339,15 +356,17 @@ Explicitly inspect and document findings for:
 
 ### Threat Model Report Format
 
-Produce a two-tier report beginning with the document header.
+Use the same three tiers as a Finding Review, beginning with the document header, so every review reads the same way: a decision first, then the evidence, then the plan. Be concise; leave out an optional section that has nothing to say.
 
 ---
 
 ### TIER 1 — EXECUTIVE SUMMARY
 
-**Risk Posture** — one to two sentences: overall security maturity and the single highest-priority concern.
+**Overall risk**: CRITICAL / HIGH / MEDIUM / LOW — the highest severity among CONFIRMED and PLAUSIBLE findings, or LOW when there are none.
 
-**Finding Summary**
+**Risk and decision**: two to four sentences: what an attacker can reach, the single highest-priority concern, and the decision the team must take. Name CONFIRMED and PLAUSIBLE findings only. With no material threat, write "No material threats in the inspected scope."
+
+**Finding Summary**:
 
 | Severity | Count | CONFIRMED | PLAUSIBLE | THEORETICAL |
 |----------|-------|-----------|-----------|-------------|
@@ -357,64 +376,64 @@ Produce a two-tier report beginning with the document header.
 | Low | | | | |
 | Informational | | | | |
 
-**Top Immediate Actions** — Critical and High findings only, priority order. For each:
-- **[TM-NNN]** *Title* — one sentence on the business risk. One sentence on the required technical action.
+**Priority Actions**: CONFIRMED and PLAUSIBLE findings, Critical and High first.
 
-**Regulatory and Compliance Exposure** — include only when evidence supports it. Name the specific data type or control gap for each implicated regime (PCI-DSS, GDPR, HIPAA, SOC 2, ISO 27001).
-
-**Recommended Next Step** — the single most important action the team should take this week.
+| Priority | ID | Required action | Business impact | Suggested owner | Effort | Acceptance criterion |
+|----------|----|-----------------|-----------------|-----------------|--------|----------------------|
 
 ---
 
-### TIER 2 — TECHNICAL THREAT MODEL
+### TIER 2 — DETAILED FINDINGS
 
-**Discovery and Scope Selection** *(when scope was autonomously selected)*
-- Repository inventory, candidate components ranked by risk, selected scope rationale, excluded components, evidence references.
+**System Model**: kept short.
 
-**Scope and Assumptions**
-- Reviewed components, excluded areas, numbered assumption list (`[A-N]`), unresolved unknowns.
+- **Scope and assumptions**: reviewed components, excluded areas, and numbered assumptions (`[A-N]`).
+- **Crown jewels**: on this one line, the two or three assets that matter most, each with its classification, business impact if compromised, primary threat vector, and whether its controls are commensurate with its value.
+- **Actors and entry points**: roles and trust levels; routes, jobs, consumers, webhooks and admin interfaces.
+- **Trust boundaries**: authentication checkpoints, authorization enforcement points, and network and process isolation.
+- **Discovery and scope selection**, **Design inputs and drift** and **Regulatory exposure**: only when they apply.
 
-**System Model**
-- Assets with data classifications, actors with trust levels, entry points, data flows, trust boundaries, key dependencies.
+**Data flow diagram**: a Mermaid flowchart of actors, components, data flows and trust boundaries.
 
-**Threat Register** — for each finding:
+**Threat Register**: for each finding:
 
-#### [TM-NNN] — *Finding Title*
+#### [TM-NNN] — Descriptive threat title
 
 **Severity**: CRITICAL / HIGH / MEDIUM / LOW / INFO
 **Confidence**: CONFIRMED / PLAUSIBLE / THEORETICAL
+**Location**: `path/to/file.ext:NN`
+**Classification**: STRIDE category; CWE-NNN; OWASP reference
 **Persona**: applicable attacker persona(s)
+**Owner**: suggested accountable team
+**Effort**: estimate and basis
 
-| Field | Detail |
-|-------|--------|
-| STRIDE | applicable category |
-| OWASP | e.g. A01:2021 Broken Access Control |
-| CWE | e.g. CWE-639 |
-| Preconditions | what the attacker needs |
-| Attack Steps | 1. … 2. … 3. … |
-| Evidence | `path/to/file.ext:NN` — quoted snippet |
-| Affected Asset | specific data, service, or boundary |
-| Impact | data exfiltration / account takeover / RCE / etc. |
-| Likelihood | exploitability conditions |
-| Mitigation | smallest effective fix |
-| Effort | Immediate / Short-term / Long-term |
-| Assumptions | [A-N] if any |
+**Finding and impact**: affected asset and trust boundary, preconditions, and what an attacker can do.
 
-**Remediation Guidance** — numbered, codebase-specific steps with before/after code snippets and specific library/API references. Include follow-up hardening actions.
+**Evidence**: short quoted excerpts with `path:line` references.
 
-**Validation** — a concrete, reproducible step (curl command, unit test assertion, grep) that confirms the remediation works.
+**Attack path**: preconditions, then numbered steps.
+
+**Assessment and alternative interpretation**: controls and bypass paths examined, assumptions, and why the confidence follows.
+
+For a CONFIRMED or PLAUSIBLE finding: **Proposed Fix** (before/after or diff, **PROPOSED — NOT APPLIED**), **Regression Tests** (**NOT RUN**), and **Acceptance Criteria**. For a THEORETICAL finding, give the runtime evidence that would confirm or retire it instead of a fix.
 
 ---
 
-**Prioritized Remediation Roadmap**
+### TIER 3 — ENGINEERING ACTION PLAN
 
-| Priority | ID | Title | Severity | Effort | Suggested Owner |
-|----------|----|-------|----------|--------|-----------------|
+**Control Bypass Analysis**: each defensive control, its location, the bypass path found, and feasibility.
 
-**Residual Risk and Open Questions**
-- THEORETICAL findings requiring runtime confirmation, changed interfaces with invisible callers, runtime conditions that change the risk profile, evidence needed to close each open question.
+**Chained Attack Scenarios**: foothold [TM-NNN] → escalation [TM-NNN] → impact, with the combined severity, rated above the components only when every link is CONFIRMED or PLAUSIBLE.
 
-**Suggested Focused Follow-Ups** — three to five ready-to-send prompts naming specific discovered components and asking one narrow security question each.
+**Systemic Root Causes**: repeated defects or missing shared controls, with every affected ID.
+
+**Remediation Roadmap**: priority, ID, action, suggested owner, effort, dependency, residual risk.
+
+**Acceptance Matrix**: each proposed fix, its criteria, status (Verified / NOT RUN / Blocked), and closure evidence.
+
+**Limitations and Open Questions**: THEORETICAL findings, a Runtime Blindspot for each security decision deferred to runtime configuration, excluded areas, and the next concrete step.
+
+**Suggested Focused Follow-Ups**: three to five ready-to-send prompts naming specific discovered components.
 
 ---
 

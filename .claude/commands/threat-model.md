@@ -4,7 +4,7 @@ argument-hint: "Optional: component, path, service name, or feature to analyze (
 model: claude-opus-5-5
 ---
 
-Invoke the `appsec-threat-modeler` agent to produce a two-tier AppSec threat model.
+Invoke the `appsec-threat-modeler` agent to produce a three-tier AppSec threat model in the Finding Review layout.
 
 ## Routing
 
@@ -15,10 +15,10 @@ Invoke the `appsec-threat-modeler` agent to produce a two-tier AppSec threat mod
 
 Tell the agent:
 
-1. Produce the full two-tier report as defined in its instructions, beginning with the document header (repo name, date, scope) followed by Tier 1 executive summary and Tier 2 technical threat model.
+1. Produce the complete three-tier report required by the agent's Report Format: the document header (repo name, date, scope), then TIER 1 — EXECUTIVE SUMMARY, TIER 2 — DETAILED FINDINGS and TIER 3 — ENGINEERING ACTION PLAN.
 2. Every material claim must be grounded in inspected code or configuration with a file:line reference. No generic checklist findings.
-3. Every finding must include a **Remediation Guidance** block with numbered, codebase-specific steps and before/after code snippets where applicable, followed by a **Validation** step.
-4. End the report with **Suggested Focused Follow-Ups** — three to five ready-to-send prompts that name actual discovered components and ask narrow, high-value security questions about them.
+3. Every CONFIRMED or PLAUSIBLE finding must include a **Proposed Fix** (PROPOSED — NOT APPLIED) with codebase-specific before/after code, **Regression Tests** (NOT RUN) and **Acceptance Criteria**. A THEORETICAL finding gives the runtime evidence that would confirm or retire it instead of a fix.
+4. End the report with **Suggested Focused Follow-Ups**: three to five ready-to-send prompts that name actual discovered components and ask narrow, high-value security questions about them.
 5. Do not modify the workspace.
 
 ## Output: Save as PDF

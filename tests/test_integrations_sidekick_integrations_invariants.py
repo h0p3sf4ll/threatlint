@@ -100,7 +100,7 @@ def dojo_routes(finding=None, extra=None):
 
 REPORT = """# FP Review
 
-#### [FP-001] - Parameterized query, not injectable
+#### [FR-001] - Parameterized query, not injectable
 
 **Original finding**: {reference}; python.lang.security.audit.formatted-sql-query; Semgrep; x.py:42
 **Disposition**: {disposition}

@@ -37,6 +37,7 @@ const PARTITIONABLE = [
   'appsec-secure-codegen-reviewer',
   'appsec-privacy-reviewer',
   'appsec-xshell-detector',
+  'appsec-architecture-reviewer',
 ];
 
 const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-partition-'));

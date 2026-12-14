@@ -24,7 +24,7 @@
  "page": {
   "false_positive": true,
   "disposition": "FALSE POSITIVE",
-  "id": "FP-001",
+  "id": "FR-001",
   "title": "Scanner flags a constant command list",
   "avit": "",
   "severity": "LOW",
@@ -65,7 +65,7 @@
   ],
   "footer": "No vulnerability was confirmed. Any scanner suppression requires validated fixtures and scanner-owner approval."
  },
- "info": "<< /Title (FP-001 False Positive summary) /Producer (Threatlint) >>",
+ "info": "<< /Title (FR-001 False Positive summary) /Producer (Threatlint) >>",
  "stream": [
   [
    "BT",
@@ -90,8 +90,8 @@
    "/F2 9.00 Tf",
    "0.110 0.150 0.130 rg",
    "0.00 Tc",
-   "542.49 747.80 Td",
-   "(FP-001) Tj",
+   "541.99 747.80 Td",
+   "(FR-001) Tj",
    "ET"
   ],
   [

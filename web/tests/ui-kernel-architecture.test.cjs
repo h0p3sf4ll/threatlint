@@ -725,6 +725,8 @@ const URL_SINKS = [
     'every library download and one pager: an /api/ path the server builds (apiPath checks it) or the page builds from the reader URL',
   ],
   ['workbench-reports.js', '$(id).href = profile?.url?.(url) || url', SERVER_PATH],
+  // A run's downloads (detailed report, one page, Markdown): the report's own server paths.
+  ['workbench-reports.js', 'link.href = profile?.url?.(url) || url', SERVER_PATH],
 ];
 
 /** Source text with its layout folded, so a sink keeps its key when Prettier rewraps it. */

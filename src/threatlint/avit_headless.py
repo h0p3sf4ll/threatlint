@@ -277,7 +277,7 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
     if target.get("renamed_to"):
         prompt += f"\nThe repository is now named {target['renamed_to']}; the AVIT retains its original repository name.\n"
     prompt += (
-        f"\nUse finding ID FP-001 and write its Original finding line exactly as: "
+        f"\nUse finding ID FR-001 and write its Original finding line exactly as: "
         f"**Original finding**: {avit}; <rule or vulnerability>; <scanner>; <path:line>. "
         "Never reproduce a secret, key, token, password, or connection-string value; "
         "use [REDACTED] in excerpts. " + (_SCA_GUIDANCE if kind == "sca" else _RULE_GUIDANCE)
@@ -289,7 +289,14 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         "bitbucket-server",
         "gitlab",
     )
-    if prepare_fix:
+    if kind == "secrets":
+        # A Secrets fix is rotation: asking for fix code would invite the reviewer to quote the credential.
+        from .avit_pr import SECRETS_EVIDENCE, SECRETS_REMEDIATION  # noqa: PLC0415 - loaded on use
+
+        if prepare_fix:
+            prompt += "\n" + SECRETS_EVIDENCE
+        prompt += "\n" + SECRETS_REMEDIATION
+    elif prepare_fix:
         prompt += (
             "\nFor a supported true positive, include quoted Evidence with checkout file:line references "
             "and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact "
@@ -312,6 +319,8 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         file_path=file_path,
         evidence_target={
             **target,
+            # The web runner's checkout target carries the kind too; assess_review skips the patch for Secrets.
+            "kind": kind,
             "file_path": file_path,
             "line": item["context"].get("line", ""),
         },
@@ -465,10 +474,13 @@ def _write_back(
 def _fix_pr(
     plan: ReviewPlan, state: ReviewState, wb: WriteBack, args, instance: str
 ) -> tuple[bool, dict | None]:
-    """Open a draft fix PR for a written-back TRUE POSITIVE: (completed, pull request or None).
+    """Open a fix PR for a written-back TRUE POSITIVE: (completed, pull request or None).
 
-    It runs only after write-back completed and only when prepare_fix holds; a blocked fix without unverified
-    evidence, or a failed one, clears completion although the report stays attached.
+    It runs only after write-back completed and only when prepare_fix holds. Completion is kept, because the
+    report is attached and the AVIT left open, for a fix blocked pending unverified evidence, a skipped one (such as
+    a Secrets finding, which rotation remediates) and one whose validated evidence got no valid patch after the
+    follow-ups (a warning). It is cleared when the evidence itself still fails validation, because the attached
+    report then cites unvalidated evidence, and when the fix PR fails.
     """
     completed = wb.resolved
     pull_request = None
@@ -485,7 +497,9 @@ def _fix_pr(
                         flush=True,
                     )
                 else:
-                    completed = False
+                    # A patch-phase block is a warning: the evidence passed and ServiceNow already holds the report
+                    # and the open AVIT. An evidence-phase block is an error: the attached report failed validation.
+                    completed = state.readiness.get("phase") == "patch"
                     print(
                         f"  ! Report attached, but evidence investigation could not produce a validated fix: {reason}",
                         flush=True,

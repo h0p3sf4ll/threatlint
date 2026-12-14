@@ -205,7 +205,7 @@ describe('Feature: Retry upload is offered only when the server says it redoes t
             message: `Uploaded to ${first}. Uploaded to ${second}, but ${warning}`,
           },
         ),
-        { avit: { 'FP-001': first, 'FP-002': second } },
+        { avit: { 'FR-001': first, 'FR-002': second } },
       ),
     );
     assert.deepEqual(
@@ -255,7 +255,7 @@ describe('Feature: Retry upload is offered only when the server says it redoes t
           verdict: true,
           message: `Not uploaded to ${posted}: Refused (HTTP 403).`,
         }),
-        { avit: { 'FP-001': 'AVIT0000001', 'FP-002': 'AVIT0000002' } },
+        { avit: { 'FR-001': 'AVIT0000001', 'FR-002': 'AVIT0000002' } },
       ),
     );
     assert.deepEqual(

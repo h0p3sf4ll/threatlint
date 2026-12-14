@@ -64,7 +64,7 @@ function parseAvitMapping(value) {
       const numbers = servicenow.parseAvitNumbers(text);
       if (numbers.length > 1)
         fail(
-          'Several AVITs need a mapping: give finding-id=AVIT pairs (e.g. FP-001=AVIT0042599), or one AVIT for the whole upload',
+          'Several AVITs need a mapping: give finding-id=AVIT pairs (e.g. FR-001=AVIT0042599), or one AVIT for the whole upload',
         );
       return numbers[0];
     }
@@ -92,7 +92,7 @@ function avitTargets(mapping, findings) {
   }));
 }
 
-/** Scanner reference (DOJO-…, SONAR-…) for the whole upload, or finding id/original id -> reference ("FP-001=DOJO-12" lines or JSON). */
+/** Scanner reference (DOJO-…, SONAR-…) for the whole upload, or finding id/original id -> reference ("FR-001=DOJO-12" lines or JSON). */
 function parseReferenceMapping(toolId, value) {
   if (
     value == null ||
@@ -126,7 +126,7 @@ function parseReferenceMapping(toolId, value) {
       const references = scanners.parseReferences(toolId, text);
       if (references.length > 1)
         fail(
-          `Several references need a mapping: give finding-id=reference pairs (e.g. FP-001=${scanners.tool(toolId).example}), or one reference for the whole upload`,
+          `Several references need a mapping: give finding-id=reference pairs (e.g. FR-001=${scanners.tool(toolId).example}), or one reference for the whole upload`,
         );
       return references[0];
     }
@@ -160,7 +160,7 @@ function groupTargets(mapping, findings) {
         finding => finding.id === key.toUpperCase() || finding.originalId === key,
       );
       if (!matched.length)
-        fail(`No finding ${key} in this upload (use an FP-NNN id or the scanner's original id)`);
+        fail(`No finding ${key} in this upload (use an FR-NNN id or the scanner's original id)`);
       for (const finding of matched) add(avit, finding);
     }
   }
@@ -313,6 +313,20 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   const followUp =
     actual.status === 'semgrep_followup' && typeof actual.reason === 'string' ? actual.reason : '';
   if (followUp) details.push(`Semgrep follow-up logged for repair later: ${followUp}`);
+  // A true positive's fix PR is optional once its report is attached: a skipped one (a Secrets finding) is a note,
+  // and one blocked without unverified evidence (no validated patch after the follow-ups) is a warning.
+  const fix =
+    !fp && typeof actual.pull_request?.reason === 'string' && actual.pull_request.reason.trim()
+      ? actual.pull_request
+      : null;
+  const fixWarning = fix?.status === 'blocked' && !actual.unverified;
+  if (fix?.status === 'blocked')
+    details.push(
+      actual.unverified
+        ? `Fix PR blocked pending evidence: ${fix.reason}`
+        : `Fix PR not prepared: ${fix.reason}`,
+    );
+  else if (fix?.status === 'skipped') details.push(`Fix PR: ${fix.reason}`);
   return {
     avit,
     disposition: actual.disposition,
@@ -324,6 +338,7 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
     detail: details.join(' '),
     tuned: outcome.tuned,
     scannerWarning: Boolean(triage || followUp || (fp && actual.kind !== 'sca' && !outcome.tuned)),
+    ...(fixWarning ? { fixPrWarning: true } : {}),
   };
 }
 

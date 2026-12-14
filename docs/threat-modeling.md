@@ -36,4 +36,6 @@ For each threat, check the affected component, prerequisite, impact, and cited s
 
 Treat missing context and unverified assumptions as follow-up work. A generated threat model does not demonstrate that a control has been tested or that all attack paths were covered.
 
+The report follows the Finding Review layout: the overall risk and priority actions first, then each threat with its evidence, proposed fix and acceptance criteria, then the remediation roadmap. Its **One pager (PDF)** summarizes the whole review on one page. To decide whether a design can be approved, run the [architecture reviewer](agents.md#appsec-architecture-reviewer) (`/architecture-review`), which reports in the same layout and ends in an architecture decision.
+
 Save or export the report for review with the system owner. Turn confirmed issues into specific remediation tasks, then review the changed code or design again. See [Reports and exports](reports.md) and [Review findings](finding-intelligence.md).

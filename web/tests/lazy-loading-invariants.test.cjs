@@ -75,6 +75,7 @@ const EXPORTS = {
     ['scanImports', 'object'],
     ['securityScanner', 'object'],
     ['intelligence', 'object'],
+    ['reviewSets', 'object'],
     ['generateReport', 'function'],
     ['createMcpServer', 'function'],
     ['createWorkbench', 'function'],
@@ -1438,7 +1439,7 @@ describe('Feature: a write-back that cannot be loaded refuses every post with th
       '',
       '## TIER 2 — DETAILED FINDINGS',
       '',
-      '#### [FP-001] — Escaped template output flagged as XSS',
+      '#### [FR-001] — Escaped template output flagged as XSS',
       '**Original finding**: AVIT000000000010001; xss.direct-response-write; src/routes/view.js:42',
       '**Disposition**: FALSE POSITIVE',
       '**Severity**: LOW',
@@ -1456,7 +1457,7 @@ describe('Feature: a write-back that cannot be loaded refuses every post with th
           const saved = await instance.generateReport('appsec-fp-reviewer', ${JSON.stringify(report)}, sessionId);
           const answer = await post('/api/servicenow/close-false-positive', {
             reportId: saved.id,
-            findingId: 'FP-001',
+            findingId: 'FR-001',
             servicenow: credentials,
           });
           console.log(JSON.stringify({ answer, requests, cwd: process.cwd() }));
@@ -1573,7 +1574,10 @@ describe('Feature: the single-AVIT review loads with the first AVIT run', () => 
       inMemory,
     );
     assert.equal(seen.failure.status, 400);
-    assert.match(seen.failure.message, /^Not an AVIT, SCTASK, ISST, or RITM number: BAD \(expected /);
+    assert.match(
+      seen.failure.message,
+      /^Not an AVIT, SCTASK, ISST, or RITM number: BAD \(expected /,
+    );
     assert.deepEqual(seen.calls, []);
     assert.equal(seen.items, 0);
     assert.equal(seen.loaded, false);

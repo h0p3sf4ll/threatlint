@@ -5,6 +5,7 @@ This project provides read-only application-security subagents for Claude Code.
 ## Routing
 
 - Delegate application threat-modeling requests to `appsec-threat-modeler`.
+- Delegate application security architecture reviews (trust boundaries, where each security control is enforced, design decisions, an architecture decision of APPROVED / APPROVED WITH CONDITIONS / CHANGES REQUIRED) to `appsec-architecture-reviewer`.
 - Delegate security reviews of pull requests, diffs, and risky configuration changes to `appsec-code-reviewer`.
 - Delegate dependency and supply chain security audits to `appsec-dependency-auditor`.
 - Delegate secrets and credential scanning requests to `appsec-secrets-scanner`.

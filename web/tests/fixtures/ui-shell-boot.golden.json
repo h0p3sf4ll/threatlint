@@ -40,8 +40,14 @@
     "#configure-provider click": ["showSettings"],
     "#servicenow-form submit": ["saveServiceNow"],
     "#fpreview-form submit": ["startAvitBatch"],
-    "#fpreview-cancel click": ["<anonymous 55114220>"],
-    "document threatlint:view": ["<anonymous dd942252>", "<anonymous 02ab61f6>"],
+    "document threatlint:view": [
+      "<anonymous dd942252>",
+      "<anonymous 4e3a53a7>",
+      "<anonymous 02ab61f6>"
+    ],
+    "#review-sets-new click": ["<anonymous f4b174fd>"],
+    "#review-sets-clear click": ["clearFinished"],
+    "document threatlint:triage-source": ["<anonymous daeb36d7>"],
     "#semgrep-form submit": ["saveSemgrep"],
     "#ado-form submit": ["saveAdo"],
     "#ado-auth-mode change": ["updateAdoFields"],
@@ -126,9 +132,9 @@
     "document threatlint:request-context": ["publishContext"],
     "window beforeunload": ["<anonymous 8e15a66a>"],
     "document keydown": ["<anonymous 81528818>"],
-    "socket open": ["<anonymous 4f987221>"],
+    "socket open": ["<anonymous 44922268>"],
     "socket message": ["<anonymous bdfd5031>"],
-    "socket close": ["<anonymous f35c8616>"],
+    "socket close": ["<anonymous 6943ddfa>"],
     "socket error": ["<anonymous ae2d0d2a>"]
   }
 }
