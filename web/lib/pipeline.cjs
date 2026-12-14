@@ -48,7 +48,9 @@ const PROTOCOL_RUNNERS = Object.freeze(
 );
 const SECRET_PATTERN = /(?:sk-|ghp_|github_pat_)[\w-]+/g;
 
-const redact = message => String(message).replace(SECRET_PATTERN, '[REDACTED]').slice(0, 500);
+/** `message` with model and GitHub tokens replaced by [REDACTED], whatever its length. */
+const redactSecrets = message => String(message).replace(SECRET_PATTERN, '[REDACTED]');
+const redact = message => redactSecrets(message).slice(0, 500);
 
 function validateAttachment(value) {
   if (value == null) return null;
@@ -652,4 +654,5 @@ module.exports = {
   validateAttachment,
   buildUserMessage,
   redact,
+  redactSecrets,
 };

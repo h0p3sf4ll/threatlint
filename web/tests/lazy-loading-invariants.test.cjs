@@ -106,6 +106,7 @@ const EXPORTS = {
     ['validateAttachment', 'function'],
     ['buildUserMessage', 'function'],
     ['redact', 'function'],
+    ['redactSecrets', 'function'],
   ],
   './lib/servicenow.cjs': [
     ['access', 'function'],

@@ -573,12 +573,12 @@ describe('Feature: a missing ServiceNow connection names the record and says Ser
     const error = refusal(undefined, { record: 'SCTASK0012345' });
     assert.equal(
       error.message,
-      `Could not upload the report to SCTASK0012345: ServiceNow is not connected for this profile. No client ID and secret are saved. Connect ServiceNow for your profile in ${SETTINGS}, then retry. Saving it needs the administrator role and connects only your own profile; no one can save it for another member. Without that role, ask an administrator of your company to give it to you, or download the report from the Report library and attach it to the record in ServiceNow by hand.`,
+      `Could not upload the report to SCTASK0012345: ServiceNow is not connected for this profile. No client ID and secret are saved. Connect ServiceNow for your profile in ${SETTINGS}, then retry. Only a member with the administrator role can save it, and only for their own profile; without that role, ask a company administrator for it, or download the report from the Report library and attach it to the record in ServiceNow by hand.`,
     );
     assert.doesNotMatch(error.message, /AWS|SSO|administrator (?:to )?(?:connect|save)|for you\b/);
     assert.equal(
       refusal({}).message,
-      `Connect ServiceNow for your profile in ${SETTINGS}. Saving it needs the administrator role and connects only your own profile; no one can save it for another member. Without that role, ask an administrator of your company to give it to you.`,
+      `Connect ServiceNow for your profile in ${SETTINGS}. Only a member with the administrator role can save it, and only for their own profile; without that role, ask a company administrator for it.`,
       'without a record (no upload) it says where, and who can',
     );
   });

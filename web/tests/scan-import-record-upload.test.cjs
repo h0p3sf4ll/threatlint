@@ -437,6 +437,34 @@ describe('Feature: a failed upload is recorded with its step and leaves the impo
     assert.equal(job.upload.message, `Uploaded to ${SCTASK}, but ${record.warning}`);
   });
 
+  it('Scenario: Given a failure reason longer than 500 characters with a token in it, when it is recorded, then the record keeps at most 500 characters ending in an ellipsis, the token redacted, and the summary line ends the same way', () => {
+    const { trackUpload } = require('../lib/scan-import/record-upload.cjs');
+    const job = { id: 'job-long-failure' };
+    const tracker = trackUpload(job, (target, changes) => Object.assign(target, changes), {
+      trigger: 'auto',
+      numbers: [SCTASK],
+    });
+    const remedy = 'Connect ServiceNow for your profile in Settings, then retry. '.repeat(10);
+    tracker.failed(
+      SCTASK,
+      Object.assign(
+        new Error(
+          `Could not upload the report to ${SCTASK}: the token sk-live0123456789abcdef was refused. ${remedy}`,
+        ),
+        { record: SCTASK, step: 'token', upstreamStatus: 401 },
+      ),
+    );
+    tracker.finish();
+    const [record] = job.upload.records;
+    assert.equal(record.state, 'failed');
+    assert.ok(record.message.length <= 500, `${record.message.length} characters`);
+    assert.ok(record.message.endsWith('…'), 'a cut message says it was cut');
+    assert.match(record.message, /\[REDACTED\]/);
+    assert.doesNotMatch(record.message, /sk-live/);
+    assert.ok(job.upload.message.endsWith('…'));
+    assert.doesNotMatch(job.upload.message, /sk-live/);
+  });
+
   it('Scenario: Given no saved ServiceNow connection, when an AVIT import finishes, then the credentials step says ServiceNow is not connected for this profile before any request', async t => {
     disconnect();
     const { imports, snow } = runner(t);

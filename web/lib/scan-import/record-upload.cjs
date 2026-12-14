@@ -11,7 +11,7 @@
  */
 
 const servicenow = require('../servicenow.cjs');
-const { redact } = require('../pipeline.cjs');
+const { redactSecrets } = require('../pipeline.cjs');
 const {
   fail,
   ScanImportError,
@@ -70,7 +70,6 @@ function listOf(numbers) {
 const isLiveUpload = upload => Boolean(upload && LIVE.has(upload.state));
 
 const httpsUrl = value => typeof value === 'string' && /^https:\/\/\S+$/.test(value);
-const text = value => redact(String(value ?? '')).trim();
 // The lead of an error that names the records it could not upload to; the summary line names them itself.
 const UPLOAD_LEAD = /^Could not upload the report to [^:]*: /;
 // The lead of a step error after the report was attached; the summary line says "Uploaded to X, but …".
@@ -79,6 +78,8 @@ const ATTACHED_LEAD = /^The report was attached to [^,]*, but /;
 /** At most MAX_WARNING characters of `value`, cut with an ellipsis. */
 const bounded = value =>
   value.length > MAX_WARNING ? `${value.slice(0, MAX_WARNING - 1).trimEnd()}…` : value;
+/** `value` as stored text: secrets redacted, at most MAX_WARNING characters, a cut marked with "…". */
+const text = value => bounded(redactSecrets(String(value ?? '')).trim());
 
 /**
  * The attachments ServiceNow confirmed for `number` before `error`'s step failed, when that step ran

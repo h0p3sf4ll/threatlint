@@ -80,11 +80,11 @@ function validateInstanceUrl(value) {
  */
 function missingCredentialsRemedy({ upload = false } = {}) {
   const role =
-    'Saving it needs the administrator role and connects only your own profile; no one can save it for another member';
+    'Only a member with the administrator role can save it, and only for their own profile; without that role, ask a company administrator for it';
   if (webWorker())
     return upload
-      ? `Connect ServiceNow for your profile in ${SETTINGS}, then retry. ${role}. Without that role, ask an administrator of your company to give it to you, or ${ATTACH_BY_HAND}.`
-      : `Connect ServiceNow for your profile in ${SETTINGS}. ${role}. Without that role, ask an administrator of your company to give it to you.`;
+      ? `Connect ServiceNow for your profile in ${SETTINGS}, then retry. ${role}, or ${ATTACH_BY_HAND}.`
+      : `Connect ServiceNow for your profile in ${SETTINGS}. ${role}.`;
   const remedy =
     'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.';
   return upload ? remedy.replace(/\.$/, ', then retry.') : remedy;
