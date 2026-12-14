@@ -16,8 +16,8 @@
       "type": "security-briefing",
       "author": "amelio-wright",
       "readMinutes": 6,
-      "title": "Ten security metrics your board will actually read, and how to pull each one by next quarter",
-      "summary": "Boards govern liabilities, not findings. Ten metrics on a security balance sheet: what you carry, whether it is growing, and whether the cause is fixed. Each with its data source, formula and target.",
+      "title": "Ten security metrics your board will actually read, ranked by impact",
+      "summary": "Boards govern liabilities, not findings. Ten metrics on a security balance sheet, ranked by how directly each moves breach likelihood, with the data source, formula and target for each.",
       "image": { "src": "/assets/blog/board-metrics-count-to-consequence.svg", "width": 960, "height": 360 }
     },
     {
