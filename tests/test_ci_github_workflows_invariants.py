@@ -737,7 +737,9 @@ def _feature(tmp_path, node_exit=0, **settings):
 
 @POSIX_SHELL
 @pytest.mark.parametrize(
-    "months,extra", [("", []), ("3", ["--months", "3"])], ids=["all-time", "latest-months"]
+    "months,extra",
+    [("", ["--months", "1"]), ("3", ["--months", "3"]), ("all", [])],
+    ids=["latest-month-by-default", "latest-months", "all-time"],
 )
 def test_given_page_views_when_featuring_then_the_spotlight_script_gets_them(
     tmp_path, months, extra

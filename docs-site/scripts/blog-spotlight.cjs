@@ -294,7 +294,11 @@ function main(argv = process.argv.slice(2), root = MARKETING) {
         : [];
       if (ranked.length && ranked[0].views > 0) {
         post = ranked[0].post;
-        const window = options.months ? ` in the latest ${options.months} months` : '';
+        const window = !options.months
+          ? ''
+          : options.months === 1
+            ? ' in the latest month'
+            : ` in the latest ${options.months} months`;
         reason = `most viewed${window}: ${ranked.map(({ post: p, views }) => `${p.slug} ${views}`).join(', ')}`;
       } else {
         reason = 'kept its post: no page views for any post';

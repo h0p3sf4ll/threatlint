@@ -54,7 +54,7 @@ Never publish `src/`, `web/`, credentials, or the repository root.
 
 ## Daily homepage spotlight
 
-The homepage's **Featured** section shows the blog post with the most page views. The workflow also runs every day at 13:17 UTC, so the choice follows the blog's traffic without a commit.
+The homepage's **Featured** section shows the blog post with the most page views in the latest month. The workflow also runs every day at 13:17 UTC, so the choice follows the blog's traffic without a commit.
 
 The counts come from the host's AWStats, which updates about 12:05 UTC. A cPanel cron job copies the `/blog/` rows of AWStats' per-page table for every month it keeps into `/home/xpqbpgplls/threatlint.dev/.blog-views/views.txt`, one line per month and page (`122026 /blog/<slug>/ 93`). The deploy job downloads that file over FTPS with the same dedicated FTP account, then runs `node docs-site/scripts/blog-spotlight.cjs --views <file>`, before staging, upload and verification. No cPanel token is involved: Spaceship's cPanel tokens grant the whole account and cannot be scoped.
 
@@ -65,7 +65,7 @@ d="$HOME/threatlint.dev/.blog-views"; mkdir -p "$d" && printf 'Require all denie
 ```
 
 - **Not served.** The folder's own `.htaccess` and a rule in `marketing/.htaccess` both refuse it. After each upload the deploy fails if `https://threatlint.dev/.blog-views/views.txt` returns a 2xx.
-- **Which post wins.** Views of a moved post's old URL (a `301` in `marketing/.htaccess`) count for the new one; a tie goes to the newer post; posts with no views never displace the current one. By default every month AWStats keeps counts. To count only recent traffic, set the repository variable `SPOTLIGHT_MONTHS` to a number of months, such as `1`.
+- **Which post wins.** Views of a moved post's old URL (a `301` in `marketing/.htaccess`) count for the new one; a tie goes to the newer post; posts with no views never displace the current one. Only recent traffic counts: the latest month in AWStats, which runs from the 1st of the month, so in the first days of a month a handful of views decide. To widen the window, set the repository variable `SPOTLIGHT_MONTHS` to a number of months, such as `2`, or to `all` for every month AWStats keeps.
 - **When the file is missing** (the cron job is absent or failed), the deploy logs a warning and ships the spotlight committed in `marketing/index.html`.
 - **By hand.** `node docs-site/scripts/blog-spotlight.cjs --post <slug>` features a post in the repository, and `--views <file>` previews a choice from a copy of `views.txt`. A post's `spotlight` entry in `marketing/blog/posts.json` gives it a longer blurb, three facts and a second button; without one the spotlight uses its blog card.
 

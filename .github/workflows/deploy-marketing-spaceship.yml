@@ -187,9 +187,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Recent traffic only: the latest AWStats month, unless the repository variable SPOTLIGHT_MONTHS names a
+          # number of months, or "all" for every month AWStats keeps.
+          months="${SPOTLIGHT_MONTHS:-1}"
           args=(--views "$VIEWS")
-          if [[ -n "${SPOTLIGHT_MONTHS:-}" ]]; then
-            args+=(--months "$SPOTLIGHT_MONTHS")
+          if [[ "$months" != "all" ]]; then
+            args+=(--months "$months")
           fi
           if ! node docs-site/scripts/blog-spotlight.cjs "${args[@]}"; then
             echo "::warning::The blog page views could not be used; the homepage keeps its committed spotlight."
