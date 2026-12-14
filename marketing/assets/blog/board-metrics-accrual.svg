@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">New versus closed critical and high findings per month, example data</title>
+  <desc id="d">Grouped column chart of example data for July to December 2026, new findings first seen versus findings closed and validated. July 420 new, 360 closed, net +60. August 390 new, 370 closed, net +20. September 410 new, 380 closed, net +30. October 350 new, 360 closed, net −10. November 300 new, 340 closed, net −40. December 260 new, 330 closed, net −70. Net accrual turned negative in October.</desc>
+  <rect width="960" height="400" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">NEW VS. CLOSED CRITICAL AND HIGH, PER MONTH · EXAMPLE DATA, 2026</text>
+  <rect x="640" y="58" width="12" height="12" rx="3" fill="#d98236"/><text x="658" y="69" fill="#edf6f5" font-size="13">New (first seen)</text>
+  <rect x="790" y="58" width="12" height="12" rx="3" fill="#3a9be0"/><text x="808" y="69" fill="#edf6f5" font-size="13">Closed (validated)</text>
+  <path d="M70 300.0H930" stroke="#4b6a73" stroke-width="1.5"/>
+  <text x="60" y="304.0" fill="#9db1b6" font-size="12" text-anchor="end">0</text>
+  <path d="M70 254.4H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="60" y="258.4" fill="#9db1b6" font-size="12" text-anchor="end">100</text>
+  <path d="M70 208.9H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="60" y="212.9" fill="#9db1b6" font-size="12" text-anchor="end">200</text>
+  <path d="M70 163.3H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="60" y="167.3" fill="#9db1b6" font-size="12" text-anchor="end">300</text>
+  <path d="M70 117.8H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="60" y="121.8" fill="#9db1b6" font-size="12" text-anchor="end">400</text>
+  <path d="M95 300V112.7Q95 108.7 99 108.7H137Q141 108.7 141 112.7V300Z" fill="#d98236"/>
+  <text x="118.0" y="101.7" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">420</text>
+  <path d="M143 300V140.0Q143 136.0 147 136.0H185Q189 136.0 189 140.0V300Z" fill="#3a9be0"/>
+  <text x="166.0" y="129.0" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">360</text>
+  <text x="142" y="320" fill="#9db1b6" font-size="12.5" text-anchor="middle">Jul</text>
+  <text x="142" y="342" fill="#ff8070" font-size="13" font-weight="800" text-anchor="middle">▲ +60</text>
+  <path d="M240 300V126.3Q240 122.3 244 122.3H282Q286 122.3 286 126.3V300Z" fill="#d98236"/>
+  <text x="263.0" y="115.3" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">390</text>
+  <path d="M288 300V135.4Q288 131.4 292 131.4H330Q334 131.4 334 135.4V300Z" fill="#3a9be0"/>
+  <text x="311.0" y="124.4" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">370</text>
+  <text x="287" y="320" fill="#9db1b6" font-size="12.5" text-anchor="middle">Aug</text>
+  <text x="287" y="342" fill="#ff8070" font-size="13" font-weight="800" text-anchor="middle">▲ +20</text>
+  <path d="M385 300V117.2Q385 113.2 389 113.2H427Q431 113.2 431 117.2V300Z" fill="#d98236"/>
+  <text x="408.0" y="106.2" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">410</text>
+  <path d="M433 300V130.9Q433 126.9 437 126.9H475Q479 126.9 479 130.9V300Z" fill="#3a9be0"/>
+  <text x="456.0" y="119.9" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">380</text>
+  <text x="432" y="320" fill="#9db1b6" font-size="12.5" text-anchor="middle">Sep</text>
+  <text x="432" y="342" fill="#ff8070" font-size="13" font-weight="800" text-anchor="middle">▲ +30</text>
+  <path d="M530 300V144.6Q530 140.6 534 140.6H572Q576 140.6 576 144.6V300Z" fill="#d98236"/>
+  <text x="553.0" y="133.6" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">350</text>
+  <path d="M578 300V140.0Q578 136.0 582 136.0H620Q624 136.0 624 140.0V300Z" fill="#3a9be0"/>
+  <text x="601.0" y="129.0" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">360</text>
+  <text x="577" y="320" fill="#9db1b6" font-size="12.5" text-anchor="middle">Oct</text>
+  <text x="577" y="342" fill="#8ce5c7" font-size="13" font-weight="800" text-anchor="middle">▼ −10</text>
+  <path d="M675 300V167.3Q675 163.3 679 163.3H717Q721 163.3 721 167.3V300Z" fill="#d98236"/>
+  <text x="698.0" y="156.3" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">300</text>
+  <path d="M723 300V149.1Q723 145.1 727 145.1H765Q769 145.1 769 149.1V300Z" fill="#3a9be0"/>
+  <text x="746.0" y="138.1" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">340</text>
+  <text x="722" y="320" fill="#9db1b6" font-size="12.5" text-anchor="middle">Nov</text>
+  <text x="722" y="342" fill="#8ce5c7" font-size="13" font-weight="800" text-anchor="middle">▼ −40</text>
+  <path d="M820 300V185.6Q820 181.6 824 181.6H862Q866 181.6 866 185.6V300Z" fill="#d98236"/>
+  <text x="843.0" y="174.6" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">260</text>
+  <path d="M868 300V153.7Q868 149.7 872 149.7H910Q914 149.7 914 153.7V300Z" fill="#3a9be0"/>
+  <text x="891.0" y="142.7" fill="#edf6f5" font-size="12" font-weight="700" text-anchor="middle">330</text>
+  <text x="867" y="320" fill="#9db1b6" font-size="12.5" text-anchor="middle">Dec</text>
+  <text x="867" y="342" fill="#8ce5c7" font-size="13" font-weight="800" text-anchor="middle">▼ −70</text>
+  <text x="24" y="342" fill="#9db1b6" font-size="12">Net</text>
+  <text x="28" y="380" fill="#9db1b6" font-size="13">Net accrual = new − closed. Positive means the backlog grew that month. It turned negative in October.</text>
+</svg>
