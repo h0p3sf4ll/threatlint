@@ -12,11 +12,45 @@ const { unavailable } = require('../auth0-management.cjs');
  * permissions.manageMembers in its handler, as /api/access/candidates does; other methods under
  * /api/access/ need manageMembers at the gate. createWebApp registers these routes right after that
  * gate and before the management routes.
+ *
+ * Taking review away from a member (removing them, or making them a viewer) also stops their Workbench through
+ * workers.stopProfile: review sets, imports and jobs they started would otherwise run on for hours with the
+ * company's saved connections, and a busy worker is never evicted.
  */
 function registerMemberRoutes(
   app,
-  { access, auth, organizations, limit, expireTunnels, forgetMemberships, tenantOrigin, secure },
+  {
+    access,
+    auth,
+    organizations,
+    workers,
+    limit,
+    expireTunnels,
+    forgetMemberships,
+    tenantOrigin,
+    secure,
+  },
 ) {
+  /** Whether a company profile may review; a removed member, or a role store that cannot be read, may not. */
+  function reviews(profileId, company) {
+    try {
+      return access.permissionsFor({ id: profileId, company }).permissions.review === true;
+    } catch {
+      return false;
+    }
+  }
+  /** The company profile of a federated identity, if it ever signed in there. */
+  function profileOf(subject, company) {
+    return auth.profile({
+      issuer: `${tenantOrigin}/`,
+      subject,
+      organizationId: company.organizationId,
+    })?.id;
+  }
+  /** After a role change and its socket sweep: stops the member's Workbench if the change took review away. */
+  async function stopIfReviewTaken(profileId, company, before) {
+    if (before && !reviews(profileId, company)) await workers.stopProfile(profileId);
+  }
   async function memberAccess(actor) {
     if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
       return access.access(actor);
@@ -91,8 +125,10 @@ function registerMemberRoutes(
       const actor = req.threatlintSession.user;
       // Legacy observed-profile updates remain available when Management has not been configured.
       if (!organizations.available && req.body?.userId) {
+        const before = reviews(req.body.userId, actor.company);
         const current = access.update(actor, req.body);
         await expireTunnels();
+        await stopIfReviewTaken(req.body.userId, actor.company, before);
         return res.json(current);
       }
       if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
@@ -100,6 +136,12 @@ function registerMemberRoutes(
       if (!organizations.available) throw unavailable();
       await organizations.serialize(async () => {
         const current = await memberAccess(actor);
+        const profileId = req.body?.userId
+          ? req.body.userId
+          : permittedSubject(req.body?.subject)
+            ? profileOf(req.body.subject, actor.company)
+            : undefined;
+        const before = !!profileId && reviews(profileId, actor.company);
         if (req.body?.userId) access.update(actor, req.body);
         else {
           if (
@@ -140,6 +182,7 @@ function registerMemberRoutes(
         }
         forgetMemberships();
         await expireTunnels();
+        await stopIfReviewTaken(profileId, actor.company, before);
         res.json(await memberAccess(actor));
       });
     } catch (error) {
@@ -164,6 +207,9 @@ function registerMemberRoutes(
         auth.revoke({ ...target, organizationId: actor.company.organizationId });
         access.removeIdentity(actor, target);
         await expireTunnels();
+        // Their Workbench stops before the network request too, so an ambiguous removal leaves nothing running.
+        const removed = profileOf(target.subject, actor.company);
+        if (removed) await workers.stopProfile(removed);
         await organizations.management.removeMember(actor.company.organizationId, target.subject);
         forgetMemberships();
         if (auth.identity(actor.id)?.subject === target.subject)

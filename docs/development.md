@@ -1115,8 +1115,8 @@ The Sources and Runtime pages load five scripts in this order, just before
   console error is operations.js's only one, not the page's: every script
   that reads the missing file as it loads throws its own load error first
   (`sources-page.js`, `runtime-scan.js`, `scan-import.js` and `two-shell.js`
-  read `poller-pager.js`; `fpreview-run.js`, three Operations modules and
-  most feature scripts read the kernel). A new
+  read `poller-pager.js`; `fpreview-run.js`, `scanner-run.js`, three
+  Operations modules and most feature scripts read the kernel). A new
   module goes between `/app.js` and `/operations.js` in index.html and in
   the `loaded` table of `operations.js`; the architecture test compares the
   two.
@@ -1145,22 +1145,26 @@ names it at the call, after the profile's own transport), and so do
 The shell keeps `state` (with the session keys), the model settings and the
 provider maps, the views, the pipeline, presets, agents and skills,
 workspaces, `startRun`, the runner socket and `handleEvent`, the Finding
-triage batch glue (beside `handleEvent`), and the listeners for other views'
-events. Three slices live in their own scripts, which index.html loads in
-group 4, immediately before `/app.js`:
+triage form's start (`startAvitBatch`, beside `handleEvent`, which routes
+every review-set message to workbench-review-sets.js), and the listeners for
+other views' events. Four slices live in their own scripts, which index.html
+loads in group 4, immediately before `/app.js`:
 
 | Module | Owns | Receives from the shell | Gives back |
 | --- | --- | --- | --- |
 | `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms | `$`, `state`, `request`, `toast`, `button`, `cachePreferences` | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings` |
 | `workbench-false-positives.js` | Scanner tuning and the false-positive action dialog | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady` | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions` |
 | `workbench-reports.js` | The report library, the reader and its findings and handoffs | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `formatTime`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FP_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `renderReports`, `openReportUrl`, `wireReportReader` |
+| `workbench-review-sets.js` | Finding triage's review sets: the list and its rows (ServiceNow, DefectDojo, SonarQube and report sets), the selection and the pane, each ServiceNow set's run view (`fpreview-run.js`) and each DefectDojo or SonarQube set's (`scanner-run.js`) with their stored logs, the nav count and the status line | `$`, `state`, `profile`, `request`, `toast`, `showView` | `beginReviewSet`, `handleReviewSetEvent`, `restoreReviewSets`, `wireReviewSets` |
 
 - A module is one IIFE in app.js's own shape:
   `(createX => { window.ThreatlintWorkbenchX = Object.freeze({ createX }); })(function createX(env, shell) { ... })`.
   The factory binds the kernel from `env.window.ThreatlintKernel`, takes
   page capabilities from `env` and everything else from `shell`, holds no
-  state of its own and never writes to `window`. app.js creates each module
-  once, after its last constant, listing the shell names in the call.
+  state of its own and never writes to `window`. The one exception to the
+  state rule is `workbench-review-sets.js`, whose sets, rows and selection
+  live in its closure because no other code reads them. app.js creates each
+  module once, after its last constant, listing the shell names in the call.
 - The only global a module names is `window`, once, for its registration,
   plus `CustomEvent`, `URL` and `Blob`. The ESLint override for
   `web/public/workbench-*.js` turns every other browser global off, so
@@ -1173,8 +1177,8 @@ group 4, immediately before `/app.js`:
   failure ("Workbench could not initialize: <file> did not load") and one
   console error with the same sentence, before anything is requested. For a
   missing shell module that is the page's only error. For a missing kernel it
-  is only the shell's: `fpreview-run.js` and the feature scripts that read
-  the kernel as they load throw their own errors too. A new
+  is only the shell's: `fpreview-run.js`, `scanner-run.js` and the feature
+  scripts that read the kernel as they load throw their own errors too. A new
   module needs its `MODULES` entry:
   `web/tests/ui-workbench-architecture.test.cjs` compares that list with the
   modules index.html loads, in both directions.

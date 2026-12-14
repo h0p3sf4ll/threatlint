@@ -85,6 +85,14 @@ test('shows three active reviews and independently completes or fails findings o
     /2 of 5 AVITs done, 2 active, 1 queued/,
   );
   assert.equal(f.run.running, true);
+  // The counts line is a polite live region: an event that changes no count (a tool call) leaves
+  // its nodes alone, as new nodes are spoken again even when they say the same.
+  const counts = f.node('fpreview-counts');
+  const strong = counts.firstChild;
+  item(f.run, avits[3], 'triage', { tool: 'Read' });
+  assert.ok(counts.firstChild === strong, 'the counts are left alone');
+  item(f.run, avits[3], 'done', { done: true, result: 'closed' });
+  assert.ok(counts.firstChild !== strong, 'a changed count is redrawn');
 });
 
 test('distinguishes an unverified Semgrep triage write from an incomplete rule proposal', () => {
@@ -262,10 +270,17 @@ async function appClient(value = '3') {
   f.window.ThreatlintPlatformControls = { integer };
   f.window.ThreatlintActivityLog = { createActivityLog: () => ({ clear() {} }) };
   const sent = [],
-    requests = [];
+    requests = [],
+    timers = [];
   f.context.fetch = async url => {
     requests.push(url);
     return { ok: true, json: async () => ({ items: [] }) };
+  };
+  // Saves run at once; the start timeout of a review set (15 s) is only recorded.
+  f.context.setTimeout = (action, delay) => {
+    if (delay >= 1000) return timers.push({ action, delay });
+    action();
+    return 1;
   };
   // The Workbench is created from app.js's exports and never started.
   const { workbench } = loadShell(f.context, { exports: true });
@@ -285,30 +300,131 @@ async function appClient(value = '3') {
   f.node('fpreview-concurrency').value = value;
   f.node('fpreview-avits').value = avits.slice(0, 3).join(' ');
   f.node('fpreview-fix-pr').checked = true;
-  return { ...f, app, sent, requests };
+  return { ...f, app, sent, requests, timers };
 }
 
-test('launches one durable batch with bounded reviewer concurrency, locks edits, and waits for final completion after stop', async () => {
+test('starts each review set with its own bounded concurrency and request id, never locks the form, and stops only the set named', async () => {
   for (const value of ['1', '3', '8']) {
     const f = await appClient(value);
     await f.app.startAvitBatch({ preventDefault() {} });
     assert.equal(f.sent.length, 1);
     assert.equal(f.sent[0].action, 'run_avit_batch');
     assert.deepEqual(f.sent[0].execution, { maxConcurrency: Number(value) });
-    assert.equal(f.node('fpreview-concurrency').disabled, true);
-    f.app.handleEvent({ type: 'avit_batch_cancel_ack', accepted: true });
-    assert.equal(f.node('fpreview-cancel').disabled, true);
-    assert.equal(f.node('fpreview-cancel').textContent, 'Stopping…');
-    assert.match(f.node('toast').textContent, /updates already underway may finish/);
-    assert.equal(
-      f.node('fpreview-start').disabled,
-      true,
-      'cancel acknowledgement must not unlock a draining run',
-    );
-    f.app.handleEvent({ type: 'avit_batch_complete', cancelled: true });
-    assert.equal(f.node('fpreview-concurrency').disabled, false);
+    assert.match(f.sent[0].requestId, /^set-/);
+    // Only the start button waits for the Workbench's answer; nothing else is locked.
+    assert.equal(f.node('fpreview-start').disabled, true);
+    for (const id of ['fpreview-concurrency', 'fpreview-avits', 'fpreview-fix-pr'])
+      assert.equal(f.node(id).disabled, false, id);
+    f.app.handleEvent({ type: 'avit_run_created', requestId: f.sent[0].requestId, runId: 'r-1' });
+    f.app.handleEvent({
+      type: 'fp_run_start',
+      runId: 'r-1',
+      seq: 1,
+      avits: avits.slice(0, 3),
+      sctasks: [],
+      execution: { maxConcurrency: Number(value) },
+    });
     assert.equal(f.node('fpreview-start').disabled, false);
+    assert.equal(f.node('fpreview-avits').value, '', 'the list is cleared for the next set');
+    // Another set starts while the first runs.
+    f.node('fpreview-avits').value = avits[4];
+    await f.app.startAvitBatch({ preventDefault() {} });
+    assert.equal(f.sent.length, 2);
+    assert.equal(f.sent[1].action, 'run_avit_batch');
+    assert.notEqual(f.sent[1].requestId, f.sent[0].requestId);
+    // The selected set's header has its own Stop, which names that set.
+    const stop = f.node('fpreview-results').querySelector('.fp-run-stop');
+    assert.equal(stop.hidden, false);
+    stop.click();
+    assert.deepEqual(f.sent[2], { action: 'avit_batch_cancel', runId: 'r-1' });
+    f.app.handleEvent({ type: 'avit_batch_cancel_ack', runId: 'r-1', accepted: true });
+    assert.match(
+      f.node('toast').textContent,
+      /Stopping Set 1\. .*updates already underway may finish/,
+    );
+    // Disabled for pointer and keyboard alike, yet focusable: a focused button that turns
+    // disabled drops a keyboard user's focus to the page.
+    assert.equal(
+      stop.getAttribute('aria-disabled'),
+      'true',
+      'a draining set keeps its Stop disabled',
+    );
+    assert.equal(stop.disabled, false);
+    stop.click();
+    assert.equal(f.sent.length, 3, 'a second press while stopping sends nothing');
+    assert.equal(f.node('fpreview-start').disabled, true, 'the second start still waits');
+    f.app.handleEvent({ type: 'avit_batch_complete', runId: 'r-1', cancelled: true });
+    assert.equal(stop.hidden, true);
   }
+});
+
+test('a start the Workbench never confirms frees the button after 15 seconds and says so', async () => {
+  const f = await appClient('3');
+  await f.app.startAvitBatch({ preventDefault() {} });
+  assert.equal(f.node('fpreview-start').disabled, true);
+  const timeout = f.timers.find(timer => timer.delay === 15_000);
+  timeout.action();
+  assert.equal(f.node('fpreview-start').disabled, false);
+  assert.match(f.node('fpreview-error').textContent, /has not confirmed the new set/);
+
+  // The user types the next list; then the first start's confirmation comes after all.
+  f.node('fpreview-avits').value = 'AVIT0000009';
+  f.node('fpreview-label').value = 'Retry';
+  f.app.handleEvent({
+    type: 'avit_run_update',
+    run: {
+      runId: 'r-1',
+      seq: 1,
+      name: 'Set 1',
+      kind: 'servicenow',
+      status: 'running',
+      active: true,
+    },
+  });
+  f.app.handleEvent({ type: 'avit_run_created', requestId: f.sent[0].requestId, runId: 'r-1' });
+  assert.equal(
+    f.node('fpreview-avits').value,
+    'AVIT0000009',
+    'a late confirmation keeps the new list',
+  );
+  assert.equal(f.node('fpreview-label').value, 'Retry');
+  assert.equal(f.node('review-set-new').hidden, false, 'and leaves the form shown');
+  assert.equal(f.node('fpreview-error').textContent, '', 'the set is confirmed after all');
+  assert.equal(f.node('review-sets-status').textContent, 'Set 1 started.');
+});
+
+test('two quick submits of the form (a double-click, or Enter and then a click) start one set', async () => {
+  const f = await appClient('3');
+  // Both submits come before the setup check (GET /api/setup/status) answers.
+  const first = f.app.startAvitBatch({ preventDefault() {} });
+  const second = f.app.startAvitBatch({ preventDefault() {} });
+  await Promise.all([first, second]);
+  assert.deepEqual(
+    f.sent.map(message => [message.action, message.avits]),
+    [['run_avit_batch', avits.slice(0, 3).join(' ')]],
+  );
+  assert.equal(f.requests.filter(url => url === '/api/setup/status').length, 1);
+
+  // A start that stops early (here, the setup check finds setup missing) frees the form again.
+  const g = await appClient('3');
+  g.context.fetch = async url => {
+    g.requests.push(url);
+    return {
+      ok: true,
+      json: async () => ({
+        items: [{ name: 'Azure DevOps PAT', configured: false, fix: 'threatlint setup' }],
+      }),
+    };
+  };
+  await g.app.startAvitBatch({ preventDefault() {} });
+  assert.equal(g.sent.length, 0);
+  assert.match(g.node('fpreview-error').textContent, /Finish the required setup first/);
+  g.context.fetch = async url => {
+    g.requests.push(url);
+    return { ok: true, json: async () => ({ items: [] }) };
+  };
+  await g.app.startAvitBatch({ preventDefault() {} });
+  assert.equal(g.sent.length, 1, 'the next submit starts the set');
 });
 
 test('rejects invalid concurrency before starting setup requests or a review', async () => {
@@ -321,36 +437,30 @@ test('rejects invalid concurrency before starting setup requests or a review', a
   }
 });
 
-test('restores the actual server concurrency into the locked input on live start and authoritative replay', async () => {
+test("keeps the form's parallel-reviews value for the next set: a running set's own concurrency, live or replayed, never overwrites it", async () => {
   const f = await appClient('3');
   f.app.handleEvent({
     type: 'fp_run_start',
+    runId: 'r-1',
     avits: avits.slice(0, 3),
     sctasks: [],
     execution: { maxConcurrency: 4 },
   });
-  assert.equal(f.node('fpreview-concurrency').value, '4');
-  f.app.handleEvent({
-    type: 'avit_batch_start',
-    avits: avits.slice(0, 3),
-    execution: { maxConcurrency: 2 },
-  });
-  assert.equal(f.node('fpreview-concurrency').value, '2');
   f.app.handleEvent({
     type: 'avit_batch_replay',
-    runId: 'server-run',
+    runId: 'r-2',
     active: true,
     events: [
       {
         type: 'fp_run_start',
+        runId: 'r-2',
         avits: avits.slice(0, 3),
         sctasks: [],
-        execution: { maxConcurrency: 3 },
+        execution: { maxConcurrency: 1 },
       },
-      { type: 'avit_batch_start', avits: avits.slice(0, 3), execution: { maxConcurrency: 1 } },
-      { type: 'avit_item', avit: avits[0], stage: 'triage' },
+      { type: 'avit_item', runId: 'r-2', avit: avits[0], stage: 'triage' },
     ],
   });
-  assert.equal(f.node('fpreview-concurrency').value, '1');
-  assert.equal(f.node('fpreview-concurrency').disabled, true);
+  assert.equal(f.node('fpreview-concurrency').value, '3');
+  assert.equal(f.node('fpreview-concurrency').disabled, false);
 });

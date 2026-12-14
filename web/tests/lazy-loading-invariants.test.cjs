@@ -75,6 +75,7 @@ const EXPORTS = {
     ['scanImports', 'object'],
     ['securityScanner', 'object'],
     ['intelligence', 'object'],
+    ['reviewSets', 'object'],
     ['generateReport', 'function'],
     ['createMcpServer', 'function'],
     ['createWorkbench', 'function'],
@@ -1536,7 +1537,10 @@ describe('Feature: the single-AVIT review loads with the first AVIT run', () => 
       inMemory,
     );
     assert.equal(seen.failure.status, 400);
-    assert.match(seen.failure.message, /^Not an AVIT, SCTASK, ISST, or RITM number: BAD \(expected /);
+    assert.match(
+      seen.failure.message,
+      /^Not an AVIT, SCTASK, ISST, or RITM number: BAD \(expected /,
+    );
     assert.deepEqual(seen.calls, []);
     assert.equal(seen.items, 0);
     assert.equal(seen.loaded, false);

@@ -221,7 +221,9 @@ function addSelectorBoundControls(document) {
  * socket, #id, or for an element without an id its tag, classes and name with its index among
  * the elements of that description (input[name=provider]:0).
  * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
- * without lists shell modules (workbench-*.js) that stand for files that did not load.
+ * without lists shell modules (workbench-*.js) that stand for files that did not load; helpers
+ * lists more helper scripts to load beside activity-log.js (scanner-run.js, say, for a test that
+ * follows a review set's view).
  * beforeShell(window) runs after the helpers and before the shell modules and app.js, for a test
  * that stands in for a helper that did not load or a module of another shape.
  * seam loads app.js with `module` defined, so it exports { createWorkbench, boot } (f.workbench),
@@ -347,7 +349,7 @@ async function bootShell(options = {}) {
   let globalsBefore;
   let windowBefore;
   const { context, workbench } = loadShell(globals, {
-    helpers: ['activity-log.js'],
+    helpers: ['activity-log.js', ...(options.helpers || [])],
     without: options.without,
     exports: options.seam === true || options.seam === 'load',
     onShell: page => {

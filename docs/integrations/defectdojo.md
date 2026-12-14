@@ -139,9 +139,11 @@ repository. DefectDojo and Semgrep outcomes are separate; inspect both.
 ## Workbench
 
 1. Save URL/token in **Settings → Scanning & triage → DefectDojo**.
-2. Open **Finding triage**, select **DefectDojo** as the finding source, enter IDs or a scoped filter, and run. Reports appear in **Findings**;
-   the review itself posts no external changes.
-3. Inspect each report, then **Post to DefectDojo…**. Confirm the previewed changes.
+2. Open **Finding triage**, select **DefectDojo** as the finding source, enter IDs or a scoped filter, optionally name the set, and run.
+   The review is a [review set](../workbench.md#run-review-sets-side-by-side): it keeps running if you leave or reload the page,
+   and other sets can run beside it. Reports appear in **Findings**; the review itself posts no external changes.
+3. In the set's view, inspect each report, then **Post to DefectDojo…**. Confirm the previewed changes.
+   The set records the post, so every page showing the set shows the finding as posted and does not offer it again.
    A Semgrep-origin false positive in this direct review workflow also updates Semgrep triage;
    eligible SAST and Secrets findings require rule tuning. Do not treat posting as a DefectDojo-only action.
 
@@ -149,10 +151,12 @@ repository. DefectDojo and Semgrep outcomes are separate; inspect both.
 back to their original references or explicit mapped references after confirmation. This imported-report
 posting path attaches the report and updates DefectDojo; it does not publish Semgrep changes.
 
-Direct Workbench reviews use one model run per finding, with up to **64** model runs per batch.
+Direct Workbench reviews use one model run per finding, with up to **64** model runs per set.
 Narrow a filter or split a longer list before reviewing. Reviews run concurrently, normally **3** at a time.
 In **Advanced** experience, **Parallel review and budget** lets you choose **1–8** parallel reviewers
-and a lower model-run budget. Reports remain in Findings after temporary checkouts are removed.
+and a lower model-run budget. All ServiceNow, DefectDojo, and SonarQube sets share the Workbench's review
+slots and set limit, and a finding already being reviewed in another set is reviewed once; this set shows
+that result. **Stop** on a set stops only that set. Reports remain in Findings after temporary checkouts are removed.
 Company administrators configure the connection; administrators and analysts can review and post.
 The desktop app uses its local profile without a Threatlint login.
 

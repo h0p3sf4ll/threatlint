@@ -8,9 +8,19 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from .avit_pr import SECRETS_FIX_SKIPPED, _SECRET, _SHA, _git, _patch, _path, _prepare
+from .avit_pr import (
+    SECRETS_FIX_SKIPPED,
+    SECRETS_REMEDIATION,
+    _SHA,
+    _git,
+    _patch,
+    _path,
+    _prepare,
+    mask_secrets,
+)
+from .avit_redaction import credential_values, mask_values
 from .avit_report import ResolveError, needs_confirmation, verdict_for
 from .finding_review import report_fields, report_section
 
@@ -44,7 +54,7 @@ def _redact(value: str) -> str:
         value,
         flags=re.S,
     )
-    value = _SECRET.sub("[REDACTED]", value)
+    value = mask_secrets(value)
     value = _SENSITIVE_ASSIGNMENT.sub(r"\1[REDACTED]", value)
     return re.sub(r"\b[A-Za-z0-9_+/=-]{32,}\b", "[REDACTED]", value)
 
@@ -178,7 +188,15 @@ def assess_review(avit: str, report: str, checkout: str, target: dict) -> dict:
         result = _result(
             "refine",
             evidence.issues,
-            _refinement_prompt(avit, branch, head, report, evidence, evidence.issues),
+            _refinement_prompt(
+                avit,
+                branch,
+                head,
+                report,
+                evidence,
+                evidence.issues,
+                secrets=target.get("kind") == "secrets",
+            ),
         )
         if evidence.unverified:
             result["unverified"] = True
@@ -272,7 +290,7 @@ def review_evidence(
             valid.append((path, start, end))
     if invalid:
         # Known credential formats only: the generic entropy rule in _redact would hide long real paths.
-        named = "; ".join(_SECRET.sub("[REDACTED]", item)[:200] for item in invalid[:5]) + (
+        named = "; ".join(mask_secrets(item)[:200] for item in invalid[:5]) + (
             f"; and {len(invalid) - 5} more" if len(invalid) > 5 else ""
         )
         issues.append(
@@ -333,6 +351,7 @@ def _refinement_prompt(
     issues: list[str],
     *,
     patch_phase: bool = False,
+    secrets: bool = False,
 ) -> str:
     excerpts = []
     seen = set()
@@ -344,10 +363,13 @@ def _refinement_prompt(
         if lines is None:
             continue
         low, high = max(1, start - 30), min(len(lines), max(start, end) + 30, start + 120)
-        excerpts.append(
-            f"File: {path}\n"
-            + "\n".join(f"{index}: {lines[index - 1]}" for index in range(low, high + 1))
+        excerpt = f"File: {path}\n" + "\n".join(
+            f"{index}: {lines[index - 1]}" for index in range(low, high + 1)
         )
+        # The values report redaction would remove, found in the whole file so that a JMeter header or argument
+        # whose name and value are separate properties is masked even when the excerpt shows only one of them.
+        found = credential_values("\n".join(lines), PurePosixPath(path).suffix.lower())
+        excerpts.append(mask_values(excerpt, found)[0])
     source_evidence = _redact("\n\n".join(excerpts))[:_MAX_EVIDENCE]
     prior = _redact(report)[:_MAX_REPORT]
     if patch_phase:
@@ -368,11 +390,18 @@ def _refinement_prompt(
             "repository-relative file:line citations, and describe the exposed path through controls in **Exploit path**. "
             "If evidence disproves the claim, return FALSE POSITIVE with Verified Safe Behavior and the required complete tuned rule, original rule ID, "
             "and marked TP/FP fixtures. If a necessary fact is unavailable, retain the uncertainty and name the exact fact, the inspected paths, "
-            "and a concrete safe way to obtain it. For a TRUE POSITIVE, keep concrete fix code under **Proposed Fix**: the corrected source as "
-            "fenced before/after code blocks (or a diff) for every affected line, labelled proposed and not applied. Carry forward any fix code "
-            "or patch from the prior report that is still correct. Never reduce the fix to a description. Threatlint requests and validates the "
-            "complete unified diff in a separate step."
+            "and a concrete safe way to obtain it. "
         )
+        if secrets:
+            # A Secrets finding gets no patch step: its fix is rotation, and fix code would repeat the credential.
+            task += SECRETS_REMEDIATION
+        else:
+            task += (
+                "For a TRUE POSITIVE, keep concrete fix code under **Proposed Fix**: the corrected source as "
+                "fenced before/after code blocks (or a diff) for every affected line, labelled proposed and not applied. Carry forward any fix code "
+                "or patch from the prior report that is still correct. Never reduce the fix to a description. Threatlint requests and validates the "
+                "complete unified diff in a separate step."
+            )
     return (
         f"Continue the review of {avit} on branch {branch} at commit {head}.\n"
         "Address these readiness issues:\n"

@@ -1,9 +1,11 @@
 'use strict';
 
 /**
- * Triage a scan report: upload a PDF or supported XML/JSON export, follow its triage, open or download
- * the saved findings report, and post the outcome to ServiceNow. Independent of app.js state; workspace and
- * model come from threatlint:context, and reports open through threatlint:open-report.
+ * Triage a scan report: upload a PDF or supported XML/JSON export, follow its triage, stop it, open
+ * or download the saved findings report, and post the outcome to ServiceNow. Several imports may
+ * run at once; the page follows one. Independent of app.js state: workspace and model come from
+ * threatlint:context, live job updates from threatlint:scan-import-update, and reports open
+ * through threatlint:open-report.
  * CSP-safe: DOM nodes and textContent only. Every value from a scan report is rendered as text.
  */
 (() => {
@@ -13,6 +15,8 @@
   const MAX_BYTES = 25 * 1024 * 1024;
   const MAX_EVIDENCE_CHARS = 16_000;
   const POLL_MS = 1000;
+  // With live updates arriving for the followed job, a poll only covers a lost connection.
+  const LIVE_FALLBACK_MS = 5000;
   const STEPS = ['queued', 'parsing', 'triaging', 'done'];
   const STATUS_LABELS = {
     queued: 'Queued',
@@ -20,6 +24,7 @@
     triaging: 'Triaging',
     done: 'Done',
     error: 'Error',
+    cancelled: 'Stopped',
   };
   const STATUS_DETAIL = {
     queued: 'Queued. The runner starts it shortly.',
@@ -45,6 +50,8 @@
   const SEVERITY_CLASSES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
   const AVIT = /^AVIT\d{7,15}$/;
   const TICKET = /^(?:(?:AVIT|ISST)\d{7,15}|SCTASK\d{7,10})$/;
+  // Import ids are server UUIDs; an event naming anything else is not followed.
+  const IMPORT_ID = /^[\w-]{1,64}$/;
   const state = {
     workspaceChosen: false,
     file: null,
@@ -56,7 +63,17 @@
     submitting: false,
     posting: false,
     snow: null,
+    // Live updates have arrived for the followed job, so polling falls back to LIVE_FALLBACK_MS.
+    liveUpdates: false,
+    // The import a stop was asked for: it reads Stopping… until it ends. Cleared if the stop fails.
+    stopping: null,
+    // The last history list loaded, which live updates keep current; null until one loads.
+    history: null,
   };
+  // The followed job's Stop button, placed in its panel header by wire().
+  let stopButton = null;
+  // History rows by import id, so a live update redraws one row.
+  const historyRows = new Map();
 
   // Help for this page, merged into /api/help by insights.js (server entries win on a shared key or id).
   window.ThreatlintHelpExtras = {
@@ -82,6 +99,7 @@
           'Open Test → Triage a scan report and drop the file, or press Choose file.',
           'Leave Report format on Auto-detect unless you know the export format. Select the workspace at the scanned revision, or add sanitized evidence from the matching deployment.',
           'Choose a model in Settings. Press Triage findings to review the evidence. Without a model, the import extracts findings for later review.',
+          'Several imports can run at once. Start another while one triages, follow any of them from History, and press Stop to end one before anything is posted.',
           'Review the counts and the findings table, then press Open report, or download it as Markdown or PDF. It is also listed in Findings.',
           'To post a result, choose a connected tracker and review what will change before confirming.',
         ],
@@ -100,6 +118,17 @@
       throw new Error(payload.error || 'The report is too large for the runner to accept.');
     if (!response.ok || payload?.error)
       throw new Error(payload?.error || `Request failed (${response.status})`);
+    return payload;
+  }
+  // An import that failed or was stopped carries its reason in an error field, so reading the job
+  // succeeds or fails on the HTTP status alone.
+  async function readJob(id) {
+    const response = await (window.ThreatlintProfile?.fetch || fetch)(
+      `/api/scan-import/${encodeURIComponent(id)}`,
+      { cache: 'no-store' },
+    );
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload?.error || `Request failed (${response.status})`);
     return payload;
   }
   const text = value => (value == null ? '' : String(value));
@@ -146,7 +175,8 @@
   function updateControls() {
     const start = $('scanimport-start');
     const settings = reviewSettings();
-    start.disabled = !state.file || state.submitting || isLive(state.job?.status);
+    // A new import may start while others run; the page then follows the new one.
+    start.disabled = !state.file || state.submitting;
     start.textContent = settings ? 'Triage findings' : 'Import without review';
     const model = state.context?.models?.review || settings?.model;
     $('scanimport-model').textContent = settings
@@ -297,26 +327,66 @@
   function isLive(status) {
     return ['queued', 'parsing', 'triaging'].includes(status);
   }
+  // The server enforces the review permission; a viewer is not offered actions it would refuse.
+  const canReview = () => window.ThreatlintProfile?.permissions?.review !== false;
+  // Stopped reuses the shared amber operations pill; every other status has a scanimport tone.
+  const pillClass = status =>
+    status === 'cancelled'
+      ? 'operations-pill is-stopped'
+      : `operations-pill scanimport-pill-${status}`;
+  // The server names the step a live import is on ("Triaging findings 21–40 of 75"); a detail that
+  // only repeats the status label adds nothing.
+  function progressDetail(job) {
+    const detail = text(job.detail).trim();
+    return detail && detail !== STATUS_LABELS[job.status] ? detail : '';
+  }
+  // What the panel last drew, so a live state that arrives twice (a live update, then a fallback
+  // poll after a quiet spell) is drawn once. A failed poll clears it, as its message replaced the
+  // status.
+  let drawn = null;
+  const drawKey = job => JSON.stringify([job.id, job.status, job.updatedAt, job.detail]);
+  // Bumped by every follow, so a slower lookup for an earlier follow is dropped.
+  let follows = 0;
   function startJob(job, fresh) {
+    follows++;
     jobPoller.stop();
     state.jobId = job.id;
+    // The History highlight follows the import the panel shows, now that several run at once.
+    for (const [id, row] of historyRows) row.classList.toggle('selected', id === job.id);
     state.job = job;
     state.report = null;
     state.lastStep = 'queued';
+    state.liveUpdates = false;
     renderJob(job);
     $('scanimport-job').hidden = false;
     if (fresh) $('scanimport-job').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     jobPoller.start(0); // following the same job again replaces its poll and drops the old answer
   }
-  // One chain per followed job: the next poll leaves POLL_MS after a live answer, three times that
-  // after a failed one. An answer for a job no longer followed is dropped by the poller.
+  async function followById(id) {
+    const ticket = ++follows;
+    try {
+      const job = await readJob(id);
+      if (ticket === follows) startJob(job, true);
+    } catch (error) {
+      if (ticket === follows) toast(`Could not open the import: ${error.message}`, true);
+    }
+  }
+  // One chain per followed job: the next poll leaves POLL_MS after a live answer (LIVE_FALLBACK_MS
+  // once live updates arrive), three times POLL_MS after a failed one. An answer for a job no
+  // longer followed is dropped by the poller, and so is one a live update overtook (liveUpdate).
   const jobPoller = window.ThreatlintPollerPager.createPoller({
-    request: () => api(`/api/scan-import/${encodeURIComponent(state.jobId)}`),
+    request: () => readJob(state.jobId),
     onResult(job) {
       try {
+        if (isLive(job.status)) {
+          if (drawKey(job) !== drawn) {
+            state.job = job;
+            renderJob(job);
+          }
+          return state.liveUpdates ? LIVE_FALLBACK_MS : POLL_MS;
+        }
         state.job = job;
         renderJob(job);
-        if (isLive(job.status)) return POLL_MS;
         updateControls();
         void loadHistory();
         if (job.status === 'done') void resolveReport(job);
@@ -326,22 +396,78 @@
       return null;
     },
     onError(error) {
+      drawn = null;
       $('scanimport-status').textContent =
         `Could not read the import status: ${error.message} Retrying…`;
       return POLL_MS * 3;
     },
   });
+  /**
+   * app.js relays every scan_import_update the Workbench sends. Any script can dispatch the event,
+   * so only a job summary naming the id it came with is used, and only as text. A live state of
+   * the followed job is drawn here and pushes its next poll back; a finished one is read once by a
+   * poll, which brings the findings a summary leaves out.
+   */
+  function liveUpdate(event) {
+    const job = event.detail?.scanImport;
+    if (
+      !job ||
+      typeof job.id !== 'string' ||
+      job.id !== event.detail.id ||
+      !IMPORT_ID.test(job.id) ||
+      !Object.hasOwn(STATUS_LABELS, job.status)
+    )
+      return;
+    updateHistory(job);
+    // A job shown finished changes only when it is posted, which its dialogs report.
+    if (job.id !== state.jobId || !isLive(state.job?.status)) return;
+    if (!isLive(job.status)) {
+      jobPoller.start(0);
+      return;
+    }
+    state.liveUpdates = true;
+    if (drawKey(job) !== drawn) {
+      state.job = job;
+      renderJob(job);
+    }
+    jobPoller.start(LIVE_FALLBACK_MS);
+  }
+  async function stopJob() {
+    const job = state.job;
+    if (!job || !isLive(job.status) || state.stopping === job.id) return;
+    state.stopping = job.id;
+    renderJob(job);
+    try {
+      const { accepted } = await api(`/api/scan-import/${encodeURIComponent(job.id)}/cancel`, {
+        method: 'POST',
+        body: '{}',
+      });
+      // Accepted: the live update or the next poll shows it stopped. Not accepted: it had already
+      // ended, so read how.
+      if (!accepted) {
+        state.stopping = null;
+        if (job.id === state.jobId) jobPoller.start(0);
+      }
+    } catch (error) {
+      state.stopping = null;
+      if (job.id === state.jobId) {
+        renderJob(state.job);
+        $('scanimport-status').textContent = `Could not stop the import: ${error.message}`;
+      }
+    }
+  }
   function renderSteps(status) {
     if (STEPS.includes(status)) state.lastStep = status;
     const reached = STEPS.indexOf(state.lastStep);
     for (const item of $('scanimport-steps').children) {
       const index = STEPS.indexOf(item.dataset.step);
+      // A stopped import leaves the step it reached unmarked: neither failed nor still running.
       item.className =
         status === 'error' && index === reached
           ? 'error'
           : index < reached || status === 'done'
             ? 'complete'
-            : index === reached
+            : index === reached && status !== 'cancelled'
               ? 'current'
               : '';
       if (item.className === 'current') item.setAttribute('aria-current', 'step');
@@ -355,24 +481,38 @@
     $('scanimport-job-target').textContent = job.target ? `Target · ${text(job.target)}` : '';
     const pill = $('scanimport-job-status');
     pill.textContent = STATUS_LABELS[status].toUpperCase();
-    pill.className = `operations-pill scanimport-pill-${status}`;
+    pill.className = pillClass(status);
     renderSteps(status);
     const output = $('scanimport-status');
     const total = count(job.counts?.total);
     const parsedOnly = status === 'done' && total > 0 && job.reviewedCount === 0;
     const warning = ['triaging', 'done'].includes(status) ? text(job.warning) : '';
+    const live = isLive(job.status);
+    const stopping = live && state.stopping === job.id;
     output.classList.toggle('scanimport-status-error', status === 'error');
-    output.classList.toggle('fp-status-warn', parsedOnly || !!warning);
+    output.classList.toggle(
+      'fp-status-warn',
+      parsedOnly || !!warning || stopping || status === 'cancelled',
+    );
     if (status === 'error') output.textContent = errorMessage(job.error);
+    else if (status === 'cancelled')
+      output.textContent = text(job.error) || 'Stopped before triage finished.';
     else if (status === 'done') {
       const summary = parsedOnly ? 'Report saved without model review' : 'Triage complete';
       const reportStatus = job.reportUnavailable
         ? 'The saved report has been removed from Findings.'
         : 'Saved in Findings.';
       output.textContent = `${summary} · ${total} finding${total === 1 ? '' : 's'}. ${reportStatus}${warning ? ` ${warning}` : ''}`;
-    } else output.textContent = warning || STATUS_DETAIL[status];
+    } else if (stopping) output.textContent = 'Stopping…';
+    else output.textContent = warning || progressDetail(job) || STATUS_DETAIL[status];
+    if (stopButton) {
+      stopButton.hidden = !live || !canReview();
+      stopButton.disabled = stopping;
+      stopButton.setAttribute('aria-label', `Stop import ${text(job.title) || job.id}`);
+    }
     $('scanimport-result').hidden = status !== 'done';
     if (status === 'done') renderResult(job);
+    drawn = drawKey(job);
     updateControls();
   }
   function errorMessage(error) {
@@ -629,12 +769,13 @@
 
   // ── History ──────────────────────────────────────────────────────────────
   async function loadHistory() {
-    const list = $('scanimport-history');
     let items;
     try {
       items = await api('/api/scan-import');
     } catch (error) {
-      list.replaceChildren(
+      state.history = null;
+      historyRows.clear();
+      $('scanimport-history').replaceChildren(
         el(
           'li',
           'operations-empty-note fp-status-warn',
@@ -643,7 +784,14 @@
       );
       return;
     }
-    items = Array.isArray(items) ? items : Array.isArray(items?.imports) ? items.imports : [];
+    renderHistory(
+      Array.isArray(items) ? items : Array.isArray(items?.imports) ? items.imports : [],
+    );
+  }
+  function renderHistory(items) {
+    const list = $('scanimport-history');
+    state.history = items;
+    historyRows.clear();
     if (!items.length) {
       list.replaceChildren(
         el(
@@ -656,60 +804,76 @@
     }
     list.replaceChildren(
       ...items.map(item => {
-        const row = el(
-          'li',
-          `report-card scanimport-history-item${item.id === state.jobId ? ' selected' : ''}`,
-        );
-        const info = el('div', 'report-card-info');
-        const counts = item.counts || {};
-        const when = formatTime(item.createdAt || item.created || item.updatedAt);
-        const reviewCount =
-          counts.unverified == null && counts.ambiguous != null
-            ? `${count(counts.ambiguous)} ambiguous`
-            : `${count(counts.unverified)} unverified TP`;
-        const meta = [
-          sourceLabel(item.source),
-          item.target ? text(item.target) : '',
-          when,
-          item.status === 'done'
-            ? `${count(counts.tp)} TP · ${count(counts.fp)} FP · ${reviewCount}`
-            : '',
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        info.append(
-          el('h3', 'operations-break', text(item.title) || 'Scan import'),
-          el('p', 'operations-break', meta),
-        );
-        if (item.status === 'error' && item.error)
-          info.append(el('div', 'report-card-status', text(item.error)));
-        const status = STATUS_LABELS[item.status] ? item.status : 'queued';
-        const actions = el('div', 'report-card-actions');
-        actions.append(
-          el(
-            'span',
-            `operations-pill scanimport-pill-${status}`,
-            STATUS_LABELS[status].toUpperCase(),
-          ),
-          button(
-            status === 'done' ? 'View result' : isLive(status) ? 'Follow' : 'Details',
-            'button secondary small-button',
-            () => startJob(item, false),
-            `View import ${text(item.title) || item.id}`,
-          ),
-        );
-        row.append(
-          el(
-            'span',
-            'agent-monogram',
-            { mobsf: 'MO', invicti: 'IN', defectdojo: 'DD', sonarqube: 'SQ' }[item.source] || 'SC',
-          ),
-          info,
-          actions,
-        );
+        const row = historyRow(item);
+        historyRows.set(item.id, row);
         return row;
       }),
     );
+  }
+  // A live update redraws its import's row; an import the list does not have yet (started in
+  // another tab or by an MCP client) is the newest, so it goes first.
+  function updateHistory(job) {
+    if (!state.history) return;
+    const index = state.history.findIndex(item => item.id === job.id);
+    if (index < 0) {
+      renderHistory([job, ...state.history]);
+      return;
+    }
+    state.history[index] = job;
+    const row = historyRow(job);
+    historyRows.get(job.id)?.replaceWith(row);
+    historyRows.set(job.id, row);
+  }
+  function historyRow(item) {
+    const row = el(
+      'li',
+      `report-card scanimport-history-item${item.id === state.jobId ? ' selected' : ''}`,
+    );
+    const info = el('div', 'report-card-info');
+    const counts = item.counts || {};
+    const when = formatTime(item.createdAt || item.created || item.updatedAt);
+    const reviewCount =
+      counts.unverified == null && counts.ambiguous != null
+        ? `${count(counts.ambiguous)} ambiguous`
+        : `${count(counts.unverified)} unverified TP`;
+    const meta = [
+      sourceLabel(item.source),
+      item.target ? text(item.target) : '',
+      when,
+      item.status === 'done'
+        ? `${count(counts.tp)} TP · ${count(counts.fp)} FP · ${reviewCount}`
+        : '',
+      isLive(item.status) ? progressDetail(item) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    info.append(
+      el('h3', 'operations-break', text(item.title) || 'Scan import'),
+      el('p', 'operations-break', meta),
+    );
+    if (['error', 'cancelled'].includes(item.status) && item.error)
+      info.append(el('div', 'report-card-status', text(item.error)));
+    const status = STATUS_LABELS[item.status] ? item.status : 'queued';
+    const actions = el('div', 'report-card-actions');
+    actions.append(
+      el('span', pillClass(status), STATUS_LABELS[status].toUpperCase()),
+      button(
+        status === 'done' ? 'View result' : isLive(status) ? 'Follow' : 'Details',
+        'button secondary small-button',
+        () => startJob(item, false),
+        `View import ${text(item.title) || item.id}`,
+      ),
+    );
+    row.append(
+      el(
+        'span',
+        'agent-monogram',
+        { mobsf: 'MO', invicti: 'IN', defectdojo: 'DD', sonarqube: 'SQ' }[item.source] || 'SC',
+      ),
+      info,
+      actions,
+    );
+    return row;
   }
 
   // ── Wiring ───────────────────────────────────────────────────────────────
@@ -769,7 +933,20 @@
     });
     $('scanimport-open-report').addEventListener('click', openReport);
     $('scanimport-post').addEventListener('click', () => openServiceNow());
+    // Stop sits under the followed job's title and shows only while that job is live.
+    stopButton = button('Stop', 'button secondary small-button', () => void stopJob());
+    stopButton.hidden = true;
+    $('scanimport-job-target').after(stopButton);
     document.addEventListener('threatlint:triage-accepted', event => startJob(event.detail, true));
+    document.addEventListener('threatlint:scan-import-update', liveUpdate);
+    // The review-sets list opens a report set here by id, as the history's Follow does.
+    document.addEventListener('threatlint:scan-import-follow', event => {
+      const id = event.detail?.id;
+      if (typeof id !== 'string' || !IMPORT_ID.test(id)) return;
+      const known = state.jobId === id ? state.job : state.history?.find(item => item.id === id);
+      if (known) startJob(known, true);
+      else void followById(id);
+    });
     document.addEventListener('threatlint:attach-review-servicenow', event =>
       openServiceNow(event.detail),
     );

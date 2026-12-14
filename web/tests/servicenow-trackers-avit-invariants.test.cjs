@@ -355,7 +355,7 @@ describe('Feature: the replayable run log never records the start message or cre
       });
       await complete;
       await runs.close();
-      const replay = runs.attach(() => {});
+      const replay = runs.attach();
       const serialized = JSON.stringify(replay.events);
       for (const secret of [RUN_SECRET, RUN_CLIENT, PROVIDER_KEY]) {
         assert.equal(serialized.includes(secret), false, secret);
@@ -366,12 +366,16 @@ describe('Feature: the replayable run log never records the start message or cre
         'avits',
         'execution',
         'issts',
+        'label',
         'model',
+        'origin',
         'runId',
         'sctasks',
+        'seq',
         'type',
       ]);
       assert.equal(start.model, 'Fixture');
+      assert.deepEqual([start.seq, start.label, start.origin], [1, null, 'page']);
       assert.ok(replay.events.some(event => event.type === 'avit_batch_complete'));
     },
   );

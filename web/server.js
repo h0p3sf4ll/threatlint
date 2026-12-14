@@ -35,6 +35,10 @@ const { registerInsightRoutes } = require('./lib/routes/insights.cjs');
 const { prepareProcess } = require('./lib/system-env.cjs');
 const { createAvitBatch } = require('./lib/avit-batch.cjs');
 const { createAvitRuns } = require('./lib/avit-runs.cjs');
+const { createReviewSlots } = require('./lib/concurrency.cjs');
+const { createClaims } = require('./lib/review-claims.cjs');
+const { createReviewSetRegistry } = require('./lib/review-set-registry.cjs');
+const { createScannerRuns } = require('./lib/scanner-runs.cjs');
 const { registerTriageRoutes } = require('./lib/routes/triage.cjs');
 const { registerSidekickRoutes } = require('./lib/routes/sidekick.cjs');
 const { registerScanImportRoutes, scanImportBodyParsers } = require('./lib/routes/scan-import.cjs');
@@ -134,19 +138,30 @@ function createWorkbench(options = {}) {
     integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
   });
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
+  // Every review set, whatever its kind, and every MCP scanner job take one pool of review slots and one set of
+  // record claims: the Workbench never runs more reviews than its slots, and a record is reviewed once.
+  const reviewSlots = createReviewSlots();
+  const claims = createClaims();
   const scannerBatch = createScannerBatch({
     store,
     reports,
     override: options.runProvider,
     integrations: options.integrations,
+    reviewSlots,
+    claims,
   });
   const avitBatch = createAvitBatch({
     store,
     reports,
     override: options.runProvider,
     integrations: options.integrations,
+    reviewSlots,
+    claims,
   });
-  const avitRuns = createAvitRuns(avitBatch);
+  // One registry: the set limit, set names and retention count ServiceNow, DefectDojo and SonarQube sets together.
+  const sets = createReviewSetRegistry({ slots: reviewSlots.limit });
+  const avitRuns = createAvitRuns(avitBatch, { registry: sets });
+  const scannerRuns = createScannerRuns(scannerBatch, { registry: sets });
   const reviews = require('./lib/mcp-reviews.cjs').createMcpReviews({
     pipeline,
     store,
@@ -157,8 +172,9 @@ function createWorkbench(options = {}) {
     store,
     integrations: options.integrations,
   });
-  // A disconnected socket can leave an aborting provider operation in flight. Keep the worker busy
-  // until those promises settle, in addition to background jobs that intentionally outlive a page.
+  // A disconnected socket can leave an aborting provider operation in flight, and MCP jobs run reviews
+  // and scanner reviews in the background. Keep the worker busy until those promises settle, in
+  // addition to review sets and other background jobs that intentionally outlive a page.
   let socketOperations = 0;
   for (const [service, method] of [
     [pipeline, 'run'],
@@ -224,7 +240,7 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
   });
   registerDesignInputRoutes(app, { designInputs });
-  registerScannerRoutes(app, { scannerBatch, integrations: options.integrations });
+  registerScannerRoutes(app, { scannerBatch, scannerRuns, integrations: options.integrations });
   registerSecurityScannerRoutes(app, { securityScanner });
   const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({
     sources,
@@ -353,7 +369,7 @@ function createWorkbench(options = {}) {
         activeRequestCount() > 0 ||
         mcpActivity.active > 0 ||
         socketOperations > 0 ||
-        avitRuns.active ||
+        sets.active ||
         scanImports.active ||
         twoShellFleet.active ||
         [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
@@ -382,7 +398,7 @@ function createWorkbench(options = {}) {
   server.once('listening', () => {
     void avitBatch.retryCleanup();
   });
-  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch });
+  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns });
   // Scan-import progress goes to every open Workbench connection; polling GET /api/scan-import/:id works too.
   const unsubscribe = scanImports.subscribe(event => {
     for (const socket of wss.clients)
@@ -392,10 +408,10 @@ function createWorkbench(options = {}) {
   async function close() {
     awsParameters.close();
     pipeline.abortAll();
-    const avitClosing = avitRuns.close();
+    const setsClosing = sets.close();
     unsubscribe();
     await Promise.all([
-      avitClosing,
+      setsClosing,
       reviews.close(),
       pipeline.close(),
       scanImports.close(),
@@ -416,6 +432,14 @@ function createWorkbench(options = {}) {
     scanImports,
     securityScanner,
     intelligence,
+    // Read-only view of every review set (ServiceNow, DefectDojo, SonarQube), e.g. for a desktop prompt before
+    // quitting with sets running.
+    reviewSets: Object.freeze({
+      list: () => sets.list(),
+      get activeCount() {
+        return sets.activeCount;
+      },
+    }),
     generateReport: reports.save,
     createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
   };

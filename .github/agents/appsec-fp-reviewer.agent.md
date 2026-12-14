@@ -146,6 +146,9 @@ For **TRUE POSITIVE**, include all of:
 
 - **Proposed Fix**: smallest concrete before/after snippet or unified diff anchored to actual
   source/configuration. Clearly label it **PROPOSED — NOT APPLIED**. Do not merely say "sanitize".
+  For a hardcoded secret the fix is rotation, never code that repeats the value: revoke and rotate
+  the credential with its issuer, load the replacement from a secret store or CI/CD secret variable,
+  and remove it from source and Git history. Any code shown uses a placeholder, never the value.
 - **Implementation Notes**: root-cause closure, library/API choice, compatibility/deployment order,
   rollback implications, and remaining controls. Avoid inventing a patched dependency version.
 - **Regression Tests**: concrete allowed-success, attack-rejection, boundary, and bypass assertions

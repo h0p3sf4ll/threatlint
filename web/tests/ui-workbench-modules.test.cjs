@@ -150,6 +150,17 @@ const MODULES = [
       ['report-resolve-selected', 'click'],
     ],
   },
+  {
+    file: 'workbench-review-sets.js',
+    namespace: 'ThreatlintWorkbenchReviewSets',
+    factory: 'createReviewSets',
+    returns: ['beginReviewSet', 'handleReviewSetEvent', 'restoreReviewSets', 'wireReviewSets'],
+    wire: 'wireReviewSets',
+    wired: [
+      ['review-sets-new', 'click'],
+      ['review-sets-clear', 'click'],
+    ],
+  },
 ];
 
 for (const spec of MODULES) {

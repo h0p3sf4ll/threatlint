@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 435" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Open critical and high findings sliced by consequence, example data</title>
+  <desc id="d">Horizontal bar chart of example data for December 2026. Open critical and high in all environments: 3,050. In production: 1,840. Past SLA: 410. On crown-jewel systems: 250. Internet-facing: 172. Under an approved exception: 55, average age 74 days. On the CISA KEV list: 36. KEV and internet-facing: 6, against a target of 0. Slices overlap.</desc>
+  <rect width="960" height="435" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ONE TOTAL, SLICED BY CONSEQUENCE · EXAMPLE DATA, DECEMBER 2026</text>
+  <path d="M360 70H856.0Q860.0 70 860.0 74V92Q860.0 96 856.0 96H360Z" fill="#9db1b6"/>
+  <text x="24" y="88" fill="#edf6f5" font-size="14" font-weight="700">Open critical and high, all environments</text>
+  <text x="870.0" y="88" fill="#edf6f5" font-size="14" font-weight="800">3,050</text>
+  <path d="M360 110H657.6Q661.6 110 661.6 114V132Q661.6 136 657.6 136H360Z" fill="#8ce5c7"/>
+  <text x="24" y="128" fill="#edf6f5" font-size="14" font-weight="700">In production</text>
+  <text x="671.6" y="128" fill="#edf6f5" font-size="14" font-weight="800">1,840</text>
+  <path d="M360 150H423.2Q427.2 150 427.2 154V172Q427.2 176 423.2 176H360Z" fill="#8ce5c7"/>
+  <text x="24" y="168" fill="#edf6f5" font-size="14" font-weight="700">Past SLA</text>
+  <text x="437.2" y="168" fill="#edf6f5" font-size="14" font-weight="800">410</text>
+  <path d="M360 190H397.0Q401.0 190 401.0 194V212Q401.0 216 397.0 216H360Z" fill="#8ce5c7"/>
+  <text x="24" y="208" fill="#edf6f5" font-size="14" font-weight="700">On crown-jewel systems</text>
+  <text x="411.0" y="208" fill="#edf6f5" font-size="14" font-weight="800">250</text>
+  <path d="M360 230H384.2Q388.2 230 388.2 234V252Q388.2 256 384.2 256H360Z" fill="#8ce5c7"/>
+  <text x="24" y="248" fill="#edf6f5" font-size="14" font-weight="700">Internet-facing</text>
+  <text x="398.2" y="248" fill="#edf6f5" font-size="14" font-weight="800">172</text>
+  <path d="M360 270H365.0Q369.0 270 369.0 274V292Q369.0 296 365.0 296H360Z" fill="#8ce5c7"/>
+  <text x="24" y="288" fill="#edf6f5" font-size="14" font-weight="700">Under an approved exception</text>
+  <text x="379.0" y="288" fill="#edf6f5" font-size="14" font-weight="800">55</text>
+  <text x="407.0" y="288" fill="#9db1b6" font-size="12.5" font-weight="700">avg age 74 days</text>
+  <path d="M360 310H361.9Q365.9 310 365.9 314V332Q365.9 336 361.9 336H360Z" fill="#8ce5c7"/>
+  <text x="24" y="328" fill="#edf6f5" font-size="14" font-weight="700">On the CISA KEV list</text>
+  <text x="375.9" y="328" fill="#edf6f5" font-size="14" font-weight="800">36</text>
+  <rect x="360" y="350" width="1.0" height="26" fill="#ff8070"/>
+  <text x="24" y="368" fill="#edf6f5" font-size="14" font-weight="700">KEV and internet-facing</text>
+  <text x="371.0" y="368" fill="#edf6f5" font-size="14" font-weight="800">6</text>
+  <text x="390.0" y="368" fill="#ff8070" font-size="12.5" font-weight="700">▲ target is 0</text>
+  <text x="28" y="410" fill="#9db1b6" font-size="13">Slices overlap: a finding can be in production, past SLA and internet-facing at once. Each bar is its own count.</text>
+</svg>

@@ -2,7 +2,8 @@
 
 /**
  * Manual PDF or supported structured scan report upload: POST queues the import for background triage,
- * GET polls it, and POST /:id/servicenow (or /:id/scanner with {tool}) posts the finished report only with {confirm: true}.
+ * GET polls it, POST /:id/cancel stops it while it is live, and POST /:id/servicenow (or /:id/scanner
+ * with {tool}) posts the finished report only with {confirm: true}.
  */
 
 const express = require('express');
@@ -115,6 +116,11 @@ function registerScanImportRoutes(app, { scanImports }) {
   app.get(
     '/api/scan-import/:id',
     handle(req => scanImports.get(req.params.id)),
+  );
+  // {id, accepted}: accepted is false once the import has ended. A stopped import posts nothing.
+  app.post(
+    '/api/scan-import/:id/cancel',
+    handle(req => scanImports.cancel(req.params.id)),
   );
   app.post(
     '/api/scan-import/:id/servicenow',

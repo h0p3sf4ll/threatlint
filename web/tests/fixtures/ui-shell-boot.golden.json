@@ -95,11 +95,18 @@
     "#fpreview-form submit": [
       "startAvitBatch"
     ],
-    "#fpreview-cancel click": [
-      "<anonymous 55114220>"
-    ],
     "document threatlint:view": [
-      "<anonymous dd942252>"
+      "<anonymous dd942252>",
+      "<anonymous 4e3a53a7>"
+    ],
+    "#review-sets-new click": [
+      "<anonymous f4b174fd>"
+    ],
+    "#review-sets-clear click": [
+      "clearFinished"
+    ],
+    "document threatlint:triage-source": [
+      "<anonymous daeb36d7>"
     ],
     "#semgrep-form submit": [
       "saveSemgrep"
@@ -306,13 +313,13 @@
       "<anonymous 81528818>"
     ],
     "socket open": [
-      "<anonymous 4f987221>"
+      "<anonymous 44922268>"
     ],
     "socket message": [
       "<anonymous bdfd5031>"
     ],
     "socket close": [
-      "<anonymous f35c8616>"
+      "<anonymous 6943ddfa>"
     ],
     "socket error": [
       "<anonymous ae2d0d2a>"

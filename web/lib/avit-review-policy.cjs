@@ -371,11 +371,27 @@ function truePositivePullRequest({ code, disposition, preparation }) {
 const TUNING_REQUIRED =
   ' Proven false positives still require the narrow tuned rule and passing fixture validation.';
 const SCA_NOT_TUNED =
-  ' This is an SCA (Semgrep Supply Chain) finding. Threatlint never tunes rules for SCA findings: do not write a **Tuned rule** or **Tuned rule fixtures**. Decide whether the vulnerable package and its affected function are actually reachable from this repository\'s code.';
+  " This is an SCA (Semgrep Supply Chain) finding. Threatlint never tunes rules for SCA findings: do not write a **Tuned rule** or **Tuned rule fixtures**. Decide whether the vulnerable package and its affected function are actually reachable from this repository's code.";
+
+// A Secrets true positive's Proposed Fix is rotation, never code that repeats the credential. These texts are
+// avit_pr.SECRETS_EVIDENCE and avit_pr.SECRETS_REMEDIATION word for word (tests/test_avit_redaction_cases.py checks).
+const SECRETS_EVIDENCE =
+  "For a supported TRUE POSITIVE, include Evidence with checkout file:line references, the credential's key " +
+  'name and type, and an exposure assessment, writing the value itself as [REDACTED]. If the evidence is ' +
+  'inconclusive, name the exact Blocking Evidence and Resolution Plan.';
+const SECRETS_REMEDIATION =
+  'This is a Secrets finding. For a TRUE POSITIVE, Threatlint prepares no source patch or fix PR: the ' +
+  'remediation is rotation. Under **Proposed Fix**, give the steps for this credential: revoke and rotate it ' +
+  'with its issuer, load the replacement at runtime from a secret store or a CI/CD secret variable, and remove ' +
+  'the value from source and from Git history. Never write before/after code or a diff that contains the ' +
+  'credential, any part of it, or a look-alike value; if code helps, show only how the replacement is loaded, ' +
+  'by environment-variable or secret name, with a placeholder in place of any value.';
 
 /**
  * The review guidance for one AVIT; prepareFix adds the true-positive evidence and fix instruction. An SCA finding
  * (kind 'sca') names a vulnerable package, not code a Semgrep rule can exclude, so its guidance never asks for tuning.
+ * A Secrets finding (kind 'secrets') is remediated by rotation, so its guidance asks for rotation steps, never fix
+ * code, whether or not a fix PR is prepared.
  */
 function reviewGuidance(avit, prepareFix, kind = '') {
   const lines = [
@@ -385,16 +401,18 @@ function reviewGuidance(avit, prepareFix, kind = '') {
     'In a tuned Semgrep pattern, use a metavariable for a sensitive value and keep the surrounding expression valid in the target language. Use synthetic literals in the fixtures.',
     'Both annotated statements must match the original rule at their marked lines. Model the flagged expression including relevant imports, enclosing calls, and data flow. In a search rule, put a negative pattern beside a positive pattern under patterns. In a taint rule, preserve the source and sink structure and scope any change to the proved safe case.',
     'For a SAST or Secrets FALSE POSITIVE you MUST include a tuned rule: copy the complete "Semgrep rule to tune from" in the attachment (when it is a live tuned rule, keep every exclusion it already has), add the narrowest pattern-not, pattern-not-inside, pattern-not-regex or sanitizer that removes only this false-positive shape, and set the id to the original rule id plus `.tuned`. Put it in one ```yaml block directly after a line reading exactly `**Tuned rule**:`, then a line reading exactly `**Tuned rule fixtures**:` and one fenced block in the target language with at least one `ruleid: <id>.tuned` comment line (a true-positive shape; the line after it must still match) and one `ok: <id>.tuned` comment line (this false-positive shape, which the original rule matches). Never write placeholders. If no rule source is attached, say so in the report.',
-    ...(prepareFix
-      ? [
-          'For a supported TRUE POSITIVE, include quoted Evidence with checkout file:line references and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact Blocking Evidence and Resolution Plan. Wait for Threatlint to explicitly request a unified diff in a follow-up after checking the evidence. Until then, still put concrete fix code under **Proposed Fix**: fenced before/after code blocks for every affected line, never only a description.',
-        ]
-      : []),
+    ...(kind === 'secrets'
+      ? [...(prepareFix ? [SECRETS_EVIDENCE] : []), SECRETS_REMEDIATION]
+      : prepareFix
+        ? [
+            'For a supported TRUE POSITIVE, include quoted Evidence with checkout file:line references and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact Blocking Evidence and Resolution Plan. Wait for Threatlint to explicitly request a unified diff in a follow-up after checking the evidence. Until then, still put concrete fix code under **Proposed Fix**: fenced before/after code blocks for every affected line, never only a description.',
+          ]
+        : []),
   ];
   if (kind !== 'sca') return lines.join('\n');
   return [
     lines[0].replace(TUNING_REQUIRED, SCA_NOT_TUNED),
-    ...lines.slice(1).filter((line) => !/tuned|annotated statements/i.test(line)),
+    ...lines.slice(1).filter(line => !/tuned|annotated statements/i.test(line)),
   ].join('\n');
 }
 
@@ -437,6 +455,8 @@ module.exports = {
   checkoutOutcome,
   tuningAndFixPlan,
   reviewGuidance,
+  SECRETS_EVIDENCE,
+  SECRETS_REMEDIATION,
   reviewAttachment,
   tuningRepairPrompt,
   STALLED,

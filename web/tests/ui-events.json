@@ -223,7 +223,7 @@
     "threatlint:open-report": {
       "kind": "command",
       "summary": "Opens a saved report in the Findings reader, switching to its workspace first when no review runs.",
-      "dispatchers": ["scan-import.js", "scanners.js", "two-shell.js"],
+      "dispatchers": ["scan-import.js", "scanner-run.js", "two-shell.js"],
       "listeners": ["app.js"],
       "detail": {
         "previewUrl": "The report's /api/report/... URL.",
@@ -351,6 +351,55 @@
       "note": "Dispatched with bubbles true, although no window listener exists. A refused attachment shows only the refusal toast and changes nothing else.",
       "pinnedBy": ["ui-operations-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
     },
+    "threatlint:scan-import-follow": {
+      "kind": "command",
+      "summary": "The review-sets list in Finding triage opens a report set: it shows the scanimport view, then asks scan-import.js to follow that import by id, as the history's Follow does.",
+      "dispatchers": ["workbench-review-sets.js"],
+      "listeners": ["scan-import.js"],
+      "detail": {
+        "id": "The scan import's id, as GET /api/scan-import and scan_import_update name it."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "id must be a string of 1-64 word characters or hyphens; anything else is ignored",
+          "pinnedBy": {
+            "file": "scan-import-ui.test.cjs",
+            "scenario": "Given scan-import-follow details without a well-formed import id"
+          }
+        }
+      ],
+      "pinnedBy": ["review-sets-ui.test.cjs", "scan-import-ui.test.cjs"]
+    },
+    "threatlint:scan-import-update": {
+      "kind": "relay",
+      "summary": "The shell relays the runner's scan_import_update events (an import's status or progress changed) to scan-import.js, which updates the import it follows and its history without waiting for a poll. The review-sets list reads the same events from the shell directly.",
+      "dispatchers": ["app.js"],
+      "listeners": ["scan-import.js"],
+      "detail": {
+        "$passThrough": "The runner event as parsed from the socket message: { type, id, status, detail, scanImport }."
+      },
+      "bubbles": false,
+      "repeats": "Once per update of any import on the Workbench (a status change or new progress text), for every open page.",
+      "untrusted": ["detail and scanImport (file names, titles and scanner text)"],
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "scanImport must be an object whose string id equals detail.id and is 1-64 word characters or hyphens, and whose status is a known import status; anything else is ignored",
+          "pinnedBy": {
+            "file": "scan-import-ui.test.cjs",
+            "scenario": "Given scan-import-update details that do not name a well-formed job"
+          }
+        },
+        {
+          "kind": "ui-hint",
+          "check": "Stop is offered only while the followed import is live and the profile may review",
+          "server": "POST /api/scan-import/:id/cancel needs the review permission at the hosted gateway (web/lib/rbac.cjs requiredPermission)."
+        }
+      ],
+      "pinnedBy": ["review-sets-ui.test.cjs", "scan-import-ui.test.cjs"]
+    },
     "threatlint:scanimport-job": {
       "kind": "notice",
       "summary": "scan-import.js publishes its import job each time it renders an import result. The shell refreshes sessions and reports when the job is done, and scanners.js offers posting the finished import.",
@@ -363,6 +412,31 @@
       "repeats": "Once per rendered import result, that is once per finished answer for the followed job. Following the job already followed replaces its poll, so a finished import is no longer published twice.",
       "untrusted": ["the whole job"],
       "pinnedBy": ["ui-operations-satellites-invariants.test.cjs"]
+    },
+    "threatlint:scanner-set-reply": {
+      "kind": "notice",
+      "summary": "The review-sets list answers a DefectDojo or SonarQube start that scanners.js sent on the runner socket: the Workbench's scanner_run_created (the set is selected in the list) or a scanner_batch_error without a runId (the start was refused). scanners.js frees that tool's form: it clears the references and the set name after a start, or shows why the start was refused.",
+      "dispatchers": ["workbench-review-sets.js"],
+      "listeners": ["scanners.js"],
+      "detail": {
+        "requestId": "The id scanners.js sent with run_scanner_batch, echoed by the Workbench.",
+        "tool": "dojo or sonar, as the Workbench names it.",
+        "runId": "The new set's runId, or null when the start was refused.",
+        "message": "Why the start was refused; empty after a start."
+      },
+      "bubbles": false,
+      "untrusted": ["message"],
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "requestId must be the string of a start this page's form is still waiting for; any other reply is ignored",
+          "pinnedBy": {
+            "file": "ui-operations-satellites-invariants.test.cjs",
+            "scenario": "Given set replies for no pending start"
+          }
+        }
+      ],
+      "pinnedBy": ["review-sets-ui.test.cjs", "ui-operations-satellites-invariants.test.cjs"]
     },
     "threatlint:settings-open": {
       "kind": "command",
@@ -462,9 +536,9 @@
     },
     "threatlint:triage-source": {
       "kind": "command",
-      "summary": "The shell's sonarreview and dojoreview aliases choose the triage source in unified-workflows.js, before the view event.",
+      "summary": "The shell's sonarreview and dojoreview aliases choose the triage source in unified-workflows.js, before the view event; the review-sets list shows the new-set form, where that source's panel is.",
       "dispatchers": ["app.js"],
-      "listeners": ["unified-workflows.js"],
+      "listeners": ["unified-workflows.js", "workbench-review-sets.js"],
       "detail": {
         "source": "sonar or dojo."
       },
@@ -487,7 +561,8 @@
         "security-platform.js",
         "sidekick.js",
         "two-shell.js",
-        "unified-workflows.js"
+        "unified-workflows.js",
+        "workbench-review-sets.js"
       ],
       "detail": {
         "view": "The view name that is now showing."

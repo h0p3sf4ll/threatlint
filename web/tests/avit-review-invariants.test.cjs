@@ -889,8 +889,13 @@ describe('Feature: resolve receives exactly today’s arguments', () => {
       cli: {
         resolve: (args, _options, context) => {
           const id = args[2];
+          // Waiting for the shared update lane (when the other review holds it) is not the resolving step.
           const resolving = context.events.filter(
-            event => event.avit === id && event.stage === 'resolving' && !event.action,
+            event =>
+              event.avit === id &&
+              event.stage === 'resolving' &&
+              !event.action &&
+              !event.detail.startsWith('Waiting for another service update'),
           );
           assert.equal(resolving.length, 1, 'the resolving step comes before resolve');
           const name = option(args, '--attachment-name');

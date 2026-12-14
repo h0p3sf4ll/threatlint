@@ -687,12 +687,12 @@ const URL_SINKS = [
   ['management.js', 'a.href = href', "ticket links: the kernel's checkedHttpsUrl"],
   ['runtime-scan.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
   ['scan-import.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['scanners.js', "link.href = '#'", 'a fixed in-page fragment'],
   [
-    'scanners.js',
+    'scanner-run.js',
     'file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl',
-    SERVER_PATH,
+    `${SERVER_PATH}: a report file's root path, checked there`,
   ],
+  ['scanners.js', "link.href = '#'", 'a fixed in-page fragment'],
   [
     'sidekick.js',
     'window.location.href = window.ThreatlintProfile?.url?.(url) || url',

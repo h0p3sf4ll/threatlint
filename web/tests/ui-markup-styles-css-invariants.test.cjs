@@ -586,7 +586,6 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "app.js: $('codex-daybreak-label')",
       "app.js: $('directory-browser')",
       "app.js: $('effort-picker')",
-      "app.js: $('fpreview-cancel')",
       "app.js: $('local-settings')",
       "app.js: $('model-picker')",
       "app.js: $('remove-attachment')",
@@ -596,8 +595,8 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "fpreview-run.js: 'fp-run hidden'",
       'fpreview-run.js: section',
       "scan-import.js: $('scanimport-remove')",
-      'scanners.js: $(ids.cancel(name))',
-      "scanners.js: 'button secondary hidden'",
+      "scanner-run.js: 'fp-run hidden'",
+      'scanner-run.js: section',
       "workbench-reports.js: $('finding-filters')",
       "workbench-reports.js: $('report-findings')",
       "workbench-reports.js: $('report-markdown')",
@@ -634,28 +633,18 @@ describe('Feature: what outranks the hidden class, element by element', () => {
         parent.children.push(node);
         return node;
       };
-      // fpreview-run.js: root.replaceChildren(section, tasks, avits) inside #fpreview-results.
+      // fpreview-run.js and scanner-run.js: a set's view, div.fp-run-view holding its section
+      // and cards, mounted in #fpreview-results by workbench-review-sets.js when the set is
+      // selected. One view is mounted at a time, and the cascade reaches each section alike.
       const results = byId('fpreview-results');
       results.children = [];
-      const run = append(results, 'section', { class: 'fp-run hidden', id: 'fpreview-run' });
-      // scanners.js buildReview(container): form > .settings-actions > .input-row > Stop, Start.
-      // The DefectDojo instance stands for both: buildReview builds the SonarQube one with the
-      // same classes and structure, and no stylesheet rule names a tool, a view id or
-      // data-scanner-tool, so the same rules reach both Stop buttons.
-      const container = nodes.find(node => node.attributes['data-scanner-tool'] === 'dojo');
-      const form = append(container, 'form', {
-        class: 'settings-card fpreview-form scanner-review-form',
-        id: 'dojoreview-form',
+      const view = append(results, 'div', { class: 'fp-run-view' });
+      const run = append(view, 'section', { class: 'fp-run hidden', id: 'fpreview-run' });
+      const scannerView = append(results, 'div', { class: 'fp-run-view' });
+      const scannerRun = append(scannerView, 'section', {
+        class: 'fp-run hidden',
+        id: 'scanner-run',
       });
-      const actions = append(form, 'div', { class: 'settings-actions' });
-      append(actions, 'span', { class: 'small subtle' });
-      const row = append(actions, 'div', { class: 'input-row' });
-      const stop = append(row, 'button', {
-        class: 'button secondary hidden',
-        id: 'dojoreview-cancel',
-        type: 'button',
-      });
-      append(row, 'button', { class: 'button primary', id: 'dojoreview-start', type: 'submit' });
       // Each script site's element; the markup's own hidden elements are found below.
       const scripted = [
         ...[
@@ -670,7 +659,6 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           'directory-browser',
           'effort-picker',
           'finding-filters',
-          'fpreview-cancel',
           'local-settings',
           'model-picker',
           'remove-attachment',
@@ -685,7 +673,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
         ].map(byId),
         nodes.find(node => classesOf(node).includes('model-manual')),
         run,
-        stop,
+        scannerRun,
       ];
       assert.equal(scripted.includes(undefined), false, 'every scripted element is found');
       const marked = nodes.filter(node => classesOf(node).includes('hidden'));
@@ -700,7 +688,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           return [label(node), outranksHidden(node)];
         })
         .sort(([left], [right]) => left.localeCompare(right));
-      assert.equal(table.length, 26);
+      assert.equal(table.length, 25);
       // .hidden is forced, so no display rule beats it. Before, two rows did: #api-key-label
       // ('.settings-card label:not(.checkbox-label)') and #fpreview-run ('.fp-run').
       assert.deepEqual(

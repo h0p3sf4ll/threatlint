@@ -154,7 +154,9 @@ invalid limits, and cycles are rejected before provider or integration work star
 | `execution.maxConcurrency` | 3 | 1–8; forced to 1 in sequential mode | Specialists in one Workbench pipeline |
 | `THREATLINT_MODEL_CONCURRENCY` | 4 | 1–16 | Whole model runs admitted across Workbench review/chat/import/batch callers in one Node process |
 | `THREATLINT_TOOL_CONCURRENCY` | 4 | 1–16 | Independent same-turn inspection calls in Threatlint-owned Node/Python API loops |
-| `THREATLINT_BATCH_CONCURRENCY` | 3 | 1–8 | Workbench scan-import, scanner-review, and AVIT review batch work; external AVIT updates stay serialized |
+| `THREATLINT_BATCH_CONCURRENCY` | 3 | 1–8 | Workbench scan-import batch work, and the default `execution.maxConcurrency` of each review set: **Parallel reviews** for AVIT sets, **Parallel reviewers** for DefectDojo and SonarQube sets |
+| `THREATLINT_REVIEW_SETS` | 4; 2 in a hosted per-user worker | 1–8 | ServiceNow, DefectDojo, and SonarQube review sets active at once in one Workbench, counted together; a further start is refused |
+| `THREATLINT_REVIEW_SLOTS` | 8; 4 in a hosted per-user worker | 1–16 | AVIT and DefectDojo/SonarQube finding reviews in progress across all review sets in one Workbench; each set also stays within its own `execution.maxConcurrency` |
 
 Advanced batch requests can select a per-run concurrency and model-run budget. The CLI's
 `run --targets-file targets.json --workers N --max-model-runs N` reviews explicitly supplied
@@ -165,8 +167,16 @@ or operational write sequences into parallel jobs.
 Environment limits are operator settings, not a provider quota negotiation. Configure them
 before starting the relevant process. Multiple Node processes do not share a distributed
 limiter. Native coding clients schedule their own tools; Python AVIT/Sidekick pools retain
-their existing controls. AVIT fetch, checkout, and model reviews can overlap within
-one batch; ServiceNow, Semgrep, fix PR, and group updates share one serialized lane.
+their existing controls. AVIT and DefectDojo/SonarQube fetch, checkout, and model reviews
+can overlap within and across review sets; ServiceNow, Semgrep, fix PR, and group updates
+from every ServiceNow set share one serialized lane per Workbench. DefectDojo and SonarQube
+sets write nothing; each result is posted later, after its own confirmation. Sets claim
+each AVIT, SCTASK, ISST, and DefectDojo or SonarQube reference before working on it, so a
+record named by two running sets is reviewed (and, for ServiceNow, updated) once, and a
+waiting set holds no review slot or lane place. A set that stops, or fails before any
+update began, hands the record to the next waiting set. Claims, slots, and the lane are
+process-local: CLI and CI runs and other Workbench processes, such as another hosted
+user's worker or a stdio MCP server, are not coordinated with them.
 
 **Ordering and failures:** each task receives successful ancestor context in selected-agent
 order, not completion order. Parallel siblings do not read each other's partial reports.
@@ -178,10 +188,14 @@ their own termination limits. Earlier completed reports remain available.
 
 The model admission queue is FIFO and bounded to **128 queued runs** per process. A full queue
 returns an error rather than accumulating unlimited work. Independent scan imports also use
-a bounded queue of **32 waiting jobs**, admitted at `THREATLINT_BATCH_CONCURRENCY`; orderly
-shutdown aborts and drains pending import work. Same-turn tools are capped at
-**64 calls** and preserve request/result identity and order. Parallel execution does not relax
-path restrictions, tool validation, report requirements, or write authorization.
+a bounded queue of **32 waiting jobs**, admitted at `THREATLINT_BATCH_CONCURRENCY`; each
+import can be stopped on its own, and orderly shutdown aborts and drains pending import
+work. AVIT and DefectDojo/SonarQube finding reviews, `start_scanner_review` MCP jobs included,
+wait FIFO for a review slot (up to **4,096** waiting; past that a review fails with "Too many
+reviews are waiting"), and external AVIT updates for the serialized lane (up to **512**
+waiting). Same-turn tools are capped at **64 calls** and preserve request/result identity and
+order. Parallel execution does not relax path restrictions, tool validation, report
+requirements, or write authorization.
 
 Native Codex, Claude Code, and Python-workflow subprocesses retain their temporary inputs and
 admission slots until the child closes. On cancellation/timeout, the host requests termination,
@@ -190,7 +204,10 @@ the direct child; platform-specific behavior and complete descendant-process cle
 established by unit tests. See [child-lifecycle.cjs](../web/lib/child-lifecycle.cjs).
 
 **Implementation:** [workflow-plan.cjs](../web/lib/workflow-plan.cjs),
-[concurrency.cjs](../web/lib/concurrency.cjs), [agent-contracts.json](../src/threatlint/data/agent-contracts.json),
+[concurrency.cjs](../web/lib/concurrency.cjs), [avit-batch.cjs](../web/lib/avit-batch.cjs),
+[scanner-batch.cjs](../web/lib/scanner-batch.cjs), [review-claims.cjs](../web/lib/review-claims.cjs),
+[review-set-registry.cjs](../web/lib/review-set-registry.cjs),
+[agent-contracts.json](../src/threatlint/data/agent-contracts.json),
 [inspection_batch.py](../src/threatlint/inspection_batch.py). No fixed speedup or optimal
 concurrency is asserted; test against your provider, repository, and evidence workload.
 
