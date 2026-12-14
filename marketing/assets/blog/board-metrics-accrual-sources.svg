@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Where new critical and high findings came from, example data</title>
+  <desc id="d">Horizontal bar chart of example data, share of 2,130 new critical and high findings from July to December 2026. OS packages in full-distro base images 52%. Transitive open-source dependencies 23%. Direct open-source dependencies 15%. First-party code 7%. IaC and pipeline configuration 3%. Nine in ten came from software inputs rather than first-party code.</desc>
+  <rect width="960" height="340" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 2, BROKEN DOWN · WHERE NEW CRITICAL AND HIGH FINDINGS CAME FROM · EXAMPLE DATA, H2 2026</text>
+  <path d="M390 78H810.7Q814.7 78 814.7 82V102Q814.7 106 810.7 106H390Z" fill="#8ce5c7"/>
+  <text x="24" y="97" fill="#edf6f5" font-size="14" font-weight="700">OS packages in full-distro base images</text>
+  <text x="824.7" y="97" fill="#edf6f5" font-size="14" font-weight="800">52%</text>
+  <path d="M390 124H573.8Q577.8 124 577.8 128V148Q577.8 152 573.8 152H390Z" fill="#8ce5c7"/>
+  <text x="24" y="143" fill="#edf6f5" font-size="14" font-weight="700">Transitive open-source dependencies</text>
+  <text x="587.8" y="143" fill="#edf6f5" font-size="14" font-weight="800">23%</text>
+  <path d="M390 170H508.5Q512.5 170 512.5 174V194Q512.5 198 508.5 198H390Z" fill="#8ce5c7"/>
+  <text x="24" y="189" fill="#edf6f5" font-size="14" font-weight="700">Direct open-source dependencies</text>
+  <text x="522.5" y="189" fill="#edf6f5" font-size="14" font-weight="800">15%</text>
+  <path d="M390 216H443.2Q447.2 216 447.2 220V240Q447.2 244 443.2 244H390Z" fill="#8ce5c7"/>
+  <text x="24" y="235" fill="#edf6f5" font-size="14" font-weight="700">First-party code</text>
+  <text x="457.2" y="235" fill="#edf6f5" font-size="14" font-weight="800">7%</text>
+  <path d="M390 262H410.5Q414.5 262 414.5 266V286Q414.5 290 410.5 290H390Z" fill="#8ce5c7"/>
+  <text x="24" y="281" fill="#edf6f5" font-size="14" font-weight="700">IaC and pipeline configuration</text>
+  <text x="424.5" y="281" fill="#edf6f5" font-size="14" font-weight="800">3%</text>
+  <text x="28" y="330" fill="#9db1b6" font-size="13">Share of 2,130 new critical and high findings, July to December. Nine in ten came from software inputs, not code your team wrote.</text>
+</svg>

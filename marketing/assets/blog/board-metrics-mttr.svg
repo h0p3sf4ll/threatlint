@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 382" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Median time to validated remediation by segment, example data</title>
+  <desc id="d">Horizontal bar chart of example data for Q4 2026, median days from detection to validated fix, each with an SLA target. Internet-facing critical: 9 days, over the 7-day target. Production critical: 16 days, over the 15-day target. Production high: 24 days, within the 30-day target. Internal critical: 21 days, within 30. Internal high: 41 days, within 60. Mandiant's M-Trends 2026 puts mean time-to-exploit at about minus 7 days.</desc>
+  <rect width="960" height="382" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 5 · MEDIAN DAYS FROM DETECTION TO VALIDATED FIX · EXAMPLE DATA, Q4 2026</text>
+  <path d="M260.0 66V298" stroke="#4b6a73" stroke-width="1.5"/>
+  <text x="260.0" y="316" fill="#9db1b6" font-size="12" text-anchor="middle">0 d</text>
+  <path d="M359.2 66V298" stroke="#1d3a47" stroke-width="1"/>
+  <text x="359.2" y="316" fill="#9db1b6" font-size="12" text-anchor="middle">15 d</text>
+  <path d="M458.5 66V298" stroke="#1d3a47" stroke-width="1"/>
+  <text x="458.5" y="316" fill="#9db1b6" font-size="12" text-anchor="middle">30 d</text>
+  <path d="M557.7 66V298" stroke="#1d3a47" stroke-width="1"/>
+  <text x="557.7" y="316" fill="#9db1b6" font-size="12" text-anchor="middle">45 d</text>
+  <path d="M656.9 66V298" stroke="#1d3a47" stroke-width="1"/>
+  <text x="656.9" y="316" fill="#9db1b6" font-size="12" text-anchor="middle">60 d</text>
+  <path d="M260 80H315.5Q319.5 80 319.5 84V102Q319.5 106 315.5 106H260Z" fill="#ff8070"/>
+  <path d="M306.3 75V111" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="98" fill="#edf6f5" font-size="14" font-weight="700">Internet-facing, critical</text>
+  <text x="720.0" y="98" fill="#edf6f5" font-size="14" font-weight="800">9 d</text>
+  <text x="762.0" y="98" fill="#ff8070" font-size="12.5" font-weight="700">▲ over 7-day target</text>
+  <path d="M260 126H361.8Q365.8 126 365.8 130V148Q365.8 152 361.8 152H260Z" fill="#ff8070"/>
+  <path d="M359.2 121V157" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="144" fill="#edf6f5" font-size="14" font-weight="700">Production, critical</text>
+  <text x="720.0" y="144" fill="#edf6f5" font-size="14" font-weight="800">16 d</text>
+  <text x="762.0" y="144" fill="#ff8070" font-size="12.5" font-weight="700">▲ over 15-day target</text>
+  <path d="M260 172H414.8Q418.8 172 418.8 176V194Q418.8 198 414.8 198H260Z" fill="#8ce5c7"/>
+  <path d="M458.5 167V203" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="190" fill="#edf6f5" font-size="14" font-weight="700">Production, high</text>
+  <text x="720.0" y="190" fill="#edf6f5" font-size="14" font-weight="800">24 d</text>
+  <text x="762.0" y="190" fill="#9db1b6" font-size="12.5" font-weight="700">✓ within 30-day target</text>
+  <path d="M260 218H394.9Q398.9 218 398.9 222V240Q398.9 244 394.9 244H260Z" fill="#8ce5c7"/>
+  <path d="M458.5 213V249" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="236" fill="#edf6f5" font-size="14" font-weight="700">Internal, critical</text>
+  <text x="720.0" y="236" fill="#edf6f5" font-size="14" font-weight="800">21 d</text>
+  <text x="762.0" y="236" fill="#9db1b6" font-size="12.5" font-weight="700">✓ within 30-day target</text>
+  <path d="M260 264H527.2Q531.2 264 531.2 268V286Q531.2 290 527.2 290H260Z" fill="#8ce5c7"/>
+  <path d="M656.9 259V295" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="282" fill="#edf6f5" font-size="14" font-weight="700">Internal, high</text>
+  <text x="720.0" y="282" fill="#edf6f5" font-size="14" font-weight="800">41 d</text>
+  <text x="762.0" y="282" fill="#9db1b6" font-size="12.5" font-weight="700">✓ within 60-day target</text>
+  <text x="28" y="360" fill="#9db1b6" font-size="13">White tick = SLA target. Mandiant's M-Trends 2026 puts mean time-to-exploit at about −7 days: exploitation before the patch.</text>
+</svg>

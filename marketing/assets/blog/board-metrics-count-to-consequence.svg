@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">From count to consequence</title>
+  <desc id="d">Horizontal bar chart on one linear scale. Open findings of every severity: 14,200. Critical and high in production: 1,900. Of those, past SLA: 430. Of those, internet-facing: 180. The board version of the same backlog: 1,900 critical and high in production, 430 past SLA, 180 internet-facing, and 2.8 engineer-years to clear. Illustrative figures from the Chainguard guide's example.</desc>
+  <rect width="960" height="360" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">FROM COUNT TO CONSEQUENCE · ONE BACKLOG, FOUR WAYS TO SAY IT</text>
+  <path d="M360 70H896.0Q900.0 70 900.0 74V96Q900.0 100 896.0 100H360Z" fill="#9db1b6"/>
+  <text x="24" y="83" fill="#edf6f5" font-size="14" font-weight="700">Open findings, every severity</text>
+  <text x="24" y="100" fill="#9db1b6" font-size="12">what most dashboards show</text>
+  <text x="890.0" y="91" fill="#062019" font-size="14" font-weight="800" text-anchor="end">14,200</text>
+  <path d="M360 128H428.3Q432.3 128 432.3 132V154Q432.3 158 428.3 158H360Z" fill="#8ce5c7"/>
+  <text x="24" y="141" fill="#edf6f5" font-size="14" font-weight="700">Critical and high, in production</text>
+  <text x="24" y="158" fill="#9db1b6" font-size="12">where it can reach customers</text>
+  <text x="442.3" y="149" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="start">1,900</text>
+  <path d="M360 186H372.4Q376.4 186 376.4 190V212Q376.4 216 372.4 216H360Z" fill="#8ce5c7"/>
+  <text x="24" y="199" fill="#edf6f5" font-size="14" font-weight="700">…of those, past SLA</text>
+  <text x="24" y="216" fill="#9db1b6" font-size="12">out of policy today</text>
+  <text x="386.4" y="207" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="start">430</text>
+  <path d="M360 244H362.8Q366.8 244 366.8 248V270Q366.8 274 362.8 274H360Z" fill="#ff8070"/>
+  <text x="24" y="257" fill="#edf6f5" font-size="14" font-weight="700">…of those, internet-facing</text>
+  <text x="24" y="274" fill="#9db1b6" font-size="12">reachable by an automated attacker</text>
+  <text x="376.8" y="265" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="start">180</text>
+  <rect x="24" y="304" width="912" height="42" rx="10" fill="#123a35" stroke="#8ce5c7" stroke-width="1.2"/>
+  <text x="40" y="331" fill="#edf6f5" font-size="14.5" font-weight="700">Board version: “1,900 critical and high in production, 430 past SLA, 180 internet-facing. Clearing it costs 2.8 engineer-years.”</text>
+  <text x="28" y="376" fill="#9db1b6" font-size="13">Illustrative figures from the Chainguard guide's example. Bars share one linear scale.</text>
+</svg>

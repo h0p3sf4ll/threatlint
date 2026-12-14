@@ -11,6 +11,16 @@
   },
   "posts": [
     {
+      "slug": "board-ready-security-metrics",
+      "date": "2026-12-14",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 11,
+      "title": "Five security metrics your board will actually read, and how to pull each one by next quarter",
+      "summary": "Severity charts show activity, not risk. Five board-ready metrics, from backlog as people-hour debt to time to validated fix, with the data source, formula, target and a worked example for each, plus a 30-day plan to ship your first board page.",
+      "image": { "src": "/assets/blog/board-metrics-count-to-consequence.svg", "width": 960, "height": 360 }
+    },
+    {
       "slug": "artex-agentic-attacks",
       "date": "2026-12-05",
       "type": "security-briefing",
