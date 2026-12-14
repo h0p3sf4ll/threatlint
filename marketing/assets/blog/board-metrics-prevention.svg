@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 346" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Where critical and high findings were caught, example data</title>
+  <desc id="d">100% stacked bar chart of example data for 2026, by quarter. Q1: 55% caught before production (35% at pull request, 20% at build), 45% found in production. Q2: 62% (40% and 22%), 38% in production. Q3: 70% (48% and 22%), 30%. Q4: 78% (57% and 21%), 22%.</desc>
+  <rect width="960" height="346" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 9 · WHERE CRITICAL AND HIGH FINDINGS WERE CAUGHT · EXAMPLE DATA, 2026</text>
+  <rect x="560" y="58" width="12" height="12" rx="3" fill="#3a9be0"/><text x="578" y="69" fill="#edf6f5" font-size="13">Before production (PR or build)</text>
+  <rect x="790" y="58" width="12" height="12" rx="3" fill="#d98236"/><text x="808" y="69" fill="#edf6f5" font-size="13">In production</text>
+  <rect x="90" y="92" width="444.5" height="34" fill="#3a9be0"/>
+  <path d="M536.5 92H896Q900 92 900 96V122Q900 126 896 126H536.5Z" fill="#d98236"/>
+  <text x="24" y="114" fill="#edf6f5" font-size="14" font-weight="700">Q1</text>
+  <text x="102" y="114" fill="#06182a" font-size="13.5" font-weight="800">55% caught early  ·  PR 35% + build 20%</text>
+  <text x="888" y="114" fill="#2a1406" font-size="13.5" font-weight="800" text-anchor="end">45%</text>
+  <rect x="90" y="144" width="501.2" height="34" fill="#3a9be0"/>
+  <path d="M593.2 144H896Q900 144 900 148V174Q900 178 896 178H593.2Z" fill="#d98236"/>
+  <text x="24" y="166" fill="#edf6f5" font-size="14" font-weight="700">Q2</text>
+  <text x="102" y="166" fill="#06182a" font-size="13.5" font-weight="800">62% caught early  ·  PR 40% + build 22%</text>
+  <text x="888" y="166" fill="#2a1406" font-size="13.5" font-weight="800" text-anchor="end">38%</text>
+  <rect x="90" y="196" width="566.0" height="34" fill="#3a9be0"/>
+  <path d="M658.0 196H896Q900 196 900 200V226Q900 230 896 230H658.0Z" fill="#d98236"/>
+  <text x="24" y="218" fill="#edf6f5" font-size="14" font-weight="700">Q3</text>
+  <text x="102" y="218" fill="#06182a" font-size="13.5" font-weight="800">70% caught early  ·  PR 48% + build 22%</text>
+  <text x="888" y="218" fill="#2a1406" font-size="13.5" font-weight="800" text-anchor="end">30%</text>
+  <rect x="90" y="248" width="630.8" height="34" fill="#3a9be0"/>
+  <path d="M722.8 248H896Q900 248 900 252V278Q900 282 896 282H722.8Z" fill="#d98236"/>
+  <text x="24" y="270" fill="#edf6f5" font-size="14" font-weight="700">Q4</text>
+  <text x="102" y="270" fill="#06182a" font-size="13.5" font-weight="800">78% caught early  ·  PR 57% + build 21%</text>
+  <text x="888" y="270" fill="#2a1406" font-size="13.5" font-weight="800" text-anchor="end">22%</text>
+  <text x="28" y="324" fill="#9db1b6" font-size="13">Prevention ratio = findings stopped at pull request or build ÷ all new critical and high findings. Same severity rules at every stage.</text>
+</svg>

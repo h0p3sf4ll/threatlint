@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 352" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Accepted-risk exceptions by age, example data</title>
+  <desc id="d">Column chart of example data for December 2026, open risk exceptions by age. 0 to 30 days: 16. 31 to 90 days: 22. 91 to 180 days: 12. Over 180 days: 5. 17 are older than the 90-day policy. Of 55 open exceptions, 7 are past their expiry date, 9 are on internet-facing assets, and 100% are signed by a named business owner.</desc>
+  <rect width="960" height="352" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 10 · ACCEPTED-RISK EXCEPTIONS BY AGE · EXAMPLE DATA, DECEMBER 2026</text>
+  <path d="M80 250.0H640" stroke="#4b6a73" stroke-width="1.5"/>
+  <text x="70" y="254.0" fill="#9db1b6" font-size="12" text-anchor="end">0</text>
+  <path d="M80 186.0H640" stroke="#1d3a47" stroke-width="1"/>
+  <text x="70" y="190.0" fill="#9db1b6" font-size="12" text-anchor="end">10</text>
+  <path d="M80 122.0H640" stroke="#1d3a47" stroke-width="1"/>
+  <text x="70" y="126.0" fill="#9db1b6" font-size="12" text-anchor="end">20</text>
+  <path d="M110 250V151.6Q110 147.6 114 147.6H186Q190 147.6 190 151.6V250Z" fill="#8ce5c7"/>
+  <text x="150.0" y="139.6" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="middle">16</text>
+  <text x="150.0" y="270" fill="#9db1b6" font-size="12.5" text-anchor="middle">0–30 days</text>
+  <path d="M240 250V113.2Q240 109.2 244 109.2H316Q320 109.2 320 113.2V250Z" fill="#8ce5c7"/>
+  <text x="280.0" y="101.2" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="middle">22</text>
+  <text x="280.0" y="270" fill="#9db1b6" font-size="12.5" text-anchor="middle">31–90 days</text>
+  <path d="M370 250V177.2Q370 173.2 374 173.2H446Q450 173.2 450 177.2V250Z" fill="#ff8070"/>
+  <text x="410.0" y="165.2" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="middle">12</text>
+  <text x="410.0" y="270" fill="#9db1b6" font-size="12.5" text-anchor="middle">91–180 days</text>
+  <path d="M500 250V222.0Q500 218.0 504 218.0H576Q580 218.0 580 222.0V250Z" fill="#ff8070"/>
+  <text x="540.0" y="210.0" fill="#edf6f5" font-size="14" font-weight="800" text-anchor="middle">5</text>
+  <text x="540.0" y="270" fill="#9db1b6" font-size="12.5" text-anchor="middle">Over 180 days</text>
+  <text x="475" y="292" fill="#ff8070" font-size="12.5" font-weight="700" text-anchor="middle">▲ older than the 90-day policy: 17</text>
+  <text x="690" y="96" fill="#edf6f5" font-size="24" font-weight="800">55</text>
+  <text x="690" y="116" fill="#9db1b6" font-size="12.5">open exceptions</text>
+  <text x="690" y="148" fill="#edf6f5" font-size="24" font-weight="800">7</text>
+  <text x="690" y="168" fill="#9db1b6" font-size="12.5">past their expiry date</text>
+  <text x="690" y="200" fill="#edf6f5" font-size="24" font-weight="800">9</text>
+  <text x="690" y="220" fill="#9db1b6" font-size="12.5">on internet-facing assets</text>
+  <text x="690" y="252" fill="#edf6f5" font-size="24" font-weight="800">100%</text>
+  <text x="690" y="272" fill="#9db1b6" font-size="12.5">signed by a named business owner</text>
+  <text x="28" y="330" fill="#9db1b6" font-size="13">Exceptions are risk the business chose to carry. The board should see how much, for how long, and who signed.</text>
+</svg>

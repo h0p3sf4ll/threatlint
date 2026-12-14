@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 378" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Exposure-days on internet-facing critical and high findings, example data</title>
+  <desc id="d">Column chart of example data for July to December 2026, exposure-days on internet-facing critical and high findings, with the known-exploited part below. July 5,400 (KEV 620). August 5,100 (540). September 4,900 (610). October 4,200 (380). November 3,500 (240). December 2,900 (110).</desc>
+  <rect width="960" height="378" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 6 · EXPOSURE-DAYS ON INTERNET-FACING CRITICAL AND HIGH · EXAMPLE DATA, 2026</text>
+  <path d="M80 270.0H930" stroke="#4b6a73" stroke-width="1.5"/>
+  <text x="70" y="274.0" fill="#9db1b6" font-size="12" text-anchor="end">0</text>
+  <path d="M80 208.3H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="70" y="212.3" fill="#9db1b6" font-size="12" text-anchor="end">2,000</text>
+  <path d="M80 146.7H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="70" y="150.7" fill="#9db1b6" font-size="12" text-anchor="end">4,000</text>
+  <path d="M80 85.0H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="70" y="89.0" fill="#9db1b6" font-size="12" text-anchor="end">6,000</text>
+  <path d="M110 270V107.5Q110 103.5 114 103.5H186Q190 103.5 190 107.5V270Z" fill="#8ce5c7"/>
+  <text x="150.0" y="95.5" fill="#edf6f5" font-size="13.5" font-weight="800" text-anchor="middle">5,400</text>
+  <text x="150.0" y="290" fill="#9db1b6" font-size="12.5" text-anchor="middle">Jul</text>
+  <text x="150.0" y="320" fill="#edf6f5" font-size="13" font-weight="700" text-anchor="middle">620</text>
+  <path d="M245 270V116.8Q245 112.8 249 112.8H321Q325 112.8 325 116.8V270Z" fill="#8ce5c7"/>
+  <text x="285.0" y="104.8" fill="#edf6f5" font-size="13.5" font-weight="800" text-anchor="middle">5,100</text>
+  <text x="285.0" y="290" fill="#9db1b6" font-size="12.5" text-anchor="middle">Aug</text>
+  <text x="285.0" y="320" fill="#edf6f5" font-size="13" font-weight="700" text-anchor="middle">540</text>
+  <path d="M380 270V122.9Q380 118.9 384 118.9H456Q460 118.9 460 122.9V270Z" fill="#8ce5c7"/>
+  <text x="420.0" y="110.9" fill="#edf6f5" font-size="13.5" font-weight="800" text-anchor="middle">4,900</text>
+  <text x="420.0" y="290" fill="#9db1b6" font-size="12.5" text-anchor="middle">Sep</text>
+  <text x="420.0" y="320" fill="#edf6f5" font-size="13" font-weight="700" text-anchor="middle">610</text>
+  <path d="M515 270V144.5Q515 140.5 519 140.5H591Q595 140.5 595 144.5V270Z" fill="#8ce5c7"/>
+  <text x="555.0" y="132.5" fill="#edf6f5" font-size="13.5" font-weight="800" text-anchor="middle">4,200</text>
+  <text x="555.0" y="290" fill="#9db1b6" font-size="12.5" text-anchor="middle">Oct</text>
+  <text x="555.0" y="320" fill="#edf6f5" font-size="13" font-weight="700" text-anchor="middle">380</text>
+  <path d="M650 270V166.1Q650 162.1 654 162.1H726Q730 162.1 730 166.1V270Z" fill="#8ce5c7"/>
+  <text x="690.0" y="154.1" fill="#edf6f5" font-size="13.5" font-weight="800" text-anchor="middle">3,500</text>
+  <text x="690.0" y="290" fill="#9db1b6" font-size="12.5" text-anchor="middle">Nov</text>
+  <text x="690.0" y="320" fill="#edf6f5" font-size="13" font-weight="700" text-anchor="middle">240</text>
+  <path d="M785 270V184.6Q785 180.6 789 180.6H861Q865 180.6 865 184.6V270Z" fill="#8ce5c7"/>
+  <text x="825.0" y="172.6" fill="#edf6f5" font-size="13.5" font-weight="800" text-anchor="middle">2,900</text>
+  <text x="825.0" y="290" fill="#9db1b6" font-size="12.5" text-anchor="middle">Dec</text>
+  <text x="825.0" y="320" fill="#edf6f5" font-size="13" font-weight="700" text-anchor="middle">110</text>
+  <text x="24" y="320" fill="#9db1b6" font-size="12">KEV</text>
+  <path d="M24 328H930" stroke="#1d3a47" stroke-width="1"/>
+  <text x="28" y="356" fill="#9db1b6" font-size="13">Exposure-days = for each open internet-facing critical or high, the days it was open that month, summed. KEV row: the known-exploited part.</text>
+</svg>

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 316" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Trusted software inputs across production workloads, example data</title>
+  <desc id="d">Horizontal bar chart of example data for December 2026, share of production workloads, each against an 80% target. On an approved minimal base image: 58%, below target. Image rebuilt in the last 30 days: 64%, below. SBOM attached: 81%, at target. Signed provenance verified at deploy: 47%, below.</desc>
+  <rect width="960" height="316" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 8 · TRUSTED SOFTWARE INPUTS, PRODUCTION WORKLOADS · EXAMPLE DATA, DECEMBER 2026</text>
+  <path d="M330.0 66V244" stroke="#4b6a73" stroke-width="1.5"/>
+  <text x="330.0" y="262" fill="#9db1b6" font-size="12" text-anchor="middle">0%</text>
+  <path d="M427.5 66V244" stroke="#1d3a47" stroke-width="1"/>
+  <text x="427.5" y="262" fill="#9db1b6" font-size="12" text-anchor="middle">25%</text>
+  <path d="M525.0 66V244" stroke="#1d3a47" stroke-width="1"/>
+  <text x="525.0" y="262" fill="#9db1b6" font-size="12" text-anchor="middle">50%</text>
+  <path d="M622.5 66V244" stroke="#1d3a47" stroke-width="1"/>
+  <text x="622.5" y="262" fill="#9db1b6" font-size="12" text-anchor="middle">75%</text>
+  <path d="M720.0 66V244" stroke="#1d3a47" stroke-width="1"/>
+  <text x="720.0" y="262" fill="#9db1b6" font-size="12" text-anchor="middle">100%</text>
+  <path d="M330 78H552.2Q556.2 78 556.2 82V100Q556.2 104 552.2 104H330Z" fill="#ff8070"/>
+  <path d="M642.0 73V109" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="96" fill="#edf6f5" font-size="14" font-weight="700">On an approved minimal base image</text>
+  <text x="745" y="96" fill="#edf6f5" font-size="14" font-weight="800">58%</text>
+  <text x="793" y="96" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 80%</text>
+  <path d="M330 122H575.6Q579.6 122 579.6 126V144Q579.6 148 575.6 148H330Z" fill="#ff8070"/>
+  <path d="M642.0 117V153" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="140" fill="#edf6f5" font-size="14" font-weight="700">Image rebuilt in the last 30 days</text>
+  <text x="745" y="140" fill="#edf6f5" font-size="14" font-weight="800">64%</text>
+  <text x="793" y="140" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 80%</text>
+  <path d="M330 166H641.9Q645.9 166 645.9 170V188Q645.9 192 641.9 192H330Z" fill="#8ce5c7"/>
+  <path d="M642.0 161V197" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="184" fill="#edf6f5" font-size="14" font-weight="700">SBOM attached to the image</text>
+  <text x="745" y="184" fill="#edf6f5" font-size="14" font-weight="800">81%</text>
+  <text x="793" y="184" fill="#9db1b6" font-size="12.5" font-weight="700">✓ at 80% target</text>
+  <path d="M330 210H509.3Q513.3 210 513.3 214V232Q513.3 236 509.3 236H330Z" fill="#ff8070"/>
+  <path d="M642.0 205V241" stroke="#edf6f5" stroke-width="2.5"/>
+  <text x="24" y="228" fill="#edf6f5" font-size="14" font-weight="700">Signed provenance verified at deploy</text>
+  <text x="745" y="228" fill="#edf6f5" font-size="14" font-weight="800">47%</text>
+  <text x="793" y="228" fill="#ff8070" font-size="12.5" font-weight="700">▲ below 80%</text>
+  <text x="28" y="294" fill="#9db1b6" font-size="13">White tick = 80% target. Approved-image workloads average 0.4 open critical/high each; the rest average 11.2.</text>
+</svg>
