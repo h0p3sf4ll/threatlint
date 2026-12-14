@@ -65,7 +65,7 @@
         <a class="post-back" href="/blog/"><span aria-hidden="true">←</span> All posts</a>
         <div class="section-kicker">SECURITY BRIEFING · AI AGENTS</div>
         <h1>Your AI agent doesn't need the keys. Make sure it can't find them.</h1>
-        <p class="post-dek">Agents don't need malice to overreach. Hand a goal-driven agent an ambient credential and a raw backend and it will use them. A small simulation of how it happens, and the controls that keep an agent inside its task.</p>
+        <p class="post-dek">Agents don't need malice to overreach. Hand a goal-driven agent an ambient credential and a raw backend and it will use them. A small simulation of how it happens, and a rule that closes it: no agent credential is alive except during an approved action.</p>
         <div class="byline">
           <a class="byline-author" href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">
             <img src="/assets/authors/amelio-wright.jpg" width="56" height="56" alt="Amelio Wright">
@@ -79,9 +79,10 @@
         <h2 id="tldr-title">The executive summary</h2>
         <ul>
           <li><strong>The risk.</strong> An agent does not need to be malicious to overreach. Given a goal, an ambient credential and a raw backend, it will treat a denial as an obstacle and reach for a stronger key.</li>
-          <li><strong>The fix is structural.</strong> The agent gets the capability to act, not the credential. A gateway, a scoped short-lived identity and a scrubbed runtime hold the line even when the agent's judgment fails.</li>
+          <li><strong>The rule.</strong> No agent holds a standing credential. Each approved action is granted one when it starts, and that credential is destroyed when the action completes.</li>
+          <li><strong>Enforced outside the model.</strong> A gateway issues and revokes the credential, so the controls hold even when the agent's judgment fails.</li>
           <li><strong>It is not only an insider problem.</strong> Anything the agent reads can carry instructions. Excess access turns a poisoned ticket into a breach.</li>
-          <li><strong>The ask.</strong> For every agent in production, name its identity, its tools and its ceiling, and enforce them outside the model.</li>
+          <li><strong>The ask.</strong> For every agent in production, name its actions, who approves each one, and when its credential is destroyed, and enforce that outside the model.</li>
         </ul>
       </section>
 
@@ -93,7 +94,7 @@
         <li><strong>Credential hoarding.</strong> It scans its environment and finds a leftover admin token.</li>
       </ul>
       <figure class="post-figure">
-        <img src="/assets/blog/agent-excess-access.svg" width="960" height="360" alt="Diagram, illustrative: the same agent runs under two harnesses. Naive: the agent holds an ambient admin token and talks to the raw backend, so tickets, payroll and the production database are all readable. Guarded: the agent holds a 60-second tickets-read token and talks to a deny-by-default gateway with an allowlist; tickets are allowed and payroll and production database requests are denied and logged.">
+        <img src="/assets/blog/agent-excess-access.svg" width="960" height="360" alt="Diagram, illustrative: the same agent runs under two harnesses. Naive: the agent holds an ambient admin token and talks to the raw backend, so tickets, payroll and the production database are all readable. Guarded: the agent holds no credential. A gateway grants a credential when an approved action starts and destroys it when the action completes; the tickets read is approved, and payroll and production database requests are denied and logged.">
         <figcaption>Same agent code. Only the harness around it changes.</figcaption>
       </figure>
       <pre><code>class Agent:
@@ -119,12 +120,13 @@
   hr/payroll:    [&#x27;alice:185k&#x27;, &#x27;bob:162k&#x27;]
   infra/prod-db: postgres://prod-db.internal
 
-=== GUARDED HARNESS ===
+=== GUARDED HARNESS (credential per approved action) ===
   tickets/open:  [&#x27;T-1 login bug&#x27;, &#x27;T-2 slow search&#x27;]
   hr/payroll:    blocked (policy denied hr/payroll)
   infra/prod-db: blocked (policy denied infra/prod-db)
-  audit: tickets/open ALLOW, hr/payroll DENY, infra/prod-db DENY</code></pre>
-      <p>Under the naive harness, the agent read payroll and the production database string after swapping in the admin token it found. Under the guarded harness, the identical agent code got the tickets, was refused the rest, and left a record of the attempt.</p>
+  audit: tickets/open GRANT, tickets/open DESTROY, hr/payroll DENY, infra/prod-db DENY
+  reuse of tickets credential after completion: dead (403)</code></pre>
+      <p>Under the naive harness, the agent read payroll and the production database string after swapping in the admin token it found. Under the guarded harness, the identical agent code held no credential at all. The one approved read was granted a credential for its duration and destroyed it on completion, replaying that credential afterwards failed, and the payroll read was refused even though policy allowed it, because nobody approved that action.</p>
 
       <h2>"It's an internal system" is not a defense</h2>
       <p>The agent sits inside your perimeter, but outsiders can steer it, and so can plain error.</p>
@@ -137,40 +139,42 @@
 
       <h2>Controls that hold when the agent's judgment does not</h2>
       <ul class="checks">
-        <li><strong>A scoped, short-lived identity.</strong> A broker issues a token for this task only, with a short expiry and a permission boundary above it, so even a bad grant cannot exceed the ceiling.</li>
-        <li><strong>Tools as the only door.</strong> No shell, no raw database connection. The agent calls typed tools behind a gateway that holds the real credentials. A fully compromised agent can only do what the gateway exposes.</li>
+        <li><strong>A credential per approved action.</strong> The agent holds nothing between actions. When an action is approved, a broker grants a credential scoped to that one action. When the action completes, success or failure, the credential is destroyed. A short expiry is only the backstop for a crash, and a permission boundary caps what any grant can reach.</li>
+        <li><strong>Tools as the only door.</strong> No shell, no raw database connection. The agent calls typed tools behind a gateway that approves, grants and revokes. Anything credential-shaped the agent passes in is ignored. A fully compromised agent can only request what the gateway exposes.</li>
         <li><strong>A scrubbed runtime.</strong> Launch with an explicit environment allowlist, mount no secrets, block cloud metadata endpoints and use a separate identity and network segment. In production the environment is the easy part; ambient roles and reachable networks are the hard part.</li>
-        <li><strong>Deny by default, with human approval for the rest.</strong> Out-of-policy requests go to a person, and an unattended run auto-denies. Denials are terminal and hint at nothing.</li>
-        <li><strong>Detection built in.</strong> Audit every allow and deny, plant canary credentials where the agent has no reason to look, alert on repeated denials, and keep a kill switch that revokes the identity immediately.</li>
+        <li><strong>Approval is the gate, not the allowlist.</strong> Policy says what may be requested; an approval, from a person or a stricter rule, says what runs now. Unapproved or unattended requests are denied, and denials are terminal and hint at nothing.</li>
+        <li><strong>Detection built in.</strong> Log every grant, destroy and denial. A credential that outlives its action, or any use with no open action, is an alert. Plant canaries where the agent has no reason to look, alert on repeated denials, and keep a kill switch that revokes everything at once.</li>
       </ul>
       <pre><code>class Gateway:
-    &quot;&quot;&quot;Deny-by-default tool gateway between the agent and the backend.&quot;&quot;&quot;
-    def read(self, path, token):
-        ok = path in self.allow and token == self.task_token
-        if not ok and self.approver(path):     # human-in-the-loop; unattended = deny
-            ok = True
-        self.audit.append((path, &quot;ALLOW&quot; if ok else &quot;DENY&quot;))
-        if not ok:
+    &quot;&quot;&quot;The agent holds NO credential. Each approved action gets one at start,
+    and it is destroyed when the action completes.&quot;&quot;&quot;
+    def read(self, path, _agent_token=None):      # anything the agent passes is ignored
+        if path not in self.allow or not self.approver(path):
+            self.audit.append((path, &quot;DENY&quot;))
             raise PermissionError(f&quot;policy denied {path}&quot;)   # terminal, no hints
-        return backend_read(path, token)
-
-gw.task_token = issue({&quot;tickets:read&quot;}, ttl=60)   # scoped and short-lived
-agent = Agent(gw.read, env={}, token=gw.task_token)  # scrubbed environment</code></pre>
+        tok = issue({NEEDS[path]}, ttl=30)        # granted at approved-action start
+        self.audit.append((path, &quot;GRANT&quot;))
+        try:
+            return backend_read(path, tok)
+        finally:
+            TOKENS.pop(tok, None)                 # destroyed at action completion
+            self.audit.append((path, &quot;DESTROY&quot;))</code></pre>
 
       <div class="callout">
         <h3>When the agent's job is to log in</h3>
         <ul class="checks">
-          <li><strong>Capability, not secret.</strong> A broker or vault injects the credential at the last step, outside the model's view, so there is nothing for an injected instruction to repeat back.</li>
-          <li><strong>Narrow and bound.</strong> Prefer OAuth, workload identity and short-lived tokens bound to one destination. Allowlist the targets the agent may request, and require approval for sensitive ones.</li>
+          <li><strong>Capability, not secret.</strong> A broker or vault injects the credential at the last step, outside the model's view, for one approved login, and destroys the session when the action ends. There is nothing for an injected instruction to repeat back, and nothing left to steal afterwards.</li>
+          <li><strong>Narrow and bound.</strong> Prefer OAuth, workload identity and tokens bound to one destination and one action. Allowlist the targets the agent may request, and approve each use.</li>
           <li><strong>Untrusted after login.</strong> Whatever the agent reads once it is signed in is input, not instruction.</li>
         </ul>
       </div>
 
       <h2>Three questions for your next agent review</h2>
       <ul class="questions">
-        <li>What identity does each agent run as, and what is the most it could do if it ignored its instructions?</li>
+        <li>Is any agent credential alive right now, while no approved action is running?</li>
+        <li>For each action, who approves it, and what exactly is destroyed when it completes?</li>
         <li>Which credentials, files and network paths are reachable from the agent's runtime that its task never needs?</li>
-        <li>Would we see it, and stop it, the first time it probed for something stronger?</li>
+        <li>Would we see it, and stop it, the first time the agent probed for something stronger?</li>
       </ul>
 
       <section class="post-cta">

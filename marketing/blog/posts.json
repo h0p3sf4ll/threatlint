@@ -17,7 +17,7 @@
       "author": "amelio-wright",
       "readMinutes": 5,
       "title": "Your AI agent doesn't need the keys. Make sure it can't find them.",
-      "summary": "A goal-driven agent with an ambient credential will use it. A small simulation shows how an agent ends up with more access than its task needs, and the identity, gateway and approval controls that keep it inside the task.",
+      "summary": "A goal-driven agent with an ambient credential will use it. A small simulation shows how an agent ends up with more access than its task needs, and the rule that closes it: a credential granted when an approved action starts and destroyed when it completes.",
       "image": { "src": "/assets/blog/agent-excess-access.svg", "width": 960, "height": 360 }
     },
     {

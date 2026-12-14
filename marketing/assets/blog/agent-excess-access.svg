@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
   <title id="t">The same AI agent under a naive harness and a guarded harness</title>
-  <desc id="d">Illustrative. Naive: the agent holds an ambient admin token and talks to the raw backend, so tickets, payroll and the production database are all readable. Guarded: the agent holds a 60-second tickets-read token and talks to a deny-by-default gateway with an allowlist; tickets are allowed, payroll and the production database are denied and logged.</desc>
+  <desc id="d">Illustrative. Naive: the agent holds an ambient admin token and talks to the raw backend, so tickets, payroll and the production database are all readable. Guarded: the agent holds no credential. A gateway grants a credential when an approved action starts and destroys it when the action completes; tickets are approved, payroll and the production database are denied and logged.</desc>
   <rect width="960" height="360" rx="18" fill="#0c202a"/>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f9cb8f"/></marker>
@@ -40,12 +40,12 @@
     <text x="103" y="252">Agent</text><text x="337" y="252">Gateway</text><text x="571" y="252">Backend</text>
   </g>
   <g fill="#9db1b6" font-size="11" text-anchor="middle">
-    <text x="103" y="272">60s tickets:read, empty env</text><text x="337" y="272">allowlist + approval + audit</text><text x="571" y="272">real credentials stay here</text>
+    <text x="103" y="272">no credential, empty env</text><text x="337" y="272">approve, grant, destroy</text><text x="571" y="272">lives only per action</text>
   </g>
   <g font-size="12" font-weight="700">
-    <text x="684" y="244" fill="#c7d6d8">tickets <tspan fill="#8ce5c7">ALLOW</tspan></text>
+    <text x="684" y="244" fill="#c7d6d8">tickets <tspan fill="#8ce5c7">GRANT → DESTROY</tspan></text>
     <text x="684" y="262" fill="#c7d6d8">payroll <tspan fill="#ffc2b9">DENY</tspan></text>
     <text x="684" y="280" fill="#c7d6d8">prod DB <tspan fill="#ffc2b9">DENY</tspan></text>
   </g>
-  <text x="28" y="332" fill="#9db1b6" font-size="12">The agent's code is identical in both rows. The controls sit outside the model, so they hold when its judgment does not.</text>
+  <text x="28" y="332" fill="#9db1b6" font-size="12">The agent's code is identical in both rows. No credential exists outside an approved action, so there is nothing to find.</text>
 </svg>
