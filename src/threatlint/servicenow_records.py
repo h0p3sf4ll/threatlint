@@ -63,6 +63,28 @@ def flatten(
     return {name: value for name, value in fields.items() if value}
 
 
+# What a writer compares between its first read of an AVIT and the read it repeats, under the record lock,
+# just before closing it: a difference means another writer changed the record in between.
+FRESHNESS_FIELDS = ("state", "substate", "sys_updated_on")
+
+
+def is_closed_state(state: str, closed_value: str = "3") -> bool:
+    """Whether a stored AVIT state, as its value or its display value, means closed."""
+    text = str(state or "").strip()
+    return text == str(closed_value) or text.lower().startswith("closed")
+
+
+def record_changes(
+    before: dict[str, str], after: dict[str, str], fields: tuple[str, ...] = FRESHNESS_FIELDS
+) -> list[tuple[str, str, str]]:
+    """(field, earlier value, current value) for each freshness field that differs between two reads."""
+    return [
+        (name, before.get(name, ""), after.get(name, ""))
+        for name in fields
+        if before.get(name, "") != after.get(name, "")
+    ]
+
+
 def in_code_security_view(item: dict) -> bool:
     """Prefer the evaluated view rule; fall back to the SCM fields only when unknown."""
     if item.get("in_view") is not None:

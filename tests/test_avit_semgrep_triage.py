@@ -288,3 +288,75 @@ def test_incomplete_scope_never_queries_or_mutates(home, field):
     with pytest.raises(ResolveError, match="exact repository"):
         ignore(lambda *args, **kwargs: pytest.fail("No incomplete-scope request"), **{field: ""})
     assert not (home / "triage").exists()
+
+
+# ── Freshness: a finding another writer already triaged is skipped, not an error ─────────────────────────────────
+
+
+def test_already_ignored_targets_say_so_and_send_no_write(home, capsys):
+    def query(path, token, *, body=None):
+        assert body is None
+        page = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0]
+        return {"findings": [row(status="ignored")] if page == "0" else []}
+
+    assert ignore(query) == 0
+    assert (
+        "  ✓ Semgrep #1 already ignored; no triage write needed for it\n" in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("status", ["fixed", "reviewing", "provisionally_ignored", ""])
+def test_a_finding_another_writer_moved_out_of_open_is_skipped_with_a_line(home, capsys, status):
+    def query(path, token, *, body=None):
+        assert body is None, "no triage write for a finding another writer changed"
+        page = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0]
+        return {"findings": [row(status=status)] if page == "0" else []}
+
+    assert ignore(query) == 0
+    assert (
+        f"  ! Semgrep #1 is {status or 'without a status'}, not open: another writer changed it after it was "
+        "matched, so Threatlint skipped it and sent no triage write for it\n"
+    ) in capsys.readouterr().out
+    [audit] = audits(home)
+    assert audit["status"] == "skipped_changed" and "submitted_ids" not in audit
+    assert audit["changed"] == [{"id": 1, "status": status}]
+
+
+def test_only_the_findings_still_open_are_written_and_verified(home, capsys):
+    posted, state = [], {1: "open", 2: "reviewing", 3: "ignored"}
+
+    def query(path, token, *, body=None):
+        if body is not None:
+            posted.append(body)
+            state[1] = "ignored"
+            return {"num_triaged": 1, "triaged_issues": [1]}
+        page = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["page"][0]
+        rows = [row(identifier, status) for identifier, status in state.items()]
+        return {"findings": rows if page == "0" else []}
+
+    count = triage.ignore(
+        "synthetic",
+        "deployment",
+        "sast",
+        [3, 2, 1],
+        "reviewed FP",
+        repository=REPOSITORY,
+        ref="feature",
+        rule="r",
+        query=query,
+    )
+    assert count == 1 and [body["issue_ids"] for body in posted] == [[1]]
+    out = capsys.readouterr().out
+    assert "✓ Semgrep #3 already ignored" in out and "! Semgrep #2 is reviewing, not open" in out
+    [audit] = audits(home)
+    assert audit["status"] == "verified" and audit["verified_ids"] == [1, 3]
+    assert audit["changed"] == [{"id": 2, "status": "reviewing"}]
+
+
+def test_a_requested_finding_missing_from_the_scope_is_still_an_error(home):
+    def query(path, token, *, body=None):
+        assert body is None
+        return {"findings": []}
+
+    with pytest.raises(ResolveError, match="not open/ignored in the exact repository"):
+        ignore(query)

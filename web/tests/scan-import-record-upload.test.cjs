@@ -9,6 +9,7 @@
  * nothing reaches the network. The ServiceNow connection is the profile's saved one, set through the
  * THREATLINT_SNOW_* variables.
  */
+require('node:v8').setFlagsFromString('--expose-gc');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -34,6 +35,9 @@ const scan = require('../lib/scan-import.cjs');
 const { createStore } = require('../lib/store.cjs');
 const onePager = require('../lib/one-pager.cjs');
 const { registerScanImportRoutes } = require('../lib/routes/scan-import.cjs');
+const { createClaims, claimKey } = require('../lib/review-claims.cjs');
+const { createUpdateLane } = require('../lib/concurrency.cjs');
+const { createManualWrites } = require('../lib/manual-writes.cjs');
 
 after(() => {
   for (const name of ENV_NAMES) {
@@ -164,9 +168,10 @@ function savedReview(root) {
 
 /**
  * The import runner on a private store, a fake ServiceNow, and the events it sends. `report: false`
- * gives a report store that no longer finds the saved report.
+ * gives a report store that no longer finds the saved report; `manualWrites` is the Workbench's
+ * (manual-writes.cjs), its review-set claims and update lane, when a scenario needs them.
  */
-function runner(t, { report = true } = {}) {
+function runner(t, { report = true, manualWrites } = {}) {
   const root = fs.mkdtempSync(path.join(SANDBOX, 'store-'));
   const review = savedReview(root);
   const reports = {
@@ -179,6 +184,7 @@ function runner(t, { report = true } = {}) {
     store: createStore(root),
     reports,
     integrations: { fetchImpl: snow.fetchImpl },
+    manualWrites,
   });
   const events = [];
   imports.subscribe(event => events.push(event));
@@ -1174,5 +1180,219 @@ describe('Feature: a stop never leaves the automatic upload running or stuck', (
     await imports.upload(id, { confirm: true });
     await imports.idle();
     assert.equal(imports.get(id).upload.state, 'succeeded');
+  });
+});
+
+async function until(condition, what) {
+  const deadline = Date.now() + 5000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+/** A set's update holding the update lane until the returned function lets it go. */
+async function holdLane(lane) {
+  let release;
+  const held = lane(() => new Promise(resolve => (release = resolve)));
+  await until(() => lane.active === 1 && release, 'the set update to hold the lane');
+  return async () => {
+    release();
+    await held;
+  };
+}
+
+/** Set 3 (a review set) reviewing and updating `numbers` on the fake instance. */
+function holding(claims, numbers) {
+  const member = claims.join({ runId: 'set-3', name: 'Set 3' });
+  for (const number of numbers) assert.equal(member.claim(claimKey(INSTANCE, number)).owned, true);
+  return member;
+}
+
+// An upload is a write outside review sets (manual-writes.cjs): a record a set holds is not written,
+// and every write waits for the update lane every set's ServiceNow update takes.
+describe('Feature: an upload to a record respects review sets and the update lane', () => {
+  it('Scenario: Given Set 3 is updating the import’s ISST, when the import finishes, then nothing is sent, the record fails with the 409 naming Set 3, and a retry once the set finishes uploads it', async t => {
+    const claims = createClaims();
+    const manualWrites = createManualWrites({ claims, lane: createUpdateLane() });
+    const set = holding(claims, [ISST]);
+    const { imports, snow } = runner(t, { manualWrites });
+    const job = await imported(imports, { number: ISST });
+    assert.equal(job.status, 'done', 'a refused upload never fails the import');
+    assert.deepEqual(snow.calls, [], 'nothing is sent to a record a set holds');
+    const [record] = job.upload.records;
+    const held = `Set 3 is updating ${ISST}; try again when it finishes.`;
+    assert.deepEqual([job.upload.state, record.state, record.message], ['failed', 'failed', held]);
+    assert.equal(job.upload.message, `Not uploaded to ${ISST}: ${held}`);
+    assert.equal(job.upload.retryable, true);
+    set.leave();
+    await imports.upload(job.id, { confirm: true });
+    await imports.idle();
+    const retried = imports.get(job.id);
+    assert.deepEqual([retried.upload.state, retried.upload.attempts], ['succeeded', 2]);
+  });
+
+  it('Scenario: Given a mapping to two AVITs and Set 3 holds one, when the import finishes, then the other is uploaded and the held one fails naming Set 3', async t => {
+    const claims = createClaims();
+    const manualWrites = createManualWrites({ claims, lane: createUpdateLane() });
+    holding(claims, [AVIT2]);
+    const { imports, snow } = runner(t, { manualWrites });
+    const job = await imported(imports, { avit: `FR-001=${AVIT}\nFR-002=${AVIT2}` });
+    assert.deepEqual(
+      job.upload.records.map(record => [record.number, record.state]),
+      [
+        [AVIT, 'succeeded'],
+        [AVIT2, 'failed'],
+      ],
+    );
+    assert.equal(
+      job.upload.records[1].message,
+      `Set 3 is updating ${AVIT2}; try again when it finishes.`,
+    );
+    assert.ok(
+      snow.calls.every(call => !String(call.url).includes(AVIT2)),
+      'no request names the held AVIT',
+    );
+  });
+
+  it('Scenario: Given a set update holds the update lane, when the import finishes, then the upload waits its turn without a request and goes through once the lane frees', async t => {
+    const lane = createUpdateLane();
+    const manualWrites = createManualWrites({ claims: createClaims(), lane });
+    const release = await holdLane(lane);
+    const { imports, snow } = runner(t, { manualWrites });
+    const created = await imports.create({
+      filename: 'invicti.json',
+      content: INVICTI,
+      fields: { number: ISST },
+    });
+    await until(() => lane.queued === 1, 'the upload to wait in the update lane');
+    assert.deepEqual(snow.calls, [], 'nothing is sent while a set update holds the lane');
+    assert.equal(imports.get(created.job.id).upload.state, 'uploading');
+    await release();
+    await created.done;
+    await imports.idle();
+    assert.equal(imports.get(created.job.id).upload.state, 'succeeded');
+  });
+
+  // The upload runs after the import leaves admission: an upload waiting for the lane holds no import
+  // slot, so imports that need no lane are triaged meanwhile. Eight is the most slots an import runner has.
+  it('Scenario: Given eight finished imports whose uploads wait in the update lane, when an import that names no record is added, then it is triaged and done while they wait', async t => {
+    const lane = createUpdateLane();
+    const manualWrites = createManualWrites({ claims: createClaims(), lane });
+    const release = await holdLane(lane);
+    t.after(release);
+    const { imports } = runner(t, { manualWrites });
+    for (let index = 0; index < 8; index += 1)
+      await imports.create({
+        filename: 'invicti.json',
+        content: INVICTI,
+        fields: { number: ISST },
+      });
+    await until(() => lane.queued === 8, 'eight uploads to wait in the update lane');
+    const plain = await imported(imports, {});
+    assert.equal(plain.status, 'done');
+    assert.equal(lane.queued, 8, 'the uploads are still waiting');
+    await release();
+    await imports.idle();
+    assert.ok(
+      imports.list().every(job => !job.upload || job.upload.state === 'succeeded'),
+      'every waiting upload went through once the lane freed',
+    );
+  });
+
+  // A waiting upload keeps only its job: the parsed upload belongs to triage, which has ended. Each
+  // import below carries 4 MB that a retained parse would keep, 80 MB in all.
+  it('Scenario: Given twenty large imports whose uploads wait in the update lane, when the heap is measured, then their parsed uploads have been let go', async t => {
+    const gc = require('node:vm').runInNewContext('gc');
+    const heap = () => {
+      gc();
+      gc();
+      return process.memoryUsage().heapUsed / 1048576;
+    };
+    const large = (() => {
+      const document = JSON.parse(INVICTI);
+      document.Padding = 'x'.repeat(4 * 1048576);
+      return Buffer.from(JSON.stringify(document));
+    })();
+    const lane = createUpdateLane();
+    const manualWrites = createManualWrites({ claims: createClaims(), lane });
+    const release = await holdLane(lane);
+    t.after(release);
+    const { imports } = runner(t, { manualWrites });
+    await imported(imports, {});
+    const before = heap();
+    for (let index = 0; index < 20; index += 1)
+      await imports.create({ filename: 'large.json', content: large, fields: { number: ISST } });
+    await until(() => lane.queued === 20, 'twenty uploads to wait in the update lane');
+    const grown = heap() - before;
+    assert.ok(grown < 30, `the heap grew by ${Math.round(grown)} MB while the uploads waited`);
+  });
+
+  it('Scenario: Given an upload waiting in the update lane, when its report is deleted before its turn, then the record fails at the upload-report step with report_unavailable and nothing is sent', async t => {
+    const lane = createUpdateLane();
+    const manualWrites = createManualWrites({ claims: createClaims(), lane });
+    const release = await holdLane(lane);
+    const { imports, snow, reports } = runner(t, { manualWrites });
+    const created = await imports.create({
+      filename: 'invicti.json',
+      content: INVICTI,
+      fields: { number: ISST },
+    });
+    await until(() => lane.queued === 1, 'the upload to wait in the update lane');
+    reports.find = () => null;
+    await release();
+    await imports.idle();
+    const [record] = imports.get(created.job.id).upload.records;
+    assert.deepEqual(
+      [record.state, record.step, record.code],
+      ['failed', 'upload-report', 'report_unavailable'],
+    );
+    assert.deepEqual(snow.calls, []);
+  });
+
+  it('Scenario: Given an upload waiting in the update lane, when the runner closes, then it leaves the lane, nothing is sent, and the upload is interrupted', async t => {
+    const lane = createUpdateLane();
+    const manualWrites = createManualWrites({ claims: createClaims(), lane });
+    const release = await holdLane(lane);
+    t.after(release);
+    const { imports, snow } = runner(t, { manualWrites });
+    const created = await imports.create({
+      filename: 'invicti.json',
+      content: INVICTI,
+      fields: { number: SCTASK },
+    });
+    await until(() => lane.queued === 1, 'the upload to wait in the update lane');
+    await imports.close();
+    assert.equal(lane.queued, 0, 'the stopped upload left the lane');
+    const job = imports.get(created.job.id);
+    assert.deepEqual(
+      [job.status, job.upload.state, job.upload.message, job.upload.retryable],
+      ['done', 'failed', INTERRUPTED, true],
+    );
+    assert.deepEqual(snow.calls, []);
+  });
+
+  it('Scenario: Given Set 3 is updating an SCTASK, when the import is posted to it, then the 409 answers, nothing is sent, and job.upload records the refusal on that record', async t => {
+    const claims = createClaims();
+    const manualWrites = createManualWrites({ claims, lane: createUpdateLane() });
+    const { imports, snow } = runner(t, { manualWrites });
+    const job = await imported(imports, {});
+    holding(claims, [SCTASK]);
+    const error = await imports.post(job.id, { confirm: true, number: SCTASK }).then(
+      () => assert.fail('the post is refused'),
+      failure => failure,
+    );
+    const held = `Set 3 is updating ${SCTASK}; try again when it finishes.`;
+    assert.deepEqual(
+      [error.status, error.code, error.message],
+      [409, 'record_in_review_set', held],
+    );
+    assert.deepEqual(snow.calls, []);
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [posted.upload.trigger, posted.upload.state, posted.upload.records[0].number],
+      ['manual', 'failed', SCTASK],
+    );
+    assert.equal(posted.upload.records[0].message, held);
   });
 });

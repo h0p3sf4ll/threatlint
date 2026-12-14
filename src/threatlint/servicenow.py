@@ -20,7 +20,7 @@ import urllib.request
 
 from threatlint import servicenow_checkout, servicenow_cli, servicenow_markdown, servicenow_records
 from threatlint import org_config, servicenow_credentials, tls
-from threatlint.kernel import transport
+from threatlint.kernel import record_lock, transport
 from threatlint.servicenow_credentials import client_parameters, saved_config
 from threatlint.servicenow_checkout import _ADO_NAME, _ADO_ORG, _BRANCH, _GH_NAME
 from threatlint.servicenow_checkout import run_tool as _run_tool
@@ -262,6 +262,14 @@ def view_members(instance: str, token: str, numbers: list[str]) -> set[str] | No
 
 # Kept for callers that ask whether an AVIT is in scope.
 is_code_security = in_code_security_view
+
+
+def avit_lock(number: str, error_type: type[Exception] = ServiceNowError):
+    """Hold the advisory lock for writes to one AVIT, shared by every Threatlint process on this machine.
+
+    Two Workbenches, or a Workbench and a terminal `avit resolve`, take turns on the same AVIT; a writer that waits
+    longer than THREATLINT_LOCK_TIMEOUT stops with error_type and sends nothing (threatlint.kernel.record_lock)."""
+    return record_lock.hold("avit", number, label=number, error_type=error_type)
 
 
 def field_labels(instance: str, token: str) -> dict[str, str]:

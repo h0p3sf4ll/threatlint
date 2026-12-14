@@ -184,10 +184,11 @@ const PROVIDER_FIELDS = [
 ];
 
 /**
- * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport.
+ * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport;
+ * manualWrites (manual-writes.cjs) is the Workbench's, so posts respect review sets and take the update lane.
  * Job summaries (never the upload or provider credentials) persist in <store>/scan-imports.json.
  */
-function createScanImports({ store, reports, override, integrations = {} }) {
+function createScanImports({ store, reports, override, integrations = {}, manualWrites }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const jobs = new Map();
   const listeners = new Set();
@@ -416,16 +417,16 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       });
     } catch (error) {
       failed(job, error, signal);
-      return;
+      return false;
     }
-    await uploadAfterTriage(job, signal);
+    return true;
   }
 
   // The automatic and retried ServiceNow uploads live in record-upload.cjs, built once with the first
   // import that names a record or the first retry.
   let uploads;
   const loadUploads = () =>
-    (uploads ??= fromUpload().createRecordUploads({ update, reports, integrations }));
+    (uploads ??= fromUpload().createRecordUploads({ update, reports, integrations, manualWrites }));
 
   /**
    * An upload that broke outside a ServiceNow step (its stage could not load, or the import was stopped
@@ -447,8 +448,9 @@ function createScanImports({ store, reports, override, integrations = {} }) {
 
   /**
    * Once triage is done, attaches the report to the record the upload names (an ISST or SCTASK number,
-   * or its AVITs), still inside the admitted job so close() aborts it. Its outcome is job.upload; the
-   * import stays done whatever happens.
+   * or its AVITs). It runs after the import has left admission, so an upload waiting for the update
+   * lane holds no import slot, and while the import is still pending, so close() aborts it and idle()
+   * waits for it. Its outcome is job.upload; the import stays done whatever happens.
    */
   async function uploadAfterTriage(job, signal) {
     if (!job.number && !job.avit) return;
@@ -560,14 +562,26 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     const accepted = { id: job.id, status: job.status };
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.
     const controller = new AbortController();
-    const done = admitImport(
-      () => runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
-      { signal: controller.signal },
-    )
+    const done = startImport(job, controller, () =>
+      runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
+    );
+    return { job, accepted, done };
+  }
+
+  /**
+   * Runs `triage` (runJob) in admission, then the upload after it outside admission
+   * (uploadAfterTriage); the import stays pending until both end. Built here rather than in create()
+   * so the chain's closures do not share create()'s scope: an upload waiting for the update lane
+   * keeps only its job and controller, not the parsed upload, evidence and settings.
+   */
+  function startImport(job, controller, triage) {
+    const { id } = job;
+    const done = admitImport(triage, { signal: controller.signal })
+      .then(triaged => (triaged ? uploadAfterTriage(job, controller.signal) : undefined))
       .catch(error => failed(job, error, controller.signal))
       .finally(() => pending.delete(id));
     pending.set(id, { controller, done });
-    return { job, accepted, done };
+    return done;
   }
 
   function jobFor(id) {
@@ -598,7 +612,13 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   // generic 500 (STAGE_UNAVAILABLE), not 404.
   let posting;
   const loadPosting = () =>
-    (posting ??= fromWriteBack().createPosting({ jobFor, update, reports, integrations }));
+    (posting ??= fromWriteBack().createPosting({
+      jobFor,
+      update,
+      reports,
+      integrations,
+      manualWrites,
+    }));
 
   /**
    * POST /api/scan-import/:id/upload: attaches the finished report to the import's ServiceNow records

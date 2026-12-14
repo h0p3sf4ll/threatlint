@@ -7,7 +7,9 @@
  *   3. the Findings triage agent, with the selected model, against that checkout
  *   4. the report, saved to Findings as Markdown and PDF (secret values from the flagged files are redacted first)
  * Nothing is written back during the run. Posting is a separate, explicit call per finding
- * (POST /api/scanners/:tool/resolve with {confirm: true}) that runs `threatlint dojo|sonar resolve --yes`.
+ * (POST /api/scanners/:tool/resolve with {confirm: true}, or the MCP post) that runs `threatlint dojo|sonar resolve
+ * --yes`. A post is a write outside review sets (manual-writes.cjs): refused while a set is reviewing that finding,
+ * and run in the Workbench's update lane.
  * The checkout is deleted as soon as the report is written.
  *
  * A run is a DefectDojo or SonarQube review set (scanner-runs.cjs) or an MCP scanner job (mcp-reviews.cjs). Every run
@@ -26,7 +28,13 @@ const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
 const { runCli } = require('./python-cli.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
-const { mapBounded, batchExecution, createReviewSlots } = require('./concurrency.cjs');
+const {
+  mapBounded,
+  batchExecution,
+  createReviewSlots,
+  createUpdateLane,
+} = require('./concurrency.cjs');
+const { createManualWrites, scannerRecord } = require('./manual-writes.cjs');
 const {
   createClaims,
   scannerClaimKey,
@@ -156,9 +164,10 @@ function budgeted(execution, count, searched, label) {
 }
 
 /**
- * `reviewSlots` (concurrency.cjs createReviewSlots) and `claims` (review-claims.cjs createClaims) are the
- * Workbench's, shared with every other kind of set. Without them (tests, older callers) the runner makes its own:
- * `slots` review slots (default THREATLINT_REVIEW_SLOTS) and claims among its own runs.
+ * `reviewSlots` (concurrency.cjs createReviewSlots), `claims` (review-claims.cjs createClaims) and `updateLane`
+ * (concurrency.cjs createUpdateLane) are the Workbench's, shared with every other kind of set; posts take the lane.
+ * Without them (tests, older callers) the runner makes its own: `slots` review slots (default
+ * THREATLINT_REVIEW_SLOTS), claims among its own runs and a lane of its own.
  */
 function createScannerBatch({
   store,
@@ -168,8 +177,10 @@ function createScannerBatch({
   slots,
   reviewSlots = createReviewSlots(slots),
   claims = createClaims(),
+  updateLane = createUpdateLane(),
 }) {
   const cli = integrations.threatlintCli || runCli;
+  const manualWrites = createManualWrites({ claims, lane: updateLane });
 
   /** The session that holds scanner-review reports (the checkouts themselves are deleted). */
   function reviewSession(toolId) {
@@ -497,28 +508,32 @@ function createScannerBatch({
         throw new HttpError('The report location must be an https:// URL');
       args.push('--report-url', url.href);
     }
-    let work;
-    let result;
-    try {
-      if (
-        spec.id === 'dojo' &&
-        finding.disposition === 'FALSE POSITIVE' &&
-        report.source?.semgrep
-      ) {
-        work = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tuning-'));
-        const repo = path.join(work, 'repo');
-        const checkout = await cli(['dojo', 'checkout', reference, '--dir', repo], {});
-        if (checkout.code !== 0)
-          throw new HttpError(
-            `Semgrep tuning needs the exact finding checkout: ${errorOf(checkout)}`,
-            502,
-          );
-        args.push('--checkout', repo);
+    // Keyed as a set reviewing it keys it: by tool, the configured server URL and the reference.
+    const records = [scannerRecord(spec.id, scanners.connection(spec.id).url, reference)];
+    // The post and any Semgrep tuning it does take one turn of the update lane together.
+    const result = await manualWrites.run(records, async () => {
+      let work;
+      try {
+        if (
+          spec.id === 'dojo' &&
+          finding.disposition === 'FALSE POSITIVE' &&
+          report.source?.semgrep
+        ) {
+          work = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tuning-'));
+          const repo = path.join(work, 'repo');
+          const checkout = await cli(['dojo', 'checkout', reference, '--dir', repo], {});
+          if (checkout.code !== 0)
+            throw new HttpError(
+              `Semgrep tuning needs the exact finding checkout: ${errorOf(checkout)}`,
+              502,
+            );
+          args.push('--checkout', repo);
+        }
+        return await cli(args, {});
+      } finally {
+        if (work) fs.rmSync(work, { recursive: true, force: true });
       }
-      result = await cli(args, {});
-    } finally {
-      if (work) fs.rmSync(work, { recursive: true, force: true });
-    }
+    });
     const output = `${result.stdout}\n${result.stderr}`;
     if (result.code !== 0)
       throw new HttpError(errorOf(result) || `${spec.label} resolve failed`, 502);

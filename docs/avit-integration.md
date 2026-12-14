@@ -112,7 +112,10 @@ Threatlint records attachment, closure, finding triage, and rule deployment sepa
 After verified FP attachment and closure, `avit resolve` exits `3` when the Semgrep
 triage scope cannot be isolated and `4` when rule tuning could not complete.
 A combined scope and tuning refusal returns `4` with both reasons. Operational
-failures, including uncertain writes, return `1`.
+failures, including uncertain writes, return `1`. A close skipped because another
+writer already closed or changed the AVIT returns `0` with a `SKIPPED:` line, and
+a step that waited out another Threatlint process's lock returns `1`; see
+[Concurrent writers](#concurrent-writers).
 
 The headless runner emits a `finding_review_result` JSON summary. A closed FP with
 `status: "rule_not_tuned"` or `"triage_blocked"` counts as a completed AVIT.
@@ -315,6 +318,69 @@ retains them. Existing unmarked user repositories and report files are preserved
 If storage disappears or cleanup is blocked, Threatlint reports the remaining cleanup
 work without changing a completed triage result. See [Repository storage](setup.md#where-scanned-repositories-are-cloned).
 
+### Concurrent writers
+
+Several Threatlint processes can write to the same records at once: two
+Workbenches, a Workbench beside a terminal `threatlint avit resolve`, or a
+headless `run fp-review`. So every write holds an advisory lock for its record.
+The locks are files under `~/.threatlint/locks/` (`THREATLINT_HOME` relocates
+them), shared by every Threatlint process on the machine. They cover writes made
+through the Python CLI; writes the Workbench server sends to ServiceNow itself, such
+as **Close FP & tune Semgrep…** in the report reader, do not take them (see
+[Records in more than one set](#records-in-more-than-one-set)):
+
+| Record | Locked while | Lock folder |
+| --- | --- | --- |
+| AVIT | `avit resolve` re-reads it, replaces its report and updates it; `avit note`; `avit close-removed` | `locks/avit/` |
+| ServiceNow record's reports | Any report replacement (deletion, then upload), including ISST and SCTASK records | `locks/servicenow-record/` |
+| Semgrep finding | Triage from its re-read through the write and the read-back (`avit resolve`, `avit semgrep`) | `locks/semgrep-finding/` |
+| Semgrep rule | Tuning from reading the live tuned rule through proof, publication and policy activation | `locks/semgrep-rule/` |
+
+A writer that finds its record locked waits up to `THREATLINT_LOCK_TIMEOUT`
+seconds (default 30; `0` tries once; at most 3600), then stops before sending
+anything for that step:
+
+```text
+ERROR: Another Threatlint process (pid 4242, since 2026-12-12 10:05:00 UTC) is updating AVIT000000095938462; this step waited 30 s and sent no write. Retry once that process finishes (THREATLINT_LOCK_TIMEOUT sets how long to wait).
+```
+
+That stop exits `1`. After the AVIT has closed, a Semgrep finding or rule that
+stays locked is handled like any other Semgrep problem: it is logged for repair
+later and `avit resolve` exits `5` (triage) or `4` (rule not tuned). The operating
+system releases a lock when its process exits, however it exits, so a crashed run
+leaves no stale lock; the lock file itself stays and is reused. The lock orders
+Threatlint processes that share one `THREATLINT_HOME`. It does not stop a person,
+or a run on another machine, from changing the record, which is why writers also
+re-read the record under the lock before they change it:
+
+- **Closing an AVIT** (`resolve` with a false-positive verdict, `close-removed`).
+  When the AVIT is already closed, by an earlier run, another process or a person,
+  Threatlint attaches nothing, does not close it again and leaves Semgrep
+  unchanged. It prints `SKIPPED: <AVIT> is already closed in ServiceNow (...)` and
+  exits `0`. When the closure is Threatlint's own false-positive closure, the line
+  names `threatlint avit semgrep <AVIT>` for a Semgrep step that still needs doing.
+  When its state, substate or `sys_updated_on` differ from what the run read first,
+  it prints `SKIPPED: <AVIT> changed in ServiceNow after this run read it (...)`,
+  lists the changes, and exits `0` without attaching or closing. Review the current
+  record, then resolve again.
+- **Adding a note** (a true-positive `resolve`, `avit note`). Notes change no
+  state, so they only take the lock; a true positive on a closed AVIT keeps its
+  informational result.
+- **Ignoring a Semgrep finding.** Triage re-reads each requested finding under its
+  lock. One already ignored is reported as
+  `✓ Semgrep #<id> already ignored; no triage write needed for it`. One another
+  writer moved out of open (fixed, reviewing, provisionally ignored) is reported as
+  `! Semgrep #<id> is <state>, not open: another writer changed it ...` and gets no
+  write. The triage audit lists the skipped findings (`skipped_changed` when nothing
+  was left to write). A requested finding missing from the exact scope still stops
+  triage, as before.
+- **Tuning a rule.** A second process tuning the same rule waits, then starts from
+  the tuned rule the first one left live.
+
+The headless runner counts a close skipped because the AVIT was already closed as
+completed (`closed: true`). A close skipped because the AVIT changed is not
+completed: the AVIT stays open without this report, and the batch reports it.
+
 ### Credential redaction
 
 The reviewer is told never to print a credential; redaction enforces it. Before a
@@ -510,8 +576,8 @@ every ServiceNow, DefectDojo, and SonarQube set in the Workbench
 `THREATLINT_REVIEW_SETS` of those sets run at once, counted together (default **4**, or
 **2** in the web app); a start beyond that is refused until a set finishes or is
 stopped. Updates to ServiceNow, Semgrep, and fix PRs, and SCTASK and ISST finalization,
-run one at a time across every set, so two sets never update records or tune rules
-concurrently.
+run one at a time across every set and the Workbench's manual writes, so two writers
+never update records or tune rules concurrently.
 
 Sets belong to the Workbench, not the page: leaving Finding triage, reloading, closing
 the tab, or a dropped connection does not stop them. Returning, from any tab, lists every
@@ -559,10 +625,17 @@ to start that record again in a new set.
 This coordination covers one Workbench process. Separate web app users, a stdio MCP
 server, and CLI or CI runs (`/fp-review`, `threatlint run fp-review`,
 `threatlint avit headless`) are not coordinated with the Workbench or with each other,
-so two of them can review and update the same record. Manual writes in the same
-Workbench, such as **Close FP & tune Semgrep…** in the report reader, Sidekick AVIT
-closures, and posting an uploaded report to ServiceNow, do not wait for a set that
-holds the record either. Do not point them at the same records at the same time.
+so two of them can review the same record. Their write-backs through the Threatlint
+CLI, including the Workbench's own `avit resolve` step, hold per-record locks on the
+same machine and re-read the AVIT before closing it, so a later writer skips a close
+that another one already made (see [Concurrent writers](#concurrent-writers)). Manual
+writes in the same Workbench, such as **Close FP & tune Semgrep…** in the report reader,
+Sidekick AVIT closures, and posting an uploaded report to ServiceNow, are refused with a
+message naming the set while a set holds the record, and otherwise run one at a time with
+the sets' updates; see [Writes outside review sets](review-orchestration.md#writes-outside-review-sets).
+They update ServiceNow from the Workbench server outside the per-record locks, so another
+Workbench or a terminal run does not wait for them. Do not point those at the same
+records at the same time.
 
 ## Workbench: report reader
 
@@ -757,5 +830,7 @@ not treated as citations.
 | Fix PR not prepared | The report is attached and the AVIT left open. Fix the issues named in the detail by hand, or rerun the AVIT after the checkout changes. |
 | ServiceNow succeeded, Semgrep failed | Review the recorded tracker outcome and reconcile the affected finding IDs in Semgrep before making further changes. |
 | Need a work note only | `threatlint avit note <AVIT> --message "Reason" --yes` leaves state unchanged. |
+| `Another Threatlint process (pid …) is updating …` | Another Workbench or terminal run holds that AVIT, finding or rule. The step sent nothing. Let it finish and retry, or raise `THREATLINT_LOCK_TIMEOUT` to wait longer. See [Concurrent writers](#concurrent-writers). |
+| `SKIPPED: … already closed` or `… changed in ServiceNow` | Another writer acted first. Read the current AVIT. For a Threatlint false-positive closure that still needs Semgrep triage, run `threatlint avit semgrep <AVIT>`; after a change, resolve again once the record is reviewed. |
 | ADO repository appears deleted | `threatlint avit close-removed <AVIT> --yes` checks the credential-visible repository list before closing with “Closed by Threatlint, repo removed.” No report is attached. Access/network failures are not proof of deletion; restricted visibility remains a review concern. |
 | Corporate DNS blocks `semgrep.app` | The default API host is `https://semgrep.dev`; `THREATLINT_SEMGREP_API` overrides it. |

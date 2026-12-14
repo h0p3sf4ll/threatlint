@@ -11,6 +11,7 @@
  */
 
 const servicenow = require('../servicenow.cjs');
+const { createManualWrites, serviceNowRecord } = require('../manual-writes.cjs');
 const { redactSecrets } = require('../pipeline.cjs');
 const {
   fail,
@@ -264,28 +265,45 @@ const tooManyRecords = numbers =>
 /**
  * The automatic and retried uploads of createScanImports: update(job, changes) persists the job and
  * tells its listeners, reports finds the saved report, and integrations.fetchImpl is the ServiceNow
- * transport. Credentials come from this profile's saved ServiceNow settings.
+ * transport. Credentials come from this profile's saved ServiceNow settings. An upload is a write outside
+ * review sets: each record's attachment waits for its turn in the update lane of manualWrites
+ * (manual-writes.cjs), and a record a review set holds fails with the 409 that names the set.
  */
-function createRecordUploads({ update, reports, integrations = {} }) {
+function createRecordUploads({
+  update,
+  reports,
+  integrations = {},
+  manualWrites = createManualWrites(),
+}) {
   /**
    * Attaches the report to each record of `tracker` in turn, then finishes it; every failure is recorded,
    * not thrown. Once `signal` aborts (the import runner is closing) it stops and leaves the upload live:
    * createScanImports marks it interrupted, as it does for an upload it finds live after a restart.
    */
   async function run(job, tracker, signal) {
-    try {
+    // The saved report, looked up again when a record's turn comes: it may be deleted while it waits.
+    const saved = number => {
       const located = job.reportId ? reports.find(job.reportId) : null;
+      if (!located) throw reportGone(number);
+      return located.report;
+    };
+    try {
       for (const number of tracker.numbers) {
         if (signal?.aborted) return;
         tracker.uploading(number);
         try {
-          if (!located) throw reportGone(number);
+          saved(number);
           const credentials = servicenow.validateCredentials(undefined, { record: number });
-          const action = await servicenow.attachReview(credentials, number, located.report, {
-            fetchImpl: integrations.fetchImpl,
-            signal,
-            source: job.source,
-          });
+          const action = await manualWrites.run(
+            [serviceNowRecord(credentials.instance, number)],
+            () =>
+              servicenow.attachReview(credentials, number, saved(number), {
+                fetchImpl: integrations.fetchImpl,
+                signal,
+                source: job.source,
+              }),
+            { signal },
+          );
           tracker.succeeded(number, action);
         } catch (error) {
           if (signal?.aborted) return;

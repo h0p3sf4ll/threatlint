@@ -18,6 +18,8 @@
  * reviewRecord is the order every kind of set takes a record in: its claim, then a review slot, then the review.
  *
  * Claims are process-local: they coordinate the sets of one Workbench, not CLI or CI runs or other users' workers.
+ * Writes a person makes outside the sets read them too (holder, heldWhere; see manual-writes.cjs) and are refused
+ * while a set holds the record; they take no claim of their own.
  */
 
 // Who holds a claim when the caller names no set (direct runs and older callers).
@@ -138,7 +140,22 @@ function createClaims() {
     };
   }
 
-  return { join };
+  /**
+   * For writers outside review sets (manual-writes.cjs): the set reviewing or updating the record now, or null. Only
+   * a claim still held counts: once a set has decided a record, a person may update it.
+   */
+  function holder(key) {
+    return records.get(key)?.held?.owner ?? null;
+  }
+
+  /** The first record a set holds now whose key `match` accepts, as { key, owner }, or null. */
+  function heldWhere(match) {
+    for (const [key, record] of records)
+      if (record.held && match(key)) return { key, owner: record.held.owner };
+    return null;
+  }
+
+  return { join, holder, heldWhere };
 }
 
 /**

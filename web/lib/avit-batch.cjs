@@ -20,9 +20,9 @@
  * - record claims (review-claims.cjs): the first set to claim an AVIT, SCTASK or ISST reviews and updates it and
  *   other sets show its result. A set waiting on a claim holds no slot and no lane (claim, then slot, then lane),
  *   so sets can never wait on each other in a cycle.
- * createAvitBatch owns what only ServiceNow sets use: one external-update lane, so every ServiceNow, fix-PR and
- * Semgrep write from any set runs one at a time, Semgrep tuning never races and an AVIT is never updated by two
- * sets at once.
+ * - the external-update lane: every ServiceNow, fix-PR and Semgrep write from any set, and every write a person
+ *   makes outside the sets (manual-writes.cjs), runs one at a time, so Semgrep tuning never races and an AVIT is
+ *   never updated by two writers at once.
  *
  * Production code imports only createAvitBatch (server.js) and parseBatchInput and avitExecution
  * (avit-runs.cjs) from here. The re-exports redactSecrets (checkout-redaction.cjs), resolveOutcome,
@@ -40,8 +40,8 @@ const {
   mapBounded,
   batchExecution,
   checkAbort,
-  createLimiter,
   createReviewSlots,
+  createUpdateLane,
 } = require('./concurrency.cjs');
 const {
   createClaims,
@@ -145,7 +145,7 @@ function planBatch(order, fromTasks, max = Infinity) {
 }
 
 const WAITING_FOR_LANE =
-  'Waiting for another service update to finish (updates run one at a time across all review sets)';
+  'Waiting for another service update to finish (updates run one at a time across the Workbench)';
 // What a set copies from another set's final AVIT event when it shows that result.
 const MIRRORED_FIELDS = ['stage', 'detail', 'disposition', 'outcome', 'url', 'result'];
 // What an AVIT's final event adds when it fails or is cancelled before its review.
@@ -153,8 +153,10 @@ const ENDINGS = { error: { result: 'error' }, cancelled: { result: 'skipped' } }
 
 /**
  * `reviewSlots` (concurrency.cjs createReviewSlots) and `claims` (review-claims.cjs createClaims) are the
- * Workbench's, shared with every other kind of set. Without them (tests, older callers) the runner makes its own:
- * `slots` review slots (default THREATLINT_REVIEW_SLOTS) and claims among its own sets.
+ * Workbench's, shared with every other kind of set; `updateLane` (concurrency.cjs createUpdateLane) is the
+ * Workbench's too, shared with the writes a person makes outside the sets (manual-writes.cjs). Without them (tests,
+ * older callers) the runner makes its own: `slots` review slots (default THREATLINT_REVIEW_SLOTS), claims among its
+ * own sets and a lane of its own.
  */
 function createAvitBatch({
   store,
@@ -164,6 +166,7 @@ function createAvitBatch({
   slots,
   reviewSlots = createReviewSlots(slots),
   claims = createClaims(),
+  updateLane: writeback = createUpdateLane(),
 }) {
   const cli = integrations.threatlintCli || runCli;
   const cleanup = require('./temp-cleanup.cjs').createTempCleanup({
@@ -177,9 +180,6 @@ function createAvitBatch({
         !item.configured && !(item.name.startsWith('ServiceNow') && env.THREATLINT_SNOW_CLIENT_ID),
     );
   const semgrepVersion = integrations.semgrepVersion || servicenow.semgrepVersion;
-  const writeback = createLimiter(1, 512, {
-    fullMessage: 'Too many service updates are waiting; retry after active review sets finish',
-  });
   // The single-AVIT review loads with the first run, not with the Workbench. One reviewer is built over this
   // Workbench's store, reports, override and cleanup and shared by every set; it keeps no state between reviews.
   // A failed load carries paths and a require stack, so the run fails with REVIEW_UNAVAILABLE instead, and the next
