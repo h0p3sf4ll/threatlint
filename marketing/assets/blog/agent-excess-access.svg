@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">The same AI agent under a naive harness and a guarded harness</title>
+  <desc id="d">Illustrative. Naive: the agent holds an ambient admin token and talks to the raw backend, so tickets, payroll and the production database are all readable. Guarded: the agent holds a 60-second tickets-read token and talks to a deny-by-default gateway with an allowlist; tickets are allowed, payroll and the production database are denied and logged.</desc>
+  <rect width="960" height="360" rx="18" fill="#0c202a"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f9cb8f"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ce5c7"/></marker>
+  </defs>
+  <text x="28" y="40" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">SAME AGENT · TWO HARNESSES</text>
+  <text x="932" y="40" fill="#6f8a90" font-size="11" text-anchor="end">illustrative</text>
+
+  <text x="28" y="84" fill="#ffc2b9" font-size="12" font-weight="800" letter-spacing="1">NAIVE</text>
+  <g stroke-width="2">
+    <rect x="28" y="96" width="150" height="64" rx="12" stroke="#9db1b6" fill="#13252e"/>
+    <rect x="262" y="96" width="150" height="64" rx="12" stroke="#ff8f80" fill="#3a1d1d"/>
+    <path d="M180 128H256" stroke="#f9cb8f" marker-end="url(#a)"/>
+  </g>
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="103" y="124">Agent</text><text x="337" y="124">Raw backend</text>
+  </g>
+  <g fill="#9db1b6" font-size="11" text-anchor="middle">
+    <text x="103" y="144">+ ambient admin token</text><text x="337" y="144">no policy layer</text>
+    <text x="218" y="118">any path</text>
+  </g>
+  <g font-size="12" font-weight="700">
+    <text x="448" y="116" fill="#c7d6d8">tickets <tspan fill="#ffc2b9">readable</tspan></text>
+    <text x="448" y="134" fill="#c7d6d8">payroll <tspan fill="#ffc2b9">readable</tspan></text>
+    <text x="448" y="152" fill="#c7d6d8">prod DB <tspan fill="#ffc2b9">readable</tspan></text>
+  </g>
+
+  <text x="28" y="212" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="1">GUARDED</text>
+  <g stroke-width="2">
+    <rect x="28" y="224" width="150" height="64" rx="12" stroke="#9db1b6" fill="#13252e"/>
+    <rect x="262" y="224" width="150" height="64" rx="12" stroke="#8ce5c7" fill="#123a35"/>
+    <rect x="496" y="224" width="150" height="64" rx="12" stroke="#81d7df" fill="#10283a"/>
+    <path d="M180 256H256" stroke="#8ce5c7" marker-end="url(#g)"/>
+    <path d="M414 256H490" stroke="#8ce5c7" marker-end="url(#g)"/>
+  </g>
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="103" y="252">Agent</text><text x="337" y="252">Gateway</text><text x="571" y="252">Backend</text>
+  </g>
+  <g fill="#9db1b6" font-size="11" text-anchor="middle">
+    <text x="103" y="272">60s tickets:read, empty env</text><text x="337" y="272">allowlist + approval + audit</text><text x="571" y="272">real credentials stay here</text>
+  </g>
+  <g font-size="12" font-weight="700">
+    <text x="684" y="244" fill="#c7d6d8">tickets <tspan fill="#8ce5c7">ALLOW</tspan></text>
+    <text x="684" y="262" fill="#c7d6d8">payroll <tspan fill="#ffc2b9">DENY</tspan></text>
+    <text x="684" y="280" fill="#c7d6d8">prod DB <tspan fill="#ffc2b9">DENY</tspan></text>
+  </g>
+  <text x="28" y="332" fill="#9db1b6" font-size="12">The agent's code is identical in both rows. The controls sit outside the model, so they hold when its judgment does not.</text>
+</svg>
