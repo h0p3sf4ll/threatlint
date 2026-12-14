@@ -1217,8 +1217,13 @@
           </div>
           <section class="library-section" id="findings-section" aria-labelledby="findings-heading">
             <div class="library-section-heading">
-              <h2 id="findings-heading">Findings</h2>
-              <p class="small subtle" id="findings-status" role="status" aria-live="polite"></p>
+              <h2 id="findings-heading" tabindex="-1">Findings</h2>
+              <div class="library-section-status">
+                <p class="small subtle" id="findings-status" role="status" aria-live="polite"></p>
+                <button class="text-button" id="findings-refresh" type="button" hidden>
+                  ↻ Refresh findings
+                </button>
+              </div>
             </div>
             <form
               class="library-toolbar findings-toolbar"
@@ -1303,8 +1308,13 @@
           </section>
           <section class="library-section" id="report-library" aria-labelledby="library-heading">
             <div class="library-section-heading">
-              <h2 id="library-heading">Report library</h2>
-              <p class="small subtle" id="library-status" role="status" aria-live="polite"></p>
+              <h2 id="library-heading" tabindex="-1">Report library</h2>
+              <div class="library-section-status">
+                <p class="small subtle" id="library-status" role="status" aria-live="polite"></p>
+                <button class="text-button" id="library-refresh" type="button" hidden>
+                  ↻ Refresh reports
+                </button>
+              </div>
             </div>
             <form
               class="library-toolbar findings-toolbar"
@@ -1331,6 +1341,12 @@
                 ><input id="library-mine" type="checkbox" /><span>Only mine</span></label
               >
             </form>
+            <ul
+              class="library-unpublished"
+              id="library-unpublished"
+              aria-label="Your reports the shared library has not published or updated"
+              hidden
+            ></ul>
             <div id="report-list" class="report-list"></div>
             <div class="library-more">
               <button class="button secondary small-button" id="library-more" type="button" hidden>
@@ -3220,6 +3236,12 @@
               aria-atomic="true"
               >Waiting for the runner…</output
             >
+            <p
+              class="operations-sr-only"
+              id="scanimport-upload-live"
+              aria-live="polite"
+              aria-atomic="true"
+            ></p>
             <div
               class="scanimport-upload"
               id="scanimport-upload"
@@ -3231,12 +3253,7 @@
                 <span class="eyebrow" id="scanimport-upload-title">SERVICENOW UPLOAD</span
                 ><span class="operations-pill" id="scanimport-upload-state">UPLOAD</span>
               </div>
-              <p
-                class="scanimport-upload-message"
-                id="scanimport-upload-message"
-                aria-live="polite"
-                aria-atomic="true"
-              ></p>
+              <p class="scanimport-upload-message" id="scanimport-upload-message" tabindex="-1"></p>
               <div class="scanimport-upload-actions">
                 <span class="scanimport-upload-records" id="scanimport-upload-records"></span
                 ><button
@@ -3248,6 +3265,11 @@
                   Retry upload
                 </button>
               </div>
+              <p
+                class="field-note small scanimport-upload-hint"
+                id="scanimport-upload-hint"
+                hidden
+              ></p>
               <p class="form-error" id="scanimport-upload-error" role="alert"></p>
             </div>
             <div id="scanimport-result" class="scanimport-result" hidden>

@@ -122,9 +122,11 @@ describe('Feature: the job index after a Workbench restart', () => {
         startedAt: 5,
         finishedAt: null,
       };
+      // The automatic upload of the import's own AVIT mapping, so a retry redoes it.
+      const avit = { 'FP-001': 'AVIT0042599', 'FP-002': 'AVIT0042600', 'FP-003': 'AVIT0042601' };
       const root = storeDirectory(
         t,
-        JSON.stringify([{ id: 'job-up', status: 'done', upload, createdAt: 1 }]),
+        JSON.stringify([{ id: 'job-up', status: 'done', avit, upload, createdAt: 1 }]),
       );
       const { imports: loaded } = imports(t, root);
       const job = loaded.get('job-up');
@@ -144,6 +146,89 @@ describe('Feature: the job index after a Workbench restart', () => {
       }
     });
 
+  const POST_INTERRUPTED =
+    'Interrupted: the Workbench restarted before the post finished. Post it again with Post to ServiceNow…';
+  const live = (extra, records) => ({
+    trigger: 'manual',
+    state: 'uploading',
+    records,
+    message: 'Uploading the report.',
+    attempts: 1,
+    startedAt: 5,
+    finishedAt: null,
+    ...extra,
+  });
+  const savedReports = () => ({
+    save: async () => ({ id: 'report-1', pdfPath: null }),
+    find: id => (id === 'report-1' ? { report: { id } } : null),
+    metadata: () => null,
+  });
+
+  it('Scenario: Given live posts in scan-imports.json that Retry upload cannot redo (a verdict post, a dialog post to another record), when the imports are created, then each says to post again with Post to ServiceNow… and is not retryable, while the import’s own upload still says to retry', t => {
+    const own = 'ISST0012345';
+    const rows = [
+      {
+        id: 'job-verdict',
+        avit: 'AVIT0042599',
+        upload: live({ verdict: true }, [{ number: 'AVIT0042599', state: 'uploading' }]),
+      },
+      {
+        id: 'job-other',
+        number: own,
+        upload: live({}, [{ number: 'SCTASK0012345', state: 'uploading' }]),
+      },
+      {
+        id: 'job-own',
+        number: own,
+        upload: live({}, [{ number: own, state: 'uploading' }]),
+      },
+      {
+        id: 'job-last',
+        number: own,
+        upload: live({ trigger: 'auto' }, [{ number: own, state: 'succeeded' }]),
+      },
+    ].map(row => ({ ...row, status: 'done', reportId: 'report-1', createdAt: 1, updatedAt: 9 }));
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const loaded = scan.createScanImports({ store: createStore(root), reports: savedReports() });
+    t.after(() => loaded.close());
+    const read = id => {
+      const { upload } = loaded.get(id);
+      return [upload.state, upload.message, upload.retryable];
+    };
+    assert.deepEqual(read('job-verdict'), ['failed', POST_INTERRUPTED, false]);
+    assert.deepEqual(read('job-other'), ['failed', POST_INTERRUPTED, false]);
+    assert.deepEqual(read('job-own'), ['failed', UPLOAD_INTERRUPTED, true]);
+    // Stopped after its last record: every record has the report, and a retry redoes the upload.
+    assert.deepEqual(read('job-last'), [
+      'failed',
+      `Uploaded to ${own}. ${UPLOAD_INTERRUPTED}`,
+      true,
+    ]);
+    assert.equal(loaded.get('job-verdict').upload.records[0].message, POST_INTERRUPTED);
+  });
+
+  it('Scenario: Given a live post of a finding-id=AVIT mapping in scan-imports.json (made through the API or an MCP client), when the imports are created, then it says to post the mapping again the way it was posted, not from Post to ServiceNow…, which posts to one record', t => {
+    const MAPPING_INTERRUPTED =
+      'Interrupted: the Workbench restarted before the post finished. Post the finding-id=AVIT mapping again through the API or MCP client that posted it.';
+    const rows = [
+      {
+        id: 'job-mapping',
+        avit: 'AVIT0042599',
+        upload: live({ verdict: true, mapping: true }, [
+          { number: 'AVIT0042600', state: 'uploading' },
+        ]),
+      },
+    ].map(row => ({ ...row, status: 'done', reportId: 'report-1', createdAt: 1, updatedAt: 9 }));
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const loaded = scan.createScanImports({ store: createStore(root), reports: savedReports() });
+    t.after(() => loaded.close());
+    const { upload } = loaded.get('job-mapping');
+    assert.deepEqual(
+      [upload.state, upload.message, upload.records[0].message, upload.retryable, upload.mapping],
+      ['failed', MAPPING_INTERRUPTED, MAPPING_INTERRUPTED, false, true],
+    );
+  });
+
   it('Scenario: Given finished and absent uploads in scan-imports.json, when the imports are created, then they are kept as they were and an absent one reads as null', t => {
     const failed = {
       trigger: 'retry',
@@ -162,13 +247,56 @@ describe('Feature: the job index after a Workbench restart', () => {
       ]),
     );
     const { imports: loaded } = imports(t, root);
-    assert.deepEqual(loaded.get('job-failed').upload, failed);
+    // The answer adds retryable and completable (computed, never persisted): this report is no longer saved.
+    assert.deepEqual(loaded.get('job-failed').upload, {
+      ...failed,
+      retryable: false,
+      completable: false,
+    });
     assert.equal(loaded.get('job-old').upload, null);
     assert.equal(
       loaded.list().find(job => job.id === 'job-old').upload,
       null,
       'list summaries carry upload too',
     );
+  });
+
+  it('Scenario: Given a live upload in scan-imports.json, when the imports are created twice, then the interrupted upload is saved at once and reads the same finishedAt each time (the job’s last update)', t => {
+    const upload = {
+      trigger: 'auto',
+      state: 'uploading',
+      records: [{ number: 'ISST0012345', state: 'uploading' }],
+      message: 'Uploading the report to ISST0012345.',
+      attempts: 1,
+      startedAt: 5,
+      finishedAt: null,
+    };
+    const root = storeDirectory(
+      t,
+      JSON.stringify([
+        { id: 'job-up', status: 'done', number: 'ISST0012345', upload, createdAt: 1, updatedAt: 9 },
+        { id: 'job-run', status: 'triaging', createdAt: 2, updatedAt: 3 },
+      ]),
+    );
+    const first = imports(t, root).imports.get('job-up').upload;
+    const saved = JSON.parse(fs.readFileSync(path.join(root, 'scan-imports.json'), 'utf8'));
+    assert.deepEqual(
+      saved.map(job => [
+        job.id,
+        job.status,
+        job.upload?.state ?? null,
+        job.upload?.finishedAt ?? null,
+      ]),
+      [
+        ['job-up', 'done', 'failed', 9],
+        ['job-run', 'error', null, null],
+      ],
+      'scan-imports.json holds the recovered jobs',
+    );
+    const second = imports(t, root).imports.get('job-up').upload;
+    assert.equal(first.finishedAt, 9);
+    assert.deepEqual(second, first, 'every start reads the same upload');
+    assert.equal(first.records[0].finishedAt, 9);
   });
 
   it('Scenario: Given an unreadable scan-imports.json, when the imports are created, then the list starts empty', t => {

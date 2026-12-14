@@ -30,6 +30,10 @@ const {
   entryFor,
   clip,
   onFirstUse,
+  retryRedoes,
+  repostAdvice,
+  retryableUpload,
+  completableUpload,
 } = require('./vocabulary.cjs');
 const { redactEvidenceText } = require('./redaction.cjs');
 
@@ -51,6 +55,13 @@ const fromUpload = onFirstUse(() => require('./record-upload.cjs'));
 /** What an upload the Workbench stopped during says once it is found live after a restart or a close. */
 const UPLOAD_INTERRUPTED =
   'Interrupted: the Workbench restarted before the upload finished. Retry the upload.';
+/**
+ * The same, for a post that Retry upload cannot redo (a verdict post, or a dialog post to another
+ * record), ending with how it is posted again (repostAdvice: a finding-id=AVIT mapping through the API
+ * or MCP client that posted it, anything else from Post to ServiceNow…).
+ */
+const postInterrupted = upload =>
+  `Interrupted: the Workbench restarted before the post finished. ${repostAdvice(upload)}`;
 const LIVE_UPLOAD = new Set(['pending', 'uploading']);
 const liveUpload = upload => Boolean(upload && LIVE_UPLOAD.has(upload.state));
 
@@ -78,6 +89,17 @@ function endedUpload(upload, message, now = Date.now()) {
     message: named ? `Uploaded to ${named}. ${message}` : message,
     finishedAt: now,
   };
+}
+
+/**
+ * `job`'s live upload, stopped at `now`: it says to retry when a retry redoes it (retryRedoes), and
+ * otherwise how to post it again (from the dialog, or a mapping the way it was posted).
+ */
+function interruptedUpload(job, now = Date.now()) {
+  const ended = endedUpload(job.upload, UPLOAD_INTERRUPTED, now);
+  return retryRedoes(job, ended)
+    ? ended
+    : endedUpload(job.upload, postInterrupted(job.upload), now);
 }
 
 /**
@@ -165,21 +187,41 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
   const pending = new Map();
   let closed = false;
+  let recovered = false;
   if (index && fs.existsSync(index)) {
     try {
       for (const job of JSON.parse(fs.readFileSync(index, 'utf8'))) {
         if (!job?.id) continue;
-        if (!['done', 'error'].includes(job.status))
+        if (!['done', 'error'].includes(job.status)) {
           Object.assign(job, {
             status: 'error',
             error:
               'Interrupted: the Workbench restarted before this import finished; upload it again.',
           });
-        if (liveUpload(job.upload)) job.upload = endedUpload(job.upload, UPLOAD_INTERRUPTED);
+          recovered = true;
+        }
+        if (liveUpload(job.upload)) {
+          // The upload stopped no later than the job's last update, so every start reads the same time.
+          const stopped =
+            Number.isInteger(job.updatedAt) && job.updatedAt >= (job.upload.startedAt || 0)
+              ? job.updatedAt
+              : Date.now();
+          job.upload = interruptedUpload(job, stopped);
+          recovered = true;
+        }
         jobs.set(job.id, job);
       }
     } catch {
       /* an unreadable index starts empty; reports themselves are unaffected */
+    }
+  }
+  // An interrupted import or upload is saved as such at once, so it reads the same after every start
+  // (its upload time feeds the Report library's version of the report).
+  if (recovered) {
+    try {
+      persist();
+    } catch {
+      /* unwritable: the next update saves it, and the recovered time above does not change */
     }
   }
 
@@ -190,12 +232,24 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     });
   }
 
+  /**
+   * A job as the API answers it. upload.retryable says whether its upload failed and POST
+   * /api/scan-import/:id/upload would redo it (retryableUpload in vocabulary.cjs); upload.completable,
+   * whether it succeeded with a warning that such a retry clears (completableUpload). The UI offers
+   * Retry upload only then. Both are computed, never persisted.
+   */
   function summary(job, withFindings = true) {
     const located = job.reportId ? reports.find(job.reportId) : null;
     const { findings, ...rest } = job;
     return {
       ...rest,
-      upload: rest.upload ?? null,
+      upload: rest.upload
+        ? {
+            ...rest.upload,
+            retryable: retryableUpload(job, Boolean(located)),
+            completable: completableUpload(job, Boolean(located)),
+          }
+        : null,
       reportId: located ? job.reportId : null,
       reportUnavailable: Boolean(job.reportId && !located),
       report: located ? reports.metadata(located.report) : null,
@@ -530,8 +584,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     await idle();
     // An aborted upload stops where it was; it is recorded as interrupted, as after a restart.
     for (const job of jobs.values())
-      if (liveUpload(job.upload))
-        update(job, { upload: endedUpload(job.upload, UPLOAD_INTERRUPTED) });
+      if (liveUpload(job.upload)) update(job, { upload: interruptedUpload(job) });
   };
   return {
     create,

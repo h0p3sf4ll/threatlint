@@ -758,7 +758,8 @@ const API = Object.freeze({
   // The Findings page's report library: empty, as on a Workbench that has saved no report.
   'GET /api/library/facets': libraryFacets([], []),
   'GET /api/library/findings': { findings: [], total: 0, offset: 0, limit: 50 },
-  'GET /api/library/reports': { reports: [], total: 0, offset: 0, limit: 50 },
+  // unpublished: the viewer's own reports the shared library did not take; [] on a Workbench.
+  'GET /api/library/reports': { reports: [], total: 0, offset: 0, limit: 50, unpublished: [] },
 });
 
 /**
@@ -905,6 +906,7 @@ const FINDINGS_API = Object.freeze({
     total: LIBRARY_REPORTS.length,
     offset: 0,
     limit: 50,
+    unpublished: [],
   },
   [`GET /api/session/${FINDINGS_SESSION.id}`]: { ...FINDINGS_SESSION, provenance: null },
   [`GET /api/session/${FINDINGS_SESSION.id}/reports`]: [

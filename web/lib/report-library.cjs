@@ -25,6 +25,8 @@ const model = require('./data/library-model.cjs');
 
 /** Bump to make every worker publish its reports again (for example after a DTO change). */
 const VERSION_SCHEMA = 1;
+/** Manifest titles are short: 10,000 entries must stay well inside the gateway's manifest limit. */
+const MANIFEST_TITLE = 120;
 const NO_MARKDOWN =
   'The saved Markdown for this report is no longer on disk. Delete the report and run the review again.';
 const NO_DOCX =
@@ -258,7 +260,10 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
   }
 
   return {
-    /** GET /api/library/reports: { reports: LibraryReport[], total, offset, limit }. */
+    /**
+     * GET /api/library/reports: { reports: LibraryReport[], total, offset, limit, unpublished }.
+     * unpublished is always empty here: every saved report is in the local library.
+     */
     list(query) {
       const filters = model.parseReportFilters(query);
       const matching = entries()
@@ -266,7 +271,11 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
         .filter(record => model.reportMatches(record, filters, null))
         .sort(model.compareReports);
       const { items, ...rest } = model.page(matching, filters);
-      return { reports: items.map(record => model.reportDto(record, null)), ...rest };
+      return {
+        reports: items.map(record => model.reportDto(record, null)),
+        ...rest,
+        unpublished: [],
+      };
     },
 
     /** GET /api/library/findings: { findings: LibraryFinding[], total, offset, limit }. */
@@ -341,14 +350,19 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     },
 
     /**
-     * GET /internal/library/manifest: { reports: [{ id, version }] } for every report the gateway can
-     * publish. A report whose Markdown is gone is left out: it cannot be published.
+     * GET /internal/library/manifest: { reports: [{ id, version, title }] } for every report the
+     * gateway can publish (title, at most 120 characters, names a report the gateway cannot publish
+     * to its owner). A report whose Markdown is gone is left out: it cannot be published.
      */
     manifest() {
       return {
         reports: entries()
           .filter(({ report }) => typeof report.mdPath === 'string' && fs.existsSync(report.mdPath))
-          .map(({ record }) => ({ id: record.id, version: versionOf(record) })),
+          .map(({ record }) => ({
+            id: record.id,
+            version: versionOf(record),
+            title: model.line(record.title, MANIFEST_TITLE),
+          })),
       };
     },
 

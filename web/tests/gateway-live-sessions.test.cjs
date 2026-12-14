@@ -263,6 +263,76 @@ describe('Feature: verified sessions check organization membership', () => {
   });
 });
 
+describe('Feature: a background library sync publishes only for a current company member', () => {
+  // The profile a worker was last acquired for: no request and no session cookie come with it.
+  const bob = Object.freeze({
+    id: 'bob',
+    displayName: 'Bob',
+    company: Object.freeze({ organizationId: ACME.organizationId }),
+  });
+
+  it('Scenario: Given a personal profile when a background sync asks then it may publish without a membership call', async t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    assert.equal(await sessions.mayPublish({ id: 'alice' }), true);
+    assert.deepEqual(world.state.memberCalls, []);
+  });
+
+  it('Scenario: Given a company member when a background sync asks twice and a request is verified then each may proceed on one shared, cached Management call', async t => {
+    const world = fakes();
+    const sessions = live(t, world.deps);
+    assert.equal(await sessions.mayPublish(bob), true);
+    assert.equal(await sessions.mayPublish(bob), true);
+    assert.equal((await sessions.verifiedSession(world.signIn('bob'))).user.id, 'bob');
+    assert.deepEqual(world.state.memberCalls, [['github|bob', ACME.organizationId]]);
+  });
+
+  it('Scenario: Given a member that Management no longer lists when a background sync asks then it may not publish and the identity is revoked for that organization', async t => {
+    const world = fakes({ member: async () => false });
+    const sessions = live(t, world.deps);
+    assert.equal(await sessions.mayPublish(bob), false);
+    assert.deepEqual(world.state.revoked, [
+      { issuer: ISSUER, subject: 'github|bob', organizationId: ACME.organizationId },
+    ]);
+  });
+
+  it('Scenario: Given no Management when a background sync asks for a member of a registered company then it may publish without a call, and a company that is no longer registered may not', async t => {
+    const world = fakes({ available: false });
+    const sessions = live(t, world.deps);
+    assert.equal(await sessions.mayPublish(bob), true);
+    assert.equal(
+      await sessions.mayPublish({ ...bob, company: { organizationId: 'org_Gone' } }),
+      false,
+    );
+    assert.deepEqual(world.state.memberCalls, []);
+  });
+
+  it('Scenario: Given Management failing, an unknown identity, no profile id, or the gateway closing before or during the check when a background sync asks then it may not publish and nothing is revoked', async t => {
+    const failing = fakes({
+      member: async () => {
+        throw new Error('Management unavailable');
+      },
+    });
+    const sessions = live(t, failing.deps);
+    assert.equal(await sessions.mayPublish(bob), false, 'Management failed');
+    assert.equal(await sessions.mayPublish({}), false, 'no profile id');
+    failing.deps.auth.identity = () => null;
+    assert.equal(await sessions.mayPublish(bob), false, 'unknown identity');
+    failing.state.closing = true;
+    assert.equal(await sessions.mayPublish({ id: 'alice' }), false, 'closing');
+    assert.deepEqual(failing.state.revoked, []);
+
+    const gate = deferred();
+    const answering = fakes({ member: () => gate.promise });
+    const during = live(t, answering.deps);
+    const pending = during.mayPublish(bob);
+    answering.state.closing = true;
+    gate.resolve(false);
+    assert.equal(await pending, false, 'closed while Management answered');
+    assert.deepEqual(answering.state.revoked, []);
+  });
+});
+
 describe('Feature: the tunnel sweep closes sockets that lost their session or role', () => {
   it('Scenario: Given a tracked tunnel whose session was revoked locally when the sweep runs then its socket and upstream are destroyed before any verification resolves', async t => {
     const gate = deferred();

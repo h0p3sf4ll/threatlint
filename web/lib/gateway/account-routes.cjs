@@ -34,7 +34,11 @@ function signInClaimsAccepted(claims, { issuer, clientId }) {
  * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
  * organization discovery and creation, the /auth 404, the vendor SPA SDK, the sign-in pages, the OAuth
  * callback at / and the /c/:slug company entry pages. createWebApp registers them after /healthz and the
- * /internal block and before the session and RBAC gate. webRoot is the install's web/ folder.
+ * /internal block and before the session and RBAC gate. webRoot is the install's web/ folder. A
+ * sign-out waits for saved(inEffect, { signOut: true }) (web-server.cjs): once the database has it the
+ * answer is { ok: true }; otherwise it is still a success, { ok: true, saved: false, warning }, because
+ * the session is ended and the cookie goes either way and the browser must go on to end the identity
+ * provider's session. A sign-out the database refuses outright changes nothing and is answered 503.
  */
 function registerAccountRoutes(
   app,
@@ -54,6 +58,7 @@ function registerAccountRoutes(
     expireTunnels,
     forgetMemberships,
     isClosing,
+    saved = async () => null,
     tenantOrigin,
     secure,
   },
@@ -165,7 +170,7 @@ function registerAccountRoutes(
       }
     },
   );
-  app.post('/auth/logout', (req, res, next) => {
+  app.post('/auth/logout', async (req, res, next) => {
     try {
       const profile = req.headers['x-threatlint-profile'];
       if (profile !== undefined && activeSession(req)?.user.id !== profile)
@@ -175,7 +180,9 @@ function registerAccountRoutes(
         });
       auth.logout(req);
       expireTunnels();
-      res.set('Set-Cookie', clearCookie({ secure })).json({ ok: true });
+      res.set('Set-Cookie', clearCookie({ secure }));
+      const warning = await saved('You are signed out on this gateway.', { signOut: true });
+      res.json(warning ? { ok: true, saved: false, warning } : { ok: true });
     } catch (error) {
       next(error);
     }

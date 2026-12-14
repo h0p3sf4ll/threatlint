@@ -155,19 +155,39 @@ async function resolveAvit(
     if (!reviewSemgrep) throw new HttpError(SEMGREP_REVIEW_REQUIRED, 409);
     return reviewSemgrep(avit, fields);
   }
+  const falsePositive = disposition === 'FALSE POSITIVE';
+  const verdict = falsePositive ? 'false-positive closure' : 'work note';
+  const url = `${instance}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${sysId}`;
   // Attach first so an AVIT is never closed without its evidence. ServiceNow cannot overwrite an attachment,
   // so earlier Threatlint reports for this AVIT are deleted before the new ones are uploaded.
-  const { attachments, removed } = files.length
-    ? await replaceReports(
+  let replaced = { attachments: [], removed: 0 };
+  if (files.length) {
+    try {
+      replaced = await replaceReports(
         instance,
         headers,
         { table: AVIT_TABLE, sysId, number: avit },
         files,
         fetchImpl,
         signal,
-      )
-    : { attachments: [], removed: 0 };
-  const falsePositive = disposition === 'FALSE POSITIVE';
+      );
+    } catch (error) {
+      // The report is on the AVIT but its one-page summary is not, so the verdict was not applied
+      // either: the outcome says both and links to the AVIT.
+      if (!Array.isArray(error?.attached) || !(error instanceof ServiceNowStepError)) throw error;
+      throw Object.assign(
+        stepFailure(error, {
+          record: avit,
+          step: error.step,
+          table: AVIT_TABLE,
+          signal,
+          lead: `The report was attached to ${avit}, but its one-page summary was not, so the ${verdict} was not applied`,
+        }),
+        { attached: error.attached, removed: error.removed, url },
+      );
+    }
+  }
+  const { attachments, removed } = replaced;
   const note = falsePositive
     ? CLOSING_COMMENT
     : unverified
@@ -181,15 +201,19 @@ async function resolveAvit(
   try {
     stored = await updateAvit(instance, headers, sysId, values, fetchImpl, signal);
   } catch (error) {
-    throw stepFailure(error, {
+    const failure = stepFailure(error, {
       record: avit,
       step: 'update-record',
       table: AVIT_TABLE,
       signal,
       lead: attachments.length
-        ? `The report was attached to ${avit}, but the ${falsePositive ? 'false-positive closure' : 'work note'} was not applied`
+        ? `The report was attached to ${avit}, but the ${verdict} was not applied`
         : `Could not update ${avit}`,
     });
+    // The report is on the AVIT though its verdict is not: the outcome says so and links to it.
+    if (attachments.length && failure instanceof ServiceNowStepError)
+      Object.assign(failure, { attached: attachments, removed, url });
+    throw failure;
   }
   // As in avit_resolve.py: the state decides whether it closed; a cleared substate is reported, not failed.
   const closed = choices ? String(stored.state) === String(choices.state) : false;
@@ -202,7 +226,7 @@ async function resolveAvit(
     closed,
     leftOpen: !falsePositive,
     sysId,
-    url: `${instance}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${sysId}`,
+    url,
     attachments,
     removed,
     state: stored.state ?? null,

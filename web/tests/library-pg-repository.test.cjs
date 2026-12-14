@@ -8,6 +8,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createPgReportLibrary } = require('../lib/data/report-library-pg.cjs');
+const model = require('../lib/data/library-model.cjs');
 const {
   publishedReport,
   files,
@@ -46,8 +47,8 @@ function assertParameterizedAndScoped(calls, scope, secrets = []) {
     assert.equal(call.params[0], scope, `the first parameter is the scope: ${call.text}`);
     assert.match(
       call.text,
-      /\bscope = \$1\b|VALUES \(\$1,/,
-      `filtered or keyed by scope: ${call.text}`,
+      /\bscope = \$1\b|VALUES \(\$1,|^SELECT pg_advisory_xact_lock\(\d+, hashtext\(\$1\)\)$/,
+      `filtered, keyed or locked by scope: ${call.text}`,
     );
     for (const secret of [scope, ...secrets])
       assert.equal(call.text.includes(secret), false, `a value entered the SQL text: ${call.text}`);
@@ -229,6 +230,105 @@ describe('Feature: the upsert, delete and answer branches', () => {
     assert.match(
       db.calls.find(call => call.text.startsWith('SELECT owner_id')).text,
       /FOR UPDATE$/,
+    );
+  });
+
+  it('Scenario: Given usage at the member report quota when Alice upserts then, after the scope lock, the usage is measured before her row is written, the quota is checked in the transaction and nothing else is written', async () => {
+    const db = recordingDb(text => {
+      if (text.startsWith('INSERT INTO library_reports')) return [{ id: 'x' }];
+      if (text.startsWith('WITH files AS'))
+        return [
+          {
+            owner_reports: '2000',
+            owner_bytes: '0',
+            owner_findings: '0',
+            scope_reports: '2000',
+            scope_bytes: '0',
+            scope_findings: '0',
+          },
+        ];
+      return [];
+    });
+    const library = createPgReportLibrary({ db });
+    const report = publishedReport();
+    await assert.rejects(
+      library.upsert(ACME, ALICE, report, files()),
+      error => error.code === 'library_quota_exceeded' && error.quota === 'ownerReports',
+    );
+    assert.deepEqual(
+      db.calls.map(call => call.text.split(' ').slice(0, 2).join(' ')),
+      ['BEGIN', 'SELECT pg_advisory_xact_lock(724301912,', 'WITH files', 'INSERT INTO'],
+    );
+    assert.deepEqual(db.calls[2].params, [ACME, ALICE.id, report.id]);
+    assert.match(db.calls[2].text, /r\.id = \$3 AS replaced/);
+    assert.match(
+      db.calls[2].text,
+      /FILTER \(WHERE owner_id = \$2 AND NOT replaced\) AS owner_reports/,
+    );
+    assert.match(
+      db.calls[2].text,
+      /FILTER \(WHERE replaced AND owner_id = \$2\), 0\) AS held_bytes/,
+    );
+  });
+
+  it('Scenario: Given the usage query finds Alice’s live version of the report when she upserts a version that only grows its upload outcome at her byte quota then it is written as a minor update; without that version the same cost is refused', async () => {
+    const usage = held => ({
+      owner_reports: '1',
+      owner_bytes: '10000',
+      owner_findings: '0',
+      scope_reports: '1',
+      scope_bytes: '10000',
+      scope_findings: '0',
+      held_reports: held ? '1' : '0',
+      held_bytes: held ? '600' : '0',
+      held_findings: held ? '2' : '0',
+    });
+    const report = publishedReport();
+    const cost =
+      Object.values(files()).reduce((total, file) => total + file.length, 0) +
+      model.reportTextBytes(model.normalizePublishedReport(report));
+    for (const held of [true, false]) {
+      const db = recordingDb(text => {
+        if (text.startsWith('INSERT INTO library_reports')) return [{ id: 'x' }];
+        if (text.startsWith('WITH files')) return [usage(held)];
+        return [];
+      });
+      // The quota is the usage plus a version 100 bytes smaller than this one: 100 bytes over,
+      // within the headroom (a sixteenth of the quota).
+      const library = createPgReportLibrary({
+        db,
+        quotas: { ownerBytes: 10_000 + cost - 100, scopeBytes: 10 * cost + 100_000 },
+      });
+      const upsert = library.upsert(ACME, ALICE, { ...report, version: `v-${held}` }, files());
+      if (held) {
+        assert.equal((await upsert).status, 'published');
+        assert.ok(db.calls.some(call => call.text.startsWith('INSERT INTO library_findings')));
+      } else await assert.rejects(upsert, error => error.quota === 'ownerBytes');
+    }
+  });
+
+  it('Scenario: Given the database refuses the report data with SQLSTATE 22P02 when it is upserted then it is a LibraryRejection for that report, while a connection failure stays an outage', async () => {
+    const invalid = recordingDb(text => {
+      if (text.startsWith('INSERT INTO library_reports')) return [{ id: 'x' }];
+      if (text.startsWith('INSERT INTO library_findings'))
+        throw Object.assign(new Error('invalid input syntax for type json'), { code: '22P02' });
+      return [];
+    });
+    await assert.rejects(
+      createPgReportLibrary({ db: invalid }).upsert(ACME, ALICE, publishedReport(), files()),
+      error =>
+        error.rejected === true &&
+        error.code === 'library_report_invalid' &&
+        /database error 22P02/.test(error.message),
+    );
+    const down = recordingDb(text => {
+      if (text.startsWith('INSERT INTO library_reports'))
+        throw Object.assign(new Error('Connection terminated'), { code: '08006' });
+      return [];
+    });
+    await assert.rejects(
+      createPgReportLibrary({ db: down }).upsert(ACME, ALICE, publishedReport(), files()),
+      error => error.rejected === undefined && error.message === 'Connection terminated',
     );
   });
 

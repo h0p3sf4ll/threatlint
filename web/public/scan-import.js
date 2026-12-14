@@ -30,7 +30,9 @@
     triaging: 'Triaging each finding against the evidence…',
   };
   // The upload of the saved report to the job's ServiceNow record: its pill text and the
-  // operations-pill state class that colours it.
+  // operations-pill state class that colours it. An upload whose report is attached but a later
+  // step failed (its one-page summary, or an AVIT's verdict) reads Uploaded in the warning tone.
+  const WARNED_TONE = 'is-stopped';
   const UPLOAD_STATES = {
     pending: { label: 'Upload queued', tone: 'is-running' },
     uploading: { label: 'Uploading', tone: 'is-running' },
@@ -52,6 +54,8 @@
     tickets: 'Tracker tickets',
     auto: 'Auto-detect',
   };
+  // The longest reason GET /api/library/reports gives for a report it did not take.
+  const UNPUBLISHED_REASON_MAX = 300;
   const AVIT = /^AVIT\d{7,15}$/;
   const TICKET = /^(?:(?:AVIT|ISST)\d{7,15}|SCTASK\d{7,10})$/;
   const state = {
@@ -66,6 +70,8 @@
     published: null,
     settled: null,
     uploadShown: null,
+    // The shared library's answer for the followed finished report (web portal): { key, note }.
+    library: null,
     submitting: false,
     posting: false,
     retrying: false,
@@ -80,7 +86,7 @@
       'scanimport-workspace':
         'For source-based review, pick the workspace at the scanned revision. For findings about a deployed service, add evidence from the matching environment.',
       'scanimport-avit':
-        'Optional AVIT, ISST, or SCTASK. When triage finishes, the saved report is attached to this record automatically and the result shows whether the upload succeeded. If it fails, fix the cause and press Retry upload.',
+        'Optional AVIT, ISST, or SCTASK. When triage finishes, the saved report is attached to this record automatically and the result shows whether the upload succeeded. If it fails, fix the cause and press Retry upload, or post again with Post to ServiceNow… when the result says so.',
       'scanimport-servicenow':
         'Attach the report to a ServiceNow record after confirming. Scan imports keep the existing AVIT verdict workflow. ISST and SCTASK posting attaches the report only.',
     },
@@ -95,7 +101,7 @@
           'Leave Report format on Auto-detect unless you know the export format. Select the workspace at the scanned revision, or add sanitized evidence from the matching deployment.',
           'Optionally enter the AVIT, ISST, or SCTASK the report belongs to. When triage finishes, the saved report is attached to that record automatically.',
           'Choose a model in Settings. Press Triage findings to review the evidence. Without a model, the import extracts findings for later review.',
-          'Review the counts and whether the ServiceNow upload succeeded. If it failed, the result names the cause; fix it and press Retry upload.',
+          'Review the counts and whether the ServiceNow upload succeeded. If it failed, the result names the cause; fix it and press Retry upload. A failed Post to ServiceNow… is posted again from that dialog.',
           'Press View findings to see each finding on the Findings page. The saved report is in the Report library, where you can read it or download it as Markdown or PDF.',
           'To post a verdict or attach the report to another record or tracker, review what will change before confirming.',
         ],
@@ -395,26 +401,141 @@
     pill.textContent = STATUS_LABELS[status].toUpperCase();
     pill.className = `operations-pill scanimport-pill-${status}`;
     renderSteps(status);
+    renderStatus(job);
+    renderUpload(job);
+    $('scanimport-result').hidden = status !== 'done';
+    if (status === 'done') renderResult(job);
+    updateControls();
+    checkLibrary(job).catch(() => {});
+  }
+  /** The live status line: the step, the error, or the finished import's counts and report. */
+  function renderStatus(job) {
+    const status = STATUS_LABELS[job.status] ? job.status : 'queued';
     const output = $('scanimport-status');
     const total = count(job.counts?.total);
     const parsedOnly = status === 'done' && total > 0 && job.reviewedCount === 0;
     const warning = ['triaging', 'done'].includes(status) ? text(job.warning) : '';
+    const libraryStatus = status === 'done' && !job.reportUnavailable ? libraryNote(job) : '';
     output.classList.toggle('scanimport-status-error', status === 'error');
-    output.classList.toggle('fp-status-warn', parsedOnly || !!warning);
+    output.classList.toggle('fp-status-warn', parsedOnly || !!warning || !!libraryStatus);
     if (status === 'error') output.textContent = errorMessage(job.error);
     else if (status === 'done') {
       const summary = parsedOnly ? 'Report saved without model review' : 'Triage complete';
       const reportStatus = job.reportUnavailable
         ? 'The saved report has been deleted from the Report library.'
-        : 'Posted to Findings; the report is in the Report library.';
+        : libraryStatus || 'Posted to Findings; the report is in the Report library.';
       // The warning ("not triaged: …") starts its own sentence after the report status.
       const note = warning ? ` ${warning.charAt(0).toUpperCase()}${warning.slice(1)}` : '';
       output.textContent = `${summary} · ${total} finding${total === 1 ? '' : 's'}. ${reportStatus}${note}`;
     } else output.textContent = warning || STATUS_DETAIL[status];
-    renderUpload(job);
-    $('scanimport-result').hidden = status !== 'done';
-    if (status === 'done') renderResult(job);
-    updateControls();
+  }
+
+  // ── Shared Report library (web portal) ───────────────────────────────────
+  /** Whether this page runs in the web portal, whose Report library the company shares. */
+  const webMode = () => window.ThreatlintProfile?.web === true;
+  const libraryKey = job => `${text(job.id)}|${text(job.reportId)}`;
+  /** `value` as a sentence: its first letter in upper case and a closing full stop. */
+  function asSentence(value) {
+    const line = text(value).trim();
+    if (!line) return '';
+    const upper = `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+    return /[.!?…]$/.test(upper) ? upper : `${upper}.`;
+  }
+  /**
+   * What the shared Report library says about this finished import's report, as the status line's
+   * report sentence and its reason, or '' while nothing is known against "the report is in the
+   * Report library" (the desktop library takes every report).
+   */
+  function libraryNote(job) {
+    return state.library?.key === libraryKey(job) ? state.library.note : '';
+  }
+  /**
+   * The reason of an `unpublished` entry starts with what the library did; each pattern gives the
+   * status line's report sentence for it and whether that is final (no later read can change it):
+   * "Not updated" (the library still lists an earlier version), "… yet" (it tries again later), or a
+   * refusal of a report it does not hold. The rest of the reason follows as its own sentence.
+   */
+  const LIBRARY_OUTCOMES = [
+    [
+      /^not updated yet:\s*/i,
+      'Posted to Findings; the report is in the Report library, but its latest changes are not there yet.',
+      false,
+    ],
+    [
+      /^not updated:\s*/i,
+      'Posted to Findings; the report is in the Report library, but its latest changes were not added.',
+      true,
+    ],
+    [/^not published yet:\s*/i, 'The report is not in the shared Report library yet.', false],
+    [/^(?:not published:\s*)?/i, 'The report was not added to the shared Report library.', true],
+  ];
+  // How long to wait before each further read while the library has neither taken nor refused the
+  // report: its sync of the member's profile may still be running when the import finishes.
+  const LIBRARY_RECHECK_MS = [2500, 5000, 10000, 20000];
+  const pause = ms =>
+    new Promise(resolve => {
+      if (typeof setTimeout === 'function') setTimeout(resolve, ms);
+    });
+  /**
+   * One read of the shared library for report reportId: { note, settled }, note null when it says
+   * nothing new, or null when the library could not be read. The report's findings are asked for
+   * first: for a report the library does not hold yet that makes the gateway sync the member's
+   * profile urgently, so the list read next knows whether the library took the report.
+   */
+  async function readLibrary(reportId) {
+    let held = false;
+    try {
+      const findings = await api(
+        `/api/library/findings?report=${encodeURIComponent(reportId)}&limit=1`,
+      );
+      held = count(findings?.total) > 0;
+    } catch {
+      // The list below still names a refusal.
+    }
+    let page;
+    try {
+      page = await api('/api/library/reports?mine=1&limit=1');
+    } catch {
+      return null;
+    }
+    const listed = item => item && typeof item === 'object' && text(item.id) === reportId;
+    held ||= (Array.isArray(page?.reports) ? page.reports : []).some(listed);
+    const entry = (Array.isArray(page?.unpublished) ? page.unpublished : []).find(listed);
+    if (!entry) return { note: held ? '' : null, settled: held };
+    const reason = text(entry.reason).trim().slice(0, UNPUBLISHED_REASON_MAX);
+    const [pattern, sentence, final] = LIBRARY_OUTCOMES.find(([prefix]) => prefix.test(reason));
+    const why = asSentence(reason.replace(pattern, '')) || 'The library gave no reason.';
+    return { note: `${sentence} ${why}`, settled: final };
+  }
+  /**
+   * In the web portal the gateway may refuse a finished report (too many findings, too large, over
+   * the company's quota) or a new version of one it holds. GET /api/library/reports names the
+   * viewer's own reports it did not take in `unpublished` ({ id, title, reason }). Followed once per
+   * finished report: read until the library holds the report or names it there (at most
+   * LIBRARY_RECHECK_MS.length more reads), and what it says replaces "the report is in the Report
+   * library". An unanswered read, or following another import, ends it and changes nothing.
+   */
+  async function checkLibrary(job) {
+    if (!webMode() || job.status !== 'done' || !text(job.reportId) || job.reportUnavailable) return;
+    const key = libraryKey(job);
+    if (state.library?.key === key) return;
+    // This check is current while state.library is this object: following another import, or
+    // this one again later, starts a check of its own and ends this one.
+    const check = { key, note: '' };
+    state.library = check;
+    const current = () => state.library === check;
+    for (let attempt = 0; ; attempt++) {
+      const outcome = await readLibrary(text(job.reportId));
+      if (!current() || !outcome) return;
+      if (outcome.note !== null && outcome.note !== check.note) {
+        check.note = outcome.note;
+        if (state.job && libraryKey(state.job) === key && state.job.status === 'done')
+          renderStatus(state.job);
+      }
+      if (outcome.settled || attempt >= LIBRARY_RECHECK_MS.length) return;
+      await pause(LIBRARY_RECHECK_MS[attempt]);
+      if (!current()) return;
+    }
   }
   function errorMessage(error) {
     const message = text(error) || 'The import failed.';
@@ -462,10 +583,12 @@
     const records = Array.isArray(upload?.records) ? upload.records : [];
     return records.filter(record => record && typeof record === 'object' && text(record.number));
   }
+  /** Whether a record got the report but a later step did not happen (record.warning says which). */
+  const warned = record => record.state === 'succeeded' && Boolean(text(record.warning).trim());
   /**
-   * The server's one-line summary ("Uploaded to ISST0035859." or "Not uploaded to ISST0035859:
-   * <the specific reason>"). Without one, the same lines are built from the records: one per
-   * outcome, and a waiting line for records still in progress.
+   * The server's one-line summary ("Uploaded to ISST0035859.", "Uploaded to ISST0035859, but <what
+   * failed>" or "Not uploaded to ISST0035859: <the specific reason>"). Without one, the same lines
+   * are built from the records: one per outcome, and a waiting line for records still in progress.
    */
   function uploadSummary(upload) {
     const summary = text(upload.message).trim();
@@ -479,8 +602,10 @@
           ? 'Uploaded to ServiceNow.'
           : 'Not uploaded to ServiceNow: no reason was recorded. Retry the upload.';
     const lines = [];
-    const succeeded = records.filter(record => record.state === 'succeeded');
+    const succeeded = records.filter(record => record.state === 'succeeded' && !warned(record));
     if (succeeded.length) lines.push(`Uploaded to ${numbers(succeeded)}.`);
+    for (const record of records.filter(warned))
+      lines.push(`Uploaded to ${text(record.number)}, but ${text(record.warning).trim()}`);
     for (const record of records.filter(item => item.state === 'failed'))
       lines.push(
         `Not uploaded to ${text(record.number)}: ${text(record.message) || 'no reason was recorded. Retry the upload.'}`,
@@ -497,6 +622,24 @@
   function setUploadError(message) {
     $('scanimport-upload-error').textContent = message;
   }
+  /**
+   * Moves keyboard focus from Retry upload to the upload's line (tabindex="-1") before the button is
+   * disabled or hidden, so focus does not fall back to the page; the line says where the upload
+   * stands. Nothing moves when the button does not have the focus.
+   */
+  function keepFocusFromRetry() {
+    if (document.activeElement === $('scanimport-upload-retry'))
+      $('scanimport-upload-message').focus();
+  }
+  /**
+   * Tells assistive technology the upload's outcome. #scanimport-upload-live stays in the page (it is
+   * not inside the hidden upload panel), so a change of its text is announced even when the panel
+   * appears with an outcome already final; it changes only when the line does.
+   */
+  function announceUpload(line) {
+    const live = $('scanimport-upload-live');
+    if (live.textContent !== line) live.textContent = line;
+  }
   function renderUpload(job) {
     const upload = job.upload && typeof job.upload === 'object' ? job.upload : null;
     const known = upload && UPLOAD_STATES[upload.state];
@@ -504,6 +647,8 @@
     if (!known) {
       $('scanimport-upload-records').replaceChildren();
       $('scanimport-upload-retry').hidden = true;
+      $('scanimport-upload-hint').hidden = true;
+      announceUpload('');
       return;
     }
     // A retry's error stays until the upload it was about changes.
@@ -512,13 +657,15 @@
       state.uploadShown = shown;
       setUploadError('');
     }
+    const records = uploadRecords(upload);
     const pill = $('scanimport-upload-state');
     pill.textContent = known.label.toUpperCase();
-    pill.className = `operations-pill ${known.tone}`;
-    $('scanimport-upload-message').textContent = uploadSummary(upload);
+    pill.className = `operations-pill ${upload.state === 'succeeded' && records.some(warned) ? WARNED_TONE : known.tone}`;
+    const line = uploadSummary(upload);
+    $('scanimport-upload-message').textContent = line;
+    announceUpload(line);
     // A link per uploaded record whose address the server gave as a plain https URL, named by
     // its number when the upload went to several records.
-    const records = uploadRecords(upload);
     const opened = records
       .filter(record => record.state === 'succeeded')
       .map(record => ({ number: text(record.number), href: checkedHttpsUrl(text(record.url)) }))
@@ -534,16 +681,72 @@
         return link;
       }),
     );
+    // Retry upload only when the server says a retry redoes what did not finish: a failed upload to
+    // the import's own record (upload.retryable), or its one-page summary that was not attached
+    // (upload.completable). Anything else is posted again the way it was posted (repostHint).
+    const usable = job.status === 'done' && !job.reportUnavailable;
+    const offered = usable && (upload.retryable === true || upload.completable === true);
     const retry = $('scanimport-upload-retry');
-    retry.hidden = upload.state !== 'failed' || job.status !== 'done' || !!job.reportUnavailable;
+    if (!offered || state.retrying) keepFocusFromRetry();
+    retry.hidden = !offered;
     retry.disabled = state.retrying;
+    const hint = $('scanimport-upload-hint');
+    hint.hidden = !(
+      usable &&
+      !offered &&
+      !uploadBusy(upload) &&
+      records.some(record => record.state === 'failed' || warned(record))
+    );
+    hint.textContent = hint.hidden ? '' : repostHint(job);
   }
-  /** Asks the server to attach the saved report to the job's record again, then follows it. */
+  /** Whether the job's last outcome is a confirmed post that did not do everything it was asked to. */
+  function unfinishedPost(job) {
+    const upload = job?.upload;
+    return (
+      upload?.trigger === 'manual' &&
+      uploadRecords(upload).some(record => record.state === 'failed' || warned(record))
+    );
+  }
+  /** Whether that post was of a finding-id=AVIT mapping (made through the API or an MCP client). */
+  function mappingPost(job) {
+    const upload = job?.upload;
+    return (
+      upload?.trigger === 'manual' && (upload.mapping === true || uploadRecords(upload).length > 1)
+    );
+  }
+  /**
+   * The one record whose unfinished Post to ServiceNow… the dialog can post again, or ''. Only a
+   * post to a single record: a post of a finding-id=AVIT mapping (upload.mapping, made through the
+   * API or an MCP client) is posted again the way it was, since the dialog posting one of its AVITs
+   * would regroup every finding under that AVIT.
+   */
+  function repostRecord(job) {
+    if (!unfinishedPost(job) || mappingPost(job)) return '';
+    const [record] = uploadRecords(job.upload);
+    return record.state === 'failed' || warned(record) ? normalizeTicket(record.number) : '';
+  }
+  /** What to do about an upload that Retry upload cannot redo, by how it was made. */
+  function repostHint(job) {
+    const record = repostRecord(job);
+    if (record) return `Fix the cause, then post to ${record} again with Post to ServiceNow…`;
+    if (mappingPost(job))
+      return 'Fix the cause, then post the finding-id=AVIT mapping again through the API or MCP client that posted it. Post to ServiceNow… posts to one record.';
+    return 'Fix the cause, then post again with Post to ServiceNow…';
+  }
+  /**
+   * Asks the server to attach the saved report to the job's record again, then follows it. While the
+   * request runs the button is disabled, and once accepted it is hidden, so a focused button first
+   * hands the focus to the upload's line; when the retry is refused and the button is usable again,
+   * it gets the focus back.
+   */
   async function retryUpload() {
     const job = state.job;
     if (!job?.id || state.retrying) return;
     state.retrying = true;
-    $('scanimport-upload-retry').disabled = true;
+    const retry = $('scanimport-upload-retry');
+    const focused = document.activeElement === retry;
+    keepFocusFromRetry();
+    retry.disabled = true;
     setUploadError('');
     let follow = false;
     try {
@@ -565,6 +768,13 @@
     } finally {
       state.retrying = false;
       if (state.jobId === job.id) renderUpload(state.job);
+      if (
+        focused &&
+        !retry.hidden &&
+        !retry.disabled &&
+        document.activeElement === $('scanimport-upload-message')
+      )
+        retry.focus();
     }
     if (follow) jobPoller.start(POLL_MS);
   }
@@ -599,10 +809,12 @@
       if (job?.status !== 'done' || !job.reportId || job.reportUnavailable) return;
       state.snow = { jobId: job.id, reportId: job.reportId, counts: job.counts };
       $('scanimport-snow-summary').textContent = text(job.title || 'Scan import');
-      // Only this job's own record: the import form may already hold the next report's number.
-      $('scanimport-snow-avit').value = normalizeTicket(
-        job.number || (typeof job.avit === 'string' ? job.avit : ''),
-      );
+      // After a post that did not finish, the record the result says to post again (repostRecord),
+      // or nothing for a mapping, which the dialog cannot post: never the import's own record in its
+      // place. Otherwise this job's own record (the import form may already hold the next report's).
+      $('scanimport-snow-avit').value = unfinishedPost(job)
+        ? repostRecord(job)
+        : normalizeTicket(job.number || (typeof job.avit === 'string' ? job.avit : ''));
     }
     updateServiceNowSteps();
     $('scanimport-snow-error').textContent = '';
@@ -778,13 +990,19 @@
       record => !['succeeded', 'failed'].includes(upload.state) || record.state === upload.state,
     );
     const numbers = records.map(record => text(record.number)).join(', ') || 'ServiceNow';
+    if (upload.state === 'succeeded' && records.some(warned))
+      return el(
+        'p',
+        'small operations-break fp-status-warn',
+        `Uploaded to ${numbers}, but not every step was applied. View the result for what failed${upload.completable === true ? ' and to retry' : ''}.`,
+      );
     if (upload.state === 'succeeded')
       return el('p', 'small operations-break fp-status-ok', `Uploaded to ${numbers}.`);
     if (upload.state === 'failed')
       return el(
         'p',
         'small operations-break fp-status-warn',
-        `Not uploaded to ${numbers}. View the result for the reason and to retry.`,
+        `Not uploaded to ${numbers}. View the result for the reason${upload.retryable === true ? ' and to retry' : ''}.`,
       );
     return el('p', 'small operations-break subtle', `Uploading to ${numbers}…`);
   }

@@ -17,11 +17,13 @@
 SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'threatlint') AS create_role \gset
 \if :create_role
 CREATE ROLE threatlint LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
-  CONNECTION LIMIT 20;
+  CONNECTION LIMIT 24;
 \endif
--- The gateway pool holds at most 10 connections; 20 lets a restarting gateway overlap the old one.
+-- The gateway holds at most 11 connections: its pool of 10, one of them the session that holds the
+-- gateway's one-gateway-per-database lock, and one that checks that lock. 24 leaves room for a
+-- restarting gateway's attempts to connect while the server still holds its previous run's sessions.
 ALTER ROLE threatlint LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
-  CONNECTION LIMIT 20;
+  CONNECTION LIMIT 24;
 
 SELECT NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'threatlint') AS create_database \gset
 \if :create_database

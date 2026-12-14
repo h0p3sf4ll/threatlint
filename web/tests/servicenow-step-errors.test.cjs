@@ -318,7 +318,7 @@ describe('Feature: each attachment step names the record, the step, the HTTP sta
     assert.deepEqual([error.status, error.step], [502, 'upload-report']);
   });
 
-  it('Scenario: Given the one-page summary cannot be rendered, when a review is attached, then nothing reaches ServiceNow and the summary-render step names the cause', async t => {
+  it('Scenario: Given the one-page summary renderer fails for its own reason, when a review is attached, then nothing reaches ServiceNow and the summary-render step names the cause without a Python hint', async t => {
     t.mock.method(onePager, 'optionalAttachment', async () => {
       throw new HttpError(
         'The one-page summary could not be generated, so nothing was posted: renderer crashed',
@@ -332,7 +332,7 @@ describe('Feature: each attachment step names the record, the step, the HTTP sta
     );
     assert.equal(
       error.message,
-      `Could not upload the report to ${SCTASK}: the one-page summary could not be rendered, so nothing was uploaded (renderer crashed). Check that Python 3 is installed (or set THREATLINT_PYTHON), then retry.`,
+      `Could not upload the report to ${SCTASK}: the one-page summary could not be rendered, so nothing was uploaded (renderer crashed). Check the saved report, then retry.`,
     );
     assert.deepEqual([error.status, error.step, error.record], [500, 'summary-render', SCTASK]);
     assert.deepEqual(calls, []);
@@ -432,6 +432,53 @@ describe('Feature: an AVIT post names the AVIT, the step and what was already do
       assert.ok(steps.indexOf('upload-report') < steps.indexOf('update-record'));
     });
 
+  for (const [disposition, applied] of [
+    ['TRUE POSITIVE', 'work note'],
+    ['FALSE POSITIVE', 'false-positive closure'],
+  ])
+    it(`Scenario: Given the one-page summary upload is refused with 413 after the report was attached, when the ${disposition} AVIT is resolved, then the AVIT is not updated, and the error says the ${applied} was not applied, lists the report and links the AVIT`, async () => {
+      const calls = [];
+      const error = await sn
+        .resolveAvit(
+          CREDS,
+          AVIT,
+          {
+            disposition,
+            files: [
+              ...FILES,
+              {
+                name: `${onePager.PREFIX}${FILES[0].name}`,
+                content: Buffer.from('%PDF-one-pager'),
+                type: 'application/pdf',
+              },
+            ],
+          },
+          { fetchImpl: instance(calls, { 'upload-summary': statusOf(413) }) },
+        )
+        .then(
+          () => assert.fail('the post fails'),
+          caught => caught,
+        );
+      assert.equal(
+        error.message,
+        `The report was attached to ${AVIT}, but its one-page summary was not, so the ${applied} was not applied: ServiceNow rejected the one-page summary upload (HTTP 413). The file is larger than this instance accepts as an attachment; ask the ServiceNow admin to raise the attachment size limit.`,
+      );
+      assert.deepEqual(fieldsOf(error), {
+        status: 502,
+        step: 'upload-summary',
+        record: AVIT,
+        upstreamStatus: 413,
+        code: undefined,
+      });
+      assert.deepEqual(
+        error.attached.map(item => item.name),
+        [FILES[0].name],
+      );
+      assert.equal(error.url, `${INSTANCE}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${SYS_ID}`);
+      assert.equal(error.removed, 0);
+      assert.ok(!calls.some(call => call.step === 'update-record'), 'the AVIT is left as it was');
+    });
+
   it('Scenario: Given the AVIT table is refused with 403, when the AVIT is resolved, then it is avit_unreadable with the status and the table to grant', async () => {
     const { error, steps } = await resolve({ lookup: statusOf(403) });
     assert.equal(
@@ -517,14 +564,35 @@ describe('Feature: a missing ServiceNow connection names the record and says Ser
     });
   });
 
-  it('Scenario: Given no saved client ID and secret in a web profile worker, when an upload checks them, then the remedy is this profile’s ServiceNow settings and not AWS sign-in', () => {
+  // In a web profile the connection is the member's own, saved for their profile, and saving it needs
+  // the administrator role: no one can save it for another member, so a member without that role is
+  // told to ask an administrator of their company for the role (never to connect it for them), or to
+  // attach the report by hand.
+  it('Scenario: Given no saved client ID and secret in a web profile worker, when an upload checks them, then the remedy is to connect ServiceNow for this profile (which needs the administrator role), and without that role to ask for the role or attach the report by hand, and not AWS sign-in or an administrator connecting it for the member', () => {
     process.env.THREATLINT_PROFILE_WORKER = '1';
     const error = refusal(undefined, { record: 'SCTASK0012345' });
     assert.equal(
       error.message,
-      `Could not upload the report to SCTASK0012345: ServiceNow is not connected for this profile. No client ID and secret are saved. Add the ServiceNow instance URL, client ID and secret for this profile in ${SETTINGS}, then retry.`,
+      `Could not upload the report to SCTASK0012345: ServiceNow is not connected for this profile. No client ID and secret are saved. Connect ServiceNow for your profile in ${SETTINGS}, then retry. Saving it needs the administrator role and connects only your own profile; no one can save it for another member. Without that role, ask an administrator of your company to give it to you, or download the report from the Report library and attach it to the record in ServiceNow by hand.`,
     );
-    assert.doesNotMatch(error.message, /AWS|SSO/);
+    assert.doesNotMatch(error.message, /AWS|SSO|administrator (?:to )?(?:connect|save)|for you\b/);
+    assert.equal(
+      refusal({}).message,
+      `Connect ServiceNow for your profile in ${SETTINGS}. Saving it needs the administrator role and connects only your own profile; no one can save it for another member. Without that role, ask an administrator of your company to give it to you.`,
+      'without a record (no upload) it says where, and who can',
+    );
+  });
+
+  it('Scenario: Given saved credentials whose instance is not a ServiceNow host in a web profile worker, when an upload checks them, then the remedy is the service-now.com URL, or to ask the server administrator to add the host on the web gateway, which passes it to profile workers', () => {
+    process.env.THREATLINT_PROFILE_WORKER = '1';
+    process.env.THREATLINT_SNOW_INSTANCE = 'https://snow.example.test';
+    process.env.THREATLINT_SNOW_CLIENT_ID = 'id';
+    process.env.THREATLINT_SNOW_CLIENT_SECRET = 'secret';
+    const error = refusal(undefined, { record: AVIT });
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${AVIT}: ServiceNow is not connected for this profile. snow.example.test is not a ServiceNow host. Use the instance's https://<instance>.service-now.com URL, or ask the administrator of the Threatlint server to add snow.example.test to THREATLINT_SNOW_ALLOWED_HOSTS on the web gateway, which passes it to profile workers. Then retry.`,
+    );
   });
 
   it('Scenario: Given saved credentials whose instance is not a ServiceNow host, when an upload checks them, then the credentials step names the record and the host rule', () => {
@@ -594,5 +662,444 @@ describe('Feature: an HTTP error body carries the step and the record of a step 
       }),
     );
     assert.deepEqual(body, { error: 'Refused' });
+  });
+});
+
+describe('Feature: a response body that is still arriving when the timeout fires is a timeout, one whose connection closes is cut off, and neither is a page that is not JSON', () => {
+  const lateBody = () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    },
+  });
+
+  it('Scenario: Given the attachment list body times out after its headers, when a review is attached, then the list step says it timed out and asks to check the instance', async t => {
+    const { error } = await attachFailure(t, { overrides: { list: lateBody } });
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${SCTASK}: the attachment list timed out after 30 seconds. Check that the instance is reachable, then retry.`,
+    );
+    assert.deepEqual([error.status, error.step], [504, 'list']);
+  });
+
+  it('Scenario: Given the report upload body times out after its headers, when a review is attached, then the upload step says ServiceNow may still have stored the file', async t => {
+    const { error } = await attachFailure(t, { overrides: { 'upload-report': lateBody } });
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${SCTASK}: the report upload timed out after 30 seconds. ServiceNow may still have stored the file; check the record's attachments, then retry (a retry replaces it).`,
+    );
+    assert.equal(error.status, 504);
+  });
+
+  it('Scenario: Given a loopback server that sends headers and part of the body and then stalls, when requestJson reads it with a short timeout, then it throws the timeout error, not non-json', async t => {
+    const http = require('node:http');
+    const { requestJson } = require('../lib/servicenow-client.cjs');
+    const server = http.createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.write('{"result":');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const url = `http://127.0.0.1:${server.address().port}/api/now/attachment`;
+    const error = await requestJson(
+      fetch,
+      url,
+      { headers: {} },
+      undefined,
+      false,
+      Infinity,
+      200,
+    ).then(
+      () => assert.fail('the request times out'),
+      failure => failure,
+    );
+    assert.deepEqual([error.status, error.reason, error.timeoutMs], [504, 'timeout', 200]);
+  });
+
+  it('Scenario: Given a body that is not JSON, when it is read, then it is still the non-JSON step error', async t => {
+    const { error } = await attachFailure(t, { overrides: { list: html } });
+    assert.match(error.message, /answered the attachment list with a page that is not JSON/);
+  });
+
+  // A connection that closes while the body is read is neither a timeout nor a page that is not JSON:
+  // ServiceNow had answered, so an upload may have been stored.
+  const cutOff = () => ({
+    ok: true,
+    status: 201,
+    headers: { get: () => null },
+    json: async () => {
+      throw new TypeError('terminated', { cause: new Error('other side closed') });
+    },
+  });
+
+  it('Scenario: Given the report upload connection closes while its answer is read, when a review is attached, then the upload step says the answer was cut off and that ServiceNow may still have stored the file, not that it sent a sign-in page', async t => {
+    const { error } = await attachFailure(t, { overrides: { 'upload-report': cutOff } });
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${SCTASK}: ServiceNow's answer to the report upload was cut off (other side closed). ServiceNow may still have stored the file; check the record's attachments, then retry (a retry replaces it).`,
+    );
+    assert.deepEqual([error.status, error.step], [502, 'upload-report']);
+    assert.doesNotMatch(error.message, /not JSON|sign-in/);
+  });
+
+  it('Scenario: Given the attachment list connection closes while its answer is read, when a review is attached, then the list step says the answer was cut off and asks to check the instance', async t => {
+    const { error } = await attachFailure(t, { overrides: { list: cutOff } });
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${SCTASK}: ServiceNow's answer to the attachment list was cut off (other side closed). Check that the instance is reachable, then retry.`,
+    );
+  });
+
+  it('Scenario: Given a loopback server that sends headers and part of the body and then drops the connection, when requestJson reads it, then it throws the cut-off error, not non-json', async t => {
+    const http = require('node:http');
+    const { requestJson } = require('../lib/servicenow-client.cjs');
+    const server = http.createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json', 'content-length': '64' });
+      response.write('{"result":', () => response.socket.destroy());
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const url = `http://127.0.0.1:${server.address().port}/api/now/attachment/file`;
+    const error = await requestJson(fetch, url, { headers: {} }).then(
+      () => assert.fail('the read fails'),
+      failure => failure,
+    );
+    assert.deepEqual([error.status, error.reason], [502, 'cut-off']);
+  });
+});
+
+describe('Feature: the summary-render remedy follows why the one-page summary could not be rendered', () => {
+  beforeEach(() => delete process.env.THREATLINT_PROFILE_WORKER);
+  after(() => delete process.env.THREATLINT_PROFILE_WORKER);
+
+  /** The summary-render error of an attachment whose renderer throws `failure`. */
+  async function renderFailure(t, failure) {
+    t.mock.method(onePager, 'optionalAttachment', async () => {
+      throw failure;
+    });
+    const calls = [];
+    const error = await sn.attachReview(CREDS, SCTASK, review, { fetchImpl: instance(calls) }).then(
+      () => assert.fail('the attachment fails'),
+      caught => caught,
+    );
+    assert.deepEqual(calls, [], 'nothing reaches ServiceNow');
+    assert.equal(error.step, 'summary-render');
+    return error;
+  }
+  const lead = `Could not upload the report to ${SCTASK}: the one-page summary could not be rendered, so nothing was uploaded`;
+
+  it('Scenario: Given Python could not start, when a review is attached on the desktop, then the remedy is to check Python 3 or THREATLINT_PYTHON', async t => {
+    const error = await renderFailure(
+      t,
+      new Error('Python could not start (/usr/bin/python3). Check THREATLINT_PYTHON.'),
+    );
+    assert.equal(
+      error.message,
+      `${lead} (Python could not start (/usr/bin/python3). Check THREATLINT_PYTHON). Check that Python 3 is installed (or set THREATLINT_PYTHON), then retry.`,
+    );
+    assert.equal(error.status, 500);
+  });
+
+  it('Scenario: Given Python was not found in a web profile worker, when a review is attached, then the remedy asks the administrator of the Threatlint server to check its profile workers, without naming a variable a worker never receives', async t => {
+    process.env.THREATLINT_PROFILE_WORKER = '1';
+    const error = await renderFailure(
+      t,
+      Object.assign(new Error('Python was not found in an absolute PATH folder.'), {
+        code: 'THREATLINT_PYTHON_NOT_FOUND',
+      }),
+    );
+    assert.match(
+      error.message,
+      / Ask the administrator of the Threatlint server to check that its profile workers can run Python 3 with the threatlint package, then retry\.$/,
+    );
+    assert.doesNotMatch(error.message.replace(/^.*\)\. /, ''), /THREATLINT_PYTHON/);
+  });
+
+  it('Scenario: Given Python could not start, or was not found, in a web profile worker, when a review is attached, then neither the cause nor the remedy names THREATLINT_PYTHON, which its member cannot set, and the desktop still names it', async t => {
+    // One mock for the whole scenario, so restoring it leaves the real renderer for the next one.
+    let failure;
+    t.mock.method(onePager, 'optionalAttachment', async () => {
+      throw failure;
+    });
+    const attach = async thrown => {
+      failure = thrown;
+      return sn.attachReview(CREDS, SCTASK, review, { fetchImpl: instance([]) }).then(
+        () => assert.fail('the attachment fails'),
+        caught => caught,
+      );
+    };
+    const start = () =>
+      new Error('Python could not start (/usr/bin/python3). Check THREATLINT_PYTHON.');
+    process.env.THREATLINT_PROFILE_WORKER = '1';
+    assert.equal(
+      (await attach(start())).message,
+      `${lead} (Python could not start (/usr/bin/python3)). Ask the administrator of the Threatlint server to check that its profile workers can run Python 3 with the threatlint package, then retry.`,
+    );
+    const missing = await attach(
+      Object.assign(
+        new Error(
+          'Python was not found in an absolute PATH folder. Set THREATLINT_PYTHON to the interpreter.',
+        ),
+        { code: 'THREATLINT_PYTHON_NOT_FOUND' },
+      ),
+    );
+    assert.doesNotMatch(missing.message, /THREATLINT_PYTHON/);
+    assert.match(missing.message, /\(Python was not found in an absolute PATH folder\)\. Ask /);
+    delete process.env.THREATLINT_PROFILE_WORKER;
+    assert.match(
+      (await attach(start())).message,
+      /Check THREATLINT_PYTHON\)\. Check that Python 3 is installed/,
+    );
+  });
+
+  it('Scenario: Given the saved review’s Markdown file is gone, when a review is attached with the real renderer, then the cause is the missing Markdown and the remedy is to save it again, with no Python hint', async () => {
+    const directory = fs.mkdtempSync(path.join(SANDBOX, 'no-markdown-'));
+    const pdfPath = path.join(directory, 'review.pdf');
+    fs.writeFileSync(pdfPath, '%PDF-step-fixture');
+    const calls = [];
+    const error = await sn
+      .attachReview(
+        CREDS,
+        SCTASK,
+        { mdPath: path.join(directory, 'missing.md'), pdfPath },
+        { fetchImpl: instance(calls) },
+      )
+      .then(
+        () => assert.fail('the attachment fails'),
+        caught => caught,
+      );
+    assert.equal(
+      error.message,
+      `${lead} (The Markdown report for the one-page summary is unavailable). The saved report's Markdown file is missing: save the review again (or import the scan report again), then retry.`,
+    );
+    assert.deepEqual(
+      [error.status, error.step, error.code],
+      [409, 'summary-render', 'one_pager_markdown_unavailable'],
+    );
+    assert.doesNotMatch(error.message, /Python/);
+    assert.deepEqual(calls, []);
+  });
+
+  it('Scenario: Given the report has no structured finding (exit 3), when the remedy is chosen, then it says the report has nothing to summarize', () => {
+    const { summaryRenderFailure } = require('../lib/servicenow-client.cjs');
+    const failure = Object.assign(
+      new HttpError(
+        'The one-page summary could not be generated, so nothing was posted: no structured findings',
+        409,
+      ),
+      { code: 'one_pager_no_findings' },
+    );
+    const error = summaryRenderFailure(failure, AVIT, onePager.failureKind(failure));
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${AVIT}: the one-page summary could not be rendered, so nothing was uploaded (no structured findings). The report has no structured finding to summarize, so a retry fails the same way: review the scan again so the report lists its findings, then post again.`,
+    );
+    assert.deepEqual([error.status, error.code], [409, 'one_pager_no_findings']);
+  });
+
+  it('Scenario: Given each failure, when failureKind reads it, then Python, a missing Markdown, no finding, and any other reason are told apart', () => {
+    const kinds = [
+      new Error('Python could not start (python3). Check THREATLINT_PYTHON.'),
+      Object.assign(new Error('x'), { code: 'THREATLINT_PYTHON_NOT_FOUND' }),
+      new Error(
+        "The one-page summary could not be generated, so nothing was posted: ModuleNotFoundError: No module named 'threatlint'",
+      ),
+      Object.assign(new Error('x'), { code: 'one_pager_markdown_unavailable' }),
+      Object.assign(new Error('x'), { code: 'one_pager_no_findings' }),
+      new Error(
+        'The one-page summary could not be generated, so nothing was posted: The report has no finding F-12',
+      ),
+      new Error('The Python workflow exceeded its time limit'),
+    ].map(onePager.failureKind);
+    assert.deepEqual(kinds, [
+      'python',
+      'python',
+      'python',
+      'markdown',
+      'no-findings',
+      'cli',
+      'cli',
+    ]);
+  });
+});
+
+describe('Feature: in a web profile worker the remedies say what the member can do and what only the server administrator can', () => {
+  beforeEach(() => {
+    process.env.THREATLINT_PROFILE_WORKER = '1';
+  });
+  after(() => delete process.env.THREATLINT_PROFILE_WORKER);
+
+  it('Scenario: Given the instance cannot be reached from a web profile worker, when a review is attached, then the remedy says the Threatlint server cannot reach it, not this computer', async t => {
+    const { error } = await attachFailure(t, { overrides: { token: network } });
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${SCTASK}: the OAuth token request could not reach ServiceNow (getaddrinfo ENOTFOUND step-fixture.service-now.com). The Threatlint server cannot reach the instance: check the instance URL saved for your profile in ${SETTINGS} (changing it needs the administrator role), or ask the administrator of the Threatlint server to check its network access to ServiceNow, then retry.`,
+    );
+    assert.doesNotMatch(error.message, /this computer/);
+  });
+
+  it('Scenario: Given a web profile worker whose ISST table setting names no concrete table, when a review is attached to an ISST, then the remedy asks the administrator of the Threatlint server to fix it on the web gateway', async t => {
+    process.env.THREATLINT_SNOW_ISST_TABLE = 'task';
+    t.after(() => delete process.env.THREATLINT_SNOW_ISST_TABLE);
+    t.mock.method(onePager, 'optionalAttachment', async () => null);
+    const fetchImpl = async url =>
+      new URL(url).pathname === '/oauth_token.do'
+        ? reply({ access_token: 'fixture-token' })
+        : reply({ result: [] });
+    const error = await sn.attachReview(CREDS, 'ISST0012345', review, { fetchImpl }).then(
+      () => assert.fail('the attachment fails'),
+      caught => caught,
+    );
+    assert.equal(
+      error.message,
+      'Could not upload the report to ISST0012345: THREATLINT_SNOW_ISST_TABLE does not name a concrete ISST table. Ask the administrator of the Threatlint server to set it to the concrete ISST table name on the web gateway, or remove it there, then retry.',
+    );
+  });
+
+  // The ISST table is an environment variable of the web gateway, which passes it to its profile
+  // workers, so the member asks the server administrator to set it there, and meanwhile attaches the
+  // report by hand.
+  it('Scenario: Given an ISST whose table is ambiguous in a web profile worker, when a review is attached, then the remedy asks the administrator of the Threatlint server to set the ISST table on the web gateway, and says how to attach the report meanwhile', async t => {
+    const ISST = 'ISST0012345';
+    const tables = [
+      { name: { value: 'sn_si_task' }, label: { value: 'Information Security Task' } },
+      { name: { value: 'u_infosec_task' }, label: { value: 'Information Security Task (custom)' } },
+    ];
+    t.mock.method(onePager, 'optionalAttachment', async () => null);
+    const fetchImpl = async url => {
+      const { pathname } = new URL(url);
+      if (pathname === '/oauth_token.do') return reply({ access_token: 'fixture-token' });
+      if (pathname === '/api/now/table/task') return reply({}, 403);
+      if (pathname === '/api/now/table/sys_db_object') return reply({ result: tables });
+      return reply({ result: [] });
+    };
+    const error = await sn.attachReview(CREDS, ISST, review, { fetchImpl }).then(
+      () => assert.fail('the attachment fails'),
+      caught => caught,
+    );
+    assert.equal(
+      error.message,
+      `Could not upload the report to ${ISST}: several Information Security task tables are available (sn_si_task, u_infosec_task), so the table that holds the record is ambiguous. Ask the administrator of the Threatlint server to set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table on the web gateway, which passes it to profile workers, then retry. Until then, download the report from the Report library and attach it to the record in ServiceNow by hand.`,
+    );
+    assert.equal(error.step, 'table');
+  });
+
+  it('Scenario: Given the ISST table lookup is refused in a web profile worker, when its remedy is read, then it asks the server administrator to set the table on the web gateway, which passes it to profile workers', () => {
+    const { stepFailure } = require('../lib/servicenow-client.cjs');
+    const error = stepFailure(
+      Object.assign(new HttpError('ServiceNow returned HTTP 403.', 502), {
+        reason: 'http',
+        upstreamStatus: 403,
+      }),
+      { record: 'ISST0012345', step: 'table', table: 'sys_db_object' },
+    );
+    assert.match(
+      error.message,
+      /Give the integration account read access to sys_db_object, or ask the administrator of the Threatlint server to set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table on the web gateway, which passes it to profile workers, then retry\.$/,
+    );
+  });
+
+  // The connection is the member's own (saved for their profile), so no company administrator can check
+  // it for them; a remedy that sends them to Settings says it is their profile's and that changing it
+  // needs the administrator role.
+  const ASK = `check the instance URL saved for your profile in ${SETTINGS} (changing it needs the administrator role)`;
+  const ASK_SECRET = `Check the client ID and secret saved for your profile in ${SETTINGS} (changing it needs the administrator role)`;
+  const remedyOf = (failure, step) => {
+    const { stepFailure } = require('../lib/servicenow-client.cjs');
+    return stepFailure(failure, { record: SCTASK, step, table: 'sc_task' }).remedy;
+  };
+  const rejected = status =>
+    Object.assign(new HttpError(`ServiceNow returned HTTP ${status}.`, 502), {
+      reason: 'http',
+      upstreamStatus: status,
+    });
+  const WEB_REMEDIES = [
+    [
+      'the token request is refused with 401',
+      rejected(401),
+      'token',
+      `${ASK_SECRET}; the secret may have been rotated or the OAuth client deactivated.`,
+      `Check the client ID and secret in ${SETTINGS}; the secret may have been rotated or the OAuth client deactivated.`,
+    ],
+    [
+      'the token request is refused with 403',
+      rejected(403),
+      'token',
+      `${ASK_SECRET}, and ask the ServiceNow admin to allow the client-credentials grant for this OAuth application.`,
+      `Check the client ID and secret in ${SETTINGS}, and ask the ServiceNow admin to allow the client-credentials grant for this OAuth application.`,
+    ],
+    [
+      'the report upload answers 404',
+      rejected(404),
+      'upload-report',
+      `ServiceNow did not find the record or the endpoint; check the number, or ${ASK}, then retry.`,
+      `ServiceNow did not find the record or the endpoint; check the number and the instance URL in ${SETTINGS}, then retry.`,
+    ],
+    [
+      'the lookup answers with a page that is not JSON',
+      Object.assign(new HttpError('ServiceNow returned a non-JSON response', 502), {
+        reason: 'non-json',
+      }),
+      'lookup',
+      `${ASK.charAt(0).toUpperCase()}${ASK.slice(1)}, then retry.`,
+      `Check the instance URL in ${SETTINGS}, then retry.`,
+    ],
+  ];
+  for (const [name, failure, step, web, desktop] of WEB_REMEDIES)
+    it(`Scenario: Given ${name} in a web profile worker, when its remedy is read, then it sends the member to their own profile's Settings and says changing it needs the administrator role, and the desktop keeps its own wording`, () => {
+      assert.equal(remedyOf(failure, step), web);
+      delete process.env.THREATLINT_PROFILE_WORKER;
+      assert.equal(remedyOf(failure, step), desktop);
+    });
+});
+
+describe('Feature: a step that fails after the report was attached says what ServiceNow already holds', () => {
+  it('Scenario: Given the one-page summary upload is refused, when a review is attached, then the error lists the attached report and the record link', async t => {
+    const { error } = await attachFailure(t, { overrides: { 'upload-summary': statusOf(413) } });
+    assert.equal(error.step, 'upload-summary');
+    assert.equal(error.attached.length, 1);
+    assert.match(error.attached[0].name, new RegExp(`^${SCTASK}-threatlint-review-`));
+    assert.equal(error.url, `${INSTANCE}/nav_to.do?uri=sc_task.do?sys_id=${SYS_ID}`);
+    assert.equal(error.removed, 0);
+  });
+
+  it('Scenario: Given the report upload itself is refused, when a review is attached, then nothing is listed as attached', async t => {
+    const { error } = await attachFailure(t, { overrides: { 'upload-report': statusOf(403) } });
+    assert.equal(error.attached, undefined);
+    assert.equal(error.url, undefined);
+  });
+
+  it('Scenario: Given the AVIT update is refused after the report was attached, when the AVIT is resolved, then the error lists the attachment and links the AVIT', async () => {
+    const calls = [];
+    const error = await sn
+      .resolveAvit(
+        CREDS,
+        AVIT,
+        {
+          disposition: 'FALSE POSITIVE',
+          files: [
+            { name: `${AVIT}-threatlint-fp-review.pdf`, content: Buffer.from('%PDF'), type: 'x' },
+          ],
+        },
+        { fetchImpl: instance(calls, { 'update-record': statusOf(403) }) },
+      )
+      .then(
+        () => assert.fail('the post fails'),
+        caught => caught,
+      );
+    assert.equal(error.step, 'update-record');
+    assert.deepEqual(
+      error.attached.map(item => item.name),
+      [`${AVIT}-threatlint-fp-review.pdf`],
+    );
+    assert.equal(error.url, `${INSTANCE}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${SYS_ID}`);
   });
 });

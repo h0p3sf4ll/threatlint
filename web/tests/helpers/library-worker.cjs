@@ -34,6 +34,7 @@ async function startLibraryWorker(t, { token = crypto.randomBytes(8).toString('h
         reports: [...reports.values()].map(({ report }) => ({
           id: report.id,
           version: report.version,
+          title: report.title,
         })),
       });
     const match = /^\/internal\/library\/report\/([^/]+)(?:\/(md|pdf|docx))?$/.exec(req.url);

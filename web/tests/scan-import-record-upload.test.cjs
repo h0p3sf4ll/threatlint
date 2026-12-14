@@ -55,6 +55,8 @@ const ISST_TABLE = 'x_example_information_security_task';
 const AVIT_TABLE = 'sn_vul_app_vulnerable_item';
 const INTERRUPTED =
   'Interrupted: the Workbench restarted before the upload finished. Retry the upload.';
+const POST_INTERRUPTED =
+  'Interrupted: the Workbench restarted before the post finished. Post it again with Post to ServiceNow…';
 
 const connect = () =>
   Object.assign(process.env, {
@@ -252,7 +254,13 @@ describe('Feature: an import that names a record uploads its report once triage 
         false,
         'an automatic upload never closes or notes a record',
       );
-      assert.deepEqual(index()[0].upload, upload, 'scan-imports.json keeps the outcome');
+      const { retryable, completable, ...persisted } = upload;
+      assert.deepEqual(
+        [retryable, completable],
+        [false, false],
+        'a complete upload has nothing to retry',
+      );
+      assert.deepEqual(index()[0].upload, persisted, 'scan-imports.json keeps the outcome');
       const states = events
         .filter(event => event.type === 'scan_import_update' && event.scanImport.upload)
         .map(event => event.scanImport.upload.state);
@@ -287,7 +295,9 @@ describe('Feature: an import that names a record uploads its report once triage 
     assert.deepEqual(snow.calls, []);
   });
 
-  it('Scenario: Given a mapping to more AVITs than one upload takes, when the import finishes, then the upload failed before any request and says how to post them', async t => {
+  // Post to ServiceNow… posts to one record, so it is not where a mapping is posted: the mapping came
+  // from the API or an MCP client, which can post it, or the report is attached by hand.
+  it('Scenario: Given a mapping to more AVITs than one upload takes, when the import finishes, then the upload failed before any request and says how the mapping can be posted, not with Post to ServiceNow…', async t => {
     const { imports, snow } = runner(t);
     const mapping = Array.from(
       { length: 26 },
@@ -300,9 +310,10 @@ describe('Feature: an import that names a record uploads its report once triage 
       [
         'failed',
         [],
-        'Not uploaded: This import maps findings to 26 AVITs; an upload attaches the report to at most 25. Post it to them with Post to ServiceNow…',
+        "Not uploaded: This import maps findings to 26 AVITs; an upload attaches the report to at most 25. Post the mapping with POST /api/scan-import/:id/servicenow or the post_import_review MCP tool, which also applies each AVIT's verdict, or download the report from the Report library and attach it in ServiceNow.",
       ],
     );
+    assert.doesNotMatch(job.upload.message, /with Post to ServiceNow…/);
     assert.deepEqual(snow.calls, []);
   });
 });
@@ -343,18 +354,67 @@ describe('Feature: a failed upload is recorded with its step and leaves the impo
     );
   });
 
-  it('Scenario: Given the one-page summary upload fails after the report was attached, when the import finishes, then the record says the report is attached but its summary is not', async t => {
+  // retryable is only for an upload that failed (the agreed shape); an upload that succeeded with a
+  // warning a retry clears is completable instead, and the UI offers Retry upload for either.
+  it('Scenario: Given the one-page summary upload fails after the report was attached, when the import finishes, then the upload succeeded with a warning that names what failed, the record keeps its link, and it is completable, not retryable', async t => {
     const { imports, snow } = runner(t);
     snow.failing.upload = url =>
       new URL(url).searchParams.get('file_name').startsWith(onePager.PREFIX)
-        ? reply({}, 500)
+        ? reply({}, 413)
         : null;
     const job = await imported(imports, { number: SCTASK });
     const [record] = job.upload.records;
-    assert.deepEqual([record.step, record.upstreamStatus], ['upload-summary', 500]);
-    const message = `The report was attached to ${SCTASK}, but its one-page summary was not: the one-page summary upload failed inside ServiceNow (HTTP 500). Retry; if it persists, ask the ServiceNow admin to check the instance logs.`;
-    assert.equal(record.message, message);
-    assert.equal(job.upload.message, `Not uploaded to ${SCTASK}: ${message}`);
+    const warning = `its one-page summary was not: ServiceNow rejected the one-page summary upload (HTTP 413). The file is larger than this instance accepts as an attachment; ask the ServiceNow admin to raise the attachment size limit.`;
+    assert.deepEqual(Object.keys(record), [
+      'number',
+      'state',
+      'url',
+      'attachments',
+      'removed',
+      'step',
+      'upstreamStatus',
+      'message',
+      'warning',
+      'finishedAt',
+    ]);
+    assert.deepEqual(
+      [record.state, record.step, record.upstreamStatus, record.warning],
+      ['succeeded', 'upload-summary', 413, warning],
+    );
+    assert.equal(record.url, `${INSTANCE}/nav_to.do?uri=sc_task.do?sys_id=${SYS_ID}`);
+    assert.match(record.attachments[0], new RegExp(`^${SCTASK}-threatlint-review-.+\\.pdf$`));
+    assert.equal(record.attachments.length, 1, 'only the report is on the record');
+    assert.equal(record.message, `The report was attached to ${SCTASK}, but ${warning}`);
+    assert.deepEqual(
+      [job.upload.state, job.upload.message, job.upload.retryable, job.upload.completable],
+      ['succeeded', `Uploaded to ${SCTASK}, but ${warning}`, false, true],
+    );
+  });
+
+  it('Scenario: Given a reason longer than 500 characters after the report was attached, when it is recorded, then the record’s warning keeps at most 500 and the summary line repeats it', () => {
+    const { trackUpload } = require('../lib/scan-import/record-upload.cjs');
+    const job = { id: 'job-long' };
+    const tracker = trackUpload(job, (target, changes) => Object.assign(target, changes), {
+      trigger: 'auto',
+      numbers: [SCTASK],
+    });
+    const reason = 'ServiceNow answered with a long explanation of the refusal. '.repeat(12);
+    tracker.failed(
+      SCTASK,
+      Object.assign(new Error(`The report was attached to ${SCTASK}, but ${reason}`), {
+        record: SCTASK,
+        step: 'upload-summary',
+        attached: [{ name: `${SCTASK}-threatlint-review-1.pdf`, sysId: SYS_ID }],
+        url: `${INSTANCE}/nav_to.do?uri=sc_task.do?sys_id=${SYS_ID}`,
+      }),
+    );
+    tracker.finish();
+    const [record] = job.upload.records;
+    assert.equal(record.state, 'succeeded');
+    assert.ok(record.warning.length <= 500, `${record.warning.length} characters`);
+    assert.ok(record.warning.startsWith('ServiceNow answered with a long explanation'));
+    assert.ok(record.message.startsWith(`The report was attached to ${SCTASK}, but `));
+    assert.equal(job.upload.message, `Uploaded to ${SCTASK}, but ${record.warning}`);
   });
 
   it('Scenario: Given no saved ServiceNow connection, when an AVIT import finishes, then the credentials step says ServiceNow is not connected for this profile before any request', async t => {
@@ -419,6 +479,8 @@ describe('Feature: a failed upload is recorded with its step and leaves the impo
     await imports.close();
     const job = imports.get(created.job.id);
     assert.equal(job.status, 'done');
+    assert.equal(job.upload.retryable, true, 'an interrupted automatic upload can be retried');
+    assert.equal(job.upload.completable, false);
     assert.deepEqual(
       [
         job.upload.state,
@@ -428,7 +490,8 @@ describe('Feature: a failed upload is recorded with its step and leaves the impo
       ],
       ['failed', INTERRUPTED, 'failed', INTERRUPTED],
     );
-    assert.deepEqual(index()[0].upload, job.upload);
+    const { retryable, completable, ...persisted } = job.upload;
+    assert.deepEqual(index()[0].upload, persisted);
   });
 });
 
@@ -606,7 +669,7 @@ describe('Feature: the confirmed dialog post records its outcome in job.upload',
     assert.equal(posted.upload.records[0].message, error.message);
   });
 
-  it('Scenario: Given a confirmed AVIT post whose work note is refused, when it fails, then job.upload says the report is attached but the note was not applied', async t => {
+  it('Scenario: Given a confirmed AVIT post whose work note is refused, when it fails, then job.upload says the report was uploaded but the note was not applied, links the AVIT, and offers no retry', async t => {
     const { imports, snow } = runner(t);
     disconnect();
     const job = await imported(imports, {});
@@ -619,11 +682,23 @@ describe('Feature: the confirmed dialog post records its outcome in job.upload',
     assert.equal(error.step, 'update-record');
     assert.match(error.message, new RegExp(`^The report was attached to ${AVIT}, but the `));
     const posted = imports.get(job.id);
+    const [record] = posted.upload.records;
     assert.deepEqual(
-      [posted.upload.trigger, posted.upload.state, posted.upload.records[0].step],
-      ['manual', 'failed', 'update-record'],
+      [
+        posted.upload.trigger,
+        posted.upload.verdict,
+        posted.upload.state,
+        record.state,
+        record.step,
+      ],
+      ['manual', true, 'succeeded', 'succeeded', 'update-record'],
     );
-    assert.equal(posted.upload.message, `Not uploaded to ${AVIT}: ${error.message}`);
+    const warning = error.message.replace(`The report was attached to ${AVIT}, but `, '');
+    assert.match(warning, /^the work note was not applied: .*then post again\.$/);
+    assert.equal(record.warning, warning);
+    assert.equal(record.url, `${INSTANCE}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${SYS_ID}`);
+    assert.equal(posted.upload.message, `Uploaded to ${AVIT}, but ${warning}`);
+    assert.equal(posted.upload.retryable, false);
   });
 
   it('Scenario: Given a confirmed post without a saved connection, when it is refused, then the credentials step names the record and job.upload records it', async t => {
@@ -636,6 +711,298 @@ describe('Feature: the confirmed dialog post records its outcome in job.upload',
     );
     assert.deepEqual([error.status, error.step, error.record], [400, 'credentials', SCTASK]);
     assert.equal(imports.get(job.id).upload.records[0].step, 'credentials');
+  });
+});
+
+describe('Feature: Retry upload is offered only when it redoes what failed (upload.retryable)', () => {
+  const refused = promise =>
+    promise.then(
+      () => assert.fail('the retry is refused'),
+      error => [error.status, error.message],
+    );
+  const failedPost = (imports, id, body) =>
+    imports.post(id, { confirm: true, ...body }).then(
+      () => assert.fail('the post fails'),
+      failure => failure,
+    );
+
+  it('Scenario: Given an automatic upload to the import’s ISST that failed, when the job is read, then it is retryable, and once the report is deleted it is not', async t => {
+    const { imports, snow } = runner(t);
+    snow.failing.token = () => reply({}, 401);
+    const job = await imported(imports, { number: ISST });
+    assert.deepEqual([job.upload.state, job.upload.retryable], ['failed', true]);
+    assert.equal(imports.list()[0].upload.retryable, true, 'list summaries carry it too');
+    const gone = runner(t, { report: false });
+    gone.snow.failing.token = () => reply({}, 401);
+    const orphan = await imported(gone.imports, { number: ISST });
+    assert.deepEqual([orphan.upload.state, orphan.upload.retryable], ['failed', false]);
+  });
+
+  it('Scenario: Given a mapping to more AVITs than one upload takes, when its failed upload is read, then it is not retryable', async t => {
+    const { imports } = runner(t);
+    const mapping = Array.from(
+      { length: 26 },
+      (_, index) => `FP-${String(index + 1).padStart(3, '0')}=AVIT00${42500 + index}`,
+    ).join('\n');
+    const job = await imported(imports, { avit: mapping });
+    assert.deepEqual([job.upload.state, job.upload.retryable], ['failed', false]);
+  });
+
+  it('Scenario: Given an import without a record whose Post to ServiceNow… to an ISST is refused, when the job is read, then the failure keeps its manual record and is not retryable, and a retry still names no record', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, {});
+    snow.failing.upload = () => reply({}, 403);
+    await failedPost(imports, job.id, { number: ISST });
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [posted.upload.trigger, posted.upload.state, posted.upload.records[0].number],
+      ['manual', 'failed', ISST],
+    );
+    assert.equal(posted.upload.retryable, false);
+    assert.equal(posted.number, undefined, 'a failed post does not become the import’s record');
+    assert.equal(posted.upload.verdict, undefined, 'an attachment-only post is no verdict post');
+    assert.equal((await refused(imports.upload(job.id, { confirm: true })))[0], 400);
+    assert.deepEqual(imports.get(job.id).upload, posted.upload, 'the failure stays shown');
+  });
+
+  it('Scenario: Given an import with ISST A whose Post to ServiceNow… to SCTASK B is refused, when the job is read, then the failure names B and is not retryable', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { number: ISST });
+    assert.equal(job.upload.state, 'succeeded');
+    snow.failing.lookup = url =>
+      new URL(url).searchParams.get('sysparm_query') === `number=${SCTASK}` ? reply({}, 500) : null;
+    await failedPost(imports, job.id, { number: SCTASK });
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [posted.upload.trigger, posted.upload.state, posted.upload.retryable],
+      ['manual', 'failed', false],
+    );
+    assert.deepEqual(
+      posted.upload.records.map(record => record.number),
+      [SCTASK],
+    );
+    assert.equal(posted.number, ISST);
+  });
+
+  it('Scenario: Given a Post to ServiceNow… to the import’s own ISST that is refused, when Retry upload is pressed, then it is retryable and the retry attaches the report to that ISST', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { number: ISST });
+    snow.failing.upload = () => reply({}, 403);
+    await failedPost(imports, job.id, {});
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [posted.upload.trigger, posted.upload.state, posted.upload.retryable],
+      ['manual', 'failed', true],
+    );
+    delete snow.failing.upload;
+    await imports.upload(job.id, { confirm: true });
+    await imports.idle();
+    const retried = imports.get(job.id);
+    assert.deepEqual(
+      [retried.upload.trigger, retried.upload.state, retried.upload.message],
+      ['retry', 'succeeded', `Uploaded to ${ISST}.`],
+    );
+  });
+
+  it('Scenario: Given an AVIT import whose confirmed verdict post fails before the AVIT is updated, when the job is read and a retry is sent, then it is not retryable and the retry is refused with 409, so the verdict failure stays shown', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { avit: AVIT });
+    assert.equal(job.upload.state, 'succeeded');
+    snow.failing.token = () => reply({}, 403);
+    await failedPost(imports, job.id, {});
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [posted.upload.trigger, posted.upload.verdict, posted.upload.state, posted.upload.retryable],
+      ['manual', true, 'failed', false],
+    );
+    delete snow.failing.token;
+    const calls = snow.calls.length;
+    assert.deepEqual(await refused(imports.upload(job.id, { confirm: true })), [
+      409,
+      `The verdict posted to ${AVIT} was not applied, and a retry would only attach the report. Post it again with Post to ServiceNow…`,
+    ]);
+    assert.equal(snow.calls.length, calls, 'nothing was sent');
+    assert.deepEqual(imports.get(job.id).upload, posted.upload);
+  });
+
+  it('Scenario: Given an AVIT verdict post refused at the AVIT update, when a retry is sent, then it is refused with 409 and the warning that the verdict was not applied stays', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { avit: AVIT });
+    snow.failing['update-record'] = () => reply({}, 403);
+    await failedPost(imports, job.id, {});
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [
+        posted.upload.state,
+        posted.upload.records[0].state,
+        posted.upload.retryable,
+        posted.upload.completable,
+      ],
+      ['succeeded', 'succeeded', false, false],
+      'a retry would attach the report but not apply the verdict',
+    );
+    assert.match(posted.upload.message, new RegExp(`^Uploaded to ${AVIT}, but the `));
+    delete snow.failing['update-record'];
+    assert.equal((await refused(imports.upload(job.id, { confirm: true })))[0], 409);
+    assert.equal(imports.get(job.id).upload.message, posted.upload.message);
+  });
+
+  it('Scenario: Given an AVIT import whose post of a finding-id=AVIT mapping (made through the API) to another AVIT is refused at the AVIT update, when the job is read and a retry is sent, then the upload is marked as a mapping post, is not retryable, and the retry is refused with 409 saying to post the mapping again the way it was posted; a post of one AVIT carries no such mark', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { avit: AVIT });
+    const [finding] = job.findings;
+    snow.failing['update-record'] = () => reply({}, 403);
+    await failedPost(imports, job.id, { avit: `${finding.id}=${AVIT2}` });
+    const posted = imports.get(job.id);
+    assert.deepEqual(
+      [
+        posted.upload.trigger,
+        posted.upload.verdict,
+        posted.upload.mapping,
+        posted.upload.records.map(record => record.number),
+        posted.upload.retryable,
+        posted.avit,
+      ],
+      ['manual', true, true, [AVIT2], false, AVIT],
+      'one record, but a mapping: the dialog posting AVIT2 would regroup every finding under it',
+    );
+    delete snow.failing['update-record'];
+    const calls = snow.calls.length;
+    assert.deepEqual(await refused(imports.upload(job.id, { confirm: true })), [
+      409,
+      `The verdict posted to ${AVIT2} was not applied, and a retry would only attach the report. Post the finding-id=AVIT mapping again through the API or MCP client that posted it.`,
+    ]);
+    assert.equal(snow.calls.length, calls, 'nothing was sent');
+    snow.failing['update-record'] = () => reply({}, 403);
+    await failedPost(imports, job.id, { avit: AVIT2 });
+    const single = imports.get(job.id).upload;
+    assert.deepEqual([single.verdict, single.mapping], [true, undefined]);
+  });
+
+  it('Scenario: Given an import with ISST A whose Post to ServiceNow… to SCTASK B is refused, when a retry is sent anyway (not offered), then it is refused with 409 naming B, nothing is sent, and B’s failure stays shown', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { number: ISST });
+    snow.failing.lookup = url =>
+      new URL(url).searchParams.get('sysparm_query') === `number=${SCTASK}` ? reply({}, 500) : null;
+    await failedPost(imports, job.id, { number: SCTASK });
+    const posted = imports.get(job.id);
+    delete snow.failing.lookup;
+    const calls = snow.calls.length;
+    assert.deepEqual(await refused(imports.upload(job.id, { confirm: true })), [
+      409,
+      `The last upload to ${SCTASK} did not finish, and a retry uploads only to ${ISST}. Post it to ${SCTASK} again with Post to ServiceNow…`,
+    ]);
+    assert.equal(snow.calls.length, calls, 'nothing was sent');
+    assert.deepEqual(imports.get(job.id).upload, posted.upload, 'the failure stays shown');
+  });
+
+  it('Scenario: Given an import without a record whose Post to ServiceNow… to an ISST is refused, when a retry names another record, then it is refused with 409, and when it names that ISST, then it attaches the report there', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, {});
+    snow.failing.upload = () => reply({}, 403);
+    await failedPost(imports, job.id, { number: ISST });
+    delete snow.failing.upload;
+    assert.equal(
+      (await refused(imports.upload(job.id, { confirm: true, number: SCTASK })))[0],
+      409,
+    );
+    assert.equal(imports.get(job.id).number, undefined, 'a refused retry sets no record');
+    await imports.upload(job.id, { confirm: true, number: ISST });
+    await imports.idle();
+    const retried = imports.get(job.id);
+    assert.deepEqual(
+      [retried.number, retried.upload.trigger, retried.upload.state, retried.upload.message],
+      [ISST, 'retry', 'succeeded', `Uploaded to ${ISST}.`],
+    );
+  });
+
+  it('Scenario: Given an automatic upload whose one-page summary was refused after the report was attached, when Retry upload is pressed, then both files are attached again and the upload succeeds without a warning', async t => {
+    const { imports, snow } = runner(t);
+    const summaryRefused = url =>
+      new URL(url).searchParams.get('file_name').startsWith(onePager.PREFIX)
+        ? reply({}, 413)
+        : null;
+    snow.failing.upload = summaryRefused;
+    const job = await imported(imports, { number: SCTASK });
+    assert.deepEqual(
+      [job.upload.state, job.upload.retryable, job.upload.completable],
+      ['succeeded', false, true],
+    );
+    delete snow.failing.upload;
+    const before = attachmentUploads(snow).length;
+    await imports.upload(job.id, { confirm: true });
+    await imports.idle();
+    const retried = imports.get(job.id);
+    assert.deepEqual(
+      [retried.upload.trigger, retried.upload.state, retried.upload.message],
+      ['retry', 'succeeded', `Uploaded to ${SCTASK}.`],
+    );
+    assert.equal(retried.upload.records[0].warning, undefined);
+    assert.deepEqual(
+      [retried.upload.retryable, retried.upload.completable],
+      [false, false],
+      'nothing is left to retry',
+    );
+    const again = attachmentUploads(snow).slice(before);
+    assert.equal(again.length, 2, 'the report and its summary');
+    assert.ok(again[1][1].startsWith(onePager.PREFIX));
+  });
+
+  it('Scenario: Given an AVIT import whose confirmed verdict post has its one-page summary refused (413), when the job is read, then the AVIT is not updated, the upload says the report is on it but the verdict was not applied, links the AVIT, and is not retryable', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { avit: AVIT });
+    assert.equal(job.upload.state, 'succeeded');
+    snow.failing.upload = url =>
+      new URL(url).searchParams.get('file_name').startsWith(onePager.PREFIX)
+        ? reply({}, 413)
+        : null;
+    const error = await failedPost(imports, job.id, {});
+    assert.equal(error.step, 'upload-summary');
+    assert.equal(
+      snow.calls.filter(call => call.step === 'update-record').length,
+      0,
+      'the AVIT is left as it was',
+    );
+    const posted = imports.get(job.id);
+    const [record] = posted.upload.records;
+    assert.deepEqual(
+      [posted.upload.trigger, posted.upload.verdict, posted.upload.state, record.state],
+      ['manual', true, 'succeeded', 'succeeded'],
+    );
+    assert.match(
+      record.warning,
+      /^its one-page summary was not, so the (work note|false-positive closure) was not applied: ServiceNow rejected the one-page summary upload \(HTTP 413\)\./,
+    );
+    assert.equal(posted.upload.message, `Uploaded to ${AVIT}, but ${record.warning}`);
+    assert.equal(record.url, `${INSTANCE}/nav_to.do?uri=${AVIT_TABLE}.do?sys_id=${SYS_ID}`);
+    assert.deepEqual([posted.upload.retryable, posted.upload.completable], [false, false]);
+    delete snow.failing.upload;
+    assert.equal((await refused(imports.upload(job.id, { confirm: true })))[0], 409);
+  });
+
+  it('Scenario: Given a confirmed verdict post still running when the import runner closes, when the job is read, then it says to post again from the dialog, not to retry, and is not retryable', async t => {
+    const { imports, snow } = runner(t);
+    const job = await imported(imports, { avit: AVIT });
+    let reached;
+    const uploading = new Promise(resolve => (reached = resolve));
+    snow.failing.upload = () =>
+      new Promise(() => {
+        reached();
+      });
+    imports.post(job.id, { confirm: true }).catch(() => {});
+    await uploading;
+    await imports.close();
+    const closed = imports.get(job.id);
+    assert.deepEqual(
+      [
+        closed.upload.verdict,
+        closed.upload.state,
+        closed.upload.message,
+        closed.upload.records[0].message,
+        closed.upload.retryable,
+      ],
+      [true, 'failed', POST_INTERRUPTED, POST_INTERRUPTED, false],
+    );
   });
 });
 

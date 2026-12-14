@@ -12,11 +12,29 @@ const { unavailable } = require('../auth0-management.cjs');
  * permissions.manageMembers in its handler, as /api/access/candidates does; other methods under
  * /api/access/ need manageMembers at the gate. createWebApp registers these routes right after that
  * gate and before the management routes.
+ *
+ * A role change or a member removal is answered only once saved(inEffect) resolves, that is once the
+ * database has the gateway records it changed (web-server.cjs); otherwise the answer is its 503, while
+ * the change stays in effect on this gateway. An administrator who removes themselves is signed out
+ * by it, so that answer is a success either way, with saved: false and the warning when the database
+ * has not confirmed it, as a sign-out is. A new member's role is saved before Auth0 makes them a
+ * member, so a member is never added whose least-privilege role a restart could lose.
  */
 function registerMemberRoutes(
   app,
-  { access, auth, organizations, limit, expireTunnels, forgetMemberships, tenantOrigin, secure },
+  {
+    access,
+    auth,
+    organizations,
+    limit,
+    expireTunnels,
+    forgetMemberships,
+    saved = async () => null,
+    tenantOrigin,
+    secure,
+  },
 ) {
+  const ROLE_CHANGED = 'The role change is in effect on this gateway.';
   async function memberAccess(actor) {
     if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
       return access.access(actor);
@@ -93,6 +111,7 @@ function registerMemberRoutes(
       if (!organizations.available && req.body?.userId) {
         const current = access.update(actor, req.body);
         await expireTunnels();
+        await saved(ROLE_CHANGED);
         return res.json(current);
       }
       if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
@@ -132,6 +151,15 @@ function registerMemberRoutes(
               email: typeof remote.email === 'string' ? remote.email.slice(0, 254) : '',
             });
             // Persist the intended least-privilege assignment before membership can become effective.
+            await saved('').catch(error => {
+              throw Object.assign(
+                new Error(
+                  'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
+                  { cause: error },
+                ),
+                { status: 503, code: 'database_unavailable', retryAfter: 5 },
+              );
+            });
             await organizations.management.addMember(
               actor.company.organizationId,
               req.body.subject,
@@ -140,6 +168,7 @@ function registerMemberRoutes(
         }
         forgetMemberships();
         await expireTunnels();
+        await saved(ROLE_CHANGED);
         res.json(await memberAccess(actor));
       });
     } catch (error) {
@@ -166,10 +195,21 @@ function registerMemberRoutes(
         await expireTunnels();
         await organizations.management.removeMember(actor.company.organizationId, target.subject);
         forgetMemberships();
-        if (auth.identity(actor.id)?.subject === target.subject)
-          return res
-            .set('Set-Cookie', clearCookie({ secure }))
-            .json({ removed: true, signedOut: true });
+        const signedOut = auth.identity(actor.id)?.subject === target.subject;
+        const removed =
+          'The member is removed from the company and their sessions are ended on this gateway.';
+        if (signedOut) {
+          // Removed is removed: the cookie goes even when the database has not confirmed it yet, and
+          // the answer is the sign-out it is, so the browser leaves the company's pages.
+          res.set('Set-Cookie', clearCookie({ secure }));
+          const warning = await saved(removed, { signOut: true });
+          return res.json(
+            warning
+              ? { removed: true, signedOut: true, saved: false, warning }
+              : { removed: true, signedOut: true },
+          );
+        }
+        await saved(removed);
         res.json(await memberAccess(actor));
       });
     } catch (error) {

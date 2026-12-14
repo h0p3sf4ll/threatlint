@@ -394,11 +394,11 @@ function libraryScenarios(create) {
     for (const search of REPORT_QUERIES) {
       const local = await worker.call('GET', `/api/library/reports?${search}`);
       assert.equal(local.status, 200, search);
-      const shared = await library.list(
-        SCOPE,
-        ALICE.id,
-        model.parseReportFilters(gatewayQuery(search)),
-      );
+      // The gateway route answers the repository's list plus the sync's notice (none here).
+      const shared = {
+        ...(await library.list(SCOPE, ALICE.id, model.parseReportFilters(gatewayQuery(search)))),
+        unpublished: sync.unpublished(ALICE),
+      };
       assert.deepEqual(
         shared,
         { ...local.body, reports: local.body.reports.map(stampReport) },

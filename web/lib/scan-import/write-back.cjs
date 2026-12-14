@@ -17,6 +17,7 @@ const path = require('node:path');
 const { providerRequest } = require('../pipeline.cjs');
 const { HttpError } = require('../http.cjs');
 const servicenow = require('../servicenow.cjs');
+const { summaryRenderFailure } = require('../servicenow-client.cjs');
 const onePager = require('../one-pager.cjs');
 const scanners = require('../scanners.cjs');
 const { sourceEntry } = require('../scan-sources.cjs');
@@ -326,29 +327,6 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   };
 }
 
-const SUMMARY_PREFIX = /^The one-page summary could not be generated, so nothing was posted: /;
-
-/**
- * The summary-render step of a post to `record`: the AVIT's one-page summary could not be produced, so
- * nothing was sent to it. The error names the record and the step like the ServiceNow step errors.
- */
-function summaryRenderFailure(error, record) {
-  const cause = String(error?.message || 'no output')
-    .replace(SUMMARY_PREFIX, '')
-    .replace(/\.+$/, '');
-  const reason = `the one-page summary could not be rendered, so nothing was uploaded (${cause}). Check that Python 3 is installed (or set THREATLINT_PYTHON), then retry.`;
-  return Object.assign(
-    new HttpError(
-      `Could not upload the report to ${record}: ${reason}`,
-      Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
-        ? error.status
-        : 500,
-    ),
-    { record, step: 'summary-render', reason },
-    typeof error?.code === 'string' ? { code: error.code } : {},
-  );
-}
-
 /**
  * What a ServiceNow post of a finished import does, decided before anything is read or sent. It refuses,
  * in this order: an unconfirmed body (400), an unfinished job (409), a body with both a ticket number and
@@ -431,7 +409,15 @@ function createPosting({ jobFor, update, reports, integrations }) {
         : null;
     const targets = attachmentNumber ? null : avitTargets(mapping, job.findings);
     const numbers = attachmentNumber ? [attachmentNumber] : targets.map(target => target.avit);
-    const tracker = trackUpload(job, update, { trigger: 'manual', numbers });
+    // A verdict post (AVIT targets) is marked: a retry only attaches, so it is posted again from here,
+    // and one of a finding-id=AVIT mapping as well: it is posted again the way it was (the API or an
+    // MCP client), since the dialog posts one AVIT and would regroup every finding under it.
+    const tracker = trackUpload(job, update, {
+      trigger: 'manual',
+      numbers,
+      verdict: !!targets,
+      mapping: Boolean(mapping) && typeof mapping === 'object',
+    });
     try {
       const located = job.reportId && reports.find(job.reportId);
       if (!located) fail('The triage report is no longer available', 404);
@@ -467,7 +453,8 @@ function createPosting({ jobFor, update, reports, integrations }) {
               findingId: target.findings[0],
             });
           } catch (error) {
-            throw summaryRenderFailure(error, target.avit);
+            // The remedy follows the cause: Python, a missing Markdown file, no structured finding, or the renderer's reason.
+            throw summaryRenderFailure(error, target.avit, onePager.failureKind(error));
           }
           const files = [{ name, content, type: document.type }, summary];
           const result = await servicenow.resolveAvit(
@@ -492,7 +479,18 @@ function createPosting({ jobFor, update, reports, integrations }) {
                 ? `Attached ${attached}; ${target.disposition} work note added; left open`
                 : `Attached ${attached}; ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?)`);
           actions.push({ ...result, number: target.avit, detail, findings: target.findings });
-          tracker.succeeded(target.avit, { ...result, detail });
+          // A false positive ServiceNow did not close: the report is on the AVIT, but the post did not
+          // do what it was confirmed for, so its outcome warns instead of reading as a full success.
+          const unclosed = result.action === 'close not applied';
+          tracker.succeeded(target.avit, {
+            ...result,
+            detail,
+            ...(unclosed
+              ? {
+                  warning: `the false-positive closure was not applied: ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?). Check the AVIT in ServiceNow, then post again if it is still open.`,
+                }
+              : {}),
+          });
         } catch (error) {
           tracker.failed(target.avit, error);
           // One AVIT: its error is the response. Several: each outcome is reported, so a partial post is never hidden.

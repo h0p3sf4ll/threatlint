@@ -1862,6 +1862,8 @@ describe('Feature: ServiceNow posting from a scan import is confirmed', () => {
           attempts: 1,
           startedAt: 1,
           finishedAt: 2,
+          // The server computes it: a retry redoes a failed post to the import's own record.
+          retryable: true,
         },
       };
       let answer = job;
@@ -2275,6 +2277,8 @@ const REASON =
   'ServiceNow refused the report upload (HTTP 403). Give the integration account create access ' +
   'to attachments on this table.';
 const FAILURE = `Could not upload the report to ISST0035859: ${REASON}`;
+// A failed upload is retryable here, as the server computes it (upload.retryable) for a failed upload
+// to the import's own record; the scan-import UI offers Retry upload only then.
 const uploadOf = (state, records, extra = {}) => ({
   trigger: 'auto',
   state,
@@ -2283,6 +2287,7 @@ const uploadOf = (state, records, extra = {}) => ({
   attempts: 1,
   startedAt: 1,
   finishedAt: ['succeeded', 'failed'].includes(state) ? 2 : null,
+  ...(state === 'failed' ? { retryable: true } : {}),
   ...extra,
 });
 const uploadedJob = upload => ({

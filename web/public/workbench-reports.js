@@ -53,12 +53,40 @@
   const MAX_REPORT_ID = 200;
   // The prefixes a report reader URL may have: the Workbench's own report JSON and the library's.
   const READER_PREFIXES = ['/api/report/', '/api/library/reports/'];
+  // The viewer's own reports the shared library did not take, as GET /api/library/reports names
+  // them: at most this many entries, each title and reason cut to these lengths.
+  const UNPUBLISHED_MAX = 20;
+  const UNPUBLISHED_TITLE_MAX = 200;
+  const UNPUBLISHED_REASON_MAX = 300;
+  // The longest ServiceNow upload message a library card shows.
+  const UPLOAD_MESSAGE_MAX = 500;
 
-  // The Findings page's two lists. Each request takes the next sequence number, and an answer
-  // whose number is no longer the latest (the filters changed while it was on its way) is dropped.
+  /**
+   * One of the Findings page's lists. Each request takes the next sequence number, and an answer
+   * whose number is no longer the latest (the filters changed while it was on its way) is dropped.
+   * total is what the page shows (never fewer than the rows), reported the total the server last
+   * gave, and pages how many pages the rows came from. notice says why the list started again;
+   * stale marks a list a background check found changed while the reader was paging or using it;
+   * recheck holds a background check that came while a page was loading, for when it is done.
+   */
+  const newList = () => ({
+    items: [],
+    total: 0,
+    reported: 0,
+    pages: 0,
+    sequence: 0,
+    loading: false,
+    loaded: false,
+    error: '',
+    notice: '',
+    stale: false,
+    recheck: false,
+  });
   const library = {
-    findings: { items: [], total: 0, sequence: 0, loading: false, loaded: false, error: '' },
-    reports: { items: [], total: 0, sequence: 0, loading: false, loaded: false, error: '' },
+    findings: newList(),
+    reports: newList(),
+    // The viewer's own reports the shared library refused or could not take: [{ id, title, reason }].
+    unpublished: [],
     facets: null,
     facetsSequence: 0,
     facetsPending: null,
@@ -79,6 +107,22 @@
   const text = value => (typeof value === 'string' ? value.trim() : '');
   const reportTitle = report => text(report?.title) || text(report?.label) || 'Untitled report';
   const libraryReaderUrl = id => `/api/library/reports/${encodeURIComponent(id)}`;
+  const clip = (value, max) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
+  // What tells a row of a list from its neighbours. A report is its id, which no other report has.
+  // A finding's report and id are not enough (a report may repeat a finding id, and the library
+  // lists both), so a finding is everything that names it: its report, id, title, severity, rule,
+  // CWE, scanner, location and fingerprint, but not its triage outcome, which may change while it
+  // is shown without moving it. Two findings may still match in all of these, so they never serve
+  // to drop a row as already shown.
+  const findingIdentity = finding =>
+    JSON.stringify([
+      text(finding?.reportId) || text(finding?.report?.id),
+      ...['id', 'title', 'severity', 'rule', 'cwe', 'scanner', 'fingerprint'].map(name =>
+        text(finding?.[name]),
+      ),
+      finding?.location ?? null,
+    ]);
+  const reportKey = report => text(report?.id);
 
   /** A server path under /api/ (never another origin or a protocol-relative URL), else ''. */
   function apiPath(value) {
@@ -168,9 +212,38 @@
     return nodes;
   }
 
+  /** "A", "A and B", "A, B and C": record numbers as the server's upload messages list them. */
+  function listOf(numbers) {
+    return numbers.length > 1
+      ? `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`
+      : numbers[0] || '';
+  }
+
   /**
-   * The ServiceNow upload of a library report as { pill, className, detail, title }, or null when
-   * there was nothing to upload. detail is the reason a failed upload names, for its own line.
+   * Whether an upload message says no more than its pill: closing stops and ellipses, the
+   * "the report" of the server's lines, and record numbers joined by commas or by "and" (older
+   * uploads list them with commas) make no difference. A message cut off with an ellipsis (the
+   * line of an upload to many records, past UPLOAD_MESSAGE_MAX) that the pill begins with says no
+   * more than the pill either.
+   */
+  function sameAsPill(message, pill) {
+    const bare = value =>
+      value
+        .replace(/[.…\s]+$/u, '')
+        .replace(/ the report to /u, ' to ')
+        .replace(/,\s+|\s+and\s+/gu, ', ');
+    const said = bare(message);
+    return said === bare(pill) || (/…\s*$/u.test(message) && bare(pill).startsWith(said));
+  }
+
+  /**
+   * The ServiceNow upload of a library report as { pill, className, detail, tone, title }, or
+   * null when there was nothing to upload. detail is a line of its own under the pill: the reason
+   * a failed upload names (tone 'failed'); otherwise the upload's message when it says more than
+   * the pill. A succeeded upload warns (tone 'warning') only when a record's report was attached
+   * but a later step failed (the server's "Uploaded to X, but …", or the record's warning when the
+   * line does not say what failed);
+   * anything else the message adds, such as where an upload in progress has got to, is a note.
    */
   function uploadStatus(upload) {
     if (!upload || typeof upload !== 'object') return null;
@@ -178,28 +251,38 @@
       text(record?.number),
     );
     const numbers = wanted =>
-      records
-        .filter(record => !wanted || record.state === wanted)
-        .map(record => text(record.number))
-        .join(', ');
-    const message = text(upload.message);
+      listOf(
+        records
+          .filter(record => !wanted || record.state === wanted)
+          .map(record => text(record.number)),
+      );
+    const message = clip(text(upload.message), UPLOAD_MESSAGE_MAX);
     const className = Object.hasOwn(UPLOAD_PILLS, upload.state)
       ? UPLOAD_PILLS[upload.state]
       : 'operations-pill is-stopped';
-    if (upload.state === 'succeeded')
+    const beyond = pill => (message && !sameAsPill(message, pill) ? message : '');
+    if (upload.state === 'succeeded') {
+      const pill = `Uploaded to ${numbers() || 'ServiceNow'}`;
+      // A record whose report was attached but whose summary or record update failed.
+      const warning = clip(
+        text(records.find(record => record.state === 'succeeded' && text(record.warning))?.warning),
+        UPLOAD_MESSAGE_MAX,
+      );
+      // The server's line names what failed ("…, but …") unless it was cut off first, as the line
+      // of an upload to many records is: the record's warning then shows instead of that list.
+      const named = /, but /u.test(message);
       return {
-        pill: `Uploaded to ${numbers() || 'ServiceNow'}`,
+        pill,
         className,
-        detail: '',
+        detail: warning && !named ? warning : beyond(pill) || warning,
+        tone: warning || named ? 'warning' : 'note',
         title: message,
       };
-    if (upload.state === 'pending' || upload.state === 'uploading')
-      return {
-        pill: `Uploading to ${numbers() || 'ServiceNow'}…`,
-        className,
-        detail: '',
-        title: message,
-      };
+    }
+    if (upload.state === 'pending' || upload.state === 'uploading') {
+      const pill = `Uploading to ${numbers() || 'ServiceNow'}…`;
+      return { pill, className, detail: beyond(pill), tone: 'note', title: message };
+    }
     if (upload.state === 'failed') {
       const failed = numbers('failed') || numbers();
       const uploaded = numbers('succeeded');
@@ -210,11 +293,13 @@
       return {
         pill: `${uploaded ? `Uploaded to ${uploaded} · ` : ''}Not uploaded${failed ? ` to ${failed}` : ''}`,
         className,
-        detail: reason,
+        detail: clip(reason, UPLOAD_MESSAGE_MAX),
+        tone: 'failed',
         title: message || reason,
       };
     }
-    return { pill: 'ServiceNow upload status unknown', className, detail: '', title: message };
+    const pill = 'ServiceNow upload status unknown';
+    return { pill, className, detail: beyond(pill), tone: 'note', title: message };
   }
 
   // ── Workspace stats (Review code) ──
@@ -238,11 +323,23 @@
   // ── The library: counts, findings table and report list ──
 
   /**
-   * Reloads the findings count (the nav count and the page summary) and, while the Findings page
-   * is shown, its two lists. Never rejects: each part shows its own failure. Concurrent count
-   * loads share one request unless force (after a change that the pending one may predate).
+   * After a change elsewhere (a review, an agent or a scan import finished): reloads the findings
+   * count (the nav count and the page summary) and, while the Findings page is shown, checks its
+   * two lists without moving the rows, pages or focus the reader has (checkList). Never rejects.
+   * Concurrent count loads share one request unless force (after a change the pending one may
+   * predate).
    */
   function refreshLibrary({ force = false } = {}) {
+    const loads = [loadFacets({ force })];
+    if (state.view === 'reports') loads.push(checkList(FINDINGS), checkList(REPORTS));
+    return Promise.all(loads).then(() => undefined);
+  }
+
+  /**
+   * Reloads the count and, while the Findings page is shown, both lists from their first page:
+   * on entering the page, on ↻ Refresh and after a delete. Never rejects.
+   */
+  function reloadLibrary({ force = false } = {}) {
     const loads = [loadFacets({ force })];
     if (state.view === 'reports') loads.push(loadFindings(), loadLibraryReports());
     return Promise.all(loads).then(() => undefined);
@@ -315,70 +412,234 @@
   }
   const filtered = filters => Object.values(filters).some(Boolean);
 
+  // The two lists: the answer's array key, what tells a row from its neighbours (rowOf) and
+  // whether no two rows share it (unique), the page URL at an offset, the render, the status line
+  // and Refresh button, and the elements whose focus a background check keeps.
+  const FINDINGS = {
+    list: library.findings,
+    key: 'findings',
+    noun: 'finding',
+    rowOf: findingIdentity,
+    unique: false,
+    url: (offset, limit) => query('/api/library/findings', { ...findingFilters(), offset, limit }),
+    render: options => renderFindingsTable(options),
+    status: 'findings-status',
+    refresh: 'findings-refresh',
+    regions: ['findings-rows', 'findings-empty', 'findings-more', 'findings-refresh'],
+  };
+  const REPORTS = {
+    list: library.reports,
+    key: 'reports',
+    noun: 'report',
+    rowOf: reportKey,
+    unique: true,
+    url: (offset, limit) => query('/api/library/reports', { ...reportFilters(), offset, limit }),
+    render: options => renderReports(options),
+    received: page => {
+      library.unpublished = unpublishedFrom(page.unpublished);
+    },
+    status: 'library-status',
+    refresh: 'library-refresh',
+    regions: ['report-list', 'library-more', 'library-refresh'],
+  };
+
+  /** One page of a list: the answer, which must hold an array under the list's key. */
+  async function fetchPage(spec, offset, limit = PAGE_SIZE) {
+    const page = await request(spec.url(offset, limit));
+    if (!page || !Array.isArray(page[spec.key]))
+      throw new Error(
+        `the server answered without a ${spec.key} list. Reload the page; if this persists, the Workbench server is older than this page.`,
+      );
+    return page;
+  }
+
+  /** Puts a page into a list, replacing its rows or (append) after them. */
+  function takePage(spec, page, append) {
+    const { list } = spec;
+    if (append) {
+      // loadPage checked that the page lines up with the rows shown, so it follows them as it is.
+      // In a list whose rows each have their own key, a row shown already (one that moved down
+      // while another came in above) is not shown twice; the next Load more then starts over.
+      // Findings have no such key, and two of them may be alike, so none is dropped.
+      const shown = spec.unique ? new Set(list.items.map(spec.rowOf)) : null;
+      const rows = page[spec.key];
+      list.items = [
+        ...list.items,
+        ...(shown ? rows.filter(item => !shown.has(spec.rowOf(item))) : rows),
+      ];
+      list.pages += 1;
+    } else {
+      list.items = page[spec.key];
+      list.pages = 1;
+    }
+    list.reported = whole(page.total);
+    list.total = Math.max(list.reported, list.items.length);
+    list.loaded = true;
+    spec.received?.(page);
+  }
+
   /**
-   * Loads one page of a library list into `list`: the first page (replacing its rows) or, with
-   * more, the next one (appended). The answer must hold an array under `key`.
+   * Loads one page of a list: the first page (replacing its rows) or, with more, the next one
+   * (appended). Pages are counted by offset, so the next page starts one row early, at the last
+   * row shown: when another row is there, rows were published or deleted above it meanwhile (the
+   * total may be the same) and the offsets no longer line up, so a row would show twice or never.
+   * Then the list starts again from its first page, and its status line says why. A list a
+   * background check marked changed stays marked after Load more appends (its first rows may be
+   * outdated), until it loads from its first page again.
    */
-  async function loadPage(list, { url, key, more, render, noun }) {
+  async function loadPage(spec, { more = false } = {}) {
+    const { list } = spec;
     const sequence = ++list.sequence;
     const before = list.items.length;
+    // The last row shown, which the next page must start with.
+    const last = more && before ? spec.rowOf(list.items[before - 1]) : null;
     list.loading = true;
     list.error = '';
-    render({ before });
+    list.notice = '';
+    if (!more) list.stale = false;
+    spec.render({ before });
+    let appended = false;
+    let restarted = false;
     try {
-      const page = await request(url(more ? before : 0));
+      let page =
+        last === null ? await fetchPage(spec, 0) : await fetchPage(spec, before - 1, PAGE_SIZE + 1);
       if (sequence !== list.sequence) return;
-      if (!page || !Array.isArray(page[key]))
-        throw new Error(
-          `the server answered without a ${key} list. Reload the page; if this persists, the Workbench server is older than this page.`,
-        );
-      list.items = more ? [...list.items, ...page[key]] : page[key];
-      list.total = Math.max(whole(page.total), list.items.length);
-      list.loaded = true;
+      if (last !== null) {
+        const [overlap, ...rest] = page[spec.key];
+        if (overlap && spec.rowOf(overlap) === last) page = { ...page, [spec.key]: rest };
+        else {
+          page = await fetchPage(spec, 0);
+          if (sequence !== list.sequence) return;
+          restarted = true;
+          list.stale = false;
+          list.notice = `The ${spec.noun}s changed while more were loading, so the list starts again from the top.`;
+        }
+      }
+      appended = more && !restarted;
+      takePage(spec, page, appended);
     } catch (error) {
       if (sequence !== list.sequence) return;
-      list.error = `Could not load ${more ? `more ${noun}` : noun}: ${error.message}`;
+      list.error = `Could not load ${more ? `more ${spec.noun}s` : `${spec.noun}s`}: ${error.message}`;
       if (!more) {
         list.items = [];
         list.total = 0;
+        list.reported = 0;
+        list.pages = 0;
       }
     }
     list.loading = false;
-    render({ before: more ? before : 0 });
+    spec.render({ before: appended ? before : 0, restarted });
+    // A change signalled while this page was on its way may not be in it: check for it now.
+    if (list.recheck) {
+      list.recheck = false;
+      void checkList(spec);
+    }
   }
 
   function loadFindings({ more = false } = {}) {
-    return loadPage(library.findings, {
-      url: offset =>
-        query('/api/library/findings', { ...findingFilters(), offset, limit: PAGE_SIZE }),
-      key: 'findings',
-      more,
-      render: renderFindingsTable,
-      noun: 'findings',
-    });
+    return loadPage(FINDINGS, { more });
   }
 
   function loadLibraryReports({ more = false } = {}) {
-    return loadPage(library.reports, {
-      url: offset =>
-        query('/api/library/reports', { ...reportFilters(), offset, limit: PAGE_SIZE }),
-      key: 'reports',
-      more,
-      render: renderReports,
-      noun: 'reports',
-    });
+    return loadPage(REPORTS, { more });
+  }
+
+  /** Whether the keyboard focus is inside one of the elements with these ids. */
+  function holdsFocus(ids) {
+    const active = document.activeElement;
+    return !!active && ids.some(id => $(id).contains(active));
+  }
+
+  /**
+   * After a change elsewhere, checks a list the page shows against the server's first page
+   * without disturbing what the reader is doing. An answer equal to what is shown changes
+   * nothing. A list of one page, with no focus in it and no reader open over it, takes the new
+   * page. Otherwise (pages added with Load more, a focused row, an open reader) the rows, pages
+   * and focus stay, and the list says it changed and offers Refresh. A check that fails changes
+   * nothing: the next one, or Refresh, tries again. A check that comes, or whose answer comes, while
+   * a page is loading runs once that load is done (loadPage), since the page may predate the change.
+   */
+  async function checkList(spec) {
+    const { list } = spec;
+    if (list.loading) {
+      list.recheck = true;
+      return;
+    }
+    if (!list.loaded && !list.error) return;
+    // A list that failed to load holds nothing to keep: load it again.
+    if (!list.items.length && list.error) {
+      if (!holdsFocus(spec.regions)) await loadPage(spec);
+      return;
+    }
+    const sequence = list.sequence;
+    let page;
+    try {
+      page = await fetchPage(spec, 0);
+    } catch {
+      return;
+    }
+    if (list.loading) {
+      list.recheck = true;
+      return;
+    }
+    // A load that started and ended meanwhile may have appended to rows that predate the change.
+    if (sequence !== list.sequence) {
+      await checkList(spec);
+      return;
+    }
+    const rows = page[spec.key];
+    if (
+      whole(page.total) === list.reported &&
+      JSON.stringify(rows) === JSON.stringify(list.items.slice(0, rows.length))
+    ) {
+      spec.received?.(page);
+      spec.render({ before: 0, quiet: true });
+      return;
+    }
+    if (list.pages <= 1 && !holdsFocus(spec.regions) && !$('report-dialog').open) {
+      list.error = '';
+      list.notice = '';
+      list.stale = false;
+      takePage(spec, page, false);
+      spec.render({ before: 0 });
+      return;
+    }
+    spec.received?.(page);
+    list.stale = true;
+    spec.render({ before: 0, quiet: true });
   }
 
   /**
    * The status line of a list: what is shown out of how many, loading, or what failed (in full
-   * when rows stay on view; otherwise the list's empty state gives the reason).
+   * when rows stay on view; otherwise the list's empty state gives the reason), after why the
+   * list started again or before the news that it changed.
    */
   function listStatus(list, noun) {
     if (list.loading && !list.items.length) return `Loading ${noun}s…`;
     if (list.error) return list.items.length ? list.error : `The ${noun}s could not be loaded.`;
     if (!list.loaded) return '';
-    if (!list.total) return `No ${noun}s to show.`;
-    return `Showing ${list.items.length} of ${count(list.total, noun)}.`;
+    const shown = list.total
+      ? `Showing ${list.items.length} of ${count(list.total, noun)}.`
+      : `No ${noun}s to show.`;
+    const stale = list.stale ? ` New or updated ${noun}s are available.` : '';
+    return `${list.notice ? `${list.notice} ` : ''}${shown}${stale}`;
+  }
+
+  /** A list's status line and its Refresh button, shown once a background check found it changed. */
+  function renderListStatus(spec) {
+    const { list } = spec;
+    $(spec.status).textContent = listStatus(list, spec.noun);
+    $(spec.status).classList.toggle('library-error', !!list.error);
+    $(spec.refresh).hidden = !list.stale || list.loading;
+  }
+
+  /**
+   * Reloads a list from its first page for a control that goes once the reload starts (Refresh
+   * after a background check, Try again): the section's heading takes the focus first.
+   */
+  function refreshList(spec, heading) {
+    $(heading).focus?.();
+    void loadPage(spec);
   }
 
   function scheduleSearch(name, load) {
@@ -401,11 +662,16 @@
     $('findings-owner-heading').hidden = !web();
   }
 
-  function renderFindingsTable({ before = 0 } = {}) {
+  /**
+   * The findings table. quiet updates only the status line (a background check that keeps the
+   * rows). After Load more the first new row takes the focus the vanishing button may have had,
+   * and after the list started again from the top, its first row does.
+   */
+  function renderFindingsTable({ before = 0, restarted = false, quiet = false } = {}) {
     const list = library.findings;
     applyMode();
-    $('findings-status').textContent = listStatus(list, 'finding');
-    $('findings-status').classList.toggle('library-error', !!list.error);
+    renderListStatus(FINDINGS);
+    if (quiet) return;
     const rows = list.items.map(findingRow);
     $('findings-rows').replaceChildren(...rows);
     $('findings-table').hidden = !rows.length;
@@ -415,9 +681,10 @@
       list.loading && list.items.length ? 'Loading…' : 'Load more findings';
     renderScope();
     renderFindingsEmpty();
-    // After Load more, the first new row takes the focus the vanishing button may have had.
-    if (before && rows.length > before && !list.loading)
-      rows[before].querySelector('button')?.focus?.();
+    if (list.loading || (!before && !restarted)) return;
+    const first = rows[restarted ? 0 : before]?.querySelector('button');
+    if (first) first.focus?.();
+    else if ($('findings-more').hidden) $('findings-heading').focus?.();
   }
 
   function renderScope() {
@@ -442,7 +709,8 @@
       empty.append(
         el('h3', '', 'Findings could not be loaded.'),
         el('p', '', list.error),
-        button('Try again', 'button secondary', () => void loadFindings()),
+        // The button goes as the reload starts, so the section's heading keeps the focus.
+        button('Try again', 'button secondary', () => refreshList(FINDINGS, 'findings-heading')),
       );
       return;
     }
@@ -527,6 +795,7 @@
     }
   }
 
+  // Clear filters goes with the empty state it sits in, so the search box takes the focus.
   function clearFindingFilters() {
     $('findings-search').value = '';
     $('findings-severity').value = '';
@@ -534,12 +803,14 @@
     $('findings-source').value = '';
     $('findings-mine').checked = false;
     library.scope = null;
+    $('findings-search').focus?.();
     void loadFindings();
   }
   function clearReportFilters() {
     $('library-search').value = '';
     $('library-source').value = '';
     $('library-mine').checked = false;
+    $('library-search').focus?.();
     void loadLibraryReports();
   }
 
@@ -553,12 +824,60 @@
     library.scope = { id: reportId, title };
   }
 
-  /** The Report library: one card per report, or what to do when there is none. */
-  function renderReports() {
+  /**
+   * The viewer's own reports the shared library did not take (web mode): at most
+   * UNPUBLISHED_MAX entries of { id, title, reason }, each cut to its length; [] for anything else.
+   */
+  function unpublishedFrom(value) {
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter(item => item && typeof item === 'object')
+      .slice(0, UNPUBLISHED_MAX)
+      .map(item => ({
+        id: text(item.id),
+        title: clip(text(item.title) || 'Untitled report', UNPUBLISHED_TITLE_MAX),
+        reason: clip(
+          text(item.reason) || 'The library gave no reason. Ask your administrator.',
+          UNPUBLISHED_REASON_MAX,
+        ),
+      }));
+  }
+
+  /**
+   * One line of the unpublished notice. A report the library holds an earlier version of comes
+   * with a reason that starts "Not updated" (the card lists that version): the line says so first.
+   */
+  function unpublishedLine(entry) {
+    const updated = /^Not updated( yet)?:\s*/u.exec(entry.reason);
+    if (!updated) return `Not in the shared library: ${entry.title} — ${entry.reason}`;
+    const reason = entry.reason.slice(updated[0].length);
+    return `Not updated in the shared library${updated[1] || ''}: ${entry.title} — ${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
+  }
+
+  /** In web mode, one plain line per own report the shared library refused or could not take. */
+  function renderUnpublished() {
+    const entries = web() ? library.unpublished : [];
+    $('library-unpublished').replaceChildren(
+      ...entries.map(entry => el('li', '', unpublishedLine(entry))),
+    );
+    $('library-unpublished').hidden = !entries.length;
+  }
+
+  /** A report card's Read report button: its first. */
+  const readButton = card => card?.querySelector('button') || null;
+
+  /**
+   * The Report library: one card per report, or what to do when there is none. quiet updates
+   * only the status line and the unpublished notice. After Load more the first new card's Read
+   * report takes the focus the vanishing button may have had; after the list started again from
+   * the top, the first card's does.
+   */
+  function renderReports({ before = 0, restarted = false, quiet = false } = {}) {
     const list = library.reports;
     applyMode();
-    $('library-status').textContent = listStatus(list, 'report');
-    $('library-status').classList.toggle('library-error', !!list.error);
+    renderListStatus(REPORTS);
+    renderUnpublished();
+    if (quiet) return;
     $('library-more').hidden = list.items.length >= list.total || !list.loaded;
     $('library-more').disabled = list.loading;
     $('library-more').textContent =
@@ -575,6 +894,11 @@
         spotlight.setAttribute('aria-current', 'true');
         spotlight.scrollIntoView?.({ block: 'center' });
       }
+      if (!list.loading && (before || restarted)) {
+        const first = readButton(cards[restarted ? 0 : before]);
+        if (first) first.focus?.();
+        else if ($('library-more').hidden) $('library-heading').focus?.();
+      }
       return;
     }
     if (list.loading || (!list.loaded && !list.error)) return;
@@ -584,7 +908,8 @@
         el('span', 'empty-symbol', '▤'),
         el('h3', '', 'The report library could not be loaded.'),
         el('p', '', list.error),
-        button('Try again', 'button secondary', () => void loadLibraryReports()),
+        // The button goes as the reload starts, so the section's heading keeps the focus.
+        button('Try again', 'button secondary', () => refreshList(REPORTS, 'library-heading')),
       );
     } else if (filtered(reportFilters())) {
       empty.append(
@@ -608,6 +933,7 @@
       );
     }
     container.append(empty);
+    if (restarted && !list.loading) $('library-heading').focus?.();
   }
 
   function reportCard(report) {
@@ -641,7 +967,16 @@
       badges.append(pill);
     }
     if (badges.children.length) info.append(badges);
-    if (upload?.detail) info.append(el('p', 'library-upload-message', upload.detail));
+    if (upload?.detail)
+      info.append(
+        el(
+          'p',
+          upload.tone === 'failed'
+            ? 'library-upload-message'
+            : `library-upload-message ${upload.tone === 'warning' ? 'is-warning' : 'is-note'}`,
+          upload.detail,
+        ),
+      );
     const issues = Number.isInteger(report.quality?.issueCount)
       ? whole(report.quality.issueCount)
       : Array.isArray(report.quality?.issues)
@@ -732,7 +1067,15 @@
       new CustomEvent('threatlint:report-deleted', { detail: { reportId: report.id } }),
     );
     toast('Report deleted from the library.');
-    await refreshLibrary({ force: true });
+    // The card goes with its Delete button: the next card (else the one before) takes the focus.
+    const items = library.reports.items;
+    const index = items.findIndex(item => item.id === report.id);
+    const neighbour = index < 0 ? '' : reportKey(items[index + 1] || items[index - 1]);
+    await reloadLibrary({ force: true });
+    const card = neighbour
+      ? [...$('report-list').children].find(item => item.dataset.reportId === neighbour)
+      : null;
+    (readButton(card) || $('library-heading')).focus?.();
     try {
       if (report.sessionId && state.session?.id === report.sessionId) await refreshReports();
       await refreshSessions();
@@ -769,6 +1112,14 @@
   // ── The reader ──
 
   /**
+   * Shows the Findings page unless it is already shown: showing it again would reload its lists
+   * and drop the pages the reader loaded.
+   */
+  function enterFindings() {
+    if (state.view !== 'reports') showView('reports');
+  }
+
+  /**
    * Opens a report another view names (threatlint:open-report): by reportId through the library,
    * with no workspace switch, or by its reader URL (readerUrl), switching first to the workspace
    * of a Workbench report when no review runs. Anything else is ignored.
@@ -777,7 +1128,7 @@
     const { sessionId, previewUrl } = detail || {};
     const reportId = reportIdFrom(detail?.reportId);
     if (reportId) {
-      showView('reports');
+      enterFindings();
       return openReportUrl(libraryReaderUrl(reportId)).catch(error => toast(error.message, true));
     }
     const url = readerUrl(previewUrl);
@@ -789,7 +1140,7 @@
       !state.running;
     return (switching ? openSession({ id: sessionId }) : Promise.resolve())
       .then(() => {
-        showView('reports');
+        enterFindings();
         return openReportUrl(url);
       })
       .catch(error => toast(error.message, true));
@@ -904,8 +1255,29 @@
         })
         .catch(() => {});
   }
-  // Hands a report or finding to the Ask Threatlint view; chat.js owns the conversation.
-  function askAbout(context, question) {
+  /**
+   * Hands a report or finding to the Ask Threatlint view; chat.js owns the conversation. Chat
+   * answers in the open workspace and refuses a report of another, and the Findings page lists
+   * every workspace's reports: so a report of another workspace opens that workspace first, as
+   * Triage finding does, which waits while a review runs. Never rejects.
+   */
+  async function askAbout(context, question) {
+    const sessionId = state.report?.sessionId;
+    if (sessionId && sessionId !== state.session?.id) {
+      if (state.running) {
+        toast(
+          'Wait for the current review to finish: this report is in another workspace, and asking about it opens that workspace.',
+          true,
+        );
+        return;
+      }
+      try {
+        await openSession({ id: sessionId });
+      } catch (error) {
+        toast(error.message, true);
+        return;
+      }
+    }
     if ($('report-dialog').open) $('report-dialog').close();
     showView('chat');
     document.dispatchEvent(new CustomEvent('threatlint:ask', { detail: { context, question } }));
@@ -1050,8 +1422,8 @@
         );
       if (own)
         actions.append(
-          button('✦ Ask how to fix this', 'button secondary small-button', () =>
-            askAbout(
+          button('✦ Ask how to fix this', 'button secondary small-button', () => {
+            void askAbout(
               {
                 type: 'finding',
                 reportId: state.report.id,
@@ -1059,8 +1431,8 @@
                 label: `${finding.id} · ${finding.title}`,
               },
               `How do I fix ${finding.id} in this codebase? Show the change and a regression test.`,
-            ),
-          ),
+            );
+          }),
         );
       const summaryUrl = onePagerUrl(state.report, finding.id);
       if (summaryUrl)
@@ -1094,19 +1466,19 @@
   /** The Findings page (findings table and Report library) and the reader. */
   function wireReportReader() {
     $('refresh-reports').addEventListener('click', () => {
-      void refreshLibrary({ force: true });
+      void reloadLibrary({ force: true });
       refreshReports().catch(error => toast(error.message, true));
     });
     $('preview-example').addEventListener('click', openExample);
     $('reports-example').addEventListener('click', openExample);
     $('report-tab-full').addEventListener('click', () => selectReportTab('full'));
     $('report-tab-findings').addEventListener('click', () => selectReportTab('findings'));
-    $('report-ask').addEventListener('click', () =>
-      askAbout(
+    $('report-ask').addEventListener('click', () => {
+      void askAbout(
         { type: 'report', reportId: state.report.id, label: `${state.report.label} report` },
         'What should I fix first in this report, and why?',
-      ),
-    );
+      );
+    });
     $('report-attach-review').addEventListener('click', () =>
       document.dispatchEvent(
         new CustomEvent('threatlint:attach-review-servicenow', { detail: state.report }),
@@ -1162,11 +1534,16 @@
       'findings-mine',
     ])
       $(id).addEventListener('change', () => searchNow('findings', loadFindings));
+    // Showing every report hides this button with its line, so the search box takes the focus.
     $('findings-report-clear').addEventListener('click', () => {
       library.scope = null;
+      $('findings-search').focus?.();
       void loadFindings();
     });
     $('findings-more').addEventListener('click', () => void loadFindings({ more: true }));
+    $('findings-refresh').addEventListener('click', () =>
+      refreshList(FINDINGS, 'findings-heading'),
+    );
     $('library-filters').addEventListener('submit', event => {
       event.preventDefault();
       searchNow('reports', loadLibraryReports);
@@ -1177,9 +1554,10 @@
     for (const id of ['library-source', 'library-mine'])
       $(id).addEventListener('change', () => searchNow('reports', loadLibraryReports));
     $('library-more').addEventListener('click', () => void loadLibraryReports({ more: true }));
+    $('library-refresh').addEventListener('click', () => refreshList(REPORTS, 'library-heading'));
     // Each visit to the Findings page reloads it: other members (web) and other views add reports.
     document.addEventListener('threatlint:view', event => {
-      if (event.detail?.view === 'reports') void refreshLibrary();
+      if (event.detail?.view === 'reports') void reloadLibrary();
     });
     applyMode();
     renderLibrarySummary();

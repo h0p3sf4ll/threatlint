@@ -602,6 +602,99 @@ it('never gives a worker the gateway database URL or PostgreSQL credentials, in 
     if (value === '--env') assert.match(args[index + 1], /^[A-Z][A-Z0-9_]*=/);
 });
 
+/** The THREATLINT_SNOW_* variables of a worker environment or of `docker run` --env arguments. */
+const snowVariables = entries =>
+  Object.fromEntries(entries.filter(([name]) => name.startsWith('THREATLINT_SNOW_')));
+const containerEnvironment = args =>
+  args.flatMap((value, index) =>
+    value === '--env' ? [args[index + 1].split(/=(.*)/s).slice(0, 2)] : [],
+  );
+const containerOf = parent =>
+  containerArguments({
+    name: 'profile-a',
+    network: 'profile-a-net',
+    volume: 'profile-a-home',
+    image: 'threatlint-profile:local',
+    ...(parent ? { parent } : {}),
+  });
+// The gateway's ServiceNow settings, with values a worker accepts, among its credentials.
+const SNOW_GATEWAY = {
+  PATH: '/trusted/bin',
+  THREATLINT_SNOW_ISST_TABLE: ' u_example_infosec_task ',
+  THREATLINT_SNOW_ALLOWED_HOSTS:
+    ' Snow.Contoso.Example ,https://evil.example.test,snow.contoso.example,user@x.example,acme.example:8443,,itsm.acme.example',
+  THREATLINT_SNOW_INSTANCE: 'https://snow.contoso.example',
+  THREATLINT_SNOW_CLIENT_ID: 'private-client-id',
+  THREATLINT_SNOW_CLIENT_SECRET: 'private-snow-secret',
+  THREATLINT_SNOW_FP_STATE: '7',
+  THREATLINT_SNOW_VIEW: 'Operator',
+};
+const SNOW_FORWARDED = {
+  THREATLINT_SNOW_ISST_TABLE: 'u_example_infosec_task',
+  THREATLINT_SNOW_ALLOWED_HOSTS: 'snow.contoso.example,itsm.acme.example',
+};
+
+it('Scenario: Given the gateway sets the ISST table and custom ServiceNow hosts among its ServiceNow credentials, when a process worker environment is built, then it receives the table and the valid host names only, and no credential or other ServiceNow variable', t => {
+  const environment = profileEnvironment(path.join(directory(t), 'profile-a'), SNOW_GATEWAY);
+  assert.deepEqual(snowVariables(Object.entries(environment)), SNOW_FORWARDED);
+  assert.equal(JSON.stringify(environment).includes('private-'), false);
+});
+
+it('Scenario: Given the same gateway, when a container worker is started, then its docker run arguments pass the table and the valid host names as --env NAME=value, and no credential or other ServiceNow variable', () => {
+  const args = containerOf(SNOW_GATEWAY);
+  assert.deepEqual(snowVariables(containerEnvironment(args)), SNOW_FORWARDED);
+  assert.doesNotMatch(args.join(' '), /private-|CLIENT_|_INSTANCE|FP_STATE|SNOW_VIEW/);
+  assert.equal(args.at(-1), 'threatlint-profile:local');
+});
+
+it('Scenario: Given the gateway process environment holds the settings, when the worker environments are built without an explicit parent, then both modes read them from the gateway', t => {
+  const names = ['THREATLINT_SNOW_ISST_TABLE', 'THREATLINT_SNOW_ALLOWED_HOSTS'];
+  const prior = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const name of names)
+      if (prior[name] === undefined) delete process.env[name];
+      else process.env[name] = prior[name];
+  });
+  Object.assign(process.env, SNOW_FORWARDED);
+  const home = path.join(directory(t), 'profile-a');
+  assert.deepEqual(snowVariables(Object.entries(profileEnvironment(home))), SNOW_FORWARDED);
+  assert.deepEqual(snowVariables(containerEnvironment(containerOf())), SNOW_FORWARDED);
+});
+
+it('Scenario: Given ISST table and host values a worker would refuse or could never match, when the worker environments are built, then neither variable is passed on', t => {
+  const home = path.join(directory(t), 'profile-a');
+  for (const table of ['task', 'Bad Table', 'x', '9table', 'u_table;rm', 'a'.repeat(81), ''])
+    for (const hosts of ['https://snow.contoso.example', 'user@snow.contoso.example', ' , ', ''])
+      for (const environment of [
+        Object.entries(
+          profileEnvironment(home, {
+            THREATLINT_SNOW_ISST_TABLE: table,
+            THREATLINT_SNOW_ALLOWED_HOSTS: hosts,
+          }),
+        ),
+        containerEnvironment(
+          containerOf({ THREATLINT_SNOW_ISST_TABLE: table, THREATLINT_SNOW_ALLOWED_HOSTS: hosts }),
+        ),
+      ])
+        assert.deepEqual(snowVariables(environment), {}, `${table} | ${hosts}`);
+});
+
+it('Scenario: Given the host names a worker receives, when that worker checks an instance URL on one of them, then it accepts it', t => {
+  const { validateInstanceUrl } = require('../lib/servicenow-credentials.cjs');
+  const prior = process.env.THREATLINT_SNOW_ALLOWED_HOSTS;
+  t.after(() => {
+    if (prior === undefined) delete process.env.THREATLINT_SNOW_ALLOWED_HOSTS;
+    else process.env.THREATLINT_SNOW_ALLOWED_HOSTS = prior;
+  });
+  const home = path.join(directory(t), 'profile-a');
+  process.env.THREATLINT_SNOW_ALLOWED_HOSTS = profileEnvironment(
+    home,
+    SNOW_GATEWAY,
+  ).THREATLINT_SNOW_ALLOWED_HOSTS;
+  for (const host of ['snow.contoso.example', 'itsm.acme.example'])
+    assert.equal(validateInstanceUrl(`https://${host}`), `https://${host}`);
+});
+
 it('leases only a worker that is already running, never starts one, and a sync lease neither counts as use nor lets the worker be retired', async t => {
   const { manager, started, stopped, time } = runtimeFixture(t, { maxWorkers: 2 });
   assert.equal(manager.leaseIfReady(profile(1).id), null);
@@ -657,14 +750,15 @@ it('refuses a sync lease on a starting, stopped or closed worker', async t => {
   assert.deepEqual(fixture.manager.runningIds(), []);
 });
 
-it('runs beforeRetire with the idle worker and its user before stopping it, and keeps a worker leased meanwhile', async t => {
+it('runs beforeRetire with each idle worker and its user before stopping it, and keeps a worker its member used again meanwhile', async t => {
   const calls = [];
-  let fixture;
+  let fixture, returned;
   fixture = runtimeFixture(t, {
     maxWorkers: 2,
     beforeRetire: async (user, worker) => {
-      calls.push([user.id, worker.id, fixture.stopped.length]);
-      if (user.id === profile(2).id) fixture.manager.leaseIfReady(user.id);
+      calls.push([user.id, user.displayName, worker.id, fixture.stopped.length]);
+      // The hook runs outside the manager's lock: the member's own acquire() is answered meanwhile.
+      if (user.id === profile(2).id) returned = await fixture.manager.acquire(profile(2));
     },
   });
   (await fixture.manager.acquire({ ...profile(1), displayName: 'Alice' })).release();
@@ -672,14 +766,110 @@ it('runs beforeRetire with the idle worker and its user before stopping it, and 
   fixture.time(IDLE_TIMEOUT_MS);
   assert.equal(await fixture.manager.sweep(), 1);
   assert.deepEqual(calls, [
-    [profile(1).id, profile(1).id, 0],
-    [profile(2).id, profile(2).id, 1],
+    [profile(1).id, 'Alice', profile(1).id, 0],
+    [profile(2).id, undefined, profile(2).id, 0],
   ]);
   assert.deepEqual(
     fixture.stopped,
     [profile(1).id],
-    'a lease taken during the hook kept profile 2',
+    'profile 2, acquired by its member during its hook, was kept',
   );
+  assert.equal(returned.worker.id, profile(2).id);
+  assert.deepEqual(fixture.started, [profile(1).id, profile(2).id], 'nothing was restarted');
+  assert.deepEqual(fixture.manager.runningIds(), [profile(2).id]);
+  returned.release();
+});
+
+/** promise's value, or 'blocked' when it is still pending after ms. */
+async function within(promise, ms = 2000) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise(resolve => {
+        timer = setTimeout(resolve, ms, 'blocked');
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+it('never makes another member wait for a slow beforeRetire: an active member and a sign-in at capacity are admitted while an idle worker is synced', async t => {
+  const hold = deferred(),
+    entered = deferred(),
+    hooked = [];
+  t.after(() => hold.resolve());
+  const fixture = runtimeFixture(t, {
+    maxWorkers: 2,
+    beforeRetire: async user => {
+      hooked.push(user.id);
+      entered.resolve();
+      await hold.promise;
+    },
+  });
+  (await fixture.manager.acquire(profile(1))).release();
+  fixture.time(IDLE_TIMEOUT_MS);
+  (await fixture.manager.acquire(profile(2))).release();
+  const sweeping = fixture.manager.sweep();
+  await entered.promise;
+
+  const active = await within(fixture.manager.acquire(profile(2)));
+  assert.notEqual(active, 'blocked', "the active member's acquire() did not wait for the hook");
+  active.release();
+  const newcomer = await within(fixture.manager.acquire(profile(3)));
+  assert.notEqual(newcomer, 'blocked', 'a sign-in at capacity did not wait for the hook');
+  assert.deepEqual(
+    fixture.stopped,
+    [profile(1).id],
+    'the idle worker being synced gave up its slot',
+  );
+  assert.deepEqual(hooked, [profile(1).id], 'the capacity eviction ran no hook of its own');
+  newcomer.release();
+
+  hold.resolve();
+  assert.equal(await sweeping, 0, 'the sweep found its claim already retired');
+  assert.deepEqual(fixture.stopped, [profile(1).id]);
+});
+
+it('evicts for capacity without running beforeRetire', async t => {
+  let calls = 0;
+  const fixture = runtimeFixture(t, {
+    beforeRetire: async () => {
+      calls++;
+    },
+  });
+  (await fixture.manager.acquire(profile(1))).release();
+  const newcomer = await fixture.manager.acquire(profile(2));
+  newcomer.release();
+  assert.deepEqual(fixture.stopped, [profile(1).id]);
+  assert.equal(calls, 0);
+});
+
+it('keeps a worker that became busy during its beforeRetire; while retiring it took no sync lease and was not listed as running', async t => {
+  const seen = [];
+  let fixture;
+  fixture = runtimeFixture(t, {
+    beforeRetire: async user => {
+      const lease = fixture.manager.leaseIfReady(user.id);
+      lease?.release();
+      seen.push([lease, fixture.manager.runningIds()]);
+      // The first time, a background job started meanwhile.
+      if (seen.length === 1) fixture.states.get(user.id).busy = true;
+    },
+  });
+  (await fixture.manager.acquire(profile(1))).release();
+  fixture.time(IDLE_TIMEOUT_MS);
+  assert.equal(await fixture.manager.sweep(), 0);
+  assert.deepEqual(fixture.stopped, [], 'a worker busy again after its hook is not retired');
+  assert.deepEqual(seen, [[null, []]]);
+  const lease = fixture.manager.leaseIfReady(profile(1).id);
+  assert.ok(lease, 'released from retirement, it can be leased again');
+  lease.release();
+  assert.deepEqual(fixture.manager.runningIds(), [profile(1).id]);
+  fixture.states.get(profile(1).id).busy = false;
+  assert.equal(await fixture.manager.sweep(), 1, 'a later sweep retires it once it is idle');
+  assert.deepEqual(fixture.stopped, [profile(1).id]);
 });
 
 it('retires the worker when beforeRetire fails or does not finish in time', async t => {

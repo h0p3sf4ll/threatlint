@@ -130,9 +130,56 @@ function probeWorkerActivity(worker) {
   });
 }
 
+// What a profile worker accepts in THREATLINT_SNOW_ISST_TABLE (servicenow-attachments.cjs): a
+// concrete table name, never the task parent table.
+const ISST_TABLE = /^[a-z][a-z0-9_]{1,79}$/;
+const MAX_ALLOWED_HOSTS = 100;
+
+/**
+ * The host names of a THREATLINT_SNOW_ALLOWED_HOSTS value that a worker could match: it compares each
+ * comma-separated entry, trimmed and in lower case, with the host of an instance URL
+ * (servicenow-credentials.cjs), so only an entry that is such a host as written is kept, at most
+ * MAX_ALLOWED_HOSTS of them. An entry with a scheme, port, path, credentials or another character no
+ * host has could never match, and is dropped.
+ */
+function allowedHosts(value) {
+  if (typeof value !== 'string') return [];
+  const hosts = new Set();
+  for (const item of value.split(',')) {
+    const host = item.trim().toLowerCase();
+    if (!host || host.length > 253) continue;
+    try {
+      if (new URL(`https://${host}/`).hostname === host) hosts.add(host);
+    } catch {
+      // Not a host: dropped.
+    }
+  }
+  return [...hosts].slice(0, MAX_ALLOWED_HOSTS);
+}
+
+/**
+ * The ServiceNow settings of the gateway's environment that its profile workers receive, so the
+ * server administrator sets them once, on the gateway: THREATLINT_SNOW_ISST_TABLE when it names a
+ * table the worker accepts, and THREATLINT_SNOW_ALLOWED_HOSTS with its valid host names only. An
+ * invalid value is dropped rather than passed on. Nothing else is forwarded: ServiceNow credentials
+ * belong to each profile's own settings.
+ */
+function forwardedServiceNowSettings(parent = process.env) {
+  const settings = {};
+  const table =
+    typeof parent.THREATLINT_SNOW_ISST_TABLE === 'string'
+      ? parent.THREATLINT_SNOW_ISST_TABLE.trim()
+      : '';
+  if (ISST_TABLE.test(table) && table !== 'task') settings.THREATLINT_SNOW_ISST_TABLE = table;
+  const hosts = allowedHosts(parent.THREATLINT_SNOW_ALLOWED_HOSTS);
+  if (hosts.length) settings.THREATLINT_SNOW_ALLOWED_HOSTS = hosts.join(',');
+  return settings;
+}
+
 function profileEnvironment(directory, parent = process.env) {
-  // Do not copy API tokens, inherited CLI logins, proxy credentials, or NODE_OPTIONS.
-  const env = {};
+  // Do not copy API tokens, inherited CLI logins, proxy credentials, or NODE_OPTIONS. Of the
+  // ServiceNow settings, only the validated table and host names are passed on.
+  const env = forwardedServiceNowSettings(parent);
   for (const key of [
     'PATH',
     'Path',
@@ -174,7 +221,15 @@ function profileEnvironment(directory, parent = process.env) {
   });
 }
 
-function containerArguments({ name, network, volume, image }) {
+/**
+ * The `docker run` arguments of a profile container. Every --env names its value, so nothing is
+ * copied from the gateway's environment unseen; of its ServiceNow settings, only those
+ * forwardedServiceNowSettings validates are passed on.
+ */
+function containerArguments({ name, network, volume, image, parent = process.env }) {
+  const forwarded = Object.entries(forwardedServiceNowSettings(parent)).flatMap(
+    ([variable, value]) => ['--env', `${variable}=${value}`],
+  );
   return [
     'run',
     '--rm',
@@ -219,6 +274,7 @@ function containerArguments({ name, network, volume, image }) {
     'AWS_EC2_METADATA_DISABLED=true',
     '--env',
     'PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring',
+    ...forwarded,
     image,
   ];
 }
@@ -272,6 +328,7 @@ function createProfileWorkers({
 
   // Admission, readiness reservations and eviction are serialized. No new lease can arrive
   // between a candidate's activity check and teardown; background jobs report busy in the worker.
+  // Nothing slower than an activity probe or a teardown runs under this lock (never beforeRetire).
   function serialized(work) {
     const result = operations.then(work);
     operations = result.catch(() => {});
@@ -460,6 +517,7 @@ function createProfileWorkers({
   /**
    * Gives beforeRetire (the report library's last sync) the idle worker it is about to retire, for at
    * most beforeRetireTimeoutMs. The hook reports its own failures; retirement never waits longer.
+   * Never called under the lock: every member's admission would wait for one member's sync.
    */
   async function runBeforeRetire(entry) {
     let timer;
@@ -477,36 +535,109 @@ function createProfileWorkers({
       clearTimeout(timer);
     }
   }
+  /**
+   * Under the lock: retires entry when its runtime confirms it is idle. A failed startup or an exited
+   * worker needs no check. No lease can arrive between the check and the teardown.
+   */
+  async function retireIfIdle(entry) {
+    if (entry.state !== 'cleanup' && entry.worker.alive()) {
+      let activity;
+      try {
+        activity = await activityProbe(entry.worker);
+      } catch {
+        return false;
+      }
+      // Missing, failed or malformed worker activity information always fails closed.
+      if (activity?.busy !== false) return false;
+      // leaseIfReady() is not serialized: a sync lease taken while the probe ran keeps the worker,
+      // and a later sweep retires it.
+      if (entry.leases !== 0) return false;
+    }
+    return retire(entry);
+  }
+  /**
+   * Under the lock. pressure (a new member at capacity) retires the least recently used idle worker,
+   * claimed or not, without beforeRetire: that admission must not wait for anyone's library sync.
+   * Otherwise it retires failed startups and expired idle workers; with a beforeRetire hook, a running
+   * idle worker is left to sweepIdle(), which gives it its final sync first.
+   */
   async function evict({ pressure = false } = {}) {
     let removed = 0;
+    const states = pressure ? ['ready', 'cleanup', 'retiring'] : ['ready', 'cleanup'];
     const candidates = [...workers.values()]
-      .filter(entry => ['ready', 'cleanup'].includes(entry.state) && entry.leases === 0)
+      .filter(entry => states.includes(entry.state) && entry.leases === 0)
       .sort((a, b) => a.lastUsed - b.lastUsed);
     for (const entry of candidates) {
       if (closed) break;
-      if (entry.state !== 'cleanup' && !pressure && now() - entry.lastUsed < idleTimeoutMs)
-        continue;
-      if (entry.state !== 'cleanup' && entry.worker.alive()) {
-        let activity;
-        try {
-          activity = await activityProbe(entry.worker);
-        } catch {
-          continue;
-        }
-        // Missing, failed or malformed worker activity information always fails closed.
-        if (activity?.busy !== false) continue;
-        // leaseIfReady() is not serialized: a sync lease taken while this sweep waited keeps the
-        // worker, and a later sweep retires it.
-        if (entry.leases !== 0) continue;
-        if (beforeRetire) {
-          await runBeforeRetire(entry);
-          if (entry.leases !== 0 || entry.state !== 'ready' || closed) continue;
-        }
+      if (entry.state !== 'cleanup' && !pressure) {
+        if (now() - entry.lastUsed < idleTimeoutMs) continue;
+        if (beforeRetire && entry.worker.alive()) continue;
       }
-      if (await retire(entry)) removed++;
+      if (await retireIfIdle(entry)) removed++;
       if (pressure && removed) break;
     }
     return removed;
+  }
+  /** A claim still stands while its worker stays retiring, unleased and unused since the claim. */
+  function holds(claim) {
+    const { entry } = claim;
+    return (
+      entry.state === 'retiring' &&
+      workers.get(entry.id) === entry &&
+      entry.leases === 0 &&
+      entry.lastUsed === claim.lastUsed
+    );
+  }
+  function unclaim(claim) {
+    if (claim.entry.state === 'retiring') claim.entry.state = 'ready';
+  }
+  /**
+   * The idle sweep. beforeRetire runs outside the lock, so no member's admission waits for another
+   * member's library sync:
+   * 1. Under the lock, without I/O, claim each expired idle running worker (state 'retiring'). A
+   *    claimed worker takes no sync lease and is not listed as running; its member's next acquire()
+   *    or get() cancels the claim, and a pressure eviction may still retire it.
+   * 2. Outside the lock, probe each claimed worker (a busy one is released at once), then run
+   *    beforeRetire for each idle one, one after another, each bounded by beforeRetireTimeoutMs.
+   * 3. Under the lock, retire each claim that still holds and whose worker is still idle (probed
+   *    again), release the others, and retire failed startups and exited workers.
+   */
+  async function sweepIdle() {
+    const claims = await serialized(() => {
+      if (closed || !beforeRetire) return [];
+      return [...workers.values()]
+        .filter(
+          entry =>
+            entry.state === 'ready' &&
+            entry.leases === 0 &&
+            now() - entry.lastUsed >= idleTimeoutMs &&
+            entry.worker.alive(),
+        )
+        .map(entry => {
+          entry.state = 'retiring';
+          return { entry, lastUsed: entry.lastUsed };
+        });
+    });
+    const idle = [];
+    for (const claim of claims) {
+      let activity = null;
+      try {
+        activity = closed || !holds(claim) ? null : await activityProbe(claim.entry.worker);
+      } catch {
+        /* fails closed below */
+      }
+      if (activity?.busy === false && holds(claim)) idle.push(claim);
+      else unclaim(claim);
+    }
+    for (const claim of idle) if (!closed && holds(claim)) await runBeforeRetire(claim.entry);
+    return serialized(async () => {
+      let removed = 0;
+      for (const claim of idle) {
+        if (!closed && holds(claim) && (await retireIfIdle(claim.entry))) removed++;
+        else unclaim(claim);
+      }
+      return removed + (await evict());
+    });
   }
   async function reserve(user, leased) {
     const entry = await serialized(async () => {
@@ -519,6 +650,8 @@ function createProfileWorkers({
       }
       if (closed) throw new Error('Profile manager is closed');
       let entry = workers.get(user.id);
+      // The member is back: an idle sweep's claim on their worker is cancelled (sweepIdle()).
+      if (entry?.state === 'retiring') entry.state = 'ready';
       if (entry?.state === 'cleanup' || (entry?.state === 'ready' && !entry.worker.alive())) {
         if (!(await retire(entry))) throw capacityError();
         entry = null;
@@ -585,8 +718,9 @@ function createProfileWorkers({
   }
   /**
    * A lease on userId's worker only when it is already running and ready: never starts, waits for or
-   * recovers one, and returns null otherwise. The lease keeps the worker from being retired, but
-   * neither it nor its release counts as use, so a background sync never postpones idle retirement.
+   * recovers one, and returns null otherwise, also while an idle sweep retires it (its beforeRetire
+   * sync is the last one). The lease keeps the worker from being retired, but neither it nor its
+   * release counts as use, so a background sync never postpones idle retirement.
    * user is the profile the worker was last acquired for (the gateway's session user).
    * @returns {{ worker: object, user: object, release(): void } | null}
    */
@@ -616,7 +750,7 @@ function createProfileWorkers({
   function sweep() {
     if (closed) return Promise.resolve(0);
     if (!sweeping)
-      sweeping = serialized(() => evict()).finally(() => {
+      sweeping = sweepIdle().finally(() => {
         sweeping = null;
       });
     return sweeping;
@@ -662,6 +796,7 @@ module.exports = {
   createProfileWorkers,
   profileEnvironment,
   containerArguments,
+  forwardedServiceNowSettings,
   probeWorkerActivity,
   recoverNamespace,
   IDLE_TIMEOUT_MS,

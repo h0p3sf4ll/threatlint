@@ -9,15 +9,24 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createFileReportLibrary } = require('../lib/data/report-library-file.cjs');
+const {
+  createFileReportLibrary,
+  DEFAULT_MAX_CACHED_BYTES,
+  DEFAULT_MAX_SCOPE_BYTES,
+} = require('../lib/data/report-library-file.cjs');
+const { heapKeptBy, parsedText, MiB } = require('./helpers/library-heap.cjs');
 const {
   runLibraryConformance,
   publishedReport,
   files,
+  finding,
   ACME,
+  BETA,
   ALICE,
   BOB,
+  CAROL,
   NO_REPORT_FILTERS,
+  NO_FINDING_FILTERS,
 } = require('./helpers/library-conformance.cjs');
 
 function folder(t) {
@@ -42,7 +51,7 @@ function walk(root) {
 runLibraryConformance({
   describe,
   it,
-  create: async t => createFileReportLibrary({ directory: folder(t) }),
+  create: async (t, options = {}) => createFileReportLibrary({ directory: folder(t), ...options }),
 });
 
 describe('Feature: the file library on disk', () => {
@@ -97,17 +106,50 @@ describe('Feature: the file library on disk', () => {
     });
   });
 
-  it('Scenario: Given a deleted report when the folder is inspected then its files are gone and its record keeps no summary or findings', async t => {
+  it('Scenario: Given a deleted report when the folder is inspected then its files are gone and its record keeps no summary, findings, title, notes or quality issues', async t => {
     const directory = folder(t);
     const library = createFileReportLibrary({ directory });
-    const report = publishedReport({ summary: 'Sensitive summary text' });
+    const report = publishedReport({
+      title: 'Sensitive title',
+      summary: 'Sensitive summary text',
+      conversionNote: 'Sensitive note',
+      quality: { status: 'needs-review', issues: ['Sensitive issue'] },
+    });
     await library.upsert(ACME, ALICE, report, files({ docx: true }));
     await library.remove(ACME, report.id, { id: ALICE.id });
     const remaining = walk(directory).filter(entry => fs.statSync(entry).isFile());
     assert.equal(remaining.length, 1);
     const stored = fs.readFileSync(remaining[0], 'utf8');
-    assert.equal(stored.includes('Sensitive summary text'), false);
-    assert.equal(stored.includes('Body of AR-001'), false);
+    for (const text of ['Sensitive', 'Body of AR-001'])
+      assert.equal(stored.includes(text), false, text);
+  });
+
+  it('Scenario: Given hundreds of deleted reports, written by this gateway or (with their notes) by an older one, when the company is read then they take almost no memory', async t => {
+    const directory = folder(t);
+    const library = createFileReportLibrary({ directory });
+    const noted = () =>
+      publishedReport({
+        conversionNote: 'n'.repeat(2000),
+        quality: {
+          status: 'needs-review',
+          issues: Array.from({ length: 50 }, () => 'i'.repeat(1000)),
+        },
+        findings: [],
+      });
+    for (let index = 0; index < 100; index++) {
+      const report = noted();
+      await library.upsert(ACME, ALICE, report, files());
+      await library.remove(ACME, report.id, { id: ALICE.id });
+    }
+    assert.ok(library.cacheStats().bytes < 100 * 1024, JSON.stringify(library.cacheStats()));
+    // A tombstone an older gateway wrote with the report's notes is read back just as small.
+    const [tombstone] = walk(directory).filter(entry => entry.endsWith('.json'));
+    const old = JSON.parse(fs.readFileSync(tombstone, 'utf8'));
+    fs.writeFileSync(tombstone, JSON.stringify({ ...noted(), ...old, title: 'Old tombstone' }));
+    const fresh = createFileReportLibrary({ directory });
+    assert.equal((await fresh.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 0);
+    assert.ok(fresh.cacheStats().bytes < 100 * 1024, JSON.stringify(fresh.cacheStats()));
+    assert.equal((await fresh.versions(ACME, ALICE.id)).get(old.id), 'deleted');
   });
 
   it('Scenario: Given a report file that is not valid JSON when the scope is read then it fails naming only the file name, leaves the file in place, and a later read retries', async t => {
@@ -146,6 +188,340 @@ describe('Feature: the file library on disk', () => {
     assert.equal(outcomes[3].status, 'deleted');
   });
 
+  it('Scenario: Given companies whose records together take more memory than the cache keeps when each is read in turn then the least recently used company leaves memory and still answers from disk', async t => {
+    // What one company with one report (same lengths) takes in memory.
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(ACME, ALICE, publishedReport({ title: 'Acme report' }), files());
+    const one = probe.cacheStats().bytes;
+    assert.ok(one > 0);
+    const library = createFileReportLibrary({
+      directory: folder(t),
+      maxCachedBytes: Math.floor(one * 1.5),
+    });
+    await library.upsert(ACME, ALICE, publishedReport({ title: 'Acme report' }), files());
+    assert.deepEqual(library.cacheStats(), { scopes: 1, findings: 2, bytes: one });
+    await library.upsert(BETA, CAROL, publishedReport({ title: 'Beta report' }), files());
+    assert.equal(library.cacheStats().scopes, 1, 'Acme was dropped');
+    assert.equal(library.cacheStats().findings, 2);
+    const acme = await library.list(ACME, BOB.id, NO_REPORT_FILTERS);
+    assert.deepEqual(
+      acme.reports.map(report => report.title),
+      ['Acme report'],
+    );
+    assert.equal(library.cacheStats().scopes, 1, 'Beta was dropped');
+    assert.equal((await library.findings(BETA, CAROL.id, NO_FINDING_FILTERS)).total, 2);
+    // A company larger than the whole cache is still kept while it is the one in use.
+    const big = publishedReport({ findings: ['A-1', 'A-2', 'A-3', 'A-4'].map(id => finding(id)) });
+    await library.upsert(ACME, ALICE, big, files());
+    assert.equal(library.cacheStats().findings, 6);
+    assert.ok(library.cacheStats().bytes > one * 1.5);
+    assert.equal((await library.findings(ACME, ALICE.id, NO_FINDING_FILTERS)).total, 6);
+    await library.remove(ACME, big.id, { id: ALICE.id });
+    assert.equal(library.cacheStats().findings, 2);
+    assert.ok(library.cacheStats().bytes < one * 1.5);
+  });
+
+  it('Scenario: Given the memory bound of one library kept in files when a new report would take its records past it then it is refused as scopeMemory, while an update that takes no more memory and another company still publish', async t => {
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(ACME, ALICE, publishedReport(), files());
+    const one = probe.cacheStats().bytes;
+    const library = createFileReportLibrary({
+      directory: folder(t),
+      maxScopeBytes: Math.floor(one * 2.5),
+      maxOwnerBytes: Math.floor(one * 2.5),
+    });
+    const first = publishedReport();
+    await library.upsert(ACME, ALICE, first, files());
+    await library.upsert(ACME, BOB, publishedReport(), files());
+    await assert.rejects(library.upsert(ACME, ALICE, publishedReport(), files()), error => {
+      assert.equal(error.code, 'library_quota_exceeded');
+      assert.equal(error.rejected, true);
+      assert.equal(error.quota, 'scopeMemory');
+      assert.match(error.message, /^Not published: this library is full on this server/);
+      assert.ok(error.message.length <= 300);
+      return true;
+    });
+    assert.equal(
+      (await library.upsert(ACME, ALICE, { ...first, version: 'v2' }, files())).status,
+      'published',
+    );
+    assert.equal(
+      (await library.upsert(BETA, CAROL, publishedReport(), files())).status,
+      'published',
+    );
+    assert.equal((await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 2);
+  });
+
+  it('Scenario: Given one member at their share of a company library kept in files when they publish one more report then it is refused as ownerMemory, while a colleague and an update that takes no more memory still publish', async t => {
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(ACME, ALICE, publishedReport(), files());
+    const one = probe.cacheStats().bytes;
+    // A member may take half of a company's bound by default: here one and three quarter reports.
+    const library = createFileReportLibrary({ directory: folder(t), maxScopeBytes: one * 3.5 });
+    const first = publishedReport();
+    await library.upsert(ACME, ALICE, first, files());
+    await assert.rejects(library.upsert(ACME, ALICE, publishedReport(), files()), error => {
+      assert.equal(error.code, 'library_quota_exceeded');
+      assert.equal(error.rejected, true);
+      assert.equal(error.quota, 'ownerMemory');
+      assert.match(error.message, /^Not published: it would take your reports past the /);
+      assert.ok(error.message.length <= 300);
+      return true;
+    });
+    assert.equal(
+      (await library.upsert(ACME, ALICE, { ...first, version: 'v2' }, files())).status,
+      'published',
+    );
+    for (const colleague of [BOB, CAROL])
+      assert.equal(
+        (await library.upsert(ACME, colleague, publishedReport(), files())).status,
+        'published',
+        `${colleague.name} still publishes`,
+      );
+    // Deleting frees the member's share again.
+    await library.remove(ACME, first.id, { id: ALICE.id });
+    assert.equal(
+      (await library.upsert(ACME, ALICE, publishedReport(), files())).status,
+      'published',
+    );
+    assert.equal((await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 3);
+  });
+
+  it('Scenario: Given a personal library kept in files when its only member publishes then no owner share applies: they may fill its bound, and only then is a report refused, as scopeMemory', async t => {
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(ACME, ALICE, publishedReport(), files());
+    const one = probe.cacheStats().bytes;
+    const options = { directory: folder(t), maxScopeBytes: Math.floor(one * 3.5) };
+    const library = createFileReportLibrary(options);
+    const mine = `personal:${ALICE.id}`;
+    for (let index = 0; index < 3; index++)
+      assert.equal(
+        (await library.upsert(mine, ALICE, publishedReport(), files())).status,
+        'published',
+        `report ${index + 1}, past what half the bound holds`,
+      );
+    await assert.rejects(
+      library.upsert(mine, ALICE, publishedReport(), files()),
+      error => error.code === 'library_quota_exceeded' && error.quota === 'scopeMemory',
+    );
+    assert.equal((await library.list(mine, ALICE.id, NO_REPORT_FILTERS)).total, 3);
+    // The same reports in a company library stop at the member's half of it.
+    const company = createFileReportLibrary({ ...options, directory: folder(t) });
+    await company.upsert(ACME, ALICE, publishedReport(), files());
+    await assert.rejects(
+      company.upsert(ACME, ALICE, publishedReport(), files()),
+      error => error.quota === 'ownerMemory',
+    );
+  });
+
+  it('Scenario: Given a member at their share of a library kept in files when the ServiceNow upload outcome of a report it holds changes then the update is published and the card shows it, while a new report, a version with one more finding and an update past the headroom are refused', async t => {
+    const many = Array.from({ length: 30 }, (_, index) => finding(`AR-${index}`));
+    const record = { number: 'ISST0012345', state: 'uploading' };
+    const uploading = {
+      state: 'uploading',
+      records: [record],
+      message: 'Uploading the report to ISST0012345.',
+    };
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(
+      ACME,
+      ALICE,
+      publishedReport({ findings: many, upload: uploading }),
+      files(),
+    );
+    const one = probe.cacheStats().bytes;
+    // Alice's share (half the bound) holds her two reports; the headroom is a sixteenth of it.
+    const library = createFileReportLibrary({ directory: folder(t), maxScopeBytes: one * 4 });
+    const held = publishedReport({ findings: many, upload: uploading });
+    await library.upsert(ACME, ALICE, held, files());
+    await library.upsert(
+      ACME,
+      ALICE,
+      publishedReport({ findings: many, upload: uploading }),
+      files(),
+    );
+    const refusedAs = quota => error =>
+      error.code === 'library_quota_exceeded' && error.quota === quota;
+    await assert.rejects(
+      library.upsert(ACME, ALICE, publishedReport(), files()),
+      refusedAs('ownerMemory'),
+    );
+    const before = library.cacheStats().bytes;
+    const warning =
+      'The summary work note could not be added: ServiceNow answered HTTP 403 for the update of ISST0012345.';
+    const outcome = {
+      ...held,
+      version: 'v2',
+      upload: {
+        state: 'succeeded',
+        records: [
+          {
+            ...record,
+            state: 'succeeded',
+            url: 'https://contoso.service-now.example/nav_to.do?uri=x_isst.do?sys_id=0123456789abcdef',
+            message: 'Report attached to ISST0012345',
+            warning,
+          },
+        ],
+        message: `Uploaded to ISST0012345, but ${warning}`,
+      },
+    };
+    assert.equal((await library.upsert(ACME, ALICE, outcome, files())).status, 'published');
+    const grown = library.cacheStats().bytes - before;
+    assert.ok(grown > 0 && grown <= Math.floor((one * 2) / 16), `grew ${grown} bytes`);
+    const listed = (await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports.find(
+      report => report.id === held.id,
+    );
+    assert.equal(listed.upload.state, 'succeeded');
+    assert.equal(listed.upload.records[0].warning, warning);
+    await assert.rejects(
+      library.upsert(
+        ACME,
+        ALICE,
+        { ...outcome, version: 'v3', findings: [...many, finding('AR-99')] },
+        files(),
+      ),
+      refusedAs('ownerMemory'),
+    );
+    // Fifty records with long messages grow it by more than the headroom holds.
+    const crowded = Array.from({ length: 50 }, (_, index) => ({
+      number: `ISST00${String(index).padStart(5, '0')}`,
+      state: 'succeeded',
+      message: `Report attached ${'m'.repeat(150)}`,
+    }));
+    await assert.rejects(
+      library.upsert(
+        ACME,
+        ALICE,
+        { ...outcome, version: 'v4', upload: { ...outcome.upload, records: crowded } },
+        files(),
+      ),
+      refusedAs('ownerMemory'),
+    );
+    assert.equal((await library.versions(ACME, ALICE.id)).get(held.id), 'v2');
+  });
+
+  it('Scenario: Given the memory defaults when one company is at its bound and another company is read then both stay in memory, so neither is read again from disk', async t => {
+    assert.ok(DEFAULT_MAX_SCOPE_BYTES * 4 <= DEFAULT_MAX_CACHED_BYTES);
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(ACME, ALICE, publishedReport(), files());
+    const one = probe.cacheStats().bytes;
+    // The defaults, scaled down: a company's bound of three reports, the cache in the same proportion.
+    const maxScopeBytes = Math.floor(one * 3.2);
+    const library = createFileReportLibrary({
+      directory: folder(t),
+      maxScopeBytes,
+      maxOwnerBytes: maxScopeBytes,
+      maxCachedBytes: Math.floor(
+        (maxScopeBytes * DEFAULT_MAX_CACHED_BYTES) / DEFAULT_MAX_SCOPE_BYTES,
+      ),
+    });
+    for (let index = 0; index < 3; index++)
+      await library.upsert(ACME, ALICE, publishedReport(), files());
+    await assert.rejects(
+      library.upsert(ACME, BOB, publishedReport(), files()),
+      error => error.quota === 'scopeMemory',
+    );
+    await library.upsert(BETA, CAROL, publishedReport(), files());
+    assert.equal((await library.list(ACME, BOB.id, NO_REPORT_FILTERS)).total, 3);
+    assert.equal((await library.list(BETA, CAROL.id, NO_REPORT_FILTERS)).total, 1);
+    const { scopes, findings } = library.cacheStats();
+    assert.deepEqual(
+      { scopes, findings },
+      { scopes: 2, findings: 8 },
+      'neither company was dropped',
+    );
+  });
+
+  it("Scenario: Given reports whose title, finding title and rule are megabytes long in the worker's JSON when they are published then the memory kept stays near the cache's own estimate", async t => {
+    const library = createFileReportLibrary({ directory: folder(t) });
+    const field = 2_000_000;
+    const { retained } = await heapKeptBy(async () => {
+      for (let index = 0; index < 12; index++)
+        await library.upsert(
+          ACME,
+          ALICE,
+          publishedReport({
+            title: parsedText(field, 'T', String(index)),
+            findings: [
+              finding('A-1', {
+                title: parsedText(field, 't', String(index)),
+                rule: parsedText(field, 'r', String(index)),
+              }),
+            ],
+          }),
+          files(),
+        );
+      return library;
+    });
+    const estimate = library.cacheStats().bytes;
+    assert.ok(estimate < MiB);
+    // About 72 MB came in; the records keep 500 characters of each title and 300 of the rule.
+    assert.ok(
+      retained < estimate + 8 * MiB,
+      `${Math.round(retained / MiB)} MiB kept against an estimate of ${Math.round(estimate / 1024)} KiB`,
+    );
+  });
+
+  it('Scenario: Given a worker that fills every field a report without findings may carry when hundreds are published then each takes a few KiB in memory, the memory bound drops other companies, and the reader still shows every note and issue', async t => {
+    const huge = () =>
+      publishedReport({
+        title: 'T'.repeat(500),
+        label: 'L'.repeat(200),
+        sourceLabel: 'S'.repeat(200),
+        conversionNote: 'n'.repeat(2000),
+        quality: {
+          status: 'needs-review',
+          issues: Array.from({ length: 200 }, (_, index) => `${'i'.repeat(995)}${index}`),
+          note: 'q'.repeat(2000),
+        },
+        upload: {
+          target: 'servicenow',
+          state: 'succeeded',
+          message: 'm'.repeat(1000),
+          records: Array.from({ length: 50 }, (_, index) => ({
+            number: `ISST${index}`,
+            state: 'succeeded',
+            url: `https://contoso.example/${'u'.repeat(1970)}${index}`,
+            message: 'r'.repeat(1000),
+            warning: 'w'.repeat(500),
+          })),
+        },
+        findings: [],
+      });
+    const library = createFileReportLibrary({
+      directory: folder(t),
+      maxCachedBytes: 4 * 1024 * 1024,
+    });
+    await library.upsert(BETA, CAROL, publishedReport(), files());
+    const first = huge();
+    for (let index = 0; index < 300; index++)
+      await library.upsert(ACME, ALICE, index ? huge() : first, files());
+    const { bytes, scopes } = library.cacheStats();
+    assert.ok(bytes / 300 < 48 * 1024, `about ${Math.round(bytes / 300)} bytes a report`);
+    assert.equal(scopes, 1, 'Beta was dropped once the records passed the memory bound');
+    const read = await library.get(ACME, first.id, BOB.id);
+    assert.equal(read.quality.issues.length, 200);
+    assert.equal(read.quality.note, 'q'.repeat(2000));
+    assert.equal(read.conversionNote, 'n'.repeat(2000));
+    const [listed] = (await library.list(ACME, BOB.id, { ...NO_REPORT_FILTERS, limit: 1 })).reports;
+    assert.equal(listed.quality.issueCount, 200);
+    assert.equal(listed.upload.records.length, 50);
+    assert.equal(listed.upload.records[0].warning, 'w'.repeat(500));
+    assert.equal(listed.upload.records.at(-1).message, undefined, 'past the upload text budget');
+  });
+
+  it('Scenario: Given a member at the report quota on disk when a new library instance reads the folder then the quota still holds', async t => {
+    const directory = folder(t);
+    const first = createFileReportLibrary({ directory, quotas: { ownerReports: 1 } });
+    await first.upsert(ACME, ALICE, publishedReport(), files());
+    const second = createFileReportLibrary({ directory, quotas: { ownerReports: 1 } });
+    await assert.rejects(
+      second.upsert(ACME, ALICE, publishedReport(), files()),
+      error => error.code === 'library_quota_exceeded',
+    );
+  });
+
   it('Scenario: Given an artifact over the size limit or a relative directory when used then it is refused', async t => {
     const library = createFileReportLibrary({ directory: folder(t), maxArtifactBytes: 8 });
     await assert.rejects(
@@ -153,5 +529,17 @@ describe('Feature: the file library on disk', () => {
       error => error.code === 'library_artifact_too_large' && /at most 8/.test(error.message),
     );
     assert.throws(() => createFileReportLibrary({ directory: 'relative/library' }), /absolute/);
+    assert.throws(
+      () => createFileReportLibrary({ directory: folder(t), maxCachedBytes: -1 }),
+      /maxCachedBytes/,
+    );
+    assert.throws(
+      () => createFileReportLibrary({ directory: folder(t), maxScopeBytes: 1.5 }),
+      /maxScopeBytes/,
+    );
+    assert.throws(
+      () => createFileReportLibrary({ directory: folder(t), quotas: { ownerReports: 0 } }),
+      /positive whole number/,
+    );
   });
 });

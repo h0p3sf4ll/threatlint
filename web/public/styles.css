@@ -7232,6 +7232,9 @@
 .scanimport-upload-records {
   display: contents;
 }
+.scanimport-upload-hint {
+  margin: 8px 0 0;
+}
 .scanimport-upload-actions .button {
   margin-top: 10px;
 }
@@ -7271,8 +7274,27 @@
 .library-section-heading p {
   margin: 0;
 }
+.library-section-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
 .library-error {
   color: var(--red);
+}
+.library-unpublished {
+  margin: 0 0 12px;
+  padding: 10px 14px 10px 30px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface2);
+  font-size: 12px;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+.library-unpublished li + li {
+  margin-top: 4px;
 }
 .library-scope {
   display: flex;
@@ -7343,6 +7365,12 @@
   font-size: 12px;
   color: var(--red);
   overflow-wrap: anywhere;
+}
+.library-upload-message.is-warning {
+  color: var(--amber);
+}
+.library-upload-message.is-note {
+  color: var(--muted);
 }
 .library-report .report-card-actions {
   flex-wrap: wrap;

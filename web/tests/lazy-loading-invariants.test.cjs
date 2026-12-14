@@ -640,11 +640,12 @@ describe('Feature: a ServiceNow module that cannot be loaded answers a fixed 500
         refusedWith(failure, REPORT_ATTACHMENT_UNAVAILABLE, seen.cwd);
       assert.deepEqual(seen.requests, []);
       // Past the load, the one-pager's own error answers, as the summary-render step of that record.
+      // Its cause is not Python (one-pager.cjs failureKind), so the remedy names no Python.
       assert.deepEqual(seen.repaired, {
         status: 418,
         text: JSON.stringify({
           error:
-            'Could not upload the report to AVIT0000001: the one-page summary could not be rendered, so nothing was uploaded (fixture: past the load). Check that Python 3 is installed (or set THREATLINT_PYTHON), then retry.',
+            'Could not upload the report to AVIT0000001: the one-page summary could not be rendered, so nothing was uploaded (fixture: past the load). Check the saved report, then retry.',
           step: 'summary-render',
           record: 'AVIT0000001',
         }),

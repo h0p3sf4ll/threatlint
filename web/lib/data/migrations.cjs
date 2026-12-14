@@ -111,6 +111,32 @@ CREATE INDEX IF NOT EXISTS library_findings_scope_natural_order
   ON library_findings (scope, severity_rank, created_at DESC, id_key COLLATE "C");
 `,
   }),
+  Object.freeze({
+    id: '0004_documents_imports',
+    sql: `
+-- Where each documents row came from (lib/data/documents.cjs loadDocumentSnapshot): the sha256 of the
+-- file text it was last imported from, and the row version that import left (null when the row already
+-- differed from the file when this was recorded). A start can then tell a file that changed after its
+-- import (the gateway ran from files in between) from a row the gateway changed since.
+CREATE TABLE IF NOT EXISTS documents_imports (
+  name text NOT NULL,
+  sha256 text NOT NULL,
+  version bigint,
+  imported_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (name)
+);
+`,
+  }),
+  Object.freeze({
+    id: '0005_documents_import_file_times',
+    sql: `
+-- The modification time (nanoseconds since the epoch, by the gateway host's clock) of the file each
+-- documents row was imported from. A start imports a changed file again only when it is newer than the
+-- imported one, so a file restored from an older backup can never roll a record back. Null for records
+-- kept before this column existed.
+ALTER TABLE documents_imports ADD COLUMN IF NOT EXISTS file_mtime_ns bigint;
+`,
+  }),
 ]);
 
 module.exports = { MIGRATIONS };

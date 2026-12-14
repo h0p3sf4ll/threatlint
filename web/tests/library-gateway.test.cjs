@@ -15,6 +15,7 @@ const net = require('node:net');
 const { execFile } = require('node:child_process');
 const { createWebApp } = require('../web-server.cjs');
 const { createFileDocuments } = require('../lib/data/documents.cjs');
+const { createFileReportLibrary } = require('../lib/data/report-library-file.cjs');
 const { ROLE_CLAIM } = require('../lib/rbac.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { startLibraryWorker } = require('./helpers/library-worker.cjs');
@@ -304,6 +305,112 @@ describe('Feature: members of one company share findings and reports; other comp
   });
 });
 
+describe('Feature: the owner learns which of their reports were not published', () => {
+  it("Scenario: Given Alice's worker with a report the library refuses when Alice and Bob list the library then only Alice's answer names it as unpublished, with its title and reason", async t => {
+    const gateway = await startGateway(t);
+    const alice = await gateway.login('github|alice', { displayName: 'Alice Analyst' });
+    const bob = await gateway.login('github|bob');
+    const big = publishedReport({
+      title: 'Huge import',
+      findings: Array.from({ length: 5001 }, (_, index) => finding(`F-${index}`)),
+    });
+    const worker = await gateway.run(alice);
+    worker.publish(big, files());
+    worker.publish(publishedReport({ title: 'Small review' }), files());
+    const own = await gateway.call('/api/library/reports', { cookie: alice.cookie });
+    assert.equal(own.status, 200);
+    assert.deepEqual(
+      own.body.reports.map(report => report.title),
+      ['Small review'],
+    );
+    assert.deepEqual(own.body.unpublished, [
+      {
+        id: big.id,
+        title: 'Huge import',
+        reason:
+          'Not published: the report has 5001 findings; the library accepts at most 5000. It stays in your own Workbench; import the scan in smaller parts to share it.',
+      },
+    ]);
+    const other = await gateway.call('/api/library/reports', { cookie: bob.cookie });
+    assert.equal(other.body.total, 1);
+    assert.deepEqual(other.body.unpublished, [], "never another member's refusals");
+  });
+
+  it('Scenario: Given a member at the report quota when one of their reports is deleted then the next list publishes the waiting report and the notice clears', async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-library-quota-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const library = createFileReportLibrary({
+      directory: path.join(root, 'library'),
+      quotas: { ownerReports: 1 },
+    });
+    const gateway = await startGateway(t, { library });
+    const alice = await gateway.login('github|alice');
+    const first = publishedReport({ title: 'First review' });
+    const second = publishedReport({ title: 'Second review' });
+    const worker = await gateway.run(alice);
+    worker.publish(first, files());
+    worker.publish(second, files());
+    const full = await gateway.call('/api/library/reports', { cookie: alice.cookie });
+    assert.deepEqual(
+      full.body.reports.map(report => report.title),
+      ['First review'],
+    );
+    assert.equal(full.body.unpublished.length, 1);
+    assert.equal(full.body.unpublished[0].id, second.id);
+    assert.match(full.body.unpublished[0].reason, /you already keep 1 report in the library/);
+    const removed = await gateway.call(`/api/library/reports/${first.id}`, {
+      method: 'DELETE',
+      cookie: alice.cookie,
+    });
+    assert.deepEqual(removed.body, { ok: true });
+    const after = await gateway.call('/api/library/reports', { cookie: alice.cookie });
+    assert.deepEqual(
+      after.body.reports.map(report => report.title),
+      ['Second review'],
+    );
+    assert.deepEqual(after.body.unpublished, []);
+  });
+});
+
+describe('Feature: a report saved moments ago is found when it is asked for', () => {
+  it('Scenario: Given a sync moments ago when a scan import saves a report and the member opens its findings and its reader then both answer from the library at once, while list refreshes stay throttled', async t => {
+    const gateway = await startGateway(t, {
+      librarySync: { throttleMs: 60_000, urgentFloorMs: 0, intervalMs: 0 },
+    });
+    const alice = await gateway.login('github|alice');
+    const worker = await gateway.run(alice);
+    await gateway.call('/api/library/facets', { cookie: alice.cookie });
+    const imported = publishedReport({ title: 'Parse-only import', sourceKind: 'scan-import' });
+    worker.publish(imported, files());
+    const listed = await gateway.call('/api/library/reports', { cookie: alice.cookie });
+    assert.equal(listed.body.total, 0, 'the list refresh is throttled');
+    const findings = await gateway.call(`/api/library/findings?report=${imported.id}`, {
+      cookie: alice.cookie,
+    });
+    assert.equal(findings.status, 200);
+    assert.deepEqual(
+      findings.body.findings.map(item => [item.reportId, item.id]),
+      [
+        [imported.id, 'AR-001'],
+        [imported.id, 'AR-002'],
+      ],
+    );
+    const later = publishedReport({ title: 'Opened from the import page' });
+    worker.publish(later, files());
+    const reader = await gateway.call(`/api/library/reports/${later.id}`, {
+      cookie: alice.cookie,
+    });
+    assert.equal(reader.status, 200);
+    assert.equal(reader.body.title, 'Opened from the import page');
+    const missing = await gateway.call(
+      '/api/library/reports/aaaaaaaa-0000-4000-8000-999999999999',
+      { cookie: alice.cookie },
+    );
+    assert.equal(missing.status, 404);
+    assert.deepEqual(gateway.seen.acquired, []);
+  });
+});
+
 describe('Feature: deleting a shared report', () => {
   it("Scenario: Given Alice's reports when a viewer, another company, Alice and an analyst delete them then the viewer is refused at the gate, the other company gets 404, and the owner's delete also removes her worker copy", async t => {
     const gateway = await startGateway(t);
@@ -464,7 +571,7 @@ describe('Feature: the database in the gateway lifecycle', () => {
       /The PostgreSQL database could not be prepared: .*ECONNREFUSED/,
     ],
   ])
-    it(`Scenario: Given ${label} in THREATLINT_DATABASE_URL when the gateway entry point starts then it exits 1 with a specific message, never prints the password and takes no state lock`, async t => {
+    it(`Scenario: Given ${label} in THREATLINT_DATABASE_URL when the gateway entry point starts then it exits 1 with a specific message, never prints the password and leaves no state lock`, async t => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-library-entry-'));
       t.after(() => fs.rmSync(root, { recursive: true, force: true }));
       const result = await new Promise(resolve => {
@@ -479,6 +586,8 @@ describe('Feature: the database in the gateway lifecycle', () => {
               USERPROFILE: root,
               THREATLINT_WEB_STATE_DIR: path.join(root, 'state'),
               THREATLINT_DATABASE_URL: url,
+              // Fail at once instead of waiting for the database to come up.
+              THREATLINT_DATABASE_WAIT_SECONDS: '0',
               PORT: '0',
             },
             cwd: root,

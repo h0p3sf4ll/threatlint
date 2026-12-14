@@ -7,7 +7,13 @@
  */
 
 const { HttpError } = require('./http.cjs');
-const { ServiceNowStepError, SETTINGS } = require('./servicenow-client.cjs');
+const {
+  ServiceNowStepError,
+  SETTINGS,
+  webWorker,
+  serverSetting,
+  ATTACH_BY_HAND,
+} = require('./servicenow-client.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
 const { awsRegion, readParameters } = require('./parameter-store.cjs');
@@ -56,20 +62,32 @@ function validateInstanceUrl(value) {
   );
   if (!extra.has(host) && !SERVICENOW_DOMAINS.some(domain => host.endsWith(domain))) {
     throw new HttpError(
-      `${host} is not a ServiceNow host. Add custom instance domains to THREATLINT_SNOW_ALLOWED_HOSTS.`,
+      webWorker()
+        ? `${host} is not a ServiceNow host. Use the instance's https://<instance>.service-now.com URL, or ${serverSetting('THREATLINT_SNOW_ALLOWED_HOSTS', host, { add: true })}.`
+        : `${host} is not a ServiceNow host. Add custom instance domains to THREATLINT_SNOW_ALLOWED_HOSTS.`,
     );
   }
   return url.origin;
 }
 
 /**
- * Where to add the client ID and secret. A web profile worker cannot sign in to AWS (aws-parameters.cjs
- * refuses it there), so it is not sent to Parameter Store.
+ * Where to add the client ID and secret, ending with its full stop; with `upload` (an upload to a
+ * record), also when to retry. A web profile worker cannot sign in to AWS (aws-parameters.cjs refuses
+ * it there), so it is not sent to Parameter Store. There the connection belongs to the member's own
+ * profile and saving it needs the administrator role: no one can save it for another member, so a
+ * member without that role (an analyst, the role that imports scans) is told to ask an administrator
+ * of their company for the role, and for an upload also how to attach the report by hand meanwhile.
  */
-function missingCredentialsRemedy() {
-  return process.env.THREATLINT_PROFILE_WORKER === '1'
-    ? `Add the ServiceNow instance URL, client ID and secret for this profile in ${SETTINGS}.`
-    : 'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.';
+function missingCredentialsRemedy({ upload = false } = {}) {
+  const role =
+    'Saving it needs the administrator role and connects only your own profile; no one can save it for another member';
+  if (webWorker())
+    return upload
+      ? `Connect ServiceNow for your profile in ${SETTINGS}, then retry. ${role}. Without that role, ask an administrator of your company to give it to you, or ${ATTACH_BY_HAND}.`
+      : `Connect ServiceNow for your profile in ${SETTINGS}. ${role}. Without that role, ask an administrator of your company to give it to you.`;
+  const remedy =
+    'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.';
+  return upload ? remedy.replace(/\.$/, ', then retry.') : remedy;
 }
 
 /** The credentials step of an upload to `record`: ServiceNow is not connected for this profile. */
@@ -109,7 +127,7 @@ function validateCredentials(value, { record } = {}) {
     if (record)
       throw notConnected(
         record,
-        `No client ID and secret are saved. ${missingCredentialsRemedy().replace(/\.$/, ', then retry.')}`,
+        `No client ID and secret are saved. ${missingCredentialsRemedy({ upload: true })}`,
       );
     throw new HttpError(missingCredentialsRemedy());
   }

@@ -3,6 +3,13 @@
 /**
  * The report library on PostgreSQL (the gateway's database.cjs). Every statement takes its values as
  * parameters and every query is filtered by scope; the answers are those of report-library-file.cjs.
+ *
+ * An upsert holds a transaction-level advisory lock on its scope, so the quota check (library-model.cjs
+ * QUOTAS: live reports; stored bytes, from library_artifacts.size plus the octet_length of the report
+ * and finding text; and findings from finding_count, per owner and per scope; a new version of a held
+ * report as quotaRefusal says for one) and the write happen one at a time per scope. A data error
+ * (SQLSTATE class 22, for example text PostgreSQL cannot store) refuses that report as a
+ * LibraryRejection instead of failing like an outage.
  */
 const crypto = require('node:crypto');
 const { HttpError } = require('../http.cjs');
@@ -11,6 +18,46 @@ const model = require('./library-model.cjs');
 /** Rows per multi-row INSERT of findings: 17 parameters each (plus 4 shared) stays far below PostgreSQL's 65535. */
 const FINDING_BATCH = 500;
 const DEFAULT_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024;
+/** The first key of the per-scope upsert lock (pg_advisory_xact_lock(int, int), its own key space). */
+const UPSERT_LOCK_CLASS = 724_301_912;
+
+/**
+ * The live reports, stored bytes and findings of the owner ($2) and the scope ($1), report $3 left
+ * out, and those of report $3 when it is the owner's live report (held_*: the version an update
+ * replaces). Stored bytes are the files' sizes plus the text the library keeps for each report, in
+ * the columns and the measure of library-model.cjs reportTextBytes: octet_length of each text column
+ * and of each jsonb column as text. octet_length reads a long (TOASTed) body's stored length without
+ * reading the body. The upsert runs it before it writes the new version's row.
+ */
+const USAGE_QUERY = `WITH files AS (
+    SELECT a.report_id, sum(a.size) AS bytes FROM library_artifacts a WHERE a.scope = $1
+    GROUP BY a.report_id
+  ), texts AS (
+    SELECT f.report_id, sum(octet_length(f.finding_id) + octet_length(f.title)
+      + octet_length(f.disposition) + octet_length(f.rule) + octet_length(f.cwe)
+      + octet_length(f.scanner) + coalesce(octet_length(f.location), 0)
+      + octet_length(f.fingerprint) + octet_length(f.body) + octet_length(f.evidence::text)) AS bytes
+    FROM library_findings f WHERE f.scope = $1 GROUP BY f.report_id
+  ), stored AS (
+    SELECT r.owner_id, r.finding_count, r.id = $3 AS replaced, coalesce(fl.bytes, 0)
+      + coalesce(t.bytes, 0) + octet_length(r.title) + octet_length(r.label)
+      + octet_length(r.source_label) + octet_length(r.workspace) + octet_length(r.summary)
+      + octet_length(r.conversion_note) + octet_length(r.quality::text)
+      + coalesce(octet_length(r.upload::text), 0) AS bytes
+    FROM library_reports r LEFT JOIN files fl ON fl.report_id = r.id
+      LEFT JOIN texts t ON t.report_id = r.id
+    WHERE r.scope = $1 AND r.deleted_at IS NULL
+  )
+  SELECT count(*) FILTER (WHERE owner_id = $2 AND NOT replaced) AS owner_reports,
+    coalesce(sum(bytes) FILTER (WHERE owner_id = $2 AND NOT replaced), 0) AS owner_bytes,
+    coalesce(sum(finding_count) FILTER (WHERE owner_id = $2 AND NOT replaced), 0) AS owner_findings,
+    count(*) FILTER (WHERE NOT replaced) AS scope_reports,
+    coalesce(sum(bytes) FILTER (WHERE NOT replaced), 0) AS scope_bytes,
+    coalesce(sum(finding_count) FILTER (WHERE NOT replaced), 0) AS scope_findings,
+    count(*) FILTER (WHERE replaced AND owner_id = $2) AS held_reports,
+    coalesce(sum(bytes) FILTER (WHERE replaced AND owner_id = $2), 0) AS held_bytes,
+    coalesce(sum(finding_count) FILTER (WHERE replaced AND owner_id = $2), 0) AS held_findings
+  FROM stored`;
 
 const REPORT_COLUMNS = `r.id, r.owner_id, r.owner_name, r.agent_id, r.label, r.title, r.source_kind,
   r.source_label, r.workspace, r.created_at, r.finding_count, r.severity_counts, r.upload, r.local,
@@ -116,6 +163,29 @@ function reportConditions(params, filters, viewerId) {
   return where.join(' AND ');
 }
 
+/** The usage of USAGE_QUERY's row for library-model.cjs quotaRefusal. */
+function usageOf(row = {}) {
+  return {
+    owner: {
+      reports: number(row.owner_reports),
+      bytes: number(row.owner_bytes),
+      findings: number(row.owner_findings),
+    },
+    scope: {
+      reports: number(row.scope_reports),
+      bytes: number(row.scope_bytes),
+      findings: number(row.scope_findings),
+    },
+  };
+}
+
+/** { bytes, findings } of the owner's live version of the report (USAGE_QUERY held_*), or null. */
+function heldOf(row = {}) {
+  return number(row.held_reports) > 0
+    ? { bytes: number(row.held_bytes), findings: number(row.held_findings) }
+    : null;
+}
+
 function ownerConflict(id) {
   return new model.LibraryRejection(
     `Report ${id} belongs to another member of this library; it was not replaced`,
@@ -125,17 +195,19 @@ function ownerConflict(id) {
 
 /**
  * The PostgreSQL report library. db is database.cjs createDatabase() (or a fake with query and
- * transaction for tests).
+ * transaction for tests); quotas overrides library-model.cjs QUOTAS.
  */
 function createPgReportLibrary({
   db,
   now = Date.now,
   maxArtifactBytes = DEFAULT_MAX_ARTIFACT_BYTES,
+  quotas,
 } = {}) {
   if (typeof db?.query !== 'function' || typeof db.transaction !== 'function')
     throw new TypeError(
       'The PostgreSQL report library needs a database with query and transaction',
     );
+  const limits = model.libraryQuotas(quotas);
 
   async function upsert(scope, owner, report, artifacts) {
     model.assertScope(scope);
@@ -144,115 +216,139 @@ function createPgReportLibrary({
     const published = model.normalizePublishedReport(report);
     const files = model.normalizeArtifacts(artifacts, maxArtifactBytes);
     const at = now();
-    return db.transaction(async client => {
-      const saved = await client.query(
-        `INSERT INTO library_reports (scope, id, owner_id, owner_name, agent_id, label, title, source_kind,
-           source_label, workspace, created_at, summary, quality, conversion_note, finding_count,
-           severity_counts, upload, local, version, published_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20)
-         ON CONFLICT (scope, id) DO UPDATE SET owner_name = EXCLUDED.owner_name,
-           agent_id = EXCLUDED.agent_id, label = EXCLUDED.label, title = EXCLUDED.title,
-           source_kind = EXCLUDED.source_kind, source_label = EXCLUDED.source_label,
-           workspace = EXCLUDED.workspace, created_at = EXCLUDED.created_at, summary = EXCLUDED.summary,
-           quality = EXCLUDED.quality, conversion_note = EXCLUDED.conversion_note,
-           finding_count = EXCLUDED.finding_count, severity_counts = EXCLUDED.severity_counts,
-           upload = EXCLUDED.upload, local = EXCLUDED.local, version = EXCLUDED.version,
-           updated_at = EXCLUDED.updated_at
-         WHERE library_reports.owner_id = EXCLUDED.owner_id AND library_reports.deleted_at IS NULL
-         RETURNING id`,
+    try {
+      return await db.transaction(client => write(client, scope, owner, published, files, at));
+    } catch (error) {
+      // This report's data, not the database: refused for this version, the next report goes on.
+      if (model.isDataError(error)) throw model.dataRejection(error);
+      throw error;
+    }
+  }
+
+  /**
+   * One upsert inside its transaction: lock the scope, measure the usage (with the version it
+   * replaces), write the row, check quotas, replace the rest.
+   */
+  async function write(client, scope, owner, published, files, at) {
+    // Quota checks and writes of one scope run one at a time; the lock ends with the transaction.
+    await client.query(`SELECT pg_advisory_xact_lock(${UPSERT_LOCK_CLASS}, hashtext($1))`, [scope]);
+    // Measured before the row is written, so the version being replaced is still the stored one.
+    const usage = (await client.query(USAGE_QUERY, [scope, owner.id, published.id])).rows[0];
+    const saved = await client.query(
+      `INSERT INTO library_reports (scope, id, owner_id, owner_name, agent_id, label, title, source_kind,
+         source_label, workspace, created_at, summary, quality, conversion_note, finding_count,
+         severity_counts, upload, local, version, published_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20)
+       ON CONFLICT (scope, id) DO UPDATE SET owner_name = EXCLUDED.owner_name,
+         agent_id = EXCLUDED.agent_id, label = EXCLUDED.label, title = EXCLUDED.title,
+         source_kind = EXCLUDED.source_kind, source_label = EXCLUDED.source_label,
+         workspace = EXCLUDED.workspace, created_at = EXCLUDED.created_at, summary = EXCLUDED.summary,
+         quality = EXCLUDED.quality, conversion_note = EXCLUDED.conversion_note,
+         finding_count = EXCLUDED.finding_count, severity_counts = EXCLUDED.severity_counts,
+         upload = EXCLUDED.upload, local = EXCLUDED.local, version = EXCLUDED.version,
+         updated_at = EXCLUDED.updated_at
+       WHERE library_reports.owner_id = EXCLUDED.owner_id AND library_reports.deleted_at IS NULL
+       RETURNING id`,
+      [
+        scope,
+        published.id,
+        owner.id,
+        String(owner.name || ''),
+        published.agentId,
+        published.label,
+        published.title,
+        published.sourceKind,
+        published.sourceLabel,
+        published.workspace,
+        published.createdAt,
+        published.summary,
+        JSON.stringify(published.quality),
+        published.conversionNote,
+        published.findings.length,
+        JSON.stringify(model.severityCounts(published.findings)),
+        published.upload ? JSON.stringify(published.upload) : null,
+        published.local ? JSON.stringify(published.local) : null,
+        published.version,
+        at,
+      ],
+    );
+    if (!saved.rows.length) {
+      const existing = await client.query(
+        'SELECT owner_id, deleted_at FROM library_reports WHERE scope = $1 AND id = $2',
+        [scope, published.id],
+      );
+      const row = existing.rows[0];
+      if (row && row.deleted_at !== null && row.owner_id === owner.id)
+        return { status: 'deleted', id: published.id };
+      throw ownerConflict(published.id);
+    }
+    // Throwing rolls back the row written above: an over-quota version leaves the old one in place.
+    const refusal = model.quotaRefusal(
+      usageOf(usage),
+      model.reportCost(published, files),
+      limits,
+      heldOf(usage),
+    );
+    if (refusal) throw refusal;
+    await client.query('DELETE FROM library_findings WHERE scope = $1 AND report_id = $2', [
+      scope,
+      published.id,
+    ]);
+    await client.query('DELETE FROM library_artifacts WHERE scope = $1 AND report_id = $2', [
+      scope,
+      published.id,
+    ]);
+    for (let start = 0; start < published.findings.length; start += FINDING_BATCH) {
+      const params = parameters(scope, published.id, published.createdAt, owner.id);
+      const rows = published.findings
+        .slice(start, start + FINDING_BATCH)
+        .map(
+          finding =>
+            `($1, $2, ${[
+              finding.position,
+              finding.id,
+              finding.title,
+              finding.severity,
+              model.SEVERITY_RANK[finding.severity],
+              finding.confidence,
+              finding.disposition,
+              finding.unverified,
+              finding.rule,
+              finding.cwe,
+              finding.scanner,
+              finding.location,
+              finding.fingerprint,
+              finding.body,
+              JSON.stringify(finding.evidence),
+              finding.located,
+              model.findingIdKey(finding.id),
+            ]
+              .map(value => params.add(value))
+              .join(', ')}, $3, $4)`,
+        );
+      await client.query(
+        `INSERT INTO library_findings (scope, report_id, position, finding_id, title, severity,
+           severity_rank, confidence, disposition, unverified, rule, cwe, scanner, location, fingerprint,
+           body, evidence, located, id_key, created_at, owner_id)
+         VALUES ${rows.join(', ')}`,
+        params.values,
+      );
+    }
+    for (const [format, content] of Object.entries(files))
+      await client.query(
+        `INSERT INTO library_artifacts (scope, report_id, format, content, sha256, size, content_type)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [
           scope,
           published.id,
-          owner.id,
-          String(owner.name || ''),
-          published.agentId,
-          published.label,
-          published.title,
-          published.sourceKind,
-          published.sourceLabel,
-          published.workspace,
-          published.createdAt,
-          published.summary,
-          JSON.stringify(published.quality),
-          published.conversionNote,
-          published.findings.length,
-          JSON.stringify(model.severityCounts(published.findings)),
-          published.upload ? JSON.stringify(published.upload) : null,
-          published.local ? JSON.stringify(published.local) : null,
-          published.version,
-          at,
+          format,
+          content,
+          crypto.createHash('sha256').update(content).digest('hex'),
+          content.length,
+          model.CONTENT_TYPES[format],
         ],
       );
-      if (!saved.rows.length) {
-        const existing = await client.query(
-          'SELECT owner_id, deleted_at FROM library_reports WHERE scope = $1 AND id = $2',
-          [scope, published.id],
-        );
-        const row = existing.rows[0];
-        if (row && row.deleted_at !== null && row.owner_id === owner.id)
-          return { status: 'deleted', id: published.id };
-        throw ownerConflict(published.id);
-      }
-      await client.query('DELETE FROM library_findings WHERE scope = $1 AND report_id = $2', [
-        scope,
-        published.id,
-      ]);
-      await client.query('DELETE FROM library_artifacts WHERE scope = $1 AND report_id = $2', [
-        scope,
-        published.id,
-      ]);
-      for (let start = 0; start < published.findings.length; start += FINDING_BATCH) {
-        const params = parameters(scope, published.id, published.createdAt, owner.id);
-        const rows = published.findings
-          .slice(start, start + FINDING_BATCH)
-          .map(
-            finding =>
-              `($1, $2, ${[
-                finding.position,
-                finding.id,
-                finding.title,
-                finding.severity,
-                model.SEVERITY_RANK[finding.severity],
-                finding.confidence,
-                finding.disposition,
-                finding.unverified,
-                finding.rule,
-                finding.cwe,
-                finding.scanner,
-                finding.location,
-                finding.fingerprint,
-                finding.body,
-                JSON.stringify(finding.evidence),
-                finding.located,
-                model.findingIdKey(finding.id),
-              ]
-                .map(value => params.add(value))
-                .join(', ')}, $3, $4)`,
-          );
-        await client.query(
-          `INSERT INTO library_findings (scope, report_id, position, finding_id, title, severity,
-             severity_rank, confidence, disposition, unverified, rule, cwe, scanner, location, fingerprint,
-             body, evidence, located, id_key, created_at, owner_id)
-           VALUES ${rows.join(', ')}`,
-          params.values,
-        );
-      }
-      for (const [format, content] of Object.entries(files))
-        await client.query(
-          `INSERT INTO library_artifacts (scope, report_id, format, content, sha256, size, content_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [
-            scope,
-            published.id,
-            format,
-            content,
-            crypto.createHash('sha256').update(content).digest('hex'),
-            content.length,
-            model.CONTENT_TYPES[format],
-          ],
-        );
-      return { status: 'published', id: published.id };
-    });
+    return { status: 'published', id: published.id };
   }
 
   async function versions(scope, ownerId) {
@@ -427,8 +523,9 @@ function createPgReportLibrary({
   }
 
   /**
-   * Tombstones a report (its findings and files are deleted; the row stays so the owner's worker never
-   * publishes it again). actor is { id, manageFindings }: the owner or a manageFindings holder.
+   * Tombstones a report (its findings, files, summary, quality notes and upload are deleted; the row
+   * stays so the owner's worker never publishes it again). actor is { id, manageFindings }: the owner
+   * or a manageFindings holder.
    */
   async function remove(scope, id, actor) {
     model.assertScope(scope);
@@ -461,7 +558,8 @@ function createPgReportLibrary({
       ]);
       await client.query(
         `UPDATE library_reports SET deleted_at = $3, deleted_by = $4, updated_at = $3, summary = '',
-           finding_count = 0, severity_counts = '{}'::jsonb, upload = NULL
+           finding_count = 0, severity_counts = '{}'::jsonb, upload = NULL, quality = '{}'::jsonb,
+           conversion_note = '', local = NULL
          WHERE scope = $1 AND id = $2`,
         [scope, id, at, actor.id],
       );
@@ -483,4 +581,4 @@ function createPgReportLibrary({
   };
 }
 
-module.exports = { createPgReportLibrary, DEFAULT_MAX_ARTIFACT_BYTES };
+module.exports = { createPgReportLibrary, DEFAULT_MAX_ARTIFACT_BYTES, USAGE_QUERY };

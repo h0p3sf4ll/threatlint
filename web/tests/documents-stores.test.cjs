@@ -17,6 +17,7 @@ const { registerManagementRoutes } = require('../lib/routes/management.cjs');
 const { registerGatewayManagement } = require('../lib/management-gateway.cjs');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
+const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 const { createDocumentsTable } = require('./helpers/documents-table.cjs');
 
 const ISSUER = 'https://tenant.auth0.test/';
@@ -408,5 +409,410 @@ describe('Feature: without an adapter the stores keep their files byte for byte'
     }
     if (process.platform !== 'win32')
       assert.equal(fs.statSync(scope).mode & 0o777, 0o700, 'scope folders stay private');
+  });
+});
+
+describe('Feature: a gateway on a failing database refuses changes instead of acknowledging them', () => {
+  const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' }];
+  const ACCESS = `management/organizations/${COMPANY_HASH}/access.json`;
+
+  /**
+   * A gateway over the documents table fake, listening on loopback, with signed-in members. A sign-out,
+   * role change or member removal waits at most 300 ms (changeSaveMs) for its save.
+   */
+  async function gatewayOnTable(t, options = {}) {
+    const root = temporaryDirectory(t);
+    const table = createDocumentsTable();
+    const lines = [];
+    const documents = createPgDocuments({
+      db: table,
+      root,
+      snapshot: await loadDocumentSnapshot(table, { root }),
+      log: line => lines.push(line),
+    });
+    const provider = createAuth0Fixture();
+    const reserve = require('node:http').createServer();
+    await new Promise(resolve => reserve.listen(0, '127.0.0.1', resolve));
+    const port = reserve.address().port;
+    await new Promise(resolve => reserve.close(resolve));
+    const origin = `http://127.0.0.1:${port}`;
+    const web = createWebApp({
+      directory: root,
+      origin,
+      mode: 'process',
+      workers: { acquire: async () => assert.fail('no worker'), close: async () => {} },
+      companies: COMPANIES,
+      auth0: provider.configuration,
+      auth0Fetch: provider.fetch,
+      adminSubjects: ['github|bootstrap'],
+      documents,
+      shutdownFlushMs: 0,
+      changeSaveMs: 300,
+      ...options,
+    });
+    await new Promise(resolve => web.server.listen(port, '127.0.0.1', resolve));
+    let closed = false;
+    t.after(async () => {
+      if (!closed) {
+        table.beforeUpsert = null;
+        await web.close().catch(() => {});
+      }
+    });
+    async function call(route, { cookie, method = 'GET', json, headers = {} } = {}) {
+      const response = await fetch(`${origin}${route}`, {
+        method,
+        headers: {
+          Connection: 'close',
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(method !== 'GET' ? { Origin: origin } : {}),
+          ...(json === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...headers,
+        },
+        ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+      });
+      const text = await response.text();
+      let body = text;
+      try {
+        body = JSON.parse(text);
+      } catch {}
+      return {
+        status: response.status,
+        body,
+        cookie: response.headers.get('set-cookie')?.split(';')[0],
+        retryAfter: response.headers.get('retry-after'),
+      };
+    }
+    const login = subject =>
+      call('/auth/session', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${provider.issue({
+            subject,
+            email: `${subject.replace(/[^a-z]/g, '')}@example.test`,
+            claims: { org_id: COMPANIES[0].auth0OrganizationId },
+          })}`,
+        },
+        json: {},
+      });
+    return {
+      root,
+      table,
+      documents,
+      lines,
+      call,
+      login,
+      web,
+      close: async () => {
+        closed = true;
+        return web.close();
+      },
+    };
+  }
+
+  /** Resolves once the adapter's background save has failed (or succeeded) as many times as asked. */
+  async function until(condition) {
+    for (let round = 0; round < 200 && !condition(); round++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(condition(), 'the condition was reached');
+  }
+  const outage = () => {
+    throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), {
+      code: 'ECONNREFUSED',
+    });
+  };
+  /** Holds every save until answer() is called: a database that stops answering. */
+  function silence(table) {
+    const held = [];
+    table.beforeUpsert = () => new Promise(resolve => held.push(resolve));
+    return {
+      answer() {
+        table.beforeUpsert = null;
+        for (const resolve of held.splice(0)) resolve();
+      },
+    };
+  }
+  /** What a restart would load: a new adapter over the table, and the session a cookie opens there. */
+  async function sessionAfterRestart(gateway, cookie) {
+    const documents = createPgDocuments({
+      db: gateway.table,
+      root: gateway.root,
+      snapshot: await loadDocumentSnapshot(gateway.table, { root: gateway.root }),
+    });
+    return createAuth({ directory: gateway.root, documents }).authenticate({ headers: { cookie } });
+  }
+  /** A gateway whose Auth0 organization org_Acme123 lists the bootstrap administrator and subjects. */
+  async function gatewayWithMembers(t, subjects) {
+    const management = createManagementFixture();
+    for (const subject of ['github|bootstrap', ...subjects]) management.user(subject);
+    management.organization('org_Acme123', 'acme', ['github|bootstrap', ...subjects]);
+    const gateway = await gatewayOnTable(t, {
+      auth0Management: management.options,
+      auth0ManagementFetch: management.fetch,
+    });
+    return { ...gateway, management };
+  }
+
+  it('Scenario: Given the database stops accepting saves, when an administrator changes a role, then the change applies at once but is answered 503 as not saved yet; a further change is refused with 503 and changes nothing; once the database is back the held change is saved and changes succeed again', async t => {
+    const gateway = await gatewayOnTable(t);
+    const admin = await gateway.login('github|bootstrap');
+    const member = await gateway.login('github|member');
+    assert.equal(admin.body.role, 'administrator');
+    const userId = member.body.user.id;
+    await gateway.documents.flush();
+    gateway.table.beforeUpsert = outage;
+    const change = role =>
+      gateway.call('/api/access/members', {
+        cookie: admin.cookie,
+        method: 'POST',
+        json: { userId, role },
+      });
+    const role = async () =>
+      (await gateway.call('/auth/session', { cookie: member.cookie })).body.role;
+    // The change is made before its save fails: it applies, and the answer says it is not saved.
+    const held = await change('viewer');
+    assert.equal(held.status, 503);
+    assert.equal(held.retryAfter, '5');
+    assert.equal(held.body.code, 'database_unavailable');
+    assert.equal(
+      held.body.error,
+      'The role change is in effect on this gateway. The database has not confirmed it yet: the gateway keeps saving it, and if the gateway restarts before it is saved, the change is undone. Check again in a few seconds.',
+    );
+    assert.equal(await role(), 'viewer');
+    const refused = await change('administrator');
+    assert.equal(refused.status, 503);
+    assert.equal(refused.retryAfter, '5');
+    assert.deepEqual(refused.body, {
+      error: 'The database is unavailable; nothing was changed. Try again shortly.',
+      code: 'database_unavailable',
+    });
+    assert.equal(await role(), 'viewer');
+    // The database is back: the held change is saved, and changes are accepted again.
+    gateway.table.beforeUpsert = null;
+    await until(() => gateway.documents.status().failures === 0);
+    assert.match(gateway.table.bodies()[ACCESS], /"role": "viewer"/);
+    assert.equal((await change('analyst')).status, 200);
+    assert.equal(await role(), 'analyst');
+    assert.match(gateway.table.bodies()[ACCESS], /"role": "analyst"/);
+  });
+
+  it('Scenario: Given a database that refuses saves, when a signed-in member signs out, then the gateway answers 503 with the database message, its code and Retry-After, and the member is still signed in, as nothing changed', async t => {
+    const gateway = await gatewayOnTable(t);
+    const member = await gateway.login('github|member');
+    await gateway.documents.flush();
+    gateway.table.beforeUpsert = outage;
+    // Another member's sign-in is saved behind its answer, and that save fails.
+    assert.equal((await gateway.login('github|other')).status, 200);
+    await until(() => gateway.documents.status().failures > 0);
+    const signOut = await gateway.call('/auth/logout', {
+      cookie: member.cookie,
+      method: 'POST',
+      json: {},
+    });
+    assert.equal(signOut.status, 503);
+    assert.equal(signOut.retryAfter, '5');
+    assert.deepEqual(signOut.body, {
+      error: 'The database is unavailable; nothing was changed. Try again shortly.',
+      code: 'database_unavailable',
+    });
+    assert.equal(signOut.cookie, undefined, 'the session was not ended, so the cookie stays');
+    assert.equal((await gateway.call('/auth/session', { cookie: member.cookie })).status, 200);
+  });
+
+  it('Scenario: Given a database that stops answering, when a member signs out, then the answer waits for the save at most changeSaveMs and is still a success, so the browser goes on to end the identity provider session, with saved false and a warning that the sign-out is not saved yet; the cookie goes and the session no longer works, and once the database answers the sign-out is saved, so a restart does not bring the session back', async t => {
+    const gateway = await gatewayOnTable(t);
+    const member = await gateway.login('github|member');
+    await gateway.documents.flush();
+    const database = silence(gateway.table);
+    const started = Date.now();
+    const signOut = await gateway.call('/auth/logout', {
+      cookie: member.cookie,
+      method: 'POST',
+      json: {},
+    });
+    assert.ok(Date.now() - started >= 290, 'the answer waited for the save');
+    assert.equal(signOut.status, 200);
+    assert.equal(signOut.retryAfter, null);
+    assert.deepEqual(Object.keys(signOut.body), ['ok', 'saved', 'warning']);
+    assert.equal(signOut.body.ok, true);
+    assert.equal(signOut.body.saved, false);
+    assert.equal(
+      signOut.body.warning,
+      'You are signed out on this gateway. The database has not confirmed it yet: the gateway keeps saving it, and if the gateway restarts before it is saved, the change is undone. Check again in a few seconds.',
+    );
+    assert.equal(signOut.cookie, 'threatlint_session=');
+    assert.equal((await gateway.call('/auth/session', { cookie: member.cookie })).status, 401);
+    assert.ok(await sessionAfterRestart(gateway, member.cookie), 'not saved yet');
+    database.answer();
+    await gateway.documents.flush();
+    assert.equal(await sessionAfterRestart(gateway, member.cookie), null);
+    // With the database answering, a sign-out is answered as before.
+    const other = await gateway.login('github|other');
+    const saved = await gateway.call('/auth/logout', {
+      cookie: other.cookie,
+      method: 'POST',
+      json: {},
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body, { ok: true });
+    assert.equal(await sessionAfterRestart(gateway, other.cookie), null);
+  });
+
+  it('Scenario: Given a database that stops answering, when an administrator removes themselves, then they are removed and signed out at once, and the answer is still a success, as a sign-out is, with saved false and a warning; once the database answers the removal is saved, so a restart keeps them out', async t => {
+    const gateway = await gatewayWithMembers(t, ['github|second']);
+    const admin = await gateway.login('github|bootstrap');
+    const second = await gateway.login('github|second');
+    const promoted = await gateway.call('/api/access/members', {
+      cookie: admin.cookie,
+      method: 'POST',
+      json: { userId: second.body.user.id, role: 'administrator' },
+    });
+    assert.equal(promoted.status, 200);
+    await gateway.documents.flush();
+    const database = silence(gateway.table);
+    const removal = await gateway.call('/api/access/members/github%7Csecond', {
+      cookie: second.cookie,
+      method: 'DELETE',
+    });
+    assert.equal(removal.status, 200);
+    assert.equal(removal.retryAfter, null);
+    assert.equal(removal.body.removed, true);
+    assert.equal(removal.body.signedOut, true);
+    assert.equal(removal.body.saved, false);
+    assert.match(
+      removal.body.warning,
+      /^The member is removed from the company and their sessions are ended on this gateway\. The database has not confirmed it yet/,
+    );
+    assert.equal(removal.cookie, 'threatlint_session=');
+    assert.equal((await gateway.call('/auth/session', { cookie: second.cookie })).status, 401);
+    assert.equal(gateway.management.memberships.get('org_Acme123').has('github|second'), false);
+    assert.ok(await sessionAfterRestart(gateway, second.cookie), 'not saved yet');
+    database.answer();
+    await gateway.documents.flush();
+    assert.equal(await sessionAfterRestart(gateway, second.cookie), null);
+    const saved = JSON.parse(gateway.table.bodies()[ACCESS]);
+    assert.equal(
+      saved.members.some(entry => entry.subject === 'github|second'),
+      false,
+    );
+  });
+
+  it('Scenario: Given a database that stops answering, when an administrator removes a member, then the removal applies at once (their sessions end and Auth0 no longer lists them) and is answered 503 as not saved yet; once the database answers it is saved, so a restart keeps the member out', async t => {
+    const gateway = await gatewayWithMembers(t, ['github|member']);
+    const admin = await gateway.login('github|bootstrap');
+    const member = await gateway.login('github|member');
+    assert.equal(member.status, 200);
+    await gateway.documents.flush();
+    const database = silence(gateway.table);
+    const removal = await gateway.call('/api/access/members/github%7Cmember', {
+      cookie: admin.cookie,
+      method: 'DELETE',
+    });
+    assert.equal(removal.status, 503);
+    assert.equal(removal.retryAfter, '5');
+    assert.equal(removal.body.code, 'database_unavailable');
+    assert.match(
+      removal.body.error,
+      /^The member is removed from the company and their sessions are ended on this gateway\. The database has not confirmed it yet/,
+    );
+    assert.equal((await gateway.call('/auth/session', { cookie: member.cookie })).status, 401);
+    assert.equal(gateway.management.memberships.get('org_Acme123').has('github|member'), false);
+    assert.ok(await sessionAfterRestart(gateway, member.cookie), 'not saved yet');
+    database.answer();
+    await gateway.documents.flush();
+    assert.equal(await sessionAfterRestart(gateway, member.cookie), null);
+    const saved = JSON.parse(gateway.table.bodies()[ACCESS]);
+    assert.equal(
+      saved.members.some(entry => entry.subject === 'github|member'),
+      false,
+    );
+    assert.ok(saved.removed.some(entry => entry.subject === 'github|member'));
+  });
+
+  it('Scenario: Given a database that stops answering, when an administrator adds a member with a role, then Auth0 is not asked to add them, since a restart could lose their role, and the answer is 503 saying they were not added; once the database answers the same request adds them with that role', async t => {
+    const gateway = await gatewayWithMembers(t, []);
+    gateway.management.user('github|newcomer');
+    const admin = await gateway.login('github|bootstrap');
+    await gateway.documents.flush();
+    const database = silence(gateway.table);
+    const add = () =>
+      gateway.call('/api/access/members', {
+        cookie: admin.cookie,
+        method: 'POST',
+        json: { subject: 'github|newcomer', role: 'viewer' },
+      });
+    const refused = await add();
+    assert.equal(refused.status, 503);
+    assert.equal(refused.retryAfter, '5');
+    assert.deepEqual(refused.body, {
+      error:
+        'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
+      code: 'database_unavailable',
+    });
+    assert.equal(gateway.management.memberships.get('org_Acme123').has('github|newcomer'), false);
+    assert.equal(
+      gateway.management.calls.some(call => call.method === 'POST' && /\/members$/.test(call.path)),
+      false,
+    );
+    database.answer();
+    await gateway.documents.flush();
+    assert.equal((await add()).status, 200);
+    assert.equal(gateway.management.memberships.get('org_Acme123').has('github|newcomer'), true);
+    const newcomer = await gateway.login('github|newcomer');
+    assert.equal(newcomer.status, 200);
+    assert.equal(newcomer.body.role, 'viewer');
+  });
+
+  it('Scenario: Given a change held while the database is down, when the gateway closes, then it reports the unsaved document before it closes the database, and close rejects as already reported', async t => {
+    const order = [];
+    // The gateway database itself (the documents use the table fake): only its close is watched.
+    const database = {
+      query: async () => ({ rows: [], rowCount: 0 }),
+      transaction: async work => work({ query: async () => ({ rows: [], rowCount: 0 }) }),
+      healthy: async () => false,
+      close: async () => order.push('database closed'),
+    };
+    const gateway = await gatewayOnTable(t, { database, log: line => order.push(line) });
+    const admin = await gateway.login('github|bootstrap');
+    const member = await gateway.login('github|member');
+    await gateway.documents.flush();
+    gateway.table.beforeUpsert = outage;
+    const demotion = await gateway.call('/api/access/members', {
+      cookie: admin.cookie,
+      method: 'POST',
+      json: { userId: member.body.user.id, role: 'viewer' },
+    });
+    assert.equal(demotion.status, 503, 'in effect, not saved');
+    assert.equal(demotion.body.code, 'database_unavailable');
+    await assert.rejects(gateway.close(), error => {
+      assert.match(error.message, /gateway document\(s\) could not be saved to the database/);
+      assert.equal(error.reported, true);
+      return true;
+    });
+    assert.equal(order.length, 2);
+    assert.match(
+      order[0],
+      /^NOT SAVED: 1 gateway record\(s\) could not be saved to the database before the gateway stopped: management\/organizations\/[0-9a-f]{64}\/access\.json\./,
+    );
+    assert.match(order[0], /last error: connect ECONNREFUSED 127\.0\.0\.1:5432/);
+    assert.equal(order[1], 'database closed', 'the report comes before the database is closed');
+  });
+
+  it('Scenario: Given a database that hangs instead of refusing, when the gateway closes, then it gives up on the save at the end of its window and still reports the unsaved document', async t => {
+    const lines = [];
+    const gateway = await gatewayOnTable(t, { log: line => lines.push(line) });
+    const admin = await gateway.login('github|bootstrap');
+    const member = await gateway.login('github|member');
+    await gateway.documents.flush();
+    gateway.table.beforeUpsert = () => new Promise(() => {});
+    const demotion = await gateway.call('/api/access/members', {
+      cookie: admin.cookie,
+      method: 'POST',
+      json: { userId: member.body.user.id, role: 'viewer' },
+    });
+    assert.equal(demotion.status, 503, 'the save never answered within changeSaveMs');
+    // shutdownFlushMs is 0 here: the window is already over, so close() must not wait for the save.
+    await assert.rejects(gateway.close(), /did not answer within 0 s/);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^NOT SAVED: 1 gateway record\(s\)/);
   });
 });

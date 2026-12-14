@@ -27,7 +27,10 @@ async function render(
   { avit = '', findingId = '', signal, runCli = require('./python-cli.cjs').runCli } = {},
 ) {
   if (!mdPath || !fs.existsSync(mdPath))
-    throw new HttpError('The Markdown report for the one-page summary is unavailable', 409);
+    throw Object.assign(
+      new HttpError('The Markdown report for the one-page summary is unavailable', 409),
+      { code: 'one_pager_markdown_unavailable' },
+    );
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-one-pager-'));
   const out = path.join(directory, 'summary.pdf');
   try {
@@ -73,4 +76,31 @@ async function optionalAttachment(mdPath, wordName, options = {}) {
   }
 }
 
-module.exports = { PREFIX, PDF_TYPE, attachmentName, render, attachment, optionalAttachment };
+/**
+ * Why render() failed, so a caller can say what fixes it: 'python' when Python could not run the
+ * renderer (not found, could not start, or without the threatlint package), 'markdown' when the saved
+ * report's Markdown is gone, 'no-findings' when the report has no structured finding (exit 3), and
+ * 'cli' for any other reason the renderer gave.
+ */
+function failureKind(error) {
+  if (error?.code === 'one_pager_no_findings') return 'no-findings';
+  if (error?.code === 'one_pager_markdown_unavailable') return 'markdown';
+  const message = String(error?.message || '');
+  if (
+    error?.code === 'THREATLINT_PYTHON_NOT_FOUND' ||
+    /^Python (?:could not start|was not found)\b/.test(message) ||
+    /\bNo module named '?threatlint\b/.test(message)
+  )
+    return 'python';
+  return 'cli';
+}
+
+module.exports = {
+  PREFIX,
+  PDF_TYPE,
+  attachmentName,
+  render,
+  attachment,
+  optionalAttachment,
+  failureKind,
+};

@@ -58,7 +58,7 @@ async function libraryWorkbench(t, { worker = false } = {}) {
 }
 
 describe('Feature: the desktop Workbench serves the report library API', () => {
-  it('Scenario: Given a saved report and an AVIT review, when the library lists, facets and findings are read, then only the report appears', async t => {
+  it('Scenario: Given a saved report and an AVIT review, when the library lists, facets and findings are read, then only the report appears and nothing is unpublished', async t => {
     const { call, report } = await libraryWorkbench(t);
     const listed = await call('GET', '/api/library/reports?_profile=ignored');
     assert.equal(listed.status, 200);
@@ -68,6 +68,8 @@ describe('Feature: the desktop Workbench serves the report library API', () => {
       [[report.id, 'Payments threat model', 'payments-api', true]],
     );
     assert.deepEqual([listed.body.total, listed.body.offset, listed.body.limit], [1, 0, 50]);
+    // The desktop library holds every saved report: nothing is ever left unpublished.
+    assert.deepEqual(listed.body.unpublished, []);
     const findings = await call('GET', '/api/library/findings?severity=HIGH');
     assert.equal(findings.status, 200);
     assert.deepEqual(
@@ -210,8 +212,8 @@ describe('Feature: a profile worker lets the gateway pull its library', () => {
     const manifest = await call('GET', '/internal/library/manifest');
     assert.equal(manifest.status, 200);
     assert.deepEqual(
-      manifest.body.reports.map(entry => entry.id),
-      [report.id],
+      manifest.body.reports.map(entry => [entry.id, entry.title]),
+      [[report.id, 'Payments threat model']],
     );
     const published = await call('GET', `/internal/library/report/${report.id}`);
     assert.equal(published.status, 200);

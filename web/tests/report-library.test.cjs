@@ -226,6 +226,7 @@ describe('Feature: the local report library lists every saved report except AVIT
     assert.equal(listed.total, 5);
     assert.equal(listed.offset, 0);
     assert.equal(listed.limit, 50);
+    assert.deepEqual(listed.unpublished, []);
     assert.equal(
       listed.reports.some(report => report.id === ids.avit),
       false,
@@ -651,15 +652,30 @@ describe('Feature: deleting a library report removes the local copy', () => {
 });
 
 describe('Feature: the worker manifest versions each publishable report', () => {
-  it('Scenario: Given the saved reports, when the manifest is read, then each listed report has a stable version', async t => {
+  it('Scenario: Given the saved reports, when the manifest is read, then each listed report has a stable version and its title', async t => {
     const { library, ids } = await fixture(t);
     const manifest = library.manifest();
     assert.deepEqual(
       manifest.reports.map(entry => entry.id).sort(),
       [ids.legacy, ids.threat, ids.review, ids.scan, ids.mcp].sort(),
     );
-    for (const entry of manifest.reports) assert.match(entry.version, /^[0-9a-f]{24}$/);
+    for (const entry of manifest.reports) {
+      assert.match(entry.version, /^[0-9a-f]{24}$/);
+      assert.deepEqual(Object.keys(entry), ['id', 'version', 'title']);
+      assert.equal(
+        entry.title,
+        library.list({}).reports.find(report => report.id === entry.id).title,
+      );
+    }
     assert.deepEqual(library.manifest(), manifest);
+  });
+
+  it('Scenario: Given a report with a very long title, when the manifest is read, then its title is cut to 120 characters so the manifest stays small', async t => {
+    const { library, ids, saved } = await fixture(t);
+    saved.threat.title = `Threat model ${'x'.repeat(300)}`;
+    const entry = library.manifest().reports.find(item => item.id === ids.threat);
+    assert.equal(entry.title.length, 120);
+    assert.ok(entry.title.startsWith('Threat model xxx'));
   });
 
   it('Scenario: Given a change to the upload, the title or a finding, when the manifest is read again, then only that report changes version', async t => {
@@ -853,6 +869,35 @@ describe('Feature: workspace names, finding locations and uploads are derived de
     assert.equal(failed.message, 'Not uploaded to AVIT0000002: Could not close (HTTP 403).');
     assert.equal(uploadOf({ servicenow: null }), null);
     assert.equal(uploadOf({}), null);
+  });
+
+  it('Scenario: Given an upload whose report was attached but whose summary step failed, when it is read, then the record stays succeeded with its URL and bounded warning', () => {
+    const upload = uploadOf({
+      upload: {
+        trigger: 'auto',
+        state: 'succeeded',
+        message: 'Uploaded to ISST0035859, but the summary could not be attached.',
+        attempts: 1,
+        startedAt: 1,
+        finishedAt: 2,
+        records: [
+          {
+            number: 'ISST0035859',
+            state: 'succeeded',
+            url: 'https://contoso.service-now.example/nav_to.do?uri=x',
+            step: 'upload-summary',
+            warning: `Could not attach the summary to ISST0035859 (HTTP 403). ${'y'.repeat(600)}`,
+          },
+        ],
+      },
+    });
+    assert.equal(upload.state, 'succeeded');
+    assert.equal(upload.message, 'Uploaded to ISST0035859, but the summary could not be attached.');
+    const [record] = upload.records;
+    assert.equal(record.state, 'succeeded');
+    assert.equal(record.url, 'https://contoso.service-now.example/nav_to.do?uri=x');
+    assert.equal(record.warning.length, 500);
+    assert.match(record.warning, /^Could not attach the summary to ISST0035859 \(HTTP 403\)\./);
   });
 
   it('Scenario: Given a malformed upload, when it is read, then unsafe links and unknown states are not passed on', () => {

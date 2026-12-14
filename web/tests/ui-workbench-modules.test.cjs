@@ -156,11 +156,13 @@ const MODULES = [
       ['findings-mine', 'change'],
       ['findings-report-clear', 'click'],
       ['findings-more', 'click'],
+      ['findings-refresh', 'click'],
       ['library-filters', 'submit'],
       ['library-search', 'input'],
       ['library-source', 'change'],
       ['library-mine', 'change'],
       ['library-more', 'click'],
+      ['library-refresh', 'click'],
     ],
   },
 ];

@@ -17,14 +17,31 @@ const {
   accessToken,
   ServiceNowStepError,
   stepFailure,
+  summaryRenderFailure,
+  serverSetting,
+  webWorker,
+  ATTACH_BY_HAND,
 } = require('./servicenow-client.cjs');
 const { SYS_ID_PATTERN, fieldValue, reportFamily } = require('./servicenow-records.cjs');
 
 const SCTASK_PATTERN = /^SCTASK\d{7,10}$/;
 const ISST_PATTERN = /^ISST\d{7,15}$/;
+// A concrete table name. The web gateway passes THREATLINT_SNOW_ISST_TABLE to its profile workers
+// only when it matches this pattern and is not task (ISST_TABLE in profile-workers.cjs).
 const TABLE_PATTERN = /^[a-z][a-z0-9_]{1,79}$/;
 const ATTACHMENT_LIMIT = 2000;
-const SET_ISST_TABLE = 'Set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table, then retry.';
+/** "set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table", or whom to ask in a web profile worker. */
+const isstTableSetting = () =>
+  serverSetting('THREATLINT_SNOW_ISST_TABLE', 'the concrete ISST table');
+/**
+ * The remedy when only the ISST table setting resolves the table. A web profile's member cannot set
+ * it, so they are also told how to get the report onto the record meanwhile: by hand.
+ */
+const setIsstTable = () => {
+  const setting = isstTableSetting();
+  const remedy = `${setting.charAt(0).toUpperCase()}${setting.slice(1)}, then retry.`;
+  return webWorker() ? `${remedy} Until then, ${ATTACH_BY_HAND}.` : remedy;
+};
 
 function parseReviewTicket(value) {
   const number = typeof value === 'string' ? value.trim().toUpperCase() : '';
@@ -165,6 +182,11 @@ async function replaceReports(instance, headers, target, files, fetchImpl, signa
     }
   }
   const attachments = [];
+  // A step error once the report is confirmed (its summary failed) says what ServiceNow already holds.
+  const afterReport = error =>
+    attachments.length && error instanceof ServiceNowStepError
+      ? Object.assign(error, { attached: [...attachments], removed: previous.size })
+      : error;
   for (const [index, file] of files.entries()) {
     const step = index ? 'upload-summary' : 'upload-report';
     const lead = index
@@ -176,17 +198,19 @@ async function replaceReports(instance, headers, target, files, fetchImpl, signa
     try {
       uploaded = await attachFile(instance, headers, sysId, file, fetchImpl, signal, table);
     } catch (error) {
-      throw stepFailure(error, { record: number, step, table, lead, signal });
+      throw afterReport(stepFailure(error, { record: number, step, table, lead, signal }));
     }
     const id = fieldValue(uploaded.sys_id?.value ?? uploaded.sys_id);
     if (!SYS_ID_PATTERN.test(id)) {
-      throw new ServiceNowStepError({
-        record: number,
-        step,
-        lead,
-        what: `ServiceNow accepted ${file.name} but returned no attachment id, so the upload could not be confirmed`,
-        remedy: "Check the record's attachments, then retry; a retry replaces the file.",
-      });
+      throw afterReport(
+        new ServiceNowStepError({
+          record: number,
+          step,
+          lead,
+          what: `ServiceNow accepted ${file.name} but returned no attachment id, so the upload could not be confirmed`,
+          remedy: "Check the record's attachments, then retry; a retry replaces the file.",
+        }),
+      );
     }
     attachments.push({ name: file.name, sysId: id });
   }
@@ -301,7 +325,7 @@ async function isstMetadataTable(instance, headers, number, fetchImpl, signal) {
       step: 'table',
       status: 409,
       what: `several Information Security task tables are available (${candidates.slice(0, 5).join(', ')}${candidates.length > 5 ? ', …' : ''}), so the table that holds the record is ambiguous`,
-      remedy: SET_ISST_TABLE,
+      remedy: setIsstTable(),
     });
   return candidates[0] || '';
 }
@@ -325,7 +349,9 @@ async function reviewTicketTarget(instance, headers, number, fetchImpl, signal, 
       step: 'table',
       status: 400,
       what: 'THREATLINT_SNOW_ISST_TABLE does not name a concrete ISST table',
-      remedy: 'Set it to the concrete ISST table name, or remove it, then retry.',
+      remedy: webWorker()
+        ? 'Ask the administrator of the Threatlint server to set it to the concrete ISST table name on the web gateway, or remove it there, then retry.'
+        : 'Set it to the concrete ISST table name, or remove it, then retry.',
     });
   let parent = null;
   let refused = null;
@@ -351,8 +377,8 @@ async function reviewTicketTarget(instance, headers, number, fetchImpl, signal, 
         ? `ServiceNow stores ${number} as a plain task and lists no single Information Security task table, so its ISST table could not be determined`
         : `no single Information Security task table could be found, and ServiceNow refused to read ${number} from the task table`,
       remedy: parent
-        ? SET_ISST_TABLE
-        : 'Give the integration account read access to the task table, or set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table, then retry.',
+        ? setIsstTable()
+        : `Give the integration account read access to the task table, or ${isstTableSetting()}, then retry.`,
     });
   }
   if (!TABLE_PATTERN.test(table))
@@ -360,7 +386,7 @@ async function reviewTicketTarget(instance, headers, number, fetchImpl, signal, 
       record: number,
       step: 'table',
       what: 'ServiceNow named an invalid ISST table for the record',
-      remedy: SET_ISST_TABLE,
+      remedy: setIsstTable(),
     });
   const target = await get(table);
   if (!target) throw missingRecord(number, table, source);
@@ -369,7 +395,7 @@ async function reviewTicketTarget(instance, headers, number, fetchImpl, signal, 
       record: number,
       step: 'lookup',
       what: 'the task and ISST record identities do not match',
-      remedy: `Check the record in ServiceNow, or ${SET_ISST_TABLE.charAt(0).toLowerCase()}${SET_ISST_TABLE.slice(1)}`,
+      remedy: `Check the record in ServiceNow, or ${isstTableSetting()}, then retry.`,
     });
   return target;
 }
@@ -386,26 +412,6 @@ const reportDocuments = loadOnFirstUse(
   reportAttachmentUnavailable,
 );
 const onePagers = loadOnFirstUse(() => require('./one-pager.cjs'), reportAttachmentUnavailable);
-
-const SUMMARY_PREFIX = /^The one-page summary could not be generated, so nothing was posted: /;
-
-/** The summary-render step for `number`: the one-page summary could not be produced, so nothing was sent. */
-function summaryRenderFailure(error, number) {
-  const cause = String(error?.message || 'no output')
-    .replace(SUMMARY_PREFIX, '')
-    .replace(/\.+$/, '');
-  return new ServiceNowStepError({
-    record: number,
-    step: 'summary-render',
-    status:
-      Number.isInteger(error?.status) && error.status >= 400 && error.status < 600
-        ? error.status
-        : 500,
-    code: typeof error?.code === 'string' ? error.code : undefined,
-    what: `the one-page summary could not be rendered, so nothing was uploaded (${cause})`,
-    remedy: 'Check that Python 3 is installed (or set THREATLINT_PYTHON), then retry.',
-  });
-}
 
 /**
  * Attaches a saved review to a verified ticket. Never writes its state, work notes, or other fields.
@@ -436,12 +442,13 @@ async function attachReview(
   // A narrative-only review (no structured finding) has nothing to summarize and goes alone.
   let summary = null;
   if (document) {
-    const render = onePagers().optionalAttachment;
+    const { optionalAttachment: render, failureKind } = onePagers();
     try {
       summary = await render(report.mdPath, name, { signal });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw summaryRenderFailure(error, number);
+      // The remedy follows the cause: Python, a missing Markdown file, or the renderer's own reason.
+      throw summaryRenderFailure(error, number, failureKind(error));
     }
   }
   const files = [{ name, content, type }, ...(summary ? [summary] : [])];
@@ -461,6 +468,7 @@ async function attachReview(
     signal,
     source,
   );
+  const url = `${instance}/nav_to.do?uri=${table}.do?sys_id=${sysId}`;
   const key = `${instance}/${table}/${sysId}/${name}`;
   if (pendingReviewAttachments.has(key))
     throw new ServiceNowStepError({
@@ -473,18 +481,26 @@ async function attachReview(
   pendingReviewAttachments.add(key);
   try {
     // ServiceNow cannot overwrite an attachment: earlier Threatlint reports for this ticket are deleted first.
-    const { removed, attachments } = await replaceReports(
-      instance,
-      headers,
-      { table, sysId, number },
-      files,
-      fetchImpl,
-      signal,
-    );
+    let replaced;
+    try {
+      replaced = await replaceReports(
+        instance,
+        headers,
+        { table, sysId, number },
+        files,
+        fetchImpl,
+        signal,
+      );
+    } catch (error) {
+      // The report is on the record and only its summary failed: the outcome links to the record.
+      if (Array.isArray(error?.attached)) error.url = url;
+      throw error;
+    }
+    const { removed, attachments } = replaced;
     return {
       number,
       action: 'attached',
-      url: `${instance}/nav_to.do?uri=${table}.do?sys_id=${sysId}`,
+      url,
       attachments,
       removed,
       detail: `${removed ? `Replaced ${removed} earlier Threatlint report file${removed > 1 ? 's' : ''}. ` : ''}Attached ${attachments.map(item => item.name).join(' and ')}. No ticket fields were changed.`,

@@ -12,16 +12,27 @@
 
 const servicenow = require('../servicenow.cjs');
 const { redact } = require('../pipeline.cjs');
-const { fail, ScanImportError } = require('./vocabulary.cjs');
+const {
+  fail,
+  ScanImportError,
+  MAX_UPLOAD_RECORDS,
+  uploadRecords,
+  unfinishedRecords,
+  repostAdvice,
+} = require('./vocabulary.cjs');
 
-/** The most records one upload attaches the report to; a larger AVIT mapping is posted from the dialog. */
-const MAX_UPLOAD_RECORDS = 25;
 const LIVE = new Set(['pending', 'uploading']);
+// The steps that run after the report itself is attached: a failure there leaves the report on the record.
+const AFTER_REPORT = new Set(['upload-summary', 'update-record']);
+const MAX_WARNING = 500;
 
 /**
  * One import's upload, as job.upload persists it in scan-imports.json.
  * @typedef {object} ScanImportUpload
  * @property {'auto'|'retry'|'manual'} trigger
+ * @property {true} [verdict] Only on a confirmed AVIT verdict post, which a retry cannot redo
+ * @property {true} [mapping] Only on a verdict post of a finding-id=AVIT mapping (through the API or an
+ *   MCP client), which is posted again the same way: Post to ServiceNow… posts to one record
  * @property {'pending'|'uploading'|'succeeded'|'failed'} state
  * @property {UploadRecord[]} records
  * @property {string} message One line for the UI: "Uploaded to …." or "Not uploaded to …: <reason>"
@@ -32,7 +43,8 @@ const LIVE = new Set(['pending', 'uploading']);
 
 /**
  * One record of an upload. url, attachments and removed follow a success; step, upstreamStatus and
- * code follow a failure that carries them.
+ * code follow a failure that carries them. A record whose report was attached before a later step
+ * failed (its one-page summary, or an AVIT's verdict) succeeded with that step's outcome as warning.
  * @typedef {object} UploadRecord
  * @property {string} number
  * @property {'pending'|'uploading'|'succeeded'|'failed'} state
@@ -43,6 +55,7 @@ const LIVE = new Set(['pending', 'uploading']);
  * @property {number} [upstreamStatus]
  * @property {string} [code]
  * @property {string} [message]
+ * @property {string} [warning] What did not happen after the report was attached (at most 500 characters)
  * @property {number} [finishedAt]
  */
 
@@ -56,34 +69,48 @@ function listOf(numbers) {
 /** Whether an upload is still running (or waiting to run), so another must not start. */
 const isLiveUpload = upload => Boolean(upload && LIVE.has(upload.state));
 
-/**
- * The ServiceNow records an import's report goes to: its ISST or SCTASK number, else its AVIT, else the
- * distinct AVITs of its finding-id=AVIT mapping, in mapping order.
- */
-function uploadRecords(job) {
-  if (typeof job?.number === 'string' && job.number) return [job.number];
-  if (typeof job?.avit === 'string' && job.avit) return [job.avit];
-  if (job?.avit && typeof job.avit === 'object')
-    return [
-      ...new Set(Object.values(job.avit).filter(value => typeof value === 'string' && value)),
-    ];
-  return [];
-}
-
 const httpsUrl = value => typeof value === 'string' && /^https:\/\/\S+$/.test(value);
 const text = value => redact(String(value ?? '')).trim();
 // The lead of an error that names the records it could not upload to; the summary line names them itself.
 const UPLOAD_LEAD = /^Could not upload the report to [^:]*: /;
+// The lead of a step error after the report was attached; the summary line says "Uploaded to X, but …".
+const ATTACHED_LEAD = /^The report was attached to [^,]*, but /;
+
+/** At most MAX_WARNING characters of `value`, cut with an ellipsis. */
+const bounded = value =>
+  value.length > MAX_WARNING ? `${value.slice(0, MAX_WARNING - 1).trimEnd()}…` : value;
+
+/**
+ * The attachments ServiceNow confirmed for `number` before `error`'s step failed, when that step ran
+ * after the report itself was attached (servicenow-attachments.cjs and servicenow-resolve.cjs set
+ * error.attached); null for any other failure.
+ */
+function attachedBefore(error, number) {
+  if (!AFTER_REPORT.has(error?.step) || (error.record && error.record !== number)) return null;
+  const names = (Array.isArray(error.attached) ? error.attached : [])
+    .map(item => text(item?.name))
+    .filter(Boolean);
+  return names.length ? names : null;
+}
 
 /**
  * Starts one upload attempt and returns its tracker. job.upload becomes `state` ('uploading', or
  * 'pending' for a retry that has not started yet) with every record pending; `changes` (the record a
- * retry names) persist in the same update. Each tracker call is one update(job, …): it persists the
- * job and tells the listeners, so the UI follows the upload record by record.
+ * retry names) persist in the same update. `verdict` marks a confirmed AVIT verdict post, which a
+ * retry (attachment only) cannot redo, and `mapping` one of a finding-id=AVIT mapping, which only the
+ * API or an MCP client posts (the dialog posting one of its AVITs would regroup every finding under
+ * it). Each tracker call is one update(job, …): it persists the job and tells the listeners, so the UI
+ * follows the upload record by record.
  */
-function trackUpload(job, update, { trigger, numbers, state = 'uploading', changes = {} }) {
+function trackUpload(
+  job,
+  update,
+  { trigger, numbers, state = 'uploading', changes = {}, verdict = false, mapping = false },
+) {
   let upload = {
     trigger,
+    ...(verdict ? { verdict: true } : {}),
+    ...(verdict && mapping ? { mapping: true } : {}),
     state,
     records: numbers.map(number => ({ number, state: 'pending' })),
     message: `${state === 'pending' ? 'Waiting to upload' : 'Uploading'} the report to ${listOf(numbers)}.`,
@@ -102,17 +129,29 @@ function trackUpload(job, update, { trigger, numbers, state = 'uploading', chang
     upload.records.map(item => (item.number === number ? { number, ...record } : item));
   commit({}, changes);
 
+  // A failed step's outcome for `number`. When the report was already attached (only its one-page
+  // summary or an AVIT's verdict failed), the record succeeded, keeps its link, and warns.
   const failedRecord = (number, error) => {
     const message = text(error?.message) || 'The upload failed.';
-    reasons.set(number, message.replace(UPLOAD_LEAD, ''));
-    return {
-      state: 'failed',
+    const attached = attachedBefore(error, number);
+    const details = {
       ...(typeof error?.step === 'string' ? { step: error.step } : {}),
       ...(Number.isInteger(error?.upstreamStatus) ? { upstreamStatus: error.upstreamStatus } : {}),
       ...(typeof error?.code === 'string' ? { code: error.code } : {}),
       message,
-      finishedAt: Date.now(),
     };
+    if (attached)
+      return {
+        state: 'succeeded',
+        ...(httpsUrl(error.url) ? { url: error.url } : {}),
+        attachments: attached,
+        removed: Number.isInteger(error.removed) ? error.removed : 0,
+        ...details,
+        warning: bounded(message.replace(ATTACHED_LEAD, '')),
+        finishedAt: Date.now(),
+      };
+    reasons.set(number, message.replace(UPLOAD_LEAD, ''));
+    return { state: 'failed', ...details, finishedAt: Date.now() };
   };
 
   return {
@@ -125,8 +164,12 @@ function trackUpload(job, update, { trigger, numbers, state = 'uploading', chang
         records: replace(number, { state: 'uploading' }),
       });
     },
-    /** The record has the report; action is attachReview's (or a confirmed post's) result. */
+    /**
+     * The record has the report; action is attachReview's (or a confirmed post's) result. Its warning
+     * says what the post asked for and ServiceNow did not apply (an AVIT it did not close).
+     */
     succeeded(number, action = {}) {
+      const warning = text(action.warning);
       commit({
         records: replace(number, {
           state: 'succeeded',
@@ -136,15 +179,22 @@ function trackUpload(job, update, { trigger, numbers, state = 'uploading', chang
             .filter(Boolean),
           removed: Number.isInteger(action.removed) ? action.removed : 0,
           ...(action.detail ? { message: text(action.detail) } : {}),
+          ...(warning ? { warning: bounded(warning) } : {}),
           finishedAt: Date.now(),
         }),
       });
     },
-    /** The record did not get the report: the error's message, step, upstream status and code are kept. */
+    /**
+     * A step failed for the record: the error's message, step, upstream status and code are kept. The
+     * record failed, unless the report was attached before the step (then it succeeded with a warning).
+     */
     failed(number, error) {
       commit({ records: replace(number, failedRecord(number, error)) });
     },
-    /** Every record still pending or uploading failed with `error` (one refusal before any record ran). */
+    /**
+     * Every record still pending or uploading failed with `error` (one refusal before any record ran,
+     * or the error of the record in flight, which may have its report attached already).
+     */
     failRemaining(error) {
       commit({
         records: upload.records.map(item =>
@@ -154,13 +204,19 @@ function trackUpload(job, update, { trigger, numbers, state = 'uploading', chang
         ),
       });
     },
-    /** Ends the attempt: succeeded when every record has the report, else failed; extra persists with it. */
+    /**
+     * Ends the attempt: succeeded when every record has the report, else failed; extra persists with
+     * it. The line names the records uploaded, "Uploaded to X, but <warning>" for each whose later step
+     * failed, and the reason of those not uploaded.
+     */
     finish(extra = {}) {
       const succeeded = upload.records.filter(item => item.state === 'succeeded');
       const failed = upload.records.filter(item => item.state !== 'succeeded');
+      const complete = succeeded.filter(item => !item.warning);
       const lines = [];
-      if (succeeded.length)
-        lines.push(`Uploaded to ${listOf(succeeded.map(item => item.number))}.`);
+      if (complete.length) lines.push(`Uploaded to ${listOf(complete.map(item => item.number))}.`);
+      for (const item of succeeded.filter(record => record.warning))
+        lines.push(`Uploaded to ${item.number}, but ${item.warning}`);
       if (failed.length) {
         const reasonOf = item =>
           reasons.get(item.number) ||
@@ -196,8 +252,13 @@ const reportGone = number =>
     { record: number, step: 'upload-report', code: 'report_unavailable', reason: REPORT_GONE },
   );
 
+/**
+ * Why a mapping to more AVITs than one upload takes is not uploaded, and what can be done instead. Post
+ * to ServiceNow… posts to one record, so it is not offered: a mapping comes from the API or an MCP
+ * client, which can post it (applying each AVIT's verdict), or the report is attached by hand.
+ */
 const tooManyRecords = numbers =>
-  `This import maps findings to ${numbers.length} AVITs; an upload attaches the report to at most ${MAX_UPLOAD_RECORDS}. Post it to them with Post to ServiceNow…`;
+  `This import maps findings to ${numbers.length} AVITs; an upload attaches the report to at most ${MAX_UPLOAD_RECORDS}. Post the mapping with POST /api/scan-import/:id/servicenow or the post_import_review MCP tool, which also applies each AVIT's verdict, or download the report from the Report library and attach it in ServiceNow.`;
 
 /**
  * The automatic and retried uploads of createScanImports: update(job, changes) persists the job and
@@ -264,9 +325,12 @@ function createRecordUploads({ update, reports, integrations = {} }) {
   /**
    * Checks a retry before it is accepted and marks the upload pending; run() does the work. It refuses,
    * in this order: an unconfirmed body (400), an unfinished import (409), an upload already running
-   * (409), an invalid number (400), a number other than the import's record (409), an import without a
-   * record (400), more records than one upload takes (400), and a report that is no longer saved (404).
-   * body.number sets the record of an import that has none.
+   * (409), a confirmed verdict post whose verdict was not applied (409: a retry only attaches the
+   * report, so that post is made again from the dialog), an invalid number (400), a number other than
+   * the import's record (409), an import without a record (400), a last upload that did not finish
+   * for a record this retry does not upload to (409: a dialog post to another record, which the retry
+   * would hide without redoing), more records than one upload takes (400), and a report that is no
+   * longer saved (404). body.number sets the record of an import that has none.
    */
   function prepareRetry(job, body = {}) {
     if (body.confirm !== true)
@@ -278,6 +342,13 @@ function createRecordUploads({ update, reports, integrations = {} }) {
     if (isLiveUpload(job.upload))
       fail(
         `The report is already being uploaded to ${listOf(uploadRecords(job))}; wait for that upload to finish`,
+        409,
+      );
+    // The records the last upload did not finish (failed, or attached with a later step missing).
+    const unfinished = unfinishedRecords(job.upload).map(record => record.number);
+    if (job.upload?.verdict && unfinished.length)
+      fail(
+        `The verdict posted to ${listOf(unfinished)} was not applied, and a retry would only attach the report. ${repostAdvice(job.upload)}`,
         409,
       );
     const given =
@@ -299,6 +370,12 @@ function createRecordUploads({ update, reports, integrations = {} }) {
     if (!numbers.length)
       fail(
         'This import names no ServiceNow record. Send {"number": "…"} with an AVIT, ISST, or SCTASK number to upload the report.',
+      );
+    const elsewhere = unfinished.filter(number => !numbers.includes(number));
+    if (elsewhere.length)
+      fail(
+        `The last upload to ${listOf(elsewhere)} did not finish, and a retry uploads only to ${listOf(numbers)}. Post it to ${listOf(elsewhere)} again with Post to ServiceNow…`,
+        409,
       );
     if (numbers.length > MAX_UPLOAD_RECORDS) fail(tooManyRecords(numbers));
     if (!job.reportId || !reports.find(job.reportId))

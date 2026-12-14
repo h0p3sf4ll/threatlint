@@ -1419,7 +1419,12 @@ async function fpReviewRun(page) {
       'Findings badge counts the two individual findings, not one report',
     );
     await page.locator('[data-view="reports"]').click();
-    await page.getByRole('button', { name: 'Read report ↗' }).click();
+    // A library card's Read report is named after its report ("Read report: <title>").
+    await page
+      .locator('#report-list .report-card')
+      .first()
+      .getByRole('button', { name: /^Read report/ })
+      .click();
     await page.locator('#report-tab-findings').click();
     assert.equal(await page.locator('.finding-card').count(), 2);
     await page.locator('#disposition-filter').selectOption('TRUE POSITIVE');

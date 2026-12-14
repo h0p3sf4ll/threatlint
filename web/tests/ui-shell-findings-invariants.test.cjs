@@ -6,14 +6,20 @@
 // the reader's read-only view of another member's report. Every scenario boots the real app.js
 // with its modules against the fake DOM and drives it only through the page.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { descendants } = require('./helpers/dom.cjs');
 const { bootShell, buttonIn, reply } = require('./helpers/shell-fixture.cjs');
 
 const SESSION = { id: 's1', repoPath: '/repos/payments-api', reportCount: 0 };
+// The page's markup, for what the fake DOM's stand-ins do not carry (their attributes).
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 const CREATED = Date.parse('2026-03-04T05:06:07.000Z');
 const FIRST_PAGE = 'offset=0&limit=50';
+// Load more after `shown` rows: the next page starts at the last row shown, one row longer.
+const NEXT_PAGE = shown => `offset=${shown - 1}&limit=51`;
 const day = value =>
   new Date(value).toLocaleDateString(undefined, {
     year: 'numeric',
@@ -318,15 +324,15 @@ describe('Feature: the findings table lists every finding of the library', () =>
 
   it(
     'Scenario: Given more findings than a page, when Load more is chosen, then the next ' +
-      'offset is requested, its rows are appended, the first new row takes the focus and the ' +
-      'button goes once every finding is shown',
+      'page is requested from the last row shown, its new rows are appended, the first new row ' +
+      'takes the focus and the button goes once every finding is shown',
     async () => {
       const findings = ['A-1', 'A-2', 'A-3'].map(id => libraryFinding(MINE, { id, title: id }));
       const route = request => {
         if (request.url === `/api/library/findings?${FIRST_PAGE}`)
           return reply({ findings: findings.slice(0, 2), total: 3, offset: 0, limit: 50 });
-        if (request.url === '/api/library/findings?offset=2&limit=50')
-          return reply({ findings: findings.slice(2), total: 3, offset: 2, limit: 50 });
+        if (request.url === `/api/library/findings?${NEXT_PAGE(2)}`)
+          return reply({ findings: findings.slice(1), total: 3, offset: 1, limit: 51 });
         return undefined;
       };
       const f = await bootFindings({ reports: [MINE] }, { route });
@@ -336,7 +342,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
       f.node('findings-more').click();
       await f.flush();
       assert.deepEqual(requested(f, '/api/library/findings', since), [
-        'GET /api/library/findings?offset=2&limit=50',
+        `GET /api/library/findings?${NEXT_PAGE(2)}`,
       ]);
       assert.deepEqual(
         rowTexts(f).map(row => row[0]),
@@ -362,7 +368,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
           return fail
             ? reply({ error: 'The report library database is unavailable.' }, { status: 503 })
             : reply({ findings: [libraryFinding(MINE)], total: 2, offset: 0, limit: 50 });
-        if (request.url === '/api/library/findings?offset=1&limit=50')
+        if (request.url === `/api/library/findings?${NEXT_PAGE(1)}`)
           return reply({ error: 'Gateway timeout.' }, { status: 504 });
         return undefined;
       };
@@ -609,7 +615,10 @@ describe('Feature: the Report library marks owners, uploads and what the viewer 
     },
   );
 
-  // [upload, pill text, pill class, the reason line or null]
+  // [upload, pill text, pill class, the line under the pill as [text, class] or null]
+  const FAILED = 'library-upload-message';
+  const WARNING = 'library-upload-message is-warning';
+  const NOTE = 'library-upload-message is-note';
   const UPLOADS = [
     [null, null, null, null],
     [
@@ -637,7 +646,10 @@ describe('Feature: the Report library marks owners, uploads and what the viewer 
       },
       'Not uploaded to ISST0035859',
       'operations-pill is-failed',
-      'Could not upload the report to ISST0035859: ServiceNow refused the attachment (HTTP 403). Ask your ServiceNow administrator for attachment rights.',
+      [
+        'Could not upload the report to ISST0035859: ServiceNow refused the attachment (HTTP 403). Ask your ServiceNow administrator for attachment rights.',
+        FAILED,
+      ],
     ],
     [
       {
@@ -650,7 +662,7 @@ describe('Feature: the Report library marks owners, uploads and what the viewer 
       },
       'Uploaded to AVIT0001 · Not uploaded to AVIT0002',
       'operations-pill is-failed',
-      'Uploaded to AVIT0001; AVIT0002 failed: token expired.',
+      ['Uploaded to AVIT0001; AVIT0002 failed: token expired.', FAILED],
     ],
     [
       { state: 'uploading', records: [{ number: 'SCTASK0001', state: 'uploading' }], message: '' },
@@ -658,18 +670,165 @@ describe('Feature: the Report library marks owners, uploads and what the viewer 
       'operations-pill is-running',
       null,
     ],
+    // The report was attached, but a later step failed: the record stays uploaded with a warning,
+    // and the message saying what failed shows under the pill.
+    [
+      {
+        state: 'succeeded',
+        records: [
+          {
+            number: 'ISST0035859',
+            state: 'succeeded',
+            warning: 'ServiceNow refused the summary attachment (HTTP 403).',
+          },
+        ],
+        message:
+          'Uploaded to ISST0035859, but ServiceNow refused the summary attachment (HTTP 403).',
+      },
+      'Uploaded to ISST0035859',
+      'operations-pill is-connected',
+      [
+        'Uploaded to ISST0035859, but ServiceNow refused the summary attachment (HTTP 403).',
+        WARNING,
+      ],
+    ],
+    // A message no longer than the pill still lets a record's warning show.
+    [
+      {
+        state: 'succeeded',
+        records: [
+          {
+            number: 'ISST0035860',
+            state: 'succeeded',
+            warning: 'The record could not be updated (HTTP 500).',
+          },
+        ],
+        message: 'Uploaded to ISST0035860.',
+      },
+      'Uploaded to ISST0035860',
+      'operations-pill is-connected',
+      ['The record could not be updated (HTTP 500).', WARNING],
+    ],
+    [
+      {
+        state: 'uploading',
+        records: [{ number: 'SCTASK0002', state: 'uploading' }],
+        message: 'Attaching the report to SCTASK0002, second attempt…',
+      },
+      'Uploading to SCTASK0002…',
+      'operations-pill is-running',
+      ['Attaching the report to SCTASK0002, second attempt…', NOTE],
+    ],
+    [
+      {
+        state: 'succeeded',
+        records: [{ number: 'ISST0035861', state: 'succeeded' }],
+        message: `Uploaded to ISST0035861, but ${'x'.repeat(600)}`,
+      },
+      'Uploaded to ISST0035861',
+      'operations-pill is-connected',
+      [`Uploaded to ISST0035861, but ${'x'.repeat(600)}`.slice(0, 499) + '…', WARNING],
+    ],
+    // Every record uploaded: the server's line lists them as the pill does, so nothing shows
+    // under it, whether the records are joined with "and" or (older uploads) with commas.
+    [
+      {
+        state: 'succeeded',
+        records: [
+          { number: 'ISST0000001', state: 'succeeded' },
+          { number: 'ISST0000002', state: 'succeeded' },
+        ],
+        message: 'Uploaded to ISST0000001 and ISST0000002.',
+      },
+      'Uploaded to ISST0000001 and ISST0000002',
+      'operations-pill is-connected',
+      null,
+    ],
+    [
+      {
+        state: 'succeeded',
+        records: [
+          { number: 'AVIT0000001', state: 'succeeded' },
+          { number: 'AVIT0000002', state: 'succeeded' },
+          { number: 'AVIT0000003', state: 'succeeded' },
+        ],
+        message: 'Uploaded to AVIT0000001, AVIT0000002, AVIT0000003.',
+      },
+      'Uploaded to AVIT0000001, AVIT0000002 and AVIT0000003',
+      'operations-pill is-connected',
+      null,
+    ],
+    // One record of three warns: the whole line shows, as a warning.
+    [
+      {
+        state: 'succeeded',
+        records: [
+          { number: 'ISST0000003', state: 'succeeded' },
+          { number: 'ISST0000004', state: 'succeeded' },
+          {
+            number: 'ISST0000005',
+            state: 'succeeded',
+            warning: 'the summary could not be attached.',
+          },
+        ],
+        message:
+          'Uploaded to ISST0000003 and ISST0000004. Uploaded to ISST0000005, but the summary could not be attached.',
+      },
+      'Uploaded to ISST0000003, ISST0000004 and ISST0000005',
+      'operations-pill is-connected',
+      [
+        'Uploaded to ISST0000003 and ISST0000004. Uploaded to ISST0000005, but the summary could not be attached.',
+        WARNING,
+      ],
+    ],
+    // A message that says more than the pill with nothing that failed is a note, not a warning.
+    [
+      {
+        state: 'succeeded',
+        records: [{ number: 'ISST0000006', state: 'succeeded' }],
+        message: 'Uploaded to ISST0000006 after one retry.',
+      },
+      'Uploaded to ISST0000006',
+      'operations-pill is-connected',
+      ['Uploaded to ISST0000006 after one retry.', NOTE],
+    ],
+    // The server's lines while uploading: waiting says more than the pill, uploading does not.
+    [
+      {
+        state: 'pending',
+        records: [{ number: 'ISST0000007', state: 'pending' }],
+        message: 'Waiting to upload the report to ISST0000007.',
+      },
+      'Uploading to ISST0000007…',
+      'operations-pill is-running',
+      ['Waiting to upload the report to ISST0000007.', NOTE],
+    ],
+    [
+      {
+        state: 'uploading',
+        records: [
+          { number: 'ISST0000008', state: 'succeeded' },
+          { number: 'ISST0000009', state: 'uploading' },
+        ],
+        message: 'Uploading the report to ISST0000008 and ISST0000009.',
+      },
+      'Uploading to ISST0000008 and ISST0000009…',
+      'operations-pill is-running',
+      null,
+    ],
   ];
 
   it(
     'Scenario: Given each upload of UPLOADS, when the library renders it, then the card shows ' +
-      'exactly that pill and reason, and no pill when nothing was to upload',
+      'exactly that pill and the line under it (the failure, or a message that says more than ' +
+      'the pill, at most 500 characters), and no pill when nothing was to upload',
     async () => {
       const reports = UPLOADS.map(([upload], index) =>
         libraryReport({ id: `u${index}`, title: `Upload ${index}`, upload }),
       );
       const f = await bootFindings({ reports });
       const cards = f.node('report-list').children;
-      UPLOADS.forEach(([, text, className, reason], index) => {
+      UPLOADS.forEach(([, text, className, line], index) => {
         const pills = descendants(cards[index], item =>
           String(item.className).startsWith('operations-pill'),
         );
@@ -678,16 +837,163 @@ describe('Feature: the Report library marks owners, uploads and what the viewer 
           text ? [[text, className]] : [],
           `upload ${index}`,
         );
-        const reasons = descendants(
-          cards[index],
-          item => item.className === 'library-upload-message',
+        const lines = descendants(cards[index], item =>
+          String(item.className).startsWith('library-upload-message'),
         );
         assert.deepEqual(
-          reasons.map(item => item.textContent),
-          reason ? [reason] : [],
+          lines.map(item => [item.textContent, item.className]),
+          line ? [line] : [],
           `upload ${index}`,
         );
       });
+    },
+  );
+
+  it(
+    'Scenario: Given uploads the server tracked to two records and the library keeps, when ' +
+      'both records got the report, then only the pill shows; when the second record’s summary ' +
+      'failed after its report was attached, then the server’s line shows under it as a warning',
+    async () => {
+      const { trackUpload } = require('../lib/scan-import/record-upload.cjs');
+      const model = require('../lib/data/library-model.cjs');
+      const numbers = ['ISST0000011', 'ISST0000012'];
+      const tracked = failure => {
+        const job = {};
+        const tracker = trackUpload(job, (target, patch) => Object.assign(target, patch), {
+          trigger: 'auto',
+          numbers,
+        });
+        for (const number of numbers) {
+          tracker.uploading(number);
+          if (failure && number === numbers[1]) tracker.failed(number, failure);
+          else
+            tracker.succeeded(number, {
+              url: `https://contoso.service-now.example/${number}`,
+              detail: 'Attached threatlint-report.md',
+            });
+        }
+        tracker.finish();
+        return model.normalizeUpload({ ...job.upload, target: 'servicenow' });
+      };
+      const summaryRefused = Object.assign(
+        new Error(
+          'The report was attached to ISST0000012, but ServiceNow refused the summary attachment (HTTP 403). Ask your ServiceNow administrator for attachment rights.',
+        ),
+        {
+          step: 'upload-summary',
+          upstreamStatus: 403,
+          record: 'ISST0000012',
+          attached: [{ name: 'threatlint-report.md' }],
+        },
+      );
+      const f = await bootFindings({
+        reports: [
+          libraryReport({ id: 'full', upload: tracked(null) }),
+          libraryReport({ id: 'partial', upload: tracked(summaryRefused) }),
+        ],
+      });
+      const shown = card =>
+        descendants(card, item =>
+          /^(?:operations-pill|library-upload-message)/.test(String(item.className)),
+        ).map(item => [item.className, item.textContent]);
+      const [full, partial] = f.node('report-list').children;
+      assert.deepEqual(shown(full), [
+        ['operations-pill is-connected', 'Uploaded to ISST0000011 and ISST0000012'],
+      ]);
+      assert.deepEqual(shown(partial), [
+        ['operations-pill is-connected', 'Uploaded to ISST0000011 and ISST0000012'],
+        [
+          'library-upload-message is-warning',
+          'Uploaded to ISST0000011. Uploaded to ISST0000012, but ServiceNow refused the summary attachment (HTTP 403). Ask your ServiceNow administrator for attachment rights.',
+        ],
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given uploads the server tracked to 40 records with ServiceNow’s record links, ' +
+      'whose line is cut off at 500 characters, when every record got the report, then only ' +
+      'the pill shows; when the first or the last record’s summary failed after its report was ' +
+      'attached, then that record’s warning shows under it',
+    async () => {
+      const { trackUpload } = require('../lib/scan-import/record-upload.cjs');
+      const model = require('../lib/data/library-model.cjs');
+      const numbers = Array.from(
+        { length: 40 },
+        (_, index) => `ISST${String(index + 1).padStart(7, '0')}`,
+      );
+      const last = numbers.at(-1);
+      // As servicenow-attachments links and describes a record: the links and messages of 40
+      // records take more than the library keeps of an upload's text.
+      const link = number =>
+        `https://contoso.service-now.example/nav_to.do?uri=x_isst_record.do?sys_id=${number.toLowerCase().padEnd(32, '0')}`;
+      const tracked = failing => {
+        const job = {};
+        const tracker = trackUpload(job, (target, patch) => Object.assign(target, patch), {
+          trigger: 'auto',
+          numbers,
+        });
+        for (const number of numbers) {
+          tracker.uploading(number);
+          if (number === failing)
+            tracker.failed(
+              number,
+              Object.assign(
+                new Error(
+                  `The report was attached to ${number}, but ServiceNow refused the summary attachment (HTTP 403).`,
+                ),
+                {
+                  step: 'upload-summary',
+                  upstreamStatus: 403,
+                  record: number,
+                  url: link(number),
+                  attached: [{ name: 'threatlint-report.pdf' }],
+                },
+              ),
+            );
+          else
+            tracker.succeeded(number, {
+              url: link(number),
+              detail:
+                'Replaced 1 earlier Threatlint report file. Attached threatlint-report.pdf and threatlint-summary.pdf. No ticket fields were changed.',
+            });
+        }
+        tracker.finish();
+        return model.normalizeUpload({ ...job.upload, target: 'servicenow' });
+      };
+      const full = tracked(null);
+      const lastWarns = tracked(last);
+      const firstWarns = tracked(numbers[0]);
+      assert.ok(full.message.length > 500, 'the server’s line is longer than the card shows');
+      assert.ok(
+        full.records.some(record => !record.url),
+        'the library keeps only the first records’ links and messages',
+      );
+      const f = await bootFindings({
+        reports: [
+          libraryReport({ id: 'full', upload: full }),
+          libraryReport({ id: 'last', upload: lastWarns }),
+          libraryReport({ id: 'first', upload: firstWarns }),
+        ],
+      });
+      const shown = card =>
+        descendants(card, item =>
+          /^(?:operations-pill|library-upload-message)/.test(String(item.className)),
+        ).map(item => [item.className, item.textContent]);
+      const pill = `Uploaded to ${numbers.slice(0, -1).join(', ')} and ${last}`;
+      const [fullCard, lastCard, firstCard] = f.node('report-list').children;
+      assert.deepEqual(shown(fullCard), [['operations-pill is-connected', pill]]);
+      for (const [card, upload, number] of [
+        [lastCard, lastWarns, last],
+        [firstCard, firstWarns, numbers[0]],
+      ]) {
+        const warning = upload.records.find(record => record.number === number).warning;
+        assert.match(warning, /summary attachment \(HTTP 403\)/);
+        assert.deepEqual(shown(card), [
+          ['operations-pill is-connected', pill],
+          ['library-upload-message is-warning', warning],
+        ]);
+      }
     },
   );
 
@@ -877,6 +1183,825 @@ describe('Feature: threatlint:open-report also opens a report by its library id'
       assert.equal(f.toast(), 'Report not found in the library.');
       assert.equal(f.node('report-dialog').open, undefined);
       assert.equal(f.replaced.at(-1), '#reports');
+    },
+  );
+});
+
+describe('Feature: asking about a report of another workspace opens that workspace first', () => {
+  const SESSIONS = [
+    SESSION,
+    { id: 's2', repoPath: '/x/scan-imports', reportCount: 1, provenance: { kind: 'scan-import' } },
+  ];
+  const IMPORTED = libraryReport({
+    id: 'r5',
+    title: 'MobSF import',
+    agentId: 'appsec-fp-reviewer',
+    sourceKind: 'scan-import',
+    sourceLabel: 'MobSF import',
+    workspace: 'Scan imports',
+    previewUrl: `/api/report/s2/appsec-fp-reviewer/${CREATED}/json`,
+    sessionId: 's2',
+  });
+  const FINDING = {
+    id: 'MOB-7',
+    title: 'Cleartext traffic',
+    severity: 'HIGH',
+    disposition: 'TRUE POSITIVE',
+    body: 'b',
+  };
+
+  /** Boots on the Findings page with payments-api open and opens the import's finding row. */
+  async function openImported(options = {}) {
+    const route = request =>
+      request.url === IMPORTED.previewUrl ? reply(readerPayload(IMPORTED, [FINDING])) : undefined;
+    const f = await bootShell({
+      sessions: SESSIONS,
+      lastSession: 's1',
+      library: { reports: [IMPORTED], findings: [libraryFinding(IMPORTED, { id: 'MOB-7' })] },
+      hash: '#reports',
+      route,
+      ...options,
+    });
+    if (options.running) {
+      f.sockets[0].open();
+      f.node('start-run').click();
+      await f.flush();
+    }
+    buttonIn(f.node('findings-rows'), 'Unauthenticated refund endpoint').click();
+    await f.flush();
+    return f;
+  }
+
+  /** Records each threatlint:ask with the workspace shown when it arrived. */
+  function recordAsks(f) {
+    const asks = [];
+    f.document.addEventListener('threatlint:ask', event =>
+      asks.push({
+        context: event.detail.context,
+        workspace: f.node('workspace-label').textContent,
+      }),
+    );
+    return asks;
+  }
+
+  for (const [control, choose, type] of [
+    ['the reader’s Ask', f => f.node('report-ask').click(), 'report'],
+    [
+      'a finding’s Ask how to fix this',
+      f => buttonIn(f.node('report-findings'), '✦ Ask how to fix this').click(),
+      'finding',
+    ],
+  ]) {
+    it(
+      `Scenario: Given a scan-import report saved in another workspace, opened from the ` +
+        `findings table, when ${control} is chosen, then its workspace opens first and the ` +
+        'question is asked there',
+      async () => {
+        const f = await openImported();
+        assert.equal(f.node('workspace-label').textContent, 'payments-api');
+        assert.equal(f.node('report-ask').hidden, false);
+        const asks = recordAsks(f);
+        const since = f.requests.length;
+        choose(f);
+        await f.flush();
+        assert.deepEqual(requested(f, '/api/session/s2', since).slice(0, 1), [
+          'GET /api/session/s2',
+        ]);
+        assert.equal(asks.length, 1);
+        assert.equal(asks[0].context.type, type);
+        assert.equal(asks[0].context.reportId, 'r5');
+        assert.equal(asks[0].workspace, 'scan-imports', 'asked once the workspace is open');
+        assert.equal(f.node('report-dialog').open, false);
+        assert.equal(f.replaced.at(-1), '#chat');
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given a running review, when Ask is chosen for a report of another workspace, ' +
+      'then a toast says to wait, and no workspace opens and nothing is asked',
+    async () => {
+      const f = await openImported({
+        running: true,
+        preferences: { provider: 'claude-code', models: {} },
+      });
+      const asks = recordAsks(f);
+      const since = f.requests.length;
+      f.node('report-ask').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/session/', since), []);
+      assert.deepEqual(asks, []);
+      assert.equal(
+        f.toast(),
+        'Wait for the current review to finish: this report is in another workspace, and asking about it opens that workspace.',
+      );
+      assert.equal(f.node('report-dialog').open, true);
+    },
+  );
+
+  it(
+    'Scenario: Given false positives of reports from other workspaces, when Close FP & tune ' +
+      'Semgrep opens for each, then the Semgrep project is the report’s own workspace (none ' +
+      'when it is not listed), never the open one, and a project the reader typed stays',
+    async () => {
+      const fp = {
+        id: 'FP-1',
+        title: 'Noise',
+        severity: 'LOW',
+        disposition: 'FALSE POSITIVE',
+        confidence: 'HIGH',
+        body: '**Scanner origin**: semgrep\nOriginal finding: AVIT0000001; js.lang.rule-id; a.js:1',
+      };
+      const orders = { id: 's3', repoPath: '/repos/orders-api', reportCount: 1 };
+      const payload = (id, sessionId) => ({
+        ...readerPayload(
+          libraryReport({ id, agentId: 'appsec-fp-reviewer', sessionId, previewUrl: '' }),
+          [fp],
+        ),
+      });
+      const route = request => {
+        if (request.url === '/api/library/reports/in-orders') return reply(payload('a', 's3'));
+        if (request.url === '/api/library/reports/unlisted') return reply(payload('b', 's9'));
+        return undefined;
+      };
+      const f = await bootShell({ sessions: [SESSION, orders], lastSession: 's1', route });
+      const closeFp = async reportId => {
+        f.emit('threatlint:open-report', { reportId });
+        await f.flush();
+        buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
+      };
+      await closeFp('in-orders');
+      assert.equal(f.node('fp-semgrep-repo').value, 'orders-api');
+      await closeFp('unlisted');
+      assert.equal(f.node('fp-semgrep-repo').value, '', 'no workspace, no suggestion');
+      f.node('fp-semgrep-repo').value = 'checkout-semgrep';
+      await closeFp('in-orders');
+      assert.equal(f.node('fp-semgrep-repo').value, 'checkout-semgrep');
+    },
+  );
+});
+
+describe('Feature: Load more never shows a row twice or skips one when the library moved', () => {
+  /**
+   * A library answering pages of two rows from state.items (in the library's order): two rows
+   * for a first page (limit 50) and three for a next page (limit 51, which starts at the last row
+   * shown). state.onNext runs before a next page is answered, as a change meanwhile.
+   */
+  function pagedLibrary(path, key, state) {
+    return request => {
+      const url = new URL(request.url, 'http://workbench.invalid');
+      if (url.pathname !== path) return undefined;
+      const offset = Number(url.searchParams.get('offset'));
+      const limit = Number(url.searchParams.get('limit'));
+      if (limit === 51) state.onNext?.();
+      return reply({
+        [key]: state.items.slice(offset, offset + (limit === 51 ? 3 : 2)),
+        total: state.items.length,
+        offset,
+        limit,
+        ...(key === 'reports' ? { unpublished: [] } : {}),
+      });
+    };
+  }
+  const reportsNamed = (...ids) => ids.map(id => libraryReport({ id, title: `Report ${id}` }));
+  const cardIds = f => f.node('report-list').children.map(card => card.dataset.reportId);
+
+  it(
+    'Scenario: Given a report published between two pages, when Load more is chosen, then the ' +
+      'list starts again from the top without duplicates, the status says why, and the first ' +
+      'card’s Read report takes the focus',
+    async () => {
+      const [r9, r3, r2, r1] = reportsNamed('r9', 'r3', 'r2', 'r1');
+      const state = { items: [r3, r2, r1] };
+      state.onNext = () => {
+        state.items = [r9, r3, r2, r1];
+      };
+      const f = await bootFindings(
+        { reports: state.items },
+        { route: pagedLibrary('/api/library/reports', 'reports', state) },
+      );
+      assert.deepEqual(cardIds(f), ['r3', 'r2']);
+      const since = f.requests.length;
+      f.node('library-more').focus();
+      f.node('library-more').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/reports', since), [
+        `GET /api/library/reports?${NEXT_PAGE(2)}`,
+        `GET /api/library/reports?${FIRST_PAGE}`,
+      ]);
+      const cards = f.node('report-list').children;
+      assert.deepEqual(cardIds(f), ['r9', 'r3']);
+      assert.equal(
+        f.node('library-status').textContent,
+        'The reports changed while more were loading, so the list starts again from the top. ' +
+          'Showing 2 of 4 reports.',
+      );
+      assert.equal(f.document.activeElement, buttonsIn(cards[0], 'Read report ↗')[0]);
+    },
+  );
+
+  it(
+    'Scenario: Given a shown report deleted and an older one published between two pages, so ' +
+      'the total stays the same, when Load more is chosen, then the list starts again from the ' +
+      'top, and paging on shows every report once with none skipped',
+    async () => {
+      const [r5, r4, r3, r2, r0] = reportsNamed('r5', 'r4', 'r3', 'r2', 'r0');
+      const state = { items: [r5, r4, r3, r2] };
+      state.onNext = () => {
+        state.items = [r4, r3, r2, r0];
+        state.onNext = undefined;
+      };
+      const f = await bootFindings(
+        { reports: state.items },
+        { route: pagedLibrary('/api/library/reports', 'reports', state) },
+      );
+      assert.deepEqual(cardIds(f), ['r5', 'r4']);
+      f.node('library-more').click();
+      await f.flush();
+      assert.deepEqual(cardIds(f), ['r4', 'r3'], 'r3 is not skipped');
+      assert.equal(
+        f.node('library-status').textContent,
+        'The reports changed while more were loading, so the list starts again from the top. ' +
+          'Showing 2 of 4 reports.',
+      );
+      f.node('library-more').click();
+      await f.flush();
+      assert.deepEqual(cardIds(f), ['r4', 'r3', 'r2', 'r0']);
+      assert.equal(f.node('library-status').textContent, 'Showing 4 of 4 reports.');
+      assert.equal(f.node('library-more').hidden, true);
+    },
+  );
+
+  it(
+    'Scenario: Given findings that moved between two pages while their total stayed the same, ' +
+      'when Load more is chosen, then the table starts again from the top and no finding shows ' +
+      'twice or never',
+    async () => {
+      const [a1, a2, a3, a4, a0] = ['A-1', 'A-2', 'A-3', 'A-4', 'A-0'].map(id =>
+        libraryFinding(MINE, { id, title: id }),
+      );
+      const state = { items: [a1, a2, a3, a4] };
+      state.onNext = () => {
+        state.items = [a0, a1, a3, a4];
+        state.onNext = undefined;
+      };
+      const f = await bootFindings(
+        { reports: [MINE] },
+        { route: pagedLibrary('/api/library/findings', 'findings', state) },
+      );
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-1', 'A-2'],
+      );
+      f.node('findings-more').click();
+      await f.flush();
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-0', 'A-1'],
+      );
+      f.node('findings-more').click();
+      await f.flush();
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-0', 'A-1', 'A-3', 'A-4'],
+      );
+      assert.equal(f.node('findings-status').textContent, 'Showing 4 of 4 findings.');
+    },
+  );
+
+  it(
+    'Scenario: Given a report that repeats a finding id on another page, and two findings alike ' +
+      'in every field, when Load more is chosen until the end, then every finding shows once in ' +
+      'the library’s order and the table never starts over',
+    async () => {
+      const finding = (id, title, severity) => libraryFinding(MINE, { id, title, severity });
+      // The library's order: severity, then id, then the finding's place in its report.
+      const state = {
+        items: [
+          finding('FP-1', 'High one', 'HIGH'),
+          finding('FP-2', 'High two', 'HIGH'),
+          finding('FP-1', 'Low repeat of FP-1', 'LOW'),
+          finding('FP-3', 'Low three', 'LOW'),
+          finding('FP-3', 'Low three', 'LOW'),
+          finding('FP-4', 'Low four', 'LOW'),
+        ],
+      };
+      const f = await bootFindings(
+        { reports: [MINE] },
+        { route: pagedLibrary('/api/library/findings', 'findings', state) },
+      );
+      const since = f.requests.length;
+      // A table that starts over keeps offering Load more, so the clicks are bounded.
+      for (let click = 0; click < 4 && !f.node('findings-more').hidden; click += 1) {
+        f.node('findings-more').click();
+        await f.flush();
+      }
+      assert.equal(f.node('findings-more').hidden, true, 'the last page was reached');
+      assert.deepEqual(requested(f, '/api/library/findings', since), [
+        `GET /api/library/findings?${NEXT_PAGE(2)}`,
+        `GET /api/library/findings?${NEXT_PAGE(4)}`,
+      ]);
+      assert.deepEqual(
+        rowTexts(f).map(row => `${row[0]} ${row[1]}`),
+        state.items.map(item => `${item.id} ${item.title}${item.location}`),
+      );
+      assert.equal(f.node('findings-status').textContent, 'Showing 6 of 6 findings.');
+    },
+  );
+
+  it(
+    'Scenario: Given the last finding shown was triaged between two pages, when Load more is ' +
+      'chosen, then the next page follows it without starting over',
+    async () => {
+      const [a1, a2, a3] = ['A-1', 'A-2', 'A-3'].map(id =>
+        libraryFinding(MINE, { id, title: `Finding ${id}` }),
+      );
+      const state = { items: [a1, a2, a3] };
+      state.onNext = () => {
+        state.items = [a1, { ...a2, disposition: 'FALSE POSITIVE', confidence: 'LIKELY' }, a3];
+      };
+      const f = await bootFindings(
+        { reports: [MINE] },
+        { route: pagedLibrary('/api/library/findings', 'findings', state) },
+      );
+      const since = f.requests.length;
+      f.node('findings-more').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/findings', since), [
+        `GET /api/library/findings?${NEXT_PAGE(2)}`,
+      ]);
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-1', 'A-2', 'A-3'],
+      );
+      assert.equal(f.node('findings-status').textContent, 'Showing 3 of 3 findings.');
+    },
+  );
+
+  it(
+    'Scenario: Given a list a change elsewhere marked as having news, when Load more appends ' +
+      'the next page, then the news and Refresh stay until the list loads from the top again',
+    async () => {
+      const uploading = {
+        state: 'uploading',
+        records: [{ number: 'ISST0000001', state: 'uploading' }],
+        message: '',
+      };
+      const done = {
+        state: 'succeeded',
+        records: [{ number: 'ISST0000001', state: 'succeeded' }],
+        message: 'Uploaded to ISST0000001.',
+      };
+      const [a, b, c] = ['a', 'b', 'c'].map((id, index) =>
+        libraryReport({ id, title: `R ${id}`, createdAt: CREATED - index }),
+      );
+      const state = { items: [{ ...a, upload: uploading }, b, c] };
+      const f = await bootFindings(
+        { reports: state.items },
+        { route: pagedLibrary('/api/library/reports', 'reports', state) },
+      );
+      buttonsIn(f.node('report-list').children[1], 'Read report ↗')[0].focus();
+      state.items = [{ ...a, upload: done }, b, c];
+      f.emit('threatlint:scanimport-job', { id: 'j', status: 'done', reportId: 'a' });
+      await f.flush();
+      const news = 'Showing 2 of 3 reports. New or updated reports are available.';
+      assert.equal(f.node('library-status').textContent, news);
+      assert.equal(f.node('library-refresh').hidden, false);
+      f.node('library-more').click();
+      await f.flush();
+      assert.deepEqual(cardIds(f), ['a', 'b', 'c']);
+      assert.equal(
+        f.node('library-status').textContent,
+        'Showing 3 of 3 reports. New or updated reports are available.',
+      );
+      assert.equal(f.node('library-refresh').hidden, false);
+      assert.match(f.node('report-list').children[0].textContent, /Uploading to ISST0000001…/);
+      f.node('library-refresh').click();
+      await f.flush();
+      assert.match(f.node('report-list').children[0].textContent, /Uploaded to ISST0000001/);
+      assert.equal(f.node('library-status').textContent, 'Showing 2 of 3 reports.');
+      assert.equal(f.node('library-refresh').hidden, true);
+    },
+  );
+});
+
+describe('Feature: a change elsewhere keeps the reader’s pages and focus on the Findings page', () => {
+  const findings = ['A-1', 'A-2', 'A-3', 'A-4'].map(id =>
+    libraryFinding(MINE, { id, title: `Finding ${id}` }),
+  );
+
+  /** Findings in pages of two (A-1..A-3, total 3) until `changed`, then A-4 joins the top. */
+  function pagedRoute(state) {
+    return request => {
+      if (request.url === '/api/library/facets')
+        return reply({ reports: 1, findings: state.changed ? 4 : 3, mine: {} });
+      if (request.url === `/api/library/findings?${FIRST_PAGE}`)
+        return reply(
+          state.changed
+            ? { findings: [findings[3], findings[0]], total: 4, offset: 0, limit: 50 }
+            : { findings: findings.slice(0, 2), total: 3, offset: 0, limit: 50 },
+        );
+      if (request.url === `/api/library/findings?${NEXT_PAGE(2)}`)
+        return reply({ findings: findings.slice(1, 3), total: 3, offset: 1, limit: 51 });
+      return undefined;
+    };
+  }
+
+  it(
+    'Scenario: Given findings paged with Load more and a focused row, when a scan import ' +
+      'finishes elsewhere, then the rows and the focus stay, the status says new findings are ' +
+      'available, and Refresh findings reloads the first page with the heading focused',
+    async () => {
+      const state = { changed: false };
+      const f = await bootFindings({ reports: [MINE] }, { route: pagedRoute(state) });
+      f.node('findings-more').click();
+      await f.flush();
+      const rows = f.node('findings-rows').children;
+      const focused = f.document.activeElement;
+      assert.equal(focused, buttonsIn(rows[2], 'Finding A-3')[0]);
+      state.changed = true;
+      f.emit('threatlint:scanimport-job', { id: 'j', status: 'done', reportId: 'other' });
+      await f.flush();
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-1', 'A-2', 'A-3'],
+      );
+      assert.equal(f.node('findings-rows').children[2], rows[2], 'the same row elements');
+      assert.equal(f.document.activeElement, focused);
+      assert.equal(
+        f.node('findings-status').textContent,
+        'Showing 3 of 3 findings. New or updated findings are available.',
+      );
+      assert.equal(f.node('findings-refresh').hidden, false);
+      assert.equal(f.node('report-nav-count').textContent, '4', 'the counts still refresh');
+      const since = f.requests.length;
+      f.node('findings-refresh').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/findings', since), [
+        `GET /api/library/findings?${FIRST_PAGE}`,
+      ]);
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-4', 'A-1'],
+      );
+      assert.equal(f.node('findings-refresh').hidden, true);
+      assert.equal(f.node('findings-status').textContent, 'Showing 2 of 4 findings.');
+      assert.equal(f.document.activeElement, f.node('findings-heading'));
+    },
+  );
+
+  it(
+    'Scenario: Given Load more on its way, when a scan import finishes elsewhere before it ' +
+      'answers, then the change is checked once the page is shown: the rows and focus stay, and ' +
+      'the status offers Refresh',
+    async () => {
+      const state = { changed: false };
+      const held = deferred();
+      const paged = pagedRoute(state);
+      const route = request =>
+        request.url === `/api/library/findings?${NEXT_PAGE(2)}`
+          ? held.promise.then(() => paged(request))
+          : paged(request);
+      const f = await bootFindings({ reports: [MINE] }, { route });
+      f.node('findings-more').focus();
+      f.node('findings-more').click();
+      await f.flush();
+      assert.equal(f.node('findings-more').textContent, 'Loading…');
+      state.changed = true;
+      const since = f.requests.length;
+      f.emit('threatlint:scanimport-job', { id: 'j', status: 'done', reportId: 'other' });
+      await f.flush();
+      assert.deepEqual(
+        requested(f, '/api/library/findings', since),
+        [],
+        'no check while the page is on its way',
+      );
+      held.resolve();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/findings', since), [
+        `GET /api/library/findings?${FIRST_PAGE}`,
+      ]);
+      const rows = f.node('findings-rows').children;
+      assert.deepEqual(
+        rowTexts(f).map(row => row[0]),
+        ['A-1', 'A-2', 'A-3'],
+      );
+      assert.equal(f.document.activeElement, buttonsIn(rows[2], 'Finding A-3')[0]);
+      assert.equal(
+        f.node('findings-status').textContent,
+        'Showing 3 of 3 findings. New or updated findings are available.',
+      );
+      assert.equal(f.node('findings-refresh').hidden, false);
+    },
+  );
+
+  it(
+    'Scenario: Given one page shown with no focus in it, when a review finishes and the ' +
+      'library answers a changed upload, then the card shows it at once with no Refresh offered',
+    async () => {
+      let upload = { state: 'uploading', records: [{ number: 'ISST0035859', state: 'uploading' }] };
+      const route = request =>
+        request.url === `/api/library/reports?${FIRST_PAGE}`
+          ? reply({
+              reports: [libraryReport({ upload })],
+              total: 1,
+              offset: 0,
+              limit: 50,
+              unpublished: [],
+            })
+          : undefined;
+      const f = await bootFindings({ reports: [MINE] }, { route });
+      assert.match(f.node('report-list').textContent, /Uploading to ISST0035859…/);
+      upload = { state: 'succeeded', records: [{ number: 'ISST0035859', state: 'succeeded' }] };
+      f.emit('threatlint:scanimport-job', { id: 'j', status: 'done', reportId: 'r1' });
+      await f.flush();
+      assert.match(f.node('report-list').textContent, /Uploaded to ISST0035859/);
+      assert.equal(f.node('library-refresh').hidden, true);
+      assert.equal(f.node('library-status').textContent, 'Showing 1 of 1 report.');
+    },
+  );
+
+  it(
+    'Scenario: Given a list the library answers unchanged, when a review finishes, then its ' +
+      'rows are left exactly as they were',
+    async () => {
+      const f = await bootFindings({ reports: [MINE], findings: [libraryFinding(MINE)] });
+      const [row] = f.node('findings-rows').children;
+      const [card] = f.node('report-list').children;
+      f.emit('threatlint:scanimport-job', { id: 'j', status: 'done', reportId: 'r1' });
+      await f.flush();
+      assert.equal(f.node('findings-rows').children[0], row);
+      assert.equal(f.node('report-list').children[0], card);
+      assert.equal(f.node('findings-refresh').hidden, true);
+    },
+  );
+});
+
+describe('Feature: a control that goes when pressed hands the focus on', () => {
+  it(
+    'Scenario: Given the last page of the Report library, when Load more reports is chosen, ' +
+      'then the button goes and the first new card’s Read report takes the focus',
+    async () => {
+      const reports = ['a', 'b', 'c'].map((id, index) =>
+        libraryReport({ id, title: `R ${id}`, createdAt: CREATED - index }),
+      );
+      const route = request => {
+        if (request.url === `/api/library/reports?${FIRST_PAGE}`)
+          return reply({ reports: reports.slice(0, 2), total: 3, offset: 0, limit: 50 });
+        if (request.url === `/api/library/reports?${NEXT_PAGE(2)}`)
+          return reply({ reports: reports.slice(1), total: 3, offset: 1, limit: 51 });
+        return undefined;
+      };
+      const f = await bootFindings({ reports }, { route });
+      f.node('library-more').focus();
+      f.node('library-more').click();
+      await f.flush();
+      assert.equal(f.node('library-more').hidden, true);
+      const third = f.node('report-list').children[2];
+      assert.equal(f.document.activeElement, buttonsIn(third, 'Read report ↗')[0]);
+      assert.equal(
+        f.document.activeElement.getAttribute('aria-label'),
+        'Read report: R c',
+        'named after its report',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the table narrowed to one report, when Show findings from every report is ' +
+      'chosen, then its line goes and the search box takes the focus',
+    async () => {
+      const f = await bootFindings({ reports: [MINE], findings: [libraryFinding(MINE)] });
+      buttonIn(f.node('report-list'), 'View findings').click();
+      await f.flush();
+      assert.equal(f.node('findings-report-scope').hidden, false);
+      f.node('findings-report-clear').focus();
+      f.node('findings-report-clear').click();
+      await f.flush();
+      assert.equal(f.node('findings-report-scope').hidden, true);
+      assert.equal(f.document.activeElement, f.node('findings-search'));
+    },
+  );
+
+  it(
+    'Scenario: Given no row matches the filters of either list, when Clear filters is chosen, ' +
+      'then the empty state goes and that list’s search box takes the focus',
+    async () => {
+      const f = await bootFindings({ reports: [] });
+      f.node('findings-severity').value = 'CRITICAL';
+      f.node('findings-severity').dispatchEvent(new Event('change'));
+      f.node('library-source').value = 'scanner-review';
+      f.node('library-source').dispatchEvent(new Event('change'));
+      await f.flush();
+      const clearFindings = buttonIn(f.node('findings-empty'), 'Clear filters');
+      clearFindings.focus();
+      clearFindings.click();
+      await f.flush();
+      assert.equal(f.document.activeElement, f.node('findings-search'));
+      const clearReports = buttonIn(f.node('report-list'), 'Clear filters');
+      clearReports.focus();
+      clearReports.click();
+      await f.flush();
+      assert.equal(f.document.activeElement, f.node('library-search'));
+    },
+  );
+
+  it(
+    'Scenario: Given both lists failed to load, when Try again is chosen in each, then the ' +
+      'empty state goes and that section’s heading, focusable from script only, takes the focus',
+    async () => {
+      let fail = true;
+      const route = request =>
+        fail && /^\/api\/library\/(findings|reports)\?/.test(request.url)
+          ? reply({ error: 'The report library database is unavailable.' }, { status: 503 })
+          : undefined;
+      const f = await bootFindings({ reports: [MINE] }, { route });
+      fail = false;
+      for (const [container, heading] of [
+        ['findings-empty', 'findings-heading'],
+        ['report-list', 'library-heading'],
+      ]) {
+        const retry = buttonIn(f.node(container), 'Try again');
+        retry.focus();
+        retry.click();
+        await f.flush();
+        assert.equal(f.document.activeElement, f.node(heading), heading);
+        assert.match(INDEX_HTML, new RegExp(`<h2 id="${heading}" tabindex="-1">`), heading);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given three reports, when the middle one and then the last one are deleted and ' +
+      'then the only one left, then the next card’s Read report, else the one before, else ' +
+      'the library heading takes the focus',
+    async () => {
+      let reports = ['a', 'b', 'c'].map((id, index) =>
+        libraryReport({ id, title: `R ${id}`, createdAt: CREATED - index }),
+      );
+      const route = request => {
+        const removed = /^\/api\/library\/reports\/([^/?]+)$/.exec(request.url);
+        if (request.method === 'DELETE' && removed) {
+          reports = reports.filter(item => item.id !== removed[1]);
+          return reply({ ok: true });
+        }
+        if (request.url === `/api/library/reports?${FIRST_PAGE}`)
+          return reply({ reports, total: reports.length, offset: 0, limit: 50, unpublished: [] });
+        return undefined;
+      };
+      const f = await bootFindings({ reports }, { route, confirm: true });
+      const card = id => f.node('report-list').children.find(item => item.dataset.reportId === id);
+      for (const [remove, focus] of [
+        ['b', 'c'],
+        ['c', 'a'],
+        ['a', null],
+      ]) {
+        const control = buttonIn(card(remove), 'Delete…');
+        control.focus();
+        control.click();
+        await f.flush();
+        assert.equal(
+          f.document.activeElement,
+          focus ? buttonsIn(card(focus), 'Read report ↗')[0] : f.node('library-heading'),
+          `after deleting ${remove}`,
+        );
+      }
+    },
+  );
+});
+
+describe('Feature: the viewer’s own reports the shared library did not take are named', () => {
+  const REFUSED = [
+    { id: 'r7', title: 'Monorepo code review', reason: 'It has more than 5,000 findings.' },
+    { id: 'r8', title: '', reason: '' },
+  ];
+
+  it(
+    'Scenario: Given web mode and refused reports, when the library loads, then one plain line ' +
+      'names each report and its reason',
+    async () => {
+      const f = await bootFindings({ reports: [MINE], unpublished: REFUSED }, { profile: WEB });
+      const notice = f.node('library-unpublished');
+      assert.equal(notice.hidden, false);
+      assert.deepEqual(
+        notice.children.map(item => [item.localName, item.textContent]),
+        [
+          [
+            'li',
+            'Not in the shared library: Monorepo code review — It has more than 5,000 findings.',
+          ],
+          [
+            'li',
+            'Not in the shared library: Untitled report — The library gave no reason. Ask your administrator.',
+          ],
+        ],
+      );
+      // The list's accessible name names both kinds of line (not published, not updated).
+      const label = /id="library-unpublished"\s+aria-label="([^"]*)"/.exec(INDEX_HTML)?.[1];
+      assert.equal(
+        label,
+        'Your reports the shared library has not published or updated',
+        'library-unpublished aria-label',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given web mode and a new version of a listed report that the library refused or ' +
+      'could not copy yet, when the library loads, then its line says it was not updated',
+    async () => {
+      const refused = [
+        {
+          id: 'r1',
+          title: 'Payments threat model',
+          reason:
+            'Not updated: its 4 findings would take your reports past the 3 findings one member may keep.',
+        },
+        {
+          id: 'r9',
+          title: 'Checkout review',
+          reason:
+            'Not updated yet: your profile did not answer within 30 s. The library tries again later.',
+        },
+      ];
+      const f = await bootFindings({ reports: [MINE], unpublished: refused }, { profile: WEB });
+      assert.deepEqual(
+        f.node('library-unpublished').children.map(item => item.textContent),
+        [
+          'Not updated in the shared library: Payments threat model — Its 4 findings would take your reports past the 3 findings one member may keep.',
+          'Not updated in the shared library yet: Checkout review — Your profile did not answer within 30 s. The library tries again later.',
+        ],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given an oversized notice, when it is shown, then at most 20 entries show, each ' +
+      'title cut to 200 and each reason to 300 characters, as text',
+    async () => {
+      const many = Array.from({ length: 25 }, (_, index) => ({
+        id: `r${index}`,
+        title: `<b>${'T'.repeat(300)}`,
+        reason: 'R'.repeat(400),
+      }));
+      const f = await bootFindings({ reports: [MINE], unpublished: many }, { profile: WEB });
+      const items = f.node('library-unpublished').children;
+      assert.equal(items.length, 20);
+      const title = `<b>${'T'.repeat(196)}…`;
+      assert.equal(
+        items[0].textContent,
+        `Not in the shared library: ${title} — ${'R'.repeat(299)}…`,
+      );
+      assert.deepEqual(items[0].children, [], 'plain text, no markup');
+    },
+  );
+
+  it(
+    'Scenario: Given the desktop, or an answer with no list, when the library loads, then no ' +
+      'notice shows and the section looks as before',
+    async () => {
+      for (const [unpublished, options] of [
+        [[], { profile: WEB }],
+        [REFUSED, {}],
+        ['not a list', { profile: WEB }],
+      ]) {
+        const f = await bootFindings({ reports: [MINE], unpublished }, options);
+        assert.equal(f.node('library-unpublished').hidden, true);
+        assert.deepEqual(f.node('library-unpublished').children, []);
+      }
+    },
+  );
+});
+
+describe('Feature: the browser smokes find the library’s Read report by the name it has', () => {
+  it(
+    'Scenario: Given every Read report locator of the browser smokes, when matched against a ' +
+      'library card’s accessible name as Playwright matches a role name, then each finds it',
+    async () => {
+      const f = await bootFindings({ reports: [MINE] });
+      const [read] = buttonsIn(f.node('report-list'), 'Read report ↗');
+      // The card names its button after its report, so the visible "↗" is not in the name.
+      const name = read.getAttribute('aria-label');
+      assert.equal(name, 'Read report: Payments threat model');
+      const locators = [];
+      for (const file of fs.readdirSync(__dirname).filter(item => item.endsWith('smoke.cjs'))) {
+        const source = fs.readFileSync(path.join(__dirname, file), 'utf8');
+        const calls = source.matchAll(
+          /getByRole\(\s*'button',\s*\{\s*name:\s*(?:'([^']*)'|\/((?:[^/\\\n]|\\.)+)\/([a-z]*))/g,
+        );
+        for (const [, literal, pattern, flags] of calls)
+          if (/Read report/.test(literal ?? pattern))
+            locators.push({ file, literal, pattern, flags });
+      }
+      assert.ok(locators.length >= 1, 'the main smoke reads a report from the library');
+      for (const { file, literal, pattern, flags } of locators) {
+        // A string matches a case-insensitive substring of the name, a pattern is tested as is.
+        const found =
+          literal === undefined
+            ? new RegExp(pattern, flags).test(name)
+            : name.toLowerCase().includes(literal.replace(/\s+/g, ' ').trim().toLowerCase());
+        assert.ok(found, `${file}: ${literal ?? `/${pattern}/`} finds "${name}"`);
+      }
     },
   );
 });

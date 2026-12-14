@@ -5,11 +5,13 @@
  * the file repository (library-file-repository.test.cjs) and PostgreSQL (the opt-in
  * library-database-integration.test.cjs). Both must answer identically.
  *
- * runLibraryConformance({ describe, it, create }) registers the scenarios; create(t) resolves to a fresh,
- * empty repository and registers its own cleanup on t.
+ * runLibraryConformance({ describe, it, create }) registers the scenarios; create(t, options) resolves to
+ * a fresh, empty repository built with options (for example { quotas }) and registers its own cleanup
+ * on t.
  */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const model = require('../../lib/data/library-model.cjs');
 
 const ACME = 'org:org_Acme123';
 const BETA = 'org:org_Beta456';
@@ -420,6 +422,208 @@ function runLibraryConformance({ describe, it, create }) {
           other: 0,
         },
       });
+    });
+  });
+
+  describe('Feature: quotas per member and per library', () => {
+    const over = error => error.code === 'library_quota_exceeded' && error.rejected === true;
+
+    it('Scenario: Given a member at the report quota when a new report is published then it is refused and nothing is stored, while a new version of a held report and a colleague still publish until the library quota', async t => {
+      const library = await create(t, { quotas: { ownerReports: 2, scopeReports: 3 } });
+      const first = publishedReport({ title: 'First' });
+      await library.upsert(ACME, ALICE, first, files());
+      await library.upsert(ACME, ALICE, publishedReport({ title: 'Second' }), files());
+      const third = publishedReport({ title: 'Third' });
+      await assert.rejects(library.upsert(ACME, ALICE, third, files()), error => {
+        assert.ok(over(error));
+        assert.equal(error.quota, 'ownerReports');
+        assert.match(error.message, /you already keep 2 reports in the library/);
+        return true;
+      });
+      assert.equal((await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 2);
+      assert.equal(await library.exists(ACME, third.id), false);
+      assert.deepEqual(
+        await library.upsert(
+          ACME,
+          ALICE,
+          { ...first, title: 'First, updated', version: 'v2' },
+          files(),
+        ),
+        { status: 'published', id: first.id },
+      );
+      await library.upsert(ACME, BOB, publishedReport({ title: 'Bob one' }), files());
+      await assert.rejects(
+        library.upsert(ACME, BOB, publishedReport({ title: 'Bob two' }), files()),
+        error => over(error) && error.quota === 'scopeReports',
+      );
+      // Another company has its own quota.
+      await library.upsert(BETA, CAROL, publishedReport(), files());
+      // A deleted report no longer counts.
+      await library.remove(ACME, first.id, { id: ALICE.id });
+      assert.equal((await library.upsert(ACME, ALICE, third, files())).status, 'published');
+    });
+
+    it('Scenario: Given byte and finding quotas when versions are published then each costs its files plus its stored text, only the replaced version is left out of the usage, and a version that would pass a quota keeps the old one', async t => {
+      const report = publishedReport();
+      const textOf = value => model.reportTextBytes(model.normalizePublishedReport(value));
+      const text = textOf(report);
+      const library = await create(t, {
+        quotas: { ownerBytes: text + 100, scopeBytes: 10 * text + 1000 },
+      });
+      const md = size => ({ md: Buffer.alloc(size, 'm') });
+      await library.upsert(ACME, ALICE, report, md(60));
+      // Replacing the same report: its own text and 60 bytes are not counted twice.
+      await library.upsert(ACME, ALICE, { ...report, version: 'v2' }, md(90));
+      await assert.rejects(
+        library.upsert(ACME, ALICE, publishedReport(), md(11)),
+        error => over(error) && error.quota === 'ownerBytes',
+      );
+      // More than a minor update (UPDATE_ALLOWANCE) may grow it: no headroom past the quota.
+      const tooBig = { ...report, version: 'v3', title: 'Too big' };
+      await assert.rejects(
+        library.upsert(ACME, ALICE, tooBig, md(model.UPDATE_ALLOWANCE.growth + 200)),
+        error => over(error) && error.quota === 'ownerBytes',
+      );
+      const [kept] = (await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports;
+      assert.equal(kept.title, 'Checkout service review');
+      assert.equal((await library.versions(ACME, ALICE.id)).get(report.id), 'v2');
+      assert.equal((await library.artifact(ACME, report.id, 'md')).content.length, 90);
+    });
+
+    it('Scenario: Given a member at their byte quota when the ServiceNow upload outcome of a report the library holds changes then that version is published within the headroom, while a new report and a version with one more finding are refused', async t => {
+      const record = { number: 'ISST0012345', state: 'uploading' };
+      const report = publishedReport({
+        upload: {
+          state: 'uploading',
+          records: [record],
+          message: 'Uploading the report to ISST0012345.',
+        },
+      });
+      const textOf = value => model.reportTextBytes(model.normalizePublishedReport(value));
+      const quota = 64 * 1024;
+      const library = await create(t, { quotas: { ownerBytes: quota, scopeBytes: 16 * quota } });
+      const md = { md: Buffer.alloc(quota - textOf(report), 'm') };
+      await library.upsert(ACME, ALICE, report, md);
+      await assert.rejects(
+        library.upsert(ACME, ALICE, publishedReport(), files()),
+        error => over(error) && error.quota === 'ownerBytes',
+      );
+      const warning =
+        'The summary work note could not be added: ServiceNow answered HTTP 403 for the update of ISST0012345.';
+      const outcome = {
+        ...report,
+        version: 'v2',
+        upload: {
+          state: 'succeeded',
+          records: [
+            {
+              ...record,
+              state: 'succeeded',
+              url: 'https://contoso.service-now.example/nav_to.do?uri=x_isst.do?sys_id=0123456789abcdef',
+              message: 'Report attached to ISST0012345',
+              warning,
+            },
+          ],
+          message: `Uploaded to ISST0012345, but ${warning}`,
+        },
+      };
+      assert.ok(textOf(outcome) > textOf(report), 'the outcome grows the report');
+      assert.deepEqual(await library.upsert(ACME, ALICE, outcome, md), {
+        status: 'published',
+        id: report.id,
+      });
+      const [listed] = (await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports;
+      assert.equal(listed.upload.state, 'succeeded');
+      assert.equal(listed.upload.records[0].warning, warning);
+      await assert.rejects(
+        library.upsert(
+          ACME,
+          ALICE,
+          { ...outcome, version: 'v3', findings: [...report.findings, finding('AR-003')] },
+          md,
+        ),
+        error => over(error) && error.quota === 'ownerBytes',
+      );
+      assert.equal((await library.versions(ACME, ALICE.id)).get(report.id), 'v2');
+    });
+
+    it('Scenario: Given a finding quota when a version with more findings than it allows is published then it is refused and the old version keeps its findings', async t => {
+      const library = await create(t, { quotas: { ownerFindings: 3, scopeFindings: 100 } });
+      const report = publishedReport();
+      await library.upsert(ACME, ALICE, report, files());
+      await assert.rejects(
+        library.upsert(
+          ACME,
+          ALICE,
+          {
+            ...report,
+            version: 'v4',
+            findings: ['A-1', 'A-2', 'A-3', 'A-4'].map(id => finding(id)),
+          },
+          files(),
+        ),
+        error => over(error) && error.quota === 'ownerFindings',
+      );
+      assert.equal((await library.findings(ACME, ALICE.id, NO_FINDING_FILTERS)).total, 2);
+    });
+
+    it('Scenario: Given a byte quota when a report with a tiny Markdown file carries finding bodies, evidence and notes past it then it is refused, and the text of every report already held counts toward the quota', async t => {
+      const library = await create(t, { quotas: { ownerBytes: 64 * 1024, scopeBytes: 96 * 1024 } });
+      const tiny = { md: Buffer.from('# r') };
+      const wordy = (size, title) =>
+        publishedReport({
+          title,
+          conversionNote: 'n'.repeat(1000),
+          quality: { status: 'needs-review', issues: ['i'.repeat(1000)] },
+          findings: [
+            finding('AR-001', { body: 'b'.repeat(size), evidence: ['src/a.js:1'.repeat(40)] }),
+          ],
+        });
+      await assert.rejects(
+        library.upsert(ACME, ALICE, wordy(70 * 1024, 'Too wordy'), tiny),
+        error => {
+          assert.ok(over(error));
+          assert.equal(error.quota, 'ownerBytes');
+          assert.match(error.message, /its files and findings \(\d+(\.\d)? KiB\)/);
+          return true;
+        },
+      );
+      // Each report also carries about 3 KiB of notes: Alice holds about 43 KiB, so 33 more do not
+      // fit her 64 KiB; with Bob's 43 KiB held, 13 more fit his own quota but not the company's 96 KiB.
+      await library.upsert(ACME, ALICE, wordy(40 * 1024, 'Held'), tiny);
+      await assert.rejects(
+        library.upsert(ACME, ALICE, wordy(30 * 1024, 'Second'), tiny),
+        error => over(error) && error.quota === 'ownerBytes',
+      );
+      await library.upsert(ACME, BOB, wordy(40 * 1024, 'Bob held'), tiny);
+      await assert.rejects(
+        library.upsert(ACME, BOB, wordy(10 * 1024, 'Bob second'), tiny),
+        error => over(error) && error.quota === 'scopeBytes',
+      );
+      assert.equal((await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 2);
+    });
+  });
+
+  describe('Feature: text every repository can store', () => {
+    it('Scenario: Given finding evidence, quality issues and an upload message with lone UTF-16 surrogates when the report is published and read then it is stored with U+FFFD in their place', async t => {
+      const library = await create(t);
+      const report = JSON.parse(
+        JSON.stringify(
+          publishedReport({
+            title: 'Surrogates \ud800 review',
+            quality: { status: 'needs-review', issues: ['bad \udc00 issue'] },
+            findings: [finding('AR-001', { evidence: ['src/a.js:1 \ud800'], body: 'Body \udfff' })],
+            upload: { state: 'failed', message: 'Not uploaded \ud800', records: [] },
+          }),
+        ),
+      );
+      assert.equal((await library.upsert(ACME, ALICE, report, files())).status, 'published');
+      const read = await library.get(ACME, report.id, BOB.id);
+      assert.equal(read.title, 'Surrogates � review');
+      assert.deepEqual(read.findings[0].evidence, ['src/a.js:1 �']);
+      assert.equal(read.findings[0].body, 'Body �');
+      assert.deepEqual(read.quality.issues, ['bad � issue']);
+      assert.equal(read.upload.message, 'Not uploaded �');
     });
   });
 

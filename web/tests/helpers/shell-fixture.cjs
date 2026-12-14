@@ -150,9 +150,10 @@ function defaultRoute(request, options) {
 
 /**
  * The report library's answers (GET /api/library/facets, /findings and /reports) from
- * options.library = { reports, findings, facets }: every row on one page, whatever the query,
- * and facets counted from the rows unless given. A test that filters or pages answers through
- * its own route. Any other path: null.
+ * options.library = { reports, findings, facets, unpublished }: every row on one page, whatever
+ * the query, facets counted from the rows unless given, and the reports answer's unpublished
+ * notice ([] unless given, as the desktop always answers). A test that filters or pages answers
+ * through its own route. Any other path: null.
  */
 function libraryAnswer(path, library = {}) {
   const reports = library.reports || [];
@@ -176,7 +177,8 @@ function libraryAnswer(path, library = {}) {
     return { findings, total: findings.length, offset: 0, limit: 50 };
   }
   if (path === '/api/library/reports') {
-    return { reports, total: reports.length, offset: 0, limit: 50 };
+    const unpublished = library.unpublished || [];
+    return { reports, total: reports.length, offset: 0, limit: 50, unpublished };
   }
   return null;
 }

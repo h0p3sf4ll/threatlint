@@ -9,21 +9,44 @@ const {
   libraryScope,
   libraryOwner,
   normalizePublishedReport,
+  line,
+  ownLine,
+  ownCopy,
+  sizeText,
+  isDataError,
+  dataRejection,
 } = require('../data/library-model.cjs');
 const { workerFetch, workerJson } = require('./worker-fetch.cjs');
 
 const DEFAULTS = Object.freeze({
-  throttleMs: 15_000,
+  throttleMs: 3000,
+  urgentFloorMs: 2000,
   intervalMs: 60_000,
   waitMs: 4000,
   closeWaitMs: 5000,
   maxReportsPerPass: 50,
+  passBudgetMs: 120_000,
+  sweepConcurrency: 3,
+  retryBaseMs: 60_000,
+  retryMaxMs: 60 * 60_000,
+  quotaRetryMs: 10 * 60_000,
+  quotaProbesPerPass: 5,
+  uploadWatchMs: 10 * 60_000,
   maxManifestEntries: 10_000,
   maxArtifactBytes: 32 * 1024 * 1024,
-  manifestBytes: 4 * 1024 * 1024,
+  manifestBytes: 8 * 1024 * 1024,
   reportBytes: 16 * 1024 * 1024,
   timeoutMs: 30_000,
 });
+/** The "unpublished" notice: at most this many entries, titles and reasons at most this long. */
+const UNPUBLISHED = Object.freeze({ entries: 20, title: 200, reason: 300 });
+const QUOTA_CODE = 'library_quota_exceeded';
+/** Quotas no new report can fit while they are full (each report counts one against them). */
+const COUNT_QUOTAS = new Set(['ownerReports', 'scopeReports']);
+/** Upload states that change again soon: a refresh waits for a pass that may bring the next one. */
+const UPLOAD_IN_FLIGHT = new Set(['pending', 'uploading']);
+/** Refusals the owner is not told about: AVIT batch reports are kept only in ServiceNow on purpose. */
+const SILENT_CODES = new Set(['library_report_avit']);
 
 /** Settles with work, or after ms when work is slower; the timer never outlives the race. */
 async function atMost(work, ms) {
@@ -45,17 +68,19 @@ function changedWhileCopied(message) {
   return Object.assign(new Error(message), { code: 'worker_changed' });
 }
 
+/**
+ * The manifest as Map<id, { version, title }>; title is '' from a worker that sends none. The version
+ * is read as the library stores a report's (line(), 128 characters). The map lasts one pass: what a
+ * refusal or failure keeps of an entry for later passes is copied then (remember).
+ */
 function manifestEntries(value, max) {
   if (!value || typeof value !== 'object' || !Array.isArray(value.reports))
     throw new LibraryRejection('The profile sent an invalid report manifest');
   const entries = new Map();
   for (const item of value.reports.slice(0, max)) {
-    const version =
-      typeof item?.version === 'string' || typeof item?.version === 'number'
-        ? String(item.version).slice(0, 128)
-        : '';
+    const version = line(item?.version, 128);
     if (typeof item?.id === 'string' && REPORT_ID.test(item.id) && version)
-      entries.set(item.id, version);
+      entries.set(item.id, { version, title: line(item.title, UNPUBLISHED.title) });
   }
   return entries;
 }
@@ -74,20 +99,61 @@ function artifactMetadata(value, format) {
   return { size: entry.size, sha256: entry.sha256 || null };
 }
 
+/** "Your profile did not answer" → "your profile did not answer", for the middle of a sentence. */
+const lowerFirst = text => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
+ * A refusal's reason for its owner: as the library gave it for a report it does not hold, and as
+ * "Not updated: …" for a new version of one it holds (the library still lists the earlier version).
+ */
+function refusalReason(refusal) {
+  if (!refusal.held) return refusal.reason;
+  return `Not updated: ${lowerFirst(refusal.reason.replace(/^Not published:\s*/, ''))}`;
+}
+
 /**
  * Copies signed-in members' reports from their profile workers into the shared report library.
  *
- * The gateway pulls (workers cannot reach it): GET /internal/library/manifest lists { id, version };
- * each report whose version the library does not hold is fetched with its files and upserted with
- * the scope and owner of the gateway's session user, never anything the worker says about either.
+ * The gateway pulls (workers cannot reach it): GET /internal/library/manifest lists { id, version,
+ * title }; each report whose version the library does not hold is fetched with its files and
+ * upserted with the scope and owner of the gateway's session user, never anything the worker says
+ * about either.
  *
  * - A worker is never started to sync: workers.leaseIfReady(userId) leases only a running one.
  * - Syncs of one member run one at a time; refresh() (before list, findings and facets) starts at
- *   most one every throttleMs per member and waits at most waitMs for it.
- * - start() syncs every running worker each intervalMs; beforeRetire(user, worker) syncs a worker that
- *   is about to be retired for idleness.
- * - Reports a worker sends that are refused (invalid, too large, AVIT, another member's id) are
- *   remembered per version and not fetched again.
+ *   most one every throttleMs per member and waits at most waitMs for it. A refresh the throttle
+ *   turns away schedules one trailing pass at the end of the window, so the library catches up with
+ *   the worker a few seconds after the member's last request. While a report of the member has a
+ *   ServiceNow upload in flight (pending or uploading, first seen at most uploadWatchMs ago), a
+ *   refresh waits (at most waitMs) for a pass at most urgentFloorMs after the last one, so the
+ *   answer that follows a change of upload status carries it. refresh(user, { urgent }) is for a
+ *   request that names a report the library does not hold yet: after any pass in flight it starts
+ *   one more, at most one every urgentFloorMs per member.
+ * - start() syncs every running worker each intervalMs, sweepConcurrency members at a time;
+ *   beforeRetire(user, worker) syncs a worker that is about to be retired for idleness. Only an idle
+ *   retirement runs it: a worker retired to make room for another member (capacity) is not synced
+ *   first, and its reports are published once the member's profile runs again (their next sign-in).
+ *   One pass of one member takes at most maxReportsPerPass reports and about passBudgetMs; the rest
+ *   wait for the next pass. A member whose pass is still running when the next sweep comes is not
+ *   queued again, so a slow worker holds one lane for at most passBudgetMs while the others go on
+ *   every intervalMs.
+ * - What the sync keeps between passes (ids, titles, versions and reasons of refused, failing and
+ *   uploading reports) is bounded text of its own (library-model.cjs ownLine and ownCopy), never a
+ *   view into a worker's answer.
+ * - A report version the library refuses (invalid, too large, over a quota, data the database
+ *   cannot store, another member's id, AVIT) is remembered per scope and version and not fetched
+ *   again; a quota refusal is retried after quotaRetryMs or after a report of that scope is deleted
+ *   (released). While a member or the library is at its report-count quota, reports the library
+ *   does not hold yet are not fetched at all (none could fit); updates of reports it holds still
+ *   are. A byte or finding quota refuses only the report that does not fit: smaller ones listed
+ *   after it are still fetched and published, at most quotaProbesPerPass new reports a pass until
+ *   quotaRetryMs has passed or a report of the scope is deleted (the rest wait for the next pass),
+ *   so a worker cannot make the gateway download report after report that cannot fit.
+ * - A version that fails (timeout, bad answer, a file that changed while it was copied) is retried by
+ *   the next pass, then after retryBaseMs, doubling up to retryMaxMs.
+ * - unpublished(user) lists the signed-in member's own refused and repeatedly failing reports: "Not
+ *   published: …" for a report the library does not hold, "Not updated: …" for a new version of one
+ *   it holds (it still lists the earlier version).
  * - Every failure is logged with the member's profile id and the report id, never a path or token.
  */
 function createLibrarySync({
@@ -107,9 +173,12 @@ function createLibrarySync({
     typeof workers?.leaseIfReady === 'function' && typeof workers.runningIds === 'function';
   const members = new Map();
   const controller = new AbortController();
+  /** The periodic sweep: members waiting for a lane ({ id, done }), and id → its sweep's promise. */
+  const queue = [];
+  const swept = new Map();
   let timer = null,
     closed = false,
-    sweeping = null;
+    lanes = 0;
 
   function member(id) {
     let entry = members.get(id);
@@ -117,8 +186,26 @@ function createLibrarySync({
       entry = {
         chain: Promise.resolve(),
         lastStarted: -Infinity,
+        lastUrgent: -Infinity,
         pending: null,
+        /**
+         * id → { scope, version, title, reason, code, held, at, retryAt } (retryAt null: for good;
+         * held: the library holds an earlier version).
+         */
         refused: new Map(),
+        /** id → { scope, version, title, reason, count, held, at, retryAt }. */
+        failures: new Map(),
+        /**
+         * { scope, until, error } while the member or scope is at a report-count quota (error: the
+         * refusal), so no new report can fit.
+         */
+        quotaFull: null,
+        /** { scope, until } after a byte or finding quota refused a report of the member. */
+        quotaTight: null,
+        /** id → { scope, since } of reports whose published version has an upload in flight. */
+        inFlight: new Map(),
+        /** The trailing pass waiting for its time, joined by refreshes until it starts. */
+        soon: null,
       };
       members.set(id, entry);
     }
@@ -135,10 +222,26 @@ function createLibrarySync({
 
   const request = { signal: controller.signal, timeoutMs: settings.timeoutMs };
 
-  async function publishOne(user, scope, owner, worker, id, version, entry) {
+  function tooLarge() {
+    return new LibraryRejection(
+      `Not published: the report is too large for the library (its findings come to more than ${sizeText(settings.reportBytes)}). It stays in your own Workbench; import the scan in smaller parts to share it.`,
+      'library_report_too_large',
+    );
+  }
+
+  async function publishOne(context, worker, id, version, entry, call) {
+    const { user, scope, owner } = context;
     const base = `/internal/library/report/${encodeURIComponent(id)}`;
-    const payload = await fetchJson(worker, base, { ...request, maxBytes: settings.reportBytes });
+    let payload;
+    try {
+      payload = await fetchJson(worker, base, { ...call(), maxBytes: settings.reportBytes });
+    } catch (error) {
+      // Larger than the library takes: the same version would be too large on every pass.
+      if (error.code === 'worker_response_too_large') throw tooLarge();
+      throw error;
+    }
     const report = normalizePublishedReport(payload?.report, id);
+    context.title ||= ownLine(report.title, UNPUBLISHED.title);
     const artifacts = {};
     for (const format of FORMATS) {
       const described = artifactMetadata(payload?.artifacts, format);
@@ -158,7 +261,7 @@ function createLibrarySync({
       let file;
       try {
         file = await fetchBinary(worker, `${base}/${format}`, {
-          ...request,
+          ...call(),
           maxBytes: Math.max(1, described.size),
         });
       } catch (error) {
@@ -177,7 +280,87 @@ function createLibrarySync({
     }
     const result = await library.upsert(scope, owner, report, artifacts);
     entry.refused.delete(id);
+    entry.failures.delete(id);
+    if (result.status === 'published' && UPLOAD_IN_FLIGHT.has(report.upload?.state)) {
+      const watched = entry.inFlight.get(id);
+      entry.inFlight.set(ownCopy(id), {
+        scope,
+        since: watched?.scope === scope ? watched.since : now(),
+      });
+    } else entry.inFlight.delete(id);
     return { ...result, version };
+  }
+
+  /**
+   * What a refusal or failure keeps of report id's version (item: its manifest entry with held, whether
+   * the library holds an earlier version) and of the error: strings of their own, so an entry kept
+   * pass after pass never holds a worker's answer.
+   */
+  function remember(map, scope, item, title, error, fields) {
+    map.set(ownCopy(item.id), {
+      scope,
+      version: ownCopy(item.version),
+      title: ownLine(title, UNPUBLISHED.title),
+      reason: ownLine(error.message, UNPUBLISHED.reason),
+      held: item.held === true,
+      at: now(),
+      ...fields,
+    });
+  }
+
+  /** Remembers that the version of report item.id was refused (until retryAt, or for good when null). */
+  function refuse(entry, scope, item, title, error, retryAt = null) {
+    entry.failures.delete(item.id);
+    entry.inFlight.delete(item.id);
+    remember(entry.refused, scope, item, title, error, { code: error.code, retryAt });
+  }
+
+  /** Counts a failure of the version of report item.id and sets when the next pass may try it again. */
+  function fail(entry, scope, item, title, error) {
+    const previous = entry.failures.get(item.id);
+    const count =
+      previous?.scope === scope && previous.version === item.version ? previous.count + 1 : 1;
+    // The first failure is retried by the next pass; each further one waits twice as long.
+    const wait =
+      count < 2 ? 0 : Math.min(settings.retryMaxMs, settings.retryBaseMs * 2 ** (count - 2));
+    // A quota refusal that was due again and failed this time is now a failure, not both.
+    entry.refused.delete(item.id);
+    remember(entry.failures, scope, item, title, error, { count, retryAt: now() + wait });
+  }
+
+  /** Whether version of report id stays refused now (a due quota refusal is tried again). */
+  function stillRefused(entry, scope, id, version) {
+    const refusal = entry.refused.get(id);
+    if (!refusal) return false;
+    if (refusal.scope !== scope || refusal.version !== version) {
+      entry.refused.delete(id);
+      return false;
+    }
+    return refusal.retryAt === null || now() < refusal.retryAt;
+  }
+
+  /** Whether version of report id failed recently enough to wait for a later pass. */
+  function backingOff(entry, scope, id, version) {
+    const failure = entry.failures.get(id);
+    if (!failure) return false;
+    if (failure.scope !== scope || failure.version !== version) {
+      entry.failures.delete(id);
+      return false;
+    }
+    return now() < failure.retryAt;
+  }
+
+  /**
+   * Forgets refusals, failures and uploads in flight of reports the worker no longer lists or of
+   * another scope.
+   */
+  function forgetGone(entry, scope, manifest) {
+    for (const records of [entry.refused, entry.failures, entry.inFlight])
+      for (const [id, record] of records)
+        if (record.scope !== scope || !manifest.has(id)) records.delete(id);
+    for (const name of ['quotaFull', 'quotaTight'])
+      if (entry[name] && (entry[name].scope !== scope || now() >= entry[name].until))
+        entry[name] = null;
   }
 
   /** One sync pass of user's worker. The caller holds the worker's lease (or the retirement slot). */
@@ -187,11 +370,17 @@ function createLibrarySync({
     const scope = libraryScope(user);
     const owner = libraryOwner(user);
     const entry = member(user.id);
+    // Each worker call is bounded by its own timeout and by what is left of the pass.
+    const deadline = now() + settings.passBudgetMs;
+    const call = () => ({
+      signal: controller.signal,
+      timeoutMs: Math.min(settings.timeoutMs, Math.max(1000, deadline - now())),
+    });
     let manifest;
     try {
       manifest = manifestEntries(
         await fetchJson(worker, '/internal/library/manifest', {
-          ...request,
+          ...call(),
           maxBytes: settings.manifestBytes,
         }),
         settings.maxManifestEntries,
@@ -201,22 +390,42 @@ function createLibrarySync({
       if (error.code === 'worker_not_found') return { ...outcome, skipped: 'unsupported' };
       throw error;
     }
+    forgetGone(entry, scope, manifest);
     const known = await library.versions(scope, user.id);
     const changed = [];
-    for (const [id, version] of manifest) {
+    for (const [id, item] of manifest) {
       const held = known.get(id);
-      if (held === version || held === 'deleted') outcome.unchanged++;
-      else if (entry.refused.get(id) === version) outcome.refused++;
-      else changed.push([id, version]);
+      if (held === item.version || held === 'deleted') {
+        entry.refused.delete(id);
+        entry.failures.delete(id);
+        if (held === 'deleted') entry.inFlight.delete(id);
+        outcome.unchanged++;
+      } else if (stillRefused(entry, scope, id, item.version)) outcome.refused++;
+      else if (backingOff(entry, scope, id, item.version)) outcome.deferred++;
+      else changed.push({ id, ...item, held: held !== undefined });
     }
-    for (const [index, [id, version]] of changed.entries()) {
+    let probes = 0;
+    for (const [index, item] of changed.entries()) {
       if (closed || controller.signal.aborted) break;
-      if (index >= settings.maxReportsPerPass) {
-        outcome.deferred = changed.length - index;
+      if (index >= settings.maxReportsPerPass || now() >= deadline) {
+        outcome.deferred += changed.length - index;
         break;
       }
+      const { id, version } = item;
+      // At a report-count quota: a report the library does not hold yet would only be refused again.
+      if (!item.held && entry.quotaFull) {
+        refuse(entry, scope, item, item.title, entry.quotaFull.error, entry.quotaFull.until);
+        outcome.refused++;
+        continue;
+      }
+      // Near a byte or finding quota: a few new reports a pass are tried, the rest wait.
+      if (!item.held && entry.quotaTight && probes++ >= settings.quotaProbesPerPass) {
+        outcome.deferred++;
+        continue;
+      }
+      const context = { user, scope, owner, title: item.title };
       try {
-        const result = await publishOne(user, scope, owner, worker, id, version, entry);
+        const result = await publishOne(context, worker, id, version, entry, call);
         if (result.status === 'published') outcome.published++;
         else outcome.unchanged++;
       } catch (error) {
@@ -226,14 +435,27 @@ function createLibrarySync({
           outcome.unchanged++;
           continue;
         }
+        // A data error (SQLSTATE class 22) is this report's, not a database outage.
+        const refusal = error.rejected ? error : isDataError(error) ? dataRejection(error) : null;
         // A library (database) failure ends the pass: the next pass retries every report.
-        if (!error.rejected && !String(error.code || '').startsWith('worker_')) throw error;
-        if (error.rejected) {
-          entry.refused.set(id, version);
+        if (!refusal && !String(error.code || '').startsWith('worker_')) throw error;
+        if (refusal?.code === QUOTA_CODE) {
+          const until = now() + settings.quotaRetryMs;
+          // No new report fits a full report-count quota; a smaller one may fit a byte or finding
+          // quota, so only this report waits.
+          if (COUNT_QUOTAS.has(refusal.quota)) entry.quotaFull = { scope, until, error: refusal };
+          else entry.quotaTight = { scope, until };
+          refuse(entry, scope, item, context.title, refusal, until);
           outcome.refused++;
-        } else outcome.failed++;
+        } else if (refusal) {
+          refuse(entry, scope, item, context.title, refusal);
+          outcome.refused++;
+        } else {
+          fail(entry, scope, item, context.title, error);
+          outcome.failed++;
+        }
         log(
-          `Report library: report ${id} of profile ${user.id} was not published: ${error.message}`,
+          `Report library: report ${id} of profile ${user.id} was not published: ${(refusal || error).message}`,
         );
       }
     }
@@ -277,25 +499,171 @@ function createLibrarySync({
     return run;
   }
 
-  /** Before a list answer: sync the session user's running worker, waiting at most waitMs. */
-  async function refresh(user) {
-    if (!supported || closed || !user?.id) return;
-    await atMost(syncMember(user.id, user), settings.waitMs);
+  /**
+   * For a request that names a report the library does not hold yet: once the pass in flight (which
+   * may have read the manifest before the report existed) ends, one more pass, at most one every
+   * urgentFloorMs, so such requests cannot hammer the worker.
+   */
+  async function syncUrgently(user) {
+    const entry = member(user.id);
+    if (entry.pending) await entry.pending;
+    if (closed || now() - entry.lastUrgent < settings.urgentFloorMs)
+      return entry.pending || { skipped: 'throttled' };
+    entry.lastUrgent = now();
+    return syncMember(user.id, user, { force: true });
   }
 
-  /** Syncs every running worker, one member after another. */
+  /** Resolves after ms (at once when ms <= 0), or as soon as the sync is closed. */
+  function pause(ms) {
+    if (!(ms > 0) || closed) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      controller.signal.addEventListener('abort', done);
+    });
+  }
+
+  /**
+   * One pass of the member's worker once any pass in flight has ended and floorMs has passed since
+   * the last one started; every caller until it starts joins it, so the worker is read at most once
+   * per floorMs however many requests come.
+   */
+  function syncSoon(user, floorMs) {
+    const entry = member(user.id);
+    if (!entry.soon) {
+      const soon = (async () => {
+        try {
+          if (entry.pending) await entry.pending;
+          await pause(entry.lastStarted + floorMs - now());
+        } finally {
+          if (entry.soon === soon) entry.soon = null;
+        }
+        return syncMember(user.id, user, { force: true });
+      })();
+      entry.soon = soon;
+    }
+    return entry.soon;
+  }
+
+  /** Whether a report of the member had an upload in flight at its last pass, recently enough. */
+  function watchingUpload(entry) {
+    for (const watched of entry.inFlight.values())
+      if (now() - watched.since < settings.uploadWatchMs) return true;
+    return false;
+  }
+
+  /**
+   * Before an answer: sync the session user's running worker, waiting at most waitMs. urgent: the
+   * request names a report the library does not hold yet (see syncUrgently). While an upload of the
+   * member is in flight the answer waits for a pass at most urgentFloorMs after the last one; a
+   * throttled refresh otherwise answers at once and leaves a trailing pass for the end of the window.
+   */
+  async function refresh(user, { urgent = false } = {}) {
+    if (!supported || closed || !user?.id) return;
+    const entry = member(user.id);
+    let work;
+    if (urgent) work = syncUrgently(user);
+    else if (watchingUpload(entry)) work = syncSoon(user, settings.urgentFloorMs);
+    else if (!entry.pending && now() - entry.lastStarted < settings.throttleMs) {
+      // Throttled: answer from the library as it is; the trailing pass catches up after the window.
+      syncSoon(user, settings.throttleMs).catch(() => {});
+      return;
+    } else work = syncMember(user.id, user);
+    await atMost(work, settings.waitMs);
+  }
+
+  /** Takes members off the sweep queue one at a time until it is empty (or the sync is closed). */
+  async function sweepLane() {
+    try {
+      while (!closed && queue.length) {
+        const { id, done } = queue.shift();
+        try {
+          await syncMember(id);
+        } finally {
+          swept.delete(id);
+          done();
+        }
+      }
+    } finally {
+      lanes--;
+    }
+  }
+
+  /**
+   * Syncs every running worker, sweepConcurrency members at a time; resolves once each has been
+   * synced. A member still queued or syncing from an earlier sweep is not queued again (this sweep
+   * waits for that sync), so a member whose pass takes its whole budget holds one lane, never the
+   * next sweep: the other lanes keep syncing everyone else every intervalMs.
+   */
   function syncRunning() {
     if (!supported || closed) return Promise.resolve();
-    if (!sweeping)
-      sweeping = (async () => {
-        for (const id of workers.runningIds()) {
-          if (closed) break;
-          await syncMember(id);
-        }
-      })().finally(() => {
-        sweeping = null;
-      });
-    return sweeping;
+    const runs = [];
+    for (const id of workers.runningIds()) {
+      let run = swept.get(id);
+      if (!run) {
+        run = new Promise(done => queue.push({ id, done }));
+        swept.set(id, run);
+      }
+      runs.push(run);
+    }
+    while (lanes < Math.max(1, settings.sweepConcurrency) && queue.length) {
+      lanes++;
+      sweepLane().catch(error => log(`Report library: the periodic sync failed: ${error.message}`));
+    }
+    return Promise.all(runs).then(() => {});
+  }
+
+  /**
+   * The signed-in member's own reports the library refused or could not copy repeatedly, newest
+   * first: [{ id, title, reason }], at most 20. Never another member's. The reason of a new version
+   * of a report the library holds says "Not updated" (refusalReason), not "Not published".
+   */
+  function unpublished(user) {
+    const entry = typeof user?.id === 'string' ? members.get(user.id) : null;
+    if (!entry) return [];
+    let scope;
+    try {
+      scope = libraryScope(user);
+    } catch {
+      return [];
+    }
+    const items = [];
+    for (const [id, refusal] of entry.refused)
+      if (refusal.scope === scope && !SILENT_CODES.has(refusal.code))
+        items.push({ id, title: refusal.title, reason: refusalReason(refusal), at: refusal.at });
+    for (const [id, failure] of entry.failures)
+      if (failure.scope === scope && failure.count >= 2)
+        items.push({
+          id,
+          title: failure.title,
+          reason: `${failure.held ? 'Not updated' : 'Not published'} yet: ${lowerFirst(failure.reason)}. The library tries again later.`,
+          at: failure.at,
+        });
+    return items
+      .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, UNPUBLISHED.entries)
+      .map(({ id, title, reason }) => ({
+        id,
+        title: line(title, UNPUBLISHED.title) || 'Untitled report',
+        reason: line(reason, UNPUBLISHED.reason),
+      }));
+  }
+
+  /**
+   * A report of scope was deleted: every member over a quota there publishes again at their next
+   * sync instead of waiting for quotaRetryMs.
+   */
+  function released(scope) {
+    for (const entry of members.values()) {
+      if (entry.quotaFull?.scope === scope) entry.quotaFull = null;
+      if (entry.quotaTight?.scope === scope) entry.quotaTight = null;
+      for (const refusal of entry.refused.values())
+        if (refusal.scope === scope && refusal.code === QUOTA_CODE) refusal.retryAt = -Infinity;
+    }
   }
 
   /**
@@ -352,13 +720,29 @@ function createLibrarySync({
     closed = true;
     if (timer) clearInterval(timer);
     controller.abort();
+    // Members still waiting for a sweep lane are not synced; their sweep settles now.
+    for (const { id, done } of queue.splice(0)) {
+      swept.delete(id);
+      done();
+    }
     await atMost(
       Promise.allSettled([...members.values()].map(entry => entry.chain)),
       settings.closeWaitMs,
     );
   }
 
-  return { refresh, syncMember, syncRunning, syncWorker, beforeRetire, deleteLocal, start, close };
+  return {
+    refresh,
+    syncMember,
+    syncRunning,
+    syncWorker,
+    beforeRetire,
+    deleteLocal,
+    unpublished,
+    released,
+    start,
+    close,
+  };
 }
 
-module.exports = { createLibrarySync, SYNC_DEFAULTS: DEFAULTS };
+module.exports = { createLibrarySync, SYNC_DEFAULTS: DEFAULTS, UNPUBLISHED };

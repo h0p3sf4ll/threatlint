@@ -16,13 +16,16 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { createDatabase } = require('../lib/data/database.cjs');
 const { MIGRATIONS } = require('../lib/data/migrations.cjs');
-const { createPgReportLibrary } = require('../lib/data/report-library-pg.cjs');
+const { createPgReportLibrary, USAGE_QUERY } = require('../lib/data/report-library-pg.cjs');
+const model = require('../lib/data/library-model.cjs');
 const {
   runLibraryConformance,
   publishedReport,
   files,
   ACME,
   ALICE,
+  BOB,
+  NO_REPORT_FILTERS,
 } = require('./helpers/library-conformance.cjs');
 
 const URL_TEXT = process.env.THREATLINT_TEST_DATABASE_URL || '';
@@ -79,6 +82,7 @@ describe('Feature: the gateway database on PostgreSQL', { skip: SKIP }, () => {
       tables.rows.map(row => row.table_name),
       [
         'documents',
+        'documents_imports',
         'library_artifacts',
         'library_findings',
         'library_reports',
@@ -118,6 +122,80 @@ describe('Feature: the gateway database on PostgreSQL', { skip: SKIP }, () => {
     assert.equal((await db.query('SELECT count(*) AS n FROM documents', [])).rows[0].n, '0');
   });
 
+  it('Scenario: Given a library one report short of its quota when two members publish at the same moment then the scope lock lets exactly one in', async t => {
+    const { db } = await schemaDatabase(t);
+    await db.migrate();
+    const library = createPgReportLibrary({ db, quotas: { scopeReports: 2 } });
+    await library.upsert(ACME, ALICE, publishedReport(), files());
+    const outcomes = await Promise.allSettled([
+      library.upsert(ACME, ALICE, publishedReport(), files()),
+      library.upsert(ACME, BOB, publishedReport(), files()),
+    ]);
+    assert.deepEqual(outcomes.map(outcome => outcome.status).sort(), ['fulfilled', 'rejected']);
+    const refused = outcomes.find(outcome => outcome.status === 'rejected').reason;
+    assert.equal(refused.code, 'library_quota_exceeded');
+    assert.equal(refused.quota, 'scopeReports');
+    assert.equal((await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 2);
+  });
+
+  it('Scenario: Given stored reports when the usage query measures them then the stored bytes of each report equal its files plus reportTextBytes, so both repositories count alike', async t => {
+    const { db } = await schemaDatabase(t);
+    await db.migrate();
+    const library = createPgReportLibrary({ db });
+    const report = publishedReport({
+      title: 'Revue de sécurité 😀',
+      conversionNote: 'Converted "as is" \\ with notes',
+      quality: { status: 'needs-review', issues: ['Ünïcode issue', 'Second'], note: 'Note' },
+      upload: {
+        target: 'servicenow',
+        state: 'succeeded',
+        message: 'Uploaded to ISST1, but the summary could not be attached.',
+        finishedAt: 1_765_400_000_000,
+        records: [
+          {
+            number: 'ISST1',
+            state: 'succeeded',
+            url: 'https://contoso.example/x?y=1',
+            warning: 'The summary could not be attached (HTTP 403).',
+          },
+        ],
+      },
+    });
+    const md = Buffer.from('# Revue\n');
+    await library.upsert(ACME, ALICE, report, { ...files(), md });
+    const expected =
+      model.reportTextBytes(model.normalizePublishedReport(report)) +
+      md.length +
+      files().pdf.length;
+    // The usage of the scope with another report id left out: exactly this report.
+    const usage = await db.query(USAGE_QUERY, [ACME, ALICE.id, 'none']);
+    assert.equal(Number(usage.rows[0].owner_bytes), expected);
+    assert.equal(Number(usage.rows[0].scope_bytes), expected);
+  });
+
+  it('Scenario: Given a deleted report when its row is read then it keeps no summary, quality notes, conversion note, upload or local reference', async t => {
+    const { db } = await schemaDatabase(t);
+    await db.migrate();
+    const library = createPgReportLibrary({ db });
+    const report = publishedReport({
+      conversionNote: 'Sensitive note',
+      quality: { status: 'needs-review', issues: ['Sensitive issue'], note: 'Sensitive' },
+    });
+    await library.upsert(ACME, ALICE, report, files());
+    await library.remove(ACME, report.id, { id: ALICE.id });
+    const { rows } = await db.query(
+      'SELECT summary, quality, conversion_note, upload, local FROM library_reports WHERE id = $1',
+      [report.id],
+    );
+    assert.deepEqual(rows[0], {
+      summary: '',
+      quality: {},
+      conversion_note: '',
+      upload: null,
+      local: null,
+    });
+  });
+
   it('Scenario: Given a stored artifact when it is read back then the bytes are identical, NUL and high bytes included', async t => {
     const { db } = await schemaDatabase(t);
     await db.migrate();
@@ -136,10 +214,10 @@ describe(
     runLibraryConformance({
       describe,
       it,
-      create: async t => {
+      create: async (t, options = {}) => {
         const { db } = await schemaDatabase(t);
         await db.migrate();
-        return createPgReportLibrary({ db });
+        return createPgReportLibrary({ db, ...options });
       },
     });
   },

@@ -14,6 +14,8 @@
  *   report, then shapes it;
  * - libraryRecord is the record every answer is made from. A local report has no owner and is always
  *   the viewer's own; a shared report is the viewer's own when its owner is the viewer;
+ * - the quotas both gateway repositories enforce (reports, stored bytes and findings per owner and per
+ *   scope) and the refusal of a report that would exceed one;
  * - the browser query filters, matching, order, paging, facets, download names and the
  *   LibraryReport / LibraryFinding / reader answers.
  */
@@ -42,6 +44,8 @@ const LIMITS = Object.freeze({
   evidence: 50,
   issues: 200,
   records: 50,
+  /** The links, messages and warnings of one upload's records together. */
+  uploadText: 8000,
   body: 200_000,
   summary: 8000,
   text: 500,
@@ -51,6 +55,34 @@ const LIMITS = Object.freeze({
   defaultPage: 50,
   maxPage: 200,
 });
+/**
+ * How much one member (owner) and one library (scope) may keep: live reports, the bytes they take
+ * (their files, Markdown, PDF and Word, plus the text the library stores for them: findings with
+ * their bodies and evidence, summary, quality notes and upload; see reportTextBytes) and their
+ * findings. Both repositories enforce them inside the same serialized or transactional upsert; a
+ * report that would pass one is refused with library_quota_exceeded (a new version of a report the
+ * library holds as quotaRefusal says: see UPDATE_ALLOWANCE). Deleted reports count for nothing.
+ * createFileReportLibrary and createPgReportLibrary take { quotas } to change any of them.
+ */
+const QUOTAS = Object.freeze({
+  ownerReports: 2000,
+  ownerBytes: 2 * 1024 ** 3,
+  ownerFindings: 100_000,
+  scopeReports: 20_000,
+  scopeBytes: 20 * 1024 ** 3,
+  scopeFindings: 500_000,
+});
+/**
+ * A new version of a report the library already holds that adds no findings and grows it by at most
+ * growth bytes (more than any change of its ServiceNow upload can add: LIMITS.uploadText characters
+ * of links, messages and warnings, LIMITS.records record numbers and a 1,000-character line) is a
+ * minor update. It may take its owner and its library past a byte quota (QUOTAS ownerBytes and
+ * scopeBytes) or a memory bound (report-library-file.cjs) by up to a headroom of that bound, so the
+ * outcome of an upload still reaches the library of a member at their bound: their new reports stop
+ * at the bound, and what minor updates add past it stays within the headroom. A version that does
+ * not grow the report (in bytes, findings or reports) is never refused.
+ */
+const UPDATE_ALLOWANCE = Object.freeze({ growth: 64 * 1024, headroom: 1 / 16 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ORGANIZATION_ID = /^org_[A-Za-z0-9]{1,128}$/;
 /** A report id as a worker issues it (a UUID today): no dot, slash or other path character. */
@@ -104,26 +136,65 @@ function assertScope(scope) {
 
 // ── Text ─────────────────────────────────────────────────────────────────────
 
-/** One line of display text: control characters become spaces, whitespace collapses, max chars. */
+/**
+ * A string of its own with the characters of value, which must be well-formed (the UTF-8 round trip
+ * is then exact). V8 may keep a cut, trimmed or matched part of a string as a view into the whole
+ * original, so the few hundred characters the gateway keeps of a worker's field (in a cached record,
+ * or a remembered refusal or failure) would keep the whole field, up to the 16 MiB answer, in memory.
+ * A string under 13 characters is always a copy already. Only the gateway's ingestion pays for it
+ * (normalizePublishedReport, ownLine): the local library shapes its own reports, whose strings it
+ * holds anyway, with plain line() and text().
+ */
+function ownCopy(value) {
+  return value.length < 13 ? value : Buffer.from(value, 'utf8').toString('utf8');
+}
+
+/**
+ * value with every string a string of its own (ownCopy) and every array and object copied: what
+ * the gateway keeps of a shaped report from a worker. Keys are the shape's own names.
+ */
+function ownStrings(value) {
+  if (typeof value === 'string') return ownCopy(value);
+  if (Array.isArray(value)) return value.map(ownStrings);
+  if (!value || typeof value !== 'object') return value;
+  const copy = {};
+  for (const [key, item] of Object.entries(value)) copy[key] = ownStrings(item);
+  return copy;
+}
+
+/**
+ * One line of display text: control characters become spaces, whitespace collapses, max chars. The
+ * result is well-formed UTF-16: an unpaired surrogate (from a JSON \ud800 escape, or a pair cut by
+ * the length limit) becomes U+FFFD, so every repository can store it (PostgreSQL refuses it in jsonb).
+ * It may be a view into value: text the gateway keeps from a worker goes through ownLine instead.
+ */
 function line(value, max = LIMITS.text) {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
   return String(value)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, max);
+    .slice(0, max)
+    .toWellFormed();
 }
+
+/** line() as a string of its own (ownCopy), never a view into value: for text the gateway keeps. */
+const ownLine = (value, max) => ownCopy(line(value, max));
 
 /** line() of a string only: a number or anything else is no text. */
 const stringLine = (value, max) => (typeof value === 'string' ? line(value, max) : '');
 
-/** Multi-line text (Markdown): NUL and other control characters except tab and newline removed. */
+/**
+ * Multi-line text (Markdown): NUL and other control characters except tab and newline removed, and
+ * well-formed like line() (and like it, possibly a view into value).
+ */
 function text(value, max) {
   if (typeof value !== 'string') return '';
   return value
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
-    .slice(0, max);
+    .slice(0, max)
+    .toWellFormed();
 }
 
 function safeInteger(value) {
@@ -174,27 +245,47 @@ function findingLocation(finding) {
 
 /**
  * The ServiceNow upload of a report as the library shows it: only https record links without
- * credentials, valid record numbers and known states; null when there is no valid upload.
+ * credentials, valid record numbers and known states, and a record's optional warning (at most 500
+ * characters); null when there is no valid upload. The links, messages and warnings of all records
+ * together keep at most LIMITS.uploadText characters, so every library record stays small enough to
+ * list from memory. Warnings come first (they are what tells a partial upload from a full one, also
+ * in an upload to many records); links and messages share what is left, in record order, and records
+ * past that keep their number, state and warning only.
  */
 function normalizeUpload(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.target !== undefined && value.target !== 'servicenow') return null;
   if (!UPLOAD_STATES.includes(value.state)) return null;
-  const records = (Array.isArray(value.records) ? value.records : [])
+  let budget = LIMITS.uploadText;
+  const valid = (Array.isArray(value.records) ? value.records : [])
     .slice(0, LIMITS.records)
     .map(record => {
       const number = line(record?.number, 40);
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(number)) return null;
-      const url = httpsUrl(record.url);
-      const message = stringLine(record.message, 1000);
-      return {
-        number,
-        state: UPLOAD_STATES.includes(record.state) ? record.state : 'failed',
-        ...(url ? { url } : {}),
-        ...(message ? { message } : {}),
-      };
+      const state = UPLOAD_STATES.includes(record.state) ? record.state : 'failed';
+      // An upload whose report was attached but a later step failed stays succeeded, with a warning.
+      let warning = stringLine(record.warning, 500);
+      if (warning.length > budget) warning = '';
+      budget -= warning.length;
+      return { record, number, state, warning };
     })
     .filter(Boolean);
+  let full = false;
+  const records = valid.map(({ record, number, state, warning }) => {
+    const url = (!full && httpsUrl(record.url)) || '';
+    const message = full ? '' : stringLine(record.message, 1000);
+    const size = url.length + message.length;
+    const kept = !full && size <= budget;
+    if (kept) budget -= size;
+    else full = true;
+    return {
+      number,
+      state,
+      ...(kept && url ? { url } : {}),
+      ...(kept && message ? { message } : {}),
+      ...(warning ? { warning } : {}),
+    };
+  });
   return {
     target: 'servicenow',
     state: value.state,
@@ -314,7 +405,8 @@ function shapePublishedReport(value) {
 
 /**
  * Validates a PublishedReport a worker sent for report expectedId and returns the gateway's copy, with
- * every field bounded and typed. Throws LibraryRejection naming what is wrong.
+ * every field bounded and typed, and every string one of its own (ownStrings): nothing the gateway
+ * keeps of it holds the worker's answer in memory. Throws LibraryRejection naming what is wrong.
  */
 function normalizePublishedReport(value, expectedId) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -335,11 +427,11 @@ function normalizePublishedReport(value, expectedId) {
   if (!Array.isArray(value.findings)) throw new LibraryRejection('The report has no findings list');
   if (value.findings.length > LIMITS.findings)
     throw new LibraryRejection(
-      `The report has ${value.findings.length} findings; the library accepts at most ${LIMITS.findings}`,
+      `Not published: the report has ${value.findings.length} findings; the library accepts at most ${LIMITS.findings}. It stays in your own Workbench; import the scan in smaller parts to share it.`,
       'library_report_too_large',
     );
   if (!line(value.version, 128)) throw new LibraryRejection('The report has no version');
-  return shapePublishedReport(value);
+  return ownStrings(shapePublishedReport(value));
 }
 
 /** Validates artifact bytes: md is required, every format is a Buffer of at most maxBytes. */
@@ -359,6 +451,200 @@ function normalizeArtifacts(artifacts, maxBytes) {
   }
   if (!result.md) throw new LibraryRejection('The report has no Markdown file');
   return result;
+}
+
+// ── Quotas and storage refusals ──────────────────────────────────────────────
+
+/** QUOTAS with the given overrides; each override must be a known quota and a positive whole number. */
+function libraryQuotas(overrides = {}) {
+  const quotas = { ...QUOTAS };
+  for (const [name, value] of Object.entries(overrides || {})) {
+    if (!Object.hasOwn(QUOTAS, name)) throw new TypeError(`Unknown report library quota '${name}'`);
+    if (!Number.isSafeInteger(value) || value < 1)
+      throw new TypeError(`The report library quota ${name} must be a positive whole number`);
+    quotas[name] = value;
+  }
+  return Object.freeze(quotas);
+}
+
+/** A byte count for a message: 2 GiB, 1.5 MiB, 300 bytes. */
+function sizeText(bytes) {
+  for (const [unit, size] of [
+    ['GiB', 1024 ** 3],
+    ['MiB', 1024 ** 2],
+    ['KiB', 1024],
+  ])
+    if (bytes >= size) return `${Number((bytes / size).toFixed(1))} ${unit}`;
+  return `${bytes} bytes`;
+}
+
+/** "1 report", "3 reports". */
+const counted = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const OWN_REMEDY = 'Delete reports you no longer need from the Report library.';
+const SCOPE_REMEDY = 'Ask an administrator or analyst to delete reports that are no longer needed.';
+
+/**
+ * Whether next replacing held (each { bytes, findings }, in one measure) is a minor update
+ * (UPDATE_ALLOWANCE): held is a version the library holds, and next adds no findings and grows it by
+ * at most UPDATE_ALLOWANCE.growth bytes.
+ */
+function minorUpdate(held, next) {
+  return (
+    Boolean(held) &&
+    next.findings <= held.findings &&
+    next.bytes - held.bytes <= UPDATE_ALLOWANCE.growth
+  );
+}
+
+/** How far a minor update may take its owner or library: bound plus its UPDATE_ALLOWANCE headroom. */
+function updateBound(bound) {
+  return bound + Math.floor(bound * UPDATE_ALLOWANCE.headroom);
+}
+
+/**
+ * The refusal (code library_quota_exceeded) of a report version that would take its owner or its
+ * library past a quota, or null. usage is { owner, scope }, each { reports, bytes, findings } of the
+ * other live reports (the version being replaced is not counted); cost is { bytes, findings } of the
+ * new version; held is { bytes, findings } of the owner's live version it replaces, or null for a
+ * report the library does not hold. An update takes no new report, is refused for bytes or findings
+ * only when it grows them, and a minor one (minorUpdate) may use the headroom of the byte quotas
+ * (UPDATE_ALLOWANCE). The refusal names the quota in error.quota.
+ */
+function quotaRefusal(usage, cost, quotas, held = null) {
+  const refuse = (quota, message) =>
+    Object.assign(new LibraryRejection(`Not published: ${message}`, 'library_quota_exceeded'), {
+      quota,
+    });
+  const { owner, scope } = usage;
+  const added = !held;
+  const byteBound = minorUpdate(held, cost) ? updateBound : bound => bound;
+  const growsBytes = added || cost.bytes > held.bytes;
+  const addsFindings = added || cost.findings > held.findings;
+  if (added && owner.reports + 1 > quotas.ownerReports)
+    return refuse(
+      'ownerReports',
+      `you already keep ${counted(owner.reports, 'report')} in the library, the most one member may keep. ${OWN_REMEDY}`,
+    );
+  if (added && scope.reports + 1 > quotas.scopeReports)
+    return refuse(
+      'scopeReports',
+      `the library already holds ${counted(scope.reports, 'report')}, the most it keeps. ${SCOPE_REMEDY}`,
+    );
+  if (growsBytes && owner.bytes + cost.bytes > byteBound(quotas.ownerBytes))
+    return refuse(
+      'ownerBytes',
+      `its files and findings (${sizeText(cost.bytes)}) would take your reports past the ${sizeText(quotas.ownerBytes)} one member may keep. ${OWN_REMEDY}`,
+    );
+  if (growsBytes && scope.bytes + cost.bytes > byteBound(quotas.scopeBytes))
+    return refuse(
+      'scopeBytes',
+      `its files and findings (${sizeText(cost.bytes)}) would take the library past the ${sizeText(quotas.scopeBytes)} it keeps. ${SCOPE_REMEDY}`,
+    );
+  if (addsFindings && owner.findings + cost.findings > quotas.ownerFindings)
+    return refuse(
+      'ownerFindings',
+      `its ${counted(cost.findings, 'finding')} would take your reports past the ${counted(quotas.ownerFindings, 'finding')} one member may keep. ${OWN_REMEDY}`,
+    );
+  if (addsFindings && scope.findings + cost.findings > quotas.scopeFindings)
+    return refuse(
+      'scopeFindings',
+      `its ${counted(cost.findings, 'finding')} would take the library past the ${counted(quotas.scopeFindings, 'finding')} it keeps. ${SCOPE_REMEDY}`,
+    );
+  return null;
+}
+
+/** UTF-8 bytes of a string; 0 for anything else (a missing location, for example). */
+const utf8Bytes = value => (typeof value === 'string' ? Buffer.byteLength(value) : 0);
+
+/**
+ * The UTF-8 bytes of value printed as PostgreSQL prints jsonb (", " between items, ": " after each
+ * key), so both repositories count a report's JSON columns alike.
+ */
+function jsonbBytes(value) {
+  if (Array.isArray(value))
+    return value.reduce(
+      (total, item) => total + jsonbBytes(item),
+      2 + 2 * Math.max(0, value.length - 1),
+    );
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value).filter(([, item]) => item !== undefined);
+    return entries.reduce(
+      (total, [key, item]) => total + utf8Bytes(JSON.stringify(key)) + 2 + jsonbBytes(item),
+      2 + 2 * Math.max(0, entries.length - 1),
+    );
+  }
+  return utf8Bytes(JSON.stringify(value) ?? 'null');
+}
+
+/**
+ * The bytes of text the library stores for a shaped report (or a stored record) besides its files,
+ * in UTF-8 as PostgreSQL measures them (octet_length; jsonb as text): title, label, source label,
+ * workspace, summary, conversion note, quality and upload, and for each finding its id, title,
+ * disposition, rule, CWE, scanner, location, fingerprint, body and evidence. report-library-pg.cjs
+ * USAGE_QUERY sums the same columns.
+ */
+function reportTextBytes(report) {
+  let bytes =
+    utf8Bytes(report.title) +
+    utf8Bytes(report.label) +
+    utf8Bytes(report.sourceLabel) +
+    utf8Bytes(report.workspace) +
+    utf8Bytes(report.summary) +
+    utf8Bytes(report.conversionNote) +
+    jsonbBytes(report.quality ?? {}) +
+    (report.upload ? jsonbBytes(report.upload) : 0);
+  for (const finding of report.findings || [])
+    bytes +=
+      utf8Bytes(finding.id) +
+      utf8Bytes(finding.title) +
+      utf8Bytes(finding.disposition) +
+      utf8Bytes(finding.rule) +
+      utf8Bytes(finding.cwe) +
+      utf8Bytes(finding.scanner) +
+      utf8Bytes(finding.location) +
+      utf8Bytes(finding.fingerprint) +
+      utf8Bytes(finding.body) +
+      jsonbBytes(finding.evidence || []);
+  return bytes;
+}
+
+/**
+ * The refusal of a report that would take a library kept in files (report-library-file.cjs) past the
+ * memory the gateway keeps for it (about maxBytes): quota scopeMemory for the whole library, or
+ * ownerMemory for the share one member's reports may take of it.
+ */
+function memoryRefusal(maxBytes, quota = 'scopeMemory') {
+  const message =
+    quota === 'ownerMemory'
+      ? `Not published: it would take your reports past the ${sizeText(maxBytes)} of report details one member may keep in memory on this server (the library is kept in files). ${OWN_REMEDY} The administrator can also move the library to PostgreSQL.`
+      : `Not published: this library is full on this server (kept in files, it holds about ${sizeText(maxBytes)} of report details in memory). ${SCOPE_REMEDY} The administrator can also move the library to PostgreSQL.`;
+  return Object.assign(new LibraryRejection(message, 'library_quota_exceeded'), { quota });
+}
+
+/**
+ * The quota cost of a shaped report and its validated files: { bytes, findings }, where bytes are
+ * those of its files plus reportTextBytes.
+ */
+function reportCost(published, files) {
+  return {
+    bytes:
+      Object.values(files).reduce((total, content) => total + content.length, 0) +
+      reportTextBytes(published),
+    findings: published.findings.length,
+  };
+}
+
+/** Whether a database error is a data error (SQLSTATE class 22): this report's data, not an outage. */
+function isDataError(error) {
+  return /^22[0-9A-Z]{3}$/.test(String(error?.code || ''));
+}
+
+/** The refusal of a report version whose data the library database refused (SQLSTATE class 22). */
+function dataRejection(error) {
+  return new LibraryRejection(
+    `Not published: the library could not store this report's data (database error ${error.code}). Run the review again; if it keeps failing, ask the administrator to check the gateway log.`,
+    'library_report_invalid',
+  );
 }
 
 /** { CRITICAL, HIGH, MEDIUM, LOW, INFO, UNSPECIFIED } counts; an unknown severity is UNSPECIFIED. */
@@ -777,13 +1063,27 @@ module.exports = {
   CONTENT_TYPES,
   UPLOAD_STATES,
   LIMITS,
+  QUOTAS,
+  UPDATE_ALLOWANCE,
   REPORT_ID,
   NOT_FOUND,
   LibraryRejection,
   libraryScope,
   libraryOwner,
   assertScope,
+  libraryQuotas,
+  minorUpdate,
+  updateBound,
+  quotaRefusal,
+  memoryRefusal,
+  reportCost,
+  reportTextBytes,
+  sizeText,
+  isDataError,
+  dataRejection,
   line,
+  ownLine,
+  ownCopy,
   displayWorkspace,
   findingLocation,
   normalizeUpload,

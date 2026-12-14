@@ -11,16 +11,24 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { createLibrarySync } = require('../lib/gateway/library-sync.cjs');
+const { createLibrarySync, SYNC_DEFAULTS } = require('../lib/gateway/library-sync.cjs');
 const { workerFetch, workerJson } = require('../lib/gateway/worker-fetch.cjs');
 const { createFileReportLibrary } = require('../lib/data/report-library-file.cjs');
 const { startLibraryWorker } = require('./helpers/library-worker.cjs');
+const { heapKeptBy, parsedText, MiB } = require('./helpers/library-heap.cjs');
+const model = require('../lib/data/library-model.cjs');
 const {
   publishedReport,
   files,
+  finding,
   ACME,
   NO_REPORT_FILTERS,
+  NO_FINDING_FILTERS,
 } = require('./helpers/library-conformance.cjs');
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const reportFetches = (fake, id) =>
+  fake.fetched().filter(url => url === `/internal/library/report/${id}`).length;
 
 const COMPANY = Object.freeze({ slug: 'acme', name: 'Acme', organizationId: 'org_Acme123' });
 const ALICE = Object.freeze({
@@ -34,10 +42,10 @@ const BOB = Object.freeze({
   company: COMPANY,
 });
 
-function library(t) {
+function library(t, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-library-sync-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return createFileReportLibrary({ directory: path.join(root, 'library') });
+  return createFileReportLibrary({ directory: path.join(root, 'library'), ...options });
 }
 
 /** Profile workers that are running for the given { user, worker } entries; acquire must never run. */
@@ -351,6 +359,688 @@ describe('Feature: what the gateway refuses from a worker', () => {
     assert.equal(first.published, 2);
     assert.equal(first.deferred, 1);
     assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 1);
+  });
+});
+
+describe('Feature: the owner is told which of their reports were not published', () => {
+  it('Scenario: Given a report with more findings than the library accepts when the worker syncs then it is refused once, never fetched again for that version, and listed as unpublished for its owner only', async t => {
+    const { sync, repository, fake } = await setup(t, { users: [ALICE, BOB] });
+    const big = publishedReport({
+      title: 'Huge import',
+      findings: Array.from({ length: 5001 }, (_, index) => finding(`F-${index}`)),
+    });
+    const avit = publishedReport({ title: 'AVIT batch', avit: { number: 'AVIT0001' } });
+    fake(ALICE.id).publish(big, files());
+    fake(ALICE.id).publish(avit, files());
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 2);
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 2);
+    assert.equal(reportFetches(fake(ALICE.id), big.id), 1);
+    assert.equal((await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 0);
+    // AVIT batch reports are kept in ServiceNow on purpose: no notice for them.
+    assert.deepEqual(sync.unpublished(ALICE), [
+      {
+        id: big.id,
+        title: 'Huge import',
+        reason:
+          'Not published: the report has 5001 findings; the library accepts at most 5000. It stays in your own Workbench; import the scan in smaller parts to share it.',
+      },
+    ]);
+    assert.deepEqual(sync.unpublished(BOB), []);
+    assert.deepEqual(sync.unpublished({ ...ALICE, company: null }), [], 'another scope');
+    // The worker drops the report: so does the notice.
+    fake(ALICE.id).reports.delete(big.id);
+    await sync.syncMember(ALICE.id, ALICE, { force: true });
+    assert.deepEqual(sync.unpublished(ALICE), []);
+  });
+
+  it('Scenario: Given a report whose JSON is larger than the library copies when the worker syncs three times then it is fetched once, refused as too large and named in the notice, and a smaller version is published', async t => {
+    const { sync, fake } = await setup(t, { reportBytes: 2048 });
+    const big = publishedReport({
+      title: 'Large DAST import',
+      findings: [finding('AR-001', { body: 'x'.repeat(4096) })],
+    });
+    fake(ALICE.id).publish(big, files());
+    for (let pass = 0; pass < 3; pass++)
+      assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), {
+        published: 0,
+        unchanged: 0,
+        refused: 1,
+        failed: 0,
+        deferred: 0,
+      });
+    assert.equal(reportFetches(fake(ALICE.id), big.id), 1);
+    const [notice] = sync.unpublished(ALICE);
+    assert.equal(notice.title, 'Large DAST import', 'the title comes from the manifest');
+    assert.match(
+      notice.reason,
+      /^Not published: the report is too large for the library \(its findings come to more than 2 KiB\)/,
+    );
+    assert.ok(notice.reason.length <= 300);
+    fake(ALICE.id).publish({ ...big, version: 'v2', findings: [finding('AR-001')] }, files());
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 1);
+    assert.deepEqual(sync.unpublished(ALICE), []);
+  });
+
+  it('Scenario: Given a library that refuses one report data with SQLSTATE 22P02 when the worker syncs then that report is refused for its version and the reports after it are still published', async t => {
+    const repository = library(t);
+    const bad = publishedReport({ title: 'Bad data' });
+    const good = publishedReport({ title: 'Good data' });
+    const refusing = {
+      ...repository,
+      upsert: async (scope, owner, report, artifacts) => {
+        if (report.id === bad.id)
+          throw Object.assign(new Error('invalid input syntax for type json'), { code: '22P02' });
+        return repository.upsert(scope, owner, report, artifacts);
+      },
+    };
+    const { sync, fake, lines } = await setup(t, { library: refusing });
+    fake(ALICE.id).publish(bad, files());
+    fake(ALICE.id).publish(good, files());
+    const outcome = await sync.syncMember(ALICE.id, ALICE, { force: true });
+    assert.equal(outcome.refused, 1);
+    assert.equal(outcome.published, 1);
+    assert.deepEqual(
+      (await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports.map(r => r.title),
+      ['Good data'],
+    );
+    assert.match(lines.join('\n'), /could not store this report's data \(database error 22P02\)/);
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 1);
+    assert.equal(reportFetches(fake(ALICE.id), bad.id), 1);
+    assert.match(sync.unpublished(ALICE)[0].reason, /database error 22P02/);
+  });
+
+  it('Scenario: Given a report the library holds when a new version of it is refused or keeps failing then its owner is told it was not updated (the library still lists the earlier version), while a refused new report is not published', async t => {
+    let time = 0;
+    let slow = null;
+    const repository = library(t, { quotas: { ownerFindings: 3 } });
+    const { sync, fake } = await setup(t, {
+      library: repository,
+      now: () => time,
+      fetchJson: async (worker, pathname, options) => {
+        if (slow && pathname === `/internal/library/report/${slow}`)
+          throw Object.assign(new Error('Your profile did not answer within 30 s'), {
+            code: 'worker_timeout',
+          });
+        return workerJson(worker, pathname, options);
+      },
+    });
+    const worker = fake(ALICE.id);
+    const held = publishedReport({ title: 'Payments review' });
+    const other = publishedReport({ title: 'Checkout review', findings: [] });
+    worker.publish(held, files());
+    worker.publish(other, files());
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 2);
+    const findings = count => Array.from({ length: count }, (_, index) => finding(`F-${index}`));
+    worker.publish({ ...held, version: 'v2', findings: findings(4) }, files());
+    const added = publishedReport({ title: 'New import', findings: findings(5) });
+    worker.publish(added, files());
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 2);
+    assert.deepEqual(
+      sync
+        .unpublished(ALICE)
+        .map(item => [item.title, item.reason])
+        .sort(),
+      [
+        [
+          'New import',
+          'Not published: its 5 findings would take your reports past the 3 findings one member may keep. Delete reports you no longer need from the Report library.',
+        ],
+        [
+          'Payments review',
+          'Not updated: its 4 findings would take your reports past the 3 findings one member may keep. Delete reports you no longer need from the Report library.',
+        ],
+      ],
+    );
+    // The library still lists the earlier version of the held report.
+    assert.equal((await repository.versions(ACME, ALICE.id)).get(held.id), 'v1');
+    worker.reports.delete(added.id);
+    worker.publish({ ...other, version: 'v2' }, files());
+    slow = other.id;
+    for (let pass = 0; pass < 2; pass++) {
+      time += SYNC_DEFAULTS.retryMaxMs;
+      await sync.syncMember(ALICE.id, ALICE, { force: true });
+    }
+    assert.deepEqual(
+      sync.unpublished(ALICE).find(item => item.id === other.id),
+      {
+        id: other.id,
+        title: 'Checkout review',
+        reason:
+          'Not updated yet: your profile did not answer within 30 s. The library tries again later.',
+      },
+    );
+  });
+
+  it('Scenario: Given more refusals than the notice shows when it is read then it lists at most 20, each title and reason bounded', async t => {
+    const { sync, fake } = await setup(t, { maxReportsPerPass: 100 });
+    for (let index = 0; index < 25; index++)
+      fake(ALICE.id).publish(
+        publishedReport({ title: `${'T'.repeat(300)} ${index}`, agentId: 'Not an agent' }),
+        files(),
+      );
+    await sync.syncMember(ALICE.id, ALICE, { force: true });
+    const notice = sync.unpublished(ALICE);
+    assert.equal(notice.length, 20);
+    for (const item of notice) {
+      assert.deepEqual(Object.keys(item), ['id', 'title', 'reason']);
+      assert.ok(item.title.length <= 200);
+      assert.ok(item.reason.length <= 300);
+    }
+  });
+
+  it('Scenario: Given a worker whose reports carry megabytes of title and version text and keep failing or being refused when it syncs pass after pass then what the sync remembers holds none of that text', async t => {
+    const field = 3_000_000;
+    const ids = Array.from({ length: 8 }, (_, index) => `held-${index}`);
+    const refused = new Set(ids.slice(0, 4));
+    let pass = 0;
+    const fetchJson = async (_worker, pathname) => {
+      // Every pass sends each id with a new megabyte version and title text, as JSON.parse makes it;
+      // the first 128 characters of a version, all the library compares, stay the same.
+      if (pathname === '/internal/library/manifest')
+        return {
+          reports: ids.map((id, index) => ({
+            id,
+            version: parsedText(2_000_000, 'v', String(pass)),
+            // Half without a title in the manifest: the sync takes the report's own.
+            ...(index % 2 ? {} : { title: parsedText(field, 'm', String(pass)) }),
+          })),
+        };
+      const id = decodeURIComponent(pathname.split('/').pop());
+      return {
+        report: publishedReport({ id, title: parsedText(field, 'T', id), version: 'v' }),
+        // Described as 10 bytes, sent as 3: the copy fails and is tried again.
+        artifacts: { md: { size: refused.has(id) ? 3 : 10 } },
+      };
+    };
+    const repository = {
+      versions: async () => new Map(),
+      upsert: async (_scope, _owner, report) => {
+        if (refused.has(report.id))
+          throw model.quotaRefusal(
+            {
+              owner: { reports: 0, bytes: model.QUOTAS.ownerBytes, findings: 0 },
+              scope: { reports: 0, bytes: 0, findings: 0 },
+            },
+            { bytes: 1, findings: 0 },
+            model.QUOTAS,
+          );
+        return { status: 'published', id: report.id };
+      },
+    };
+    let time = 0;
+    const { sync } = await setup(t, {
+      library: repository,
+      fetchJson,
+      fetchBinary: async () => ({ body: Buffer.from('# x') }),
+      now: () => time,
+      quotaProbesPerPass: 100,
+    });
+    const { retained } = await heapKeptBy(async () => {
+      for (; pass < 3; pass++) {
+        await sync.syncMember(ALICE.id, ALICE, { force: true });
+        time += 61 * 60_000;
+      }
+      return sync;
+    });
+    const notice = sync.unpublished(ALICE);
+    assert.equal(notice.length, 8, 'four refusals and four repeated failures');
+    for (const item of notice) assert.ok(item.title.length <= 200);
+    // Three passes brought about 150 MB of text; only bounded copies of it are remembered.
+    assert.ok(retained < 8 * MiB, `the sync keeps ${Math.round(retained / MiB)} MiB`);
+  });
+});
+
+describe('Feature: quotas stop a worker from filling the library', () => {
+  it('Scenario: Given a worker that lists new report ids on every pass when it syncs again and again then the library holds no more than the member quota and, once full, new reports are not even fetched', async t => {
+    const repository = library(t, { quotas: { ownerReports: 3 } });
+    const { sync, fake, lines } = await setup(t, { library: repository });
+    const worker = fake(ALICE.id);
+    const rotate = () => {
+      worker.reports.clear();
+      const fresh = [publishedReport({ title: 'Rotated' }), publishedReport({ title: 'Rotated' })];
+      for (const report of fresh) worker.publish(report, files());
+      return fresh;
+    };
+    rotate();
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 2);
+    rotate();
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), {
+      published: 1,
+      unchanged: 0,
+      refused: 1,
+      failed: 0,
+      deferred: 0,
+    });
+    assert.match(lines.at(-1), /you already keep 3 reports in the library/);
+    for (let pass = 0; pass < 3; pass++) {
+      const fresh = rotate();
+      const before = worker.fetched().length;
+      assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 2);
+      assert.equal(worker.fetched().length, before, 'nothing is fetched while the quota is full');
+      assert.deepEqual(
+        sync
+          .unpublished(ALICE)
+          .map(item => item.id)
+          .sort(),
+        fresh.map(report => report.id).sort(),
+      );
+    }
+    assert.equal((await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 3);
+  });
+
+  it('Scenario: Given a member over the quota when a report of the library is deleted then their next sync publishes the waiting report without waiting for the retry time', async t => {
+    const repository = library(t, { quotas: { ownerReports: 1 } });
+    const { sync, fake } = await setup(t, { library: repository });
+    const first = publishedReport({ title: 'First' });
+    const second = publishedReport({ title: 'Second' });
+    fake(ALICE.id).publish(first, files());
+    fake(ALICE.id).publish(second, files());
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 1);
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 1);
+    await repository.remove(ACME, first.id, { id: ALICE.id });
+    sync.released(ACME);
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 1);
+    assert.deepEqual(sync.unpublished(ALICE), []);
+  });
+
+  it('Scenario: Given a member near the finding quota when one large report does not fit then only it is refused with its own reason, the smaller reports listed after it are fetched and published, and each retry fetches the large one alone', async t => {
+    let time = 1_000_000;
+    const repository = library(t, { quotas: { ownerFindings: 100 } });
+    const { sync, fake } = await setup(t, { library: repository, now: () => time });
+    const findings = count => Array.from({ length: count }, (_, index) => finding(`F-${index}`));
+    const reports = {
+      existing: publishedReport({ title: 'Existing', findings: findings(96) }),
+      big: publishedReport({ title: 'Big import', findings: findings(10) }),
+      small1: publishedReport({ title: 'Small one', findings: findings(1) }),
+      small2: publishedReport({ title: 'Small two', findings: findings(2) }),
+    };
+    for (const report of Object.values(reports)) fake(ALICE.id).publish(report, files());
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), {
+      published: 3,
+      unchanged: 0,
+      refused: 1,
+      failed: 0,
+      deferred: 0,
+    });
+    assert.deepEqual(
+      (await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports.map(r => r.title).sort(),
+      ['Existing', 'Small one', 'Small two'],
+    );
+    assert.deepEqual(sync.unpublished(ALICE), [
+      {
+        id: reports.big.id,
+        title: 'Big import',
+        reason:
+          'Not published: its 10 findings would take your reports past the 100 findings one member may keep. Delete reports you no longer need from the Report library.',
+      },
+    ]);
+    // Within the retry time nothing is fetched; after it, only the large report is fetched again.
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 1);
+    assert.equal(reportFetches(fake(ALICE.id), reports.big.id), 1);
+    time += SYNC_DEFAULTS.quotaRetryMs;
+    const fetched = fake(ALICE.id).fetched().length;
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 1);
+    const again = fake(ALICE.id).fetched().slice(fetched);
+    assert.ok(again.includes(`/internal/library/report/${reports.big.id}`));
+    assert.ok(
+      again.every(url => url.startsWith(`/internal/library/report/${reports.big.id}`)),
+      again.join(', '),
+    );
+    // A new small report is still fetched and published while the large one waits.
+    fake(ALICE.id).publish(
+      publishedReport({ title: 'Later review', findings: findings(1) }),
+      files(),
+    );
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 1);
+  });
+
+  it('Scenario: Given a worker that lists new report ids on every pass when the member is at the finding quota then each pass fetches at most a few new reports, the rest wait, and a deletion lifts the bound', async t => {
+    const repository = library(t, { quotas: { ownerFindings: 2 } });
+    const { sync, fake } = await setup(t, { library: repository, maxReportsPerPass: 50 });
+    const worker = fake(ALICE.id);
+    const held = publishedReport({ title: 'Held' });
+    worker.publish(held, files());
+    await sync.syncMember(ALICE.id, ALICE, { force: true });
+    const rotate = () => {
+      for (const id of [...worker.reports.keys()]) if (id !== held.id) worker.reports.delete(id);
+      for (let index = 0; index < 12; index++)
+        worker.publish(publishedReport({ findings: [finding('F-1')] }), files());
+    };
+    const jsonFetches = () =>
+      worker.fetched().filter(url => /^\/internal\/library\/report\/[^/]+$/.test(url)).length;
+    rotate();
+    let before = jsonFetches();
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), {
+      published: 0,
+      unchanged: 1,
+      refused: 6,
+      failed: 0,
+      deferred: 6,
+    });
+    assert.equal(jsonFetches() - before, 6, 'the first refusal, then five more');
+    for (let pass = 0; pass < 2; pass++) {
+      rotate();
+      before = jsonFetches();
+      const outcome = await sync.syncMember(ALICE.id, ALICE, { force: true });
+      assert.equal(outcome.refused, 5);
+      assert.equal(outcome.deferred, 7);
+      assert.equal(jsonFetches() - before, 5);
+    }
+    sync.released(ACME);
+    rotate();
+    before = jsonFetches();
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).deferred, 6);
+    assert.equal(jsonFetches() - before, 6);
+  });
+
+  it('Scenario: Given a member over the quota when a report the library already holds changes then the new version is still published', async t => {
+    const repository = library(t, { quotas: { ownerReports: 1 } });
+    const { sync, fake } = await setup(t, { library: repository });
+    const held = publishedReport({ title: 'Held' });
+    fake(ALICE.id).publish(held, files());
+    await sync.syncMember(ALICE.id, ALICE, { force: true });
+    fake(ALICE.id).publish(publishedReport({ title: 'Waiting' }), files());
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).refused, 1);
+    fake(ALICE.id).publish({ ...held, version: 'v2', title: 'Held, upload finished' }, files());
+    const outcome = await sync.syncMember(ALICE.id, ALICE, { force: true });
+    assert.equal(outcome.published, 1);
+    assert.deepEqual(
+      (await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports.map(r => r.title),
+      ['Held, upload finished'],
+    );
+  });
+});
+
+describe('Feature: one slow worker cannot hold the sync of everyone else', () => {
+  it('Scenario: Given one member whose worker holds every report answer when every running worker is synced then the other member is published while the first is still waiting', async t => {
+    const { sync, repository, fake } = await setup(t, { users: [ALICE, BOB] });
+    const held = [];
+    let released = false;
+    for (let index = 0; index < 5; index++) {
+      const report = publishedReport();
+      fake(ALICE.id).publish(report, files());
+      fake(ALICE.id).override(`GET /internal/library/report/${report.id}`, (_req, res) => {
+        if (released) {
+          res.writeHead(500);
+          res.end();
+        } else held.push(res);
+      });
+    }
+    fake(BOB.id).publish(publishedReport({ title: 'From Bob' }), files());
+    const sweep = sync.syncRunning();
+    const deadline = Date.now() + 3000;
+    while (!(await repository.list(ACME, BOB.id, { ...NO_REPORT_FILTERS, mine: true })).total) {
+      assert.ok(
+        Date.now() < deadline,
+        "Bob's report was not published while Alice's worker waited",
+      );
+      await sleep(10);
+    }
+    assert.equal(held.length, 1, "Alice's pass is still waiting on her first report");
+    released = true;
+    for (const res of held.splice(0)) {
+      res.writeHead(500);
+      res.end();
+    }
+    await sweep;
+  });
+
+  it('Scenario: Given a pass that has used up its time budget when more reports wait then they are deferred to the next pass', async t => {
+    let time = 0;
+    const repository = library(t);
+    const slow = {
+      ...repository,
+      upsert: async (...args) => {
+        time += 600;
+        return repository.upsert(...args);
+      },
+    };
+    const { sync, fake } = await setup(t, { library: slow, now: () => time, passBudgetMs: 1000 });
+    for (let index = 0; index < 3; index++) fake(ALICE.id).publish(publishedReport(), files());
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), {
+      published: 2,
+      unchanged: 0,
+      refused: 0,
+      failed: 0,
+      deferred: 1,
+    });
+    assert.equal((await sync.syncMember(ALICE.id, ALICE, { force: true })).published, 1);
+  });
+
+  it('Scenario: Given a report whose answer times out again and again when the worker syncs then the next pass retries it, later passes wait longer and longer, and its owner sees it as not published yet', async t => {
+    let time = 0;
+    let calls = 0;
+    const report = publishedReport({ title: 'Slow report' });
+    const { sync, fake } = await setup(t, {
+      now: () => time,
+      retryBaseMs: 60_000,
+      fetchJson: async (worker, pathname, options) => {
+        if (pathname === `/internal/library/report/${report.id}`) {
+          calls++;
+          throw Object.assign(new Error('Your profile did not answer within 30 s'), {
+            code: 'worker_timeout',
+          });
+        }
+        return workerJson(worker, pathname, options);
+      },
+    });
+    fake(ALICE.id).publish(report, files());
+    const pass = async at => {
+      time = at;
+      return sync.syncMember(ALICE.id, ALICE, { force: true });
+    };
+    assert.equal((await pass(0)).failed, 1);
+    assert.deepEqual(sync.unpublished(ALICE), [], 'one failure is not worth a notice');
+    assert.equal((await pass(0)).failed, 1);
+    assert.deepEqual(sync.unpublished(ALICE), [
+      {
+        id: report.id,
+        title: 'Slow report',
+        reason:
+          'Not published yet: your profile did not answer within 30 s. The library tries again later.',
+      },
+    ]);
+    assert.equal((await pass(59_999)).deferred, 1);
+    assert.equal((await pass(60_000)).failed, 1);
+    assert.equal((await pass(179_999)).deferred, 1);
+    assert.equal((await pass(180_000)).failed, 1);
+    assert.equal(calls, 4);
+  });
+
+  it('Scenario: Given one member whose worker holds every report call for its whole pass when the periodic sweep comes round again then the other member is still synced every interval', async t => {
+    const reads = new Map([
+      ['alice', 0],
+      ['bob', 0],
+    ]);
+    const fetchJson = (worker, pathname, { signal, timeoutMs }) => {
+      if (pathname === '/internal/library/manifest') {
+        reads.set(worker.name, reads.get(worker.name) + 1);
+        const reports =
+          worker.name === 'alice'
+            ? Array.from({ length: 50 }, (_, index) => ({ id: `held-${index}`, version: '1' }))
+            : [];
+        return Promise.resolve({ reports });
+      }
+      // Alice's worker holds each report call until it times out, or the sync is closed.
+      return new Promise((_resolve, reject) => {
+        const fail = code => reject(Object.assign(new Error('held'), { code }));
+        const timer = setTimeout(() => fail('worker_timeout'), timeoutMs);
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          fail('worker_aborted');
+        });
+      });
+    };
+    const workers = runningWorkers([
+      { user: ALICE, worker: { name: 'alice' } },
+      { user: BOB, worker: { name: 'bob' } },
+    ]);
+    const sync = createLibrarySync({
+      library: library(t),
+      workers,
+      fetchJson,
+      log: () => {},
+      intervalMs: 50,
+      throttleMs: 0,
+      passBudgetMs: 10_000,
+    });
+    t.after(() => sync.close());
+    sync.start();
+    await sleep(700);
+    assert.equal(reads.get('alice'), 1, "Alice's first pass still holds one lane");
+    assert.ok(reads.get('bob') >= 3, `Bob was synced ${reads.get('bob')} times in 700 ms`);
+  });
+
+  it('Scenario: Given members waiting for a sweep lane behind a slow worker when the sync is closed then the sweep settles at once', async t => {
+    const fetchJson = (_worker, _pathname, { signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () =>
+          reject(Object.assign(new Error('stopped'), { code: 'worker_aborted' })),
+        ),
+      );
+    const workers = runningWorkers([
+      { user: ALICE, worker: { name: 'alice' } },
+      { user: BOB, worker: { name: 'bob' } },
+    ]);
+    const sync = createLibrarySync({
+      library: library(t),
+      workers,
+      fetchJson,
+      log: () => {},
+      intervalMs: 0,
+      sweepConcurrency: 1,
+    });
+    const sweep = sync.syncRunning();
+    assert.equal(sync.syncRunning() instanceof Promise, true, 'a second sweep joins the first');
+    await sleep(20);
+    const started = Date.now();
+    await sync.close();
+    await sweep;
+    assert.ok(Date.now() - started < 2000);
+  });
+
+  it('Scenario: Given the sync defaults then members are swept a few at a time and each pass has a time budget', () => {
+    assert.ok(SYNC_DEFAULTS.sweepConcurrency > 1);
+    assert.ok(SYNC_DEFAULTS.passBudgetMs <= 5 * 60_000);
+  });
+});
+
+describe('Feature: a report that was just saved is published when it is asked for', () => {
+  it('Scenario: Given the sync defaults then a list refresh syncs at most every few seconds, and a request for a missing report at most every two seconds', () => {
+    assert.ok(SYNC_DEFAULTS.throttleMs <= 5000, `throttleMs ${SYNC_DEFAULTS.throttleMs}`);
+    assert.equal(SYNC_DEFAULTS.urgentFloorMs, 2000);
+  });
+
+  it('Scenario: Given a sync moments ago when a scan import saves a report and the next request names it then the worker is synced again at once, but at most once every two seconds', async t => {
+    let time = 1_000_000;
+    const { sync, repository, fake } = await setup(t, { now: () => time });
+    const manifests = () =>
+      fake(ALICE.id).requests.filter(request => request.url === '/internal/library/manifest')
+        .length;
+    await sync.refresh(ALICE);
+    const report = publishedReport({ title: 'Just imported' });
+    fake(ALICE.id).publish(report, files());
+    time += 500;
+    await sync.refresh(ALICE);
+    assert.equal((await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 0, 'throttled');
+    await sync.refresh(ALICE, { urgent: true });
+    assert.equal(
+      (await repository.findings(ACME, ALICE.id, { ...NO_FINDING_FILTERS, report: report.id }))
+        .total,
+      2,
+    );
+    const counted = manifests();
+    time += 1999;
+    await sync.refresh(ALICE, { urgent: true });
+    assert.equal(manifests(), counted, 'within two seconds of the last urgent sync');
+    time += 1;
+    await sync.refresh(ALICE, { urgent: true });
+    assert.equal(manifests(), counted + 1);
+  });
+
+  it('Scenario: Given a report whose ServiceNow upload is in flight when its status changes moments after a sync and the library is refreshed then the answer waits for one more pass and carries the new status, however many refreshes come at once', async t => {
+    const { sync, repository, fake } = await setup(t, {
+      throttleMs: 60_000,
+      urgentFloorMs: 1000,
+      waitMs: 5000,
+    });
+    const manifests = () =>
+      fake(ALICE.id).requests.filter(request => request.url === '/internal/library/manifest')
+        .length;
+    const upload = state => ({ target: 'servicenow', state, records: [], message: '' });
+    const report = publishedReport({ title: 'Scan import', upload: upload('uploading') });
+    fake(ALICE.id).publish(report, files());
+    await sync.refresh(ALICE);
+    const status = async () =>
+      (await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports[0].upload.state;
+    assert.equal(await status(), 'uploading');
+    fake(ALICE.id).publish({ ...report, version: 'v2', upload: upload('succeeded') }, files());
+    const before = manifests();
+    await Promise.all(Array.from({ length: 5 }, () => sync.refresh(ALICE)));
+    assert.equal(await status(), 'succeeded', 'the answer after the refresh is current');
+    assert.equal(manifests(), before + 1, 'one pass for all five refreshes');
+    // Settled: the next refresh inside the throttle window answers at once again.
+    const started = Date.now();
+    await sync.refresh(ALICE);
+    assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
+    assert.equal(manifests(), before + 1);
+  });
+
+  it('Scenario: Given a refresh the throttle turns away when the worker changes a report right after the last sync then a trailing pass at the end of the window brings it into the library without another request', async t => {
+    const { sync, repository, fake } = await setup(t, { throttleMs: 1000 });
+    const report = publishedReport({ title: 'First title' });
+    fake(ALICE.id).publish(report, files());
+    await sync.refresh(ALICE);
+    fake(ALICE.id).publish({ ...report, version: 'v2', title: 'Changed title' }, files());
+    const started = Date.now();
+    await sync.refresh(ALICE);
+    assert.ok(Date.now() - started < 500, 'a throttled refresh answers at once');
+    const title = async () =>
+      (await repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports[0].title;
+    assert.equal(await title(), 'First title');
+    const deadline = Date.now() + 5000;
+    while ((await title()) !== 'Changed title') {
+      assert.ok(Date.now() < deadline, 'the trailing pass never ran');
+      await sleep(20);
+    }
+  });
+
+  it('Scenario: Given an upload that has been in flight longer than uploadWatchMs when the library is refreshed inside the throttle window then the refresh no longer waits for a pass', async t => {
+    const { sync, fake } = await setup(t, {
+      throttleMs: 60_000,
+      urgentFloorMs: 2000,
+      uploadWatchMs: 50,
+    });
+    fake(ALICE.id).publish(
+      publishedReport({ upload: { target: 'servicenow', state: 'uploading', records: [] } }),
+      files(),
+    );
+    await sync.refresh(ALICE);
+    await sleep(80);
+    const started = Date.now();
+    await sync.refresh(ALICE);
+    assert.ok(Date.now() - started < 500, `${Date.now() - started} ms`);
+  });
+
+  it('Scenario: Given a pass in flight that read the manifest before the report existed when an urgent refresh comes then it waits for that pass and runs one more', async t => {
+    const { sync, repository, fake } = await setup(t);
+    let release;
+    fake(ALICE.id).override('GET /internal/library/manifest', (_req, res) => {
+      release = () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"reports":[]}');
+      };
+    });
+    const first = sync.syncMember(ALICE.id, ALICE, { force: true });
+    while (!release) await sleep(5);
+    const report = publishedReport();
+    fake(ALICE.id).publish(report, files());
+    fake(ALICE.id).override('GET /internal/library/manifest', null);
+    const urgent = sync.refresh(ALICE, { urgent: true });
+    release();
+    await first;
+    await urgent;
+    assert.equal(await repository.exists(ACME, report.id), true);
   });
 });
 
