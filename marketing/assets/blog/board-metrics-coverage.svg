@@ -2,7 +2,7 @@
   <title id="t">Asset visibility and scan coverage in production, example data</title>
   <desc id="d">Horizontal bar chart of example data for December 2026, production assets, each with a target. In the inventory compared with cloud APIs: 96%, at the 95% target. Has a named owning team: 92%, below 95%. Tagged internet-facing or not: 86%, below 95%. Scanned in the last 7 days: 88%, below 95%. Image and code both scanned: 79%, below 90%.</desc>
   <rect width="960" height="360" rx="18" fill="#0c202a"/>
-  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 7 · ASSET VISIBILITY AND SCAN COVERAGE, PRODUCTION · EXAMPLE DATA, DECEMBER 2026</text>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ASSET VISIBILITY AND SCAN COVERAGE, PRODUCTION · EXAMPLE DATA, DECEMBER 2026</text>
   <path d="M330.0 66V288" stroke="#4b6a73" stroke-width="1.5"/>
   <text x="330.0" y="306" fill="#9db1b6" font-size="12" text-anchor="middle">0%</text>
   <path d="M427.5 66V288" stroke="#1d3a47" stroke-width="1"/>

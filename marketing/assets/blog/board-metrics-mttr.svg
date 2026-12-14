@@ -2,7 +2,7 @@
   <title id="t">Median time to validated remediation by segment, example data</title>
   <desc id="d">Horizontal bar chart of example data for Q4 2026, median days from detection to validated fix, each with an SLA target. Internet-facing critical: 9 days, over the 7-day target. Production critical: 16 days, over the 15-day target. Production high: 24 days, within the 30-day target. Internal critical: 21 days, within 30. Internal high: 41 days, within 60. Mandiant's M-Trends 2026 puts mean time-to-exploit at about minus 7 days.</desc>
   <rect width="960" height="382" rx="18" fill="#0c202a"/>
-  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 5 · MEDIAN DAYS FROM DETECTION TO VALIDATED FIX · EXAMPLE DATA, Q4 2026</text>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">MEDIAN DAYS FROM DETECTION TO VALIDATED FIX · EXAMPLE DATA, Q4 2026</text>
   <path d="M260.0 66V298" stroke="#4b6a73" stroke-width="1.5"/>
   <text x="260.0" y="316" fill="#9db1b6" font-size="12" text-anchor="middle">0 d</text>
   <path d="M359.2 66V298" stroke="#1d3a47" stroke-width="1"/>

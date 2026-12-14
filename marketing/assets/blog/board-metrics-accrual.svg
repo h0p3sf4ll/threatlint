@@ -2,7 +2,7 @@
   <title id="t">New versus closed critical and high findings per month, example data</title>
   <desc id="d">Grouped column chart of example data for July to December 2026, new findings first seen versus findings closed and validated. July 420 new, 360 closed, net +60. August 390 new, 370 closed, net +20. September 410 new, 380 closed, net +30. October 350 new, 360 closed, net −10. November 300 new, 340 closed, net −40. December 260 new, 330 closed, net −70. Net accrual turned negative in October.</desc>
   <rect width="960" height="400" rx="18" fill="#0c202a"/>
-  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 2 · NEW VS. CLOSED CRITICAL AND HIGH, PER MONTH · EXAMPLE DATA, 2026</text>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">NEW VS. CLOSED CRITICAL AND HIGH, PER MONTH · EXAMPLE DATA, 2026</text>
   <rect x="640" y="58" width="12" height="12" rx="3" fill="#d98236"/><text x="658" y="69" fill="#edf6f5" font-size="13">New (first seen)</text>
   <rect x="790" y="58" width="12" height="12" rx="3" fill="#3a9be0"/><text x="808" y="69" fill="#edf6f5" font-size="13">Closed (validated)</text>
   <path d="M70 300.0H930" stroke="#4b6a73" stroke-width="1.5"/>

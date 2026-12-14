@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07131b">
-  <meta name="description" content="Ten board-ready security metrics, with the data source, formula, cadence, target and a worked example for each: from backlog as people-hour debt and accrual rate to exposure-days, scan coverage, trusted inputs, prevention ratio and accepted-risk exceptions.">
+  <meta name="description" content="Report security like a balance sheet: ten board-ready metrics covering the liability, its flows and the leading indicators, each with its data source, formula and target.">
   <meta name="author" content="Amelio Wright, MBA">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Ten security metrics your board will actually read, and how to pull each one by next quarter">
-  <meta property="og:description" content="Turn 14,200 open findings into a board conversation: ten metrics, where each number comes from, how to compute it, and what good looks like.">
+  <meta property="og:description" content="Boards govern liabilities, not findings. Ten metrics, where each comes from, and the target for each.">
   <meta property="og:url" content="https://threatlint.dev/blog/board-ready-security-metrics/">
   <meta property="og:site_name" content="ThreatLint">
   <meta property="article:published_time" content="2026-12-14">
@@ -65,370 +65,168 @@
         <a class="post-back" href="/blog/"><span aria-hidden="true">←</span> All posts</a>
         <div class="section-kicker">SECURITY BRIEFING · BOARD REPORTING</div>
         <h1>Ten security metrics your board will actually read, and how to pull each one by next quarter</h1>
-        <p class="post-dek">"We have 14,200 open findings" tells a board nothing. "Clearing our production backlog costs 2.8 engineer-years, and 180 of those holes face the internet" starts a real conversation. Here are ten metrics that make that shift, with the formula, the data source, the target and a worked example for each.</p>
+        <p class="post-dek">Boards don't govern findings. They govern liabilities. Report security the way your CFO reports debt: what you carry, whether it is growing, and whether the cause is fixed.</p>
         <div class="byline">
           <a class="byline-author" href="https://www.linkedin.com/in/ameliowright" target="_blank" rel="noopener noreferrer author">
             <img src="/assets/authors/amelio-wright.jpg" width="56" height="56" alt="Amelio Wright">
             <span><strong>Amelio Wright, MBA</strong><span>Connect on LinkedIn <span aria-hidden="true">↗</span></span></span>
           </a>
-          <span class="byline-meta"><time datetime="2026-12-14">December 14, 2026</time> · 17 min read</span>
+          <span class="byline-meta"><time datetime="2026-12-14">December 14, 2026</time> · 6 min read</span>
         </div>
       </header>
 
       <section class="tldr" aria-labelledby="tldr-title">
         <h2 id="tldr-title">The executive summary</h2>
         <ul>
-          <li><strong>The problem.</strong> Severity pie charts and tickets-closed counts show activity, not risk. A critical in a test box gets the same pixels as an overdue critical on your login page.</li>
-          <li><strong>The clock.</strong> Mandiant's M-Trends 2026 estimates mean time-to-exploit at about <strong>−7 days</strong>: exploitation now routinely starts before a patch ships. Exploits were the top way in for the sixth year running, at 32% of intrusions.</li>
-          <li><strong>The core five.</strong> From Chainguard's guide: backlog as people-hour debt, vulnerability accrual rate, emergency-patching disruption, open criticals and highs sliced by consequence, and time to validated remediation.</li>
-          <li><strong>Five more.</strong> Our additions close the gaps: exposure-days on the attack surface, asset and scan coverage, trusted software inputs, prevention ratio, and accepted-risk exceptions.</li>
-          <li><strong>The ask.</strong> You can build all ten from data you already have: scanner exports, an asset inventory, your ticket system, change records, your container registry and one finance number. Budget about 30 days for the first board page.</li>
+          <li><strong>The clock moved.</strong> Mandiant puts mean time-to-exploit at about −7 days. Attackers often strike before the patch exists.</li>
+          <li><strong>Counts don't govern.</strong> "14,200 findings" is activity. "2.8 engineer-years of debt, 6 known-exploited holes facing the internet" is a decision.</li>
+          <li><strong>The model.</strong> Ten metrics on a security balance sheet: the liability, its flows, and the leading indicators that predict both. All come from data you already own.</li>
         </ul>
       </section>
 
-      <h2>The basics, in one minute</h2>
-      <p>This post builds on Chainguard's guide <em>5 board-ready security metrics for CISOs in the age of Mythos</em> (2026). The guide makes four points. We agree with all of them.</p>
-      <ul class="checks">
-        <li><strong>Severity without context hides the real question:</strong> what is exposed, exploitable, aging, internet-facing and expensive to carry?</li>
-        <li><strong>Volume is an intake problem as well as a remediation problem.</strong> Bloated images and dependency sprawl keep refilling the queue faster than teams drain it.</li>
-        <li><strong>Heroic incident response is not a strategy.</strong> A good program is boring on purpose: fewer emergencies and less patching toil.</li>
-        <li><strong>Boards oversee material risk.</strong> They need to know where exposure sits, what it costs, what is unfunded, and whether it is actually going down.</li>
-      </ul>
-      <p>The guide stays at the strategy level. This post adds the plumbing: where each number comes from, how to compute it, how often, what good looks like, and what to do when it moves the wrong way. It also adds five metrics the guide leaves out, covering coverage, prevention and accepted risk.</p>
-
+      <h2>From count to consequence</h2>
+      <p>Chainguard's guide <em>5 board-ready security metrics for CISOs in the age of Mythos</em> makes the case well. Severity charts hide what matters: what is exposed, exploitable, aging and expensive to carry. We adopt its five metrics and add five that answer the next questions a board will ask: can we trust the numbers, is the fix structural, and what risk did we accept on purpose?</p>
       <figure class="post-figure">
         <img src="/assets/blog/board-metrics-count-to-consequence.svg" width="960" height="360" alt="Horizontal bar chart on one linear scale. Open findings of every severity: 14,200. Critical and high in production: 1,900. Of those, past SLA: 430. Of those, internet-facing: 180. The board version: 1,900 critical and high in production, 430 past SLA, 180 internet-facing, and 2.8 engineer-years to clear. Illustrative figures from the Chainguard guide.">
-        <figcaption>Same backlog, two stories. The guide's example: the top bar is a dashboard, the rest is a briefing.</figcaption>
+        <figcaption>The top bar is a dashboard. The rest is a briefing. Charts below use labeled example data for a fictional company.</figcaption>
       </figure>
 
-      <div class="callout">
-        <h3>About the numbers in this post</h3>
-        <p>Every chart below uses <strong>example data</strong> for a fictional mid-size SaaS company. The figures are consistent with each other so you can follow the math, but they are not benchmarks and not customer data. The 14,200 / 1,900 / 430 / 180 / 2.8 example comes from the Chainguard guide. Swap in your own figures.</p>
-      </div>
+      <h2>The liability: what we carry</h2>
 
-      <h2>Before you start: the four data sources you need</h2>
-      <p>All ten metrics come from joining four feeds you probably already have. Get these flowing into one table, even a spreadsheet, and the metrics are mostly arithmetic.</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Feed</th><th>Typical tools</th><th>Fields you need</th></tr></thead>
-          <tbody>
-            <tr><td><strong>Findings</strong></td><td>Container and dependency scanners (Trivy, Grype, Snyk, Dependabot), cloud posture tools, SAST, ThreatLint reports</td><td>finding ID, CVE, severity, asset, package, <code>first_seen</code>, <code>last_seen</code>, <code>fixed_at</code></td></tr>
-            <tr><td><strong>Assets</strong></td><td>CMDB, cloud tags, service catalog (Backstage, ServiceNow)</td><td>environment, <code>internet_facing</code>, <code>crown_jewel</code>, owning team, base image</td></tr>
-            <tr><td><strong>Work</strong></td><td>Jira, Azure Boards, Linear, plus your exception register</td><td>ticket per finding, created and resolved dates, exception expiry</td></tr>
-            <tr><td><strong>Change and incident</strong></td><td>ServiceNow change, PagerDuty, your deploy log</td><td>emergency flag, security reason, freezes, rollbacks, customer-impact minutes</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>Add two public feeds: the <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA Known Exploited Vulnerabilities catalog</a> (a free JSON download) and, if you want a probability signal, <a href="https://www.first.org/epss/" target="_blank" rel="noopener noreferrer">FIRST EPSS</a> scores. Deduplicate findings on <code>CVE + asset + package</code>. Otherwise, a single CVE across 40 replicas of one image counts as 40 problems.</p>
+      <h3 class="sub-head">1. Remediation debt <span class="pill">Chainguard</span></h3>
+      <p>Price the backlog in the board's currency.</p>
+      <ul class="checks">
+        <li><strong>Pull:</strong> open production critical and high findings by fix type, average hours per type from 20 to 30 closed tickets, loaded labor rate from finance.</li>
+        <li><strong>Formula:</strong> <code>Σ(open × avg hours) ÷ 1,800 = engineer-years</code>, × rate = dollars. Monthly.</li>
+        <li><strong>Say:</strong> "Our backlog is 2.8 engineer-years, $480k, down from 3.0. Every month we carry it, the roadmap pays."</li>
+      </ul>
 
-      <h2 id="metric-1">Metric 1: the backlog as people-hour debt</h2>
-      <p><strong>What it is.</strong> Your open critical and high findings, converted into the engineering time and money it would take to clear them. Boards already think in cost and opportunity cost, so this is the metric that changes the tone of the meeting.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>Open production critical and high findings from the findings feed. Sort them by fix type: base-image rebuild, library upgrade, or code change. For average hours per fix type, sample 20 to 30 closed tickets of each kind from Jira (time logged, or story points times hours per point). Get the loaded hourly cost from finance.</td></tr>
-            <tr><th>Measure</th><td><code>debt_hours = Σ (open findings of type × avg hours for type)</code><br><code>engineer_years = debt_hours ÷ 1,800</code> (productive hours a year; use your own)<br><code>debt_$ = debt_hours × loaded hourly cost</code></td></tr>
-            <tr><th>Cadence</th><td>Snapshot monthly. Recalibrate hours per fix type every quarter.</td></tr>
-            <tr><th>Good looks like</th><td>Visible and falling, both the total and the monthly new debt, because fixes get faster <em>and</em> fewer findings come in.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>Here is the worked example. It turns into the 2.8 engineer-years quoted above:</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Fix type</th><th>Open</th><th>Avg hours</th><th>Debt hours</th></tr></thead>
-          <tbody>
-            <tr><td>Base-image or OS package rebuild</td><td>1,100</td><td>1.5</td><td>1,650</td></tr>
-            <tr><td>Library upgrade, with testing</td><td>650</td><td>3.5</td><td>2,275</td></tr>
-            <tr><td>First-party code change</td><td>150</td><td>7.5</td><td>1,125</td></tr>
-            <tr><td><strong>Total</strong></td><td><strong>1,900</strong></td><td><strong>2.66</strong></td><td><strong>5,050 h = 2.8 engineer-years ≈ $480k at $95/h</strong></td></tr>
-          </tbody>
-        </table>
-      </div>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-backlog-debt.svg" width="960" height="370" alt="Column chart of example data, July to December 2026. Backlog in engineer-years and loaded cost: July 2.9 ($492k), August 2.9 ($497k), September 3.0 ($505k), October 3.0 ($508k), November 2.9 ($497k), December 2.8 ($480k). Debt peaked in October and is now falling.">
-        <figcaption>Example data. Debt peaked in October. The next metric shows why it turned.</figcaption>
-      </figure>
-      <p><strong>Board line:</strong> "Our open production backlog would take 2.8 engineer-years, about $480k, to clear. That is down from 3.0 in October. Every month it stays open, that time comes out of the roadmap."</p>
-      <p><strong>If it rises:</strong> look at the fix-type table first. If base-image rebuilds dominate, the fix is a platform decision, such as smaller or continuously rebuilt images. A sprint of patching will not move it.</p>
-
-      <h2 id="metric-2">Metric 2: vulnerability accrual rate</h2>
-      <p><strong>What it is.</strong> The guide puts it well: if the backlog counts your active fires, accrual counts the new ignition points. It measures how many new critical and high findings enter production each month, compared with how many you close. A team can patch at record speed and still lose ground. This is the metric that shows it.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>Findings whose deduplicated <code>first_seen</code> falls in the period, and findings whose rescan-confirmed <code>fixed_at</code> falls in the same period. Join to assets for base image and platform.</td></tr>
-            <tr><th>Measure</th><td><code>new = count(first_seen in month)</code>, <code>closed = count(fixed_at in month)</code><br><code>net_accrual = new − closed</code><br><code>recurrence = reopened or reintroduced ÷ closed</code> (the same CVE returning after a rebuild)</td></tr>
-            <tr><th>Cadence</th><td>Monthly, with a 3-month rolling average for the board.</td></tr>
-            <tr><th>Good looks like</th><td>Falling inflow, net accrual below zero for three or more months, recurrence under 5%.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <pre><code>-- monthly accrual, deduplicated on CVE + asset + package
-SELECT date_trunc('month', first_seen) AS month,
-       count(*) FILTER (WHERE severity IN ('critical','high')) AS new_crit_high
-FROM   findings_dedup
-WHERE  environment = 'production'
-GROUP  BY 1 ORDER BY 1;</code></pre>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-accrual.svg" width="960" height="400" alt="Grouped column chart of example data, July to December 2026, new versus closed critical and high findings. July 420 new, 360 closed, net +60. August 390 and 370, net +20. September 410 and 380, net +30. October 350 and 360, net −10. November 300 and 340, net −40. December 260 and 330, net −70.">
-        <figcaption>Example data. Closures barely moved. Inflow fell by 38%, and that is what turned the backlog.</figcaption>
-      </figure>
-      <p>Then break inflow down by source. This chart tells you where to spend:</p>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-accrual-sources.svg" width="960" height="340" alt="Horizontal bar chart of example data, share of 2,130 new critical and high findings from July to December 2026. OS packages in full-distro base images 52%. Transitive open-source dependencies 23%. Direct open-source dependencies 15%. First-party code 7%. IaC and pipeline configuration 3%.">
-        <figcaption>Example data. When half your inflow is base-image packages, a better base image beats a faster patch cycle.</figcaption>
-      </figure>
-      <p><strong>Board line:</strong> "For three months we have removed exposure faster than we create it. The change came from standardizing base images, not from adding headcount."</p>
-      <p><strong>If it rises:</strong> rank base images and top-level packages by findings introduced. Retire the worst three images. Then put a dependency check on every pull request so new sprawl stops at review.</p>
-
-      <h2 id="metric-3">Metric 3: disruption from emergency patching</h2>
-      <p><strong>What it is.</strong> How often the business has to interrupt itself to fix a known security problem, and what that costs. This links vulnerability management to uptime, release dates and customer trust, which are things a board already tracks. As the guide puts it, if every quarter has a "one-off" patch crisis, they are not one-offs.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>Change records flagged <em>emergency</em> or <em>out-of-band</em> with a security reason. Release freezes and rollbacks from your deploy log. Off-plan hours from the tickets linked to those changes. Customer-impact minutes from incident tooling. If you have no flag yet, add a required "security-driven: yes/no" field to emergency changes today.</td></tr>
-            <tr><th>Measure</th><td><code>events = count(emergency security changes)</code><br><code>emergency_share = emergency fix hours ÷ all remediation hours</code><br><code>security_change_failure = security changes rolled back or causing an incident ÷ security changes</code></td></tr>
-            <tr><th>Cadence</th><td>Quarterly for the board. Monthly internally.</td></tr>
-            <tr><th>Good looks like</th><td>Events and emergency share falling quarter over quarter. Emergency share under 15%. No customer-facing incidents caused by a security change.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-disruption.svg" width="960" height="405" alt="Column chart of example data for 2026, emergency remediation events per quarter. Q1 7 events, 410 off-plan engineer hours, 31% of fix hours spent on emergencies, 3 release freezes. Q2 9 events, 520 hours, 36%, 4 freezes. Q3 6 events, 300 hours, 22%, 2 freezes. Q4 4 events, 190 hours, 14%, 1 freeze.">
-        <figcaption>Example data. Fewer fire drills, and most of the fixing now happens in planned work.</figcaption>
-      </figure>
-      <p><strong>Board line:</strong> "Security emergencies interrupted us four times this quarter, down from nine in Q2. Release freezes went from four to one."</p>
-      <p><strong>If it rises:</strong> do a short review of each event. Was the finding known before it became urgent? How long had it been open? If most emergencies were already in the backlog, the fix is Metric 4 triage. If they were new zero-days, the fix is faster rebuilds and a rehearsed patch path.</p>
-
-      <h2 id="metric-4">Metric 4: open criticals and highs, sliced by consequence</h2>
-      <p><strong>What it is.</strong> The count everyone already reports, made useful. Keep the total, but always show it next to the slices that change the decision: production, past SLA, crown-jewel, internet-facing, under exception, and known-exploited. The guide calls this showing how many doors are unlocked. The slices show which doors face the street.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>Open findings joined to the asset inventory (<code>environment</code>, <code>internet_facing</code>, <code>crown_jewel</code>), to your SLA policy (age against the per-severity window), to the exception register, and to the CISA KEV JSON on <code>cveID</code>.</td></tr>
-            <tr><th>Measure</th><td>One count per slice, plus the median age of each. Slices overlap on purpose. The most important cell is <code>KEV ∩ internet-facing</code>.</td></tr>
-            <tr><th>Cadence</th><td>Weekly for the security team. Monthly trend for the board.</td></tr>
-            <tr><th>Good looks like</th><td>Low and falling counts. Zero known-exploited findings on internet-facing assets. Few exceptions, each with an owner and an expiry date under 90 days.</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <h3 class="sub-head">2. Exposure by consequence <span class="pill">Chainguard</span></h3>
+      <p>Keep the total, but slice it by what an attacker can reach.</p>
+      <ul class="checks">
+        <li><strong>Pull:</strong> findings joined to asset tags (environment, internet-facing, crown jewel), SLA policy and the free <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV</a> feed. Deduplicate on CVE + asset + package.</li>
+        <li><strong>Target:</strong> zero known-exploited findings on internet-facing assets. Weekly.</li>
+      </ul>
       <figure class="post-figure">
         <img src="/assets/blog/board-metrics-open-slices.svg" width="960" height="435" alt="Horizontal bar chart of example data for December 2026. Open critical and high in all environments: 3,100. In production: 1,900. Past SLA: 430. On crown-jewel systems: 260. Internet-facing: 180. Under an approved exception: 55, average age 74 days. On the CISA KEV list: 38. KEV and internet-facing: 6, against a target of 0.">
-        <figcaption>Example data. 3,100 is a number. "6 known-exploited holes on the internet" is a decision.</figcaption>
+        <figcaption>3,100 is a number. Six known-exploited holes on the internet is an agenda item.</figcaption>
       </figure>
-      <p><strong>Board line:</strong> "We have 1,900 open in production. 180 face the internet, and 6 of those are being exploited elsewhere right now. All 6 have owners and a fix date this week."</p>
-      <p><strong>If it rises:</strong> fix in this order: KEV and internet-facing, then KEV, then crown-jewel past SLA, then everything else by EPSS. If your asset inventory cannot say what is internet-facing, fix that first. Without it, this metric is guesswork.</p>
 
-      <h2 id="metric-5">Metric 5: time to validated remediation for criticals and highs</h2>
-      <p><strong>What it is.</strong> The time from detection to a <em>confirmed</em> fix. A closed ticket does not count. For the board, the question is not how fast tickets close. It is whether exposure windows close before an attacker gets through. With time-to-exploit now negative, that window is tight.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td><code>first_seen</code> from the findings feed. <code>fixed_at</code> is the first rescan where the finding is gone, not the ticket's resolved date. Segment by environment, internet exposure, crown-jewel status and emergency versus routine.</td></tr>
-            <tr><th>Measure</th><td><code>TTR = fixed_at − first_seen</code>. Report the <strong>median and P90</strong>, not only the mean, because a few ancient findings skew an average. Also report <code>SLA attainment = fixed within window ÷ fixed</code>.</td></tr>
-            <tr><th>Cadence</th><td>Monthly, by segment.</td></tr>
-            <tr><th>Good looks like</th><td>Each segment inside its target and improving. A growing share of fixes arriving through routine updates rather than emergencies. Known-exploited findings fixed inside the <a href="https://www.cisa.gov/news-events/directives/bod-22-01-reducing-significant-risk-known-exploited-vulnerabilities" target="_blank" rel="noopener noreferrer">BOD 22-01</a> deadlines.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <pre><code>-- median and P90 days to validated fix, by segment, last quarter
-SELECT segment,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY fixed_at - first_seen) AS median_ttr,
-       percentile_cont(0.9) WITHIN GROUP (ORDER BY fixed_at - first_seen) AS p90_ttr
-FROM   findings_dedup
-WHERE  severity IN ('critical','high')
-  AND  fixed_at &gt;= now() - interval '90 days'
-GROUP  BY segment;</code></pre>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-mttr.svg" width="960" height="382" alt="Horizontal bar chart of example data for Q4 2026, median days from detection to validated fix, each with an SLA target. Internet-facing critical: 9 days, over the 7-day target. Production critical: 16 days, over the 15-day target. Production high: 24 days, within 30. Internal critical: 21 days, within 30. Internal high: 41 days, within 60.">
-        <figcaption>Example data. The overall average looks healthy. The two segments that matter most are the two that miss.</figcaption>
-      </figure>
-      <p><strong>Board line:</strong> "We fix internet-facing criticals in a median of 9 days, against a 7-day target. Our ask is pre-approved patch windows for edge services, which would cut about 3 days of waiting for change approval."</p>
-      <p><strong>If it misses:</strong> split the time into stages: detect to triage, triage to assigned, assigned to merged, merged to deployed. The longest stage is usually a queue or an approval, not the engineering work.</p>
-
-      <h2 id="five-more">Five more metrics that close the gaps</h2>
-      <p>The guide's five metrics describe the backlog well. They are silent on three things a board will ask about sooner or later. Can you trust the numbers, which depends on coverage? Is the fix structural, which depends on your inputs and on how early you catch problems? And what risk has the business knowingly accepted? The next five metrics are our additions. Each one uses the same four feeds plus one more you likely already have, and each one gives the board something it can act on.</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>#</th><th>Metric</th><th>The board question it answers</th><th>Why it earns a slot</th></tr></thead>
-          <tbody>
-            <tr><td>6</td><td><strong>Exposure-days on the attack surface</strong></td><td>How long were our doors open, not just how many?</td><td>Combines count and time into one number that falls only when exposure actually shrinks</td></tr>
-            <tr><td>7</td><td><strong>Asset visibility and scan coverage</strong></td><td>Can we trust metrics 1 to 6?</td><td>Every other number is a floor until coverage is near 100%</td></tr>
-            <tr><td>8</td><td><strong>Trusted software inputs</strong></td><td>Are we fixing the source or the symptoms?</td><td>The leading indicator for accrual: it moves months before metric 2 does</td></tr>
-            <tr><td>9</td><td><strong>Prevention ratio</strong></td><td>Are we catching problems before customers are exposed?</td><td>Shows the shift left in one percentage. Prevention is the cheapest fix</td></tr>
-            <tr><td>10</td><td><strong>Accepted-risk exceptions</strong></td><td>What risk have we chosen to carry, and who signed?</td><td>Shows the residual risk the board is implicitly asked to tolerate</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h2 id="metric-6">Metric 6: exposure-days on the attack surface</h2>
-      <p><strong>What it is.</strong> For every open critical or high finding on an internet-facing asset, count the days it was open in the period, then add them up. Ten findings open for three days and one finding open for thirty both score 30. Metric 4 is a snapshot and Metric 5 only counts findings once they are fixed. This one captures both together, including findings that are still open. It measures the "vulnerability exposure window", one of the measures Chainguard's companion webinar names.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>Daily snapshots of open findings from the findings feed, joined to <code>internet_facing</code> and the KEV list. Most scanners keep <code>first_seen</code> and <code>last_seen</code>, which is enough to rebuild a daily history.</td></tr>
-            <tr><th>Measure</th><td><code>exposure_days = Σ over findings of days open within the period</code><br>Report the total, the KEV part, and the single longest-open KEV finding on the edge.</td></tr>
-            <tr><th>Cadence</th><td>Monthly.</td></tr>
-            <tr><th>Good looks like</th><td>Falling every month. KEV exposure-days near zero. No KEV finding on the edge open longer than your BOD 22-01-style deadline.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <pre><code>-- exposure-days for the month, internet-facing critical and high
-SELECT sum( least(coalesce(fixed_at, now()), date '2026-12-31')
-          - greatest(first_seen, date '2026-12-01') ) AS exposure_days
-FROM   findings_dedup f JOIN assets a USING (asset_id)
-WHERE  a.internet_facing AND f.severity IN ('critical','high')
-  AND  f.first_seen &lt; date '2026-12-31'
-  AND  coalesce(f.fixed_at, now()) &gt; date '2026-12-01';</code></pre>
+      <h3 class="sub-head">3. Exposure-days</h3>
+      <p>Count and duration in one figure: for each open internet-facing critical or high, the days it was open, summed. It falls only when real exposure falls.</p>
+      <ul class="checks">
+        <li><strong>Pull:</strong> <code>first_seen</code> and <code>fixed_at</code> from scanner history, filtered to internet-facing assets. Report the KEV share separately.</li>
+        <li><strong>Target:</strong> down every month, with KEV exposure-days near zero.</li>
+      </ul>
       <figure class="post-figure">
         <img src="/assets/blog/board-metrics-exposure-days.svg" width="960" height="378" alt="Column chart of example data for July to December 2026, exposure-days on internet-facing critical and high findings, with the known-exploited part below. July 5,400 (KEV 620). August 5,100 (540). September 4,900 (610). October 4,200 (380). November 3,500 (240). December 2,900 (110).">
-        <figcaption>Example data. Exposure is down 46% since July, and known-exploited exposure is down 82%.</figcaption>
+        <figcaption>Exposure down 46% since July. Known-exploited exposure down 82%.</figcaption>
       </figure>
-      <p><strong>Board line:</strong> "Our internet-facing exposure is down 46% since July. Known-exploited exposure is down more than 80%."</p>
-      <p><strong>If it rises:</strong> check whether many findings arrived together, as after a big CVE, or a few old ones are lingering. Many new ones calls for faster rebuilds. Old ones call for an owner and a date, or an explicit exception (Metric 10).</p>
 
-      <h2 id="metric-7">Metric 7: asset visibility and scan coverage</h2>
-      <p><strong>What it is.</strong> The share of production assets you actually know about and actually scan. Every other metric only counts what your tools can see. If 12% of production is never scanned, your backlog, accrual and exposure numbers are all too low, and nobody knows by how much. It is also the cheapest metric to improve. CIS Controls 1 and 2, hardware and software inventory, are first on that list for a reason.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>The <strong>denominator</strong> comes from the cloud provider APIs (AWS Config, Azure Resource Graph, GCP Asset Inventory) and the Kubernetes API, not from your scanner's own list. The <strong>numerator</strong> comes from the inventory and the scanners' last-scan dates. Compare the two lists on resource ID or image digest.</td></tr>
-            <tr><th>Measure</th><td><code>inventoried = assets in CMDB ÷ assets the cloud reports</code><br><code>owned, tagged = assets with owner / exposure tag ÷ inventoried</code><br><code>scanned_7d = assets scanned in last 7 days ÷ assets the cloud reports</code></td></tr>
-            <tr><th>Cadence</th><td>Weekly internally. Monthly on the board page as a one-line confidence note.</td></tr>
-            <tr><th>Good looks like</th><td>95% or more on every line, and every untagged or unscanned asset listed by name with an owner.</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <h3 class="sub-head">4. Accepted-risk exceptions</h3>
+      <p>Exceptions are off-balance-sheet liabilities. Disclose them.</p>
+      <ul class="checks">
+        <li><strong>Pull:</strong> the exception register, joined to findings. Every record carries an owner, a reason and an expiry date.</li>
+        <li><strong>Target:</strong> none expired, none older than 90 days without a new signature, none covering a KEV finding at the edge. Quarterly.</li>
+        <li><strong>Say:</strong> "We knowingly carry 55 exceptions. Seventeen are past policy. Their owners renew or fix them this quarter."</li>
+      </ul>
+
+      <h2>The flows: growing or shrinking?</h2>
+
+      <h3 class="sub-head">5. Net accrual <span class="pill">Chainguard</span></h3>
+      <p>The backlog is the balance. Accrual is the interest. A team can patch at record speed and still fall behind.</p>
+      <ul class="checks">
+        <li><strong>Formula:</strong> <code>new critical and high (first seen) − closed (rescan-confirmed)</code>, monthly, broken down by base image and package.</li>
+        <li><strong>Target:</strong> negative for three months running.</li>
+      </ul>
+      <figure class="post-figure">
+        <img src="/assets/blog/board-metrics-accrual.svg" width="960" height="400" alt="Grouped column chart of example data, July to December 2026, new versus closed critical and high findings. July 420 new, 360 closed, net +60. August 390 and 370, net +20. September 410 and 380, net +30. October 350 and 360, net −10. November 300 and 340, net −40. December 260 and 330, net −70.">
+        <figcaption>Closures were flat. Inflow fell 38%. The leverage was upstream, not more patching.</figcaption>
+      </figure>
+
+      <h3 class="sub-head">6. Time to validated fix <span class="pill">Chainguard</span></h3>
+      <p>Measure the exposure window, not ticket speed. "Fixed" means the rescan is clean.</p>
+      <ul class="checks">
+        <li><strong>Formula:</strong> <code>fixed_at − first_seen</code>, reported as median and P90 by segment. Averages hide the stragglers.</li>
+        <li><strong>Target:</strong> 7 days for internet-facing criticals. KEV inside <a href="https://www.cisa.gov/news-events/directives/bod-22-01-reducing-significant-risk-known-exploited-vulnerabilities" target="_blank" rel="noopener noreferrer">BOD 22-01</a> deadlines.</li>
+      </ul>
+      <figure class="post-figure">
+        <img src="/assets/blog/board-metrics-mttr.svg" width="960" height="382" alt="Horizontal bar chart of example data for Q4 2026, median days from detection to validated fix, each with an SLA target. Internet-facing critical: 9 days, over the 7-day target. Production critical: 16 days, over the 15-day target. Production high: 24 days, within 30. Internal critical: 21 days, within 30. Internal high: 41 days, within 60.">
+        <figcaption>The blended average looks healthy. The two segments that matter most both miss.</figcaption>
+      </figure>
+
+      <h3 class="sub-head">7. Emergency disruption <span class="pill">Chainguard</span></h3>
+      <p>How often security forces the business to stop and patch. Boards already track uptime and delivery dates. This metric shows what security costs them.</p>
+      <ul class="checks">
+        <li><strong>Pull:</strong> change records flagged emergency with a security reason, release freezes and rollbacks.</li>
+        <li><strong>Target:</strong> emergency work below 15% of all remediation hours. Quarterly.</li>
+      </ul>
+
+      <h2>The leading indicators: is the fix structural?</h2>
+
+      <h3 class="sub-head">8. Coverage confidence</h3>
+      <p>Every metric above counts only what your scanners can see. If coverage is low, the other numbers understate the problem.</p>
+      <ul class="checks">
+        <li><strong>Formula:</strong> <code>assets scanned in 7 days ÷ assets the cloud APIs report</code>. Use the provider's inventory as the denominator, never the scanner's own list.</li>
+        <li><strong>Target:</strong> 95% or more, with every gap named and owned.</li>
+      </ul>
       <figure class="post-figure">
         <img src="/assets/blog/board-metrics-coverage.svg" width="960" height="360" alt="Horizontal bar chart of example data for December 2026, production assets, each with a target. In the inventory compared with cloud APIs: 96%, at the 95% target. Has a named owning team: 92%, below 95%. Tagged internet-facing or not: 86%, below 95%. Scanned in the last 7 days: 88%, below 95%. Image and code both scanned: 79%, below 90%.">
-        <figcaption>Example data. 14% of assets have no exposure tag, so Metric 4's "180 internet-facing" is a minimum, not a count.</figcaption>
+        <figcaption>14% of assets lack an exposure tag, so "180 internet-facing" is a floor, not a count.</figcaption>
       </figure>
-      <p><strong>Board line:</strong> "Our numbers cover 88% of production. We will close the remaining gap by February, and expect the counts to go up a little when we do."</p>
-      <p><strong>If it falls:</strong> it usually means new accounts, clusters or teams came online without being onboarded. Make the exposure tag and owner tag required at deploy, with an admission policy or a CI check, so coverage stops depending on people remembering.</p>
 
-      <h2 id="metric-8">Metric 8: trusted software inputs</h2>
-      <p><strong>What it is.</strong> The share of production workloads built from inputs you can vouch for: an approved minimal base image, rebuilt recently, with an SBOM and signed provenance that is checked at deploy. This is the guide's prescription turned into something you can measure. Metric 2 tells you inflow went down. This one shows you why, months in advance.</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>Your container registry's image metadata (base image digest and build date), the running workload list from Kubernetes or your orchestrator, SBOM attestations, and signature checks (for example <code>cosign verify</code>, or your admission controller's allow and deny logs).</td></tr>
-            <tr><th>Measure</th><td><code>approved_base = workloads on an approved base ÷ all workloads</code><br><code>fresh = images rebuilt ≤ 30 days ÷ all</code><br><code>provenance = deploys with verified signature ÷ all deploys</code><br>Then compare open critical and high per workload, approved against the rest.</td></tr>
-            <tr><th>Cadence</th><td>Monthly.</td></tr>
-            <tr><th>Good looks like</th><td>80% or more on each line, rising, with a clear gap in findings per workload between approved and non-approved images.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-trusted-inputs.svg" width="960" height="316" alt="Horizontal bar chart of example data for December 2026, share of production workloads, each against an 80% target. On an approved minimal base image: 58%, below target. Image rebuilt in the last 30 days: 64%, below. SBOM attached: 81%, at target. Signed provenance verified at deploy: 47%, below.">
-        <figcaption>Example data. Approved images carry 0.4 open criticals and highs each, legacy images 11.2. That gap is the business case.</figcaption>
-      </figure>
-      <p><strong>Board line:</strong> "58% of our workloads now run on hardened images, and those carry 96% fewer serious vulnerabilities. Getting to 80% should cut our monthly inflow by roughly a quarter."</p>
-      <p><strong>If it stalls:</strong> rank the remaining workloads by findings and migrate the top ten first. Turn on signature checks in audit mode, then enforce them. Measure <a href="https://slsa.dev/" target="_blank" rel="noopener noreferrer">SLSA</a> build levels if you want a recognized ladder to climb.</p>
+      <h3 class="sub-head">9. Trusted-input share</h3>
+      <p>Fix the supply, not the symptoms. This metric moves months before accrual does.</p>
+      <ul class="checks">
+        <li><strong>Pull:</strong> registry metadata and admission logs. Count workloads on an approved minimal base image, rebuilt within 30 days, with an SBOM and <a href="https://slsa.dev/" target="_blank" rel="noopener noreferrer">signed provenance</a> verified at deploy.</li>
+        <li><strong>Say:</strong> "58% of workloads run on hardened images, and those carry 96% fewer serious findings. Getting to 80% cuts inflow by about a quarter."</li>
+      </ul>
 
-      <h2 id="metric-9">Metric 9: prevention ratio</h2>
-      <p><strong>What it is.</strong> Of all the new critical and high findings this period, the share stopped at a pull request or in the build pipeline, compared with the share first found in production. A finding fixed in review costs minutes and exposes no one. The same finding in production costs a ticket, a deploy, and exposure-days. This is the clearest single number for "shift left".</p>
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            <tr><th>Retrieve</th><td>PR check results (SAST, dependency, secrets and IaC checks, including ThreatLint's PR gate) and build or registry scan results from CI. Take production findings from the findings feed. Tag each finding with the stage it was <em>first</em> seen at, and use the same severity rules at every stage so the numbers compare.</td></tr>
-            <tr><th>Measure</th><td><code>prevention_ratio = (caught at PR + caught at build) ÷ all new critical and high</code><br>Report the PR share separately, because it is the cheapest stage.</td></tr>
-            <tr><th>Cadence</th><td>Quarterly for the board. Monthly per team.</td></tr>
-            <tr><th>Good looks like</th><td>Rising every quarter, toward 80% or more. Production-first findings should be mostly new disclosures against code that was already shipped, not issues a check could have caught.</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <h3 class="sub-head">10. Prevention ratio</h3>
+      <p>Prevention is the lowest unit cost in security. A finding caught in review costs minutes. The same finding in production costs a ticket, a deploy and exposure-days.</p>
+      <ul class="checks">
+        <li><strong>Formula:</strong> <code>(caught at PR + caught at build) ÷ all new critical and high</code>. Apply the same severity rules at every stage.</li>
+        <li><strong>Target:</strong> 80% or more, rising every quarter.</li>
+      </ul>
       <figure class="post-figure">
         <img src="/assets/blog/board-metrics-prevention.svg" width="960" height="346" alt="100% stacked bar chart of example data for 2026, by quarter. Q1: 55% caught before production (35% at pull request, 20% at build), 45% found in production. Q2: 62% (40% and 22%), 38% in production. Q3: 70% (48% and 22%), 30%. Q4: 78% (57% and 21%), 22%.">
-        <figcaption>Example data. Most of the gain came at the pull request, after the merge gate became a required check.</figcaption>
+        <figcaption>Most of the gain came after the PR merge gate became a required check.</figcaption>
       </figure>
-      <p><strong>Board line:</strong> "Four in five serious issues are now stopped before they ship, up from just over half in Q1."</p>
-      <p><strong>If it stalls:</strong> look at the production-first findings. If a PR check could have caught them, the check is missing, not required, or tuned too loosely. If they are new CVEs in old code, that is Metric 8's job.</p>
 
-      <h2 id="metric-10">Metric 10: accepted-risk exceptions</h2>
-      <p><strong>What it is.</strong> The risk the business has chosen to carry instead of fixing, broken down by age, expiry and exposure, and signed by a named owner. The guide says boards need to understand "how much residual risk the board is implicitly being asked to tolerate". This metric says it explicitly. Exceptions are legitimate. Ones that never expire are a backlog that has been taken off the books.</p>
+      <h2>The board page</h2>
       <div class="table-wrap">
         <table>
+          <thead><tr><th>Metric</th><th>Now</th><th>Trend</th><th>Target</th></tr></thead>
           <tbody>
-            <tr><th>Retrieve</th><td>Your exception or risk-acceptance register (GRC tool, Jira project or spreadsheet), joined to the findings feed so you can see what each exception covers. Every record needs an owner, a reason, compensating controls and an expiry date.</td></tr>
-            <tr><th>Measure</th><td>Open exceptions by age bucket. <code>expired = past expiry and still open</code>. The number on internet-facing assets or covering KEV findings. The share signed by a business owner, not only by security.</td></tr>
-            <tr><th>Cadence</th><td>Monthly internally. Quarterly to the board or risk committee.</td></tr>
-            <tr><th>Good looks like</th><td>Few exceptions, none expired, none older than 90 days without a new signature, and no KEV finding on the edge under exception.</td></tr>
+            <tr><td><strong>1. Remediation debt</strong></td><td>2.8 eng-yrs · $480k</td><td>▼</td><td>&lt; 2.0 by Q2</td></tr>
+            <tr><td><strong>2. KEV on internet-facing assets</strong></td><td><span class="pill pill-critical">6</span></td><td>▼</td><td>0</td></tr>
+            <tr><td><strong>3. Exposure-days</strong></td><td>2,900</td><td>▼ 46%</td><td>Falling</td></tr>
+            <tr><td><strong>4. Exceptions past policy</strong></td><td>17 of 55</td><td>▲</td><td>0</td></tr>
+            <tr><td><strong>5. Net accrual</strong></td><td>−70 / month</td><td>▼</td><td>Negative</td></tr>
+            <tr><td><strong>6. Edge critical fix time</strong></td><td>9 days</td><td>▼</td><td>7 days</td></tr>
+            <tr><td><strong>7. Emergency share of fix hours</strong></td><td>14%</td><td>▼</td><td>&lt; 15%</td></tr>
+            <tr><td><strong>8. Coverage</strong></td><td>88%</td><td>▲</td><td>95%</td></tr>
+            <tr><td><strong>9. Trusted inputs</strong></td><td>58%</td><td>▲</td><td>80%</td></tr>
+            <tr><td><strong>10. Prevention ratio</strong></td><td>78%</td><td>▲</td><td>80%</td></tr>
           </tbody>
         </table>
       </div>
-      <figure class="post-figure">
-        <img src="/assets/blog/board-metrics-exceptions.svg" width="960" height="352" alt="Column chart of example data for December 2026, open risk exceptions by age. 0 to 30 days: 16. 31 to 90 days: 22. 91 to 180 days: 12. Over 180 days: 5. 17 are older than the 90-day policy. Of 55 open exceptions, 7 are past their expiry date, 9 are on internet-facing assets, and 100% are signed by a named business owner.">
-        <figcaption>Example data. Every exception has a signature, but 17 have outlived the policy that allowed them.</figcaption>
-      </figure>
-      <p><strong>Board line:</strong> "We are knowingly carrying 55 exceptions. Seventeen are older than our 90-day policy, and we are asking their owners to renew or fix them this quarter."</p>
-      <p><strong>If it grows:</strong> make expiry automatic. An expired exception should reopen the finding and alert the owner. Cluster exceptions by reason: if most say "vendor has no fix", that is a vendor-risk conversation, not a patching one.</p>
+      <p>Add a single ask. Ours: pre-approved patch windows for edge services, which closes the two-day gap on metric 6.</p>
 
-      <h2>The one-page board view</h2>
-      <p>Put all ten on one page. Show each as now, the trend and the target, and add one sentence on what you need. Here is the example company's December page:</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Metric</th><th>Now</th><th>Trend</th><th>Target</th><th>So what</th></tr></thead>
-          <tbody>
-            <tr><td><strong>Backlog debt</strong></td><td>2.8 eng-yrs · $480k</td><td>▼ from 3.0</td><td>&lt; 2.0 by Q2</td><td>Funded by the base-image program, no new headcount</td></tr>
-            <tr><td><strong>Net accrual</strong></td><td>−70 / month</td><td>▼ 3 months negative</td><td>Stay negative</td><td>52% of inflow came from base images; migration halfway done</td></tr>
-            <tr><td><strong>Emergency events</strong></td><td>4 this quarter</td><td>▼ from 9 in Q2</td><td>≤ 2 per quarter</td><td>Emergency share of fix hours down from 36% to 14%</td></tr>
-            <tr><td><strong>Open critical and high, internet-facing</strong></td><td>180 · <span class="pill pill-critical">6 KEV</span></td><td>▼</td><td>0 KEV on the edge</td><td>All 6 owned, fix dates this week</td></tr>
-            <tr><td><strong>Median time to fix, edge criticals</strong></td><td>9 days</td><td>▼ from 14</td><td>7 days</td><td><strong>Ask:</strong> pre-approved patch windows for edge services</td></tr>
-            <tr><td><strong>Edge exposure-days</strong></td><td>2,900 · 110 KEV</td><td>▼ 46% since July</td><td>Falling; KEV near 0</td><td>Known-exploited exposure down 82%</td></tr>
-            <tr><td><strong>Scan coverage</strong></td><td>88% scanned · 86% tagged</td><td>▲</td><td>95%</td><td>Numbers above are a floor until this closes; target February</td></tr>
-            <tr><td><strong>Trusted inputs</strong></td><td>58% on hardened images</td><td>▲ from 31%</td><td>80%</td><td>Hardened workloads carry 96% fewer serious findings</td></tr>
-            <tr><td><strong>Prevention ratio</strong></td><td>78% caught before prod</td><td>▲ from 55%</td><td>80%+</td><td>PR merge gate made required in Q3</td></tr>
-            <tr><td><strong>Accepted-risk exceptions</strong></td><td>55 · 17 over policy</td><td>▲ over-policy count up from 12</td><td>0 over 90 days</td><td><strong>Ask:</strong> owners renew or fix the 17 this quarter</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h2>Your first 30 days</h2>
-      <ol class="run-steps">
-        <li>
-          <h3>Week 1: wire up the feeds</h3>
-          <p>Export findings from every scanner into one table and deduplicate them on CVE, asset and package. Pull the KEV JSON. Compare the cloud asset list with the scanner's asset list, which gives you Metric 7 on day one. Make a list of assets that have no environment or internet-facing tag. That list is your first finding.</p>
-        </li>
-        <li>
-          <h3>Week 2: fix the timestamps</h3>
-          <p>Make sure <code>first_seen</code> survives rescans, and record <code>fixed_at</code> from the scanner, not the ticket. Tag each finding with the stage it was first seen at: PR, build or production. Add the "security-driven" field to emergency change records, and an expiry date to every exception.</p>
-        </li>
-        <li>
-          <h3>Week 3: calibrate the cost</h3>
-          <p>Sample closed tickets by fix type to get average hours. Pull base image and build date from the registry for Metric 8. Get the loaded hourly rate from finance and agree on the 1,800-hour year. Write the assumptions down. A board will accept an estimate whose method it can see.</p>
-        </li>
-        <li>
-          <h3>Week 4: set targets and ship the page</h3>
-          <p>Set SLA windows per segment, starting with 7 days for internet-facing criticals and immediate action for KEV. Build the one-page view, add one ask, and present the trend, not the snapshot.</p>
-        </li>
+      <h2>Ship it in 30 days</h2>
+      <ol class="ui-steps">
+        <li><strong>Week 1:</strong> merge scanner exports into one deduplicated table. Add the KEV feed and the cloud asset list.</li>
+        <li><strong>Week 2:</strong> fix the timestamps. <code>fixed_at</code> comes from the rescan, not the ticket. Tag each finding with the stage that first caught it.</li>
+        <li><strong>Week 3:</strong> calibrate fix hours and the labor rate with finance. Publish the assumptions.</li>
+        <li><strong>Week 4:</strong> set targets, build the page and present trends, not snapshots.</li>
       </ol>
-      <aside class="meme" aria-label="Meme">
-        <p><strong>Board member:</strong> "So are we safer than last quarter?"</p>
-        <p><strong>You, with these ten numbers:</strong> "Yes. Here is how much, and here is what the rest costs."</p>
-      </aside>
 
       <h2>Where ThreatLint fits</h2>
-      <p>The guide's main point is that these metrics improve for <em>structural</em> reasons: fewer findings get in, and fixing becomes routine work. ThreatLint works at that structural layer, inside your code, dependencies and pipelines, before anything reaches production.</p>
-      <ul class="checks">
-        <li><strong>Accrual.</strong> The dependency auditor and the PR merge gate catch new risky dependencies and insecure code at review, before they become new findings. The <code>threatlint guard</code> pre-commit hook stops hardcoded secrets and other high-severity patterns before they are pushed.</li>
-        <li><strong>Validated remediation.</strong> Fix verification returns <em>remediated</em>, <em>partially fixed</em>, <em>still present</em> or <em>regressed</em> with code-level proof, so <code>fixed_at</code> means fixed.</li>
-        <li><strong>Recurrence.</strong> Threat delta sorts each finding as new, resolved, regressed or unchanged against the last report. That gives you the accrual and recurrence inputs straight away.</li>
-        <li><strong>Prevention ratio.</strong> Wiring ThreatLint's PR gate in as a required check moves findings from the production column to the pull-request column of Metric 9, where they cost minutes.</li>
-        <li><strong>Prioritization.</strong> The chain analyst links findings into attack paths and names the one fix that breaks each chain, so the "KEV and internet-facing" list gets the right first ticket.</li>
-      </ul>
-
-      <h2>Three questions for your next staff meeting</h2>
-      <ul class="questions">
-        <li>Could we say today how many engineer-years our open production backlog represents?</li>
-        <li>Is our inflow of new criticals and highs going up or down, and which three base images drive it?</li>
-        <li>How many known-exploited vulnerabilities are on internet-facing assets right now, and who owns each one?</li>
-        <li>What share of production do our scanners actually see, measured against the cloud provider's own list?</li>
-      </ul>
+      <p>ThreatLint works on the leading indicators. The PR merge gate and the <code>threatlint guard</code> pre-commit hook raise your prevention ratio. Fix verification turns <code>fixed_at</code> into proof. Threat delta reports what is new, resolved or regressed every week, which feeds accrual directly.</p>
 
       <section class="post-cta">
-        <h2>Shrink the number before you report it</h2>
-        <p>Raise your prevention ratio, stop new findings at the pull request, prove fixes with code-level evidence, and see what is new, resolved or regressed every week. Need help building your board page? Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
+        <h2>Shrink the liability before you report it</h2>
+        <p>Questions about building your board page? Email <a href="mailto:amelio@threatlint.dev">amelio@threatlint.dev</a>.</p>
         <div class="actions actions-center">
           <a class="button button-primary" href="https://app.threatlint.dev">Open ThreatLint <span aria-hidden="true">↗</span></a>
           <a class="button button-outline" href="/docs/">Read the docs <span aria-hidden="true">↗</span></a>
@@ -438,14 +236,10 @@ WHERE  a.internet_facing AND f.severity IN ('critical','high')
       <section class="sources" aria-labelledby="sources-title">
         <h2 id="sources-title">Sources</h2>
         <ul>
-          <li>Chainguard: <em>5 board-ready security metrics for CISOs in the age of Mythos</em> (guide, 2026), and the companion webinar <a href="https://www.chainguard.dev/events/board-ready-security-metrics-for-the-mythos-era" target="_blank" rel="noopener noreferrer">Board-Ready Security Metrics for the Mythos Era</a>. The first five metrics, the myths and the 14,200 / 1,900 / 430 / 180 / 2.8 example are theirs. Metrics 6 to 10, the formulas' implementation details, the example company data and the rollout plan are ours.</li>
-          <li><a href="https://cloud.google.com/blog/topics/threat-intelligence/m-trends-2026" target="_blank" rel="noopener noreferrer">Google Cloud / Mandiant: M-Trends 2026</a> (time-to-exploit and initial infection vector figures)</li>
-          <li><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA: Known Exploited Vulnerabilities catalog</a></li>
-          <li><a href="https://www.cisa.gov/news-events/directives/bod-22-01-reducing-significant-risk-known-exploited-vulnerabilities" target="_blank" rel="noopener noreferrer">CISA: Binding Operational Directive 22-01</a></li>
+          <li>Chainguard: <em>5 board-ready security metrics for CISOs in the age of Mythos</em> (2026) and the webinar <a href="https://www.chainguard.dev/events/board-ready-security-metrics-for-the-mythos-era" target="_blank" rel="noopener noreferrer">Board-Ready Security Metrics for the Mythos Era</a>. Metrics marked Chainguard and the 14,200-finding example are theirs. Metrics 3, 4, 8, 9 and 10, the formulas and the example data are ours.</li>
+          <li><a href="https://cloud.google.com/blog/topics/threat-intelligence/m-trends-2026" target="_blank" rel="noopener noreferrer">Google Cloud / Mandiant: M-Trends 2026</a></li>
+          <li><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA: Known Exploited Vulnerabilities catalog</a> and <a href="https://www.cisa.gov/news-events/directives/bod-22-01-reducing-significant-risk-known-exploited-vulnerabilities" target="_blank" rel="noopener noreferrer">BOD 22-01</a></li>
           <li><a href="https://slsa.dev/" target="_blank" rel="noopener noreferrer">SLSA: Supply-chain Levels for Software Artifacts</a></li>
-          <li><a href="https://www.cisecurity.org/controls/v8" target="_blank" rel="noopener noreferrer">CIS Critical Security Controls v8</a> (Controls 1 and 2: enterprise and software asset inventory)</li>
-          <li><a href="https://www.first.org/epss/" target="_blank" rel="noopener noreferrer">FIRST: Exploit Prediction Scoring System (EPSS)</a></li>
-          <li><a href="https://www.verizon.com/business/resources/reports/dbir/" target="_blank" rel="noopener noreferrer">Verizon: Data Breach Investigations Report</a>, cited by the guide on board attention to vulnerability backlogs</li>
         </ul>
       </section>
     </article>

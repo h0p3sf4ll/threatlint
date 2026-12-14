@@ -2,7 +2,7 @@
   <title id="t">Where critical and high findings were caught, example data</title>
   <desc id="d">100% stacked bar chart of example data for 2026, by quarter. Q1: 55% caught before production (35% at pull request, 20% at build), 45% found in production. Q2: 62% (40% and 22%), 38% in production. Q3: 70% (48% and 22%), 30%. Q4: 78% (57% and 21%), 22%.</desc>
   <rect width="960" height="346" rx="18" fill="#0c202a"/>
-  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 9 · WHERE CRITICAL AND HIGH FINDINGS WERE CAUGHT · EXAMPLE DATA, 2026</text>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">WHERE CRITICAL AND HIGH FINDINGS WERE CAUGHT · EXAMPLE DATA, 2026</text>
   <rect x="560" y="58" width="12" height="12" rx="3" fill="#3a9be0"/><text x="578" y="69" fill="#edf6f5" font-size="13">Before production (PR or build)</text>
   <rect x="790" y="58" width="12" height="12" rx="3" fill="#d98236"/><text x="808" y="69" fill="#edf6f5" font-size="13">In production</text>
   <rect x="90" y="92" width="444.5" height="34" fill="#3a9be0"/>

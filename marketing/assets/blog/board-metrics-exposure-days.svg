@@ -2,7 +2,7 @@
   <title id="t">Exposure-days on internet-facing critical and high findings, example data</title>
   <desc id="d">Column chart of example data for July to December 2026, exposure-days on internet-facing critical and high findings, with the known-exploited part below. July 5,400 (KEV 620). August 5,100 (540). September 4,900 (610). October 4,200 (380). November 3,500 (240). December 2,900 (110).</desc>
   <rect width="960" height="378" rx="18" fill="#0c202a"/>
-  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">METRIC 6 · EXPOSURE-DAYS ON INTERNET-FACING CRITICAL AND HIGH · EXAMPLE DATA, 2026</text>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">EXPOSURE-DAYS ON INTERNET-FACING CRITICAL AND HIGH · EXAMPLE DATA, 2026</text>
   <path d="M80 270.0H930" stroke="#4b6a73" stroke-width="1.5"/>
   <text x="70" y="274.0" fill="#9db1b6" font-size="12" text-anchor="end">0</text>
   <path d="M80 208.3H930" stroke="#1d3a47" stroke-width="1"/>
