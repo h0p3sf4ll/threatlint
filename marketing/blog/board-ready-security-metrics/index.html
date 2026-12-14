@@ -119,7 +119,7 @@
       <p>How long a door stays open, measured against the exploit clock. A fix counts only when a rescan comes back clean. A closed ticket is not proof.</p>
       <ul class="checks">
         <li><strong>Formula:</strong> <code>rescan-clean date − first_seen</code>. Report the median and P90 for each segment, because averages hide the stragglers.</li>
-        <li><strong>Target:</strong> 7 days for internet-facing criticals, and known-exploited findings fixed inside <a href="https://www.cisa.gov/news-events/directives/bod-22-01-reducing-significant-risk-known-exploited-vulnerabilities" target="_blank" rel="noopener noreferrer">BOD 22-01</a> deadlines.</li>
+        <li><strong>Target:</strong> 7 days for internet-facing criticals. Benchmark against CISA's <a href="https://www.cisa.gov/news-events/directives/bod-26-04-prioritizing-security-updates-based-risk" target="_blank" rel="noopener noreferrer">BOD 26-04</a>, which tiers deadlines by risk, not severity: 3 days for known-exploited flaws that give total system control, 14 days for most other known-exploited flaws.</li>
       </ul>
       <figure class="post-figure">
         <img src="/assets/blog/board-metrics-mttr.svg" width="960" height="382" alt="Horizontal bar chart of example data for Q4 2026, median days from detection to validated fix, each with an SLA target. Internet-facing critical: 9 days, over the 7-day target. Production critical: 16 days, over the 15-day target. Production high: 24 days, within 30. Internal critical: 21 days, within 30. Internal high: 41 days, within 60.">
@@ -232,7 +232,7 @@
         <h2 id="sources-title">Sources</h2>
         <ul>
           <li><a href="https://cloud.google.com/blog/topics/threat-intelligence/m-trends-2026" target="_blank" rel="noopener noreferrer">Google Cloud / Mandiant: M-Trends 2026</a></li>
-          <li><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA: Known Exploited Vulnerabilities catalog</a> and <a href="https://www.cisa.gov/news-events/directives/bod-22-01-reducing-significant-risk-known-exploited-vulnerabilities" target="_blank" rel="noopener noreferrer">BOD 22-01</a></li>
+          <li><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA: Known Exploited Vulnerabilities catalog</a> and <a href="https://www.cisa.gov/news-events/directives/bod-26-04-prioritizing-security-updates-based-risk" target="_blank" rel="noopener noreferrer">BOD 26-04: Prioritizing Security Updates Based on Risk</a> (replaces BOD 22-01)</li>
           <li><a href="https://slsa.dev/" target="_blank" rel="noopener noreferrer">SLSA: Supply-chain Levels for Software Artifacts</a></li>
         </ul>
       </section>
