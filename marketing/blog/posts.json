@@ -6,7 +6,9 @@
   "authors": {
     "amelio-wright": {
       "name": "Amelio Wright, MBA",
-      "avatar": "/assets/authors/amelio-wright.jpg"
+      "avatar": "/assets/authors/amelio-wright.jpg",
+      "profile": "https://www.linkedin.com/in/ameliowright",
+      "email": "amelio@threatlint.dev"
     }
   },
   "posts": [
@@ -38,7 +40,17 @@
       "readMinutes": 8,
       "title": "Meet ARTEX, the AI intern attackers hired. Give it nothing to find.",
       "summary": "An open-source AI pentest platform went from GitHub to state-backed toolkits in about a month. What it is, how it works, who is using it, how to spot it in your logs, and what to fix first.",
-      "image": { "src": "/assets/blog/artex-job-posting.svg?v=2", "width": 960, "height": 360 }
+      "image": { "src": "/assets/blog/artex-job-posting.svg?v=2", "width": 960, "height": 360 },
+      "spotlight": {
+        "blurb": "ARTEX is an open-source AI pentest platform: give it a target and a goal, and LLM agents plan, run real tools and keep receipts around the clock. Since late August 2026, state-backed and criminal crews have pointed it at hundreds of organizations. It invents nothing. It runs the classics at machine speed. See how it works, how to spot it in your logs, and what to fix before the agent finds it.",
+        "factsLabel": "ARTEX at a glance",
+        "facts": [
+          { "value": "5 min", "label": "GitHub search to Key Vault data" },
+          { "value": "200+", "label": "organizations hit by one crew" },
+          { "value": "0", "label": "new techniques needed" }
+        ],
+        "action": { "label": "Spot it in your logs", "href": "#log-bingo" }
+      }
     },
     {
       "slug": "sample-report",
@@ -68,7 +80,17 @@
       "readMinutes": 8,
       "title": "PHP2Shell and the *-Shell family: find every exposure across your repositories in one scan",
       "summary": "PHP2Shell puts every PHP app on an affected runtime at risk, whatever its framework. The briefing covers it alongside React2Shell, WP2Shell, Node2Shell, Java4Shell and the Log4Shell family, and how ThreatLint now checks every repository and branch your GitHub and Azure DevOps access covers.",
-      "image": { "src": "/assets/blog/php2shell-attack-path.svg", "width": 960, "height": 300 }
+      "image": { "src": "/assets/blog/php2shell-attack-path.svg", "width": 960, "height": 300 },
+      "spotlight": {
+        "blurb": "PHP2Shell lets anyone on the internet run code inside the PHP runtime itself, so every PHP application on an affected version is exposed, whatever its framework. It joins React2Shell, WP2Shell, Node2Shell, Java4Shell and the Log4Shell family. Each fix is a version bump. The hard part is knowing every repository and branch that still needs it. See who is affected, the first safe versions, and how one read-only ThreatLint scan checks every repository and branch your GitHub and Azure DevOps access covers.",
+        "factsLabel": "The *-Shell briefing at a glance",
+        "facts": [
+          { "value": "9.2", "label": "CVSS v4, known exploited" },
+          { "value": "8", "label": "*-Shell flaws in one scan" },
+          { "value": "0", "label": "repositories cloned" }
+        ],
+        "action": { "label": "Run the scan", "href": "#run-it" }
+      }
     }
   ]
 }
