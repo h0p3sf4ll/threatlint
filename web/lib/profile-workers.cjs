@@ -354,7 +354,8 @@ function createProfileWorkers({
 
   // Admission, readiness reservations and eviction are serialized. No new lease can arrive
   // between a candidate's activity check and teardown; background jobs report busy in the worker.
-  // Nothing slower than an activity probe or a teardown runs under this lock (never beforeRetire).
+  // Nothing slower than an activity probe or a teardown runs under this lock (never beforeRetire,
+  // nor a worker's start: stopProfile() waits for one outside it).
   function serialized(work) {
     const result = operations.then(work);
     operations = result.catch(() => {});
@@ -590,8 +591,9 @@ function createProfileWorkers({
   async function evict({ pressure = false } = {}) {
     let removed = 0;
     const states = pressure ? ['ready', 'cleanup', 'retiring'] : ['ready', 'cleanup'];
+    // A worker stopProfile() is stopping is its to tear down.
     const candidates = [...workers.values()]
-      .filter(entry => states.includes(entry.state) && entry.leases === 0)
+      .filter(entry => states.includes(entry.state) && entry.leases === 0 && !entry.stopping)
       .sort((a, b) => a.lastUsed - b.lastUsed);
     for (const entry of candidates) {
       if (closed) break;
@@ -622,7 +624,8 @@ function createProfileWorkers({
    * member's library sync:
    * 1. Under the lock, without I/O, claim each expired idle running worker (state 'retiring'). A
    *    claimed worker takes no sync lease and is not listed as running; its member's next acquire()
-   *    or get() cancels the claim, and a pressure eviction may still retire it.
+   *    or get() cancels the claim, and a pressure eviction may still retire it. A worker stopProfile()
+   *    is stopping is never claimed: no beforeRetire sync runs for a member whose access ended.
    * 2. Outside the lock, probe each claimed worker (a busy one is released at once), then run
    *    beforeRetire for each idle one, one after another, each bounded by beforeRetireTimeoutMs.
    * 3. Under the lock, retire each claim that still holds and whose worker is still idle (probed
@@ -635,6 +638,7 @@ function createProfileWorkers({
         .filter(
           entry =>
             entry.state === 'ready' &&
+            !entry.stopping &&
             entry.leases === 0 &&
             now() - entry.lastUsed >= idleTimeoutMs &&
             entry.worker.alive(),
@@ -666,7 +670,7 @@ function createProfileWorkers({
     });
   }
   async function reserve(user, leased) {
-    const entry = await serialized(async () => {
+    const admitted = await serialized(async () => {
       if (closed) throw new Error('Profile manager is closed');
       if (!PROFILE_ID.test(user?.id || '')) throw new Error('Invalid profile ID');
       if (!recovered) {
@@ -676,6 +680,8 @@ function createProfileWorkers({
       }
       if (closed) throw new Error('Profile manager is closed');
       let entry = workers.get(user.id);
+      // stopProfile() is stopping it: neither reused nor started a second time (see below).
+      if (entry?.stopping) return { stopping: entry.stopping };
       // The member is back: an idle sweep's claim on their worker is cancelled (sweepIdle()).
       if (entry?.state === 'retiring') entry.state = 'ready';
       if (entry?.state === 'cleanup' || (entry?.state === 'ready' && !entry.worker.alive())) {
@@ -685,7 +691,13 @@ function createProfileWorkers({
       if (!entry) {
         if (workers.size >= maxWorkers) await evict({ pressure: true });
         if (closed) throw new Error('Profile manager is closed');
-        if (workers.size >= maxWorkers) throw capacityError();
+        if (workers.size >= maxWorkers) {
+          // A slot stopProfile() is freeing (a worker still starting, which eviction leaves to it):
+          // waited for like the member's own stop below, then asked for again.
+          const stops = [...workers.values()].filter(other => other.stopping);
+          if (stops.length) return { stopping: Promise.race(stops.map(other => other.stopping)) };
+          throw capacityError();
+        }
         entry = {
           id: user.id,
           state: 'starting',
@@ -694,6 +706,7 @@ function createProfileWorkers({
           worker: null,
           ready: null,
           user: null,
+          stopping: null,
         };
         workers.set(user.id, entry);
         entry.ready = Promise.resolve()
@@ -717,8 +730,18 @@ function createProfileWorkers({
       if (leased) entry.leases++;
       entry.lastUsed = now();
       entry.user = profileSnapshot(user);
-      return entry;
+      return { entry };
     });
+    if (admitted.stopping) {
+      // The request waits for that stop outside the lock, then asks again: the member whose worker
+      // it was gets a fresh one once the old one is gone (or the old one, kept in service, when it
+      // could not be stopped); a member at capacity gets the freed slot, or is refused when the stop
+      // failed. A stop never rejects and has cleared its mark by then, so every retry follows a
+      // stop that ended.
+      await admitted.stopping;
+      return reserve(user, leased);
+    }
+    const { entry } = admitted;
     let released = false;
     const release = () => {
       if (released) return;
@@ -745,15 +768,16 @@ function createProfileWorkers({
   /**
    * A lease on userId's worker only when it is already running and ready: never starts, waits for or
    * recovers one, and returns null otherwise, also while an idle sweep retires it (its beforeRetire
-   * sync is the last one). The lease keeps the worker from being retired, but neither it nor its
-   * release counts as use, so a background sync never postpones idle retirement.
+   * sync is the last one) or stopProfile() stops it. The lease keeps the worker from being retired,
+   * but neither it nor its release counts as use, so a background sync never postpones idle
+   * retirement.
    * user is the profile the worker was last acquired for (the gateway's session user).
    * @returns {{ worker: object, user: object, release(): void } | null}
    */
   function leaseIfReady(userId) {
     if (closed) return null;
     const entry = workers.get(userId);
-    if (!entry || entry.state !== 'ready' || !entry.worker?.alive()) return null;
+    if (!entry || entry.state !== 'ready' || entry.stopping || !entry.worker?.alive()) return null;
     entry.leases++;
     let released = false;
     return {
@@ -770,7 +794,7 @@ function createProfileWorkers({
   function runningIds() {
     if (closed) return [];
     return [...workers.values()]
-      .filter(entry => entry.state === 'ready' && entry.worker?.alive())
+      .filter(entry => entry.state === 'ready' && !entry.stopping && entry.worker?.alive())
       .map(entry => entry.id);
   }
   /**
@@ -778,23 +802,42 @@ function createProfileWorkers({
    * company member whose access was removed or no longer includes review, whose work must not run on with the
    * company's saved connections. Eviction never stops a busy worker, so nothing else would. True when it stopped;
    * a later request of a profile that can still sign in starts a fresh worker.
+   *
+   * A worker still starting is only marked stopping under the lock: no request reuses it or starts a second
+   * one beside it, no eviction or idle sweep takes it over, and the member's next request waits for the stop,
+   * as does another member's sign-in that needs its slot. Its start is awaited outside the lock,
+   * since every other member's admission would otherwise wait up to the start timeout, and the lock is
+   * taken again for the teardown alone.
    */
   function stopProfile(id) {
     if (closed) return Promise.resolve(false);
     return serialized(async () => {
       const entry = workers.get(id);
-      if (!entry) return false;
-      try {
-        await entry.ready;
-      } catch {
-        /* a start that failed can still need its cleanup */
-      }
-      // A start that failed with nothing to clean up has already left.
-      if (workers.get(id) !== entry || !entry.worker) return false;
+      if (!entry) return { stopped: false };
+      // Already being stopped: that stop answers.
+      if (entry.stopping) return { stopping: entry.stopping };
       // Leased (a library sync) or claimed by an idle sweep (its beforeRetire sync) alike, it stops now:
       // the sweep's claim no longer holds once the entry is gone, and a lease's release is harmless.
-      return retire(entry);
-    });
+      if (entry.state !== 'starting') return { stopped: await retire(entry) };
+      entry.stopping = entry.ready
+        .catch(() => {
+          /* a start that failed can still need its cleanup */
+        })
+        .then(() =>
+          serialized(async () => {
+            try {
+              // A start that failed with nothing to clean up has already left; close() may
+              // have stopped it too.
+              return workers.get(id) === entry && entry.worker ? await retire(entry) : false;
+            } finally {
+              entry.stopping = null;
+            }
+          }),
+        )
+        .catch(() => false);
+      // Not returned itself: the lock would be held until the stop ends.
+      return { stopping: entry.stopping };
+    }).then(result => result.stopping ?? result.stopped);
   }
   function sweep() {
     if (closed) return Promise.resolve(0);

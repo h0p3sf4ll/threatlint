@@ -62,20 +62,24 @@ describe('Feature: the file library on disk', () => {
     assert.equal(fs.existsSync(directory), false);
   });
 
-  it('Scenario: Given a published report when the folder is inspected then every name is a hash, folders are 0700 and files 0600, and no scope or report id is in a path', async t => {
+  it('Scenario: Given a published report and a deleted one when the folder is inspected then every name is a hash, folders are 0700 and files 0600, and no scope, owner or report id is in a path', async t => {
     const directory = folder(t);
     const library = createFileReportLibrary({ directory });
     const report = publishedReport();
+    const deleted = publishedReport();
     await library.upsert(ACME, ALICE, report, files({ docx: true }));
+    await library.upsert(ACME, ALICE, deleted, files());
+    await library.remove(ACME, deleted.id, { id: ALICE.id });
     const entries = walk(directory);
-    assert.ok(entries.length >= 6);
+    assert.ok(entries.length >= 9);
+    assert.equal(entries.filter(entry => entry.endsWith('.jsonl')).length, 1);
     for (const entry of entries) {
       const relative = path.relative(directory, entry);
-      assert.equal(relative.includes(report.id), false, relative);
-      assert.equal(relative.includes('org_Acme123'), false, relative);
+      for (const id of [report.id, deleted.id, ALICE.id, 'org_Acme123'])
+        assert.equal(relative.includes(id), false, relative);
       assert.match(
         path.basename(entry),
-        /^(?:[0-9a-f]{64}(?:\.(?:json|md|pdf|docx))?|reports|artifacts)$/,
+        /^(?:[0-9a-f]{64}(?:\.(?:json|jsonl|md|pdf|docx))?|reports|artifacts|deleted)$/,
       );
       if (process.platform !== 'win32') {
         const mode = fs.statSync(entry).mode & 0o777;
@@ -118,10 +122,14 @@ describe('Feature: the file library on disk', () => {
     await library.upsert(ACME, ALICE, report, files({ docx: true }));
     await library.remove(ACME, report.id, { id: ALICE.id });
     const remaining = walk(directory).filter(entry => fs.statSync(entry).isFile());
-    assert.equal(remaining.length, 1);
-    const stored = fs.readFileSync(remaining[0], 'utf8');
-    for (const text of ['Sensitive', 'Body of AR-001'])
-      assert.equal(stored.includes(text), false, text);
+    assert.equal(remaining.length, 2, 'the tombstone and the list of deleted ids');
+    for (const entry of remaining) {
+      const stored = fs.readFileSync(entry, 'utf8');
+      for (const text of ['Sensitive', 'Body of AR-001'])
+        assert.equal(stored.includes(text), false, text);
+    }
+    const [list] = remaining.filter(entry => entry.endsWith('.jsonl'));
+    assert.equal(fs.readFileSync(list, 'utf8'), `\n${JSON.stringify(report.id)}`);
   });
 
   it('Scenario: Given hundreds of deleted reports, written by this gateway or (with their notes) by an older one, when the company is read then they take almost no memory', async t => {
@@ -311,6 +319,234 @@ describe('Feature: the file library on disk', () => {
     await assert.rejects(
       company.upsert(ACME, ALICE, publishedReport(), files()),
       error => error.quota === 'ownerMemory',
+    );
+  });
+
+  it('Scenario: Given a member who published and deleted report after report, many times what their share or their personal library holds, when they publish again then it is published, and after a restart it still is while every deleted id stays refused', async t => {
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(ACME, ALICE, publishedReport(), files());
+    const one = probe.cacheStats().bytes;
+    // Alice's share of the company holds two and three quarter reports, her own library five and a half.
+    const mine = `personal:${ALICE.id}`;
+    const options = { directory: folder(t), maxScopeBytes: Math.floor(one * 5.5) };
+    const library = createFileReportLibrary(options);
+    const deleted = new Map([
+      [ACME, []],
+      [mine, []],
+    ]);
+    for (const [scope, reports] of deleted)
+      for (let index = 0; index < 40; index++) {
+        const report = publishedReport();
+        await library.upsert(scope, ALICE, report, files());
+        await library.remove(scope, report.id, { id: ALICE.id });
+        reports.push(report);
+      }
+    for (const scope of deleted.keys()) {
+      assert.equal(
+        (await library.upsert(scope, ALICE, publishedReport(), files())).status,
+        'published',
+        `${scope}: deleted reports leave room`,
+      );
+      assert.equal((await library.list(scope, ALICE.id, NO_REPORT_FILTERS)).total, 1);
+    }
+    const restarted = createFileReportLibrary(options);
+    for (const [scope, reports] of deleted) {
+      assert.equal(
+        (await restarted.upsert(scope, ALICE, publishedReport(), files())).status,
+        'published',
+        `${scope}: deleted reports read from disk leave room`,
+      );
+      const known = await restarted.versions(scope, ALICE.id);
+      assert.equal(known.size, 42);
+      for (const report of reports) {
+        assert.equal(known.get(report.id), 'deleted');
+        assert.deepEqual(
+          await restarted.upsert(scope, ALICE, { ...report, version: 'v2' }, files()),
+          { status: 'deleted', id: report.id },
+        );
+      }
+      assert.equal((await restarted.list(scope, ALICE.id, NO_REPORT_FILTERS)).total, 2);
+    }
+    // A deleted id stays Alice's: another member's worker cannot publish it.
+    assert.equal((await restarted.versions(ACME, BOB.id)).size, 0);
+    await assert.rejects(
+      restarted.upsert(ACME, BOB, deleted.get(ACME)[0], files()),
+      error => error.code === 'library_owner_conflict',
+    );
+  });
+
+  it('Scenario: Given a company in which hundreds of reports were published and deleted when it is cached then the deleted reports take no memory, so the cache bound never drops another company for them, and after a restart each id is still deleted for its owner and refused to anyone else', async t => {
+    const probe = createFileReportLibrary({ directory: folder(t) });
+    await probe.upsert(BETA, CAROL, publishedReport(), files());
+    const one = probe.cacheStats().bytes;
+    // Room for Beta's report and Acme's one live report at a time, and nothing more.
+    const options = { directory: folder(t), maxCachedBytes: one * 3 };
+    const library = createFileReportLibrary(options);
+    await library.upsert(BETA, CAROL, publishedReport(), files());
+    const reports = [];
+    for (let index = 0; index < 300; index++) {
+      const report = publishedReport();
+      await library.upsert(ACME, ALICE, report, files());
+      await library.remove(ACME, report.id, { id: ALICE.id });
+      reports.push(report);
+    }
+    assert.deepEqual(
+      library.cacheStats(),
+      { scopes: 2, findings: 2, bytes: one },
+      'Acme takes nothing and Beta stays cached',
+    );
+    const known = await library.versions(ACME, ALICE.id);
+    assert.equal(known.size, 300);
+    assert.ok(reports.every(report => known.get(report.id) === 'deleted'));
+    const restarted = createFileReportLibrary(options);
+    assert.equal((await restarted.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 0);
+    assert.deepEqual(restarted.cacheStats(), { scopes: 1, findings: 0, bytes: 0 });
+    const reread = await restarted.versions(ACME, ALICE.id);
+    assert.equal(reread.size, 300);
+    assert.ok(reports.every(report => reread.get(report.id) === 'deleted'));
+    assert.deepEqual(await restarted.upsert(ACME, ALICE, reports[0], files()), {
+      status: 'deleted',
+      id: reports[0].id,
+    });
+    await assert.rejects(
+      restarted.upsert(ACME, BOB, reports[1], files()),
+      error => error.code === 'library_owner_conflict',
+    );
+    assert.equal((await restarted.versions(ACME, BOB.id)).size, 0);
+    assert.deepEqual(restarted.cacheStats(), { scopes: 1, findings: 0, bytes: 0 });
+  });
+
+  it("Scenario: Given an owner's list of deleted ids that a crash cut short or that misses an id when their worker offers those reports again then each is refused as deleted, the cut line is never read as another id, and the list is repaired, also for a report a colleague deleted", async t => {
+    const directory = folder(t);
+    const library = createFileReportLibrary({ directory });
+    const cut = publishedReport();
+    const missing = publishedReport();
+    const byColleague = publishedReport();
+    const reports = [cut, missing, byColleague];
+    for (const report of reports) await library.upsert(ACME, ALICE, report, files());
+    await library.remove(ACME, cut.id, { id: ALICE.id });
+    await library.remove(ACME, missing.id, { id: ALICE.id });
+    await library.remove(ACME, byColleague.id, { id: BOB.id, manageFindings: true });
+    assert.equal((await library.versions(ACME, BOB.id)).size, 0, 'filed under its owner');
+    const lists = walk(directory).filter(entry => entry.endsWith('.jsonl'));
+    assert.equal(lists.length, 1);
+    // The crash cut the last id short, two characters before its end; the other was never written.
+    fs.writeFileSync(
+      lists[0],
+      `\n${JSON.stringify(byColleague.id)}\n${JSON.stringify(cut.id).slice(0, -2)}`,
+    );
+    const restarted = createFileReportLibrary({ directory });
+    assert.deepEqual(
+      [...(await restarted.versions(ACME, ALICE.id))],
+      [[byColleague.id, 'deleted']],
+    );
+    for (const report of reports) {
+      await assert.rejects(
+        restarted.upsert(ACME, BOB, report, files()),
+        error => error.code === 'library_owner_conflict',
+      );
+      assert.deepEqual(await restarted.upsert(ACME, ALICE, { ...report, version: 'v2' }, files()), {
+        status: 'deleted',
+        id: report.id,
+      });
+    }
+    const repaired = await createFileReportLibrary({ directory }).versions(ACME, ALICE.id);
+    assert.deepEqual([...repaired].sort(), reports.map(report => [report.id, 'deleted']).sort());
+    assert.equal((await restarted.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 0);
+  });
+
+  it("Scenario: Given a list of deleted ids that cannot be written when a report is deleted then the delete still succeeds, the tombstone refuses the report, and the list is repaired at the owner's next offer once it can be written", async t => {
+    const directory = folder(t);
+    const library = createFileReportLibrary({ directory });
+    const report = publishedReport();
+    await library.upsert(ACME, ALICE, report, files());
+    const [reports] = walk(directory).filter(entry => path.basename(entry) === 'reports');
+    // A file where the folder of lists belongs: every append to a list fails.
+    const blocker = path.join(path.dirname(reports), 'deleted');
+    fs.writeFileSync(blocker, '');
+    const removed = await library.remove(ACME, report.id, { id: ALICE.id });
+    assert.equal(removed.id, report.id);
+    assert.equal((await library.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 0);
+    assert.deepEqual(await library.upsert(ACME, ALICE, { ...report, version: 'v2' }, files()), {
+      status: 'deleted',
+      id: report.id,
+    });
+    await assert.rejects(
+      library.upsert(ACME, BOB, report, files()),
+      error => error.code === 'library_owner_conflict',
+    );
+    fs.rmSync(blocker);
+    assert.deepEqual(await library.upsert(ACME, ALICE, { ...report, version: 'v3' }, files()), {
+      status: 'deleted',
+      id: report.id,
+    });
+    const restarted = createFileReportLibrary({ directory });
+    assert.equal((await restarted.versions(ACME, ALICE.id)).get(report.id), 'deleted');
+  });
+
+  it("Scenario: Given an owner's list of deleted ids many times longer than one read of it when versions are read then every id in it is there, whichever read a line was split across", async t => {
+    const directory = folder(t);
+    const library = createFileReportLibrary({ directory });
+    const report = publishedReport();
+    await library.upsert(ACME, ALICE, report, files());
+    await library.remove(ACME, report.id, { id: ALICE.id });
+    const [list] = walk(directory).filter(entry => entry.endsWith('.jsonl'));
+    // About 380 KiB of ids up to 121 characters long, so reads of 64 KiB end inside some lines.
+    const ids = Array.from({ length: 3500 }, (_, index) => `${'d'.repeat(index % 27)}${index}`);
+    const padded = ids.map(id => `${id}-${'p'.repeat(90)}`);
+    fs.appendFileSync(list, padded.map(id => `\n${JSON.stringify(id)}`).join(''));
+    const known = await library.versions(ACME, ALICE.id);
+    assert.equal(known.size, padded.length + 1);
+    assert.equal(known.get(report.id), 'deleted');
+    assert.ok(padded.every(id => known.get(id) === 'deleted'));
+  });
+
+  it("Scenario: Given tombstones an older build wrote without listing them, one without an owner, when a new library instance reads the company then the owner's versions say deleted, then and after a restart, and the one without an owner is refused to every member", async t => {
+    const directory = folder(t);
+    const library = createFileReportLibrary({ directory });
+    const owned = publishedReport();
+    const ownerless = publishedReport();
+    const kept = publishedReport();
+    for (const report of [owned, ownerless, kept])
+      await library.upsert(ACME, ALICE, report, files());
+    const fileOf = report =>
+      walk(directory)
+        .filter(entry => entry.endsWith('.json'))
+        .find(entry => JSON.parse(fs.readFileSync(entry, 'utf8')).id === report.id);
+    // The report's own file turned into a tombstone, its notes kept, and no list of deleted ids.
+    for (const [report, ownerId] of [
+      [owned, ALICE.id],
+      [ownerless, null],
+    ]) {
+      const file = fileOf(report);
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...stored, ownerId, deletedAt: 1, deletedBy: 'x' }));
+    }
+    const restarted = createFileReportLibrary({ directory });
+    assert.deepEqual(
+      [...(await restarted.versions(ACME, ALICE.id))].sort(),
+      [
+        [kept.id, kept.version],
+        [owned.id, 'deleted'],
+      ].sort(),
+    );
+    assert.equal((await restarted.list(ACME, ALICE.id, NO_REPORT_FILTERS)).total, 1);
+    assert.deepEqual(await restarted.upsert(ACME, ALICE, owned, files()), {
+      status: 'deleted',
+      id: owned.id,
+    });
+    for (const member of [ALICE, BOB])
+      await assert.rejects(
+        restarted.upsert(ACME, member, ownerless, files()),
+        error => error.code === 'library_owner_conflict',
+      );
+    const again = createFileReportLibrary({ directory });
+    assert.equal((await again.versions(ACME, ALICE.id)).get(owned.id), 'deleted');
+    const lists = walk(directory).filter(entry => entry.endsWith('.jsonl'));
+    assert.equal(lists.length, 1);
+    assert.deepEqual(
+      new Set(fs.readFileSync(lists[0], 'utf8').split('\n').filter(Boolean)),
+      new Set([JSON.stringify(owned.id)]),
     );
   });
 

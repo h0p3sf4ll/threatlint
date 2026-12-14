@@ -5,20 +5,34 @@
  * THREATLINT_DATABASE_URL. It answers exactly as report-library-pg.cjs does.
  *
  * Layout: <directory>/<sha256(scope)>/reports/<sha256(id)>.json holds one report with its findings
- * (bodies included); <directory>/<sha256(scope)>/artifacts/<sha256(id)>.<format> holds its files.
- * Names are hashes, so no scope or report id ever becomes part of a path. Each file is replaced
- * atomically (0600, folders 0700). A scope's records are read into memory with only what list,
- * findings and facets answer from (see summaryOf): no summary, conversion note, quality issues or
- * note, and no finding bodies or evidence, which get() reads from the report's file; a deleted
- * report keeps only its id, owner and version. Memory is bounded three ways (weightOf estimates it):
- * a report that would take its scope's records past about maxScopeBytes (quota scopeMemory) or, in a
- * company library, its owner's records past about maxOwnerBytes (half of maxScopeBytes; quota
- * ownerMemory) is refused with library_quota_exceeded; and once the cached scopes take more than
- * about maxCachedBytes the least recently used ones (never the one in use or one being written) are
- * dropped and read again from disk when next needed. A company library is shared by many members,
- * and its owner share is what keeps one of them from filling it: whoever publishes most (often the
- * one analyst who imports every scan) may keep about half of it, and the others always keep about
- * the other half. A personal library has one member, who may use all of it. A minor update of a report
+ * (bodies included); <directory>/<sha256(scope)>/artifacts/<sha256(id)>.<format> holds its files;
+ * <directory>/<sha256(scope)>/deleted/<sha256(ownerId)>.jsonl lists the ids of that owner's deleted
+ * reports (appendDeleted). Names are hashes, so no scope, owner or report id ever becomes part of a
+ * path. Each report and artifact file is replaced atomically and a list of deleted ids is only
+ * appended to (0600, folders 0700). A scope's live records are read into memory with only what
+ * list, findings and facets answer from (see summaryOf): no summary, conversion note, quality
+ * issues or note, and no finding bodies or evidence, which get() reads from the report's file.
+ *
+ * A deleted report keeps nothing in memory. Its file becomes a tombstone with only its id and
+ * owner, which upsert reads to refuse the id (its owner is told it was deleted, anyone else that it
+ * is not theirs), and its id is appended to its owner's list, which versions reads, so that owner's
+ * worker does not offer it again. However many reports are deleted, they take no memory between
+ * calls: versions holds one owner's list only while it answers, as report-library-pg.cjs holds
+ * that owner's rows, and reads it a piece at a time. A list that misses an id (a crash between the
+ * tombstone and the list) is repaired by the first upsert the tombstone refuses, and the
+ * tombstones of a scope with no list yet (written before the lists were) are listed when it is
+ * first read.
+ *
+ * Memory is bounded three ways (weightOf estimates it): a report that would take its scope's live
+ * records past about maxScopeBytes (quota scopeMemory) or, in a company library, its owner's live
+ * records past about maxOwnerBytes (half of maxScopeBytes; quota ownerMemory) is refused with
+ * library_quota_exceeded; and once the cached scopes take more than about maxCachedBytes the least
+ * recently used ones (never the one in use or one being written) are dropped and read again from
+ * disk when next needed. Deleted reports count toward none of them, as they count toward no library
+ * quota: deleting a report always makes room. A company library is shared by many members, and its
+ * owner share is what keeps one of them from filling it: whoever publishes most (often the one
+ * analyst who imports every scan) may keep about half of it, and the others always keep about the
+ * other half. A personal library has one member, who may use all of it. A minor update of a report
  * the library holds (library-model.cjs UPDATE_ALLOWANCE, such as a new ServiceNow upload outcome) may
  * go a sixteenth past either bound, so a member at their bound still sees their uploads finish.
  * maxScopeBytes is by default a quarter of maxCachedBytes, so a company at its bound does not push
@@ -54,24 +68,13 @@ const hash = value => crypto.createHash('sha256').update(String(value)).digest('
 const personal = scope => /^personal:/i.test(scope);
 
 /**
- * The in-memory copy of a stored report: what list, findings and facets answer from. It has no
+ * The in-memory copy of a stored live report: what list, findings and facets answer from. It has no
  * summary, conversion note, quality issues or note, and no finding bodies or evidence (get() reads
  * those from the report's file): quality keeps its status, qualityIssueCount the number of issues,
  * and textBytes the report's stored text (library-model.cjs reportTextBytes) for the quotas. A
- * tombstone keeps only its id, owner and version, whatever an older gateway wrote into it.
+ * deleted report has none.
  */
 function summaryOf(stored) {
-  if (stored.deletedAt)
-    return {
-      id: stored.id,
-      ownerId: stored.ownerId,
-      ownerName: String(stored.ownerName || ''),
-      version: String(stored.version || ''),
-      deletedAt: stored.deletedAt,
-      deletedBy: stored.deletedBy || null,
-      findings: [],
-      textBytes: 0,
-    };
   const {
     storeVersion: _storeVersion,
     summary: _summary,
@@ -95,6 +98,33 @@ function summaryOf(stored) {
  */
 const weightOf = record => 2 * JSON.stringify(record).length + 256 * (record.findings.length + 1);
 
+/**
+ * How a list of deleted ids is opened: to append, created 0600 if missing, and never through a link
+ * at its name (O_NOFOLLOW, where the platform has it).
+ */
+const APPEND_FLAGS =
+  fs.constants.O_WRONLY |
+  fs.constants.O_APPEND |
+  fs.constants.O_CREAT |
+  (fs.constants.O_NOFOLLOW || 0);
+
+/**
+ * The id on one line of a list of deleted ids (a JSON string), or null. Each id is appended on a
+ * line of its own, a newline first (appendDeleted), so a line a crash cut short never runs into
+ * the next one, and it holds either its whole id or no JSON string: it is never read as another
+ * id. An id lost that way is still refused by its tombstone, and the upsert that refuses it appends
+ * it again.
+ */
+function deletedIdOn(line) {
+  let id;
+  try {
+    id = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  return typeof id === 'string' && model.REPORT_ID.test(id) ? id : null;
+}
+
 /** Adds (sign 1) or takes away (sign -1) a cached record from the size of its scope (sizeIn). */
 function tally(size, record, sign) {
   const weight = sign * weightOf(record);
@@ -106,8 +136,8 @@ function tally(size, record, sign) {
 }
 
 /**
- * { bytes, findings, owners } of a scope's cached records: about their memory (weightOf), their
- * findings, and owner id → about the memory of that owner's records.
+ * { bytes, findings, owners } of a scope's cached (live) records: about their memory (weightOf),
+ * their findings, and owner id → about the memory of that owner's records.
  */
 const sizeIn = records => {
   const size = { bytes: 0, findings: 0, owners: new Map() };
@@ -134,7 +164,7 @@ function usageOf(records, ownerId, replacedId) {
     scope: { reports: 0, bytes: 0, findings: 0 },
   };
   for (const record of records.values()) {
-    if (record.deletedAt || record.id === replacedId) continue;
+    if (record.id === replacedId) continue;
     const bytes = storedBytes(record);
     for (const total of record.ownerId === ownerId ? [usage.owner, usage.scope] : [usage.scope]) {
       total.reports++;
@@ -166,7 +196,7 @@ function createFileReportLibrary({
     if (!Number.isSafeInteger(value) || value < 0)
       throw new TypeError(`${name} must be a whole number`);
   const limits = model.libraryQuotas(quotas);
-  /** scope → Promise<Map<id, record>>, least recently used first. */
+  /** scope → Promise<Map<id, live record (summaryOf)>>, least recently used first. */
   const scopes = new Map();
   /** scope → { bytes, findings, owners } of its loaded records (sizeIn). */
   const sizes = new Map();
@@ -176,6 +206,8 @@ function createFileReportLibrary({
   const reportFile = (scope, id) => path.join(scopeRoot(scope), 'reports', `${hash(id)}.json`);
   const artifactFile = (scope, id, format) =>
     path.join(scopeRoot(scope), 'artifacts', `${hash(id)}.${format}`);
+  const deletedFile = (scope, ownerId) =>
+    path.join(scopeRoot(scope), 'deleted', `${hash(ownerId)}.jsonl`);
 
   /** Runs work after every earlier write to scope, whatever their outcome. */
   function serialized(scope, work) {
@@ -238,9 +270,16 @@ function createFileReportLibrary({
     trim(scope);
   }
 
+  /** Takes a deleted record out of the cached records of scope: nothing of it stays in memory. */
+  function uncache(scope, records, record) {
+    records.delete(record.id);
+    const size = sizes.get(scope);
+    if (size) tally(size, record, -1);
+  }
+
   /**
-   * The scope's records, read once while the scope stays cached. A failed read is not cached, so the
-   * next call tries again.
+   * The scope's live records, read once while the scope stays cached (a tombstone is read and left
+   * on disk). A failed read is not cached, so the next call tries again.
    */
   function load(scope) {
     model.assertScope(scope);
@@ -259,10 +298,23 @@ function createFileReportLibrary({
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;
       }
+      // A scope with no list of deleted ids yet may hold tombstones written before the lists were
+      // (or before a crash let the first list be written): owner id → ids, to be listed once.
+      const unlisted = fs.existsSync(path.join(scopeRoot(scope), 'deleted')) ? null : new Map();
       for (const name of names) {
         if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
         const stored = await readStored(path.join(folder, name));
-        if (stored) records.set(stored.id, summaryOf(stored));
+        if (!stored) continue;
+        if (!stored.deletedAt) records.set(stored.id, summaryOf(stored));
+        else if (unlisted && typeof stored.ownerId === 'string' && stored.ownerId) {
+          if (!unlisted.has(stored.ownerId)) unlisted.set(stored.ownerId, []);
+          unlisted.get(stored.ownerId).push(stored.id);
+        }
+      }
+      try {
+        for (const [ownerId, ids] of unlisted || []) appendDeleted(scope, ownerId, ids);
+      } catch {
+        /* Their tombstones still refuse them; the upsert that does appends each to its list. */
       }
       return records;
     })();
@@ -291,6 +343,28 @@ function createFileReportLibrary({
     writeFileAtomic(reportFile(scope, stored.id), `${JSON.stringify(stored)}\n`);
   }
 
+  /** The tombstone of report id in scope, or null if the report was never deleted. */
+  async function tombstoneOf(scope, id) {
+    const stored = await readStored(reportFile(scope, id));
+    return stored?.deletedAt ? stored : null;
+  }
+
+  /**
+   * Appends ids, each a newline and then the id as a JSON string, to the list of ownerId's deleted
+   * reports in scope that versions reads (see deletedIdOn). The list is never rewritten; a
+   * tombstone, written first, is what refuses an id.
+   */
+  function appendDeleted(scope, ownerId, ids) {
+    const file = deletedFile(scope, ownerId);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const descriptor = fs.openSync(file, APPEND_FLAGS, 0o600);
+    try {
+      fs.writeFileSync(descriptor, ids.map(id => `\n${JSON.stringify(id)}`).join(''));
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  }
+
   function removeArtifacts(scope, id, keep = []) {
     for (const format of model.FORMATS) {
       if (keep.includes(format)) continue;
@@ -311,12 +385,23 @@ function createFileReportLibrary({
     return serialized(scope, async () => {
       const records = await load(scope);
       const existing = records.get(published.id);
-      if (existing && existing.ownerId !== owner.id)
+      // A report the library does not list may have been deleted: its tombstone says whose it was.
+      const tombstone = existing ? null : await tombstoneOf(scope, published.id);
+      const holder = existing ? existing.ownerId : tombstone && String(tombstone.ownerId || '');
+      if (holder !== null && holder !== owner.id)
         throw new model.LibraryRejection(
           `Report ${published.id} belongs to another member of this library; it was not replaced`,
           'library_owner_conflict',
         );
-      if (existing?.deletedAt) return { status: 'deleted', id: published.id };
+      if (tombstone) {
+        // Its owner's worker offered it, so their list may miss it (versions did not say deleted).
+        try {
+          appendDeleted(scope, owner.id, [published.id]);
+        } catch {
+          /* The tombstone still refuses it; the list is repaired at the next offer. */
+        }
+        return { status: 'deleted', id: published.id };
+      }
       const refusal = model.quotaRefusal(
         usageOf(records, owner.id, published.id),
         model.reportCost(published, files),
@@ -372,17 +457,34 @@ function createFileReportLibrary({
     });
   }
 
+  /** id → version of ownerId's live reports in scope, and id → 'deleted' of the deleted ones. */
   async function versions(scope, ownerId) {
     const records = await load(scope);
     const result = new Map();
     for (const record of records.values())
-      if (record.ownerId === ownerId)
-        result.set(record.id, record.deletedAt ? 'deleted' : record.version);
+      if (record.ownerId === ownerId) result.set(record.id, record.version);
+    // Read a piece at a time: the answer holds the ids, never the whole list as one string.
+    const add = line => {
+      const id = deletedIdOn(line);
+      if (id && !result.has(id)) result.set(id, 'deleted');
+    };
+    let rest = '';
+    try {
+      const stream = fs.createReadStream(deletedFile(scope, ownerId), { encoding: 'utf8' });
+      for await (const piece of stream) {
+        const lines = (rest + piece).split('\n');
+        rest = lines.pop();
+        lines.forEach(add);
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    add(rest);
     return result;
   }
 
   async function live(scope) {
-    return [...(await load(scope)).values()].filter(record => !record.deletedAt);
+    return [...(await load(scope)).values()];
   }
 
   async function list(scope, viewerId, filters) {
@@ -415,7 +517,7 @@ function createFileReportLibrary({
     model.assertScope(scope);
     if (!model.REPORT_ID.test(String(id))) return null;
     const record = (await load(scope)).get(id);
-    if (!record || record.deletedAt) return null;
+    if (!record) return null;
     const stored = await readStored(reportFile(scope, id));
     if (!stored || stored.deletedAt) return null;
     let markdown = '';
@@ -431,7 +533,7 @@ function createFileReportLibrary({
     model.assertScope(scope);
     if (!model.REPORT_ID.test(String(id)) || !model.FORMATS.includes(format)) return null;
     const record = (await load(scope)).get(id);
-    if (!record || record.deletedAt || !record.formats?.[format]) return null;
+    if (!record || !record.formats?.[format]) return null;
     let content;
     try {
       content = await fs.promises.readFile(artifactFile(scope, id, format));
@@ -449,8 +551,7 @@ function createFileReportLibrary({
   async function exists(scope, id) {
     model.assertScope(scope);
     if (!model.REPORT_ID.test(String(id))) return false;
-    const record = (await load(scope)).get(id);
-    return Boolean(record && !record.deletedAt);
+    return (await load(scope)).has(id);
   }
 
   async function remove(scope, id, actor) {
@@ -461,7 +562,7 @@ function createFileReportLibrary({
     return serialized(scope, async () => {
       const records = await load(scope);
       const record = records.get(id);
-      if (!record || record.deletedAt) return null;
+      if (!record) return null;
       if (record.ownerId !== actor.id && actor.manageFindings !== true)
         throw Object.assign(
           new HttpError(
@@ -472,6 +573,7 @@ function createFileReportLibrary({
         );
       const at = now();
       // Only what keeps the owner's worker from publishing it again: no titles, notes or findings.
+      // Memory keeps nothing of it; the owner's list of deleted ids keeps its id.
       const tombstone = {
         storeVersion: STORE_VERSION,
         id,
@@ -486,8 +588,13 @@ function createFileReportLibrary({
       };
       // The tombstone first: once it is written the report is gone even if a file stays behind.
       writeStored(scope, tombstone);
-      cache(scope, records, summaryOf(tombstone), record);
+      uncache(scope, records, record);
       removeArtifacts(scope, id);
+      try {
+        appendDeleted(scope, record.ownerId, [id]);
+      } catch {
+        /* The report is deleted: its tombstone refuses it, and the list is repaired at the next offer. */
+      }
       return { id, ownerId: record.ownerId, deletedAt: at, deletedBy: actor.id };
     });
   }
