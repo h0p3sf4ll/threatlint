@@ -8,6 +8,9 @@
  * that createScanImports exposes. The posts to ServiceNow, DefectDojo and SonarQube run only when post
  * or postScanner is called with confirm: true. reviewSemgrepAvit runs only when resolveAvit hands it a
  * code-scanner false positive: from post, or from POST /api/servicenow/close-false-positive.
+ *
+ * A post is a write outside review sets (manual-writes.cjs). While a set holds any record it would update, the whole
+ * post is refused with 409 and nothing is posted; otherwise all of it takes one turn of the Workbench's update lane.
  */
 
 const fs = require('node:fs');
@@ -23,6 +26,7 @@ const { dispositionState } = require('../finding-disposition.cjs');
 const { runCli, errorOf } = require('../python-cli.cjs');
 const { resolveOutcome } = require('../avit-review-policy.cjs');
 const { fail } = require('./vocabulary.cjs');
+const { createManualWrites, serviceNowRecord, scannerRecord } = require('../manual-writes.cjs');
 
 // ── AVIT mapping ─────────────────────────────────────────────────────────────
 
@@ -397,9 +401,16 @@ function sonarReportLocation(reportUrl, title, document) {
  * The explicit, confirmed posts of a finished import to ServiceNow, DefectDojo or SonarQube.
  * createScanImports builds them once, with the first post: jobFor(id) returns the job or refuses with
  * 404, update(job, changes) persists the job and tells its listeners, reports finds the saved report,
- * and integrations.fetchImpl is the tracker transport.
+ * integrations.fetchImpl is the tracker transport, and manualWrites (manual-writes.cjs) is the Workbench's; without
+ * it the posts get a lane and claims of their own.
  */
-function createPosting({ jobFor, update, reports, integrations }) {
+function createPosting({
+  jobFor,
+  update,
+  reports,
+  integrations,
+  manualWrites = createManualWrites(),
+}) {
   /** Attach the report after confirmation. AVITs retain the reviewed verdict workflow. */
   async function post(id, body = {}) {
     const job = jobFor(id);
@@ -416,9 +427,13 @@ function createPosting({ jobFor, update, reports, integrations }) {
     if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
     const credentials = servicenow.validateCredentials(body.servicenow);
     if (attachmentNumber) {
-      const action = await servicenow.attachReview(credentials, attachmentNumber, report, {
-        fetchImpl: integrations.fetchImpl,
-      });
+      const action = await manualWrites.run(
+        [serviceNowRecord(credentials.instance, attachmentNumber)],
+        () =>
+          servicenow.attachReview(credentials, attachmentNumber, report, {
+            fetchImpl: integrations.fetchImpl,
+          }),
+      );
       update(job, {
         number: attachmentNumber,
         servicenow: { postedAt: Date.now(), ok: true, actions: [action] },
@@ -427,6 +442,27 @@ function createPosting({ jobFor, update, reports, integrations }) {
     }
     const targets = avitTargets(mapping, job.findings);
     const content = fs.readFileSync(document.path);
+    const records = targets.map(target => serviceNowRecord(credentials.instance, target.avit));
+    const actions = await manualWrites.run(records, () =>
+      postAvits(targets, { job, body, report, document, content, credentials }),
+    );
+    const ok = actions.every(
+      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+    );
+    update(job, {
+      avit: mapping,
+      number: null,
+      servicenow: {
+        postedAt: Date.now(),
+        ok,
+        actions: actions.map(({ sysId, ...action }) => action),
+      },
+    });
+    return { ok, actions };
+  }
+
+  /** Each AVIT target in turn: its report and one-page summary attached, then its verdict applied. */
+  async function postAvits(targets, { job, body, report, document, content, credentials }) {
     const actions = [];
     for (const target of targets) {
       const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
@@ -474,19 +510,7 @@ function createPosting({ jobFor, update, reports, integrations }) {
         });
       }
     }
-    const ok = actions.every(
-      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
-    );
-    update(job, {
-      avit: mapping,
-      number: null,
-      servicenow: {
-        postedAt: Date.now(),
-        ok,
-        actions: actions.map(({ sysId, ...action }) => action),
-      },
-    });
-    return { ok, actions };
+    return actions;
   }
 
   /**
@@ -523,6 +547,32 @@ function createPosting({ jobFor, update, reports, integrations }) {
     const targets = groupTargets(mapping, job.findings);
     const connection = scanners.connection(spec.id);
     const content = spec.attachments ? fs.readFileSync(document.path) : null;
+    const records = targets.map(target => scannerRecord(spec.id, connection.url, target.reference));
+    const actions = await manualWrites.run(records, () =>
+      postFindings(spec, targets, { job, report, document, content, connection, where }),
+    );
+    const ok = actions.every(
+      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+    );
+    update(job, {
+      scanners: {
+        ...(job.scanners || {}),
+        [spec.id]: {
+          postedAt: Date.now(),
+          ok,
+          actions: actions.map(({ note, ...action }) => action),
+        },
+      },
+    });
+    return { ok, tool: spec.id, actions };
+  }
+
+  /** Each DefectDojo or SonarQube target in turn, with the report attached or located, then its verdict. */
+  async function postFindings(
+    spec,
+    targets,
+    { job, report, document, content, connection, where },
+  ) {
     const actions = [];
     for (const target of targets) {
       try {
@@ -595,20 +645,7 @@ function createPosting({ jobFor, update, reports, integrations }) {
         });
       }
     }
-    const ok = actions.every(
-      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
-    );
-    update(job, {
-      scanners: {
-        ...(job.scanners || {}),
-        [spec.id]: {
-          postedAt: Date.now(),
-          ok,
-          actions: actions.map(({ note, ...action }) => action),
-        },
-      },
-    });
-    return { ok, tool: spec.id, actions };
+    return actions;
   }
 
   return { post, postScanner };

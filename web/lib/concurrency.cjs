@@ -171,6 +171,17 @@ function createReviewSlots(slots) {
   return Object.defineProperty(admit, 'limit', { value: limit });
 }
 
+/**
+ * The Workbench's one lane for external updates: ServiceNow, Semgrep and fix-PR writes from every review set
+ * (avit-batch.cjs), and the writes a person makes outside the sets (manual-writes.cjs), run one at a time, FIFO.
+ * Up to 512 wait; one more is refused.
+ */
+function createUpdateLane() {
+  return createLimiter(1, 512, {
+    fullMessage: 'Too many service updates are waiting; retry after the updates in progress finish',
+  });
+}
+
 module.exports = {
   checkAbort,
   positiveLimit,
@@ -179,4 +190,5 @@ module.exports = {
   mapBounded,
   createLimiter,
   createReviewSlots,
+  createUpdateLane,
 };

@@ -277,8 +277,8 @@ Finding triage exposes **Parallel reviews** in both Guided and Advanced mode. It
 to **3** and accepts **1–8**, and it bounds one review set: the ServiceNow list being
 started. Fetches, checkouts, and model reviews can overlap; each finding keeps its own
 progress and result. Selecting **1** retains sequential reviews within that set.
-ServiceNow, Semgrep, fix PR, and SCTASK/ISST updates run one at a time across all sets,
-after the relevant reviews finish. **Stop** cancels a set's queued work and active reviews
+ServiceNow, Semgrep, fix PR, and SCTASK/ISST updates run one at a time across all sets
+and the Workbench's other writes, after the relevant reviews finish. **Stop** cancels a set's queued work and active reviews
 while allowing an external update already in progress to finish. The same setting is
 available as `execution.maxConcurrency` on `run_avit_batch`. AVIT lists retain no total
 finding limit. Several sets can run at once under Workbench-wide limits; see
@@ -321,7 +321,7 @@ Workbench-wide controls:
 | --- | --- | --- |
 | `THREATLINT_REVIEW_SETS` | `4`, or `2` in a hosted per-user worker | Integer `1–8`; ServiceNow, DefectDojo, and SonarQube sets active at once, counted together. A further start of any of them is refused with code `set_limit` until a set finishes or is stopped |
 | `THREATLINT_REVIEW_SLOTS` | `8`, or `4` in a hosted per-user worker | Integer `1–16`; AVIT reviews and DefectDojo/SonarQube finding reviews in progress across all sets, and across `start_scanner_review` MCP jobs, admitted first come, first served. Each set also stays within its own **Parallel reviews** or **Parallel reviewers** |
-| External update lane | `1`, fixed | ServiceNow resolution and removed-repository closure, fix PRs, Semgrep tuning, SCTASK closure, and ISST summaries from every ServiceNow set; up to 512 updates wait. DefectDojo and SonarQube sets write nothing while they run, so they never use it |
+| External update lane | `1`, fixed | ServiceNow resolution and removed-repository closure, fix PRs, Semgrep tuning, SCTASK closure, and ISST summaries from every ServiceNow set, and every write made outside the sets (see [Writes outside review sets](#writes-outside-review-sets)); up to 512 updates wait. DefectDojo and SonarQube sets write nothing while they run; posting their results takes the lane |
 
 The limits are read when the Workbench starts, and a value out of range stops it with an
 error naming the variable. A hosted gateway passes its own `THREATLINT_REVIEW_SETS` and
@@ -363,9 +363,39 @@ claims.
 
 Claims, slots, and the update lane belong to one Workbench process. Separate hosted users
 (each with their own worker), a stdio MCP server, and Python CLI or CI runs keep their own
-and are not coordinated with each other on the same records. Manual writes in the same
-Workbench, such as the report reader's false-positive closure, Sidekick, posting an
-import, and posting a DefectDojo or SonarQube result, do not consult the claims either.
+and are not coordinated with each other on the same records.
+
+#### Writes outside review sets
+
+A write a person makes in the same Workbench outside the sets respects them. That covers
+the report reader's Findings actions (**Close FP & tune Semgrep…**, attaching a review to
+an AVIT, SCTASK, or ISST, Semgrep false-positive tuning, and SonarQube false-positive
+tuning), Sidekick AVIT closure, reversal and bulk triage, posting a scan import to
+ServiceNow, DefectDojo, or SonarQube, and posting a DefectDojo or SonarQube result from a
+set's card or with the `post_scanner_review` MCP tool:
+
+- While a set holds a record the write would update, the write is refused with HTTP 409,
+  code `record_in_review_set`, and an error naming the set and the record, for example
+  `Set 3 is updating AVIT0000000123456; try again when it finishes.` A set holds a
+  ServiceNow record while it reviews and updates it, and a DefectDojo or SonarQube finding
+  while it reviews it; once the set has decided the record, the write may go ahead. A
+  post that names several records is refused whole, and posts nothing, when a set holds
+  any of them.
+- A write that goes ahead runs in the external update lane, one at a time with every
+  set's updates and with other such writes. The claims are checked again when its turn
+  comes, so a set that claimed the record while it waited still wins.
+- ServiceNow records are keyed by instance and number: the instance in the request's
+  ServiceNow credentials, or the saved ServiceNow instance for Sidekick and Semgrep
+  tuning. Sidekick's **Close selected** checks each selected AVIT. **Close all matching**,
+  and reversing a closure, name their AVITs by query or record ID, so they are refused
+  while a set holds any AVIT on that instance. Bulk Semgrep triage names a project and
+  rule rather than a record, so it only takes the lane. A Sidekick job waiting for the
+  lane says so, and **Stop** takes it out of the lane before it starts.
+- A write takes no claim of its own: a set may start reviewing a record while a write to
+  it waits or runs, and that set's update then waits in the lane behind it.
+
+Trivy, MobSF, ABAP, CodeSonar, and Datadog SAIST tuning from Findings only saves local
+policy files, so it neither checks claims nor takes the lane.
 
 ### Review sets over the WebSocket
 

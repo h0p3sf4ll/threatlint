@@ -576,8 +576,8 @@ every ServiceNow, DefectDojo, and SonarQube set in the Workbench
 `THREATLINT_REVIEW_SETS` of those sets run at once, counted together (default **4**, or
 **2** in the web app); a start beyond that is refused until a set finishes or is
 stopped. Updates to ServiceNow, Semgrep, and fix PRs, and SCTASK and ISST finalization,
-run one at a time across every set, so two sets never update records or tune rules
-concurrently.
+run one at a time across every set and the Workbench's manual writes, so two writers
+never update records or tune rules concurrently.
 
 Sets belong to the Workbench, not the page: leaving Finding triage, reloading, closing
 the tab, or a dropped connection does not stop them. Returning, from any tab, lists every
@@ -630,9 +630,12 @@ CLI, including the Workbench's own `avit resolve` step, hold per-record locks on
 same machine and re-read the AVIT before closing it, so a later writer skips a close
 that another one already made (see [Concurrent writers](#concurrent-writers)). Manual
 writes in the same Workbench, such as **Close FP & tune Semgrep…** in the report reader,
-Sidekick AVIT closures, and posting an uploaded report to ServiceNow, do not wait for a
-set that holds the record, and they update ServiceNow from the Workbench server outside
-those locks. Do not point them at the same records at the same time.
+Sidekick AVIT closures, and posting an uploaded report to ServiceNow, are refused with a
+message naming the set while a set holds the record, and otherwise run one at a time with
+the sets' updates; see [Writes outside review sets](review-orchestration.md#writes-outside-review-sets).
+They update ServiceNow from the Workbench server outside the per-record locks, so another
+Workbench or a terminal run does not wait for them. Do not point those at the same
+records at the same time.
 
 ## Workbench: report reader
 

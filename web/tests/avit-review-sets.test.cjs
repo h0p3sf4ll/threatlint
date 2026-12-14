@@ -46,7 +46,7 @@ const { createMcpServer } = require('../lib/mcp.cjs');
 const { avit, bounded, abortable, fixture } = require('./helpers/avit-batch-fixture.cjs');
 
 const WAITING_FOR_LANE =
-  'Waiting for another service update to finish (updates run one at a time across all review sets)';
+  'Waiting for another service update to finish (updates run one at a time across the Workbench)';
 const WAITING_FOR_SLOT = 'Waiting for a free review slot (shared by all review sets)';
 const TASK = 'SCTASK1000001';
 

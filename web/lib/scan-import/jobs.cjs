@@ -122,10 +122,11 @@ const PROVIDER_FIELDS = [
 ];
 
 /**
- * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport.
+ * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport;
+ * manualWrites (manual-writes.cjs) is the Workbench's, so posts respect review sets and take the update lane.
  * Job summaries (never the upload or provider credentials) persist in <store>/scan-imports.json.
  */
-function createScanImports({ store, reports, override, integrations = {} }) {
+function createScanImports({ store, reports, override, integrations = {}, manualWrites }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const jobs = new Map();
   const listeners = new Set();
@@ -453,7 +454,13 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   // generic 500 (STAGE_UNAVAILABLE), not 404.
   let posting;
   const loadPosting = () =>
-    (posting ??= fromWriteBack().createPosting({ jobFor, update, reports, integrations }));
+    (posting ??= fromWriteBack().createPosting({
+      jobFor,
+      update,
+      reports,
+      integrations,
+      manualWrites,
+    }));
 
   const idle = async () => {
     while (pending.size) await Promise.all([...pending.values()].map(item => item.done));

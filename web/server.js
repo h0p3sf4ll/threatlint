@@ -35,8 +35,9 @@ const { registerInsightRoutes } = require('./lib/routes/insights.cjs');
 const { prepareProcess } = require('./lib/system-env.cjs');
 const { createAvitBatch } = require('./lib/avit-batch.cjs');
 const { createAvitRuns } = require('./lib/avit-runs.cjs');
-const { createReviewSlots } = require('./lib/concurrency.cjs');
+const { createReviewSlots, createUpdateLane } = require('./lib/concurrency.cjs');
 const { createClaims } = require('./lib/review-claims.cjs');
+const { createManualWrites } = require('./lib/manual-writes.cjs');
 const { createReviewSetRegistry } = require('./lib/review-set-registry.cjs');
 const { createScannerRuns } = require('./lib/scanner-runs.cjs');
 const { registerTriageRoutes } = require('./lib/routes/triage.cjs');
@@ -80,6 +81,7 @@ function buildInfo() {
 
 /**
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
+ * claims and updateLane (test seams: the record claims and update lane every set and every manual write share),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
  * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O).
  */
@@ -131,17 +133,22 @@ function createWorkbench(options = {}) {
     runtime,
     override: options.runProvider,
   });
+  // Every review set, whatever its kind, and every MCP scanner job take one pool of review slots and one set of
+  // record claims: the Workbench never runs more reviews than its slots, and a record is reviewed once. Every
+  // ServiceNow, Semgrep, fix-PR, DefectDojo and SonarQube write, from a set or from a person, takes one update lane;
+  // a person's write (manualWrites) is also refused while a set holds its record.
+  const reviewSlots = createReviewSlots();
+  const claims = options.claims || createClaims();
+  const updateLane = options.updateLane || createUpdateLane();
+  const manualWrites = createManualWrites({ claims, lane: updateLane });
   const scanImports = createScanImports({
     store,
     reports,
     override: options.runProvider,
     integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
+    manualWrites,
   });
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
-  // Every review set, whatever its kind, and every MCP scanner job take one pool of review slots and one set of
-  // record claims: the Workbench never runs more reviews than its slots, and a record is reviewed once.
-  const reviewSlots = createReviewSlots();
-  const claims = createClaims();
   const scannerBatch = createScannerBatch({
     store,
     reports,
@@ -149,6 +156,7 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
     reviewSlots,
     claims,
+    updateLane,
   });
   const avitBatch = createAvitBatch({
     store,
@@ -157,6 +165,7 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
     reviewSlots,
     claims,
+    updateLane,
   });
   // One registry: the set limit, set names and retention count ServiceNow, DefectDojo and SonarQube sets together.
   const sets = createReviewSetRegistry({ slots: reviewSlots.limit });
@@ -232,8 +241,16 @@ function createWorkbench(options = {}) {
     avitAggregate,
     integrations: options.integrations,
   });
-  registerTriageRoutes(app, { reports, scannerPolicies, integrations: options.integrations });
-  const sidekick = registerSidekickRoutes(app, { integrations: options.integrations });
+  registerTriageRoutes(app, {
+    reports,
+    scannerPolicies,
+    integrations: options.integrations,
+    manualWrites,
+  });
+  const sidekick = registerSidekickRoutes(app, {
+    integrations: options.integrations,
+    manualWrites,
+  });
   registerScanImportRoutes(app, { scanImports });
   issueTrackers.registerIssueTrackerRoutes(app, {
     scanImports,
