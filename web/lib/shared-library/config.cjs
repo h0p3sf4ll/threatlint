@@ -112,4 +112,11 @@ function sharedLibraryConfig(env = process.env) {
   return { url: project.url, key, host: project.host };
 }
 
-module.exports = { sharedLibraryConfig, URL_ENV, KEY_ENV, ALLOWED_HOSTS_ENV };
+module.exports = {
+  sharedLibraryConfig,
+  projectUrl,
+  jwtRole,
+  URL_ENV,
+  KEY_ENV,
+  ALLOWED_HOSTS_ENV,
+};

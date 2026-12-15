@@ -61,6 +61,8 @@ function registerAccountRoutes(
     saved = async () => null,
     tenantOrigin,
     secure,
+    supabaseUsers = null,
+    log = line => console.error(line),
   },
 ) {
   const PUBLIC = path.join(webRoot, 'public');
@@ -155,6 +157,16 @@ function registerAccountRoutes(
           subject: claims.sub,
           roles: claims[ROLE_CLAIM],
         });
+        // A GitHub or GitLab sign-in gets a Supabase Auth user in the team library's project
+        // (supabase-users.cjs). Sign-in goes on if that fails: the next such sign-in tries again.
+        if (supabaseUsers)
+          await supabaseUsers
+            .ensure({
+              subject: claims.sub,
+              email: identity.email,
+              emailVerified: identity.email_verified,
+            })
+            .catch(error => log(`${error.message}; it is tried again at the next sign-in.`));
         // Only the verified issuer + subject determines ownership; email never links profiles.
         auth.logout(req);
         expireTunnels();

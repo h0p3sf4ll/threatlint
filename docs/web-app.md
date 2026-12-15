@@ -126,6 +126,16 @@ Without Management credentials, existing seeded organization sign-in continues t
 
 See Auth0's [user organization lookup](https://auth0.com/docs/api/management/v2/users/get-user-organizations), [organization creation](https://auth0.com/docs/api/management/v2/organizations/post-organizations), and [organization member listing](https://auth0.com/docs/api/management/v2/organizations/get-organization-members) API references.
 
+### Create Supabase users on sign-in
+
+The gateway can give everyone who signs in with GitHub or GitLab a user in the team library's Supabase project ([deploy/supabase/README.md](../deploy/supabase/README.md)), so the library owner no longer creates each account by hand. It creates the user the way that guide's **Add a member** step does: confirmed, with no password. It never makes them a library member: the owner still adds their `threatlint_members` row, so a new user sees no shared report until then.
+
+1. In the Supabase project, open **Project Settings → API Keys** and create a secret key (`sb_secret_…`) for the gateway. A legacy `service_role` key also works.
+2. Set `THREATLINT_SUPABASE_URL` to the project URL and `THREATLINT_SUPABASE_SECRET_KEY` to that key in the gateway's restricted service configuration. The key bypasses row-level security: never put it in `org.json`, an installer, the browser or a worker. Profile workers do not receive it.
+3. Restart the gateway. A key that is not a secret or `service_role` key, a missing URL, or a URL that is not a Supabase project host (see `THREATLINT_SUPABASE_ALLOWED_HOSTS`) stops startup with a message that names the setting.
+
+Only a GitHub sign-in, or a GitLab sign-in through the connection in `AUTH0_GITLAB_CONNECTION`, creates a user, and only when the provider marked the email verified. Apple and enterprise SSO sign-ins do not. An email that already has a user is left as it is. If Supabase cannot be reached or refuses, sign-in still completes, the gateway logs the reason without the email address, and the person's next GitHub or GitLab sign-in tries again.
+
 There are no password-creation commands, local password endpoints or development authentication bypasses. Old `accounts.json` files from the earlier local-account implementation are ignored. Their profile files are retained, but federated sign-in creates its own profile; legacy data is not automatically associated by matching email. Any future migration must explicitly prove the destination identity and preserve the source data.
 
 ## Organization access controls

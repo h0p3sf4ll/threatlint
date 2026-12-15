@@ -21,6 +21,7 @@ const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
 const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
+const { supabaseUsersConfig, createSupabaseUsers } = require('./lib/supabase-users.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
 const { registerLibraryRoutes } = require('./lib/gateway/library-routes.cjs');
@@ -44,6 +45,10 @@ function createWebApp(options = {}) {
     options.origin || process.env.THREATLINT_WEB_ORIGIN || 'https://app.threatlint.dev',
   );
   const configuration = auth0Configuration(origin, options.auth0);
+  // GitHub and GitLab sign-ins get a Supabase Auth user (lib/supabase-users.cjs) when the gateway holds
+  // the team library's secret key. options.supabaseUsers replaces the environment's settings; false is off.
+  const supabaseProject =
+    options.supabaseUsers === undefined ? supabaseUsersConfig() : options.supabaseUsers || null;
   const authShutdown = new AbortController();
   const tenantOrigin = `https://${configuration.domain}`;
   const csp = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws: wss: ${tenantOrigin}; frame-src ${tenantOrigin}; worker-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
@@ -261,6 +266,15 @@ function createWebApp(options = {}) {
     saved,
     tenantOrigin,
     secure,
+    supabaseUsers:
+      supabaseProject &&
+      createSupabaseUsers({
+        ...supabaseProject,
+        gitlabConnection: configuration.connections.gitlab,
+        fetchImpl: options.supabaseFetch || fetch,
+        signal: authShutdown.signal,
+      }),
+    ...(typeof options.log === 'function' ? { log: options.log } : {}),
   });
   app.use(async (req, res, next) => {
     try {
