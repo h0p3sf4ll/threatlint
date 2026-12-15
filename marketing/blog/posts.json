@@ -13,6 +13,16 @@
   },
   "posts": [
     {
+      "slug": "product-tour",
+      "date": "2026-12-15",
+      "type": "product-tour",
+      "author": "amelio-wright",
+      "readMinutes": 9,
+      "title": "A guided tour of ThreatLint: six stops from your first scan to a verified fix",
+      "summary": "Scanning, triage, specialist reviews, fixes and reporting, on the web, the desktop, your editor, CI and MCP. A high-level map of what ThreatLint does, how teams use it, and which page of the docs to open next.",
+      "image": { "src": "/assets/blog/product-tour-map.svg", "width": 960, "height": 360 }
+    },
+    {
       "slug": "board-ready-security-metrics",
       "date": "2026-12-14",
       "type": "security-briefing",

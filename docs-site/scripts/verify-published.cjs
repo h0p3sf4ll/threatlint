@@ -105,6 +105,8 @@ function collectTargets(base) {
     'blog/sample-report/threatlint-sample-report.pdf',
     'blog/sample-report/page-1.png',
     'blog/sample-report/page-2.png',
+    'blog/product-tour/index.html',
+    'assets/blog/product-tour-map.svg',
     'assets/blog/chain-medium-low-critical.svg',
     'assets/blog/chain-priority-matrix.svg',
     'assets/blog/chain-analyst-flow.svg',

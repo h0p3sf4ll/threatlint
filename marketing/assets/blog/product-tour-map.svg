@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">The ThreatLint tour: six stops from your first scan to a verified fix</title>
+  <desc id="d">A route with six numbered stops. One: open your code from four code hosts or a local folder. Two: scan, with no model needed, plus an optional model-driven scan. Three: import the findings you already have, from SARIF, SonarQube, DefectDojo and ServiceNow. Four: ask one of 25 specialist roles, on the model you pick. Five: fix and verify, where fixes are proposed and not applied, and verified with proof. Six: report and track, with PDF reports, metrics and portfolio views. Below the route, the places ThreatLint runs: the web app, the desktop app, the command line, your editor, CI and pull requests, MCP clients and Microsoft Teams.</desc>
+  <rect width="960" height="360" rx="18" fill="#0c202a"/>
+  <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">THE THREATLINT TOUR · SIX STOPS, ONE EVIDENCE STANDARD</text>
+  <text x="932" y="44" fill="#6f8a90" font-size="11" text-anchor="end">product tour</text>
+  <path d="M100 112H860" stroke="#2d5560" stroke-width="2"/>
+  <path d="M100 112H860" stroke="#8ce5c7" stroke-width="2" stroke-dasharray="2 10" stroke-linecap="round"/>
+  <g stroke-width="2">
+    <circle cx="100" cy="112" r="23" fill="#10283a" stroke="#8ce5c7"/>
+    <circle cx="252" cy="112" r="23" fill="#10283a" stroke="#8ce5c7"/>
+    <circle cx="404" cy="112" r="23" fill="#10283a" stroke="#8ce5c7"/>
+    <circle cx="556" cy="112" r="23" fill="#10283a" stroke="#8ce5c7"/>
+    <circle cx="708" cy="112" r="23" fill="#10283a" stroke="#8ce5c7"/>
+    <circle cx="860" cy="112" r="23" fill="#13302b" stroke="#8ce5c7"/>
+  </g>
+  <g fill="#8ce5c7" font-size="13" font-weight="800" text-anchor="middle">
+    <text x="100" y="117">01</text><text x="252" y="117">02</text><text x="404" y="117">03</text>
+    <text x="556" y="117">04</text><text x="708" y="117">05</text><text x="860" y="117">06</text>
+  </g>
+  <g fill="#edf6f5" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="100" y="168">Open your code</text>
+    <text x="252" y="168">Scan</text>
+    <text x="404" y="168">Import findings</text>
+    <text x="556" y="168">Ask a specialist</text>
+    <text x="708" y="168">Fix and verify</text>
+    <text x="860" y="168">Report and track</text>
+  </g>
+  <g fill="#9db1b6" font-size="12" text-anchor="middle">
+    <text x="100" y="191">4 code hosts</text><text x="100" y="209">or a local folder</text>
+    <text x="252" y="191">No model needed</text><text x="252" y="209">+ model-driven scan</text>
+    <text x="404" y="191">SARIF · SonarQube</text><text x="404" y="209">DefectDojo · ServiceNow</text>
+    <text x="556" y="191">25 roles on the</text><text x="556" y="209">model you pick</text>
+    <text x="708" y="191">Proposed, not applied</text><text x="708" y="209">Verified with proof</text>
+    <text x="860" y="191">PDF · metrics</text><text x="860" y="209">portfolio views</text>
+  </g>
+  <rect x="20" y="244" width="920" height="92" rx="14" fill="#0a1a23" stroke="#2d5560" stroke-width="2"/>
+  <text x="44" y="275" fill="#8ce5c7" font-size="11" font-weight="800" letter-spacing="1.6">WHERE IT RUNS</text>
+  <text x="44" y="296" fill="#9db1b6" font-size="12">Same stops,</text>
+  <text x="44" y="314" fill="#9db1b6" font-size="12">every surface</text>
+  <g fill="#10283a" stroke="#2d5560" stroke-width="1.5">
+    <rect x="168" y="272" width="98" height="36" rx="18"/>
+    <rect x="276" y="272" width="98" height="36" rx="18"/>
+    <rect x="384" y="272" width="98" height="36" rx="18"/>
+    <rect x="492" y="272" width="98" height="36" rx="18"/>
+    <rect x="600" y="272" width="98" height="36" rx="18"/>
+    <rect x="708" y="272" width="98" height="36" rx="18"/>
+    <rect x="816" y="272" width="98" height="36" rx="18"/>
+  </g>
+  <g fill="#edf6f5" font-size="13" font-weight="600" text-anchor="middle">
+    <text x="217" y="295">Web app</text>
+    <text x="325" y="295">Desktop</text>
+    <text x="433" y="295">CLI</text>
+    <text x="541" y="295">Editor</text>
+    <text x="649" y="295">CI · PRs</text>
+    <text x="757" y="295">MCP</text>
+    <text x="865" y="295">Teams</text>
+  </g>
+</svg>
