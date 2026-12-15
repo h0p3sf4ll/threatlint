@@ -49,7 +49,7 @@ Both counts should be 0. The member query in step 3 refuses such accounts anyway
 Apply it as the project's `postgres` role, either way:
 
 - **SQL editor:** open a new query, paste the whole file and run it.
-- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the file's content. The MCP server must not be in read-only mode.
+- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the file's content. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first: those are the migration's `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions, none of which touches anything else. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply it from an interactive session. The client may also pass the `\uXXXX` escapes in the `display_name` check as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
 
 The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`.
 
