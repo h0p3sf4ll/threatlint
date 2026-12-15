@@ -224,6 +224,13 @@ const RESPONSE_CALLS = {
   'lib/routes/library.cjs': {
     'return res.download(file.path, file.filename, SEND_FILE, error => fileFailed(res, error));':
       'download: a library report as md, pdf or docx by extension',
+    'res.attachment(file.filename);':
+      'download: a team library report (md, pdf or docx; lib/shared-library/switch.cjs) with a ' +
+      'sanitized file name; the type below replaces the one attachment() derives from the extension',
+    'res.type(file.contentType);':
+      'own type: text/markdown, application/pdf or the Word type, fixed by format in ' +
+      'lib/data/library-model.cjs CONTENT_TYPES (never HTML, never a type the project stored)',
+    'return res.send(file.content);': 'own type: the CONTENT_TYPES type set above, a Buffer body',
     '.type(file.contentType)':
       'own type: text/markdown, application/pdf or the Word type from LIBRARY_FORMATS by format ' +
       '(never HTML), for the worker-only artifact sendFile below',

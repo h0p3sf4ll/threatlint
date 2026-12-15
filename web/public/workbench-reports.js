@@ -116,6 +116,9 @@
     reports: newList(),
     // The viewer's own reports the shared library refused or could not take: [{ id, title, reason }].
     unpublished: [],
+    // What the server says about where the list came from (the reports answer's notice): a desktop
+    // signed in to a team library that could not reach it answers from this computer and says so.
+    notice: '',
     facets: null,
     facetsSequence: 0,
     facetsPending: null,
@@ -131,6 +134,10 @@
   let readerFocus = null;
 
   const web = () => profile?.web === true;
+  // Whether the library is shared with others: the web portal's, or a desktop Workbench signed in
+  // to a team's library (shared-library.js). Owners, Only mine, Yours and the unpublished notice
+  // follow it; deleting another member's report stays web-only (canDelete).
+  const shared = () => web() || profile?.shared === true;
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
   const text = value => (typeof value === 'string' ? value.trim() : '');
@@ -405,7 +412,8 @@
 
   /** Where the library's findings and reports come from, as the page says it. */
   function libraryScope() {
-    if (!web()) return 'saved on this computer, from every workspace';
+    if (!shared()) return 'saved on this computer, from every workspace';
+    if (!web()) return 'shared with every member of your team’s library';
     const company = text(profile.user?.company?.name);
     return company ? `shared with everyone at ${company}` : 'saved to your personal profile';
   }
@@ -415,7 +423,7 @@
     let summary = `Findings and reports ${libraryScope()}.`;
     if (facets) {
       summary = `${count(whole(facets.findings), 'finding')} in ${count(whole(facets.reports), 'report')} ${libraryScope()}`;
-      if (web() && facets.mine && typeof facets.mine === 'object')
+      if (shared() && facets.mine && typeof facets.mine === 'object')
         summary += ` · yours: ${count(whole(facets.mine.findings), 'finding')} in ${count(whole(facets.mine.reports), 'report')}`;
       summary += '.';
     }
@@ -429,14 +437,14 @@
       disposition: $('findings-disposition').value,
       source: $('findings-source').value,
       report: library.scope?.id || '',
-      mine: web() && $('findings-mine').checked,
+      mine: shared() && $('findings-mine').checked,
     };
   }
   function reportFilters() {
     return {
       q: $('library-search').value.trim(),
       source: $('library-source').value,
-      mine: web() && $('library-mine').checked,
+      mine: shared() && $('library-mine').checked,
     };
   }
   const filtered = filters => Object.values(filters).some(Boolean);
@@ -466,6 +474,7 @@
     render: options => renderReports(options),
     received: page => {
       library.unpublished = unpublishedFrom(page.unpublished);
+      library.notice = clip(text(page.notice), UNPUBLISHED_REASON_MAX);
     },
     status: 'library-status',
     refresh: 'library-refresh',
@@ -684,11 +693,11 @@
     void load();
   }
 
-  /** Mode-dependent controls: Only mine and the Owner column exist in web mode only. */
+  /** Mode-dependent controls: Only mine and the Owner column exist in a shared library only. */
   function applyMode() {
-    $('findings-mine-filter').hidden = !web();
-    $('library-mine-filter').hidden = !web();
-    $('findings-owner-heading').hidden = !web();
+    $('findings-mine-filter').hidden = !shared();
+    $('library-mine-filter').hidden = !shared();
+    $('findings-owner-heading').hidden = !shared();
   }
 
   /**
@@ -759,7 +768,7 @@
         '',
         someReports
           ? 'The saved reports hold no parsed finding blocks. Read a report in the Report library below for its conclusions, scope, and limitations.'
-          : web()
+          : shared()
             ? 'Run a specialist from Review code or triage a scan report: every finding saved in this library appears here, with the report it came from.'
             : 'Run a specialist from Review code or triage a scan report: every finding saved on this computer appears here, with the report it came from.',
       ),
@@ -799,7 +808,7 @@
       el('td', '', sourceLabel(report)),
       el('td', 'library-wrap', reportTitle(report)),
     );
-    if (web()) {
+    if (shared()) {
       const owner = el('td');
       owner.append(...ownerNodes(report));
       row.append(owner);
@@ -883,13 +892,20 @@
     return `Not updated in the shared library${updated[1] || ''}: ${entry.title} — ${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
   }
 
-  /** In web mode, one plain line per own report the shared library refused or could not take. */
+  /**
+   * In a shared library, one plain line per own report the shared library refused or could not
+   * take; beside it, the answer's notice (the desktop showing this computer's reports because the
+   * team library could not be reached).
+   */
   function renderUnpublished() {
-    const entries = web() ? library.unpublished : [];
+    const entries = shared() ? library.unpublished : [];
     $('library-unpublished').replaceChildren(
       ...entries.map(entry => el('li', '', unpublishedLine(entry))),
     );
     $('library-unpublished').hidden = !entries.length;
+    const notice = shared() ? library.notice : '';
+    if ($('library-notice').textContent !== notice) $('library-notice').textContent = notice;
+    $('library-notice').hidden = !notice;
   }
 
   /** A report card's Read report button: its first. */
@@ -954,7 +970,7 @@
         el(
           'p',
           '',
-          web()
+          shared()
             ? 'Run a specialist from Review code or triage a scan report. Every report saved to this library is listed here, with its owner and downloads.'
             : 'Run a specialist from Review code or triage a scan report. Every report saved on this computer is listed here, with its downloads.',
         ),
@@ -988,7 +1004,11 @@
       ),
     );
     const badges = el('div', 'library-report-badges');
-    if (web()) badges.append(...ownerNodes(report));
+    if (shared()) badges.append(...ownerNodes(report));
+    // The viewer's own report saved by their Workbench on another computer: it reads and downloads
+    // here, but what needs the saved copy (asking, triage, one pagers) runs on that computer.
+    if (shared() && report.mine === true && !here(report))
+      badges.append(el('span', 'library-elsewhere', 'Saved from another computer'));
     const upload = uploadStatus(report.upload);
     if (upload) {
       const pill = el('span', upload.className, upload.pill);
@@ -1084,7 +1104,11 @@
       report.mine === false
         ? ` It was saved by ${text(report.owner?.name) || 'another member'}.`
         : '';
-    const audience = company ? ` Everyone at ${company} loses access to it.` : '';
+    const audience = company
+      ? ` Everyone at ${company} loses access to it.`
+      : shared() && !web()
+        ? ' Every member of your team’s library loses access to it.'
+        : '';
     if (
       !window.confirm(
         `Delete "${title}" from the report library?${owner}${audience} Downloaded copies and tracker attachments will remain.`,
@@ -1201,12 +1225,20 @@
   // Another member's report (mine === false): its actions that need the report in the viewer's
   // own Workbench (ask, attach, triage, tuning, resolve, ticket, one pager) are not offered.
   const foreign = report => report?.mine === false;
+  // Whether this Workbench holds the report's saved copy: a library report then reads from it
+  // (/api/report/…) and names its workspace (sessionId, which the library gives only for a copy
+  // saved here). A desktop signed in to a team library also lists the viewer's own reports saved
+  // on another computer, which read from the library copy only.
+  const here = report =>
+    !report?.id || !!report.sessionId || String(report.previewUrl || '').startsWith('/api/report/');
+  // The actions that need the saved copy in this Workbench: the viewer's own report, saved here.
+  const workable = report => !foreign(report) && here(report);
   // How many parsed findings a report has: its findings (a saved report, the reader's payload) or,
   // on a Report library card, which lists none, its findingCount.
   const findingTotal = report =>
     Array.isArray(report?.findings) ? report.findings.length : whole(report?.findingCount);
   function onePagerUrl(report, findingId) {
-    if (report?.example || foreign(report) || !report?.previewUrl?.endsWith('/json')) return '';
+    if (report?.example || !workable(report) || !report?.previewUrl?.endsWith('/json')) return '';
     const download = report.previewUrl.replace(/\/json$/, '/onepager');
     const wholeReview =
       findingTotal(report) ||
@@ -1257,6 +1289,14 @@
           `Saved by ${text(report.owner?.name) || 'another member'}. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the owner's Workbench, so they are not offered here.`,
         ),
       );
+    else if (!report.example && !here(report))
+      quality.append(
+        el(
+          'p',
+          'report-shared-note',
+          'Saved from another computer. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the Workbench that saved it, so they are not offered here.',
+        ),
+      );
     if (report.quality?.issues?.length) {
       const details = el('details');
       details.append(el('summary', '', `${report.quality.issues.length} report-format warnings`));
@@ -1265,9 +1305,9 @@
       details.append(list);
       quality.append(details);
     }
-    $('report-ask').hidden = !!report.example || !report.id || foreign(report);
+    $('report-ask').hidden = !!report.example || !report.id || !workable(report);
     $('report-attach-review').hidden =
-      !!report.example || !report.id || report.agentId !== FP_REVIEWER || foreign(report);
+      !!report.example || !report.id || report.agentId !== FP_REVIEWER || !workable(report);
     $('download-pdf').textContent = !report.pdfUrl && report.docxUrl ? '↓ Word' : '↓ PDF';
     $('download-onepager').title = onePagerTitle(report);
     for (const [id, url] of [
@@ -1295,8 +1335,9 @@
         `${findingId} is not among this report's parsed findings; every finding is shown.`,
         true,
       );
-    const sessionId = report.sessionId || state.session?.id;
-    if (!report.example && report.id && sessionId && !foreign(report))
+    // A library payload names its workspace itself: only a workspace report falls back to the open one.
+    const sessionId = report.sessionId || (here(report) ? state.session?.id : null);
+    if (!report.example && report.id && sessionId && workable(report))
       void request(`/api/intelligence/overview?sessionId=${encodeURIComponent(sessionId)}`)
         .then(overview => {
           if (state.report !== report) return;
@@ -1363,7 +1404,7 @@
     // A render replaces the cards: the focus on the target card moves to its replacement.
     const refocus = !!target && !!document.activeElement && list.contains(document.activeElement);
     list.replaceChildren();
-    const own = !state.report?.example && state.report?.id && !foreign(state.report);
+    const own = !state.report?.example && state.report?.id && workable(state.report);
     const canReview =
       own &&
       (state.report.sessionId || state.session?.id) &&

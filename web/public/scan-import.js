@@ -573,9 +573,13 @@
     else output.textContent = warning || progressDetail(job) || STATUS_DETAIL[status];
   }
 
-  // ── Shared Report library (web portal) ───────────────────────────────────
-  /** Whether this page runs in the web portal, whose Report library the company shares. */
-  const webMode = () => window.ThreatlintProfile?.web === true;
+  // ── Shared Report library (web portal, or a desktop signed in to a team library) ──
+  /**
+   * Whether the Report library is shared: the web portal's, which the company shares, or a desktop
+   * Workbench signed in to a team's library (ThreatlintProfile.shared), which publishes the same way.
+   */
+  const webMode = () =>
+    window.ThreatlintProfile?.web === true || window.ThreatlintProfile?.shared === true;
   const libraryKey = job => `${text(job.id)}|${text(job.reportId)}`;
   /** `value` as a sentence: its first letter in upper case and a closing full stop. */
   function asSentence(value) {

@@ -7492,6 +7492,21 @@
   flex: 1 1 18rem;
 }
 
+/* ── Team library (desktop sign-in to a shared library) ── */
+.shared-library-consent {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.shared-library-consent legend {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.shared-library-identity {
+  margin: 12px 0 4px;
+  overflow-wrap: anywhere;
+}
+
 /* ── Scan import upload status ── */
 .scanimport-upload {
   margin: 0 21px 18px;
@@ -7588,6 +7603,16 @@
 .library-unpublished li + li {
   margin-top: 4px;
 }
+.library-notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface2);
+  font-size: 12px;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
 .library-scope {
   display: flex;
   flex-wrap: wrap;
@@ -7645,6 +7670,15 @@
   border-radius: 4px;
   background: #17251f;
   color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.4px;
+}
+.library-elsewhere {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.4px;

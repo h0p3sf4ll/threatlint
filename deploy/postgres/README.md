@@ -81,6 +81,49 @@ Node.js does not use the operating system's certificate store: a CA installed wi
 Environment=NODE_EXTRA_CA_CERTS=/etc/threatlint-web/postgres-ca.pem
 ```
 
+### A Supabase database
+
+The gateway can also keep its database in a Supabase project. Use the same model as `provision.sql`: a dedicated login role that owns a `threatlint` schema, with that schema as the role's `search_path`, and nothing in `public`. On Supabase that schema sits in the project's `postgres` database, next to the Data API's schemas, so keep the API's roles out of it. `provision.sql` itself expects a superuser and a database of its own. Supabase gives you neither, so run these statements instead, in `psql` connected as `postgres` (Connect dialog → **Session pooler** or **Direct connection**):
+
+```sql
+CREATE ROLE threatlint LOGIN NOINHERIT CONNECTION LIMIT 24;
+-- postgres may create the schema for the role only as a member of it.
+GRANT threatlint TO postgres;
+CREATE SCHEMA IF NOT EXISTS threatlint AUTHORIZATION threatlint;
+-- The Data API's roles (and every other role) never reach the gateway's tables.
+REVOKE ALL ON SCHEMA threatlint FROM PUBLIC, anon, authenticated;
+ALTER ROLE threatlint SET search_path = threatlint;
+-- Supavisor drops the statement_timeout the gateway sends when it connects; the role keeps it.
+ALTER ROLE threatlint SET statement_timeout = '30s';
+\password threatlint
+```
+
+Never add `threatlint` to **Project Settings → Data API → Exposed schemas**, and never create the gateway's tables in `public`. Check the result:
+
+```sql
+SELECT has_schema_privilege('anon', 'threatlint', 'USAGE') AS anon,
+       has_schema_privilege('authenticated', 'threatlint', 'USAGE') AS authenticated;
+-- f | f
+```
+
+The gateway holds session advisory locks (its one-gateway-per-database lock and its migration lock), so it needs a connection that keeps one PostgreSQL session per client:
+
+- **Session pooler** (port 5432 on the pooler host shown in the Connect dialog), with the user `threatlint.<project ref>`:
+
+  ```dotenv
+  THREATLINT_DATABASE_URL=postgres://threatlint.<project ref>:<password>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/threatlint-web/supabase-ca.pem
+  ```
+
+- **Direct connection** (`db.<project ref>.supabase.co:5432`, user `threatlint`). The direct host has only an IPv6 address unless the project has the IPv4 add-on, so use it only from a host with IPv6.
+
+Both port-6543 endpoints are unsupported: the Supavisor transaction pooler and the dedicated PgBouncer. They hand each transaction to any server session, so the gateway's session locks and settings would not hold.
+
+The session pooler gives each client its own server connection, up to the project's pool size. The gateway holds at most 11 connections, and during a restart the old and new gateway briefly overlap. Set **Database → Settings → Connection pooling → Pool Size** to at least 2 × 11 plus headroom for anything else you connect, for example 24.
+
+Verify the server with the project's CA certificate. Download it from **Database → Settings → SSL Configuration**, install it as `/etc/threatlint-web/supabase-ca.pem` as shown above, and give it with `sslrootcert`, or with `NODE_EXTRA_CA_CERTS`. Turn on **Enforce SSL on incoming connections**. Under **Network Restrictions**, allow only the gateway host's addresses.
+
+Supabase takes its own daily backups. To also take your own, run `pg_dump --schema=threatlint` over the same URL (see [Back up and restore](#back-up-and-restore)).
+
 ### Start the gateway
 
 With PostgreSQL on the gateway host, start the gateway after it. Create a systemd drop-in with `sudo systemctl edit threatlint-web`:

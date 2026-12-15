@@ -3,7 +3,16 @@
 // Before anything can start a program: on Windows, search PATH only, never a working folder.
 require('../lib/program-search.cjs');
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  shell,
+  session,
+  safeStorage,
+} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { watch, readFileSync, appendFileSync } = require('node:fs');
@@ -122,6 +131,36 @@ async function createWindow() {
   await mainWindow.loadURL(origin);
 }
 
+/**
+ * The shared library's secret box: the operating system's keychain (safeStorage) seals the member's
+ * sign-in tokens in <storageDir>/shared-library.json. Offered only when asynchronous encryption is
+ * available and, on Linux, backed by a real keyring: basic_text uses a key built into Chromium, and
+ * unknown means no keyring was chosen. Otherwise null, and the Workbench keeps the file plain at mode
+ * 0600. A decryption whose key has rotated answers { text, reEncrypt: true }, so the Workbench seals
+ * the tokens again under the new key.
+ */
+async function sharedLibrarySecretBox() {
+  try {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) return null;
+    if (
+      process.platform === 'linux' &&
+      ['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend())
+    )
+      return null;
+  } catch {
+    return null;
+  }
+  return {
+    encrypt: async text => (await safeStorage.encryptStringAsync(text)).toString('base64'),
+    decrypt: async sealed => {
+      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(
+        Buffer.from(sealed, 'base64'),
+      );
+      return shouldReEncrypt ? { text: result, reEncrypt: true } : result;
+    },
+  };
+}
+
 // The boot stages below run once, in this order, from the whenReady handler.
 
 async function startWorkbench() {
@@ -144,6 +183,7 @@ async function startWorkbench() {
   const bundledOrg = path.join(process.resourcesPath || '', 'org.json');
   if (app.isPackaged && require('node:fs').existsSync(bundledOrg))
     process.env.THREATLINT_BUNDLED_ORG = bundledOrg;
+  const secretBox = await sharedLibrarySecretBox();
   workbench = createWorkbench({
     storageDir: process.env.THREATLINT_STATE_DIR,
     // The company sign-in page opens in a private window of the default browser; never a normal one.
@@ -151,6 +191,7 @@ async function startWorkbench() {
       awsParameters: {
         openUrl: url => require('../lib/private-browser.cjs').createPrivateBrowser().open(url),
       },
+      ...(secretBox ? { sharedLibrary: { secretBox } } : {}),
     },
   });
   await new Promise((resolve, reject) => {

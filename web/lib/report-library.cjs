@@ -355,11 +355,15 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
      * GET /internal/library/manifest: { reports: [{ id, version, title }] } for every report the
      * gateway can publish (title, at most 120 characters, names a report the gateway cannot publish
      * to its owner). A report whose Markdown is gone is left out: it cannot be published.
+     * since (epoch ms, for the team's shared library: lib/shared-library/publisher.cjs) keeps only
+     * reports created at or after it; without it every report is listed.
      */
-    manifest() {
+    manifest({ since = null } = {}) {
+      const from = Number.isFinite(since) ? since : null;
       return {
         reports: entries()
           .filter(({ report }) => typeof report.mdPath === 'string' && fs.existsSync(report.mdPath))
+          .filter(({ record }) => from === null || record.createdAt >= from)
           .map(({ record }) => ({
             id: record.id,
             version: versionOf(record),

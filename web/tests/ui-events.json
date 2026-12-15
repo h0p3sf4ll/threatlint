@@ -472,6 +472,7 @@
         "management-connections.js",
         "management.js",
         "review-source.js",
+        "shared-library.js",
         "sources-page.js",
         "two-shell.js"
       ],
@@ -629,6 +630,7 @@
         "scan-import.js",
         "scanners.js",
         "security-platform.js",
+        "shared-library.js",
         "sidekick.js",
         "two-shell.js",
         "unified-workflows.js",

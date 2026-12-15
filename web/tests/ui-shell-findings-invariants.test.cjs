@@ -2005,3 +2005,199 @@ describe('Feature: the browser smokes find the library’s Read report by the na
     },
   );
 });
+
+describe('Feature: a desktop signed in to a team library shows the library as shared', () => {
+  // A desktop Workbench signed in to a team library (web-profile.js): not the web portal, but
+  // shared. beforeShell turns the fixture's web profile into that one before the shell loads.
+  const MEMBER = {
+    profile: { id: 'u1' },
+    beforeShell: window => {
+      Object.assign(window.ThreatlintProfile, {
+        web: false,
+        shared: true,
+        user: { id: 'u1', name: 'Alice', email: 'alice@example.com' },
+      });
+    },
+  };
+  const OWN = libraryReport({ owner: { id: 'u1', name: 'Alice' } });
+  const TEAM = { ...THEIRS, owner: { id: 'u2', name: 'Bob' } };
+  // The viewer's own report saved by their Workbench on another computer: read from the library.
+  const ELSEWHERE = libraryReport({
+    id: 'r3',
+    title: 'Laptop threat model',
+    owner: { id: 'u1', name: 'Alice' },
+    previewUrl: '/api/library/reports/r3',
+    sessionId: null,
+  });
+
+  it(
+    'Scenario: Given a signed-in member, when the Findings page opens, then the Owner column, ' +
+      'Only mine, Yours and the team scope sentence appear as in web mode',
+    async () => {
+      const f = await bootFindings(
+        {
+          reports: [OWN, TEAM],
+          findings: [libraryFinding(OWN), libraryFinding(TEAM, { id: 'MOB-1' })],
+          facets: { reports: 2, findings: 2, mine: { reports: 1, findings: 1 } },
+        },
+        MEMBER,
+      );
+      assert.equal(f.node('findings-owner-heading').hidden, false);
+      assert.equal(f.node('findings-mine-filter').hidden, false);
+      assert.equal(f.node('library-mine-filter').hidden, false);
+      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      assert.deepEqual(owners, ['AliceYours', 'Bob']);
+      assert.equal(
+        f.node('reports-workspace').textContent,
+        '2 findings in 2 reports shared with every member of your team’s library · yours: 1 ' +
+          'finding in 1 report.',
+      );
+      const since = f.requests.length;
+      f.node('library-mine').checked = true;
+      f.node('library-mine').dispatchEvent(new Event('change'));
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/reports', since), [
+        `GET /api/library/reports?mine=1&${FIRST_PAGE}`,
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a signed-in member, when the library renders, then Delete shows only on ' +
+      'their own reports, and its confirmation says every member loses access',
+    async () => {
+      const f = await bootFindings({ reports: [OWN, TEAM] }, { ...MEMBER, confirm: true });
+      const [own, other] = f.node('report-list').children;
+      assert.equal(buttonsIn(own, 'Delete…').length, 1);
+      assert.equal(buttonsIn(other, 'Delete…').length, 0);
+      buttonIn(own, 'Delete…').click();
+      await f.flush();
+      assert.equal(
+        f.confirmations.at(-1),
+        'Delete "Payments threat model" from the report library? Every member of your team’s ' +
+          'library loses access to it. Downloaded copies and tracker attachments will remain.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the member’s own report saved on another computer, when the library ' +
+      'renders, then its card says so, offers downloads and no one page, and keeps Delete',
+    async () => {
+      const f = await bootFindings({ reports: [OWN, ELSEWHERE] }, MEMBER);
+      const [here, elsewhere] = f.node('report-list').children;
+      assert.doesNotMatch(here.textContent, /Saved from another computer/);
+      assert.match(elsewhere.textContent, /AliceYoursSaved from another computer/);
+      assert.equal(buttonsIn(elsewhere, 'Delete…').length, 1);
+      assert.deepEqual(
+        descendants(elsewhere, item => item.localName === 'a').map(link => link.textContent),
+        ['↓ Markdown', '↓ PDF'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the member’s own report saved on another computer, when it opens in the ' +
+      'reader, then what needs the saved copy is hidden, the reader says why, and neither the ' +
+      'open workspace nor its review overview is used',
+    async () => {
+      const finding = {
+        id: 'TM-001',
+        title: 'Unauthenticated refund endpoint',
+        severity: 'HIGH',
+        disposition: 'FALSE POSITIVE',
+        body: '**Scanner origin**: semgrep',
+      };
+      const route = request =>
+        request.url === ELSEWHERE.previewUrl
+          ? reply(readerPayload({ ...ELSEWHERE, agentId: 'appsec-fp-reviewer' }, [finding]))
+          : undefined;
+      const f = await bootFindings({ reports: [ELSEWHERE] }, { ...MEMBER, route });
+      const since = f.requests.length;
+      buttonIn(f.node('report-list'), 'Read report ↗').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/', since), [`GET ${ELSEWHERE.previewUrl}`]);
+      assert.equal(f.node('report-dialog').open, true);
+      assert.equal(f.node('report-ask').hidden, true);
+      assert.equal(f.node('report-attach-review').hidden, true);
+      assert.equal(f.node('report-resolve-selected').hidden, true);
+      assert.equal(f.node('download-onepager').classList.contains('hidden'), true);
+      const card = f.node('report-findings').children[0];
+      assert.deepEqual(
+        descendants(card, item => ['button', 'a', 'input'].includes(item.localName)),
+        [],
+      );
+      assert.match(
+        f.node('report-quality').textContent,
+        /Saved from another computer\. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the Workbench that saved it/,
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the member’s own report saved on this computer, when it opens in the ' +
+      'reader, then Ask is offered as on any desktop',
+    async () => {
+      const route = request =>
+        request.url === OWN.previewUrl ? reply(readerPayload(OWN, [])) : undefined;
+      const f = await bootFindings({ reports: [OWN] }, { ...MEMBER, route });
+      buttonIn(f.node('report-list'), 'Read report ↗').click();
+      await f.flush();
+      assert.equal(f.node('report-ask').hidden, false);
+      assert.doesNotMatch(f.node('report-quality').textContent, /another computer/);
+    },
+  );
+
+  it(
+    'Scenario: Given the team library could not be reached, when the library loads, then the ' +
+      'answer’s notice shows beside the unpublished notice, as text',
+    async () => {
+      const notice =
+        'The shared library could not be reached; showing reports saved on this computer.';
+      const route = request =>
+        request.url.startsWith('/api/library/reports?')
+          ? reply({ reports: [OWN], total: 1, offset: 0, limit: 50, unpublished: [], notice })
+          : undefined;
+      const f = await bootFindings({ reports: [OWN] }, { ...MEMBER, route });
+      assert.equal(f.node('library-notice').hidden, false);
+      assert.equal(f.node('library-notice').textContent, notice);
+      assert.deepEqual(f.node('library-notice').children, [], 'plain text, no markup');
+      assert.match(INDEX_HTML, /id="library-notice" role="status"/);
+    },
+  );
+
+  it(
+    'Scenario: Given a member and refused reports, when the library loads, then the ' +
+      'unpublished notice names them as in web mode',
+    async () => {
+      const f = await bootFindings(
+        {
+          reports: [OWN],
+          unpublished: [{ id: 'r7', title: 'Monorepo review', reason: 'It is too large.' }],
+        },
+        MEMBER,
+      );
+      assert.equal(f.node('library-unpublished').hidden, false);
+      assert.deepEqual(
+        f.node('library-unpublished').children.map(item => item.textContent),
+        ['Not in the shared library: Monorepo review — It is too large.'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given the desktop not signed in, when an answer carries a notice, then neither ' +
+      'notice shows and nothing reads as shared',
+    async () => {
+      const route = request =>
+        request.url.startsWith('/api/library/reports?')
+          ? reply({ reports: [MINE], total: 1, offset: 0, limit: 50, unpublished: [], notice: 'x' })
+          : undefined;
+      const f = await bootFindings({ reports: [MINE] }, { route });
+      assert.equal(f.node('library-notice').hidden, true);
+      assert.equal(f.node('library-notice').textContent, '');
+      assert.equal(f.node('findings-owner-heading').hidden, true);
+      assert.doesNotMatch(f.node('report-list').textContent, /another computer|Yours/);
+    },
+  );
+});

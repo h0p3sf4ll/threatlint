@@ -36,6 +36,10 @@ const ENV = {
   scanModel: 'THREATLINT_SCAN_MODEL',
   generalModel: 'THREATLINT_GENERAL_MODEL',
   repoStore: 'THREATLINT_REPO_STORE',
+  // The team's shared report library (shared-library/config.cjs): a Supabase project URL and its
+  // publishable key. Never in SETTINGS, so a setup link cannot point the Workbench at another project.
+  supabaseUrl: 'THREATLINT_SUPABASE_URL',
+  supabasePublishableKey: 'THREATLINT_SUPABASE_PUBLISHABLE_KEY',
 };
 
 function orgPath() {

@@ -241,19 +241,21 @@ test('a provider logout failure still leaves the revoked Threatlint session and 
 });
 
 test('native desktop preserves the OS-user profile and works without any authentication network request', async () => {
-  let requests = 0;
+  const requests = [];
   const local = storage();
   local.setItem('threatlint.preferences.v2', 'individual desktop model');
   const client = start(
-    async () => {
-      requests += 1;
+    async url => {
+      requests.push(url);
       throw new Error('offline');
     },
     { desktop: true, local },
   );
   await client.profile.ready;
-  assert.equal(requests, 0);
+  // Only the local server's team-library status is read, and its failure keeps local mode.
+  assert.deepEqual(requests, ['/api/shared-library']);
   assert.equal(client.profile.web, false);
+  assert.equal(client.profile.shared, false);
   assert.equal(
     client.profile.storage.getItem('threatlint.preferences.v2'),
     'individual desktop model',
@@ -324,11 +326,16 @@ test('desktop fetch delegates without adding an authentication or profile header
     { desktop: true },
   );
   await client.profile.ready;
+  // The one request of ready: whether the desktop is signed in to a team library.
+  assert.deepEqual(
+    calls.map(call => call.url),
+    ['/api/shared-library'],
+  );
   const options = { method: 'GET' };
   await client.profile.fetch('/api/sessions', options);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].options, options);
-  assert.equal(calls[0].options.headers, undefined);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].options, options);
+  assert.equal(calls[1].options.headers, undefined);
 });
 
 test('download URLs preserve export options and bind the current profile without exposing context to external sites', async () => {
@@ -418,5 +425,116 @@ describe('Feature: the sign-in path names a company only by a slug of the compan
     assert.equal(await loginPathFor('../../evil', '/c/acme/'), '/c/acme/login');
     assert.equal(await loginPathFor(42), '/login');
     assert.equal(await loginPathFor('', '/c/acme/'), '/c/acme/login');
+  });
+});
+
+describe('Feature: a local Workbench learns at start whether it is signed in to a team library', () => {
+  const ALICE = {
+    id: '6f1c2d3e-0000-4000-8000-000000000001',
+    name: 'Alice',
+    email: 'alice@example.com',
+  };
+  const status = overrides => ({
+    configured: true,
+    project: 'abcdefghijklmnopqrst.supabase.co',
+    state: 'signed_in',
+    user: ALICE,
+    active: true,
+    bannerDismissed: false,
+    ...overrides,
+  });
+  /** A local server: /auth/session as `session` answers it (none on the desktop), then the status. */
+  function local(
+    shared,
+    { desktop = false, session = response(404, 'Not found', 'text/html') } = {},
+  ) {
+    const calls = [];
+    const client = start(
+      async (url, options) => {
+        calls.push({ url, options });
+        if (url === '/auth/session') return session;
+        if (url === '/api/shared-library') {
+          if (shared instanceof Error) throw shared;
+          return shared;
+        }
+        return response(404, {});
+      },
+      { desktop },
+    );
+    return { client, calls };
+  }
+
+  for (const [where, options] of [
+    ['the desktop', { desktop: true }],
+    [
+      'npm start in a browser (an HTML answer to /auth/session)',
+      {
+        session: response(200, '<!doctype html>', 'text/html'),
+      },
+    ],
+    ['npm start in a browser (a 404 from /auth/session)', {}],
+  ]) {
+    it(`Scenario: Given ${where} and an active member, when the profile is ready, then it is shared, names the member and stays a local profile`, async () => {
+      const { client, calls } = local(response(200, status()), options);
+      await client.profile.ready;
+      assert.equal(client.profile.shared, true);
+      assert.equal(client.profile.web, false);
+      assert.deepEqual({ ...client.profile.user }, ALICE);
+      assert.equal(client.profile.sharedLibrary.project, 'abcdefghijklmnopqrst.supabase.co');
+      assert.equal(calls.at(-1).url, '/api/shared-library');
+      assert.equal(calls.at(-1).options.cache, 'no-store');
+      // Local storage keys stay the desktop's own: a member is not a web profile.
+      client.local.setItem('threatlint.preferences.v2', 'desktop model');
+      assert.equal(client.profile.storage.getItem('threatlint.preferences.v2'), 'desktop model');
+      assert.equal(client.profile.url('/api/report/export'), '/api/report/export');
+    });
+  }
+
+  it('Scenario: Given a member who has not answered the consent question, when the profile is ready, then it is not shared yet and keeps the status for the Settings section', async () => {
+    const answer = status({ active: false, consent: { needed: true, existing: 12 } });
+    const { client } = local(response(200, answer), { desktop: true });
+    await client.profile.ready;
+    assert.equal(client.profile.shared, false);
+    assert.equal(client.profile.user, null);
+    assert.equal(client.profile.sharedLibrary.consent.existing, 12);
+  });
+
+  it('Scenario: Given an active answer without a usable member, when the profile is ready, then it stays local', async () => {
+    for (const user of [null, { id: '', email: 'alice@example.com' }, { id: 'u1' }, 'alice']) {
+      const { client } = local(response(200, status({ user })), { desktop: true });
+      await client.profile.ready;
+      assert.equal(client.profile.shared, false, JSON.stringify(user));
+      assert.equal(client.profile.user, null);
+    }
+  });
+
+  for (const [what, answer] of [
+    ['signed out', response(200, status({ state: 'signed_out', user: undefined, active: false }))],
+    ['not configured', response(200, { configured: false, state: 'off' })],
+    ['an older server without the route', response(404, '<!doctype html>', 'text/html')],
+    ['a server error', response(500, { error: 'boom' })],
+    ['an HTML answer', response(200, '<!doctype html>', 'text/html')],
+    ['a JSON answer that is not an object', response(200, ['signed_in'])],
+    ['no network', new Error('offline')],
+  ]) {
+    it(`Scenario: Given ${what}, when the profile is ready, then it resolves in today's local mode`, async () => {
+      const { client } = local(answer, { desktop: true });
+      await client.profile.ready;
+      assert.equal(client.profile.shared, false);
+      assert.equal(client.profile.web, false);
+      assert.equal(client.profile.user, null);
+    });
+  }
+
+  it('Scenario: Given the web portal, when the profile is ready, then the team library is never asked about', async () => {
+    const calls = [];
+    const client = start(async url => {
+      calls.push(url);
+      return userResponse('alice');
+    });
+    await client.profile.ready;
+    assert.deepEqual(calls, ['/auth/session']);
+    assert.equal(client.profile.shared, false);
+    assert.equal(client.profile.sharedLibrary, null);
   });
 });

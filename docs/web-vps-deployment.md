@@ -83,6 +83,17 @@ sudo systemctl edit threatlint-web   # [Unit] Wants=postgresql.service and After
 
 The gateway alone uses the URL; it removes it from its environment at startup and never gives it to a profile worker. On an existing deployment, the first start with the URL imports the gateway records from `/var/lib/threatlint-web` into the database and leaves the files in place. Leaving the URL unset keeps all state in files, as before. Once the database holds the records, do not unset the URL again: a gateway run from the files would serve them as they were at the import, without the changes made since (see [files changed after the import](../deploy/postgres/README.md#files-changed-after-the-import)). If PostgreSQL is not up yet when the gateway starts, the gateway waits for it for up to 5 minutes before it exits.
 
+To keep the database in a Supabase project instead, follow [A Supabase database](../deploy/postgres/README.md#a-supabase-database):
+
+- Use the model of `provision.sql`: a dedicated `threatlint` role that owns a `threatlint` schema in the project's `postgres` database. Never put the tables in `public`, and never add the schema to the Data API's Exposed schemas.
+- Run `REVOKE ALL ON SCHEMA threatlint FROM PUBLIC, anon, authenticated`.
+- Set `statement_timeout = '30s'` and `search_path = threatlint` on the role, because Supavisor drops the timeout the gateway sends.
+- Point `THREATLINT_DATABASE_URL` at the session pooler (port 5432, user `threatlint.<project ref>`) or at the direct host (IPv6, or the IPv4 add-on). Use `sslmode=verify-full` with the project's CA certificate.
+- Never use port 6543. Neither the transaction pooler nor the dedicated PgBouncer keeps the gateway's session locks.
+- Set the pool size to at least 2 × 11 connections plus headroom.
+
+This is separate from the desktop team library in Supabase ([deploy/supabase/README.md](../deploy/supabase/README.md)), which needs no gateway.
+
 Install and start the service:
 
 ```sh

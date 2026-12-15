@@ -765,4 +765,29 @@ describe('Feature: in the web portal, the finished import says when the shared R
     assert.equal(libraryReads(view).length, 0);
     assert.equal(status(view).textContent, IN_LIBRARY);
   });
+
+  it('Scenario: Given a desktop signed in to a team library, when the finished import is shown, then the library is read as in the web portal and the status says why it did not take the report', async () => {
+    const view = await shown(
+      doneJob(null),
+      [],
+      library([{ id: 'rep-9', title: 'scan.pdf', reason: REASON }]),
+      { profile: { web: false, shared: true } },
+    );
+    assert.deepEqual(libraryReads(view), [FINDINGS, LIBRARY]);
+    assert.equal(
+      status(view).textContent,
+      `Triage complete · 12 findings. The report was not added to the shared Report library. ${REASON}.`,
+    );
+  });
+
+  it('Scenario: Given a desktop whose team library sign-in is not active, when the finished import is shown, then the library is not read', async () => {
+    const view = await shown(
+      doneJob(null),
+      [],
+      library([{ id: 'rep-9', title: 'scan.pdf', reason: REASON }]),
+      { profile: { web: false, shared: false } },
+    );
+    assert.equal(libraryReads(view).length, 0);
+    assert.equal(status(view).textContent, IN_LIBRARY);
+  });
 });

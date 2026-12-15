@@ -47,6 +47,7 @@
     <script src="/management-tickets.js" defer></script>
     <script src="/management.js" defer></script>
     <script src="/aws-parameters.js" defer></script>
+    <script src="/shared-library.js" defer></script>
     <script src="/scan-import.js" defer></script>
     <script src="/charts.js" defer></script>
     <script src="/insights.js" defer></script>
@@ -221,6 +222,21 @@
           >
           <button class="button primary" id="aws-banner-sign-in" type="button">Sign in</button>
           <button class="button secondary" id="aws-banner-dismiss" type="button">Not now</button>
+        </div>
+        <div
+          class="aws-banner shared-library-banner"
+          id="shared-library-banner"
+          role="status"
+          hidden
+        >
+          <span id="shared-library-banner-text"
+            >Sign in to share findings and reports with your team.</span
+          >
+          <button class="button primary" id="shared-library-banner-sign-in" type="button">
+            Sign in</button
+          ><button class="button secondary" id="shared-library-banner-dismiss" type="button">
+            Continue without signing in
+          </button>
         </div>
         <section
           class="view specialist-workspace"
@@ -1365,6 +1381,7 @@
                 ><input id="library-mine" type="checkbox" /><span>Only mine</span></label
               >
             </form>
+            <p class="library-notice" id="library-notice" role="status" hidden></p>
             <ul
               class="library-unpublished"
               id="library-unpublished"
@@ -3945,6 +3962,116 @@
                 <div class="settings-actions">
                   <span class="small subtle">No model requests are made until you start.</span
                   ><button class="button primary" type="submit">Save model settings</button>
+                </div>
+              </form>
+              <form
+                id="shared-library-form"
+                data-settings-panel="general"
+                class="settings-card shared-library-settings"
+                aria-labelledby="settings-shared-library-title"
+              >
+                <span id="settings-shared-library" class="settings-anchor"></span>
+                <h2 id="settings-shared-library-title">Team library</h2>
+                <p class="field-note subtle">
+                  Sign in with your work email to share your findings and reports with every member
+                  of your team’s library, and to see theirs. Without signing in, everything stays on
+                  this computer.
+                </p>
+                <div id="shared-library-setup" hidden>
+                  <p class="form-error" id="shared-library-config-error"></p>
+                  <p class="field-note small subtle">
+                    The library owner gives you a Supabase project URL and publishable key. Add them
+                    to <code>~/.threatlint/org.json</code> as <code>supabaseUrl</code> and
+                    <code>supabasePublishableKey</code>, or set
+                    <code>THREATLINT_SUPABASE_URL</code> and
+                    <code>THREATLINT_SUPABASE_PUBLISHABLE_KEY</code>, then restart Threatlint.
+                  </p>
+                </div>
+                <div id="shared-library-sign-in" hidden>
+                  <label for="shared-library-email">Work email</label
+                  ><input
+                    id="shared-library-email"
+                    type="email"
+                    autocomplete="email"
+                    spellcheck="false"
+                    maxlength="320"
+                    placeholder="you@example.com"
+                  />
+                  <div class="settings-actions">
+                    <button class="button secondary" id="shared-library-send-code" type="button">
+                      Send code
+                    </button>
+                  </div>
+                  <label for="shared-library-code">Code from the email</label
+                  ><input
+                    id="shared-library-code"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    spellcheck="false"
+                    maxlength="10"
+                    pattern="[0-9]{6,10}"
+                    aria-describedby="shared-library-code-note"
+                  />
+                  <p class="field-note small subtle" id="shared-library-code-note">
+                    6 to 10 digits. Each code works once and expires after a few minutes.
+                  </p>
+                  <div class="settings-actions">
+                    <button class="button primary" id="shared-library-verify" type="submit">
+                      Sign in</button
+                    ><button class="button secondary" id="shared-library-skip" type="button">
+                      Continue without signing in
+                    </button>
+                  </div>
+                </div>
+                <fieldset id="shared-library-consent" class="shared-library-consent" hidden>
+                  <legend id="shared-library-consent-question">
+                    Also share your existing reports with the team?
+                  </legend>
+                  <label class="checkbox-label"
+                    ><input
+                      id="shared-library-share-new"
+                      name="shared-library-share"
+                      type="radio"
+                      value="new"
+                      checked
+                    /><span>Share only new reports</span></label
+                  >
+                  <label class="checkbox-label"
+                    ><input
+                      id="shared-library-share-existing"
+                      name="shared-library-share"
+                      type="radio"
+                      value="existing"
+                    /><span id="shared-library-share-existing-label"
+                      >Also share existing reports</span
+                    ></label
+                  >
+                  <div class="settings-actions">
+                    <button class="button primary" id="shared-library-consent-save" type="button">
+                      Continue
+                    </button>
+                  </div>
+                </fieldset>
+                <div id="shared-library-member" hidden>
+                  <p class="shared-library-identity" id="shared-library-identity"></p>
+                  <p class="field-note small subtle" id="shared-library-last-sync"></p>
+                  <p class="field-note small" id="shared-library-unpublished" hidden></p>
+                </div>
+                <p class="field-note" id="shared-library-remedy" tabindex="-1" hidden></p>
+                <p class="field-note small subtle" id="shared-library-privacy" hidden></p>
+                <p
+                  id="shared-library-status"
+                  class="field-note small subtle"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <p id="shared-library-error" class="form-error" role="alert"></p>
+                <div class="settings-actions" id="shared-library-account" hidden>
+                  <button class="button secondary" id="shared-library-sync" type="button" hidden>
+                    Sync now</button
+                  ><button class="button secondary" id="shared-library-sign-out" type="button">
+                    Sign out
+                  </button>
                 </div>
               </form>
               <form

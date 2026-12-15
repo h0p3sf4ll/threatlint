@@ -65,6 +65,8 @@ const {
   registerLibraryRoutes,
   registerInternalLibraryRoutes,
 } = require('./lib/routes/library.cjs');
+const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
+const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
@@ -156,6 +158,32 @@ function createWorkbench(options = {}) {
   // Every saved report in this store, for the Findings page and Report library (the web gateway
   // serves those paths itself and pulls each profile's reports through /internal/library/*).
   const library = createLocalReportLibrary({ store, reports, scanImports });
+  // The team's shared report library in a Supabase project (lib/shared-library), only when one is
+  // configured: signed in, this Workbench publishes the member's reports there and /api/library/*
+  // answers from it. It starts once the server listens (the default Workbench never does).
+  const sharedConfig = sharedLibraryConfig();
+  const shared =
+    sharedConfig && !sharedConfig.error
+      ? require('./lib/shared-library/index.cjs').createSharedLibrary({
+          storageDir: store.directory,
+          localLibrary: library,
+          scanImports,
+          integrations: options.integrations,
+          config: sharedConfig,
+        })
+      : null;
+  if (shared) {
+    // Every saved, changed or deleted report goes through store.save: publish it (debounced).
+    const save = store.save;
+    store.save = (...args) => {
+      const result = save(...args);
+      shared.changed();
+      return result;
+    };
+    server.once('listening', () => {
+      void shared.start().catch(() => {});
+    });
+  }
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
   const scannerBatch = createScannerBatch({
     store,
@@ -275,7 +303,8 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store });
-  registerLibraryRoutes(app, { library });
+  registerLibraryRoutes(app, { library: shared?.library || library });
+  registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     store,
@@ -442,6 +471,7 @@ function createWorkbench(options = {}) {
     unsubscribe();
     await Promise.all([
       setsClosing,
+      shared?.close(),
       reviews.close(),
       pipeline.close(),
       scanImports.close(),

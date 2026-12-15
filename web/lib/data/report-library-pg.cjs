@@ -581,4 +581,12 @@ function createPgReportLibrary({
   };
 }
 
-module.exports = { createPgReportLibrary, DEFAULT_MAX_ARTIFACT_BYTES, USAGE_QUERY };
+module.exports = {
+  createPgReportLibrary,
+  DEFAULT_MAX_ARTIFACT_BYTES,
+  USAGE_QUERY,
+  // The row mappers, shared with the Supabase repository (shared-library/repository.cjs), whose
+  // rows carry the same column names.
+  recordOf,
+  findingOf,
+};

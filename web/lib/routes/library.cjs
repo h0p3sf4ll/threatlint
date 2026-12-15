@@ -4,6 +4,11 @@
  * Report library routes over the local library (lib/report-library.cjs): the browser routes the
  * Findings page and the Report library use on the desktop Workbench (in web mode the gateway answers
  * the same paths first), and the worker-only routes the web gateway pulls reports through.
+ *
+ * The browser routes take the local library or, when a team library is configured, the switch
+ * (lib/shared-library/switch.cjs) that answers from it while the member is signed in. Either may
+ * answer synchronously or with a promise; a download is a local file ({ path }) or the shared one's
+ * bytes ({ content }). The worker-only routes always take the plain local library.
  */
 
 const { handle, sendError, HttpError } = require('../http.cjs');
@@ -36,13 +41,20 @@ function registerLibraryRoutes(app, { library }) {
     handle(req => library.get(req.params.id)),
   );
   app.get('/api/library/reports/:id/:format', (req, res) => {
-    let file;
-    try {
-      file = library.file(req.params.id, req.params.format);
-    } catch (error) {
-      return sendError(res, error);
-    }
-    return res.download(file.path, file.filename, SEND_FILE, error => fileFailed(res, error));
+    Promise.resolve()
+      .then(() => library.file(req.params.id, req.params.format))
+      .then(file => {
+        if (file.content === undefined)
+          return res.download(file.path, file.filename, SEND_FILE, error => fileFailed(res, error));
+        // A shared library file: the type is the library's own for the format, never HTML.
+        res.attachment(file.filename);
+        res.type(file.contentType);
+        return res.send(file.content);
+      })
+      .catch(error => {
+        if (res.headersSent) res.destroy();
+        else sendError(res, error);
+      });
   });
   app.delete(
     '/api/library/reports/:id',
