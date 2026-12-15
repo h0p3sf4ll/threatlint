@@ -272,10 +272,10 @@ function createSupabaseClient({
     const sent = { apikey: key, ...headers };
     if (token) sent.Authorization = `Bearer ${token}`;
     if (service === 'auth') sent['X-Supabase-Api-Version'] = API_VERSION;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    timer.unref?.();
     const known = [key, token, ...secrets];
+    const controller = new AbortController();
+    // Not unref'd: the request is awaited, and finally clears it, so it never outlives the request.
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       let response;
       try {

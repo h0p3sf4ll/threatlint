@@ -1091,8 +1091,12 @@ describe('Feature: a file changed after its import is imported again, or the sta
     const table = createDocumentsTable();
     await loadDocumentSnapshot(table, { root, log: assert.fail });
     await new Promise(resolve => setTimeout(resolve, 20));
-    // The copy gets the time of the copy, so it looks newer than the imported file.
-    fs.copyFileSync(old, path.join(root, ...ACCESS.split('/')));
+    // The copy gets the time of the copy, so it looks newer than the imported file. Written out, not
+    // fs.copyFileSync: on Windows that keeps the source's time, which is a different scenario.
+    const restored = path.join(root, ...ACCESS.split('/'));
+    fs.writeFileSync(restored, fs.readFileSync(old));
+    const copiedAt = new Date(Date.now() + 2000);
+    fs.utimesSync(restored, copiedAt, copiedAt);
     const transactions = table.transactions;
     await assert.rejects(
       loadDocumentSnapshot(table, { root, log: assert.fail }),

@@ -552,8 +552,8 @@ function createProfileWorkers({
       await Promise.race([
         Promise.resolve().then(() => beforeRetire(entry.user || { id: entry.id }, entry.worker)),
         new Promise(resolve => {
+          // Not unref'd: the sweep awaits this bound (finally clears it), so the process waits for it.
           timer = setTimeout(resolve, beforeRetireTimeoutMs);
-          timer.unref?.();
         }),
       ]);
     } catch {

@@ -776,8 +776,8 @@ function createPgDocuments({
         if (!bounded) return settled;
         let timer;
         const late = new Promise(resolve => {
+          // Not unref'd: the flush awaits this bound (finally clears it), so the process waits for it.
           timer = timers.setTimeout(() => resolve({ late: true }), Math.max(0, deadline - now()));
-          timer?.unref?.();
         });
         try {
           return await Promise.race([settled, late]);

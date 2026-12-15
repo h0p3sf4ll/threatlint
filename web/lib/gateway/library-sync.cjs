@@ -57,8 +57,8 @@ async function atMost(work, ms) {
     await Promise.race([
       work,
       new Promise(resolve => {
+        // Not unref'd: the caller awaits this bound (finally clears it), so the process waits for it.
         timer = setTimeout(resolve, ms);
-        timer.unref?.();
       }),
     ]);
   } finally {

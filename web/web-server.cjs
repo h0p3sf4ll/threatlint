@@ -412,8 +412,8 @@ function createWebApp(options = {}) {
         const closed = await Promise.race([
           database.close().then(() => true),
           new Promise(resolve => {
+            // Not unref'd: shutdown awaits this bound, so a hung close is reported before exiting.
             timer = setTimeout(() => resolve(false), databaseCloseMs);
-            timer.unref?.();
           }),
         ]).finally(() => clearTimeout(timer));
         if (!closed)

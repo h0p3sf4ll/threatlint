@@ -214,7 +214,10 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
       fs.writeFileSync(file, '{"members":["admin"]}\n');
       await loadDocumentSnapshot(db, { root, log: assert.fail });
       await new Promise(resolve => setTimeout(resolve, 20));
-      fs.copyFileSync(old, file);
+      // As cp without -p: the copy's own time. fs.copyFileSync keeps the source's time on Windows.
+      fs.writeFileSync(file, fs.readFileSync(old));
+      const copiedAt = new Date(Date.now() + 2000);
+      fs.utimesSync(file, copiedAt, copiedAt);
       await assert.rejects(
         loadDocumentSnapshot(db, { root, log: assert.fail }),
         error => error.code === 'documents_conflict' && error.documents.includes(name),

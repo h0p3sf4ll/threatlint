@@ -840,8 +840,8 @@ function createDatabase({
         .then(() => pool.query('SELECT 1'))
         .then(() => true),
       new Promise(resolve => {
+        // Not unref'd: readiness awaits this bound (finally clears it), so the process waits for it.
         timer = setTimeout(() => resolve(false), HEALTH_TIMEOUT_MS);
-        timer.unref?.();
       }),
     ])
       .catch(() => false)
