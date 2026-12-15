@@ -191,11 +191,8 @@ function createSupabaseRepository({
         'library_owner_conflict',
       );
     if (!upload) return conflict();
-    const { json } = await rest('/threatlint_reports', {
-      query: { select: 'owner_id', id: `eq.${id}`, limit: 1 },
-    });
-    const owner = Array.isArray(json) ? String(objectOf(json[0]).owner_id || '').toLowerCase() : '';
-    if (owner && owner !== uid) return conflict();
+    // Another member's deleted report is hidden from reads, yet Storage refuses its id too.
+    if ((await rpc('threatlint_id_taken', { p_id: id })) === true) return conflict();
     return Object.assign(
       new model.LibraryRejection(
         'Not published: the shared library’s storage refused its files. Your files there are probably at its limit (6,100 files or about 2.1 GiB, counting older files a later sync removes). Delete reports you no longer need; the library tries again later.',

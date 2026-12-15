@@ -75,6 +75,7 @@ const RPCS = [
   'public.threatlint_facets()',
   'public.threatlint_get_report(text)',
   'public.threatlint_stale_objects(integer)',
+  'public.threatlint_id_taken(text)',
 ];
 const TABLES = ['threatlint_members', 'threatlint_reports', 'threatlint_findings'];
 
@@ -435,6 +436,10 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
           return true;
         });
         await assert.rejects(rpc(db, who, 'public.threatlint_stale_objects(10)'), denied);
+        await assert.rejects(
+          rpc(db, who, 'public.threatlint_id_taken($1)', [published.id]),
+          denied,
+        );
       }
     });
 
@@ -875,6 +880,16 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         status: 'deleted',
         id: published.id,
       });
+      // Reads hide her deleted report from Bob, yet its id stays hers: id_taken tells him so.
+      assert.equal(await rpc(db, AS_BOB, 'public.threatlint_id_taken($1)', [published.id]), true);
+      assert.equal(
+        await rpc(db, AS_ALICE, 'public.threatlint_id_taken($1)', [published.id]),
+        false,
+      );
+      assert.equal(
+        await rpc(db, AS_BOB, 'public.threatlint_id_taken($1)', ['no-such-report']),
+        false,
+      );
       // The tombstone keeps the title, but no label, source label, workspace or agent.
       const { rows } = await db.query(
         `SELECT title, label, source_label, workspace, agent_id, summary, quality, upload, local,

@@ -412,6 +412,20 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
       '55P03',
     ],
     [
+      '57014 answered as 400 (a proxy that does not map it): still retried, never refused',
+      'rpc',
+      () => json(400, { code: '57014', message: 'canceling statement due to statement timeout' }),
+      'unavailable',
+      '57014',
+    ],
+    [
+      '55P03 answered as 409: still retried, never refused',
+      'rpc',
+      () => json(409, { code: '55P03', message: 'canceling statement due to lock timeout' }),
+      'unavailable',
+      '55P03',
+    ],
+    [
       'Storage EntityTooLarge',
       'upload',
       () => storage('413', 'EntityTooLarge'),

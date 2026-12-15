@@ -262,6 +262,7 @@ function createSharedPublisher({
     const since = session.shareFrom();
     if (!Number.isFinite(since) || since <= 0) return 0;
     try {
+      if (typeof localLibrary.countBefore === 'function') return localLibrary.countBefore(since);
       return Math.max(
         0,
         localLibrary.manifest().reports.length - localLibrary.manifest({ since }).reports.length,

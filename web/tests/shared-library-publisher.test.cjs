@@ -413,7 +413,7 @@ describe('Feature: the publisher keeps to the member and to its own timing', () 
 });
 
 /** The shared library alone, as server.js builds it, over a stand-in local library with no reports. */
-function sharedAlone(t, { fetchImpl, timings = {}, scanImports = null, storageDir }) {
+function sharedAlone(t, { fetchImpl, timings = {}, scanImports = null, storageDir, now }) {
   const directory = storageDir || fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-shared-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const empty = { reports: [], total: 0, offset: 0, limit: 50, unpublished: [] };
@@ -429,7 +429,7 @@ function sharedAlone(t, { fetchImpl, timings = {}, scanImports = null, storageDi
     storageDir: directory,
     localLibrary,
     scanImports,
-    integrations: { sharedLibrary: { fetchImpl, timings } },
+    integrations: { sharedLibrary: { fetchImpl, timings, ...(now ? { now } : {}) } },
     env: { ...PROJECT_ENV },
     log: line => logs.push(line),
   });
@@ -517,6 +517,66 @@ describe('Feature: the shared library’s own wiring', () => {
     await starting;
     await delay(200);
     assert.equal(fs.existsSync(storageDir), false, 'nothing recreated the folder after close');
+  });
+});
+
+describe('Feature: closing waits for a refresh a read started', () => {
+  it('Scenario: Given a member whose access token expires after start, when a download refreshes it and the Workbench closes meanwhile, then close resolves only after the rotated token is saved', async t => {
+    const project = fakeSupabase();
+    const signedIn = await project.fetchImpl(`${project.url}/auth/v1/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'email', email: ALICE.email, token: CODE }),
+    });
+    const tokens = await signedIn.json();
+    const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-shared-'));
+    const file = path.join(storageDir, 'shared-library.json');
+    const host = new URL(project.url).host;
+    let clock = Date.now();
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({
+        version: 1,
+        project: host,
+        consent: { [`${host}|${ALICE.id}`]: 0 },
+        session: {
+          protection: 'file',
+          email: ALICE.email,
+          userId: ALICE.id,
+          refreshToken: tokens.refresh_token,
+          accessToken: tokens.access_token,
+          expiresAt: clock + 3_600_000,
+          member: { name: ALICE.name, email: ALICE.email },
+        },
+      })}\n`,
+    );
+    const { fetchImpl, held } = holding(project, url => url.includes('/auth/v1/token'));
+    const { shared } = sharedAlone(t, {
+      fetchImpl,
+      storageDir,
+      now: () => clock,
+      timings: { debounceMs: 600_000 },
+    });
+    await shared.start();
+    assert.equal(held.length, 0, 'the token was still valid at start');
+    // Two hours on: the download's first call refreshes the token, outside any publish pass.
+    clock += 7_200_000;
+    const download = shared.library
+      .file('a1b2c3d4-0000-4000-8000-000000000001', 'md')
+      .catch(error => error);
+    await until(() => held.length === 1, 'the refresh the download started');
+    let closed = false;
+    const closing = shared.close().then(() => {
+      closed = true;
+    });
+    await delay(100);
+    assert.equal(closed, false, 'close waits for the refresh in flight');
+    held[0].release();
+    await closing;
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.notEqual(saved.session.refreshToken, tokens.refresh_token, 'the rotated token is saved');
+    assert.equal(project.refreshTokens.has(saved.session.refreshToken), true);
+    await download;
   });
 });
 

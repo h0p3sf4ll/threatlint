@@ -173,6 +173,12 @@ function fakeProject() {
         row.deleted_at = 1;
         return reply(200, { id: row.id, version: row.version, formats: row.formats });
       }
+      // Every row counts, deleted ones too: what the SQL reads as the security definer.
+      if (name === 'threatlint_id_taken')
+        return reply(
+          200,
+          [...project.reports.values()].some(row => row.id === body.p_id && row.owner_id !== uid),
+        );
       return reply(404, { code: 'PGRST202', message: 'Could not find the function' });
     }
     if (target.pathname === '/rest/v1/threatlint_reports') {
@@ -448,7 +454,7 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
     assert.match(error.message, /6,100 files/);
     assert.doesNotMatch(error.message, /another member/);
     assert.equal(session.membershipChecks, 1);
-    assert.ok(project.calls.includes('rest:threatlint_reports'));
+    assert.ok(project.calls.includes('rpc:threatlint_id_taken'));
     assert.equal(project.calls.includes('rpc:threatlint_publish_report'), false);
     assert.deepEqual(project.removed, names(value.id, V1, ['md']));
   });
@@ -466,6 +472,23 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
     assert.equal(error.rejected, true);
     assert.equal(error.code, 'library_owner_conflict');
     assert.match(error.message, /another member already published a report with this id/);
+    assert.equal(project.objects.size, 0);
+  });
+
+  it('Scenario: Given Storage refuses the upload because another member’s deleted report holds the id, which reads cannot see, when published, then it is library_owner_conflict, never a storage quota', async () => {
+    const { project, library } = setup();
+    const value = report();
+    project.reports.set(value.id, {
+      id: value.id,
+      owner_id: BOB.id,
+      version: V2,
+      deleted_at: 1765700000000,
+    });
+    const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
+    assert.equal(error.rejected, true);
+    assert.equal(error.code, 'library_owner_conflict');
+    assert.equal(error.quota, undefined);
+    assert.ok(project.calls.includes('rpc:threatlint_id_taken'));
     assert.equal(project.objects.size, 0);
   });
 

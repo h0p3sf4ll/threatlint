@@ -804,6 +804,32 @@ as $$
   where r.owner_id = auth.uid()
 $$;
 
+-- Whether another member holds report p_id, live or deleted. Storage refuses an upload under such
+-- an id (may_upload counts deleted reports too), and RLS hides other members' deleted reports, so
+-- the Workbench asks this to tell another member's id from its own storage cap. Report ids are
+-- random UUIDs: the answer tells a member nothing about anyone's reports.
+create or replace function public.threatlint_id_taken(p_id text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+set statement_timeout = '25s'
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null or not threatlint_private.is_member() then
+    raise exception using errcode = '42501',
+      message = 'not_member: you are not a member of this library';
+  end if;
+  return exists (
+    select 1 from public.threatlint_reports r
+    where r.id = p_id and r.owner_id <> v_uid
+  );
+end
+$$;
+
 -- The report list: p = {q, source, agent, mine, limit, offset}, filtered and ordered as
 -- report-library-pg.cjs list() (newest first, then id). Answers {total, items: [row]}.
 create or replace function public.threatlint_list_reports(p jsonb default '{}'::jsonb)
@@ -1158,7 +1184,8 @@ revoke execute on function public.threatlint_publish_report(jsonb, jsonb),
   public.threatlint_list_findings(jsonb),
   public.threatlint_facets(),
   public.threatlint_get_report(text),
-  public.threatlint_stale_objects(integer)
+  public.threatlint_stale_objects(integer),
+  public.threatlint_id_taken(text)
   from public, anon;
 grant execute on function public.threatlint_publish_report(jsonb, jsonb),
   public.threatlint_delete_report(text),
@@ -1167,7 +1194,8 @@ grant execute on function public.threatlint_publish_report(jsonb, jsonb),
   public.threatlint_list_findings(jsonb),
   public.threatlint_facets(),
   public.threatlint_get_report(text),
-  public.threatlint_stale_objects(integer)
+  public.threatlint_stale_objects(integer),
+  public.threatlint_id_taken(text)
   to authenticated;
 
 -- ── Storage ──────────────────────────────────────────────────────────────────

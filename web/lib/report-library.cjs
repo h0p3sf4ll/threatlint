@@ -373,6 +373,20 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     },
 
     /**
+     * How many reports manifest() lists that were created before until (epoch ms), counted without
+     * their versions: the reports a team library member saved before choosing to share only new ones.
+     */
+    countBefore(until) {
+      if (!Number.isFinite(until)) return 0;
+      return entries().filter(
+        ({ report, record }) =>
+          record.createdAt < until &&
+          typeof report.mdPath === 'string' &&
+          fs.existsSync(report.mdPath),
+      ).length;
+    },
+
+    /**
      * GET /internal/library/report/:id: { report: PublishedReport, artifacts: { md, pdf, docx } }, each
      * artifact { size, sha256 } or null. The gateway fetches the bytes through bytes().
      */

@@ -228,6 +228,7 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
         'threatlint_publish_report',
         'threatlint_delete_report',
         'threatlint_stale_objects',
+        'threatlint_id_taken',
       ].includes(name)
     )
       return refusal('not_member: you are not a member of this library', '42501', 403);
@@ -319,6 +320,11 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
       return reply(200, { id: row.id, version: row.version, formats: row.formats });
     }
     if (name === 'threatlint_stale_objects') return reply(200, []);
+    if (name === 'threatlint_id_taken')
+      return reply(
+        200,
+        [...project.reports.values()].some(row => row.id === body.p_id && row.owner_id !== uid),
+      );
     return reply(404, { code: 'PGRST202', message: 'Could not find the function' });
   }
 
