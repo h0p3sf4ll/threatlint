@@ -121,12 +121,16 @@ describe('Feature: a member signs in with an email code', () => {
     assert.deepEqual(verified.body.user, ALICE);
     assert.deepEqual(verified.body.consent, { needed: true, existing: 1 });
     assert.equal(verified.body.active, false);
+    assert.equal(verified.body.unshared, undefined, 'counted only while active');
     const consented = await harness.api('/api/shared-library/consent', { shareExisting: false });
     assert.equal(consented.status, 200);
     assert.equal(consented.body.active, true);
     assert.equal(consented.body.consent, undefined);
+    // The report saved before signing in is never shared: the status counts it for Settings.
+    assert.equal(consented.body.unshared, 1);
     const status = await harness.api('/api/shared-library');
     assert.equal(status.body.active, true);
+    assert.equal(status.body.unshared, 1);
     for (const answer of [sent.body, verified.body, consented.body, status.body])
       assertNoToken(project, answer);
     const file = path.join(harness.storage, 'shared-library.json');

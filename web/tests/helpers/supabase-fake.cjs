@@ -4,17 +4,31 @@
  * A fake team library project (Supabase) behind fetchImpl, for the Workbench's shared library tests
  * (shared-library-{publisher,switch,routes}.test.cjs): no network, no real project.
  *
- * It follows deploy/supabase/migrations as far as the Workbench sees it:
- * - Auth: POST /auth/v1/otp (an unknown email is otp_disabled), /auth/v1/verify (CODE is the right
- *   code), /auth/v1/token?grant_type=refresh_token (single-use refresh tokens) and /auth/v1/logout.
- * - threatlint_members (a member reads their own row) and threatlint_reports (exists and artifact).
+ * It follows deploy/supabase/migrations as far as the Workbench sees it, with the wire shapes of the
+ * real services (GoTrue's 2024-01-01 API, PostgREST, Storage's error bodies):
+ * - Auth: POST /auth/v1/otp (an unknown email is 422 otp_disabled), /auth/v1/verify (CODE is the
+ *   right code, else 403 otp_expired), /auth/v1/token?grant_type=refresh_token (single-use refresh
+ *   tokens, else 400 refresh_token_not_found) and /auth/v1/logout. Errors are { code, message } with
+ *   the code also in the x-sb-error-code header.
+ * - threatlint_members (a member reads their own row) and threatlint_reports (members read live rows,
+ *   an owner also their own tombstones).
  * - The functions: publish (owner conflict, tombstones, unchanged, the md object required), my_versions,
  *   list_reports, list_findings, facets, get_report, delete_report (another member's is refused) and
- *   stale_objects (none).
- * - Storage objects under <uid>/... (upload, download, remove).
+ *   stale_objects (none). To a non-member, publish, delete_report and stale_objects raise 42501
+ *   not_member; the reads answer what their SQL gives under row level security: empty pages
+ *   ({ total: 0, items: [] }), empty facets, {} and null.
+ * - Storage objects under <uid>/... (upload, download, remove). An upload is refused as may_upload
+ *   refuses it (another folder, a malformed name, an id another member's report holds, a folder of
+ *   6100 objects or 2 GiB + 128 MiB: 403 AccessDenied), above 32 MiB (413 EntityTooLarge), with a
+ *   type the bucket does not allow (415 InvalidMimeType) and over an existing object without x-upsert
+ *   (409 Duplicate). Storage answers its errors as HTTP 400 { statusCode, code, error, message };
+ *   no token is 400 InvalidJWT, a missing object 404 NoSuchKey.
  *
  * project.offline = true makes every request fail as a network error; project.calls lists what was
  * asked ('POST /auth/v1/otp', 'rpc:threatlint_list_reports', 'upload:<name>', ...).
+ * project.refuse injects one answer, used once: refuse.rpc[name] and refuse.upload are a Response or
+ * a function returning one (refusal(...) builds a raised refusal, e.g. a quota with the migration's
+ * own 'Not published: ...' text).
  */
 
 const CODE = '12345678';
@@ -34,13 +48,35 @@ const PROJECT_ENV = Object.freeze({
   THREATLINT_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_example',
 });
 
-const reply = (status, body) =>
+const reply = (status, body, headers = {}) =>
   new Response(body === undefined || body === null ? 'null' : JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
   });
-const raised = (message, code = 'P0001', status = 400) =>
+/** A PostgREST error of a raised exception: '<code>: <text>' with its SQLSTATE. */
+const refusal = (message, code = 'P0001', status = 400) =>
   reply(status, { code, message, details: null, hint: null });
+/** A GoTrue error of the 2024-01-01 API: { code, message } and the x-sb-error-code header. */
+const authError = (status, code, message) =>
+  reply(status, { code, message }, { 'x-sb-error-code': code });
+/** A Storage error: HTTP 400, the real status in the body. */
+const storageError = (statusCode, code, error, message) =>
+  reply(400, { statusCode, code, error, message });
+const ACCESS_DENIED = () =>
+  storageError('403', 'AccessDenied', 'Unauthorized', 'new row violates row-level security policy');
+/** The bucket's rules (deploy/supabase/migrations): types, file size and the owner's folder caps. */
+const BUCKET_TYPES = new Set([
+  'text/markdown',
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+const MAX_FILE_BYTES = 33_554_432;
+const MAX_FOLDER_OBJECTS = 6100;
+const MAX_FOLDER_BYTES = 2_147_483_648 + 134_217_728;
+const OBJECT_NAME =
+  /^[0-9a-f-]{36}\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/[0-9a-f]{24}\/report\.(md|pdf|docx)$/;
+/** A refused answer of project.refuse, used once. */
+const injected = answer => (typeof answer === 'function' ? answer() : answer);
 
 /** A report row as threatlint_list_reports and threatlint_get_report answer it. */
 function reportRow(project, row) {
@@ -99,6 +135,8 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
     refreshTokens: new Map(),
     published: [],
     issued: 0,
+    /** One-shot answers: rpc[name] and upload, each a Response or a function returning one. */
+    refuse: { rpc: {}, upload: null },
   };
 
   function issue(user) {
@@ -120,13 +158,13 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
   function auth(pathname, target, body) {
     if (pathname === '/auth/v1/otp') {
       if (!project.users.has(body.email))
-        return reply(422, { code: 'otp_disabled', msg: 'Signups not allowed for otp' });
+        return authError(422, 'otp_disabled', 'Signups not allowed for otp');
       return reply(200, {});
     }
     if (pathname === '/auth/v1/verify') {
       const user = project.users.get(body.email);
       if (!user || body.token !== CODE)
-        return reply(403, { code: 'otp_expired', msg: 'Token has expired or is invalid' });
+        return authError(403, 'otp_expired', 'Token has expired or is invalid');
       return reply(200, issue(user));
     }
     if (
@@ -135,26 +173,34 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
     ) {
       const uid = project.refreshTokens.get(body.refresh_token);
       if (!uid)
-        return reply(400, { code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' });
+        return authError(
+          400,
+          'refresh_token_not_found',
+          'Invalid Refresh Token: Refresh Token Not Found',
+        );
       project.refreshTokens.delete(body.refresh_token);
       const user = [...project.users.values()].find(candidate => candidate.id === uid);
       return reply(200, issue(user));
     }
     if (pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
-    return reply(404, { code: 'not_found', msg: 'unknown' });
+    return authError(404, 'not_found', 'Not found');
   }
 
   function publish(uid, { p_report: report, p_findings: findings }) {
     const existing = project.reports.get(report.id);
     if (existing && existing.owner_id !== uid)
-      return raised('library_owner_conflict: Another member already published this id');
+      return refusal(
+        `library_owner_conflict: Report ${report.id} belongs to another member of this library; it was not replaced`,
+      );
     if (existing?.deleted_at) return reply(200, { status: 'deleted', id: report.id });
     if (existing?.version === report.version)
       return reply(200, { status: 'unchanged', id: report.id, version: report.version });
     for (const format of ['md', 'pdf', 'docx']) {
       if (format !== 'md' && !report.formats[format]) continue;
       if (!project.objects.has(`${uid}/${report.id}/${report.version}/report.${format}`))
-        return raised('library_artifact_missing: The report has no Markdown file in storage');
+        return refusal(
+          `library_artifact_missing: the ${{ md: 'Markdown', pdf: 'PDF', docx: 'Word' }[format]} file of report ${report.id} version ${report.version} is not in storage`,
+        );
     }
     project.published.push({ report, findings });
     project.reports.set(report.id, {
@@ -175,12 +221,31 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
 
   const live = () => [...project.reports.values()].filter(row => !row.deleted_at);
 
+  /** What each function answers a signed-in user who is not a member (its SQL under RLS). */
+  function nonMember(name) {
+    if (
+      [
+        'threatlint_publish_report',
+        'threatlint_delete_report',
+        'threatlint_stale_objects',
+      ].includes(name)
+    )
+      return refusal('not_member: you are not a member of this library', '42501', 403);
+    if (name === 'threatlint_list_reports' || name === 'threatlint_list_findings')
+      return reply(200, { total: 0, items: [] });
+    if (name === 'threatlint_facets') return reply(200, { reports: [], findings: [] });
+    if (name === 'threatlint_my_versions') return reply(200, {});
+    if (name === 'threatlint_get_report') return reply(200, null);
+    return reply(404, { code: 'PGRST202', message: 'Could not find the function' });
+  }
+
   function rpc(name, uid, body) {
-    if (!project.members.has(uid)) {
-      if (name === 'threatlint_publish_report')
-        return raised('not_member: Not a member of this library', '42501', 403);
-      return reply(200, null);
+    const refused = project.refuse.rpc?.[name];
+    if (refused) {
+      delete project.refuse.rpc[name];
+      return injected(refused);
     }
+    if (!project.members.has(uid)) return nonMember(name);
     if (name === 'threatlint_publish_report') return publish(uid, body);
     if (name === 'threatlint_my_versions')
       return reply(
@@ -246,7 +311,7 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
       const row = project.reports.get(body.p_id);
       if (!row || row.deleted_at) return reply(200, null);
       if (row.owner_id !== uid)
-        return raised(
+        return refusal(
           `library_delete_forbidden: Only ${project.members.get(row.owner_id)?.name || 'its owner'} can delete this report`,
         );
       row.deleted_at = Date.now();
@@ -272,9 +337,30 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
       if (!project.members.has(uid)) return reply(200, []);
       const id = (target.searchParams.get('id') || '').replace(/^eq\./, '');
       const row = project.reports.get(id);
-      return reply(200, row && !row.deleted_at ? [reportRow(project, row)] : []);
+      // Members read live rows; an owner also their own tombstones (select policy).
+      const visible = row && (!row.deleted_at || row.owner_id === uid);
+      if (!visible) return reply(200, []);
+      if (target.searchParams.get('deleted_at') === 'is.null' && row.deleted_at)
+        return reply(200, []);
+      return reply(200, [reportRow(project, row)]);
     }
     return reply(404, { code: 'PGRST205', message: 'Could not find the table' });
+  }
+
+  /** threatlint_private.may_upload: the member's own folder, a free id, within the folder caps. */
+  function mayUpload(uid, name) {
+    if (!project.members.has(uid) || !OBJECT_NAME.test(name) || name.split('/')[0] !== uid)
+      return false;
+    const holder = project.reports.get(name.split('/')[1]);
+    if (holder && holder.owner_id !== uid) return false;
+    let objects = 0,
+      bytes = 0;
+    for (const [key, stored] of project.objects)
+      if (key.startsWith(`${uid}/`)) {
+        objects++;
+        bytes += stored.bytes.length;
+      }
+    return objects < MAX_FOLDER_OBJECTS && bytes < MAX_FOLDER_BYTES;
   }
 
   function storage(target, init, uid) {
@@ -284,9 +370,31 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
     if (object && init.method === 'POST') {
       const name = decodeURIComponent(object[2]);
       project.calls.push(`upload:${name}`);
-      if (name.split('/')[0] !== uid || !project.members.has(uid))
-        return reply(400, { statusCode: '403', error: 'Unauthorized', message: 'denied' });
-      project.objects.set(name, { bytes: Buffer.from(init.body), owner: uid });
+      if (project.refuse.upload) {
+        const refused = project.refuse.upload;
+        project.refuse.upload = null;
+        return injected(refused);
+      }
+      const bytes = Buffer.from(init.body);
+      const type = String(init.headers?.['Content-Type'] || '');
+      if (!BUCKET_TYPES.has(type))
+        return storageError(
+          '415',
+          'InvalidMimeType',
+          'invalid_mime_type',
+          `mime type ${type} is not supported`,
+        );
+      if (bytes.length > MAX_FILE_BYTES)
+        return storageError(
+          '413',
+          'EntityTooLarge',
+          'Payload too large',
+          'The object exceeded the maximum allowed size',
+        );
+      if (!mayUpload(uid, name)) return ACCESS_DENIED();
+      if (project.objects.has(name) && init.headers?.['x-upsert'] !== 'true')
+        return storageError('409', 'Duplicate', 'Duplicate', 'The resource already exists');
+      project.objects.set(name, { bytes, owner: uid });
       return reply(200, { Key: `threatlint-reports/${name}` });
     }
     if (object && init.method === 'GET') {
@@ -295,7 +403,7 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
       const stored = project.objects.get(name);
       return stored && project.members.has(uid)
         ? new Response(stored.bytes, { status: 200 })
-        : reply(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+        : storageError('404', 'NoSuchKey', 'not_found', 'Object not found');
     }
     if (target.pathname === '/storage/v1/object/threatlint-reports' && init.method === 'DELETE') {
       project.calls.push('remove');
@@ -318,7 +426,7 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
     const body = typeof init.body === 'string' && init.body ? JSON.parse(init.body) : {};
     if (target.pathname.startsWith('/auth/v1/')) return auth(target.pathname, target, body);
     if (target.pathname.startsWith('/storage/v1/')) {
-      if (!uid) return reply(400, { statusCode: '403', error: 'InvalidJWT', message: 'jwt' });
+      if (!uid) return storageError('400', 'InvalidJWT', 'InvalidJWT', 'jwt malformed');
       return storage(target, init, uid) || reply(404, { message: 'unknown' });
     }
     if (!uid) return reply(401, { code: 'PGRST301', message: 'JWT expired' });
@@ -364,4 +472,4 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
   return project;
 }
 
-module.exports = { fakeSupabase, ALICE, BOB, CODE, PROJECT_URL, PROJECT_ENV };
+module.exports = { fakeSupabase, refusal, ALICE, BOB, CODE, PROJECT_URL, PROJECT_ENV };

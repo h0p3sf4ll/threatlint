@@ -1313,6 +1313,7 @@
                 ><input id="findings-mine" type="checkbox" /><span>Only mine</span></label
               >
             </form>
+            <p class="library-notice" id="findings-notice" role="status" hidden></p>
             <p class="library-scope" id="findings-report-scope" hidden>
               <span id="findings-report-name"></span
               ><button class="text-button" id="findings-report-clear" type="button">
@@ -3972,7 +3973,7 @@
               >
                 <span id="settings-shared-library" class="settings-anchor"></span>
                 <h2 id="settings-shared-library-title">Team library</h2>
-                <p class="field-note subtle">
+                <p class="field-note subtle" id="shared-library-lead">
                   Sign in with your work email to share your findings and reports with every member
                   of your team’s library, and to see theirs. Without signing in, everything stays on
                   this computer.
@@ -4027,25 +4028,27 @@
                   <legend id="shared-library-consent-question">
                     Also share your existing reports with the team?
                   </legend>
-                  <label class="checkbox-label"
-                    ><input
-                      id="shared-library-share-new"
-                      name="shared-library-share"
-                      type="radio"
-                      value="new"
-                      checked
-                    /><span>Share only new reports</span></label
-                  >
-                  <label class="checkbox-label"
-                    ><input
-                      id="shared-library-share-existing"
-                      name="shared-library-share"
-                      type="radio"
-                      value="existing"
-                    /><span id="shared-library-share-existing-label"
-                      >Also share existing reports</span
-                    ></label
-                  >
+                  <div id="shared-library-consent-choices">
+                    <label class="checkbox-label"
+                      ><input
+                        id="shared-library-share-new"
+                        name="shared-library-share"
+                        type="radio"
+                        value="new"
+                        checked
+                      /><span>Share only new reports</span></label
+                    >
+                    <label class="checkbox-label"
+                      ><input
+                        id="shared-library-share-existing"
+                        name="shared-library-share"
+                        type="radio"
+                        value="existing"
+                      /><span id="shared-library-share-existing-label"
+                        >Also share existing reports</span
+                      ></label
+                    >
+                  </div>
                   <div class="settings-actions">
                     <button class="button primary" id="shared-library-consent-save" type="button">
                       Continue
@@ -4056,6 +4059,16 @@
                   <p class="shared-library-identity" id="shared-library-identity"></p>
                   <p class="field-note small subtle" id="shared-library-last-sync"></p>
                   <p class="field-note small" id="shared-library-unpublished" hidden></p>
+                  <div class="settings-actions" id="shared-library-unshared" hidden>
+                    <span class="field-note small" id="shared-library-unshared-text"></span
+                    ><button
+                      class="button secondary"
+                      id="shared-library-share-unshared"
+                      type="button"
+                    >
+                      Share them too
+                    </button>
+                  </div>
                 </div>
                 <p class="field-note" id="shared-library-remedy" tabindex="-1" hidden></p>
                 <p class="field-note small subtle" id="shared-library-privacy" hidden></p>

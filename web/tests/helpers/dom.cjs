@@ -520,6 +520,12 @@ class FakeElement extends EventTarget {
 
   set disabled(value) {
     this.#flags.disabled = Boolean(value);
+    // With the browser's focus rules, disabling the focused control drops the focus to the body.
+    const page = this.ownerDocument;
+    if (this.#flags.disabled && page?.focusRules && page.activeElement === this) {
+      this.focused = false;
+      page.activeElement = page.body;
+    }
   }
 
   get checked() {
@@ -615,6 +621,8 @@ class FakeElement extends EventTarget {
   }
 
   focus() {
+    // With the browser's focus rules, a disabled control takes no focus.
+    if (this.ownerDocument?.focusRules && this.disabled) return;
     this.focused = true;
     if (this.ownerDocument) this.ownerDocument.activeElement = this;
   }
@@ -674,10 +682,14 @@ class FakeDocument extends EventTarget {
    * @param {string} [options.readyState] defaults to 'complete'.
    * @param {boolean} [options.allowInnerHTML] opt every element of this document out of the guard.
    * @param {typeof FakeElement} [options.Element] a FakeElement subclass for local extensions.
+   * @param {boolean} [options.focusRules] the browser's focus rules for disabled controls: focus()
+   *   on one does nothing, and disabling the focused one moves the focus to the body. Off by
+   *   default, so a script's focus calls are traced as they are made.
    */
   constructor(options = {}) {
     super();
     this.Element = options.Element || FakeElement;
+    this.focusRules = options.focusRules ?? false;
     this.autoCreate = options.autoCreate ?? false;
     this.readyState = options.readyState ?? 'complete';
     this.allowInnerHTML = options.allowInnerHTML ?? false;

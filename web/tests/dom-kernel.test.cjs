@@ -525,6 +525,40 @@ describe('Feature: fake elements deliver events', () => {
     },
   );
 
+  it(
+    'Scenario: Given the browser focus rules, when a disabled control is focused or the focused ' +
+      'one is disabled, then it takes no focus and the focus drops to the body',
+    () => {
+      const page = createDocument({ ids: ['sign-out'], focusRules: true });
+      const button = page.getElementById('sign-out');
+      button.focus();
+      assert.equal(page.activeElement, button);
+      button.disabled = true;
+      assert.equal(page.activeElement, page.body, 'disabling the focused control drops it');
+      assert.equal(button.focused, false);
+      button.focus();
+      assert.equal(page.activeElement, page.body, 'a disabled control takes no focus');
+      button.disabled = false;
+      button.focus();
+      assert.equal(page.activeElement, button);
+    },
+  );
+
+  it(
+    'Scenario: Given no focus rules (the default), when a disabled control is focused, then the ' +
+      'call is traced as made',
+    () => {
+      const page = createDocument({ ids: ['sign-out'] });
+      const button = page.getElementById('sign-out');
+      button.focus();
+      button.disabled = true;
+      assert.equal(page.activeElement, button);
+      page.activeElement = null;
+      button.focus();
+      assert.equal(page.activeElement, button);
+    },
+  );
+
   function nested() {
     const page = createDocument({ ids: [{ id: 'findings', tag: 'ul' }] });
     const list = page.getElementById('findings');

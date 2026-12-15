@@ -10,7 +10,7 @@
  *     active(),   signed in as a member, consent answered
  *     library,    the switch, for registerLibraryRoutes
  *     changed(),  a report changed: a debounced publish pass
- *     start(), close(),
+ *     start(), close(),  close() also waits (bounded) for the session's refresh in flight
  *     status(), requestCode(email), verifyCode(email, code), consent(shareExisting), signOut(),
  *     sync(), dismiss(): what the /api/shared-library routes (lib/routes/shared-library.cjs, which
  *                 server.js registers: a domain module never requires a route module) answer, each
@@ -26,12 +26,31 @@
  * builds (the desktop app builds its own) never listens, so it never reads the sign-in file, holds a
  * timer or calls the project. The one injection point is integrations.sharedLibrary = { fetchImpl, now,
  * secretBox } (desktop/main.cjs passes the secretBox; tests pass a fake project's fetchImpl), plus
- * timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs }).
+ * timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and requestMs: the
+ * client's base timeout of one request).
  */
 const { sharedLibraryConfig } = require('./config.cjs');
 const { createLibrarySwitch } = require('./switch.cjs');
 
 const NOT_STARTED = 'The shared library is starting; try again in a moment.';
+/** How long close() waits for the session's work in flight (a token refresh being saved). */
+const SESSION_WAIT_MS = 5000;
+
+/** Settles when work does, or after ms when it is slower; the timer never outlives the race. */
+async function atMost(work, ms) {
+  let timer;
+  try {
+    await Promise.race([
+      work,
+      new Promise(resolve => {
+        timer = setTimeout(resolve, ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function createSharedLibrary({
   storageDir,
@@ -58,10 +77,12 @@ function createSharedLibrary({
     const { createSupabaseRepository } = require('./repository.cjs');
     const { createSharedPublisher } = require('./publisher.cjs');
     const now = typeof options.now === 'function' ? options.now : Date.now;
+    const { requestMs, ...timings } = options.timings || {};
     const client = createSupabaseClient({
       url: config.url,
       key: config.key,
       fetchImpl: typeof options.fetchImpl === 'function' ? options.fetchImpl : globalThis.fetch,
+      ...(Number.isFinite(requestMs) && requestMs > 0 ? { timeoutMs: requestMs } : {}),
     });
     const session = createSharedSession({
       config,
@@ -78,7 +99,7 @@ function createSharedLibrary({
       localLibrary,
       now,
       log,
-      timings: options.timings || {},
+      timings,
     });
     parts = { session, publisher };
     return parts;
@@ -96,6 +117,19 @@ function createSharedLibrary({
     holds: id => parts.publisher.holds(id),
     unpublished: () => parts.publisher.unpublished(),
     released: () => parts.publisher.released(),
+    unshared: () => (parts ? parts.publisher.unshared() : 0),
+    /**
+     * Why the member is signed out when the project ended the session (a refused refresh, a sign-in
+     * this computer cannot read): the session's notice while signed out, else ''. A sign-out the
+     * member chose leaves none.
+     */
+    notice: () => {
+      if (!parts || closed) return '';
+      const status = parts.session.status();
+      return status.state === 'signed_out' && typeof status.notice === 'string'
+        ? status.notice
+        : '';
+    },
   };
   const library = createLibrarySwitch({ local: localLibrary, shared, log });
 
@@ -108,13 +142,18 @@ function createSharedLibrary({
     }
   }
 
-  /** GET /api/shared-library: the session's status plus consent.existing and lastSync. From memory. */
+  /**
+   * GET /api/shared-library: the session's status plus consent.existing, lastSync and, while active,
+   * unshared (reports saved here before "share only new reports", which are never published). From
+   * memory and this computer's library; never waits on the project.
+   */
   function status() {
     const { session, publisher } = build();
     const answer = { ...session.status() };
     if (answer.consent?.needed) answer.consent = { needed: true, existing: existing() };
     const lastSync = publisher.lastSync();
     if (lastSync && answer.state === 'signed_in') answer.lastSync = lastSync;
+    if (answer.active) answer.unshared = publisher.unshared();
     return answer;
   }
 
@@ -136,12 +175,17 @@ function createSharedLibrary({
     await publisher.start();
   }
 
+  /**
+   * Stops publishing, then waits (bounded) for the session's work in flight, so a rotated refresh
+   * token is saved before the app quits and nothing is written after close() resolves.
+   */
   async function close() {
     if (closed) return;
     closed = true;
     unsubscribe?.();
     if (!parts) return;
     await parts.publisher.close();
+    await atMost(parts.session.settle(), SESSION_WAIT_MS);
     parts.session.close();
   }
 

@@ -925,6 +925,176 @@ describe('Feature: one slow worker cannot hold the sync of everyone else', () =>
   });
 });
 
+describe('Feature: a report whose own library call fails does not hold up the others', () => {
+  /** The library, with report ids whose upsert fails as the team library marks its own failures. */
+  function failingFor(t, ids, message = 'The shared library database did not answer in time') {
+    const repository = library(t);
+    const attempts = new Map();
+    return {
+      attempts,
+      library: {
+        ...repository,
+        upsert: async (scope, owner, report, artifacts) => {
+          attempts.set(report.id, (attempts.get(report.id) || 0) + 1);
+          if (ids.has(report.id))
+            throw Object.assign(new Error(message), { code: 'timeout', perReport: true });
+          return repository.upsert(scope, owner, report, artifacts);
+        },
+      },
+      repository,
+    };
+  }
+
+  it('Scenario: Given a report whose own publish call times out (perReport) when the worker syncs then the reports after it are published in the same pass, it is retried with back-off, and after two failures its owner sees it as not published yet', async t => {
+    let time = 0;
+    const big = publishedReport({ title: 'Large import' });
+    const small = publishedReport({ title: 'Small model' });
+    const failing = failingFor(t, new Set([big.id]));
+    const { sync, fake } = await setup(t, {
+      library: failing.library,
+      now: () => time,
+      retryBaseMs: 60_000,
+    });
+    fake(ALICE.id).publish(big, files());
+    fake(ALICE.id).publish(small, files());
+    const pass = async at => {
+      time = at;
+      return sync.syncMember(ALICE.id, ALICE, { force: true });
+    };
+    assert.deepEqual(await pass(0), {
+      published: 1,
+      unchanged: 0,
+      refused: 0,
+      failed: 1,
+      deferred: 0,
+    });
+    assert.deepEqual(
+      (await failing.repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports.map(r => r.title),
+      ['Small model'],
+    );
+    assert.deepEqual(sync.unpublished(ALICE), [], 'one failure is not worth a notice');
+    assert.equal((await pass(0)).failed, 1, 'the next pass tries it again');
+    assert.deepEqual(sync.unpublished(ALICE), [
+      {
+        id: big.id,
+        title: 'Large import',
+        reason:
+          'Not published yet: the shared library database did not answer in time. The library tries again later.',
+      },
+    ]);
+    assert.equal((await pass(59_999)).deferred, 1, 'then it waits');
+    assert.equal((await pass(60_000)).failed, 1);
+    assert.equal(failing.attempts.get(big.id), 3);
+    assert.equal(failing.attempts.get(small.id), 1);
+  });
+
+  it('Scenario: Given two reports in a row whose own calls fail when the worker syncs then the pass ends there as for an outage, both are counted, and the report after them is published once they wait', async t => {
+    let time = 0;
+    const first = publishedReport({ title: 'First failing' });
+    const second = publishedReport({ title: 'Second failing' });
+    const after = publishedReport({ title: 'After them' });
+    const failing = failingFor(t, new Set([first.id, second.id]), 'The shared library failed');
+    const { sync, fake, lines } = await setup(t, {
+      library: failing.library,
+      now: () => time,
+      retryBaseMs: 60_000,
+    });
+    for (const report of [first, second, after]) fake(ALICE.id).publish(report, files());
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), { failed: true });
+    assert.equal(failing.attempts.get(after.id), undefined, 'the pass ended before it');
+    assert.match(lines.at(-1), /could not be synced: The shared library failed/);
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), { failed: true });
+    assert.deepEqual(
+      sync.unpublished(ALICE).map(item => item.title),
+      ['First failing', 'Second failing'],
+      'both were counted twice',
+    );
+    const third = await sync.syncMember(ALICE.id, ALICE, { force: true });
+    assert.deepEqual([third.published, third.deferred], [1, 2]);
+    assert.deepEqual(
+      (await failing.repository.list(ACME, ALICE.id, NO_REPORT_FILTERS)).reports.map(r => r.title),
+      ['After them'],
+    );
+  });
+
+  it('Scenario: Given a library failure that is not marked perReport when the worker syncs then the pass still ends at that report', async t => {
+    const repository = library(t);
+    const report = publishedReport();
+    const { sync, fake } = await setup(t, {
+      library: {
+        ...repository,
+        upsert: async () => {
+          throw Object.assign(new Error('lock wait ended'), { code: '55P03' });
+        },
+      },
+    });
+    fake(ALICE.id).publish(report, files());
+    fake(ALICE.id).publish(publishedReport(), files());
+    assert.deepEqual(await sync.syncMember(ALICE.id, ALICE, { force: true }), { failed: true });
+    assert.deepEqual(sync.unpublished(ALICE), []);
+  });
+});
+
+describe('Feature: work that must not run beside a member’s pass', () => {
+  it('Scenario: Given a pass of Alice in flight when exclusive work is queued for her and a pass is asked for while it runs then the work waits for the first pass, the next pass waits for the work, and Bob’s chain is not held', async t => {
+    const repository = library(t);
+    const events = [];
+    const gate = () => {
+      let open;
+      const opened = new Promise(resolve => {
+        open = resolve;
+      });
+      return { opened, open };
+    };
+    const upsertGate = gate();
+    const workGate = gate();
+    const held = publishedReport({ title: 'Held' });
+    const { sync, fake } = await setup(t, {
+      users: [ALICE, BOB],
+      library: {
+        ...repository,
+        upsert: async (scope, owner, report, artifacts) => {
+          events.push(`upsert ${report.title}`);
+          if (report.id === held.id) await upsertGate.opened;
+          return repository.upsert(scope, owner, report, artifacts);
+        },
+      },
+    });
+    const seen = async event => {
+      for (let waited = 0; !events.includes(event); waited += 5) {
+        if (waited > 5000) assert.fail(`timed out waiting for ${event}`);
+        await sleep(5);
+      }
+    };
+    fake(ALICE.id).publish(held, files());
+    const first = sync.syncMember(ALICE.id, ALICE, { force: true });
+    await seen('upsert Held');
+    const work = sync.exclusive(ALICE.id, async () => {
+      events.push('work starts');
+      await workGate.opened;
+      events.push('work ends');
+      return 3;
+    });
+    // Bob's chain is his own.
+    assert.equal(await sync.exclusive(BOB.id, async () => 'bob'), 'bob');
+    await sleep(50);
+    assert.deepEqual(events, ['upsert Held'], 'the work waits for the pass in flight');
+    upsertGate.open();
+    assert.equal((await first).published, 1);
+    await seen('work starts');
+    fake(ALICE.id).publish(publishedReport({ title: 'Later' }), files());
+    const second = sync.syncMember(ALICE.id, ALICE, { force: true });
+    await sleep(50);
+    assert.deepEqual(events, ['upsert Held', 'work starts'], 'the next pass waits for the work');
+    workGate.open();
+    assert.equal(await work, 3);
+    assert.equal((await second).published, 1);
+    assert.deepEqual(events, ['upsert Held', 'work starts', 'work ends', 'upsert Later']);
+    await sync.close();
+    assert.deepEqual(await sync.exclusive(ALICE.id, async () => 'late'), { skipped: 'closed' });
+  });
+});
+
 describe('Feature: a report that was just saved is published when it is asked for', () => {
   it('Scenario: Given the sync defaults then a list refresh syncs at most every few seconds, and a request for a missing report at most every two seconds', () => {
     assert.ok(SYNC_DEFAULTS.throttleMs <= 5000, `throttleMs ${SYNC_DEFAULTS.throttleMs}`);

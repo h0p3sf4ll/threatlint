@@ -20,9 +20,20 @@
  *   gateway's.
  *
  * Errors: a refusal of the data (library_quota_exceeded with .quota, library_owner_conflict, …) is a
- * LibraryRejection; a 403 re-reads membership (not a member: the pass ends as unavailable); a token
- * refusal is refreshed once and retried (session.withToken); anything else, unavailable or
+ * LibraryRejection whose message starts with "Not published:" once; a 403 re-reads membership (not
+ * a member: the pass ends as unavailable). An upload a member is refused (Storage AccessDenied) is
+ * library_owner_conflict only when another member's report holds the id; otherwise it is the
+ * owner's storage cap (library_quota_exceeded, quota 'storage'), retried after the quota wait. A
+ * token refusal is refreshed once and retried (session.withToken); anything else, unavailable or
  * rate_limited included, is thrown as it is.
+ *
+ * A failure that belongs to one report and not to the library is thrown with perReport = true, so
+ * library-sync counts it against that report (with back-off) and goes on with the next one: a
+ * timeout or 5xx of this report's own upload or publish call, a statement timeout of its publish
+ * (57014: the database did not finish storing it in time) and an unexpected publish answer. Never
+ * per report: a network error, a token refresh, a lost membership, and 55P03 (a lock wait outlasted
+ * lock_timeout: another publish of the same member, or of the same id, held the lock), which ends
+ * the pass so the next pass tries every report again.
  */
 const { HttpError } = require('../http.cjs');
 const model = require('../data/library-model.cjs');
@@ -41,6 +52,8 @@ const UPLOAD_TYPES = Object.freeze({
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 });
 const STALE_BATCH = 1000;
+/** SQLSTATEs of a call the database cancelled (statement or lock timeout): nothing was recorded. */
+const CANCELLED = new Set(['57014', '55P03']);
 
 const objectOf = value =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -63,18 +76,10 @@ function versionNames(ownerId, id, version) {
 function rejectionOf(error) {
   if (!(error instanceof SupabaseError) || error.kind !== 'refused') return null;
   const [code, quota = ''] = String(error.code || '').split(':');
+  // The migration's quota texts already start with "Not published:"; it is said once.
+  const said = `Not published: ${String(error.message || '').replace(/^Not published:\s*/i, '')}`;
   if (code === QUOTA_CODE)
-    return Object.assign(
-      new model.LibraryRejection(`Not published: ${error.message}`, QUOTA_CODE),
-      {
-        quota,
-      },
-    );
-  if (code === '57014')
-    return new model.LibraryRejection(
-      'Not published: the report is too large to publish within the time limit of the shared library. It stays in your own Workbench.',
-      'library_too_slow',
-    );
+    return Object.assign(new model.LibraryRejection(said, QUOTA_CODE), { quota });
   if (code === 'EntityTooLarge')
     return new model.LibraryRejection(
       'Not published: a file of the report is larger than the shared library accepts. It stays in your own Workbench.',
@@ -86,12 +91,35 @@ function rejectionOf(error) {
       'library_artifact_refused',
     );
   if (/^2[23][0-9A-Z]{3}$/.test(code)) return model.dataRejection({ code });
-  if (/^library_[a-z_]{1,60}$/.test(code))
-    return new model.LibraryRejection(`Not published: ${error.message}`, code);
+  if (/^library_[a-z_]{1,60}$/.test(code)) return new model.LibraryRejection(said, code);
   return new model.LibraryRejection(
     `Not published: the shared library refused the report (${code || 'refused'}).`,
     'library_report_invalid',
   );
+}
+
+/**
+ * error, marked perReport when it is this report's own failure (see the header): a timeout or 5xx
+ * of its upload or publish call, or the statement timeout of its publish (given a plain reason).
+ * 55P03 (the member's publish lock) and network errors stay library failures.
+ */
+function perReport(error) {
+  if (!(error instanceof SupabaseError) || error.kind !== 'unavailable') return error;
+  if (error.code === '55P03' || error.code === 'network') return error;
+  if (error.code === '57014')
+    return Object.assign(
+      new SupabaseError(
+        'unavailable',
+        '57014',
+        'The shared library did not finish storing the report within its time limit',
+        { status: error.status, detail: error.detail },
+      ),
+      { perReport: true },
+    );
+  // Storage may send a 5xx as HTTP 400 with the status in its body (code http_5xx then).
+  if (error.code === 'timeout' || error.status >= 500 || /^http_5[0-9]{2}$/.test(error.code))
+    error.perReport = true;
+  return error;
 }
 
 /**
@@ -145,9 +173,11 @@ function createSupabaseRepository({
 
   /**
    * A 403 from the project: either the member was removed from the library (the pass ends, as
-   * unavailable) or the report belongs to someone else.
+   * unavailable) or the report belongs to someone else. An upload's 403 (Storage's may_upload) is
+   * also the member's storage cap: the owner of the id is read (members see every live report) and
+   * only another member's row makes it library_owner_conflict.
    */
-  async function forbidden() {
+  async function forbidden(uid, id, upload) {
     const member = await session.checkMembership();
     if (!member)
       throw new SupabaseError(
@@ -155,27 +185,46 @@ function createSupabaseRepository({
         'not_member',
         'You are no longer a member of the shared library',
       );
-    return new model.LibraryRejection(
-      'Not published: another member already published a report with this id',
-      'library_owner_conflict',
+    const conflict = () =>
+      new model.LibraryRejection(
+        'Not published: another member already published a report with this id',
+        'library_owner_conflict',
+      );
+    if (!upload) return conflict();
+    const { json } = await rest('/threatlint_reports', {
+      query: { select: 'owner_id', id: `eq.${id}`, limit: 1 },
+    });
+    const owner = Array.isArray(json) ? String(objectOf(json[0]).owner_id || '').toLowerCase() : '';
+    if (owner && owner !== uid) return conflict();
+    return Object.assign(
+      new model.LibraryRejection(
+        'Not published: the shared library’s storage refused its files. Your files there are probably at its limit (6,100 files or about 2.1 GiB, counting older files a later sync removes). Delete reports you no longer need; the library tries again later.',
+        QUOTA_CODE,
+      ),
+      { quota: 'storage' },
     );
   }
 
   /** The library's error for a failed publish step: a LibraryRejection, or the error itself. */
-  async function publishFailure(error) {
+  async function publishFailure(error, uid, id, upload) {
     if (error?.rejected) return error;
     const rejection = rejectionOf(error);
     if (rejection) return rejection;
-    if (error instanceof SupabaseError && error.kind === 'forbidden') return forbidden();
+    if (error instanceof SupabaseError && error.kind === 'forbidden')
+      return forbidden(uid, id, upload);
     return error;
   }
 
-  /** Whether an error is a definite answer that nothing was recorded (so uploads may go). */
+  /**
+   * Whether an error is a definite answer that nothing was recorded (so uploads may go). A call the
+   * database cancelled (57014, 55P03) rolled its transaction back.
+   */
   function definite(error) {
     if (error?.rejected) return true;
     return (
       error instanceof SupabaseError &&
-      ['refused', 'forbidden', 'not_found', 'unauthorized', 'rate_limited'].includes(error.kind)
+      (['refused', 'forbidden', 'not_found', 'unauthorized', 'rate_limited'].includes(error.kind) ||
+        CANCELLED.has(error.code))
     );
   }
 
@@ -218,24 +267,36 @@ function createSupabaseRepository({
     const uploaded = [];
     let answer,
       called = false;
+    // Only this report's own calls are marked perReport, inside withToken: a failed token refresh
+    // is the session's, not the report's.
+    const own = error => {
+      throw perReport(error);
+    };
     try {
       for (const format of model.FORMATS) {
         if (!files[format]) continue;
         const name = objectName(uid, published.id, published.version, format);
         await session.withToken(token =>
-          client.upload(name, files[format], { token, contentType: UPLOAD_TYPES[format] }),
+          client
+            .upload(name, files[format], { token, contentType: UPLOAD_TYPES[format] })
+            .catch(own),
         );
         uploaded.push(name);
       }
       called = true;
       answer = objectOf(
-        await rpc('threatlint_publish_report', {
-          p_report: reportArgument(published, files),
-          p_findings: published.findings,
-        }),
+        await session.withToken(token =>
+          client
+            .rpc(
+              'threatlint_publish_report',
+              { p_report: reportArgument(published, files), p_findings: published.findings },
+              { token },
+            )
+            .catch(own),
+        ),
       );
     } catch (error) {
-      const failure = await publishFailure(error);
+      const failure = await publishFailure(error, uid, published.id, !called);
       // Before the call, or after a definite refusal, nothing was recorded: the uploads go. After an
       // unclear failure (a timeout once the call was sent) they may be the published version's
       // files, so the sweep decides.
@@ -247,10 +308,13 @@ function createSupabaseRepository({
       ? answer.status
       : null;
     if (!status)
-      throw new SupabaseError(
-        'unavailable',
-        'bad_answer',
-        'The shared library answered a publish with something unexpected',
+      throw Object.assign(
+        new SupabaseError(
+          'unavailable',
+          'bad_answer',
+          'The shared library answered a publish with something unexpected',
+        ),
+        { perReport: true },
       );
     if (status === 'deleted') await removeQuietly(uploaded, `deleted report ${published.id}`);
     const previous = typeof answer.previous_version === 'string' ? answer.previous_version : '';

@@ -12,7 +12,8 @@
  * The database (supabaseDatabase, shared with shared-library-rls.test.cjs) stubs what the migration
  * relies on, as a project has it: the API roles anon and authenticated, auth.users with auth.uid() and
  * auth.jwt() reading request.jwt.claims as PostgREST sets them, storage.buckets and storage.objects
- * (row level security on) with storage.foldername(), and Supabase's default privileges (every new
+ * (row level security on, with current Storage's user_metadata column) with storage.foldername(),
+ * and Supabase's default privileges (every new
  * public table and function granted to the API roles), so the migration's revokes are what keeps
  * them out. The migration is applied twice.
  *
@@ -44,6 +45,8 @@
  *   request.jwt.claims set for the transaction, as PostgREST does:
  *   - POST /rpc/<fn> { named args }: SELECT public.<fn>(arg := …) over json_to_record of the body, the
  *     overload chosen by its argument names (404 PGRST202 when none fits); the answer is the result.
+ *     A function declared with its own statement_timeout (SET in pg_proc.proconfig) runs under that
+ *     one instead of the role's, as PostgREST 12 and later hoist it into the transaction.
  *   - GET /<table>?select=a,b&col=eq.v&col=is.null&limit=n (eq, neq, gt, gte, lt, lte, is): a JSON array.
  *   - Errors are { code, message, details, hint } with PostgREST's status: 42501 401 for anon and 403
  *     for authenticated, P0001 400, 23503 and 23505 409, 42883 and 42P01 404, 08* and 53* 503, 25*,
@@ -52,7 +55,9 @@
  *     401 PGRST301, an expired one 401 PGRST303 'JWT expired'.
  * - Storage (/storage/v1), bucket threatlint-reports with the bucket row's own limits:
  *   - POST /object/<bucket>/<name> (x-upsert): the object row is written AS the member, so the
- *     storage.objects policies decide (owner_id = sub, metadata { size, mimetype, … }); the bucket's
+ *     storage.objects policies decide (owner_id = sub, metadata { size, mimetype, … }, user_metadata
+ *     {} as Storage writes it when the upload sends none; an upsert keeps created_at and sets
+ *     updated_at); the bucket's
  *     file_size_limit (413 EntityTooLarge) and allowed_mime_types (415 InvalidMimeType, parameters such
  *     as charset ignored) are enforced first. The bytes are kept in memory (project.objects).
  *   - GET /object/authenticated/<bucket>/<name>: the row is selected through the policies.
@@ -156,6 +161,7 @@ CREATE TABLE storage.objects (
   name text,
   owner_id text,
   metadata jsonb,
+  user_metadata jsonb,
   created_at timestamptz DEFAULT now(),
   updated_at timestamptz DEFAULT now(),
   UNIQUE (bucket_id, name)
@@ -596,8 +602,15 @@ async function supabaseProject(
     };
   }
 
-  /** work(client) in one transaction as who, as PostgREST and Storage run a request. */
-  async function asRole(who, work, { readOnly = false, method = 'POST', target = '/' } = {}) {
+  /**
+   * work(client) in one transaction as who, as PostgREST and Storage run a request. statementTimeout
+   * (a function's own, which PostgREST hoists) replaces the role's.
+   */
+  async function asRole(
+    who,
+    work,
+    { readOnly = false, method = 'POST', target = '/', statementTimeout = null } = {},
+  ) {
     const client = await db.pool.connect();
     try {
       await client.query(readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
@@ -605,7 +618,12 @@ async function supabaseProject(
       await client.query(
         `SELECT set_config('request.jwt.claims', $1, true), set_config('request.method', $2, true),
            set_config('request.path', $3, true), set_config('statement_timeout', $4, true)`,
-        [JSON.stringify(who.claims), method, target, ROLE_TIMEOUTS[who.role] || '8s'],
+        [
+          JSON.stringify(who.claims),
+          method,
+          target,
+          statementTimeout || ROLE_TIMEOUTS[who.role] || '8s',
+        ],
       );
       const result = await work(client);
       await client.query('COMMIT');
@@ -670,7 +688,7 @@ async function supabaseProject(
     const keys = Object.keys(args).sort();
     const { rows: overloads } = await db.query(
       `SELECT coalesce(p.proargnames, '{}') AS names, p.pronargs AS count,
-         p.pronargdefaults AS defaults,
+         p.pronargdefaults AS defaults, coalesce(p.proconfig, '{}') AS config,
          array(SELECT format_type(a.type, NULL) FROM unnest(p.proargtypes) WITH ORDINALITY AS a(type, n)
                ORDER BY a.n) AS types
        FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1`,
@@ -697,11 +715,15 @@ async function supabaseProject(
     const sql = used.length
       ? `SELECT (${call})::text AS result FROM json_to_record($1::json) AS a(${columns})`
       : `SELECT (public.${name}())::text AS result`;
+    // PostgREST 12+ applies the function's own statement_timeout to the transaction (hoisting).
+    const hoisted = chosen.config
+      .map(setting => /^statement_timeout=(.+)$/.exec(setting)?.[1])
+      .find(Boolean);
     try {
       const result = await asRole(
         who,
         client => client.query(sql, used.length ? [JSON.stringify(args)] : []),
-        { target: `/rpc/${name}` },
+        { target: `/rpc/${name}`, statementTimeout: hoisted || null },
       );
       const text = result.rows[0]?.result;
       return new Response(text ?? 'null', {
@@ -892,9 +914,9 @@ async function supabaseProject(
         async client =>
           (
             await client.query(
-              `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
-               VALUES ($1, $2, $3, $4)
-               ${upsert ? 'ON CONFLICT (bucket_id, name) DO UPDATE SET owner_id = excluded.owner_id, metadata = excluded.metadata, updated_at = now()' : ''}
+              `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata, user_metadata)
+               VALUES ($1, $2, $3, $4, '{}'::jsonb)
+               ${upsert ? 'ON CONFLICT (bucket_id, name) DO UPDATE SET owner_id = excluded.owner_id, metadata = excluded.metadata, user_metadata = excluded.user_metadata, updated_at = now()' : ''}
                RETURNING id`,
               [bucketId, name, owner, JSON.stringify(metadata)],
             )
@@ -1067,10 +1089,15 @@ async function supabaseProject(
     for (const entry of accessTokens.values())
       entry.expiresAt = Math.min(entry.expiresAt, now() - 1);
   };
-  /** Ages the bucket's objects (all, or those names) by ms, as if uploaded that long ago. */
+  /**
+   * Ages the bucket's objects (all, or those names) by ms, as if uploaded (and last re-uploaded)
+   * that long ago: both created_at and updated_at.
+   */
   project.ageObjects = (ms, names = null) =>
     db.query(
-      `UPDATE storage.objects SET created_at = created_at - make_interval(secs => $1::double precision / 1000)
+      `UPDATE storage.objects
+       SET created_at = created_at - make_interval(secs => $1::double precision / 1000),
+           updated_at = updated_at - make_interval(secs => $1::double precision / 1000)
        WHERE bucket_id = $2 AND ($3::text[] IS NULL OR name = ANY($3::text[]))`,
       [ms, BUCKET, names],
     );

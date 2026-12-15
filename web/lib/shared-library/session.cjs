@@ -23,6 +23,13 @@
  *   project and user.
  * - origin is this installation's random UUID: a shared report keeps its local reference only on the
  *   installation that published it.
+ * - Consent can only widen: once answered, "share existing reports too" sets shareFrom to 0, and
+ *   "only new" keeps the shareFrom already saved, so no report that was shared drops out.
+ * - A sign-in whose membership read failed (a network blip) reads it once more after about a second;
+ *   until membership is known the status says so (notice NOTICES.checking).
+ * - A store started for one session is dropped when the session changed meanwhile (a sign-out while
+ *   the box was encrypting), so a sign-out is never undone. settle() waits for the decryption and the
+ *   refresh in flight; after close() a late write never creates the storage folder again.
  *
  * Failures the sign-in routes answer are HttpErrors with a code and the texts in TEXTS.
  */
@@ -53,7 +60,10 @@ const SESSION_GONE = new Set([
 const NOTICES = Object.freeze({
   unreadable: 'The saved sign-in could not be read on this computer; sign in again.',
   signedOut: 'Signed out: sign in again.',
+  checking: 'Checking your membership of the library…',
 });
+/** After a sign-in whose membership read failed, it is read once more after this long. */
+const MEMBERSHIP_RETRY_MS = 1000;
 const TEXTS = Object.freeze({
   otp_disabled: email =>
     `${email} has no account in this library. Ask the library owner to add you.`,
@@ -124,6 +134,7 @@ function createSharedSession({
   secretBox = null,
   now = Date.now,
   log = message => console.error(message),
+  membershipRetryMs = MEMBERSHIP_RETRY_MS,
 } = {}) {
   if (typeof config?.host !== 'string' || !config.host)
     throw new TypeError('The shared library session needs its project');
@@ -224,7 +235,8 @@ function createSharedSession({
       session: saved.session,
     };
     try {
-      fs.mkdirSync(storageDir, { recursive: true, mode: 0o700 });
+      // After close() a late write (a refresh that outlived it) never creates the folder again.
+      if (!closed) fs.mkdirSync(storageDir, { recursive: true, mode: 0o700 });
       writeFileAtomic(file, `${JSON.stringify(content, null, 2)}\n`);
     } catch (error) {
       log(`Shared library: the sign-in file could not be saved (${error?.code || 'error'}).`);
@@ -272,7 +284,7 @@ function createSharedSession({
       tokens = { refreshToken: refresh.text, accessToken: access.text };
       // The box's key has rotated: store the tokens again under the new one.
       if (refresh.reEncrypt || access.reEncrypt)
-        await storeSession({ ...session, ...tokens }).catch(() =>
+        await storeSession({ ...session, ...tokens }, session).catch(() =>
           log('Shared library: the saved sign-in could not be encrypted again.'),
         );
     })();
@@ -282,9 +294,12 @@ function createSharedSession({
   /**
    * Makes plain the current session: encrypts its tokens when there is a box, keeps them in memory,
    * and saves the file before anyone uses them. Saving may fail (logged); memory is updated anyway,
-   * because a rotated refresh token is the only one that still works.
+   * because a rotated refresh token is the only one that still works. expected is the stored session
+   * the store replaces (a refresh's, a re-encryption's): when another took its place while the box
+   * was encrypting (a sign-out), nothing is stored and it throws signed_out. A new sign-in passes
+   * none: it replaces whatever is there.
    */
-  async function storeSession(plain) {
+  async function storeSession(plain, expected) {
     const protection = box ? 'safeStorage' : 'file';
     const record = {
       protection,
@@ -297,6 +312,7 @@ function createSharedSession({
     };
     if (typeof record.refreshToken !== 'string' || typeof record.accessToken !== 'string')
       throw new TypeError('The secret box answered no ciphertext');
+    if (expected !== undefined && saved.session !== expected) throw signedOutError();
     saved.session = record;
     tokens = { refreshToken: plain.refreshToken, accessToken: plain.accessToken };
     unreadable = false;
@@ -341,6 +357,8 @@ function createSharedSession({
     const user = member();
     const answered = shareFrom() !== null;
     const session = saved.session && !unreadable ? saved.session : null;
+    // Signed in, but the membership is not known yet (its read failed): say so.
+    const said = notice || (current === 'signed_in' && !user ? NOTICES.checking : '');
     return {
       configured: true,
       project: config.host,
@@ -350,7 +368,7 @@ function createSharedSession({
       ...(current === 'signed_in' && user && !answered ? { consent: { needed: true } } : {}),
       active: current === 'signed_in' && Boolean(user) && answered,
       bannerDismissed: saved.bannerDismissed,
-      ...(notice ? { notice } : {}),
+      ...(said ? { notice: said } : {}),
       protection: saved.session?.protection || (box ? 'safeStorage' : 'file'),
     };
   }
@@ -436,8 +454,9 @@ function createSharedSession({
     if (saved.session !== session) throw signedOutError();
     const next = sessionOf(answer.json, session.email);
     if (next.userId !== session.userId) throw signedOutError();
-    // Saved before the new access token is used: the old refresh token no longer works.
-    await storeSession({ ...next, email: session.email, member: session.member });
+    // Saved before the new access token is used: the old refresh token no longer works. Dropped
+    // (signed_out) when the session was signed out while the box encrypted.
+    await storeSession({ ...next, email: session.email, member: session.member }, session);
     try {
       recordMembership(next.userId, await readMembership(next.accessToken, next.userId));
     } catch (error) {
@@ -514,12 +533,18 @@ function createSharedSession({
     await storeSession({ ...next, member: null });
     pendingEmail = '';
     notice = '';
-    try {
-      recordMembership(next.userId, await readMembership(next.accessToken, next.userId));
-    } catch (error) {
-      log(
-        `Shared library: membership could not be read after sign-in (${error?.code || error?.kind || 'error'}).`,
-      );
+    // A failed read (a network blip) is tried once more; then the publisher's checks take over.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (saved.session?.userId !== next.userId) break;
+      try {
+        recordMembership(next.userId, await readMembership(next.accessToken, next.userId));
+        break;
+      } catch (error) {
+        log(
+          `Shared library: membership could not be read after sign-in (${error?.code || error?.kind || 'error'})${attempt ? '' : '; trying again'}.`,
+        );
+        if (!attempt) await new Promise(resolve => setTimeout(resolve, membershipRetryMs));
+      }
     }
     emit();
     if (saved.session?.member === false)
@@ -574,7 +599,9 @@ function createSharedSession({
       throw refusal('Sign in to the shared library first.', 409, 'not_signed_in');
     if (typeof shareExisting !== 'boolean')
       throw refusal('Answer whether to share existing reports.', 400, 'invalid_consent');
-    saved.consent[key] = shareExisting ? 0 : now();
+    // Consent only widens: "only new" after an earlier answer keeps that answer's shareFrom.
+    if (shareExisting) saved.consent[key] = 0;
+    else if (!Object.hasOwn(saved.consent, key)) saved.consent[key] = now();
     write();
     emit();
     return status();
@@ -601,6 +628,11 @@ function createSharedSession({
     return () => listeners.delete(listener);
   }
 
+  /** Resolves once the decryption and the refresh in flight (if any) have finished, never rejects. */
+  function settle() {
+    return Promise.allSettled([loading, refreshing].filter(Boolean)).then(() => undefined);
+  }
+
   function close() {
     closed = true;
     listeners.clear();
@@ -621,6 +653,7 @@ function createSharedSession({
     consent,
     dismissBanner,
     onChange,
+    settle,
     close,
   };
 }

@@ -406,6 +406,19 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
 
     /** The file behind GET /internal/library/report/:id/:format (the same lookup as file()). */
     bytes: artifact,
+
+    /**
+     * Whether this Workbench still holds report id (an AVIT batch review is not held), without
+     * reading its Markdown: the team library's switch asks before it links a report to this computer.
+     */
+    holds(id) {
+      try {
+        locate(id);
+        return true;
+      } catch {
+        return false;
+      }
+    },
   };
 }
 

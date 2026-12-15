@@ -23,8 +23,9 @@ const { startWorkbench } = require('./helpers/workbench.cjs');
 const { supabaseProject, SKIP, PROJECT_ENV } = require('./helpers/supabase-pg.cjs');
 const { publishedReport } = require('./helpers/library-conformance.cjs');
 const { SCOPE } = require('../lib/shared-library/repository.cjs');
-const { OFFLINE_NOTICE } = require('../lib/shared-library/switch.cjs');
+const { OFFLINE_NOTICE, SIGNED_OUT_NOTICE } = require('../lib/shared-library/switch.cjs');
 const { TEXTS, NOTICES } = require('../lib/shared-library/session.cjs');
+const { SYNC_DEFAULTS } = require('../lib/gateway/library-sync.cjs');
 
 const ALICE = Object.freeze({
   id: '11111111-1111-4111-8111-111111111111',
@@ -152,6 +153,15 @@ async function published(harness, project, reports) {
       const row = await project.reportRow(report.id);
       return row && row.deleted_at === null ? row : null;
     }, `report ${report.id} in the shared library`);
+}
+
+/** Starts a pass and waits until the status reports one that refused at least one report. */
+async function refusedPass(harness) {
+  await harness.api('/api/shared-library/sync', {});
+  return until(async () => {
+    const { body } = await harness.api('/api/shared-library');
+    return body.lastSync?.refused >= 1 ? body : null;
+  }, 'a pass that refused a report');
 }
 
 /** The version of report id the shared library holds (null when it holds none). */
@@ -594,7 +604,126 @@ describe('Feature: what is never published, and what is refused', { skip: SKIP }
     assert.deepEqual(ids(listed.body.reports), [first.id, second.id].sort());
     assert.equal(listed.body.reports[0].owner, null, 'local mode');
   });
+
+  it('Scenario: Given Alice already keeps 2000 reports in the library, when she saves one more and syncs, then it is refused with the library’s own quota text, which says “Not published:” once', async t => {
+    const project = await teamProject(t);
+    const alice = await teamWorkbench(t, project);
+    await signInAsMember(alice, project, ALICE);
+    await project.db.query(
+      `INSERT INTO public.threatlint_reports
+         (id, owner_id, origin, agent_id, title, created_at, version, bytes, published_at, updated_at)
+       SELECT 'seed-' || g, $1, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'appsec-threat-modeler',
+         'Seed', 1, 'aaaaaaaaaaaaaaaaaaaaaaaa', 10, 1, 1
+       FROM generate_series(1, 2000) g`,
+      [ALICE.id],
+    );
+    const report = await saveReport(alice, 'One report too many');
+    await refusedPass(alice);
+    const listed = await alice.api('/api/library/reports');
+    assert.deepEqual(
+      listed.body.unpublished.map(item => item.id),
+      [report.id],
+    );
+    const [{ reason }] = listed.body.unpublished;
+    assert.match(reason, /^Not published: you already keep 2000 reports in the library/);
+    assert.equal(reason.match(/Not published:/g).length, 1, reason);
+    assert.equal(await project.reportRow(report.id), null);
+    assert.deepEqual(await project.objectNames(`${ALICE.id}/${report.id}/`), []);
+  });
+
+  it('Scenario: Given Alice’s folder in the bucket already holds 6100 files, when she saves a report and syncs, then it is refused for the storage limit and not as another member’s, and once files are removed and the quota wait has passed it is published', async t => {
+    const project = await teamProject(t);
+    const alice = await teamWorkbench(t, project);
+    await signInAsMember(alice, project, ALICE);
+    await project.db.query(
+      `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
+       SELECT 'threatlint-reports', $1 || '/seed-' || g || '/aaaaaaaaaaaaaaaaaaaaaaaa/report.md', $1,
+         '{"size": 1, "mimetype": "text/markdown"}'
+       FROM generate_series(1, 6100) g`,
+      [ALICE.id],
+    );
+    const report = await saveReport(alice, 'Over the storage limit');
+    const status = await refusedPass(alice);
+    assert.equal(status.state, 'signed_in', 'Alice is still a member');
+    const listed = await alice.api('/api/library/reports');
+    assert.deepEqual(
+      listed.body.unpublished.map(item => item.id),
+      [report.id],
+    );
+    const [{ reason }] = listed.body.unpublished;
+    assert.match(reason, /^Not published: the shared library’s storage refused its files/);
+    assert.doesNotMatch(reason, /another member/);
+    assert.equal(await project.reportRow(report.id), null);
+
+    // Space is freed (the owner, or Alice deleting reports); the report waits for the quota wait.
+    await project.db.query(
+      `DELETE FROM storage.objects WHERE bucket_id = 'threatlint-reports' AND name LIKE $1`,
+      [`${ALICE.id}/seed-%`],
+    );
+    project.advance(SYNC_DEFAULTS.quotaRetryMs + 1000);
+    await published(alice, project, report);
+    assert.deepEqual((await alice.api('/api/library/reports')).body.unpublished, []);
+  });
 });
+
+describe(
+  'Feature: a publish that waits for the member’s lock is tried again, never refused',
+  { skip: SKIP },
+  () => {
+    it('Scenario: Given another publish of Alice’s holds her publish lock, when her Workbench syncs a report, then the publish gives up after about 3 s without a refusal and removes its uploads, and once the lock is free the next pass publishes the report', async t => {
+      const project = await teamProject(t);
+      const alice = await teamWorkbench(t, project);
+      await signInAsMember(alice, project, ALICE);
+      const report = await saveReport(alice, 'Locked model');
+      const holder = await project.db.pool.connect();
+      let holding = false;
+      try {
+        await holder.query('BEGIN');
+        await holder.query(
+          "SELECT pg_advisory_xact_lock(hashtext('threatlint_publish'), hashtext($1))",
+          [ALICE.id],
+        );
+        holding = true;
+        const before = project.calls.length;
+        const started = Date.now();
+        await alice.api('/api/shared-library/sync', {});
+        await until(
+          () => {
+            const calls = project.calls.slice(before);
+            const publish = calls.indexOf('rpc:threatlint_publish_report');
+            return (
+              publish >= 0 && calls.slice(publish + 1).some(call => call.startsWith('remove:'))
+            );
+          },
+          'the publish to give up waiting for the lock',
+          20_000,
+        );
+        const waited = Date.now() - started;
+        assert.ok(waited >= 2500, `the publish waited for the lock (${waited} ms)`);
+        assert.equal(await project.reportRow(report.id), null);
+        assert.deepEqual(
+          await project.objectNames(`${ALICE.id}/${report.id}/`),
+          [],
+          'a cancelled publish recorded nothing, so its uploads were removed',
+        );
+        assert.equal(
+          (await alice.api('/api/shared-library')).body.lastSync?.refused ?? 0,
+          0,
+          'nothing was refused',
+        );
+        await holder.query('COMMIT');
+        holding = false;
+      } finally {
+        if (holding) await holder.query('ROLLBACK').catch(() => {});
+        holder.release();
+      }
+      await published(alice, project, report);
+      const listed = await alice.api('/api/library/reports');
+      assert.deepEqual(listed.body.unpublished, []);
+      assert.deepEqual(ids(listed.body.reports), [report.id]);
+    });
+  },
+);
 
 describe(
   'Feature: the sign-in lasts while its tokens are refreshed, and ends when they are reused',
@@ -671,12 +800,16 @@ describe(
       project.advance(3600 * 1000);
       const listed = await alice.api('/api/library/reports');
       assert.equal(listed.status, 200, JSON.stringify(listed.body));
-      assert.equal(listed.body.notice, undefined, 'signed out, not offline');
+      assert.equal(listed.body.notice, SIGNED_OUT_NOTICE, 'signed out (and told so), not offline');
       assert.deepEqual(
         listed.body.reports.map(item => [item.id, item.owner]),
         [[report.id, null]],
         'signed out, the library is this computer’s again',
       );
+      // Every later read says so too, until she signs in again.
+      const findings = await alice.api('/api/library/findings');
+      assert.equal(findings.body.notice, SIGNED_OUT_NOTICE);
+      assert.equal(findings.body.total, 2);
       const status = await alice.api('/api/shared-library');
       assert.equal(status.body.state, 'signed_out');
       assert.equal(status.body.notice, NOTICES.signedOut);
@@ -814,5 +947,42 @@ describe('Feature: files no live report uses are swept from the bucket', { skip:
     // Bob still reads Alice's live report.
     const md = await fetch(`${bob.base}/api/library/reports/${report.id}/md`);
     assert.equal(md.status, 200);
+  });
+
+  it('Scenario: Given a version’s file uploaded over an hour ago and uploaded again just now, when Alice’s sweep runs before that version is published, then the file stays, and once it is published Bob downloads it', async t => {
+    const project = await teamProject(t);
+    const bob = await teamWorkbench(t, project);
+    await signInAsMember(bob, project, BOB);
+    const laptop = await installation(t, project, ALICE);
+    const report = publishedReport({ id: 'reuploaded-model', version: 'abcdef0123456789abcdef01' });
+    const markdown = Buffer.from('# Re-uploaded model\n');
+    const name = `${ALICE.id}/${report.id}/${report.version}/report.md`;
+    // As the client uploads (x-upsert): an unclear publish left it; a later pass uploads it again.
+    const upload = () =>
+      laptop.session.withToken(token =>
+        project.fetchImpl(`${project.url}/storage/v1/object/threatlint-reports/${name}`, {
+          method: 'POST',
+          headers: {
+            apikey: project.key,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'text/markdown',
+            'x-upsert': 'true',
+          },
+          body: markdown,
+        }),
+      );
+    assert.equal((await upload()).status, 200);
+    await project.ageObjects(2 * 3600 * 1000, [name]);
+    assert.equal((await upload()).status, 200);
+    assert.equal(await laptop.repository.sweep(), 0, 'a file uploaded again just now is not stale');
+    assert.deepEqual(await project.objectNames(`${ALICE.id}/${report.id}/`), [name]);
+
+    const answer = await laptop.repository.upsert(SCOPE, { id: ALICE.id }, report, {
+      md: markdown,
+    });
+    assert.equal(answer.status, 'published');
+    const md = await fetch(`${bob.base}/api/library/reports/${report.id}/md`);
+    assert.equal(md.status, 200);
+    assert.equal(await md.text(), markdown.toString());
   });
 });

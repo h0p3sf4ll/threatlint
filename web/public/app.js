@@ -276,7 +276,11 @@
       throw new Error('Your session expired. Sign in to continue.');
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    // The error carries the HTTP status, so a caller can tell a missing report (404) apart.
+    if (!response.ok)
+      throw Object.assign(new Error(payload.error || `Request failed (${response.status})`), {
+        status: response.status,
+      });
     return payload;
   }
   function agentById(id) {

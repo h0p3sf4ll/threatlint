@@ -45,20 +45,23 @@ end
 $$;
 
 create schema if not exists threatlint_private;
-revoke all on schema threatlint_private from public, anon;
--- Policies and RPC bodies resolve threatlint_private names as the caller.
-grant usage on schema threatlint_private to authenticated;
+-- No API role needs the schema: the policies reach is_member and may_upload by OID (they need only
+-- EXECUTE, granted below), and every RPC body that names threatlint_private is security definer, so
+-- it runs as the owner. Without USAGE, no signed-in user can call a helper directly, also one a later
+-- migration adds here: PostgreSQL grants EXECUTE on every new function to PUBLIC, a global default
+-- that a per-schema ALTER DEFAULT PRIVILEGES cannot revoke.
+revoke all on schema threatlint_private from public, anon, authenticated;
 
 -- ── Tables ───────────────────────────────────────────────────────────────────
 
 create table if not exists public.threatlint_members (
   user_id uuid primary key references auth.users (id) on delete cascade,
   -- Shown to every member as the owner of a report: one trimmed line without control, bidi or
-  -- invisible format characters.
+  -- invisible format characters (written as regex escapes, so that a reader sees them).
   display_name text not null constraint threatlint_members_display_name_check check (
     char_length(display_name) between 1 and 80
     and display_name = btrim(display_name)
-    and display_name !~ '[[:cntrl:]­؜᠎​-‏‪-‮⁠-⁩﻿]'
+    and display_name !~ '[[:cntrl:]\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]'
   ),
   email text not null constraint threatlint_members_email_check check (
     char_length(email) between 3 and 320
@@ -87,16 +90,20 @@ create table if not exists public.threatlint_reports (
   -- Epoch milliseconds; threatlint_publish_report refuses a time more than a day ahead.
   created_at bigint not null check (created_at between 0 and 253402300799999),
   summary text not null default '' check (char_length(summary) <= 8000),
-  quality jsonb not null default '{}'::jsonb check (
-    jsonb_typeof(quality) = 'object' and octet_length(quality::text) <= 262144
+  -- The byte limits of quality, upload and evidence (as jsonb text) hold the most library-model.cjs
+  -- keeps at 3 bytes a character (its text has no control characters, which jsonb would escape):
+  -- 200 quality issues of 1000 characters and a note, an upload's 8000 characters of links,
+  -- messages and warnings, 50 evidence entries of 500 characters.
+  quality jsonb not null default '{}'::jsonb constraint threatlint_reports_quality_check check (
+    jsonb_typeof(quality) = 'object' and octet_length(quality::text) <= 1048576
   ),
   conversion_note text not null default '' check (char_length(conversion_note) <= 2000),
   finding_count integer not null default 0 check (finding_count between 0 and 5000),
   severity_counts jsonb not null default '{}'::jsonb check (
     jsonb_typeof(severity_counts) = 'object' and octet_length(severity_counts::text) <= 1024
   ),
-  upload jsonb check (
-    upload is null or (jsonb_typeof(upload) = 'object' and octet_length(upload::text) <= 16384)
+  upload jsonb constraint threatlint_reports_upload_check check (
+    upload is null or (jsonb_typeof(upload) = 'object' and octet_length(upload::text) <= 65536)
   ),
   local jsonb check (
     local is null or (jsonb_typeof(local) = 'object' and octet_length(local::text) <= 1024)
@@ -142,8 +149,8 @@ create table if not exists public.threatlint_findings (
   location text check (location is null or char_length(location) <= 500),
   fingerprint text not null default '' check (char_length(fingerprint) <= 64),
   body text not null default '' check (char_length(body) <= 200000),
-  evidence jsonb not null default '[]'::jsonb check (
-    jsonb_typeof(evidence) = 'array' and octet_length(evidence::text) <= 32768
+  evidence jsonb not null default '[]'::jsonb constraint threatlint_findings_evidence_check check (
+    jsonb_typeof(evidence) = 'array' and octet_length(evidence::text) <= 131072
   ),
   located boolean not null default false,
   created_at bigint not null,
@@ -181,7 +188,14 @@ $$;
 
 -- Whether the caller may write the storage object p_name: a member writing
 -- <own uuid>/<report id>/<version>/report.<md|pdf|docx>, for a report id no other member owns,
--- within 6100 objects and 2 GiB + 96 MiB in the bucket.
+-- while their folder holds fewer than 6100 objects and less than 2 GiB + 128 MiB (the owner byte
+-- quota of threatlint_publish_report with its minor-update headroom). Both caps count every object of
+-- the folder, replaced and refused versions too until threatlint_stale_objects' sweep removes them,
+-- so a member near the publish quota can reach them first.
+-- The caps are approximate: concurrent uploads of one member are each checked against the same
+-- snapshot, so a burst can pass them by its number of uploads (up to 32 MiB each); further uploads
+-- are then refused. (Storage's tables get no lock or trigger of ours.) The storage policies below
+-- also refuse custom object metadata, which the byte cap does not count.
 create or replace function threatlint_private.may_upload(p_name text)
 returns boolean
 language plpgsql
@@ -214,7 +228,7 @@ begin
     into v_objects, v_bytes
     from storage.objects o
     where o.bucket_id = 'threatlint-reports' and starts_with(o.name, v_uid::text || '/');
-  return v_objects < 6100 and v_bytes < 2147483648 + 100663296;
+  return v_objects < 6100 and v_bytes < 2147483648 + 134217728;
 end
 $$;
 
@@ -298,6 +312,13 @@ as $$
 $$;
 
 -- ── RPCs ─────────────────────────────────────────────────────────────────────
+--
+-- Every RPC sets statement_timeout = '25s'. PostgREST 12 and later (as Supabase runs it) apply a
+-- function's statement_timeout to the request's transaction before calling it, so through the Data
+-- API 25 s is the limit. A function's own SET does not extend a statement already running: called
+-- any other way (an older PostgREST, plain SQL), the caller's timeout applies, for the authenticated
+-- role 8 s by Supabase's default. Waits for a lock are bounded separately (lock_timeout 3 s, below),
+-- so a cancelled statement (57014) is the function's own work running long, never a queue.
 
 -- Publishes one report version of the caller: p_report holds the report columns (snake_case
 -- column names; the camelCase keys of library-model.cjs normalizePublishedReport are accepted too)
@@ -315,6 +336,8 @@ set statement_timeout = '25s'
 as $$
 declare
   c_owner_reports constant bigint := 2000;
+  -- The rows one member may have, live and deleted: tombstones count against no other quota.
+  c_owner_rows constant bigint := 10 * 2000;
   c_owner_bytes constant numeric := 2147483648;
   c_owner_findings constant bigint := 100000;
   c_scope_reports constant bigint := 20000;
@@ -351,6 +374,7 @@ declare
   v_bytes numeric;
   v_severity_counts jsonb;
   v_owner_reports bigint;
+  v_owner_rows bigint;
   v_owner_bytes numeric;
   v_owner_findings bigint;
   v_scope_reports bigint;
@@ -486,8 +510,13 @@ begin
     );
   end if;
 
-  -- One publish at a time in the whole library, so the quotas below are exact.
-  perform pg_advisory_xact_lock(hashtext('threatlint_publish'));
+  -- One publish at a time per member, so the member's own quotas below (and the bound on their rows)
+  -- are exact. The library's quotas are approximate: publishes of different members run side by
+  -- side, and each counts without the other's report. A wait for a lock (this member's other publish,
+  -- or the row of an id another member is writing) ends after 3 s with SQLSTATE 55P03, which the
+  -- Workbench retries on a later pass, so a queue never runs into the statement timeout.
+  perform set_config('lock_timeout', '3s', true);
+  perform pg_advisory_xact_lock(hashtext('threatlint_publish'), hashtext(v_uid::text));
 
   select * into v_existing from public.threatlint_reports r where r.id = v_id for update;
   if found then
@@ -554,6 +583,16 @@ begin
       'Not published: you already keep ' || v_owner_reports
         || ' reports in the library, the most one member may keep. '
         || 'Delete reports you no longer need from the Report library.');
+  end if;
+  if not v_held then
+    select count(*) into v_owner_rows from public.threatlint_reports r where r.owner_id = v_uid;
+    if v_owner_rows + 1 > c_owner_rows then
+      perform threatlint_private.refuse('library_quota_exceeded:ownerReports',
+        'Not published: the library already keeps ' || v_owner_rows || ' reports of yours, '
+          || 'counting the ' || (v_owner_rows - v_owner_reports) || ' you deleted, the most one member '
+          || 'may have. Deleted reports count because the library remembers them so they are never '
+          || 'published again. Ask the library owner to purge old deleted reports.');
+    end if;
   end if;
   if not v_held and v_scope_reports + 1 > c_scope_reports then
     perform threatlint_private.refuse('library_quota_exceeded:scopeReports',
@@ -676,7 +715,15 @@ begin
       get stacked diagnostics v_constraint = constraint_name, v_message = message_text;
       perform threatlint_private.refuse(
         'library_invalid_report',
-        coalesce('it breaks the library rule ' || nullif(v_constraint, ''), v_message)
+        case v_constraint
+          when 'threatlint_findings_evidence_check' then
+            'the evidence of one of its findings is larger than the shared library accepts (128 KiB)'
+          when 'threatlint_reports_quality_check' then
+            'its quality notes are larger than the shared library accepts (1 MiB)'
+          when 'threatlint_reports_upload_check' then
+            'its upload record is larger than the shared library accepts (64 KiB)'
+          else coalesce('it breaks the library rule ' || nullif(v_constraint, ''), v_message)
+        end
       );
   end;
 
@@ -690,7 +737,9 @@ end
 $$;
 
 -- Deletes the caller's report p_id: its findings and texts are removed and the row stays as a
--- tombstone, so no Workbench publishes it again. Answers {id, version, formats} (the files the
+-- tombstone, so no Workbench publishes it again. The tombstone keeps the id, owner, title, source
+-- kind, installation (origin), version, formats and times; its label, source label, workspace and
+-- agent are cleared. Answers {id, version, formats} (the files the
 -- caller should delete from the bucket), null for a report that is missing or already deleted, and
 -- refuses another member's report with library_delete_forbidden.
 create or replace function public.threatlint_delete_report(p_id text)
@@ -714,6 +763,8 @@ begin
   if p_id is null or p_id !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$' then
     return null;
   end if;
+  -- A wait for the row (the owner's publish of it in progress) ends after 3 s with 55P03, retried.
+  perform set_config('lock_timeout', '3s', true);
   select * into v_row from public.threatlint_reports r where r.id = p_id for update;
   if not found or v_row.deleted_at is not null then
     return null;
@@ -727,6 +778,7 @@ begin
   end if;
   delete from public.threatlint_findings f where f.report_id = p_id;
   update public.threatlint_reports r set
+      label = '', source_label = '', workspace = '', agent_id = 'deleted',
       summary = '', quality = '{}'::jsonb, upload = null, local = null, conversion_note = '',
       finding_count = 0, severity_counts = '{}'::jsonb, bytes = 0,
       deleted_at = v_now, deleted_by = v_uid, updated_at = v_now
@@ -1013,8 +1065,9 @@ as $$
 $$;
 
 -- The names of the caller's objects in the bucket that no live report version of theirs uses (a
--- deleted report, a replaced version, an upload whose publish was refused), uploaded more than an
--- hour ago so no publish in progress loses its files: at most p_limit (1 to 1000) names, as a list.
+-- deleted report, a replaced version, an upload whose publish was refused), uploaded or re-uploaded
+-- more than an hour ago so no publish in progress loses its files: at most p_limit (1 to 1000) names,
+-- as a list. A re-upload (x-upsert) keeps created_at and moves updated_at, so both are compared.
 create or replace function public.threatlint_stale_objects(p_limit integer default 1000)
 returns jsonb
 language plpgsql
@@ -1037,7 +1090,7 @@ begin
     from storage.objects o
     where o.bucket_id = 'threatlint-reports'
       and starts_with(o.name, v_uid::text || '/')
-      and o.created_at < now() - interval '1 hour'
+      and greatest(o.created_at, o.updated_at) < now() - interval '1 hour'
       and not exists (
         select 1 from public.threatlint_reports r
         where r.owner_id = v_uid and r.deleted_at is null
@@ -1152,25 +1205,44 @@ create policy "threatlint: members read reports" on storage.objects
     )
   );
 
-drop policy if exists "threatlint: members upload own reports" on storage.objects;
-create policy "threatlint: members upload own reports" on storage.objects
-  for insert to authenticated
-  with check (
-    bucket_id = 'threatlint-reports' and (select threatlint_private.may_upload(name))
-  );
+-- An upload, and an upsert of a file the member uploaded before. Storage keeps custom metadata of an
+-- object (the x-metadata header, up to 1 MiB) in storage.objects.user_metadata, which no byte cap
+-- counts, so where Storage has that column an object must carry none: null, or the {} Storage writes
+-- when an upload sends none (Threatlint never does).
+do $$
+declare
+  v_no_metadata text := '';
+begin
+  if exists (
+    select 1 from pg_attribute a
+    where a.attrelid = 'storage.objects'::regclass and a.attname = 'user_metadata'
+      and a.attnum > 0 and not a.attisdropped
+  ) then
+    v_no_metadata := ' and coalesce(user_metadata, ''{}''::jsonb) = ''{}''::jsonb';
+  end if;
 
--- An upsert of a file the member uploaded before.
-drop policy if exists "threatlint: members replace own reports" on storage.objects;
-create policy "threatlint: members replace own reports" on storage.objects
-  for update to authenticated
-  using (
-    bucket_id = 'threatlint-reports'
-    and owner_id = (select auth.uid())::text
-    and (storage.foldername(name))[1] = (select auth.uid())::text
-  )
-  with check (
-    bucket_id = 'threatlint-reports' and (select threatlint_private.may_upload(name))
-  );
+  drop policy if exists "threatlint: members upload own reports" on storage.objects;
+  execute 'create policy "threatlint: members upload own reports" on storage.objects
+    for insert to authenticated
+    with check (
+      bucket_id = ''threatlint-reports'' and (select threatlint_private.may_upload(name))'
+      || v_no_metadata || '
+    )';
+
+  drop policy if exists "threatlint: members replace own reports" on storage.objects;
+  execute 'create policy "threatlint: members replace own reports" on storage.objects
+    for update to authenticated
+    using (
+      bucket_id = ''threatlint-reports''
+      and owner_id = (select auth.uid())::text
+      and (storage.foldername(name))[1] = (select auth.uid())::text
+    )
+    with check (
+      bucket_id = ''threatlint-reports'' and (select threatlint_private.may_upload(name))'
+      || v_no_metadata || '
+    )';
+end
+$$;
 
 drop policy if exists "threatlint: members delete own reports" on storage.objects;
 create policy "threatlint: members delete own reports" on storage.objects

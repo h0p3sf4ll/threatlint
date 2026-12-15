@@ -23,16 +23,22 @@
  *
  * Passes run:
  * - after changed() (a saved report or a scan import), debounced (debounceMs); the pass is repeated
- *   (at most twice more) when the one it joined read the manifest before the change;
+ *   (at most twice more) when the one it joined read the manifest before the change, and a change
+ *   made while the catch-up sweeps gets passes once the sweep is done;
  * - every intervalMs, with the membership re-read every membershipMs (each interval while the
- *   sign-in has no membership answer yet) and the stale-object sweep every sweepMs;
- * - when the member becomes active (signed in and consent answered), and on syncNow().
+ *   sign-in has no membership answer yet) and the stale-object sweep every sweepMs, on the member's
+ *   sync chain (library-sync exclusive()) so it never runs beside a pass of theirs;
+ * - when the member becomes active (signed in and consent answered), when the consent is widened to
+ *   reports saved earlier, and on syncNow().
  * The outcome of the last complete pass is lastSync() ({ at, published, unchanged, refused, failed }).
- * Nothing runs before start(); close() stops the timers and waits (bounded) for a pass in flight.
+ * unshared() counts the reports saved here before "share only new reports" was answered: they are
+ * never published, so the switch says why the team library does not list them.
+ * Nothing runs before start(); close() stops the timers and waits (each bounded by closeWaitMs) for
+ * start()'s work, a membership check, a catch-up with its sweep, and the passes in flight.
  */
 const fs = require('node:fs');
 const { HttpError } = require('../http.cjs');
-const { createLibrarySync } = require('../gateway/library-sync.cjs');
+const { createLibrarySync, SYNC_DEFAULTS } = require('../gateway/library-sync.cjs');
 const { SCOPE } = require('./repository.cjs');
 const { SupabaseError } = require('./client.cjs');
 
@@ -44,6 +50,8 @@ const DEFAULTS = Object.freeze({
   intervalMs: 60_000,
   sweepMs: 10 * 60_000,
   membershipMs: 10 * 60_000,
+  /** How long close() waits for each piece of work in flight (library-sync.cjs waits as long). */
+  closeWaitMs: SYNC_DEFAULTS.closeWaitMs,
 });
 /** Passes after a change: the first, and at most this many more when one joined an older pass. */
 const CATCH_UP_PASSES = 3;
@@ -84,6 +92,22 @@ function reasonOf(error) {
   return [error?.kind, error?.code].filter(Boolean).join(' ') || error?.message || 'error';
 }
 
+/** Settles when work does, or after ms when it is slower; the timer never outlives the race. */
+async function atMost(work, ms) {
+  let timer;
+  try {
+    await Promise.race([
+      work,
+      new Promise(resolve => {
+        timer = setTimeout(resolve, ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function createSharedPublisher({
   session,
   repository,
@@ -115,6 +139,10 @@ function createSharedPublisher({
   /** The catch-up in flight (changed(), syncNow(), an interval or becoming active), joined by the rest. */
   let catchingUp = null;
   let membershipCheck = null;
+  /** start()'s work (the saved sign-in, the first membership check), awaited by close(). */
+  let starting = null;
+  /** The shareFrom of the last status seen: a consent widened later starts a pass. */
+  let sharedFrom = null;
 
   /** The signed-in member as library-sync.cjs's session user, or null. */
   function user() {
@@ -221,8 +249,27 @@ function createSharedPublisher({
     canPublish: () => active(),
     now,
     log,
+    closeWaitMs: settings.closeWaitMs,
     ...syncOptions,
   });
+
+  /**
+   * How many reports this computer holds that are never shared: saved before the member answered
+   * "share only new reports" (AVIT batch reviews are never listed). 0 unless active.
+   */
+  function unshared() {
+    if (!active()) return 0;
+    const since = session.shareFrom();
+    if (!Number.isFinite(since) || since <= 0) return 0;
+    try {
+      return Math.max(
+        0,
+        localLibrary.manifest().reports.length - localLibrary.manifest({ since }).reports.length,
+      );
+    } catch {
+      return 0;
+    }
+  }
 
   /** Keeps the outcome of a complete pass for the status answer. */
   function record(outcome) {
@@ -254,13 +301,22 @@ function createSharedPublisher({
     return membershipCheck;
   }
 
-  /** Removes the member's stale objects at most every sweepMs; failures are logged. */
+  /**
+   * Removes the member's stale objects at most every sweepMs; failures are logged. The sweep runs on
+   * the member's sync chain, never beside a pass of theirs: a pass that re-uploads and publishes a
+   * version whose earlier files the sweep has listed as unused would otherwise lose them to it.
+   */
   async function sweepIfDue() {
     if (closed || !active() || now() - lastSweep < settings.sweepMs) return;
+    const current = user();
+    if (!current) return;
     lastSweep = now();
     try {
-      const removed = await repository.sweep();
-      if (removed) log(`Shared library: ${removed} stale file(s) were removed.`);
+      const removed = await sync.exclusive(current.id, () =>
+        active() ? repository.sweep() : { skipped: 'inactive' },
+      );
+      if (typeof removed === 'number' && removed)
+        log(`Shared library: ${removed} stale file(s) were removed.`);
     } catch (error) {
       log(`Shared library: stale files could not be removed yet (${reasonOf(error)}).`);
     }
@@ -270,18 +326,31 @@ function createSharedPublisher({
    * Passes until one has read the manifest after the last change (at most CATCH_UP_PASSES): a pass
    * already in flight, which this joins, may have read it before. Never rejects.
    */
+  async function passes() {
+    let outcome = null;
+    for (let pass = 0; pass < CATCH_UP_PASSES && active(); pass++) {
+      const current = user();
+      outcome = await sync.syncMember(current.id, current, { force: true });
+      record(outcome);
+      // Against the changes as they are now: one made during the pass (whose debounce joined this
+      // catch-up) needs a pass that read the manifest after it.
+      if (included >= changes || outcome?.skipped || outcome?.failed) break;
+    }
+    return outcome;
+  }
+
+  /**
+   * The passes, then the sweep when it is due. A change made while the sweep runs (Sync now, or a
+   * saved report's debounce) joins this catch-up after its passes ended, so it gets passes of its
+   * own once the sweep is done; the sweep is not due again then, so this ends.
+   */
   function catchUp() {
     if (catchingUp) return catchingUp;
     catchingUp = (async () => {
-      let outcome = null;
-      for (let pass = 0; pass < CATCH_UP_PASSES && active(); pass++) {
-        const current = user();
-        const wanted = changes;
-        outcome = await sync.syncMember(current.id, current, { force: true });
-        record(outcome);
-        if (included >= wanted || outcome?.skipped || outcome?.failed) break;
-      }
+      let outcome = await passes();
+      const seen = changes;
       await sweepIfDue();
+      if (changes !== seen && active()) outcome = await passes();
       return outcome;
     })()
       .catch(error => {
@@ -319,31 +388,45 @@ function createSharedPublisher({
     if (active()) await catchUp();
   }
 
-  /** Session changes: becoming active starts a pass; signing out forgets the last pass. */
+  /**
+   * Session changes: becoming active starts a pass, and so does a consent widened to reports saved
+   * earlier ("Share them too"); signing out forgets the last pass.
+   */
   function onStatus(status) {
     if (status.state === 'signed_out' || status.state === 'code_sent') lastSync = null;
     const isActive = status.active === true;
-    if (isActive && !wasActive) changed();
+    const from = isActive ? session.shareFrom() : null;
+    const widened = isActive && wasActive && Number.isFinite(sharedFrom) && from < sharedFrom;
+    if ((isActive && !wasActive) || widened) changed();
     wasActive = isActive;
+    sharedFrom = Number.isFinite(from) ? from : null;
   }
 
   /** Reads the saved sign-in, checks membership, then starts the interval and the first pass. */
-  async function start() {
-    if (started || closed) return;
+  function start() {
+    if (started || closed) return starting || Promise.resolve();
     started = true;
     unsubscribe = session.onChange(onStatus);
     interval = setInterval(() => void tick(), settings.intervalMs);
     interval.unref?.();
-    try {
-      await session.load();
-    } catch (error) {
-      log(`Shared library: the saved sign-in could not be read (${reasonOf(error)}).`);
-    }
-    await checkMembership(true);
-    wasActive = active();
-    if (wasActive) changed();
+    starting = (async () => {
+      try {
+        await session.load();
+      } catch (error) {
+        log(`Shared library: the saved sign-in could not be read (${reasonOf(error)}).`);
+      }
+      await checkMembership(true);
+      wasActive = active();
+      sharedFrom = wasActive && Number.isFinite(session.shareFrom()) ? session.shareFrom() : null;
+      if (wasActive) changed();
+    })();
+    return starting;
   }
 
+  /**
+   * Stops the timers, then waits (each at most closeWaitMs) for the work in flight: start()'s, a
+   * membership check, a catch-up with its sweep, and library-sync's chains.
+   */
   async function close() {
     if (closed) return;
     closed = true;
@@ -351,7 +434,8 @@ function createSharedPublisher({
     if (interval) clearInterval(interval);
     debounce = interval = null;
     unsubscribe?.();
-    await sync.close();
+    const inFlight = [starting, membershipCheck, catchingUp].filter(Boolean);
+    await Promise.all([atMost(Promise.allSettled(inFlight), settings.closeWaitMs), sync.close()]);
   }
 
   return {
@@ -366,6 +450,7 @@ function createSharedPublisher({
     },
     /** Whether the shared library holds a live report with this id. */
     holds: id => repository.exists(SCOPE, id),
+    unshared,
     unpublished: () => sync.unpublished(user()),
     released: () => sync.released(SCOPE),
     lastSync: () => (lastSync ? { ...lastSync } : null),

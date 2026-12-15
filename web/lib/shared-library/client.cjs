@@ -11,20 +11,24 @@
  * - upload, download, removeObjects   objects of the threatlint-reports bucket (Storage).
  *
  * Every request carries the apikey header, adds Authorization: Bearer only with a token, refuses
- * redirects, has a timeout (30 s; an upload 30 s plus 1 s per 128 KiB, at most 10 min; a download
- * 2 min) and reads at most 64 MiB of answer.
+ * redirects, has a timeout (30 s; an upload or a remote procedure 30 s plus 1 s per 128 KiB it sends,
+ * at most 10 min; a download 2 min) and reads at most 64 MiB of answer.
  *
  * A failure is a SupabaseError with a kind (what the caller does about it) and a code (the service's
  * own, when it gave one):
  *
  *   unauthorized   the token is not accepted: refresh once and retry
  *   forbidden      42501 or 403, Storage AccessDenied: the caller may not do this
- *   refused        this request's data was refused (P0001, 22xxx, 23xxx, 57014; Storage
- *                  EntityTooLarge, InvalidMimeType, InvalidKey): retrying the same data cannot help
+ *   refused        this request's data was refused (P0001, 22xxx, 23xxx; Storage EntityTooLarge,
+ *                  InvalidMimeType, InvalidKey): retrying the same data cannot help
  *   not_found      no such object, row or function
  *   rate_limited   429 and the services' rate-limit codes
  *   auth           any other GoTrue answer, with its code kept (otp_expired, otp_disabled, …)
- *   unavailable    network error, timeout, 5xx, redirect, an answer that is not JSON or too large
+ *   unavailable    network error, timeout, 5xx, redirect, an answer that is not JSON or too large;
+ *                  also 57014 (the statement timeout cancelled the call, which load can cause) and
+ *                  55P03 (a lock wait outlasted lock_timeout: another publish of the same member,
+ *                  or of the same report id, held it), so the same request is tried again later,
+ *                  never refused for good (the repository decides whether it is one report's)
  *
  * Storage answers most errors with HTTP 400 and the real status in its body, so a Storage answer is
  * classified by its body (statusCode, code or error), never by the HTTP status alone. A refusal raised
@@ -39,7 +43,7 @@ const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
 const UPLOAD_MAX_TIMEOUT_MS = 10 * 60_000;
-/** An upload is given its base timeout plus one second for each 128 KiB it sends. */
+/** An upload or a remote procedure is given its base timeout plus one second per 128 KiB it sends. */
 const UPLOAD_BYTES_PER_SECOND = 128 * 1024;
 const REMOVE_CHUNK = 1000;
 const DETAIL_CHARS = 300;
@@ -54,6 +58,8 @@ const GOTRUE_UNAUTHORIZED = new Set(['bad_jwt', 'no_authorization']);
 const RATE_LIMIT_CODES = new Set(['over_email_send_rate_limit', 'over_request_rate_limit']);
 const POSTGREST_UNAUTHORIZED = new Set(['PGRST301', 'PGRST302', 'PGRST303']);
 const STORAGE_REFUSED = new Set(['EntityTooLarge', 'InvalidMimeType', 'InvalidKey']);
+/** SQLSTATEs of a call the database cancelled for time (statement or lock timeout): try again. */
+const POSTGRES_RETRYABLE = new Set(['57014', '55P03']);
 const SECRET_SHAPES = [
   /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g,
   /sb_(?:secret|publishable)_[A-Za-z0-9_-]+/g,
@@ -182,8 +188,8 @@ function restFailure(status, body) {
     return raised
       ? { kind: 'refused', code: raised[1], text: raised[2] }
       : { kind: 'refused', code: sqlCode };
-  if (/^2[23][0-9A-Z]{3}$/.test(sqlCode) || sqlCode === '57014')
-    return { kind: 'refused', code: sqlCode };
+  if (POSTGRES_RETRYABLE.has(sqlCode)) return { kind: 'unavailable', code: sqlCode };
+  if (/^2[23][0-9A-Z]{3}$/.test(sqlCode)) return { kind: 'refused', code: sqlCode };
   if (status === 401) return { kind: 'unauthorized', code: sqlCode || 'http_401' };
   if (status === 403) return { kind: 'forbidden', code: sqlCode || 'http_403' };
   if (status === 404) return { kind: 'not_found', code: sqlCode || 'http_404' };
@@ -373,15 +379,24 @@ function createSupabaseClient({
     return { status: answer.status, json: jsonOf('rest', answer) };
   }
 
-  /** A remote procedure: POST /rest/v1/rpc/<name> with args as named arguments; resolves its JSON. */
+  /** The timeout of a request that sends bytes: the base plus 1 s per 128 KiB, at most 10 min. */
+  const sendingTimeout = bytes =>
+    Math.min(UPLOAD_MAX_TIMEOUT_MS, timeoutMs + Math.ceil(bytes / UPLOAD_BYTES_PER_SECOND) * 1000);
+
+  /**
+   * A remote procedure: POST /rest/v1/rpc/<name> with args as named arguments; resolves its JSON. A
+   * large body (a publish carries every finding of its report) gets the time to be sent.
+   */
   async function rpc(name, args = {}, { token } = {}) {
     if (typeof name !== 'string' || !RPC_NAME.test(name))
       throw new TypeError('A shared library function name is required');
+    const body = JSON.stringify(args ?? {});
     const answer = await request('rest', `/rest/v1/rpc/${name}`, {
       method: 'POST',
-      body: JSON.stringify(args ?? {}),
+      body,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       token,
+      timeout: sendingTimeout(Buffer.byteLength(body)),
     });
     return jsonOf('rest', answer);
   }
@@ -391,10 +406,7 @@ function createSupabaseClient({
     if (!Buffer.isBuffer(buffer)) throw new TypeError('An upload needs binary content');
     if (typeof contentType !== 'string' || !contentType)
       throw new TypeError('An upload needs a content type');
-    const timeout = Math.min(
-      UPLOAD_MAX_TIMEOUT_MS,
-      timeoutMs + Math.ceil(buffer.length / UPLOAD_BYTES_PER_SECOND) * 1000,
-    );
+    const timeout = sendingTimeout(buffer.length);
     await request('storage', `/storage/v1/object/${BUCKET}/${objectName(name)}`, {
       method: 'POST',
       body: buffer,

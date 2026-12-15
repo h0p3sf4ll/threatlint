@@ -220,7 +220,8 @@ describe('Feature: the findings table lists every finding of the library', () =>
       assert.equal(f.node('findings-mine-filter').hidden, false);
       assert.equal(f.node('library-mine-filter').hidden, false);
       const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
-      assert.deepEqual(owners, ['Unknown ownerYours', 'Dana Example']);
+      // The viewer's own report with no owner named reads "You", never "Unknown owner".
+      assert.deepEqual(owners, ['YouYours', 'Dana Example']);
       assert.equal(
         f.node('reports-workspace').textContent,
         '2 findings in 2 reports shared with everyone at Contoso · yours: 1 finding in 1 report.',
@@ -562,7 +563,7 @@ describe('Feature: the Report library marks owners, uploads and what the viewer 
       const library = { reports: [MINE, THEIRS] };
       const manager = await bootFindings(library, { profile: WEB });
       const [own, other] = manager.node('report-list').children;
-      assert.match(own.textContent, /Unknown ownerYours/);
+      assert.match(own.textContent, /YouYours/);
       assert.match(other.textContent, /Dana Example/);
       assert.doesNotMatch(other.textContent, /Yours/);
       assert.equal(buttonsIn(own, 'Delete…').length, 1);
@@ -2134,6 +2135,71 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
     },
   );
 
+  // The member's own report the list still names a saved copy on this computer for, though the
+  // copy is gone (deleted here since the list loaded, or deleted while signed out).
+  const GONE = 'Report not found';
+  const libraryUrl = id => `/api/library/reports/${encodeURIComponent(id)}`;
+  const LIBRARY_COPY = { ...OWN, previewUrl: libraryUrl(OWN.id), sessionId: null };
+  const goneHere = request => {
+    if (request.url === OWN.previewUrl) return reply({ error: GONE }, { status: 404 });
+    if (request.url === libraryUrl(OWN.id)) return reply(readerPayload(LIBRARY_COPY, []));
+    return undefined;
+  };
+
+  it(
+    'Scenario: Given the member’s own report whose saved copy on this computer is gone, when ' +
+      'Read report is chosen, then the library’s copy opens, as one saved on another computer',
+    async () => {
+      const f = await bootFindings({ reports: [OWN] }, { ...MEMBER, route: goneHere });
+      const since = f.requests.length;
+      buttonIn(f.node('report-list'), 'Read report ↗').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/', since), [
+        `GET ${OWN.previewUrl}`,
+        `GET ${libraryUrl(OWN.id)}`,
+      ]);
+      assert.equal(f.node('report-dialog').open, true);
+      assert.equal(f.toast(), '', 'no "Report not found"');
+      assert.equal(f.node('report-ask').hidden, true);
+      assert.match(f.node('report-quality').textContent, /Saved from another computer/);
+    },
+  );
+
+  it(
+    'Scenario: Given the member’s own report whose saved copy on this computer is gone, when ' +
+      'one of its findings is chosen, then the library’s copy opens',
+    async () => {
+      const f = await bootFindings(
+        { reports: [OWN], findings: [libraryFinding(OWN)] },
+        { ...MEMBER, route: goneHere },
+      );
+      const since = f.requests.length;
+      buttonIn(f.node('findings-rows'), 'Unauthenticated refund endpoint').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/report/', since), [`GET ${OWN.previewUrl}`]);
+      assert.deepEqual(requested(f, '/api/library/reports/', since), [`GET ${libraryUrl(OWN.id)}`]);
+      assert.equal(f.node('report-dialog').open, true);
+    },
+  );
+
+  it(
+    'Scenario: Given a saved copy that fails otherwise (not a 404), when Read report is chosen, ' +
+      'then its error shows and the library is not asked',
+    async () => {
+      const route = request =>
+        request.url === OWN.previewUrl
+          ? reply({ error: 'The report could not be read.' }, { status: 500 })
+          : undefined;
+      const f = await bootFindings({ reports: [OWN] }, { ...MEMBER, route });
+      const since = f.requests.length;
+      buttonIn(f.node('report-list'), 'Read report ↗').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/', since), [`GET ${OWN.previewUrl}`]);
+      assert.equal(f.toast(), 'The report could not be read.');
+      assert.notEqual(f.node('report-dialog').open, true);
+    },
+  );
+
   it(
     'Scenario: Given the member’s own report saved on this computer, when it opens in the ' +
       'reader, then Ask is offered as on any desktop',
@@ -2198,6 +2264,183 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
       assert.equal(f.node('library-notice').textContent, '');
       assert.equal(f.node('findings-owner-heading').hidden, true);
       assert.doesNotMatch(f.node('report-list').textContent, /another computer|Yours/);
+    },
+  );
+
+  // What a desktop answers from this computer for a member the library signed out mid-session:
+  // the member's own reports with no owner, and a notice saying why.
+  const SIGNED_OUT =
+    'You were signed out of the team library; showing reports saved on this computer. Sign in ' +
+    'again in Settings › General › Team library.';
+
+  it(
+    'Scenario: Given a member the library signed out, when the Findings page lists the reports ' +
+      'of this computer with no owner, then rows and cards name the member, never "Unknown ' +
+      'owner", and both sections say why',
+    async () => {
+      const local = libraryReport({ owner: null, mine: true });
+      const route = request => {
+        if (request.url.startsWith('/api/library/findings?'))
+          return reply({
+            findings: [libraryFinding(local)],
+            total: 1,
+            offset: 0,
+            limit: 50,
+            notice: SIGNED_OUT,
+          });
+        if (request.url.startsWith('/api/library/reports?'))
+          return reply({
+            reports: [local],
+            total: 1,
+            offset: 0,
+            limit: 50,
+            unpublished: [],
+            notice: SIGNED_OUT,
+          });
+        return undefined;
+      };
+      const f = await bootFindings({ reports: [local] }, { ...MEMBER, route });
+      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      assert.deepEqual(owners, ['AliceYours']);
+      assert.match(f.node('report-list').textContent, /AliceYours/);
+      assert.doesNotMatch(
+        `${f.node('findings-rows').textContent}${f.node('report-list').textContent}`,
+        /Unknown owner/,
+      );
+      assert.equal(f.node('findings-notice').hidden, false);
+      assert.equal(f.node('findings-notice').textContent, SIGNED_OUT);
+      assert.equal(f.node('library-notice').textContent, SIGNED_OUT);
+    },
+  );
+
+  it(
+    'Scenario: Given a member’s own report with no owner and no name in the profile, when it ' +
+      'is listed, then it reads "You", and another member’s report with no owner stays ' +
+      '"Unknown owner"',
+    async () => {
+      const own = libraryReport({ owner: null, mine: true });
+      const theirs = { ...THEIRS, owner: null };
+      const f = await bootFindings(
+        {
+          reports: [own, theirs],
+          findings: [libraryFinding(own), libraryFinding(theirs, { id: 'MOB-1' })],
+        },
+        {
+          ...MEMBER,
+          beforeShell: window => {
+            MEMBER.beforeShell(window);
+            window.ThreatlintProfile.user = { id: 'u1', name: '', email: 'alice@example.com' };
+          },
+        },
+      );
+      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      assert.deepEqual(owners, ['YouYours', 'Unknown owner']);
+    },
+  );
+
+  it(
+    'Scenario: Given a member, when only the findings reload (a filter changes) and the answer ' +
+      'comes from this computer because the library could not be reached, then the Findings ' +
+      'section says so, as text, and the notice goes with the next answer that has none',
+    async () => {
+      const offline =
+        'The shared library could not be reached; showing reports saved on this computer.';
+      let reachable = true;
+      const route = request =>
+        request.url.startsWith('/api/library/findings?')
+          ? reply({
+              findings: [libraryFinding(OWN)],
+              total: 1,
+              offset: 0,
+              limit: 50,
+              ...(reachable ? {} : { notice: offline }),
+            })
+          : undefined;
+      const f = await bootFindings({ reports: [OWN] }, { ...MEMBER, route });
+      assert.equal(f.node('findings-notice').hidden, true);
+      reachable = false;
+      const since = f.requests.length;
+      f.node('findings-severity').value = 'HIGH';
+      f.node('findings-severity').dispatchEvent(new Event('change'));
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/reports', since), [], 'a findings-only reload');
+      assert.equal(f.node('findings-notice').hidden, false);
+      assert.equal(f.node('findings-notice').textContent, offline);
+      assert.deepEqual(f.node('findings-notice').children, [], 'plain text, no markup');
+      assert.equal(f.node('library-notice').hidden, true);
+      assert.match(INDEX_HTML, /id="findings-notice" role="status"/);
+      reachable = true;
+      f.node('findings-severity').value = '';
+      f.node('findings-severity').dispatchEvent(new Event('change'));
+      await f.flush();
+      assert.equal(f.node('findings-notice').hidden, true);
+      assert.equal(f.node('findings-notice').textContent, '');
+    },
+  );
+
+  it(
+    'Scenario: Given the desktop not signed in, when the findings answer carries a notice, then ' +
+      'it does not show',
+    async () => {
+      const route = request =>
+        request.url.startsWith('/api/library/findings?')
+          ? reply({ findings: [], total: 0, offset: 0, limit: 50, notice: 'x' })
+          : undefined;
+      const f = await bootFindings({ reports: [MINE] }, { route });
+      assert.equal(f.node('findings-notice').hidden, true);
+      assert.equal(f.node('findings-notice').textContent, '');
+    },
+  );
+
+  it(
+    'Scenario: Given a desktop with a team library it is not signed in to, when Delete is ' +
+      'chosen, then the confirmation says a shared copy stays until it is deleted signed in',
+    async () => {
+      const f = await bootFindings(
+        { reports: [MINE] },
+        {
+          // The desktop's web-profile.js: local, not shared, with the library's status it read.
+          profile: { id: 'u1' },
+          beforeShell: window => {
+            Object.assign(window.ThreatlintProfile, {
+              web: false,
+              shared: false,
+              sharedLibrary: { configured: true, state: 'signed_out' },
+            });
+          },
+        },
+      );
+      buttonIn(f.node('report-list'), 'Delete…').click();
+      await f.flush();
+      assert.equal(
+        f.confirmations.at(-1),
+        'Delete "Payments threat model" from the report library? Downloaded copies and tracker ' +
+          'attachments will remain. If you shared it with your team library, it stays there ' +
+          'until you sign in and delete it in the Report library.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a desktop with no team library configured, when Delete is chosen, then the ' +
+      'confirmation says nothing of one',
+    async () => {
+      const f = await bootFindings(
+        { reports: [MINE] },
+        {
+          profile: { id: 'u1' },
+          beforeShell: window => {
+            Object.assign(window.ThreatlintProfile, {
+              web: false,
+              shared: false,
+              sharedLibrary: { configured: false, state: 'off' },
+            });
+          },
+        },
+      );
+      buttonIn(f.node('report-list'), 'Delete…').click();
+      await f.flush();
+      assert.doesNotMatch(f.confirmations.at(-1), /team library/);
     },
   );
 });

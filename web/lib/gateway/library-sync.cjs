@@ -47,6 +47,8 @@ const COUNT_QUOTAS = new Set(['ownerReports', 'scopeReports']);
 const UPLOAD_IN_FLIGHT = new Set(['pending', 'uploading']);
 /** Refusals the owner is not told about: AVIT batch reports are kept only in ServiceNow on purpose. */
 const SILENT_CODES = new Set(['library_report_avit']);
+/** Reports in a row whose own library calls failed (perReport) before a pass ends as for an outage. */
+const OWN_FAILURES_PER_PASS = 2;
 
 /** Settles with work, or after ms when work is slower; the timer never outlives the race. */
 async function atMost(work, ms) {
@@ -150,7 +152,13 @@ function refusalReason(refusal) {
  *   quotaRetryMs has passed or a report of the scope is deleted (the rest wait for the next pass),
  *   so a worker cannot make the gateway download report after report that cannot fit.
  * - A version that fails (timeout, bad answer, a file that changed while it was copied) is retried by
- *   the next pass, then after retryBaseMs, doubling up to retryMaxMs.
+ *   the next pass, then after retryBaseMs, doubling up to retryMaxMs. Any other library error ends the
+ *   pass (the library is down: the next pass retries every report), unless the library marks it
+ *   perReport: a failure of that report's own calls (the team library's upload or publish of it timed
+ *   out or failed), which is counted against the report like a worker's and the pass goes on. Two
+ *   such reports in a row end the pass all the same: that is more likely the library than the reports.
+ * - exclusive(userId, work) runs work on the member's chain, after any sync of theirs in flight and
+ *   before the next (the team library's sweep of unused files, which must not race a publish).
  * - unpublished(user) lists the signed-in member's own refused and repeatedly failing reports: "Not
  *   published: …" for a report the library does not hold, "Not updated: …" for a new version of one
  *   it holds (it still lists the earlier version).
@@ -404,7 +412,8 @@ function createLibrarySync({
       else if (backingOff(entry, scope, id, item.version)) outcome.deferred++;
       else changed.push({ id, ...item, held: held !== undefined });
     }
-    let probes = 0;
+    let probes = 0,
+      ownFailures = 0;
     for (const [index, item] of changed.entries()) {
       if (closed || controller.signal.aborted) break;
       if (index >= settings.maxReportsPerPass || now() >= deadline) {
@@ -428,6 +437,7 @@ function createLibrarySync({
         const result = await publishOne(context, worker, id, version, entry, call);
         if (result.status === 'published') outcome.published++;
         else outcome.unchanged++;
+        ownFailures = 0;
       } catch (error) {
         if (error.code === 'worker_aborted') break;
         if (error.code === 'worker_not_found') {
@@ -437,8 +447,11 @@ function createLibrarySync({
         }
         // A data error (SQLSTATE class 22) is this report's, not a database outage.
         const refusal = error.rejected ? error : isDataError(error) ? dataRejection(error) : null;
-        // A library (database) failure ends the pass: the next pass retries every report.
-        if (!refusal && !String(error.code || '').startsWith('worker_')) throw error;
+        // A library (database) failure ends the pass: the next pass retries every report. A failure
+        // the library marks perReport (this report's own call timed out or failed) is this report's.
+        const own = !refusal && error.perReport === true;
+        if (!refusal && !own && !String(error.code || '').startsWith('worker_')) throw error;
+        ownFailures = own ? ownFailures + 1 : 0;
         if (refusal?.code === QUOTA_CODE) {
           const until = now() + settings.quotaRetryMs;
           // No new report fits a full report-count quota; a smaller one may fit a byte or finding
@@ -457,6 +470,9 @@ function createLibrarySync({
         log(
           `Report library: report ${id} of profile ${user.id} was not published: ${(refusal || error).message}`,
         );
+        // Two reports in a row failing on their own calls is more likely the library than the
+        // reports (an outage that answers 5xx or nothing): the pass ends, as for a library failure.
+        if (ownFailures >= OWN_FAILURES_PER_PASS) throw error;
       }
     }
     return outcome;
@@ -731,6 +747,16 @@ function createLibrarySync({
     );
   }
 
+  /**
+   * Runs work on the member's chain: after their sync in flight, before the next one. Once closed it
+   * is not run ({ skipped: 'closed' }); a failure of work rejects (the chain goes on).
+   */
+  function exclusive(id, work) {
+    if (typeof id !== 'string' || !id)
+      return Promise.reject(new TypeError('exclusive needs an id'));
+    return serialized(id, work);
+  }
+
   return {
     refresh,
     syncMember,
@@ -738,6 +764,7 @@ function createLibrarySync({
     syncWorker,
     beforeRetire,
     deleteLocal,
+    exclusive,
     unpublished,
     released,
     start,

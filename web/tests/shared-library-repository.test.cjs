@@ -53,6 +53,17 @@ const reply = (status, body) =>
   });
 const raised = (code, sqlState = 'P0001', status = 400) =>
   reply(status, { code: sqlState, message: code, details: null, hint: null });
+/** Storage's row level security refusal of an upload, as Storage sends it. */
+const accessDenied = () =>
+  reply(400, {
+    statusCode: '403',
+    code: 'AccessDenied',
+    error: 'Unauthorized',
+    message: 'new row violates row-level security policy',
+  });
+/** The migration's own text of the ownerReports refusal (it starts with 'Not published:'). */
+const OWNER_REPORTS_TEXT =
+  'Not published: you already keep 2000 reports in the library, the most one member may keep. Delete reports you no longer need from the Report library.';
 
 /**
  * A fake project: objects (name -> { bytes, contentType }), reports (id -> row), the order of calls
@@ -108,7 +119,9 @@ function fakeProject() {
       project.calls.push(`upload:${name}`);
       const injected = project.override[`upload:${name.split('.').at(-1)}`]?.();
       if (injected) return injected;
-      if (own(name) !== uid) return reply(400, { statusCode: '403', error: 'Unauthorized' });
+      // may_upload: only the member's own folder, and never an id another member's report holds.
+      const holder = project.reports.get(name.split('/')[1]);
+      if (own(name) !== uid || (holder && holder.owner_id !== uid)) return accessDenied();
       project.objects.set(name, {
         bytes: Buffer.from(init.body),
         contentType: init.headers['Content-Type'],
@@ -181,7 +194,10 @@ function fakeSession({ member = ALICE, token = 'alice-1' } = {}) {
     signedIn: member,
     stillMember: true,
     membershipChecks: 0,
+    /** A SupabaseError the token refresh fails with (thrown before the work runs), or null. */
+    refreshFailure: null,
     async withToken(work) {
+      if (session.refreshFailure) throw session.refreshFailure;
       const used = session.current;
       try {
         return await work(used);
@@ -333,16 +349,39 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
   it('Scenario: Given a quota refusal when published then it is a LibraryRejection library_quota_exceeded with its quota, and the uploads are removed', async () => {
     const { project, library } = setup();
     project.override.threatlint_publish_report = () =>
-      raised('library_quota_exceeded:ownerReports: You have 2000 reports in the library');
+      raised(`library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`);
     const value = report();
     const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
     assert.ok(error instanceof model.LibraryRejection);
     assert.equal(error.rejected, true);
     assert.equal(error.code, 'library_quota_exceeded');
     assert.equal(error.quota, 'ownerReports');
-    assert.match(error.message, /You have 2000 reports/);
     assert.deepEqual(project.removed, names(value.id, V1, ['md', 'pdf']));
     assert.equal(project.objects.size, 0);
+  });
+
+  it('Scenario: Given the migration’s own quota text, which starts with "Not published:", when a publish is refused then the member reads "Not published:" once', async () => {
+    const { project, library } = setup();
+    project.override.threatlint_publish_report = () =>
+      raised(`library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`);
+    const error = await rejection(library.upsert(SCOPE, OWNER, report(), files()));
+    assert.equal(error.message, OWNER_REPORTS_TEXT);
+    assert.match(error.message, /^Not published: you already keep 2000 reports/);
+    assert.doesNotMatch(error.message, /Not published:.*Not published:/i);
+  });
+
+  it('Scenario: Given any other library_ refusal with or without the prefix when published then its message starts with "Not published:" exactly once', async () => {
+    for (const text of [
+      'Not published: the library already holds 20000 reports, the most it keeps.',
+      'the evidence of one of its findings is larger than the shared library accepts (128 KiB)',
+    ]) {
+      const { project, library } = setup();
+      project.override.threatlint_publish_report = () => raised(`library_invalid_report: ${text}`);
+      const error = await rejection(library.upsert(SCOPE, OWNER, report(), files()));
+      assert.equal(error.code, 'library_invalid_report');
+      assert.equal(error.message, `Not published: ${text.replace(/^Not published: /, '')}`);
+      assert.equal(error.message.match(/Not published:/g).length, 1);
+    }
   });
 
   it('Scenario: Given every other refusal of the data when published then each is a LibraryRejection with its own code', async () => {
@@ -358,10 +397,6 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
       [
         raised('library_invalid_report: the version is not 24 hexadecimal digits'),
         'library_invalid_report',
-      ],
-      [
-        reply(500, { code: '57014', message: 'canceling statement due to statement timeout' }),
-        'library_too_slow',
       ],
       [reply(400, { code: '22P02', message: 'invalid input syntax' }), 'library_report_invalid'],
       [
@@ -401,6 +436,39 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
     }
   });
 
+  it('Scenario: Given Storage refuses an upload of a member whose folder is at the storage cap, when published, then it is a storage quota refusal (retried after the quota wait), never another member’s id, and the uploads are removed', async () => {
+    const { project, library, session } = setup();
+    project.override['upload:pdf'] = accessDenied;
+    const value = report();
+    const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
+    assert.ok(error instanceof model.LibraryRejection);
+    assert.equal(error.code, 'library_quota_exceeded');
+    assert.equal(error.quota, 'storage');
+    assert.match(error.message, /^Not published: the shared library’s storage refused its files/);
+    assert.match(error.message, /6,100 files/);
+    assert.doesNotMatch(error.message, /another member/);
+    assert.equal(session.membershipChecks, 1);
+    assert.ok(project.calls.includes('rest:threatlint_reports'));
+    assert.equal(project.calls.includes('rpc:threatlint_publish_report'), false);
+    assert.deepEqual(project.removed, names(value.id, V1, ['md']));
+  });
+
+  it('Scenario: Given Storage refuses the upload because another member’s report holds the id, when published, then it is library_owner_conflict', async () => {
+    const { project, library } = setup();
+    const value = report();
+    project.reports.set(value.id, {
+      id: value.id,
+      owner_id: BOB.id,
+      version: V2,
+      deleted_at: null,
+    });
+    const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
+    assert.equal(error.rejected, true);
+    assert.equal(error.code, 'library_owner_conflict');
+    assert.match(error.message, /another member already published a report with this id/);
+    assert.equal(project.objects.size, 0);
+  });
+
   it('Scenario: Given a 403 while the member still belongs to the library when published then it is library_owner_conflict and is not retried', async () => {
     const { project, library, session } = setup();
     project.override.threatlint_publish_report = () =>
@@ -437,6 +505,106 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
       assert.equal(error.rejected, undefined);
       if (kind === 'unavailable') assert.equal(project.objects.size, 2);
     }
+  });
+
+  it('Scenario: Given the database cancels the publish for its statement timeout (57014) when published then it is this report’s failure, tried again later and never refused for good, with a reason that does not call the report too large', async () => {
+    const { project, library } = setup();
+    project.override.threatlint_publish_report = () =>
+      reply(500, { code: '57014', message: 'canceling statement due to statement timeout' });
+    const value = report();
+    const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
+    assert.ok(error instanceof SupabaseError);
+    assert.equal(error.rejected, undefined);
+    assert.equal(error.kind, 'unavailable');
+    assert.equal(error.code, '57014');
+    assert.equal(error.perReport, true);
+    assert.equal(
+      error.message,
+      'The shared library did not finish storing the report within its time limit',
+    );
+    assert.doesNotMatch(error.message, /too large/);
+    // The cancelled call rolled back: nothing was recorded, so its uploads go.
+    assert.deepEqual(project.removed, names(value.id, V1, ['md', 'pdf']));
+  });
+
+  it('Scenario: Given the member’s publish lock is held past lock_timeout (55P03) when published then the pass ends as unavailable (not this report’s failure) and the uploads go', async () => {
+    const { project, library } = setup();
+    project.override.threatlint_publish_report = () =>
+      reply(500, { code: '55P03', message: 'canceling statement due to lock timeout' });
+    const value = report();
+    const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
+    assert.equal(error.kind, 'unavailable');
+    assert.equal(error.code, '55P03');
+    assert.equal(error.perReport, undefined);
+    assert.equal(error.rejected, undefined);
+    assert.deepEqual(project.removed, names(value.id, V1, ['md', 'pdf']));
+  });
+
+  it('Scenario: Given this report’s own upload or publish times out, answers 5xx or answers nonsense when published then the error is marked perReport, so the pass goes on with the next report', async () => {
+    const timedOut = () => {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    };
+    for (const [step, answer, code] of [
+      ['threatlint_publish_report', () => reply(503, { message: 'upstream' }), 'http_503'],
+      ['upload:md', () => reply(502, { statusCode: '502', error: 'bad gateway' }), 'bad gateway'],
+      ['upload:pdf', () => reply(400, { statusCode: '503', message: 'busy' }), 'http_503'],
+      ['threatlint_publish_report', () => reply(200, { status: 'maybe' }), 'bad_answer'],
+    ]) {
+      const { project, library } = setup();
+      project.override[step] = answer;
+      const error = await rejection(library.upsert(SCOPE, OWNER, report(), files()));
+      assert.equal(error.kind, 'unavailable', step);
+      assert.equal(error.code, code);
+      assert.equal(error.perReport, true, `${step}: ${code}`);
+    }
+    // A timeout: the client gives up on a call that never answers.
+    const project = fakeProject();
+    const session = fakeSession();
+    const library = createSupabaseRepository({
+      client: createSupabaseClient({
+        url: URL_VALUE,
+        key: 'sb_publishable_example',
+        timeoutMs: 20,
+        fetchImpl: async (url, init) =>
+          new URL(url).pathname.endsWith('/threatlint_publish_report')
+            ? new Promise((_resolve, reject) =>
+                init.signal.addEventListener('abort', () => reject(timedOut)),
+              )
+            : project.fetchImpl(url, init),
+      }),
+      session,
+      log: () => {},
+    });
+    const error = await rejection(library.upsert(SCOPE, OWNER, report(), files(['md'])));
+    assert.equal(error.code, 'timeout');
+    assert.equal(error.perReport, true);
+  });
+
+  it('Scenario: Given the network is down, the token refresh fails or the member was removed when published then the error is not marked perReport, so the pass ends', async () => {
+    const down = setup();
+    down.project.override['upload:md'] = () => {
+      throw new TypeError('fetch failed');
+    };
+    const network = await rejection(down.library.upsert(SCOPE, OWNER, report(), files()));
+    assert.equal(network.code, 'network');
+    assert.equal(network.perReport, undefined);
+
+    const refresh = setup();
+    refresh.session.refreshFailure = new SupabaseError(
+      'unavailable',
+      'timeout',
+      'The shared library sign-in service did not answer in time',
+    );
+    const refreshed = await rejection(refresh.library.upsert(SCOPE, OWNER, report(), files()));
+    assert.equal(refreshed.code, 'timeout');
+    assert.equal(refreshed.perReport, undefined);
+
+    const removed = setup();
+    removed.session.stillMember = false;
+    removed.project.override['upload:md'] = accessDenied;
+    const gone = await rejection(removed.library.upsert(SCOPE, OWNER, report(), files()));
+    assert.equal(gone.code, 'not_member');
+    assert.equal(gone.perReport, undefined);
   });
 
   it('Scenario: Given an upload that fails as unavailable when published then nothing is recorded and what was uploaded goes', async () => {

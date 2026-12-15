@@ -9,17 +9,26 @@
  *   POST /api/shared-library/code       { email }: emails a sign-in code
  *   POST /api/shared-library/verify     { email, code }: signs in
  *   POST /api/shared-library/consent    { shareExisting: boolean }: whether reports saved before
- *                                       signing in are shared too
+ *                                       signing in are shared too; asked again later, it only
+ *                                       widens ("Share them too" sends true)
  *   POST /api/shared-library/sign-out   signs out
  *   POST /api/shared-library/sync       starts a publish pass
  *   POST /api/shared-library/dismiss    hides the desktop sign-in banner
  *
- * Every POST answers the status. The status JSON (the contract of public/shared-library.js):
+ * Every POST that succeeds answers the status; a refused step answers { error, code } with its
+ * HTTP status. One refusal changes the state: verify for an account that is not a member of the
+ * library answers 403 { error, code: 'not_member' } and keeps the session signed in as not_member,
+ * so the page reads the status again (GET) to show the remedy and Sign out.
+ *
+ * The status JSON (the contract of public/shared-library.js):
  *
  *   { configured, configError?, project, state: off|signed_out|code_sent|signed_in|not_member,
  *     email, user: { id, name, email } | null, consent?: { needed, existing }, active,
  *     bannerDismissed, lastSync?: { at, published, unchanged, refused, failed }, notice?,
- *     protection: safeStorage|file }
+ *     unshared?, protection: safeStorage|file }
+ *
+ * unshared is set while active: how many reports saved on this computer before the member chose
+ * "share only new reports" are never published (Settings offers to share them too).
  *
  * Without a configured project only { configured: false, state: 'off' } answers (with configError
  * when a value is set but not valid), and every POST is 409 shared_library_off.

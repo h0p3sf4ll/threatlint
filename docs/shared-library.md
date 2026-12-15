@@ -32,12 +32,14 @@ Threatlint refuses a secret key (`sb_secret_…`, or a `service_role` key) and a
 
 ## Sign in
 
-1. Open Threatlint. A banner offers **Sign in to share findings and reports with your team**. You can also go to **Settings → General → Team library**.
+1. Open Threatlint. A banner offers **Sign in to share findings and reports with your team**, and names the Supabase project your reports would be stored in. You can also go to **Settings → General → Team library**.
 2. Enter the work email address the library owner added and choose **Send code**.
 3. Enter the code from the email (6 to 10 digits) and choose **Sign in**. Each code works once and expires after a few minutes. If a mail link scanner used it first, request a new one.
 4. Answer the question about your existing reports (below). Threatlint reloads, and your name appears at the top right.
 
-If the email says you have no account, or Threatlint says you are not a member yet, ask the library owner to add you.
+If the email says you have no account, or Threatlint says you are not a member yet, ask the library owner to add you, then sign out and sign in again.
+
+If Settings says **Checking your membership of the library…**, the library did not answer right after you signed in. Threatlint checks again for a minute and then goes on to the question about your existing reports. If it still has not confirmed your membership, it keeps checking in the background: open **Settings → General → Team library** again in a few minutes. Until you answer the question, nothing is shared, and a banner offers **Choose reports** to finish signing in.
 
 ### Continue without signing in
 
@@ -48,7 +50,11 @@ Choose **Continue without signing in** on the banner or in Settings. The banner 
 The first time you sign in to a library, Threatlint asks whether to share the reports you already have:
 
 - **Share only new reports** (the default) publishes only reports you save from now on.
-- **Also share existing reports** publishes your earlier reports too, from every workspace.
+- **Also share all N** (your existing reports; **Also share the existing report** when there is one) publishes your earlier reports too, from every workspace.
+
+When this computer holds no reports yet, there is nothing to choose: Settings says that every report you save from now on is shared, and **Continue** finishes signing in.
+
+While you are signed in, **Findings** and the **Report library** list the team library only. With **Share only new reports**, the reports you saved before you signed in are not shared, so they are not listed there; both sections say how many. To see them, sign out, or share them too: **Settings → General → Team library** says how many are not shared and offers **Share them too**, which publishes them at the next sync.
 
 Threatlint asks again if you sign in to a different project, or as a different person.
 
@@ -60,25 +66,29 @@ Threatlint asks again if you sign in to a different project, or as a different p
 - Reports of the ServiceNow AVIT review are never shared.
 - When the library did not take one of your reports (too large, over a limit), the Report library lists it with the reason.
 
-**Settings → Team library** shows who you are signed in as, the project, the last sync and how many of your reports are not in the library. **Sync now** starts a sync at once; otherwise Threatlint syncs every minute and shortly after each new report.
+**Settings → General → Team library** shows who you are signed in as, the project, the last sync, and how many of your reports are not in the library or not up to date there. **Sync now** starts a sync at once; otherwise Threatlint syncs every minute and shortly after each new report.
 
 ## Delete a report
 
 You can delete only your own reports. **Delete…** in the Report library removes the report from the library for every member, and it is never published again from any of your computers.
 
-Deleting a report or a workspace from your Workbench does not remove its shared copy. Delete it in the Report library as well.
+Deleting a report or a workspace from your Workbench does not remove its shared copy. Delete it in the Report library as well, while you are signed in.
+
+Signed out, **Delete…** in the Report library removes only this computer's copy, and its confirmation says so. A copy you shared stays in the team library, where every member can still read it, until you sign in and delete it in the Report library.
 
 ## When the library cannot be reached
 
 Offline, or while Supabase is down, the Findings page and the Report library show the reports saved on this computer and say so. Deleting waits until the library is back. Reports saved meanwhile are published at the next sync.
 
+If the library ends your sign-in (the owner removed and re-added you, or your sign-in was revoked), Threatlint signs you out. Both sections then show the reports saved on this computer and say that you were signed out. Sign in again in **Settings → General → Team library**.
+
 ## Sign out
 
-Choose **Sign out** at the top right or in **Settings → Team library**. Threatlint reloads in local mode. Your reports stay in the library; your sign-in is removed from this computer.
+Choose **Sign out** at the top right or in **Settings → General → Team library**. Threatlint reloads in local mode. Your reports stay in the library; your sign-in is removed from this computer.
 
 ## Limits
 
 - **Any program on your computer can use the sign-in.** The Workbench's local server accepts requests from this computer only, but it has no per-launch secret yet, so another local program could ask it to read or publish to the library as you while you are signed in. Sign out on a shared computer.
 - **A sign-in lasts until you sign out.** Supabase refresh tokens do not expire on their own. Threatlint Desktop stores yours with the operating system's protected storage where it is available, and otherwise in a file readable only by you (`shared-library.json` in the app's data folder). The library owner can cut access at once by removing your membership.
 - **Deleted reports can remain in backups.** Deleting removes a report from the library, but copies may stay in the Supabase project's backups for as long as the project keeps them.
-- **Everything shared goes to the named project.** Settings and the sign-in banner name the Supabase project your reports are stored in. Check it before you sign in.
+- **Everything shared goes to the named project.** Settings and the sign-in banner name the Supabase project your reports are stored in, and say that deleted reports may remain in its backups. Check it before you sign in.

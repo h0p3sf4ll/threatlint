@@ -57,6 +57,8 @@ function fakeSupabase({
     /** Called when a request with an access token arrives (to check what was saved by then). */
     onToken: null,
     expiresIn: HOUR,
+    /** delays[name]: a promise the request waits for before it is answered (a slow project). */
+    delays: {},
   };
   const pair = () => {
     fake.issued++;
@@ -84,6 +86,7 @@ function fakeSupabase({
         '/rest/v1/threatlint_members': 'members',
       }[target.pathname] || target.pathname;
     fake.calls.push({ name, url, method: init.method, body, token, headers: init.headers });
+    if (fake.delays[name]) await fake.delays[name];
     if (token) fake.onToken?.(token, name);
     const injected = fake.failures[name]?.(body);
     if (injected) return injected;
@@ -119,8 +122,15 @@ function fakeBox() {
     decrypted: [],
     broken: false,
     rotate: false,
+    /** A promise each encryption waits for (a slow safeStorage), and how many are waiting. */
+    gate: null,
+    waiting: 0,
     async encrypt(text) {
       box.encrypted.push(text);
+      if (box.gate) {
+        box.waiting++;
+        await box.gate;
+      }
       return Buffer.from(`sealed:${text}`).toString('base64');
     },
     async decrypt(base64) {
@@ -169,6 +179,22 @@ async function signedIn(t, options) {
   await context.session.requestCode(EMAIL);
   await context.session.verifyCode(EMAIL, CODE);
   return context;
+}
+
+/** A promise and the function that resolves it. */
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** Lets pending callbacks run until check() holds (at most 200 turns of the event loop). */
+async function until(check) {
+  for (let turn = 0; turn < 200 && !check(); turn++)
+    await new Promise(resolve => setImmediate(resolve));
+  assert.ok(check(), 'the awaited step happened');
 }
 
 async function rejection(promise) {
@@ -285,6 +311,39 @@ describe('Feature: signing in with the code', () => {
     assert.equal(status.user, null);
     assert.equal(status.active, false);
     assert.equal(session.member(), null);
+  });
+
+  it('Scenario: Given the membership read fails once right after the code is verified, when signing in, then it is read again after a moment and the member is asked the consent question', async t => {
+    const { fake, make, logs } = setup(t);
+    const session = make({ membershipRetryMs: 5 });
+    let failures = 1;
+    fake.failures.members = () => (failures-- > 0 ? reply(503, { message: 'down' }) : null);
+    await session.requestCode(EMAIL);
+    const status = await session.verifyCode(EMAIL, CODE);
+    assert.equal(fake.calls.filter(call => call.name === 'members').length, 2);
+    assert.equal(status.state, 'signed_in');
+    assert.deepEqual(status.user, { id: ALICE, name: 'Alice', email: EMAIL });
+    assert.deepEqual(status.consent, { needed: true });
+    assert.equal(status.notice, undefined);
+    assert.match(logs[0], /trying again/);
+  });
+
+  it('Scenario: Given the membership read fails twice after the code is verified, when signing in, then it is signed in with the membership unknown, and the status says it is being checked', async t => {
+    const { fake, make } = setup(t);
+    const session = make({ membershipRetryMs: 5 });
+    fake.failures.members = () => reply(503, { message: 'down' });
+    await session.requestCode(EMAIL);
+    const status = await session.verifyCode(EMAIL, CODE);
+    assert.equal(fake.calls.filter(call => call.name === 'members').length, 2);
+    assert.equal(status.state, 'signed_in');
+    assert.equal(status.user, null);
+    assert.equal(status.active, false);
+    assert.equal(status.notice, NOTICES.checking);
+    assert.equal(NOTICES.checking, 'Checking your membership of the library…');
+    delete fake.failures.members;
+    await session.checkMembership();
+    assert.equal(session.status().notice, undefined);
+    assert.deepEqual(session.status().consent, { needed: true });
   });
 
   it('Scenario: Given a membership added later when membership is checked then the state flips to signed_in, and a removal flips it back', async t => {
@@ -434,6 +493,73 @@ describe('Feature: signing out', () => {
   });
 });
 
+describe('Feature: a sign-out is never undone by work still in flight', () => {
+  it('Scenario: Given a refresh whose box is still encrypting when the member signs out, then the sign-out stands in memory and on disk, and the caller waiting for a token gets signed_out', async t => {
+    const box = fakeBox();
+    const { fake, session, advance, file } = await signedIn(t, { secretBox: box });
+    // The token is still fresh, so the sign-out sends its (slow) logout without refreshing first.
+    const logout = deferred();
+    fake.delays.logout = logout.promise;
+    const signingOut = session.signOut();
+    await until(() => fake.calls.some(call => call.name === 'logout'));
+    // Meanwhile the token falls due: a publish refreshes it, and safeStorage is slow to encrypt.
+    advance(HOUR * 1000);
+    const sealed = deferred();
+    box.gate = sealed.promise;
+    const token = session.accessToken().then(
+      value => ({ value }),
+      error => ({ error }),
+    );
+    await until(() => box.waiting > 0);
+    logout.resolve();
+    assert.equal((await signingOut).state, 'signed_out');
+    sealed.resolve();
+    const { value, error } = await token;
+    assert.equal(value, undefined);
+    assert.equal(error.code, 'signed_out');
+    assert.equal(session.status().state, 'signed_out');
+    assert.equal(saved(file).session, null);
+    assert.equal(session.member(), null);
+    await rejection(session.accessToken());
+  });
+
+  it('Scenario: Given a refresh in flight when settle() is awaited then it resolves only once the rotated pair is saved', async t => {
+    const { fake, session, advance, file } = await signedIn(t);
+    advance(HOUR * 1000);
+    const answer = deferred();
+    fake.delays.token = answer.promise;
+    const pending = session.accessToken();
+    await until(() => fake.calls.some(call => call.name === 'token'));
+    let settled = false;
+    const settling = session.settle().then(() => {
+      settled = true;
+    });
+    for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    answer.resolve();
+    await settling;
+    assert.equal(saved(file).session.refreshToken, 'refresh-2');
+    assert.equal(await pending, 'access-2');
+    // Nothing in flight: it resolves at once.
+    await session.settle();
+  });
+
+  it('Scenario: Given the session was closed and its folder removed when a refresh still in flight finishes, then the folder is not created again and the failed save is logged', async t => {
+    const { fake, session, advance, storageDir, logs } = await signedIn(t);
+    advance(HOUR * 1000);
+    const answer = deferred();
+    fake.delays.token = answer.promise;
+    const pending = session.accessToken();
+    await until(() => fake.calls.some(call => call.name === 'token'));
+    session.close();
+    fs.rmSync(storageDir, { recursive: true, force: true });
+    answer.resolve();
+    assert.equal(await pending, 'access-2');
+    assert.equal(fs.existsSync(storageDir), false);
+    assert.ok(logs.some(line => /could not be saved \(ENOENT\)/.test(line)));
+  });
+});
+
 describe('Feature: the saved file across restarts, projects and protection', () => {
   it('Scenario: Given a saved sign-in when the Workbench starts again then it is signed in with the saved token and member', async t => {
     const { make, fake } = await signedIn(t);
@@ -548,6 +674,22 @@ describe('Feature: origin, consent and the banner', () => {
     assert.equal(Object.hasOwn(status, 'consent'), false);
     session.consent(true);
     assert.equal(session.shareFrom(), 0);
+    assert.equal(make().shareFrom(), 0);
+  });
+
+  it('Scenario: Given consent was answered when it is answered again then it only widens: "only new" never moves shareFrom forward, so no report that was shared drops out', async t => {
+    const { session, clock, advance, make } = await signedIn(t);
+    session.consent(false);
+    const first = clock();
+    advance(60_000);
+    session.consent(false);
+    assert.equal(session.shareFrom(), first);
+    session.consent(true);
+    assert.equal(session.shareFrom(), 0);
+    advance(60_000);
+    const status = session.consent(false);
+    assert.equal(session.shareFrom(), 0);
+    assert.equal(status.active, true);
     assert.equal(make().shareFrom(), 0);
   });
 

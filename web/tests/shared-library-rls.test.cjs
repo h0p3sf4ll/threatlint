@@ -18,6 +18,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const model = require('../lib/data/library-model.cjs');
 const {
   publishedReport,
@@ -223,6 +225,27 @@ async function count(db, table) {
   return Number((await db.query(`SELECT count(*) AS n FROM public.${table}`)).rows[0].n);
 }
 
+const README = path.join(__dirname, '..', '..', 'deploy', 'supabase', 'README.md');
+
+/**
+ * The SQL statements of the owner's README (deploy/supabase/README.md) in the ```sql block of the
+ * section whose heading starts with heading and that contains marker, without their comments.
+ */
+function readmeStatements(heading, marker) {
+  const text = fs.readFileSync(README, 'utf8');
+  const section = text.split(/^## /m).find(part => part.startsWith(heading));
+  assert.ok(section, `README section ${heading}`);
+  const block = [...section.matchAll(/```sql\n([\s\S]*?)```/g)]
+    .map(match => match[1])
+    .find(sql => sql.includes(marker));
+  assert.ok(block, `README ${heading}: a sql block with ${marker}`);
+  return block
+    .replace(/^\s*--.*$/gm, '')
+    .split(';')
+    .map(statement => statement.trim())
+    .filter(Boolean);
+}
+
 describe('Feature: the Supabase shared library migration', { skip: SKIP }, () => {
   describe('Rule: the migration can be applied again and keeps the API roles to reading', () => {
     it('Scenario: Given a Supabase project when the migration is applied twice then every table has row security, members may only read, anon reaches nothing and the bucket is private', async t => {
@@ -270,7 +293,7 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         `SELECT has_schema_privilege('anon', 'threatlint_private', 'USAGE') AS anon,
            has_schema_privilege('authenticated', 'threatlint_private', 'USAGE') AS authenticated`,
       );
-      assert.deepEqual(schema.rows[0], { anon: false, authenticated: true });
+      assert.deepEqual(schema.rows[0], { anon: false, authenticated: false });
       const bucket = await db.query(
         'SELECT public, file_size_limit, allowed_mime_types FROM storage.buckets WHERE id = $1',
         [BUCKET],
@@ -288,6 +311,48 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       ]);
     });
 
+    it('Scenario: Given the private helpers when a member, a non-member or anon calls one directly, also one a later migration adds without revoking it, then the schema is out of reach while every policy and RPC still works', async t => {
+      const db = await supabaseDatabase(t);
+      // A helper a later migration adds and forgets to revoke: PostgreSQL grants PUBLIC EXECUTE on
+      // it, but without USAGE on the schema no API role reaches it.
+      await db.query(
+        'CREATE FUNCTION threatlint_private.later_helper() RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$ SELECT true $$',
+      );
+      const { rows } = await db.query(
+        `SELECT has_function_privilege('authenticated', 'threatlint_private.later_helper()', 'EXECUTE') AS execute`,
+      );
+      assert.deepEqual(rows[0], { execute: true });
+      for (const who of [AS_ALICE, AS_CAROL, AS_ANON])
+        for (const call of [
+          'threatlint_private.is_member()',
+          `threatlint_private.may_upload('${ALICE.id}/r1/${nextVersion()}/report.md')`,
+          'threatlint_private.later_helper()',
+        ])
+          await assert.rejects(
+            act(db, who, `SELECT ${call} AS result`),
+            error => {
+              assert.equal(error.code, '42501', error.message);
+              assert.match(error.message, /permission denied for schema threatlint_private/);
+              return true;
+            },
+            `${who.role} ${who.claims.sub || ''} ${call}`,
+          );
+      // The policies and the RPCs reach the helpers without USAGE: a member uploads, publishes,
+      // reads, sweeps and deletes.
+      const published = report();
+      assert.equal((await publish(db, AS_ALICE, published)).status, 'published');
+      assert.equal(
+        (await rpc(db, AS_BOB, 'public.threatlint_list_reports($1::jsonb)', ['{}'])).total,
+        1,
+      );
+      assert.equal((await readable(db, AS_BOB)).length, 2);
+      assert.deepEqual(await rpc(db, AS_ALICE, 'public.threatlint_stale_objects(10)'), []);
+      assert.equal(
+        (await rpc(db, AS_ALICE, 'public.threatlint_delete_report($1)', [published.id])).id,
+        published.id,
+      );
+    });
+
     it('Scenario: Given the bucket was made public and unlimited by hand when the migration is applied again then it is private with its limits', async t => {
       const db = await supabaseDatabase(t);
       await db.query(
@@ -300,6 +365,33 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         [BUCKET],
       );
       assert.deepEqual(rows, [{ public: false, file_size_limit: '33554432', types: 3 }]);
+    });
+
+    it("Scenario: Given the migrated project when the owner runs the README's checks of step 1 then they answer what the README documents", async t => {
+      const db = await supabaseDatabase(t);
+      const [bucket, grants, ...rest] = readmeStatements(
+        '1. Apply the migration',
+        'storage.buckets',
+      );
+      assert.deepEqual(rest, []);
+      assert.deepEqual((await db.query(bucket)).rows, [
+        {
+          public: false,
+          file_size_limit: '33554432',
+          allowed_mime_types: [
+            'text/markdown',
+            'application/pdf',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          ],
+        },
+      ]);
+      // "exactly three rows: authenticated, SELECT, one for each threatlint table"
+      assert.deepEqual(
+        (await db.query(grants)).rows.map(row => [row.grantee, row.table_name, row.privilege_type]),
+        TABLES.map(table => ['authenticated', table, 'SELECT']).sort((a, b) =>
+          a[1].localeCompare(b[1]),
+        ),
+      );
     });
   });
 
@@ -395,6 +487,20 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       assert.equal(await rpc(db, AS_BOB, 'public.threatlint_get_report($1)', [published.id]), null);
       assert.deepEqual(await readable(db, AS_BOB), []);
       await assert.rejects(publish(db, AS_BOB, report(), { files: false }), denied);
+    });
+
+    it('Scenario: Given Bob uploaded files when the owner removes his membership then his delete of his own files removes nothing', async t => {
+      const db = await supabaseDatabase(t);
+      const published = report();
+      await publish(db, AS_BOB, published);
+      await db.query('DELETE FROM public.threatlint_members WHERE user_id = $1', [BOB.id]);
+      const removed = await act(db, AS_BOB, 'DELETE FROM storage.objects RETURNING name');
+      assert.equal(removed.rowCount, 0);
+      const { rows } = await db.query(
+        'SELECT count(*) AS n FROM storage.objects WHERE owner_id = $1',
+        [BOB.id],
+      );
+      assert.equal(rows[0].n, '2');
     });
   });
 
@@ -509,8 +615,15 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         );
       await assert.rejects(add('Ａｌｉｃｅ'), error => error.code === '23505');
       await assert.rejects(add('ALICE'), error => error.code === '23505');
-      for (const name of ['Car‮ol', 'Carol​', ' Carol', 'Car\nol', '', 'C'.repeat(81)])
+      for (const name of ['Car\u202eol', 'Carol\u200b', ' Carol', 'Car\nol', '', 'C'.repeat(81)])
         await assert.rejects(add(name), error => error.code === '23514', JSON.stringify(name));
+      // Every invisible format character the check names, each end of its ranges included (the
+      // migration writes them as regex escapes).
+      const invisible = [0xad, 0x61c, 0x180e, 0x200b, 0x200d, 0x200f, 0x202a, 0x202e, 0x2060];
+      for (const code of invisible.concat(0x2066, 0x2069, 0xfeff, 0x7f, 0x9f)) {
+        const name = `Car${String.fromCodePoint(code)}ol`;
+        await assert.rejects(add(name), error => error.code === '23514', code.toString(16));
+      }
       await add('Carol Analyst');
       assert.equal(await count(db, 'threatlint_members'), 4);
     });
@@ -630,7 +743,11 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         [{ ...fields, sourceKind: 'avit' }, findings],
         [{ ...fields, createdAt: Date.now() + 3 * 86_400_000 }, findings],
         [{ ...fields, createdAt: 1.5 }, findings],
-        [{ ...fields, quality: { status: 'ok', issues: ['x'.repeat(270_000)] } }, findings],
+        [{ ...fields, quality: { status: 'ok', issues: ['x'.repeat(1_100_000)] } }, findings],
+        [
+          { ...fields, upload: { state: 'failed', records: [], message: 'x'.repeat(70_000) } },
+          findings,
+        ],
         [{ ...fields, upload: 'https://example.com' }, findings],
         [{ ...fields, formats: { md: true, exe: true } }, findings],
         [fields, { id: 'AR-001' }],
@@ -639,7 +756,7 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         [fields, [{ ...findings[0], id: '' }]],
         [fields, [{ ...findings[0], unverified: 'yes' }]],
         [fields, [{ ...findings[0], evidence: 'src/a.js:1' }]],
-        [fields, [{ ...findings[0], evidence: ['x'.repeat(40_000)] }]],
+        [fields, [{ ...findings[0], evidence: ['x'.repeat(140_000)] }]],
         [fields, [{ ...findings[0], body: 'x'.repeat(200_001) }]],
         [fields, [{ ...findings[0], title: { text: 'not text' } }]],
       ];
@@ -651,6 +768,75 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         );
       assert.equal(await count(db, 'threatlint_reports'), 0);
       assert.equal(await count(db, 'threatlint_findings'), 0);
+    });
+
+    it('Scenario: Given a report at every text limit of library-model.cjs in three-byte characters when it is published then it is stored, and evidence, quality notes or an upload past the byte limits are refused with a readable reason', async t => {
+      const db = await supabaseDatabase(t);
+      const wide = n => '漢'.repeat(n);
+      const maximal = report({
+        quality: {
+          status: 'needs-review',
+          issues: Array.from({ length: 200 }, () => wide(1000)),
+          note: wide(2000),
+        },
+        upload: {
+          target: 'servicenow',
+          state: 'succeeded',
+          message: wide(1000),
+          records: Array.from({ length: 50 }, (_, index) => ({
+            number: `RITM${String(index).padStart(36, '0')}`,
+            state: 'succeeded',
+            warning: wide(160),
+          })),
+          finishedAt: 1_700_000_000_000,
+        },
+        findings: [finding('AR-001', { evidence: Array.from({ length: 50 }, () => wide(500)) })],
+      });
+      const shaped = model.normalizePublishedReport(maximal);
+      const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
+      // The model keeps it all, past the byte limits the library had before (256 KiB, 16 KiB, 32 KiB).
+      assert.equal(shaped.quality.issues.length, 200);
+      assert.equal(shaped.upload.records.filter(record => record.warning).length, 50);
+      assert.equal(shaped.findings[0].evidence.length, 50);
+      assert.ok(jsonBytes(shaped.quality) > 262_144, 'quality bytes');
+      assert.ok(jsonBytes(shaped.upload) > 16_384, 'upload bytes');
+      assert.ok(jsonBytes(shaped.findings[0].evidence) > 32_768, 'evidence bytes');
+      assert.equal((await publish(db, AS_ALICE, maximal, { formats: ['md'] })).status, 'published');
+      const read = await rpc(db, AS_BOB, 'public.threatlint_get_report($1)', [maximal.id]);
+      assert.deepEqual(read.report.quality, shaped.quality);
+      assert.deepEqual(read.report.upload, shaped.upload);
+      assert.deepEqual(read.findings[0].evidence, shaped.findings[0].evidence);
+
+      const next = report();
+      await upload(db, AS_ALICE, objectName(ALICE.id, next.id, next.version));
+      const [fields, findings] = publishArguments(next, ['md']).map(text => JSON.parse(text));
+      const reasons = [
+        [
+          fields,
+          [{ ...findings[0], evidence: [wide(45_000)] }],
+          'the evidence of one of its findings is larger than the shared library accepts (128 KiB)',
+        ],
+        [
+          { ...fields, quality: { status: 'ok', issues: [wide(360_000)] } },
+          findings,
+          'its quality notes are larger than the shared library accepts (1 MiB)',
+        ],
+        [
+          { ...fields, upload: { state: 'failed', records: [], message: wide(22_000) } },
+          findings,
+          'its upload record is larger than the shared library accepts (64 KiB)',
+        ],
+      ];
+      for (const [shapedFields, list, reason] of reasons)
+        await assert.rejects(
+          rpc(db, AS_ALICE, PUBLISH, [JSON.stringify(shapedFields), JSON.stringify(list)]),
+          error => {
+            refused('library_invalid_report')(error);
+            assert.equal(error.message, `library_invalid_report: ${reason}`);
+            return true;
+          },
+        );
+      assert.equal(await count(db, 'threatlint_reports'), 1);
     });
 
     it('Scenario: Given Alice deletes her report when anyone reads it or she publishes it again then it is gone, her versions say deleted and the republish answers deleted', async t => {
@@ -689,12 +875,19 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         status: 'deleted',
         id: published.id,
       });
+      // The tombstone keeps the title, but no label, source label, workspace or agent.
       const { rows } = await db.query(
-        `SELECT summary, quality, upload, local, finding_count, deleted_by, deleted_at IS NOT NULL AS deleted
+        `SELECT title, label, source_label, workspace, agent_id, summary, quality, upload, local,
+           finding_count, deleted_by, deleted_at IS NOT NULL AS deleted
          FROM public.threatlint_reports`,
       );
       assert.deepEqual(rows, [
         {
+          title: published.title,
+          label: '',
+          source_label: '',
+          workspace: '',
+          agent_id: 'deleted',
           summary: '',
           quality: {},
           upload: null,
@@ -741,6 +934,121 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       ]);
     });
 
+    it('Scenario: Given an uploaded file when its owner, another member or an upsert changes it then only the owner changes it in place, and no upsert or rename leaves her folder or the report file names', async t => {
+      const db = await supabaseDatabase(t);
+      const version = nextVersion();
+      const own = objectName(ALICE.id, 'r1', version);
+      await upload(db, AS_ALICE, own);
+      const changed = await act(
+        db,
+        AS_ALICE,
+        `UPDATE storage.objects SET metadata = '{"size": 95, "mimetype": "text/markdown"}' WHERE name = $1`,
+        [own],
+      );
+      assert.equal(changed.rowCount, 1);
+      const foreign = await act(
+        db,
+        AS_BOB,
+        `UPDATE storage.objects SET metadata = '{"size": 1}' WHERE name = $1`,
+        [own],
+      );
+      assert.equal(foreign.rowCount, 0);
+      const upsert = (who, name) =>
+        act(
+          db,
+          who,
+          `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata) VALUES ($1, $2, $3, '{"size": 1}')
+           ON CONFLICT (bucket_id, name) DO UPDATE SET metadata = excluded.metadata, updated_at = now()`,
+          [BUCKET, name, who.claims.sub],
+        );
+      await assert.rejects(upsert(AS_BOB, own), denied);
+      for (const name of [
+        objectName(BOB.id, 'r1', version),
+        `${ALICE.id}/r1/${version}/evil.exe`,
+        `${ALICE.id}/r1/report.md`,
+      ])
+        await assert.rejects(
+          act(db, AS_ALICE, 'UPDATE storage.objects SET name = $1 WHERE name = $2', [name, own]),
+          denied,
+          name,
+        );
+      const { rows } = await db.query('SELECT name, owner_id, metadata FROM storage.objects');
+      assert.deepEqual(rows, [
+        { name: own, owner_id: ALICE.id, metadata: { size: 95, mimetype: 'text/markdown' } },
+      ]);
+    });
+
+    it('Scenario: Given Storage keeps custom object metadata when a member uploads or replaces a file then metadata is refused while none or {} is accepted, and without that column the migration still applies', async t => {
+      const db = await supabaseDatabase(t);
+      const version = nextVersion();
+      const name = format => objectName(ALICE.id, 'r1', version, format);
+      // A Storage without user_metadata: the policies are created without the clause.
+      await db.query('ALTER TABLE storage.objects DROP COLUMN IF EXISTS user_metadata CASCADE');
+      await db.migrate();
+      await upload(db, AS_ALICE, name('md'));
+      // Current Storage has the column (jsonb): the migration applied again refuses custom metadata.
+      await db.query('ALTER TABLE storage.objects ADD COLUMN user_metadata jsonb');
+      await db.migrate();
+      const put = (format, metadata) =>
+        act(
+          db,
+          AS_ALICE,
+          `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata, user_metadata)
+           VALUES ($1, $2, $3, '{"size": 90}', $4)
+           ON CONFLICT (bucket_id, name) DO UPDATE
+             SET user_metadata = excluded.user_metadata, updated_at = now()`,
+          [BUCKET, name(format), ALICE.id, metadata],
+        );
+      const PAD = JSON.stringify({ pad: 'x' });
+      await put('pdf', null);
+      await put('docx', '{}');
+      await assert.rejects(put('md', PAD), denied);
+      await put('md', '{}');
+      await assert.rejects(
+        act(db, AS_ALICE, 'UPDATE storage.objects SET user_metadata = $1 WHERE name = $2', [
+          PAD,
+          name('pdf'),
+        ]),
+        denied,
+      );
+      await db.query('DELETE FROM storage.objects');
+      await assert.rejects(put('md', PAD), denied);
+      const { rows } = await db.query('SELECT count(*) AS n FROM storage.objects');
+      assert.equal(rows[0].n, '0');
+    });
+
+    it('Scenario: Given Alice’s folder at 6100 objects or at 2 GiB + 128 MiB when she uploads then it is refused, and one object or one byte under the cap it is accepted', async t => {
+      const db = await supabaseDatabase(t);
+      const version = nextVersion();
+      await db.query(
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
+         SELECT $1, $2::text || '/seed-' || g || '/' || $3::text || '/report.md', $2::text,
+           '{"size": 1}'
+         FROM generate_series(1, 6100) g`,
+        [BUCKET, ALICE.id, version],
+      );
+      await assert.rejects(upload(db, AS_ALICE, objectName(ALICE.id, 'r1', version)), denied);
+      await db.query('DELETE FROM storage.objects WHERE name = $1', [
+        `${ALICE.id}/seed-1/${version}/report.md`,
+      ]);
+      await upload(db, AS_ALICE, objectName(ALICE.id, 'r1', version));
+      await db.query('DELETE FROM storage.objects');
+      const cap = 2 * 1024 ** 3 + 128 * 1024 ** 2;
+      await db.query(
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
+         VALUES ($1, $2, $3, jsonb_build_object('size', $4::bigint))`,
+        [BUCKET, `${ALICE.id}/seed/${version}/report.pdf`, ALICE.id, cap],
+      );
+      await assert.rejects(upload(db, AS_ALICE, objectName(ALICE.id, 'r2', version)), denied);
+      await db.query(
+        `UPDATE storage.objects SET metadata = jsonb_build_object('size', $1::bigint)`,
+        [cap - 1],
+      );
+      await upload(db, AS_ALICE, objectName(ALICE.id, 'r2', version));
+      // Bob's folder is counted on its own.
+      await upload(db, AS_BOB, objectName(BOB.id, 'r3', version));
+    });
+
     it("Scenario: Given Alice's pending, published, replaced and deleted versions when Bob reads the bucket then he reads only the current version of her live report, while Alice reads all of hers", async t => {
       const db = await supabaseDatabase(t);
       const published = report();
@@ -767,7 +1075,7 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       assert.equal((await readable(db, AS_ALICE)).length, 3);
     });
 
-    it("Scenario: Given files of replaced, deleted and refused versions when Alice asks for stale objects then she gets those older than an hour, never her current version's or Bob's", async t => {
+    it("Scenario: Given files of replaced, deleted and refused versions when Alice asks for stale objects then she gets those uploaded more than an hour ago, never a file uploaded again since, her current version's or Bob's", async t => {
       const db = await supabaseDatabase(t);
       const kept = report();
       await publish(db, AS_ALICE, kept);
@@ -781,13 +1089,31 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       await upload(db, AS_ALICE, objectName(ALICE.id, orphan.id, orphan.version));
       const recent = report();
       await upload(db, AS_ALICE, objectName(ALICE.id, recent.id, recent.version));
+      const reuploaded = report();
+      const reuploadedName = objectName(ALICE.id, reuploaded.id, reuploaded.version);
+      await upload(db, AS_ALICE, reuploadedName);
       const bobs = report();
       await publish(db, AS_BOB, bobs, { formats: ['md'] });
       await db.query('DELETE FROM public.threatlint_reports WHERE id = $1', [bobs.id]);
       await db.query(
-        `UPDATE storage.objects SET created_at = now() - interval '2 hours' WHERE name NOT LIKE $1`,
+        `UPDATE storage.objects SET created_at = now() - interval '2 hours',
+           updated_at = now() - interval '2 hours' WHERE name NOT LIKE $1`,
         [`%/${recent.id}/%`],
       );
+      // A file uploaded again (Storage's x-upsert keeps created_at and moves updated_at) is fresh: its
+      // publish may be about to commit.
+      await act(
+        db,
+        AS_ALICE,
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (bucket_id, name) DO UPDATE SET metadata = excluded.metadata, updated_at = now()`,
+        [BUCKET, reuploadedName, ALICE.id, JSON.stringify({ size: 91, mimetype: 'text/markdown' })],
+      );
+      const { rows: aged } = await db.query(
+        `SELECT created_at < now() - interval '1 hour' AS old FROM storage.objects WHERE name = $1`,
+        [reuploadedName],
+      );
+      assert.deepEqual(aged, [{ old: true }]);
       const stale = [
         objectName(ALICE.id, deleted.id, deleted.version),
         objectName(ALICE.id, orphan.id, orphan.version),
@@ -817,7 +1143,113 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       );
     }
 
-    it('Scenario: Given Alice keeps 1999 reports when two of her new reports are published at the same moment then the library lock lets exactly one in, and a new version of a held report is still published at 2000', async t => {
+    /** Rows of owner written as the project owner: n reports with bytes and findings each (ids of their own each call). */
+    async function seedRows(db, owner, n, { bytes = 100, findings = 0, deleted = false } = {}) {
+      await db.query(
+        `INSERT INTO public.threatlint_reports (id, owner_id, origin, agent_id, title, created_at,
+           version, bytes, finding_count, published_at, updated_at, deleted_at)
+         SELECT 'seed-' || $3 || '-' || g, $1::uuid, $2, 'appsec-code-reviewer', 'Seed ' || g,
+           1600000000000, $3, $4, $5, 0, 0, CASE WHEN $6 THEN 1 END
+         FROM generate_series(1, $7::integer) g`,
+        [owner.id, ORIGIN, nextVersion(), bytes, findings, deleted, n],
+      );
+    }
+
+    /** Waits until the backend pid waits for a lock. */
+    async function waitingForLock(db, pid) {
+      for (let tries = 0; tries < 100; tries++) {
+        const { rows } = await db.query(
+          'SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1',
+          [pid],
+        );
+        if (rows[0]?.wait_event_type === 'Lock') return true;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return false;
+    }
+
+    it("Scenario: Given Alice's publish holds her lock when she publishes again, or Bob publishes the id she is writing, then each wait ends after about 3 s with 55P03 (retried later, not a statement timeout), Bob's own publish never waits, and once she commits both go on", async t => {
+      const db = await supabaseDatabase(t);
+      const first = report();
+      const second = report();
+      const bobs = report();
+      for (const published of [first, second])
+        await upload(db, AS_ALICE, objectName(ALICE.id, published.id, published.version));
+      await upload(db, AS_BOB, objectName(BOB.id, bobs.id, bobs.version));
+      const contested = { ...first, version: nextVersion() };
+      const one = await session(db, AS_ALICE);
+      try {
+        const answer = await one.client.query(
+          `SELECT ${PUBLISH} AS result`,
+          publishArguments(first, ['md']),
+        );
+        assert.equal(answer.rows[0].result.status, 'published');
+        // Another member publishes while Alice's publish is open: no wait for her lock. (Under
+        // PostgREST's 8 s statement timeout, so a library-wide lock fails here instead of hanging.)
+        let started = Date.now();
+        const other = await session(db, AS_BOB);
+        try {
+          await other.client.query("SET LOCAL statement_timeout = '8s'");
+          const answer = await other.client.query(
+            `SELECT ${PUBLISH} AS result`,
+            publishArguments(bobs, ['md']),
+          );
+          assert.equal(answer.rows[0].result.status, 'published');
+          await other.end(true);
+        } finally {
+          await other.end(false).catch(() => {});
+        }
+        assert.ok(Date.now() - started < 2000, `Bob waited ${Date.now() - started} ms`);
+        // Alice's second publish, under PostgREST's 8 s statement timeout, waits for her lock.
+        const two = await session(db, AS_ALICE);
+        try {
+          await two.client.query("SET LOCAL statement_timeout = '8s'");
+          started = Date.now();
+          await assert.rejects(
+            two.client.query(`SELECT ${PUBLISH} AS result`, publishArguments(second, ['md'])),
+            error => {
+              assert.equal(error.code, '55P03', error.message);
+              return true;
+            },
+          );
+          const waited = Date.now() - started;
+          assert.ok(waited >= 2500 && waited < 7000, `waited ${waited} ms`);
+        } finally {
+          await two.end(false).catch(() => {});
+        }
+        // Bob publishing the id Alice is writing waits for her row, and is told so the same way.
+        await upload(db, AS_BOB, objectName(BOB.id, contested.id, contested.version));
+        const three = await session(db, AS_BOB);
+        try {
+          await three.client.query("SET LOCAL statement_timeout = '8s'");
+          const waiting = three.client.query(
+            `SELECT ${PUBLISH} AS result`,
+            publishArguments(contested, ['md']),
+          );
+          waiting.catch(() => {});
+          assert.ok(await waitingForLock(db, three.pid));
+          await assert.rejects(waiting, error => {
+            assert.equal(error.code, '55P03', error.message);
+            return true;
+          });
+        } finally {
+          await three.end(false).catch(() => {});
+        }
+        await one.end(true);
+      } finally {
+        await one.end(false).catch(() => {});
+      }
+      assert.equal(
+        (await rpc(db, AS_ALICE, PUBLISH, publishArguments(second, ['md']))).status,
+        'published',
+      );
+      await assert.rejects(
+        rpc(db, AS_BOB, PUBLISH, publishArguments(contested, ['md'])),
+        refused('library_owner_conflict'),
+      );
+    });
+
+    it('Scenario: Given Alice keeps 1999 reports when two of her new reports are published at the same moment then her publish lock lets exactly one in, and a new version of a held report is still published at 2000', async t => {
       const db = await supabaseDatabase(t);
       await seedReports(db, 1999);
       const first = report();
@@ -897,6 +1329,95 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       await assert.rejects(
         publish(db, AS_ALICE, grown, { formats: ['md'] }),
         refused('library_quota_exceeded:ownerBytes'),
+      );
+    });
+
+    it('Scenario: Given Alice has 19,999 rows, almost all deleted reports, when she publishes new reports then the 20,000th row is published, the next new id is refused for ownerReports naming her deleted reports, and a new version of a held report is still published', async t => {
+      const db = await supabaseDatabase(t);
+      const held = report();
+      await publish(db, AS_ALICE, held, { formats: ['md'] });
+      await seedRows(db, ALICE, 19_998, { deleted: true });
+      const latest = report();
+      assert.equal((await publish(db, AS_ALICE, latest, { formats: ['md'] })).status, 'published');
+      await assert.rejects(publish(db, AS_ALICE, report(), { formats: ['md'] }), error => {
+        refused('library_quota_exceeded:ownerReports')(error);
+        assert.match(
+          error.message,
+          /keeps 20000 reports of yours, counting the 19998 you deleted, .*Deleted reports count/,
+        );
+        return true;
+      });
+      const updated = { ...held, version: nextVersion() };
+      assert.equal((await publish(db, AS_ALICE, updated, { formats: ['md'] })).status, 'published');
+      // Bob, with rows of his own only, still publishes.
+      assert.equal((await publish(db, AS_BOB, report(), { formats: ['md'] })).status, 'published');
+      // Once the library owner purges deleted reports older than 180 days (README step 7), Alice
+      // publishes again; a report deleted today stays a tombstone.
+      const [purge, ...rest] = readmeStatements('7. ', 'delete from public.threatlint_reports');
+      assert.deepEqual(rest, []);
+      await db.query(
+        'UPDATE public.threatlint_reports SET deleted_at = 1 WHERE deleted_at IS NOT NULL',
+      );
+      await rpc(db, AS_ALICE, 'public.threatlint_delete_report($1)', [latest.id]);
+      assert.equal((await db.query(purge)).rowCount, 19_998);
+      assert.deepEqual(
+        (await db.query('SELECT id FROM public.threatlint_reports WHERE deleted_at IS NOT NULL'))
+          .rows,
+        [{ id: latest.id }],
+      );
+      assert.equal(
+        (await publish(db, AS_ALICE, report(), { formats: ['md'] })).status,
+        'published',
+      );
+    });
+
+    it('Scenario: Given the library one report short of 20,000 when Bob and then Alice publish new reports then Bob is published and Alice is refused for scopeReports', async t => {
+      const db = await supabaseDatabase(t);
+      await seedRows(db, CAROL, 19_999);
+      assert.equal((await publish(db, AS_BOB, report(), { formats: ['md'] })).status, 'published');
+      await assert.rejects(
+        publish(db, AS_ALICE, report(), { formats: ['md'] }),
+        refused('library_quota_exceeded:scopeReports'),
+      );
+    });
+
+    it('Scenario: Given Alice two findings short of 100,000 when she publishes two new reports of two findings then the first is published and the second refused for ownerFindings', async t => {
+      const db = await supabaseDatabase(t);
+      await seedRows(db, ALICE, 19, { findings: 5000 });
+      await seedRows(db, ALICE, 1, { findings: 4998 });
+      assert.equal(
+        (await publish(db, AS_ALICE, report(), { formats: ['md'] })).status,
+        'published',
+      );
+      await assert.rejects(
+        publish(db, AS_ALICE, report(), { formats: ['md'] }),
+        refused('library_quota_exceeded:ownerFindings'),
+      );
+    });
+
+    it('Scenario: Given the library two findings short of 500,000 when Bob and then Alice publish two findings each then Bob is published and Alice is refused for scopeFindings', async t => {
+      const db = await supabaseDatabase(t);
+      await seedRows(db, CAROL, 99, { findings: 5000 });
+      await seedRows(db, CAROL, 1, { findings: 4998 });
+      assert.equal((await publish(db, AS_BOB, report(), { formats: ['md'] })).status, 'published');
+      await assert.rejects(
+        publish(db, AS_ALICE, report(), { formats: ['md'] }),
+        refused('library_quota_exceeded:scopeFindings'),
+      );
+    });
+
+    it('Scenario: Given the library 1 MiB short of 20 GiB when Bob publishes then he is published, and at 20 GiB Alice is refused for scopeBytes', async t => {
+      const db = await supabaseDatabase(t);
+      const limit = 20 * 1024 ** 3;
+      await seedRows(db, CAROL, 1, { bytes: limit - 1024 ** 2 });
+      assert.equal((await publish(db, AS_BOB, report(), { formats: ['md'] })).status, 'published');
+      await db.query('UPDATE public.threatlint_reports SET bytes = $1 WHERE owner_id = $2', [
+        limit - 10,
+        CAROL.id,
+      ]);
+      await assert.rejects(
+        publish(db, AS_ALICE, report(), { formats: ['md'] }),
+        refused('library_quota_exceeded:scopeBytes'),
       );
     });
   });

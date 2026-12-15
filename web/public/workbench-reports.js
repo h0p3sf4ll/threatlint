@@ -117,8 +117,11 @@
     // The viewer's own reports the shared library refused or could not take: [{ id, title, reason }].
     unpublished: [],
     // What the server says about where the list came from (the reports answer's notice): a desktop
-    // signed in to a team library that could not reach it answers from this computer and says so.
+    // signed in to a team library that could not reach it answers from this computer and says so,
+    // as it does for a member it signed out, or whose earlier reports it does not list.
     notice: '',
+    // The same from the findings answer, shown in the Findings section.
+    findingsNotice: '',
     facets: null,
     facetsSequence: 0,
     facetsPending: null,
@@ -240,9 +243,18 @@
     return el('span', `severity-badge severity-${known}`, text(severity) || 'UNSPECIFIED');
   }
 
-  /** The owner line of a library report in web mode: the owner's name and, when it is the viewer, Yours. */
+  /**
+   * The owner line of a library report in a shared library: the owner's name and, when it is the
+   * viewer, Yours. A report of the viewer's own that names no owner (a desktop answered from this
+   * computer after the library signed it out) carries the viewer's name (else "You"), never
+   * "Unknown owner".
+   */
   function ownerNodes(report) {
-    const name = text(report?.owner?.name) || 'Unknown owner';
+    const name =
+      text(report?.owner?.name) ||
+      (report?.mine === true
+        ? text(profile?.user?.name) || text(profile?.user?.displayName) || 'You'
+        : 'Unknown owner');
     const nodes = [el('span', 'library-owner', name)];
     if (report?.mine === true) nodes.push(el('span', 'library-yours', 'Yours'));
     return nodes;
@@ -460,6 +472,9 @@
     unique: false,
     url: (offset, limit) => query('/api/library/findings', { ...findingFilters(), offset, limit }),
     render: options => renderFindingsTable(options),
+    received: page => {
+      library.findingsNotice = clip(text(page.notice), UNPUBLISHED_REASON_MAX);
+    },
     status: 'findings-status',
     refresh: 'findings-refresh',
     regions: ['findings-rows', 'findings-empty', 'findings-more', 'findings-refresh'],
@@ -709,6 +724,7 @@
     const list = library.findings;
     applyMode();
     renderListStatus(FINDINGS);
+    renderFindingsNotice();
     if (quiet) return;
     const rows = list.items.map(findingRow);
     $('findings-rows').replaceChildren(...rows);
@@ -827,7 +843,9 @@
       return;
     }
     try {
-      await openReportUrl(url, { findingId: text(finding.id) });
+      await openLibraryUrl(url, finding?.reportId || finding?.report?.id, {
+        findingId: text(finding.id),
+      });
     } catch (error) {
       toast(error.message, true);
     }
@@ -906,6 +924,16 @@
     const notice = shared() ? library.notice : '';
     if ($('library-notice').textContent !== notice) $('library-notice').textContent = notice;
     $('library-notice').hidden = !notice;
+  }
+
+  /**
+   * In a shared library, the findings answer's notice (the desktop showing this computer's findings,
+   * and why), as the Report library shows its own: a findings-only reload says it too.
+   */
+  function renderFindingsNotice() {
+    const notice = shared() ? library.findingsNotice : '';
+    if ($('findings-notice').textContent !== notice) $('findings-notice').textContent = notice;
+    $('findings-notice').hidden = !notice;
   }
 
   /** A report card's Read report button: its first. */
@@ -1046,7 +1074,7 @@
         'button primary small-button',
         () => {
           const url = readerUrl(report.previewUrl) || libraryReaderUrl(report.id);
-          openReportUrl(url).catch(error => toast(error.message, true));
+          openLibraryUrl(url, report.id).catch(error => toast(error.message, true));
         },
         `Read report: ${title}`,
       ),
@@ -1109,9 +1137,14 @@
       : shared() && !web()
         ? ' Every member of your team’s library loses access to it.'
         : '';
+    // A desktop with a team library it is not signed in to deletes only this computer's copy.
+    const away =
+      !shared() && profile?.sharedLibrary?.configured === true
+        ? ' If you shared it with your team library, it stays there until you sign in and delete it in the Report library.'
+        : '';
     if (
       !window.confirm(
-        `Delete "${title}" from the report library?${owner}${audience} Downloaded copies and tracker attachments will remain.`,
+        `Delete "${title}" from the report library?${owner}${audience} Downloaded copies and tracker attachments will remain.${away}`,
       )
     )
       return;
@@ -1214,6 +1247,20 @@
   async function openReportUrl(url, options) {
     const report = await request(url);
     openReport(report, options);
+  }
+  /**
+   * Opens a library report or finding by its reader URL. When that is this Workbench's saved copy
+   * (/api/report/…) and the copy is gone (404: deleted here after the list loaded, or a shared
+   * report whose copy on this computer was deleted while signed out), the library's copy opens.
+   */
+  async function openLibraryUrl(url, reportId, options) {
+    try {
+      await openReportUrl(url, options);
+    } catch (error) {
+      const id = reportIdFrom(reportId);
+      if (error?.status !== 404 || !url.startsWith('/api/report/') || !id) throw error;
+      await openReportUrl(libraryReaderUrl(id), options);
+    }
   }
   async function openExample() {
     try {

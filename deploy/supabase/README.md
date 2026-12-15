@@ -140,7 +140,9 @@ Delete the membership. It takes effect on the member's very next request:
 delete from public.threatlint_members where email = 'alice@example.com';
 ```
 
-After that, the member reads nothing, publishes nothing, and downloads nothing. Their Workbench may keep a refresh token, and Supabase refresh tokens never expire, but every table, function and file checks the membership on each request. Threatlint never creates signed URLs: every download goes through the authenticated Storage endpoint, which applies the bucket's policies.
+After that, the member reads nothing, publishes nothing, and downloads nothing through Threatlint or the API. Their Workbench may keep a refresh token, and Supabase refresh tokens never expire, but every table, function and file checks the membership on each request.
+
+Threatlint itself never creates signed URLs; every download goes through the authenticated Storage endpoint, which applies the bucket's policies. A member can still create signed URLs by calling the Storage API directly with their own sign-in, for any file they can read. Such a URL works without a sign-in until it expires or the file is deleted, even after you remove them. It reaches only files they could already download. If that matters, delete those files, or have the reports republished so their old files are removed.
 
 Their reports stay in the library under their name until you remove them. To remove the account and its reports as well:
 
@@ -177,7 +179,22 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
 - **Publishable key:** to rotate it, create a new one in Project Settings → API Keys, distribute it, then delete the old one. Members stay signed in.
 - **Project URL:** a change of project signs every Workbench out. A member's answer about sharing existing reports is asked again for the new project.
 - **Refresh tokens:** they never expire. Deleting the membership (step 5) is the kill switch. Banning or deleting the user ends the session itself.
-- **Backups:** deleting a report removes its findings, texts and files at once. The tombstone row keeps only the id, title, owner and times. Supabase's database backups (and point-in-time recovery, if enabled) still hold the deleted text for their retention period. Tell members so; the Workbench's Settings and banner say it too.
+- **Backups:** deleting a report removes its findings, texts and files at once. The tombstone row keeps the id, owner, title, source kind, installation id, version, formats and times, so a republish of the same id is answered "deleted"; its label, source label, workspace and agent are cleared. Supabase's database backups (and point-in-time recovery, if enabled) still hold the deleted text for their retention period. Tell members so; the Workbench's Settings (**Settings → General → Team library**) and banner say it too.
+- **Deleted reports:** tombstones stay until you purge them. They count against no quota but one: a member may have at most 20,000 rows, live and deleted, so a member who keeps publishing and deleting reports is eventually refused new ones, with a message that names their deleted reports. Purge tombstones older than 180 days (or remove one: add `and id = '<id>'`):
+
+  ```sql
+  delete from public.threatlint_reports
+  where deleted_at < (extract(epoch from now() - interval '180 days') * 1000);
+  ```
+
+  A Workbench that still holds a purged report on its computer can publish it again, as a new report.
+- **Time limits:** each function sets `statement_timeout = '25s'`. PostgREST 12 and later, as Supabase runs it, apply that to the request; called any other way, the caller's own timeout applies (Supabase's default for `authenticated` is 8 s). A member's publishes run one at a time: a publish that waits more than 3 s for the member's other publish (or for a report id another member is writing) stops with SQLSTATE 55P03, and one that runs past the time limit stops with 57014. Either is tried again on a later sync, never refused. To give every Data API request more time, set it on the role; this applies to the whole project:
+
+  ```sql
+  alter role authenticated set statement_timeout = '25s';
+  notify pgrst, 'reload config';
+  ```
+
 - **Quotas**, the same as the web gateway's (`library-model.cjs` QUOTAS):
 
   | Scope | Reports | Bytes (files plus report and finding text) | Findings |
@@ -185,13 +202,15 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
   | One member | 2,000 | 2 GiB | 100,000 |
   | The whole library | 20,000 | 20 GiB | 500,000 |
 
-  A report has at most 5,000 findings and 32 MiB a file. A new version of a report already in the library is refused only if it grows past a quota. Your Supabase plan's database and storage limits apply as well. Find the largest owners with:
+  A report has at most 5,000 findings and 32 MiB a file. A new version of a report already in the library is refused only if it grows past a quota. A member's own quotas are exact. The library's are approximate: two members publishing at the same moment are each checked without the other's report, so the library can pass a quota by about one report per member publishing at once. Your Supabase plan's database and storage limits apply as well. Find the largest owners with:
 
   ```sql
   select m.display_name, count(*) as reports, pg_size_pretty(sum(r.bytes)) as size
   from public.threatlint_reports r left join public.threatlint_members m on m.user_id = r.owner_id
   where r.deleted_at is null group by m.display_name order by sum(r.bytes) desc;
   ```
+
+- **Storage:** the bucket checks its own caps, separately from the quotas above: each member's folder holds fewer than 6,100 files and less than 2 GiB + 128 MiB, counting replaced and refused files until a member's Workbench cleans them up, an hour or more after their upload. These caps are approximate under concurrent uploads: uploads of one member that run at the same moment are checked together and can pass a cap by their number times 32 MiB, after which further uploads are refused. Uploads still in progress (resumable or S3 multipart uploads) are not counted at all. A file with custom metadata (Storage's `x-metadata`) is refused, because nothing would count it. If you do not use Storage's S3 protocol, turn it off in the project's Storage settings (S3 connection).
 
 ## Troubleshooting
 
@@ -203,3 +222,4 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
 | "Too many requests" | Supabase's Auth rate limits: wait, or raise the email limit with custom SMTP (step 0). |
 | "… you are not a member of this library yet" | The user exists but has no `threatlint_members` row: step 3, item 2. |
 | A report stays unpublished with a quota message | The member or library is at a quota (step 7): delete reports that are no longer needed. |
+| "… counting the … you deleted" | The member has 20,000 rows with their deleted reports: purge old deleted reports (step 7, Deleted reports). |

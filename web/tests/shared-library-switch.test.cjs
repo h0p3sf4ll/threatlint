@@ -17,7 +17,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('../lib/http.cjs');
 const { SupabaseError } = require('../lib/shared-library/client.cjs');
-const { createLibrarySwitch, OFFLINE_NOTICE } = require('../lib/shared-library/switch.cjs');
+const {
+  createLibrarySwitch,
+  OFFLINE_NOTICE,
+  OFFLINE_ELSEWHERE,
+  SIGNED_OUT_NOTICE,
+  unsharedNotice,
+} = require('../lib/shared-library/switch.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { fakeSupabase, ALICE, BOB, CODE, PROJECT_ENV } = require('./helpers/supabase-fake.cjs');
 
@@ -60,6 +66,7 @@ function fakeLocal() {
     },
     file: (id, format) => {
       calls.push(['file', id, format]);
+      if (id !== REPORT_ID) throw new HttpError('Report not found in the library', 404);
       return { path: '/saved/report.md', contentType: 'text/markdown', filename: 'Local.md' };
     },
     remove: id => {
@@ -70,9 +77,14 @@ function fakeLocal() {
   };
 }
 
-/** The shared side: answers[name] is a value or a function; a thrown error is thrown. */
-function fakeShared({ active = true, answers = {} } = {}) {
+/**
+ * The shared side: answers[name] is a value or a function; a thrown error is thrown. state.active,
+ * state.notice and state.unshared can change during a scenario (notice and unshared are left out of
+ * the stand-in when not given, as an older shared side has neither).
+ */
+function fakeShared({ active = true, answers = {}, notice, unshared } = {}) {
   const calls = [];
+  const state = { active, notice, unshared };
   const answer = async (name, ...args) => {
     calls.push([name, ...args]);
     const value = answers[name];
@@ -80,7 +92,10 @@ function fakeShared({ active = true, answers = {} } = {}) {
   };
   return {
     calls,
-    active: () => active,
+    state,
+    active: () => state.active,
+    ...(notice === undefined ? {} : { notice: () => state.notice }),
+    ...(unshared === undefined ? {} : { unshared: () => state.unshared }),
     user: () => ({ id: ALICE.id, name: ALICE.name, email: ALICE.email }),
     viewer: () => ({ id: ALICE.id, origin: ORIGIN }),
     repository: {
@@ -259,6 +274,151 @@ describe('Feature: an unreachable project falls back to this computer', () => {
   });
 });
 
+describe('Feature: offline, a report this computer does not hold is unavailable, not unknown', () => {
+  it('Scenario: Given the project cannot be reached, when the reader and a download of another member’s report are asked, then each answers 503 library_unavailable saying it is not saved here, and the member’s own report still answers from this computer', async () => {
+    const answers = Object.fromEntries(
+      ['get', 'artifact'].map(name => [
+        name,
+        () => {
+          throw offline();
+        },
+      ]),
+    );
+    const { library } = setup({ answers });
+    for (const asked of [library.get('bobs-report'), library.file('bobs-report', 'md')]) {
+      const error = await failure(asked);
+      assert.deepEqual(
+        [error.status, error.code, error.message],
+        [503, 'library_unavailable', OFFLINE_ELSEWHERE],
+      );
+    }
+    const own = await library.get(REPORT_ID);
+    assert.deepEqual([own.id, own.notice], [REPORT_ID, OFFLINE_NOTICE]);
+    assert.equal((await library.file(REPORT_ID, 'md')).path, '/saved/report.md');
+  });
+
+  it('Scenario: Given the project cannot be reached, when a report held here lacks the asked format, then that 404 passes through unchanged', async () => {
+    const { local, library } = setup({
+      answers: {
+        artifact: () => {
+          throw offline();
+        },
+      },
+    });
+    local.file = () => {
+      throw new HttpError('This report has no Word version', 404);
+    };
+    const error = await failure(library.file(REPORT_ID, 'docx'));
+    assert.deepEqual([error.status, error.message], [404, 'This report has no Word version']);
+  });
+});
+
+describe('Feature: a member signed out by the project is told so', () => {
+  const signedOut = () =>
+    new SupabaseError('unavailable', 'signed_out', 'Not signed in to the shared library');
+
+  it('Scenario: Given an active member whose refresh the project refuses during a read, when the library is read then and again later, then each answer comes from this computer with the signed-out notice', async () => {
+    const harness = setup({ notice: '' });
+    const { shared, library } = harness;
+    const end = () => {
+      shared.state.active = false;
+      shared.state.notice = 'Signed out: sign in again.';
+      throw signedOut();
+    };
+    shared.repository.list = end;
+    const listed = await library.list({});
+    assert.equal(listed.notice, SIGNED_OUT_NOTICE);
+    assert.deepEqual(
+      listed.reports.map(report => [report.id, report.owner, report.mine]),
+      [[REPORT_ID, null, true]],
+      'as for a member who is not signed in',
+    );
+    for (const answer of [
+      await library.list({}),
+      await library.findings({}),
+      await library.facets(),
+      await library.get(REPORT_ID),
+    ])
+      assert.equal(answer.notice, SIGNED_OUT_NOTICE);
+    assert.equal((await library.file(REPORT_ID, 'md')).path, '/saved/report.md');
+  });
+
+  it('Scenario: Given a member who signed out themselves or never signed in, when the library is read, then the local answers carry no notice', async () => {
+    for (const options of [{ active: false, notice: '' }, { active: false }]) {
+      const { library } = setup(options);
+      for (const answer of [
+        await library.list({}),
+        await library.findings({}),
+        await library.facets(),
+        await library.get(REPORT_ID),
+      ])
+        assert.equal(answer.notice, undefined);
+    }
+  });
+
+  it('Scenario: Given a member who stops being active during a read without a notice (the membership is gone), when the reports are listed, then this computer answers without a notice', async () => {
+    const { shared, library } = setup({ notice: '' });
+    shared.repository.list = () => {
+      shared.state.active = false;
+      throw new SupabaseError('unavailable', 'not_member', 'Not a member');
+    };
+    const listed = await library.list({});
+    assert.equal(listed.notice, undefined);
+    assert.equal(listed.reports[0].owner, null);
+  });
+
+  it('Scenario: Given a token or permission refusal while the member still counts as active, when the library is read, then this computer answers with the offline notice (the policy is pinned)', async () => {
+    for (const kind of ['unauthorized', 'forbidden']) {
+      const { library, logs } = setup({
+        answers: {
+          list: () => {
+            throw new SupabaseError(kind, 'refused_token', 'refused');
+          },
+        },
+      });
+      const listed = await library.list({});
+      assert.equal(listed.notice, OFFLINE_NOTICE, kind);
+      assert.deepEqual(listed.reports[0].owner, { id: ALICE.id, name: ALICE.name });
+      assert.match(logs.join('\n'), new RegExp(`answering from this computer \\(${kind} `));
+    }
+  });
+});
+
+describe('Feature: reports saved before signing in that are not shared are explained', () => {
+  it('Scenario: Given three reports saved here are not shared, when the reports and findings are listed, then each shared answer says so; with none left unshared, no notice', async () => {
+    const answers = {
+      list: { reports: [{ id: 'shared-1' }], total: 1, offset: 0, limit: 50 },
+      findings: { findings: [], total: 0, offset: 0, limit: 50 },
+      holds: true,
+    };
+    const { shared, library } = setup({ answers, unshared: 3 });
+    const expected = unsharedNotice(3);
+    assert.match(expected, /^3 reports saved on this computer before you signed in are not shared/);
+    assert.match(expected, /Settings → General → Team library\.$/);
+    assert.equal((await library.list({})).notice, expected);
+    assert.equal((await library.findings({})).notice, expected);
+    assert.match(
+      unsharedNotice(1),
+      /^1 report saved on this computer before you signed in is not shared, so it is not listed here\. Sign out to see it/,
+    );
+    shared.state.unshared = 0;
+    assert.equal((await library.list({})).notice, undefined);
+    assert.equal((await library.findings({})).notice, undefined);
+  });
+
+  it('Scenario: Given reports not shared, when the project cannot be reached, then the answer keeps the offline notice', async () => {
+    const { library } = setup({
+      unshared: 2,
+      answers: {
+        list: () => {
+          throw offline();
+        },
+      },
+    });
+    assert.equal((await library.list({})).notice, OFFLINE_NOTICE);
+  });
+});
+
 describe('Feature: only the owner deletes a shared report', () => {
   it('Scenario: Given another member’s report, when it is deleted, then the 403 passes through', async () => {
     const { local, library } = setup({
@@ -401,6 +561,42 @@ describe('Feature: a signed-in Workbench answers the library from the team libra
     assert.equal(fs.existsSync(report.mdPath), false);
     const listed = await harness.api('/api/library/reports');
     assert.equal(listed.body.total, 0);
+  });
+
+  it('Scenario: Given the member’s published report deleted on this computer only, when the reports, the findings and the reader are asked, then it opens from the team library, unlinked from this computer', async t => {
+    const { harness, project } = await signedInWorkbench(t);
+    const report = await saveReport(harness, 'Kept in the team library');
+    const listed = await harness.api('/api/library/reports');
+    const linked = listed.body.reports.find(item => item.id === report.id);
+    assert.equal(linked.sessionId, report.sessionId, 'linked while this computer holds it');
+    assert.match(linked.previewUrl, /^\/api\/report\//);
+    const removed = await harness.request(
+      'DELETE',
+      `/api/session/${report.sessionId}/reports/${report.id}`,
+    );
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.ok(project.reports.get(report.id), 'still in the team library');
+    const library = `/api/library/reports/${encodeURIComponent(report.id)}`;
+
+    const again = await harness.api('/api/library/reports');
+    const detached = again.body.reports.find(item => item.id === report.id);
+    assert.deepEqual(
+      [detached.mine, detached.previewUrl, detached.sessionId],
+      [true, library, null],
+    );
+    const findings = await harness.api('/api/library/findings');
+    assert.deepEqual(
+      findings.body.findings.map(item => [
+        item.reportId,
+        item.report.previewUrl,
+        item.report.sessionId,
+      ]),
+      [[report.id, library, undefined]],
+    );
+    const reader = await harness.api(library);
+    assert.equal(reader.status, 200, JSON.stringify(reader.body));
+    assert.deepEqual([reader.body.previewUrl, reader.body.sessionId], [library, null]);
+    assert.equal(reader.body.markdown, THREAT_MODEL);
   });
 
   it('Scenario: Given the project goes offline, when the library is read and a report deleted, then this computer’s reports answer with the notice and the delete is 503', async t => {

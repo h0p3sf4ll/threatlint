@@ -20,6 +20,9 @@ const KEY = 'sb_publishable_example';
 const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlLXRva2Vu';
 const UID = '11111111-1111-4111-8111-111111111111';
 const NAME = `${UID}/report-1/0123456789abcdef01234567/report.md`;
+/** The migration's own text of the ownerReports refusal (it starts with 'Not published:'). */
+const OWNER_REPORTS_TEXT =
+  'Not published: you already keep 2000 reports in the library, the most one member may keep. Delete reports you no longer need from the Report library.';
 
 /** A fetch fake: answer(url, init) returns a Response (or throws); every call is recorded. */
 function fakeFetch(answer = () => json(200, {})) {
@@ -216,8 +219,88 @@ describe('Feature: Storage objects of the threatlint-reports bucket', () => {
   });
 });
 
+describe('Feature: a remote procedure gets the time to send its body', () => {
+  /** A fetch that answers after ms (mocked time), or fails when the request is aborted first. */
+  const answerAfter = ms => (_url, init) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(json(200, { status: 'published' })), ms);
+      init.signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new Error('aborted'));
+      });
+    });
+
+  /** Lets the promise callbacks of a fired (mocked) timer run; setImmediate is not mocked. */
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
+  it('Scenario: Given a publish whose body is 300 KiB, when the database answers after 32 s, then it succeeds, because it waits the base 30 s plus 3 s', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { supabase } = client(answerAfter(32_000), { timeoutMs: 30_000 });
+    const findings = [{ body: 'x'.repeat(300 * 1024) }];
+    let settled = null;
+    const pending = supabase
+      .rpc(
+        'threatlint_publish_report',
+        { p_report: { id: 'r1' }, p_findings: findings },
+        {
+          token: TOKEN,
+        },
+      )
+      .then(
+        answer => (settled = { answer }),
+        error => (settled = { error }),
+      );
+    await settle();
+    t.mock.timers.tick(32_000);
+    await settle();
+    await settle();
+    assert.ok(settled, 'the publish settled');
+    assert.equal(settled.error, undefined, String(settled.error));
+    assert.deepEqual(settled.answer, { status: 'published' });
+    await pending;
+  });
+
+  it('Scenario: Given a small body, when the database never answers, then it is unavailable (timeout) after the base 30 s plus 1 s for its first 128 KiB', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { supabase } = client(answerAfter(10 * 60_000), { timeoutMs: 30_000 });
+    let settled = null;
+    supabase
+      .rpc('threatlint_publish_report', { p_report: { id: 'r1' } }, { token: TOKEN })
+      .catch(error => (settled = error));
+    await settle();
+    t.mock.timers.tick(31_000 - 1);
+    await settle();
+    assert.equal(settled, null);
+    t.mock.timers.tick(1);
+    await settle();
+    await settle();
+    assert.ok(settled, 'the publish timed out');
+    assert.equal(settled.kind, 'unavailable');
+    assert.equal(settled.code, 'timeout');
+  });
+});
+
 describe('Feature: every failure is a SupabaseError of the kind its caller acts on', () => {
-  const storage = (statusCode, error, message = 'refused') =>
+  /** The error field Storage sends beside each code (its error handler: error.error || code). */
+  const STORAGE_ERRORS = {
+    InvalidJWT: 'InvalidJWT',
+    AccessDenied: 'Unauthorized',
+    NoSuchKey: 'not_found',
+    EntityTooLarge: 'Payload too large',
+    InvalidMimeType: 'invalid_mime_type',
+    InvalidKey: 'InvalidKey',
+    SlowDown: 'too_many_connections',
+  };
+  /** A Storage error as Storage sends it: HTTP 400 (429 for SlowDown), the real status in the body. */
+  const storage = (statusCode, code, message = 'refused') =>
+    json(code === 'SlowDown' ? 429 : 400, {
+      statusCode,
+      code,
+      error: STORAGE_ERRORS[code] ?? code,
+      message,
+    });
+  /** The older Storage body: no code, the name (or a status) in error. */
+  const legacyStorage = (statusCode, error, message = 'refused') =>
     json(400, { statusCode, error, message });
   const cases = [
     // [title, call, answer, kind, code]
@@ -258,16 +341,16 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
       '42501',
     ],
     [
-      'Storage AccessDenied',
+      'Storage AccessDenied (row level security)',
       'upload',
-      () => storage('400', 'AccessDenied'),
+      () => storage('403', 'AccessDenied', 'new row violates row-level security policy'),
       'forbidden',
       'AccessDenied',
     ],
     [
-      'Storage RLS as body statusCode 403',
+      'Storage RLS as a legacy body without a code',
       'upload',
-      () => storage('403', 'Unauthorized', 'new row violates row-level security policy'),
+      () => legacyStorage('403', 'Unauthorized', 'new row violates row-level security policy'),
       'forbidden',
       'Unauthorized',
     ],
@@ -288,7 +371,7 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
       () =>
         json(400, {
           code: 'P0001',
-          message: 'library_quota_exceeded:ownerReports: You have 2000 reports',
+          message: `library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`,
         }),
       'refused',
       'library_quota_exceeded:ownerReports',
@@ -315,11 +398,18 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
       '22P02',
     ],
     [
-      '57014 statement timeout as 500',
+      '57014 statement timeout as 500 (retried, never refused)',
       'rpc',
       () => json(500, { code: '57014', message: 'canceling statement due to statement timeout' }),
-      'refused',
+      'unavailable',
       '57014',
+    ],
+    [
+      '55P03 lock timeout as 500 (retried, never refused)',
+      'rpc',
+      () => json(500, { code: '55P03', message: 'canceling statement due to lock timeout' }),
+      'unavailable',
+      '55P03',
     ],
     [
       'Storage EntityTooLarge',
@@ -351,9 +441,9 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
       'NoSuchKey',
     ],
     [
-      'Storage body statusCode 404',
+      'Storage legacy body statusCode 404 without a code',
       'download',
-      () => storage('404', 'not_found', 'Object not found'),
+      () => legacyStorage('404', 'not_found', 'Object not found'),
       'not_found',
       'not_found',
     ],
@@ -509,6 +599,19 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
     assert.equal(error.status, 400);
   });
 
+  it('Scenario: Given the migration’s quota refusal when read then it keeps its quota name and the migration’s own sentence as the message', async () => {
+    const { supabase } = client(() =>
+      json(400, {
+        code: 'P0001',
+        message: `library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`,
+      }),
+    );
+    const error = await failure(supabase.rpc('threatlint_publish_report', {}, { token: TOKEN }));
+    assert.equal(error.kind, 'refused');
+    assert.equal(error.code, 'library_quota_exceeded:ownerReports');
+    assert.equal(error.message, OWNER_REPORTS_TEXT);
+  });
+
   it('Scenario: Given not_member raised with 42501 when read then it is forbidden with the code not_member', async () => {
     const { supabase } = client(() =>
       json(403, { code: '42501', message: 'not_member: You are not a member of this library' }),
@@ -573,5 +676,160 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
     const error = await failure(supabase.rpc('threatlint_publish_report', {}, { token: TOKEN }));
     assert.equal(error.message.includes(TOKEN), false);
     assert.equal(error.code, 'library_invalid_report');
+  });
+});
+
+describe('Feature: the shared fake project answers as the real services do', () => {
+  const {
+    fakeSupabase,
+    refusal,
+    ALICE,
+    BOB,
+    CODE,
+    PROJECT_URL,
+  } = require('./helpers/supabase-fake.cjs');
+  const OUTSIDER = Object.freeze({
+    id: '33333333-3333-4333-8333-333333333333',
+    name: 'Carol',
+    email: 'carol@example.com',
+  });
+  const VERSION = '0123456789abcdef01234567';
+
+  /** The fake, a client over it, raw(path, init) for its bare answers, and a member's token. */
+  async function project() {
+    const fake = fakeSupabase({ users: [OUTSIDER] });
+    const supabase = createSupabaseClient({
+      url: PROJECT_URL,
+      key: KEY,
+      fetchImpl: fake.fetchImpl,
+    });
+    const raw = async (path, init = {}) => {
+      const answer = await fake.fetchImpl(`${PROJECT_URL}${path}`, { method: 'GET', ...init });
+      return { status: answer.status, headers: answer.headers, body: await answer.json() };
+    };
+    const tokenOf = async email =>
+      (await supabase.auth('/verify', { json: { type: 'email', email, token: CODE } })).json
+        .access_token;
+    return { fake, supabase, raw, tokenOf, alice: await tokenOf(ALICE.email) };
+  }
+
+  it('Scenario: Given GoTrue refusals, when they are answered, then each is { code, message } with the x-sb-error-code header (no legacy msg)', async () => {
+    const { raw, supabase } = await project();
+    for (const [path, json, status, code] of [
+      ['/auth/v1/otp', { email: 'nobody@example.com' }, 422, 'otp_disabled'],
+      ['/auth/v1/verify', { email: ALICE.email, token: '00000000' }, 403, 'otp_expired'],
+      [
+        '/auth/v1/token?grant_type=refresh_token',
+        { refresh_token: 'x' },
+        400,
+        'refresh_token_not_found',
+      ],
+    ]) {
+      const answer = await raw(path, { method: 'POST', body: JSON.stringify(json) });
+      assert.equal(answer.status, status, code);
+      assert.equal(answer.body.code, code);
+      assert.equal(typeof answer.body.message, 'string');
+      assert.equal(Object.hasOwn(answer.body, 'msg'), false);
+      assert.equal(answer.headers.get('x-sb-error-code'), code);
+    }
+    const error = await failure(supabase.auth('/otp', { json: { email: 'nobody@example.com' } }));
+    assert.deepEqual([error.kind, error.code], ['auth', 'otp_disabled']);
+  });
+
+  it('Scenario: Given Storage refusals, when they are answered, then each body carries statusCode, code, error and message as Storage sends them', async () => {
+    const { raw, alice, supabase } = await project();
+    const upload = (name, token, type = 'text/markdown', headers = {}) =>
+      raw(`/storage/v1/object/${BUCKET}/${name}`, {
+        method: 'POST',
+        body: Buffer.from('# report'),
+        headers: {
+          'Content-Type': type,
+          'x-upsert': 'true',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...headers,
+        },
+      });
+    const bobs = `${BOB.id}/report-1/${VERSION}/report.md`;
+    const own = `${ALICE.id}/report-1/${VERSION}/report.md`;
+    for (const [answer, body] of [
+      [
+        await upload(bobs, alice),
+        { statusCode: '403', code: 'AccessDenied', error: 'Unauthorized' },
+      ],
+      [await upload(own, null), { statusCode: '400', code: 'InvalidJWT', error: 'InvalidJWT' }],
+      [
+        await upload(own, alice, 'text/html'),
+        { statusCode: '415', code: 'InvalidMimeType', error: 'invalid_mime_type' },
+      ],
+      [
+        await raw(`/storage/v1/object/authenticated/${BUCKET}/${own}`, {
+          headers: { Authorization: `Bearer ${alice}` },
+        }),
+        { statusCode: '404', code: 'NoSuchKey', error: 'not_found' },
+      ],
+    ]) {
+      assert.equal(answer.status, 400, body.code);
+      const { message, ...rest } = answer.body;
+      assert.deepEqual(rest, body);
+      assert.equal(typeof message, 'string');
+    }
+    assert.equal((await upload(own, alice)).status, 200);
+    const duplicate = await upload(own, alice, 'text/markdown', { 'x-upsert': 'false' });
+    assert.equal(duplicate.body.code, 'Duplicate');
+    const denied = await failure(
+      supabase.upload(bobs, Buffer.from('x'), { token: alice, contentType: 'text/markdown' }),
+    );
+    assert.deepEqual([denied.kind, denied.code], ['forbidden', 'AccessDenied']);
+    const missing = await failure(
+      supabase.download(`${ALICE.id}/report-2/${VERSION}/report.md`, { token: alice }),
+    );
+    assert.deepEqual([missing.kind, missing.code], ['not_found', 'NoSuchKey']);
+  });
+
+  it('Scenario: Given a signed-in user who is not a member, when the functions are called, then the reads answer empty objects as their SQL does and the writes raise not_member', async () => {
+    const { supabase, tokenOf } = await project();
+    const token = await tokenOf(OUTSIDER.email);
+    const call = (name, args = {}) => supabase.rpc(name, args, { token });
+    assert.deepEqual(await call('threatlint_list_reports', { p: {} }), { total: 0, items: [] });
+    assert.deepEqual(await call('threatlint_list_findings', { p: {} }), { total: 0, items: [] });
+    assert.deepEqual(await call('threatlint_facets'), { reports: [], findings: [] });
+    assert.deepEqual(await call('threatlint_my_versions'), {});
+    assert.equal(await call('threatlint_get_report', { p_id: 'report-1' }), null);
+    for (const name of [
+      'threatlint_publish_report',
+      'threatlint_delete_report',
+      'threatlint_stale_objects',
+    ]) {
+      const error = await failure(call(name));
+      assert.deepEqual([error.kind, error.code], ['forbidden', 'not_member'], name);
+    }
+  });
+
+  it('Scenario: Given a refusal injected once with the migration’s own quota text, when the publish is called twice, then the first is refused as the migration refuses it and the second runs', async () => {
+    const { fake, supabase, alice } = await project();
+    fake.refuse.rpc.threatlint_publish_report = refusal(
+      `library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`,
+    );
+    const publish = () =>
+      failure(
+        supabase.rpc(
+          'threatlint_publish_report',
+          {
+            p_report: {
+              id: 'report-1',
+              version: VERSION,
+              formats: { md: true, pdf: false, docx: false },
+            },
+            p_findings: [],
+          },
+          { token: alice },
+        ),
+      );
+    const first = await publish();
+    assert.deepEqual([first.kind, first.code], ['refused', 'library_quota_exceeded:ownerReports']);
+    assert.equal(first.message, OWNER_REPORTS_TEXT);
+    // Used once: the second call reaches the fake's publish (no Markdown was uploaded).
+    const second = await publish();
+    assert.deepEqual([second.kind, second.code], ['refused', 'library_artifact_missing']);
   });
 });
