@@ -34,6 +34,7 @@ const fs = require('node:fs');
 const { HttpError } = require('../http.cjs');
 const { createLibrarySync } = require('../gateway/library-sync.cjs');
 const { SCOPE } = require('./repository.cjs');
+const { SupabaseError } = require('./client.cjs');
 
 const ORGANIZATION = 'org_shared';
 /** The member's "worker": this Workbench. library-sync.cjs only hands it back to fetchJson/fetchBinary. */
@@ -133,10 +134,16 @@ function createSharedPublisher({
     return !closed && session.status().active === true && Boolean(session.member());
   }
 
-  /** The repository's viewer: the member and this installation. */
+  /**
+   * The repository's viewer: the member and this installation. Signed out meanwhile (a refresh the
+   * project refused ends the session in the middle of a request), it is the session's own signed_out
+   * error, as every other step of a shared call answers it.
+   */
   function viewer() {
     const member = session.member();
-    return { id: member?.id || '', origin: session.origin() };
+    if (!member?.id)
+      throw new SupabaseError('unavailable', 'signed_out', 'Not signed in to the shared library');
+    return { id: member.id, origin: session.origin() };
   }
 
   const workers = {

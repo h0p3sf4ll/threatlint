@@ -18,8 +18,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
 const model = require('../lib/data/library-model.cjs');
 const {
   publishedReport,
@@ -27,103 +25,7 @@ const {
   NO_REPORT_FILTERS,
   NO_FINDING_FILTERS,
 } = require('./helpers/library-conformance.cjs');
-
-const URL_TEXT = process.env.THREATLINT_TEST_DATABASE_URL || '';
-function loopbackUrl(text) {
-  try {
-    const url = new URL(text);
-    return (
-      ['postgres:', 'postgresql:'].includes(url.protocol) &&
-      ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
-const SKIP = loopbackUrl(URL_TEXT)
-  ? false
-  : 'set THREATLINT_TEST_DATABASE_URL to a loopback postgres:// URL to run against PostgreSQL';
-
-const MIGRATION = fs.readFileSync(
-  path.join(
-    __dirname,
-    '..',
-    '..',
-    'deploy',
-    'supabase',
-    'migrations',
-    '0001_threatlint_shared_library.sql',
-  ),
-  'utf8',
-);
-
-/** Supabase's API roles: cluster-wide, so created only when missing (a parallel run may race). */
-const ROLES = `DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-    CREATE ROLE anon NOLOGIN NOINHERIT;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    CREATE ROLE authenticated NOLOGIN NOINHERIT;
-  END IF;
-EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
-END $$`;
-
-/** The Supabase platform pieces the migration depends on, as a project has them. */
-const SUPABASE_STUB = `
-CREATE SCHEMA auth;
-CREATE TABLE auth.users (
-  id uuid PRIMARY KEY,
-  email text,
-  email_confirmed_at timestamptz,
-  encrypted_password text,
-  is_anonymous boolean NOT NULL DEFAULT false
-);
-CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
-  SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
-CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
-  SELECT nullif(auth.jwt() ->> 'sub', '')::uuid $$;
-CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$
-  SELECT auth.jwt() ->> 'role' $$;
-GRANT USAGE ON SCHEMA auth TO anon, authenticated;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA auth TO anon, authenticated;
-
-CREATE SCHEMA storage;
-CREATE TABLE storage.buckets (
-  id text PRIMARY KEY,
-  name text NOT NULL,
-  owner uuid,
-  public boolean DEFAULT false,
-  file_size_limit bigint,
-  allowed_mime_types text[],
-  created_at timestamptz DEFAULT now(),
-  updated_at timestamptz DEFAULT now()
-);
-CREATE TABLE storage.objects (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  bucket_id text REFERENCES storage.buckets (id),
-  name text,
-  owner_id text,
-  metadata jsonb,
-  created_at timestamptz DEFAULT now(),
-  updated_at timestamptz DEFAULT now(),
-  UNIQUE (bucket_id, name)
-);
-ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
-CREATE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE plpgsql AS $$
-DECLARE _parts text[];
-BEGIN
-  SELECT string_to_array(name, '/') INTO _parts;
-  RETURN _parts[1 : array_length(_parts, 1) - 1];
-END $$;
-GRANT USAGE ON SCHEMA storage TO anon, authenticated;
-GRANT ALL ON storage.objects, storage.buckets TO anon, authenticated;
-
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
-`;
+const { supabaseDatabase: emptyDatabase, SKIP } = require('./helpers/supabase-pg.cjs');
 
 const ALICE = Object.freeze({
   id: '11111111-1111-4111-8111-111111111111',
@@ -191,31 +93,13 @@ function objectName(ownerId, id, version, format = 'md') {
 }
 
 /**
- * A new database with the Supabase stub and the migration applied twice; dropped after the scenario.
- * db.query runs as the connecting superuser (the project owner in the SQL editor).
+ * A new database with the Supabase stub and the migration applied twice (helpers/supabase-pg.cjs),
+ * dropped after the scenario, with Alice, Bob and Carol and the anonymous Dave as users and every one
+ * of them but Carol a member. db.query runs as the connecting superuser (the project owner in the SQL
+ * editor).
  */
 async function supabaseDatabase(t) {
-  const { Pool } = require('pg');
-  const name = `threatlint_supabase_${crypto.randomBytes(6).toString('hex')}`;
-  const admin = new Pool({ connectionString: URL_TEXT, max: 1 });
-  await admin.query(ROLES);
-  await admin.query(`CREATE DATABASE ${name} TEMPLATE template0 ENCODING 'UTF8'`);
-  const url = new URL(URL_TEXT);
-  url.pathname = `/${name}`;
-  const pool = new Pool({ connectionString: url.href, max: 4 });
-  t.after(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    await admin.end();
-  });
-  await pool.query(SUPABASE_STUB);
-  const db = {
-    pool,
-    query: (sql, params = []) => pool.query(sql, params),
-    migrate: () => pool.query(MIGRATION),
-  };
-  await db.migrate();
-  await db.migrate();
+  const db = await emptyDatabase(t);
   await db.query(
     `INSERT INTO auth.users (id, email, email_confirmed_at, is_anonymous) VALUES
        ($1, $2, now(), false), ($3, $4, now(), false), ($5, $6, now(), false), ($7, $8, now(), true)`,

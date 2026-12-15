@@ -14,8 +14,10 @@
  * report the shared library does not hold yet.
  *
  * When a shared read (list, findings, facets, get, file) cannot reach the project (offline, a 5xx,
- * a timeout, a sign-in that cannot be refreshed), the local library answers instead: every report
- * stamped as the member's own (owner, mine) so the page keeps its shared rendering, plus notice.
+ * a timeout), the local library answers instead: every report stamped as the member's own (owner,
+ * mine) so the page keeps its shared rendering, plus notice. When the member stops being active
+ * during the read (the project refused the refresh, which signs out, or the membership is gone), the
+ * local library answers as it does for a member who is not signed in.
  * remove() is shared only: unreachable, it answers 503 library_unavailable. A 4xx HttpError (a bad
  * query, an unknown report, another member's report) passes through; anything else is 503
  * library_unavailable, logged without a token.
@@ -78,11 +80,20 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     return unavailable();
   }
 
-  /** A shared read; when the project cannot be reached, offline() answers from the local library. */
-  async function sharedRead(work, offline) {
+  /**
+   * A shared read. When it fails because the member is no longer active (the project refused the
+   * refresh, which signs out, or the membership is gone), signedOut() answers: the local library, as
+   * for a member who is not signed in. When the project cannot be reached, offline() answers from the
+   * local library with the notice.
+   */
+  async function sharedRead(work, offline, signedOut) {
     try {
       return await work();
     } catch (error) {
+      if (!clientError(error) && !shared.active()) {
+        log(`Shared library: signed out during a request; answering from this computer.`);
+        return signedOut();
+      }
       if (!unreachable(error)) throw failure(error);
       log(`Shared library: answering from this computer (${reasonOf(error)}).`);
       return offline();
@@ -117,6 +128,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
           notice: OFFLINE,
         };
       },
+      () => local.list(query),
     );
   }
 
@@ -139,6 +151,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
           notice: OFFLINE,
         };
       },
+      () => local.findings(query),
     );
   }
 
@@ -150,6 +163,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
         return shared.repository.facets(shared.viewer());
       },
       () => ({ ...local.facets(), notice: OFFLINE }),
+      () => local.facets(),
     );
   }
 
@@ -169,6 +183,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
         return report;
       },
       () => ({ ...ownReport(local.get(reportId), user), notice: OFFLINE }),
+      () => local.get(reportId),
     );
   }
 
@@ -184,6 +199,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
         if (!(await shared.holds(reportId))) throw notFound();
         throw new HttpError(`This report has no ${model.FORMAT_NAMES[wanted]} version`, 404);
       },
+      () => local.file(reportId, wanted),
       () => local.file(reportId, wanted),
     );
   }
