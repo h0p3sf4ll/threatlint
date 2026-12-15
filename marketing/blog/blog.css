@@ -56,6 +56,9 @@
 .post .meme p{margin:0;font-size:14px;line-height:1.9;color:#e9d9bd}
 .post .meme strong{color:var(--amber)}
 .post td em{font-style:normal;font-size:12.5px;color:#8ea9ae}
+.read-next{border-left:2px solid var(--mint);padding:2px 0 2px 18px;margin:24px 0 8px}
+.post .read-next p{font-size:14px;line-height:1.9;margin:0;color:#9db1b6}
+.read-next span{display:block;font-size:11px;letter-spacing:2px;font-weight:800;text-transform:uppercase;color:var(--mint);margin-bottom:2px}
 .sources{border-top:1px solid var(--line);margin-top:44px;padding-top:20px}
 .post .sources h2{font-size:13px;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
 .sources ul{margin:0;padding-left:18px}
@@ -110,5 +113,4 @@
 .blog-index:has(#type-product-tour:checked) .month-group:not(.has-product-tour),
 .blog-index:has(#blog-month [value="2026-12"]:checked) .month-group:not(#month-2026-12),
 .blog-index:has(#blog-month [value="2026-11"]:checked) .month-group:not(#month-2026-11){display:none}
-.blog-index:has(#type-product-tour:checked):has(#blog-month [value="2026-12"]:checked) .blog-empty{display:block}
 /* blog-archive:end */

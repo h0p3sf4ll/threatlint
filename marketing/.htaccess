@@ -7,6 +7,8 @@ Options -Indexes
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteRule ^blog/react2shell-fleet-scanning(?:/.*)?$ /blog/2shell-code-scanning/ [R=301,L]
+  # The host's daily cron job leaves page-view counts here for the deploy to read over FTPS; never serve them.
+  RewriteRule ^\.blog-views(?:/|$) - [F,L]
 </IfModule>
 
 # Pages, stylesheets and scripts are revalidated on every visit (a 304 when unchanged), so a deploy shows up at once

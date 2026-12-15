@@ -15,6 +15,10 @@ on:
       - "docs/**"
       - "docs-site/**"
       - ".github/workflows/deploy-marketing-spaceship.yml"
+  # Daily, so the homepage spotlight follows the blog's page views. Runs after the host's AWStats update (about 12:05
+  # UTC) and its page-views cron job (07:30 server time, 12:30 UTC); see docs/spaceship-deployment.md.
+  schedule:
+    - cron: "17 13 * * *"
   workflow_dispatch:
 
 permissions:
@@ -27,6 +31,8 @@ concurrency:
 jobs:
   validate:
     name: Validate static website
+    # The daily run only refreshes the deployed site; skip it where deploys are off, such as a mirror of this repo.
+    if: ${{ github.event_name != 'schedule' || vars.SPACESHIP_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -44,6 +50,8 @@ jobs:
         run: npm --prefix docs-site ci --no-audit --no-fund && npm --prefix docs-site run build
       - name: Check the blog archive matches blog/posts.json
         run: node docs-site/scripts/blog-archive.cjs --check
+      - name: Check the homepage spotlight matches blog/posts.json
+        run: node docs-site/scripts/blog-spotlight.cjs --check
       - name: Version the marketing stylesheets
         run: node docs-site/scripts/stamp-marketing-assets.cjs && node docs-site/scripts/stamp-marketing-assets.cjs --check
       - name: Validate assets and prepare deployment
@@ -109,16 +117,6 @@ jobs:
           cache-dependency-path: docs-site/package-lock.json
       - name: Build Docusaurus documentation
         run: npm --prefix docs-site ci --no-audit --no-fund && npm --prefix docs-site run build
-      - name: Version the marketing stylesheets
-        run: node docs-site/scripts/stamp-marketing-assets.cjs
-      - name: Validate and stage website
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s marketing/index.html
-          mkdir -p dist
-          cp -a marketing/. dist/
-          rm -f dist/_headers
       - name: Validate Spaceship connection settings
         env:
           FTP_HOST: ${{ secrets.SPACESHIP_FTP_HOST }}
@@ -149,6 +147,66 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends lftp
+      - name: Read blog page views
+        id: views
+        env:
+          FTP_HOST: ${{ secrets.SPACESHIP_FTP_HOST }}
+          FTP_USER: ${{ secrets.SPACESHIP_FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.SPACESHIP_FTP_PASSWORD }}
+          FTP_PATH: ${{ vars.SPACESHIP_FTP_PATH }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="${FTP_PATH:-/}"
+          views="$RUNNER_TEMP/blog-views.txt"
+          rm -f "$views"
+          # The host's daily cron job writes this file (docs/spaceship-deployment.md). Same TLS rules as the upload;
+          # this only downloads. Without it the homepage keeps the spotlight committed in marketing/index.html.
+          if lftp --user "$FTP_USER" --env-password "ftp://$FTP_HOST" <<EOF
+          set cmd:fail-exit yes
+          set ftp:ssl-allow yes
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate yes
+          set ftp:passive-mode yes
+          set net:timeout 30
+          set net:max-retries 2
+          get "${target%/}/.blog-views/views.txt" -o "$views"
+          bye
+          EOF
+          then
+            echo "file=$views" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not read the blog page views from the host; the homepage keeps its committed spotlight."
+          fi
+      - name: Feature the most-viewed blog post
+        if: ${{ steps.views.outputs.file != '' }}
+        env:
+          VIEWS: ${{ steps.views.outputs.file }}
+          SPOTLIGHT_MONTHS: ${{ vars.SPOTLIGHT_MONTHS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Recent traffic only: the latest AWStats month, unless the repository variable SPOTLIGHT_MONTHS names a
+          # number of months, or "all" for every month AWStats keeps.
+          months="${SPOTLIGHT_MONTHS:-1}"
+          args=(--views "$VIEWS")
+          if [[ "$months" != "all" ]]; then
+            args+=(--months "$months")
+          fi
+          if ! node docs-site/scripts/blog-spotlight.cjs "${args[@]}"; then
+            echo "::warning::The blog page views could not be used; the homepage keeps its committed spotlight."
+          fi
+      - name: Version the marketing stylesheets
+        run: node docs-site/scripts/stamp-marketing-assets.cjs
+      - name: Validate and stage website
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s marketing/index.html
+          mkdir -p dist
+          cp -a marketing/. dist/
+          rm -f dist/_headers
       - name: Upload static site over verified FTPS
         env:
           FTP_HOST: ${{ secrets.SPACESHIP_FTP_HOST }}
@@ -173,5 +231,15 @@ jobs:
           mirror --reverse --verbose --parallel=1 dist "$target"
           bye
           EOF
+      - name: Check the blog page views are not public
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --retry 2 --max-time 30 https://threatlint.dev/.blog-views/views.txt)
+          if [[ "$status" == 2* ]]; then
+            echo "::error::https://threatlint.dev/.blog-views/views.txt is served (HTTP $status). Restore its deny rule in marketing/.htaccess."
+            exit 1
+          fi
+          echo "The blog page views are not served (HTTP $status)"
       - name: Verify public website matches deployed source
         run: node docs-site/scripts/verify-published.cjs
