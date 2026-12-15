@@ -275,6 +275,8 @@ function createWebApp(options = {}) {
         signal: authShutdown.signal,
       }),
     ...(typeof options.log === 'function' ? { log: options.log } : {}),
+    // Tests shorten an anonymous workspace's lifetime or lower the cap; production keeps 24 h and 100.
+    ...(options.anonymous ? { anonymous: options.anonymous } : {}),
   });
   app.use(async (req, res, next) => {
     try {
@@ -360,6 +362,7 @@ function createWebApp(options = {}) {
     // These 5xx errors carry a message written for the person who made the request.
     const explained =
       error.code === 'profile_capacity' ||
+      error.code === 'anonymous_capacity' ||
       error.code === 'organization_management_unavailable' ||
       error.code === 'organization_operation_unavailable' ||
       // The gateway's records could not be saved (lib/data/documents.cjs, saved() above).

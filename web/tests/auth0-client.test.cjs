@@ -233,7 +233,7 @@ test('a callback URL outside this application is rejected before SDK initializat
   );
 });
 
-test('login page offers only social and SSO buttons and does not automatically restart login after logout', async () => {
+test('login page offers only social, SSO and anonymous buttons and does not automatically restart login after logout', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/login.html'), 'utf8');
   assert.doesNotMatch(
     html,
@@ -242,14 +242,19 @@ test('login page offers only social and SSO buttons and does not automatically r
   assert.doesNotMatch(html, /name="companySlug"|id="company-input"/);
   assert.deepEqual(
     [...html.matchAll(/data-identity="([^"]+)"/g)].map(match => match[1]),
-    ['gitlab', 'apple', 'github', 'sso'],
+    ['github', 'gitlab', 'apple', 'sso', 'anonymous'],
   );
   const nodes = Object.fromEntries(
-    ['identity-options', 'login-status', 'login-error', 'company-form', 'identity-sso-divider'].map(
-      id => [id, { textContent: '', setAttribute: () => {}, addEventListener: () => {} }],
-    ),
+    [
+      'identity-options',
+      'login-status',
+      'login-error',
+      'company-form',
+      'identity-sso-divider',
+      'anonymous-note',
+    ].map(id => [id, { textContent: '', setAttribute: () => {}, addEventListener: () => {} }]),
   );
-  const buttons = ['gitlab', 'apple', 'github', 'sso'].map(identity => ({
+  const buttons = ['github', 'gitlab', 'apple', 'sso'].map(identity => ({
     disabled: true,
     dataset: { identity },
     addEventListener: () => {},
@@ -323,7 +328,7 @@ function identityButtons(html) {
 
 function assertIdentityButtonsShipHiddenAndDisabled(html) {
   const buttons = identityButtons(html);
-  assert.deepEqual([...buttons.keys()].sort(), ['apple', 'github', 'gitlab', 'sso']);
+  assert.deepEqual([...buttons.keys()].sort(), ['anonymous', 'apple', 'github', 'gitlab', 'sso']);
   for (const [provider, attributes] of buttons) {
     assert.ok(attributes.has('hidden'), `${provider} ships hidden`);
     assert.ok(attributes.has('disabled'), `${provider} ships disabled`);
@@ -349,14 +354,19 @@ test('login options remain hidden until configuration resolves and GitLab-only d
   const html = fs.readFileSync(path.join(__dirname, '../public/login.html'), 'utf8');
   assertIdentityButtonsShipHiddenAndDisabled(html);
   const nodes = Object.fromEntries(
-    ['identity-options', 'login-status', 'login-error', 'company-form', 'identity-sso-divider'].map(
-      id => [
-        id,
-        { hidden: true, textContent: '', setAttribute: () => {}, addEventListener: () => {} },
-      ],
-    ),
+    [
+      'identity-options',
+      'login-status',
+      'login-error',
+      'company-form',
+      'identity-sso-divider',
+      'anonymous-note',
+    ].map(id => [
+      id,
+      { hidden: true, textContent: '', setAttribute: () => {}, addEventListener: () => {} },
+    ]),
   );
-  const buttons = ['gitlab', 'apple', 'github', 'sso'].map(identity => ({
+  const buttons = ['gitlab', 'apple', 'github', 'sso', 'anonymous'].map(identity => ({
     hidden: true,
     disabled: true,
     dataset: { identity },
@@ -383,6 +393,7 @@ test('login options remain hidden until configuration resolves and GitLab-only d
   assert.equal(buttons[0].disabled, false);
   assert.ok(buttons.slice(1).every(button => button.hidden && button.disabled));
   assert.equal(nodes['identity-sso-divider'].hidden, true);
+  assert.equal(nodes['anonymous-note'].hidden, true);
 });
 
 test('company sign-in selects its Auth0 organization and preserves the slug inside the SDK transaction', async () => {

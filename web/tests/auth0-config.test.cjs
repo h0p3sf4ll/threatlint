@@ -32,6 +32,12 @@ test('operators explicitly advertise configured social and enterprise providers 
     },
   );
   assert.deepEqual(config.enabledProviders, ['gitlab', 'apple', 'github', 'sso']);
+  assert.deepEqual(
+    auth0Configuration(origin, {}, { AUTH0_ENABLED_PROVIDERS: 'github,gitlab,sso,anonymous' })
+      .enabledProviders,
+    ['github', 'gitlab', 'sso', 'anonymous'],
+  );
+  assert.equal('anonymous' in config.connections, false);
   assert.equal(config.connections.github, 'github-production');
   assert.deepEqual(auth0Configuration(origin, { enabledProviders: ['sso'] }, {}).enabledProviders, [
     'sso',

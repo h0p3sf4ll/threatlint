@@ -5,7 +5,8 @@ const DEFAULTS = Object.freeze({
   clientId: 'eysUAb8yPNapU4TXqRHpIfhSX4xC4Qqy',
   audience: 'https://threatlint.dev/api',
 });
-const PROVIDERS = new Set(['gitlab', 'apple', 'github', 'sso']);
+// anonymous is not an Auth0 connection: the gateway itself opens a temporary personal workspace.
+const PROVIDERS = new Set(['github', 'gitlab', 'apple', 'sso', 'anonymous']);
 function auth0Configuration(origin, options = {}, env = process.env) {
   const domain = options.domain || env.AUTH0_DOMAIN || DEFAULTS.domain;
   const clientId = options.clientId || env.AUTH0_CLIENT_ID || DEFAULTS.clientId;
@@ -49,7 +50,7 @@ function auth0Configuration(origin, options = {}, env = process.env) {
     new Set(enabledProviders).size !== enabledProviders.length
   ) {
     throw new Error(
-      'AUTH0_ENABLED_PROVIDERS must list configured providers: gitlab, apple, github, sso',
+      'AUTH0_ENABLED_PROVIDERS must list configured providers: github, gitlab, apple, sso, anonymous',
     );
   }
   return {

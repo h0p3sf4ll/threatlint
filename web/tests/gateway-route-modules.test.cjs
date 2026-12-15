@@ -33,6 +33,7 @@ describe('Feature: the account routes module', () => {
       'GET /auth/session 1',
       'USE /auth 1',
       'POST /auth/session 4',
+      'POST /auth/anonymous 2',
       'POST /auth/logout 1',
       'GET /auth/organizations 1',
       'POST /auth/organizations 1',

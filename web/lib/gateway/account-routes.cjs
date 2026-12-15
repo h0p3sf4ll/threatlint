@@ -63,6 +63,7 @@ function registerAccountRoutes(
     secure,
     supabaseUsers = null,
     log = line => console.error(line),
+    anonymous = {},
   },
 ) {
   const PUBLIC = path.join(webRoot, 'public');
@@ -182,6 +183,29 @@ function registerAccountRoutes(
       }
     },
   );
+  // "Continue as an anonymous user": a temporary personal workspace that needs no account. Offered
+  // only when AUTH0_ENABLED_PROVIDERS lists anonymous, never on a company entry point. The global
+  // origin check guards it like every other mutation, and it shares the sign-in budget.
+  app.post('/auth/anonymous', admitSignIn, (req, res, next) => {
+    try {
+      if (!configuration.enabledProviders.includes('anonymous'))
+        return res.status(404).json({ error: 'Anonymous access is not offered here.' });
+      if (req.headers['x-threatlint-company'] !== undefined)
+        return res
+          .status(403)
+          .json({ error: 'Sign in to a company workspace with your organization account.' });
+      if (isClosing()) throw unavailable();
+      const result = auth.establishAnonymous(anonymous);
+      const current = access.observe(result.user, {});
+      auth.logout(req);
+      expireTunnels();
+      res
+        .set('Set-Cookie', sessionCookie(result, { secure }))
+        .json({ user: result.user, role: current.role, permissions: current.permissions });
+    } catch (error) {
+      next(error);
+    }
+  });
   app.post('/auth/logout', async (req, res, next) => {
     try {
       const profile = req.headers['x-threatlint-profile'];
@@ -215,6 +239,10 @@ function registerAccountRoutes(
           error: 'Your active profile changed. Reload this page.',
           code: 'profile_changed',
         });
+      if (session.user.anonymous)
+        return res
+          .status(403)
+          .json({ error: 'Sign in with an account to use organizations.', code: 'anonymous' });
       if (!organizations.available)
         return res
           .status(503)
@@ -245,6 +273,10 @@ function registerAccountRoutes(
           error: 'Your active profile changed. Reload this page.',
           code: 'profile_changed',
         });
+      if (session.user.anonymous)
+        return res
+          .status(403)
+          .json({ error: 'Sign in with an account to use organizations.', code: 'anonymous' });
       if (!limit(req, 'organization-create', session.user.id))
         return res
           .set('Retry-After', '900')

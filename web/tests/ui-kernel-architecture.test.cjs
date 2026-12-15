@@ -707,6 +707,8 @@ const URL_SINKS = [
   ['two-shell.js', 'link.href = url', BLOB],
   ['unified-workflows.js', 'link.href = `#settings-tracker-${id}`', 'an in-page fragment'],
   ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
+  // Signing out of an anonymous workspace goes straight back to the sign-in page.
+  ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
   [
     'web-profile.js',
     "location.replace(`${canonical}${location.hash || ''}`)",

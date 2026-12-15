@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createAuth, sessionCookie, clearCookie } = require('../lib/web-auth.cjs');
+const { createAuth, sessionCookie, clearCookie, ANONYMOUS_ISSUER } = require('../lib/web-auth.cjs');
 const { createCompanies } = require('../lib/companies.cjs');
 
 const ISSUER = 'https://tenant.example.auth0.com/';
@@ -60,6 +60,7 @@ it('restores a stable issuer/subject profile without persisting provider or sess
   assert.deepEqual(Object.keys(auth).sort(), [
     'authenticate',
     'establish',
+    'establishAnonymous',
     'identity',
     'logout',
     'profile',
@@ -403,4 +404,72 @@ it('a saved Google account still loads but its session ends, it cannot sign in a
     createAuth({ directory: root }).authenticate(request(gitlab.token)).user.id,
     gitlab.user.id,
   );
+});
+
+it('opens anonymous personal workspaces that end with their session, are capped, and are pruned once unreachable', t => {
+  const root = directory(t);
+  let clock = Date.now();
+  const auth = createAuth({ directory: root, now: () => clock });
+  const first = auth.establishAnonymous({ ttlMs: 60_000, limit: 2 });
+  assert.equal(first.user.anonymous, true);
+  assert.equal(first.user.email, '');
+  assert.equal(first.user.displayName, 'Anonymous user');
+  assert.equal(first.user.company, undefined);
+  assert.equal(first.expiresAt, clock + 60_000);
+  assert.equal(auth.authenticate(request(first.token)).user.id, first.user.id);
+  assert.equal(auth.identity(first.user.id).issuer, ANONYMOUS_ISSUER);
+  assert.match(auth.identity(first.user.id).subject, /^anonymous\|[0-9a-f-]{36}$/);
+  const second = auth.establishAnonymous({ ttlMs: 60_000, limit: 2 });
+  assert.notEqual(second.user.id, first.user.id);
+  assert.throws(
+    () => auth.establishAnonymous({ ttlMs: 60_000, limit: 2 }),
+    error => error.status === 503 && /at capacity/.test(error.message),
+  );
+  // A real account is never counted against the anonymous cap.
+  assert.equal(auth.establish(identity()).user.anonymous, undefined);
+  clock += 60_001;
+  assert.equal(auth.authenticate(request(first.token)), null);
+  const third = auth.establishAnonymous({ ttlMs: 60_000, limit: 2 });
+  const saved = JSON.parse(fs.readFileSync(path.join(root, 'identities.json'), 'utf8'));
+  assert.deepEqual(
+    saved.users.filter(user => user.issuer === ANONYMOUS_ISSUER).map(user => user.id),
+    [third.user.id],
+    'expired anonymous workspaces are dropped',
+  );
+  assert.equal(saved.users.filter(user => user.issuer === ISSUER).length, 1);
+  const reloaded = createAuth({ directory: root, now: () => clock });
+  assert.equal(reloaded.authenticate(request(third.token)).user.anonymous, true);
+});
+
+it('never lets a verified identity claim the anonymous issuer or subject, and refuses an anonymous company profile', t => {
+  const root = directory(t);
+  const auth = createAuth({ directory: root });
+  for (const fields of [
+    { issuer: ANONYMOUS_ISSUER },
+    { issuer: ANONYMOUS_ISSUER, subject: `anonymous|${crypto.randomUUID()}` },
+    { subject: `anonymous|${crypto.randomUUID()}` },
+  ])
+    assert.throws(
+      () => auth.establish(identity(fields)),
+      error => error.status === 401,
+    );
+  const company = { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' };
+  fs.writeFileSync(
+    path.join(root, 'identities.json'),
+    JSON.stringify({
+      version: 3,
+      users: [
+        {
+          id: crypto.randomUUID(),
+          issuer: ANONYMOUS_ISSUER,
+          subject: `anonymous|${crypto.randomUUID()}`,
+          email: '',
+          displayName: 'Anonymous user',
+          company,
+        },
+      ],
+      sessions: [],
+    }),
+  );
+  assert.throws(() => createAuth({ directory: root }), /identity store could not be read/);
 });
