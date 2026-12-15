@@ -140,7 +140,7 @@ The final vhost forwards HTTP and WebSockets, redirects ordinary HTTP traffic to
 
 ## Configure Auth0 and verify the deployed app
 
-Set the SPA's allowed callback and logout URL to `https://app.threatlint.dev/`, and its allowed web origin to `https://app.threatlint.dev`. Keep the confirmed custom API audience `https://threatlint.dev/api`. Enable the approved Google, Apple, GitHub and enterprise connections; disable database connections. For company entry points, enable the application's personal/business **Both** behavior and configure organization connections and explicit membership. Full settings are in the [Auth0 deployment guide](web-app.md#configure-auth0).
+Set the SPA's allowed callback and logout URL to `https://app.threatlint.dev/`, and its allowed web origin to `https://app.threatlint.dev`. Keep the confirmed custom API audience `https://threatlint.dev/api`. Enable the approved GitLab, Apple, GitHub and enterprise connections; disable database connections. For company entry points, enable the application's personal/business **Both** behavior and configure organization connections and explicit membership. Full settings are in the [Auth0 deployment guide](web-app.md#configure-auth0).
 
 Verify the deployed release through the public hostname:
 

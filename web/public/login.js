@@ -47,7 +47,7 @@
     for (const button of buttons) button.hidden = !enabledProviders.has(button.dataset.identity);
     $('identity-sso-divider').hidden =
       !enabledProviders.has('sso') ||
-      !['google', 'apple', 'github'].some(provider => enabledProviders.has(provider));
+      !['gitlab', 'apple', 'github'].some(provider => enabledProviders.has(provider));
     if (!buttons.some(button => !button.hidden))
       throw new Error('Sign-in is not configured. Contact your administrator.');
   }

@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { clearCookie } = require('../web-auth.cjs');
-const { permittedSubject } = require('../auth0-config.cjs');
+const { permittedSubject, recordedSubject } = require('../auth0-config.cjs');
 const { unavailable } = require('../auth0-management.cjs');
 
 /**
@@ -216,7 +216,8 @@ function registerMemberRoutes(
       if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
         return res.status(403).json({ error: 'Only company administrators can manage members' });
       if (!organizations.available) throw unavailable();
-      if (!permittedSubject(req.params.subject))
+      // A member from a retired sign-in provider can still be removed.
+      if (!recordedSubject(req.params.subject))
         return res.status(400).json({ error: 'Choose an existing federated user ID' });
       await organizations.serialize(async () => {
         const current = await memberAccess(actor),

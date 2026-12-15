@@ -13,7 +13,7 @@ const { signInClaimsAccepted } = require('../lib/gateway/account-routes.cjs');
 const EXPECTED = { issuer: 'https://tenant.auth0.test/', clientId: 'fixture-client' };
 const VALID = Object.freeze({
   iss: 'https://tenant.auth0.test/',
-  sub: 'google-oauth2|alice',
+  sub: 'oauth2|gitlab|alice',
   azp: 'fixture-client',
   exp: 1_900_000_000,
 });
@@ -60,6 +60,7 @@ describe('Feature: the gateway accepts only interactive federated sign-in claims
   it('Scenario: Given a database, machine or malformed subject, client credentials or a delegated actor, then the claims are refused', () => {
     for (const [name, claims] of [
       ['a database subject', { ...VALID, sub: 'auth0|database-user' }],
+      ['a Google subject, whose sign-in was removed', { ...VALID, sub: 'google-oauth2|alice' }],
       ['a machine subject', { ...VALID, sub: 'fixture-client@clients' }],
       ['an empty subject', { ...VALID, sub: '' }],
       ['a subject with a space', { ...VALID, sub: 'github|alice smith' }],

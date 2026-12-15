@@ -3,7 +3,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { documentsOption } = require('./data/documents.cjs');
-const { permittedSubject } = require('./auth0-config.cjs');
+const { permittedSubject, recordedSubject } = require('./auth0-config.cjs');
 
 const ROLES = Object.freeze(['administrator', 'analyst', 'viewer']);
 const ROLE_CLAIM = 'https://threatlint.dev/roles';
@@ -80,7 +80,8 @@ function createAccessControl({
   const bootstrap = bootstrapSubjects(adminSubjects),
     scopes = new Map(),
     MAX_MEMBERS = 10000;
-  function identity(value) {
+  // recorded: also accept a subject from a retired sign-in provider, for saved members and removals.
+  function identity(value, { recorded = false } = {}) {
     let url;
     try {
       url = new URL(value?.issuer);
@@ -98,7 +99,7 @@ function createAccessControl({
       url.search ||
       url.hash ||
       (configuredIssuer && value.issuer !== configuredIssuer) ||
-      !permittedSubject(value.subject) ||
+      !(recorded ? recordedSubject : permittedSubject)(value.subject) ||
       value.subject.toLowerCase().endsWith('@clients')
     )
       throw fail('A verified issuer and federated subject are required');
@@ -171,7 +172,7 @@ function createAccessControl({
           if (member.userId) ids.add(member.userId);
         };
         for (const member of members) {
-          identity(member);
+          identity(member, { recorded: true });
           validateMember(member);
           if (identities.has(key(member))) throw new Error();
           identities.add(key(member));
@@ -181,7 +182,7 @@ function createAccessControl({
           validateMember(member);
         }
         for (const member of removed) {
-          identity(member);
+          identity(member, { recorded: true });
           if (
             identities.has(key(member)) ||
             (member.userId !== null && (!UUID.test(member.userId || '') || ids.has(member.userId)))
@@ -462,7 +463,10 @@ function createAccessControl({
     for (const remote of remoteMembers) {
       let value;
       try {
-        value = identity({ issuer, subject: remote?.user_id ?? remote?.subject });
+        value = identity(
+          { issuer, subject: remote?.user_id ?? remote?.subject },
+          { recorded: true },
+        );
       } catch {
         throw fail('Company membership could not be read', 503);
       }
@@ -504,7 +508,7 @@ function createAccessControl({
   }
   function assertRemovable(actor, input) {
     const state = requireAdministrator(actor),
-      value = identity(input);
+      value = identity(input, { recorded: true });
     if (Object.keys(input).some(name => !['issuer', 'subject'].includes(name)))
       throw fail('Choose an existing member');
     const active = state.active?.find(member => key(member) === key(value));

@@ -106,7 +106,7 @@ function registerAccountRoutes(
         ) {
           return res.status(403).json({
             error:
-              'Use Google, Apple, GitHub, or an approved enterprise SSO connection for Threatlint.',
+              'Use GitLab, Apple, GitHub, or an approved enterprise SSO connection for Threatlint.',
           });
         }
         const identity = await auth0Client.getUserInfo({

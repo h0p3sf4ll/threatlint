@@ -18,8 +18,8 @@ const publicConfig = {
   clientId: 'eysUAb8yPNapU4TXqRHpIfhSX4xC4Qqy',
   audience: 'https://threatlint.dev/api',
   redirectUri: 'https://app.threatlint.dev/',
-  connections: { google: 'google-oauth2', apple: 'apple', github: 'github' },
-  enabledProviders: ['google', 'apple', 'github', 'sso'],
+  connections: { gitlab: 'gitlab', apple: 'apple', github: 'github' },
+  enabledProviders: ['gitlab', 'apple', 'github', 'sso'],
 };
 const plain = value => JSON.parse(JSON.stringify(value));
 function setup({
@@ -150,12 +150,12 @@ test('helper is inert on desktop and loads one bundled SDK only when authenticat
   });
 });
 
-test('Google, Apple, and GitHub redirects select the configured connections; SSO uses Universal Login', async () => {
+test('GitLab, Apple, and GitHub redirects select the configured connections; SSO uses Universal Login', async () => {
   const { auth, calls } = setup();
-  for (const provider of ['google', 'apple', 'github', 'sso']) await auth.login(provider);
+  for (const provider of ['gitlab', 'apple', 'github', 'sso']) await auth.login(provider);
   const redirects = calls.filter(call => call.kind === 'login');
   assert.deepEqual(plain(redirects.slice(0, 3).map(call => call.options)), [
-    { appState: { companySlug: null }, authorizationParams: { connection: 'google-oauth2' } },
+    { appState: { companySlug: null }, authorizationParams: { connection: 'gitlab' } },
     { appState: { companySlug: null }, authorizationParams: { connection: 'apple' } },
     { appState: { companySlug: null }, authorizationParams: { connection: 'github' } },
   ]);
@@ -242,14 +242,14 @@ test('login page offers only social and SSO buttons and does not automatically r
   assert.doesNotMatch(html, /name="companySlug"|id="company-input"/);
   assert.deepEqual(
     [...html.matchAll(/data-identity="([^"]+)"/g)].map(match => match[1]),
-    ['google', 'apple', 'github', 'sso'],
+    ['gitlab', 'apple', 'github', 'sso'],
   );
   const nodes = Object.fromEntries(
     ['identity-options', 'login-status', 'login-error', 'company-form', 'identity-sso-divider'].map(
       id => [id, { textContent: '', setAttribute: () => {}, addEventListener: () => {} }],
     ),
   );
-  const buttons = ['google', 'apple', 'github', 'sso'].map(identity => ({
+  const buttons = ['gitlab', 'apple', 'github', 'sso'].map(identity => ({
     disabled: true,
     dataset: { identity },
     addEventListener: () => {},
@@ -288,14 +288,14 @@ test('login page offers only social and SSO buttons and does not automatically r
 });
 
 test('the SDK never redirects to an unavailable provider even if its connection name is known', async () => {
-  const { auth, calls } = setup({ config: { ...publicConfig, enabledProviders: ['google'] } });
-  await auth.login('google');
+  const { auth, calls } = setup({ config: { ...publicConfig, enabledProviders: ['gitlab'] } });
+  await auth.login('gitlab');
   for (const provider of ['apple', 'github', 'sso'])
     await assert.rejects(auth.login(provider), /not configured/);
   assert.equal(calls.filter(call => call.kind === 'login').length, 1);
   assert.equal(
     calls.find(call => call.kind === 'login').options.authorizationParams.connection,
-    'google-oauth2',
+    'gitlab',
   );
 });
 
@@ -323,7 +323,7 @@ function identityButtons(html) {
 
 function assertIdentityButtonsShipHiddenAndDisabled(html) {
   const buttons = identityButtons(html);
-  assert.deepEqual([...buttons.keys()].sort(), ['apple', 'github', 'google', 'sso']);
+  assert.deepEqual([...buttons.keys()].sort(), ['apple', 'github', 'gitlab', 'sso']);
   for (const [provider, attributes] of buttons) {
     assert.ok(attributes.has('hidden'), `${provider} ships hidden`);
     assert.ok(attributes.has('disabled'), `${provider} ships disabled`);
@@ -345,7 +345,7 @@ test('Scenario: Given the identity buttons with their attributes reordered and o
   assert.throws(() => assertIdentityButtonsShipHiddenAndDisabled(enabled), /sso ships disabled/);
 });
 
-test('login options remain hidden until configuration resolves and Google-only deployments hide unavailable buttons and SSO divider', async () => {
+test('login options remain hidden until configuration resolves and GitLab-only deployments hide unavailable buttons and SSO divider', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/login.html'), 'utf8');
   assertIdentityButtonsShipHiddenAndDisabled(html);
   const nodes = Object.fromEntries(
@@ -356,7 +356,7 @@ test('login options remain hidden until configuration resolves and Google-only d
       ],
     ),
   );
-  const buttons = ['google', 'apple', 'github', 'sso'].map(identity => ({
+  const buttons = ['gitlab', 'apple', 'github', 'sso'].map(identity => ({
     hidden: true,
     disabled: true,
     dataset: { identity },
@@ -377,7 +377,7 @@ test('login options remain hidden until configuration resolves and Google-only d
     }),
   );
   assert.ok(buttons.every(button => button.hidden && button.disabled));
-  finishConfiguration({ config: { ...publicConfig, enabledProviders: ['google'] } });
+  finishConfiguration({ config: { ...publicConfig, enabledProviders: ['gitlab'] } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(buttons[0].hidden, false);
   assert.equal(buttons[0].disabled, false);

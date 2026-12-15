@@ -466,3 +466,41 @@ it('rejects ambiguous remote members and malformed v2 identity records without r
   assert.throws(() => restarted.access(admin), /original data was preserved/);
   assert.equal(fs.readFileSync(filename, 'utf8'), malformed);
 });
+
+it('lists and removes a saved Google member, never grants one access, and reloads after the removal', t => {
+  const directory = fixture(t),
+    admin = user();
+  let control = createAccessControl({ directory, adminSubjects: ['oauth2|gitlab|bootstrap'] });
+  control.observe(admin, { issuer: ISSUER, subject: 'oauth2|gitlab|bootstrap' });
+  const remote = [{ user_id: 'oauth2|gitlab|bootstrap' }, { user_id: 'google-oauth2|legacy' }];
+  const merged = control.mergeMembers(admin, remote, { issuer: ISSUER });
+  assert.deepEqual(
+    merged.members.map(member => member.subject),
+    ['oauth2|gitlab|bootstrap', 'google-oauth2|legacy'],
+  );
+  assert.throws(
+    () =>
+      control.assignIdentity(admin, {
+        issuer: ISSUER,
+        subject: 'google-oauth2|newcomer',
+        role: 'viewer',
+      }),
+    { status: 400 },
+  );
+  assert.throws(
+    () => control.observe(user(), { issuer: ISSUER, subject: 'google-oauth2|legacy' }),
+    { status: 400 },
+  );
+  assert.deepEqual(
+    control.removeIdentity(admin, { issuer: ISSUER, subject: 'google-oauth2|legacy' }),
+    { removed: true },
+  );
+  control = createAccessControl({ directory, adminSubjects: ['oauth2|gitlab|bootstrap'] });
+  control.observe(admin, { issuer: ISSUER, subject: 'oauth2|gitlab|bootstrap' });
+  assert.equal(
+    control
+      .mergeMembers(admin, remote, { issuer: ISSUER })
+      .members.find(member => member.subject === 'google-oauth2|legacy').blocked,
+    true,
+  );
+});

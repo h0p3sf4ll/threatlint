@@ -32,7 +32,7 @@ If you are unsure, start with the web app. You can add the others later; they do
 ## Step 2a: Open the web app (no installation)
 
 1. Go to [app.threatlint.dev](https://app.threatlint.dev), or the link your company gave you.
-2. Choose **Log in** and sign in with one of the offered accounts (for example GitHub or Google).
+2. Choose **Log in** and sign in with one of the offered accounts (for example GitHub or GitLab).
 3. If you belong to a company workspace, pick it from the organization menu at the top. Otherwise you are in your personal workspace.
 
 **It worked if** you see the Workbench home screen with **Review code** and **Findings**.

@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const { documentsOption } = require('./data/documents.cjs');
 const { companyMetadata, validSlug } = require('./companies.cjs');
 const { unavailable } = require('./auth0-management.cjs');
-const { permittedSubject } = require('./auth0-config.cjs');
+const { permittedSubject, recordedSubject } = require('./auth0-config.cjs');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function fail(message, status = 400) {
   return Object.assign(new Error(message), {
@@ -54,7 +54,7 @@ function createOrganizationService({
           !operation ||
           !/^[a-f0-9]{64}$/.test(operation.key) ||
           operation.issuer !== issuer ||
-          !permittedSubject(operation.subject) ||
+          !recordedSubject(operation.subject) ||
           typeof operation.name !== 'string' ||
           !operation.name.trim() ||
           operation.name.length > 120 ||

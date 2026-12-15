@@ -11,7 +11,7 @@ description: Configure Auth0, organization access, isolated workers, and persist
 - **Before you start:** A server, an Auth0 tenant and Node.js.
 :::
 
-The web app adds Auth0 sign-in to the same Workbench used by the desktop app. Users sign in through the configured Google, Apple, GitHub or approved enterprise SSO connections. The login page advertises only providers explicitly enabled in the deployment configuration. Threatlint does not provide a local username/password login or password registration. Each verified identity has its own settings, repository sessions, reports, conversations, dashboards and running jobs. Visitors cannot select another identity's workspace by supplying a profile ID. In a company, finished reports and their findings are also published to a library that every member of that company can browse; see [Shared findings and reports](#shared-findings-and-reports).
+The web app adds Auth0 sign-in to the same Workbench used by the desktop app. Users sign in through the configured GitLab, Apple, GitHub or approved enterprise SSO connections. The login page advertises only providers explicitly enabled in the deployment configuration. Threatlint does not provide a local username/password login or password registration. Each verified identity has its own settings, repository sessions, reports, conversations, dashboards and running jobs. Visitors cannot select another identity's workspace by supplying a profile ID. In a company, finished reports and their findings are also published to a library that every member of that company can browse; see [Shared findings and reports](#shared-findings-and-reports).
 
 The default deployment runs each user's Workbench in a separate Docker container with a separate named home volume. The gateway authenticates HTTP and WebSocket requests before forwarding them to that user's container. Desktop startup remains available through `npm run desktop` and the original local Workbench through `npm start`. Those local entry points keep the operating-system user's existing storage and credentials; they require neither Auth0 nor a company registry.
 
@@ -37,9 +37,52 @@ Complete the following in the Auth0 Dashboard before a production sign-in:
 
 1. Open the existing application with the client ID above and confirm its type is **Single Page Application**, token endpoint authentication method is **None**, and its callback, logout and web-origin allowlists match the table. Use Authorization Code with PKCE through the browser SDK. Set the JWT signature algorithm to **RS256** and enable OIDC Conformant. See the [official SPA configuration guide](https://auth0.github.io/auth0-spa-js/index.html#configure-auth0).
 2. Create or confirm the custom API with identifier **`https://threatlint.dev/api`** and **RS256** signing. Authorize this SPA to request access to that API under the tenant's application-access policy. The audience must identify this custom API, rather than the Auth0 Management API. The browser requests the `openid profile email` scopes for identity information. An access token may contain both this API and the tenant's `/userinfo` URL in its audience array; no custom claims or Auth0 Action are required. See [Auth0's audience documentation](https://auth0.com/docs/secure/tokens/access-tokens/get-access-tokens#multiple-audiences).
-3. Under **Authentication > Social**, configure the desired social providers using your own production identity-provider credentials, then enable those connections for this SPA. The expected connection names are `google-oauth2`, `apple` and `github`; environment overrides are available when the tenant uses other names. Set `AUTH0_ENABLED_PROVIDERS` to the comma-separated providers that are actually ready: the default is `google`; use `google,apple,github,sso` only after all social and enterprise connections are configured. Unknown, empty or duplicate provider values fail startup. This public availability list needs no Auth0 Management API credential and does not create tenant connections or grant organization membership. Auth0 development keys are not a substitute for production provider credentials. Follow each provider's Auth0 setup guide for its provider-side callback and credential requirements. See [Auth0 social identity providers](https://auth0.com/docs/authenticate/identity-providers/social-identity-providers).
+3. Under **Authentication > Social**, configure the desired social providers using your own production identity-provider credentials, then enable those connections for this SPA. The expected connection names are `gitlab`, `apple` and `github`; set `AUTH0_GITLAB_CONNECTION`, `AUTH0_APPLE_CONNECTION` or `AUTH0_GITHUB_CONNECTION` when the tenant uses other names. GitLab has no built-in Auth0 connection, so add it as a custom social connection; see [Add GitLab sign-in](#add-gitlab-sign-in). Set `AUTH0_ENABLED_PROVIDERS` to the comma-separated providers that are actually ready: the default is `gitlab`; use `gitlab,apple,github,sso` only after all social and enterprise connections are configured. Unknown, empty or duplicate provider values fail startup. Google sign-in was removed: a value that still lists `google` fails startup and names its replacement. This public availability list needs no Auth0 Management API credential and does not create tenant connections or grant organization membership. Auth0 development keys are not a substitute for production provider credentials. Follow each provider's Auth0 setup guide for its provider-side callback and credential requirements. See [Auth0 social identity providers](https://auth0.com/docs/authenticate/identity-providers/social-identity-providers).
 4. Configure approved enterprise identity providers under **Authentication > Enterprise** and enable them for this SPA. The SSO action uses Auth0 Universal Login, where the tenant's connection discovery and enterprise policy select the provider.
 5. Disable **all Database connections** for this SPA, including `Username-Password-Authentication`, and disable database sign-up. Enable only the configured social connections and approved enterprise connections. The backend also rejects Auth0 database identities whose subject starts with `auth0|`.
+
+### Add GitLab sign-in
+
+1. In GitLab, create an OAuth application: on GitLab.com under **User settings > Applications**, or under a group's or the instance's **Applications** for self-managed GitLab. Set its redirect URI to `https://<your Auth0 domain>/login/callback`, keep it **Confidential**, and select the `openid`, `profile` and `email` scopes. See [GitLab as an OAuth 2.0 provider](https://docs.gitlab.com/integration/oauth_provider/).
+2. In Auth0, open **Authentication > Social > Create Connection > Create Custom**. Name it `gitlab` (or set `AUTH0_GITLAB_CONNECTION` to the name you choose). Set the authorization URL to `https://gitlab.com/oauth/authorize`, the token URL to `https://gitlab.com/oauth/token` and the scope to `openid profile email`, replacing `gitlab.com` with your instance's host for self-managed GitLab. Enter the GitLab application's ID and secret.
+3. Use a **Fetch User Profile Script** that reads GitLab's OpenID Connect user info and returns its stable `sub` as `user_id`:
+
+   ```js
+   function fetchUserProfile(accessToken, context, callback) {
+     request.get(
+       {
+         url: 'https://gitlab.com/oauth/userinfo',
+         headers: { Authorization: 'Bearer ' + accessToken },
+       },
+       (error, response, body) => {
+         if (error) return callback(error);
+         if (response.statusCode !== 200) return callback(new Error('GitLab user info failed'));
+         let info;
+         try {
+           info = JSON.parse(body);
+         } catch {
+           return callback(new Error('GitLab user info was not JSON'));
+         }
+         callback(null, {
+           user_id: String(info.sub),
+           name: info.name,
+           nickname: info.nickname,
+           email: info.email,
+           email_verified: info.email_verified === true,
+           picture: info.picture,
+         });
+       },
+     );
+   }
+   ```
+
+4. Enable the connection for this SPA and add `gitlab` to `AUTH0_ENABLED_PROVIDERS`.
+
+Auth0 gives custom social users the subject `oauth2|<connection name>|<GitLab user ID>`, which the gateway accepts as a federated identity. See [Auth0 custom social connections](https://auth0.com/docs/authenticate/identity-providers/social-identity-providers/oauth2).
+
+### Moving off Google sign-in
+
+The gateway no longer accepts `google-oauth2|…` subjects. Sessions those accounts already hold end at their next request. Their saved profiles, organization memberships and access records stay on disk and still load, and company administrators can still remove them from the member list, but they cannot sign in again or be granted access. A person who signed in with Google gets a new, empty profile when they sign in with GitLab or another provider, because the profile is keyed by the verified subject. Unless Auth0 has linked the two accounts under one subject, an administrator adds the new identity to each company again. Disable the `google-oauth2` connection for this SPA in Auth0 as well.
 
 Auth0 Dashboard changes require tenant administration. The repository includes no tenant credentials and does not automatically configure APIs or provider secrets. Organization self-service uses the separate, optional server-side Management API configuration below. The supplied domain and client ID alone do not establish that tenant settings are complete.
 

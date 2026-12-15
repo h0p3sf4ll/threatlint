@@ -10,8 +10,9 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const HEX_32 = /^[0-9a-f]{64}$/;
-const HUMAN_SUBJECT =
-  /^(?:google-oauth2|apple|github|waad|ad|adfs|samlp|oidc|oauth2)\|[^\x00-\x1f\x7f]+$/;
+const HUMAN_SUBJECT = /^(?:apple|github|waad|ad|adfs|samlp|oidc|oauth2)\|[^\x00-\x1f\x7f]+$/;
+// Google sign-in was removed. Saved Google users still load and can be revoked, but never hold a session.
+const RETIRED_SUBJECT = /^google-oauth2\|[^\x00-\x1f\x7f]+$/;
 
 function failure() {
   return Object.assign(new Error('A verified federated identity is required'), { status: 401 });
@@ -33,11 +34,11 @@ function validIssuer(value) {
     return false;
   }
 }
-function validSubject(value) {
+function validSubject(value, { recorded = false } = {}) {
   return (
     typeof value === 'string' &&
     value.length <= 1024 &&
-    HUMAN_SUBJECT.test(value) &&
+    (HUMAN_SUBJECT.test(value) || (recorded && RETIRED_SUBJECT.test(value))) &&
     !value.toLowerCase().endsWith('@clients')
   );
 }
@@ -115,7 +116,7 @@ function validateState(value) {
       !user ||
       !UUID.test(user.id) ||
       !validIssuer(user.issuer) ||
-      !validSubject(user.subject) ||
+      !validSubject(user.subject, { recorded: true }) ||
       emailValue(user.email) !== user.email ||
       typeof user.displayName !== 'string' ||
       !user.displayName ||
@@ -249,7 +250,9 @@ function createAuth({
     const session = state.sessions.find(item => item.tokenHash === hash);
     if (!session || session.expiresAt <= now()) return null;
     const user = state.users.find(item => item.id === session.userId);
-    return user ? { user: publicUser(user), tokenHash: hash, expiresAt: session.expiresAt } : null;
+    // A session saved before its sign-in provider was removed ends here.
+    if (!user || !validSubject(user.subject)) return null;
+    return { user: publicUser(user), tokenHash: hash, expiresAt: session.expiresAt };
   }
   function logout(req) {
     const token = requestToken(req);
@@ -276,7 +279,7 @@ function createAuth({
   function revoke({ issuer, subject, organizationId }) {
     if (
       !validIssuer(issuer) ||
-      !validSubject(subject) ||
+      !validSubject(subject, { recorded: true }) ||
       !/^org_[A-Za-z0-9]{1,128}$/.test(organizationId || '')
     )
       throw failure();
