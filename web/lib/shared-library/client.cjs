@@ -259,6 +259,8 @@ function createSupabaseClient({
   }
   if (typeof key !== 'string' || !key) throw new TypeError('The shared library client needs a key');
   if (typeof fetchImpl !== 'function') throw new TypeError('The shared library client needs fetch');
+  // close() aborts every request still in flight, so none outlives the Workbench's shutdown.
+  const shutdown = new AbortController();
 
   /**
    * One request. service is auth, rest or storage; target the path under the origin. Resolves with
@@ -273,9 +275,13 @@ function createSupabaseClient({
     if (token) sent.Authorization = `Bearer ${token}`;
     if (service === 'auth') sent['X-Supabase-Api-Version'] = API_VERSION;
     const known = [key, token, ...secrets];
+    if (shutdown.signal.aborted)
+      throw new SupabaseError('unavailable', 'closed', 'The shared library is closing');
     const controller = new AbortController();
+    const stop = () => controller.abort();
+    shutdown.signal.addEventListener('abort', stop, { once: true });
     // Not unref'd: the request is awaited, and finally clears it, so it never outlives the request.
-    const timer = setTimeout(() => controller.abort(), timeout);
+    const timer = setTimeout(stop, timeout);
     try {
       let response;
       try {
@@ -287,6 +293,8 @@ function createSupabaseClient({
           signal: controller.signal,
         });
       } catch (error) {
+        if (shutdown.signal.aborted)
+          throw new SupabaseError('unavailable', 'closed', 'The shared library is closing');
         const timedOut = controller.signal.aborted;
         throw new SupabaseError(
           'unavailable',
@@ -311,6 +319,8 @@ function createSupabaseClient({
         bytes = await readBody(response, MAX_ANSWER_BYTES);
       } catch (error) {
         if (error instanceof SupabaseError) throw error;
+        if (shutdown.signal.aborted)
+          throw new SupabaseError('unavailable', 'closed', 'The shared library is closing');
         throw new SupabaseError(
           'unavailable',
           controller.signal.aborted ? 'timeout' : 'network',
@@ -323,6 +333,7 @@ function createSupabaseClient({
       return { status: response.status, bytes, headers: response.headers };
     } finally {
       clearTimeout(timer);
+      shutdown.signal.removeEventListener('abort', stop);
     }
   }
 
@@ -447,7 +458,12 @@ function createSupabaseClient({
     }
   }
 
-  return { origin, auth, rpc, rest, upload, download, removeObjects };
+  /** Aborts every request in flight; later requests fail at once as unavailable (closed). */
+  function close() {
+    shutdown.abort();
+  }
+
+  return { origin, auth, rpc, rest, upload, download, removeObjects, close };
 }
 
 module.exports = {

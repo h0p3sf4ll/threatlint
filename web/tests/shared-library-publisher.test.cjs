@@ -550,7 +550,11 @@ describe('Feature: closing waits for a refresh a read started', () => {
         },
       })}\n`,
     );
-    const { fetchImpl, held } = holding(project, url => url.includes('/auth/v1/token'));
+    // Only the download's refresh is held: a second refresh is not part of this scenario.
+    const { fetchImpl, held } = holding(
+      project,
+      url => url.includes('/auth/v1/token') && held.length === 0,
+    );
     const { shared } = sharedAlone(t, {
       fetchImpl,
       storageDir,

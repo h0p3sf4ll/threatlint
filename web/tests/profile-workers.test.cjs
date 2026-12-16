@@ -992,6 +992,28 @@ it('retires the worker when beforeRetire fails or does not finish in time', asyn
   assert.deepEqual(fixture.stopped.sort(), [profile(1).id, profile(2).id]);
 });
 
+it('Scenario: Given a sweep waiting on a beforeRetire hook that never ends, when the manager closes, then the sweep ends at once instead of holding the shutdown for the hook’s time limit', async t => {
+  let called;
+  const hookStarted = new Promise(resolve => {
+    called = resolve;
+  });
+  const fixture = runtimeFixture(t, {
+    beforeRetireTimeoutMs: 600_000,
+    beforeRetire: () => {
+      called();
+      return new Promise(() => {});
+    },
+  });
+  (await fixture.manager.acquire(profile(1))).release();
+  fixture.time(IDLE_TIMEOUT_MS);
+  const sweeping = fixture.manager.sweep();
+  await hookStarted;
+  const began = Date.now();
+  await fixture.manager.close();
+  await sweeping;
+  assert.ok(Date.now() - began < 5_000, 'close and the sweep did not wait for the hook');
+});
+
 it('does not run beforeRetire for a busy worker and refuses an invalid hook or timeout', async t => {
   let calls = 0;
   const fixture = runtimeFixture(t, {

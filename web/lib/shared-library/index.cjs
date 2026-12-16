@@ -101,7 +101,7 @@ function createSharedLibrary({
       log,
       timings,
     });
-    parts = { session, publisher };
+    parts = { client, session, publisher };
     return parts;
   }
 
@@ -186,6 +186,8 @@ function createSharedLibrary({
     if (!parts) return;
     await parts.publisher.close();
     await atMost(parts.session.settle(), SESSION_WAIT_MS);
+    // A request still in flight (a hung refresh or download) is aborted, not left to its time limit.
+    parts.client.close();
     parts.session.close();
   }
 

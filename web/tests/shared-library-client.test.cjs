@@ -648,6 +648,27 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
     assert.equal(error.code, 'timeout');
   });
 
+  it('Scenario: Given a request that never answers, when the client is closed, then it ends at once as unavailable (closed), and a later request fails without being sent', async () => {
+    let sent = 0;
+    const { supabase } = client(
+      (_url, init) => {
+        sent++;
+        return new Promise((_resolve, reject) =>
+          init.signal.addEventListener('abort', () => reject(new Error('aborted'))),
+        );
+      },
+      { timeoutMs: 60_000 },
+    );
+    const pending = failure(supabase.rest('/threatlint_members', { token: TOKEN }));
+    supabase.close();
+    const error = await pending;
+    assert.equal(error.kind, 'unavailable');
+    assert.equal(error.code, 'closed');
+    const later = await failure(supabase.rest('/threatlint_members', { token: TOKEN }));
+    assert.equal(later.code, 'closed');
+    assert.equal(sent, 1, 'the later request is never sent');
+  });
+
   it('Scenario: Given a streamed answer that grows past 64 MiB when read then reading stops and it is unavailable', async () => {
     const chunk = new Uint8Array(8 * 1024 * 1024);
     let sent = 0;

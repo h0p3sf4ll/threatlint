@@ -346,6 +346,11 @@ function createProfileWorkers({
   if (!Number.isSafeInteger(beforeRetireTimeoutMs) || beforeRetireTimeoutMs < 1)
     throw new Error('Invalid profile retirement timeout');
   const workers = new Map();
+  /** Settles when close() begins, so a beforeRetire hook in flight never holds the shutdown. */
+  let markClosed;
+  const whenClosed = new Promise(resolve => {
+    markClosed = resolve;
+  });
   let closed = false,
     recovered = false,
     operations = Promise.resolve(),
@@ -551,6 +556,7 @@ function createProfileWorkers({
     try {
       await Promise.race([
         Promise.resolve().then(() => beforeRetire(entry.user || { id: entry.id }, entry.worker)),
+        whenClosed,
         new Promise(resolve => {
           // Not unref'd: the sweep awaits this bound (finally clears it), so the process waits for it.
           timer = setTimeout(resolve, beforeRetireTimeoutMs);
@@ -856,6 +862,7 @@ function createProfileWorkers({
   function close() {
     if (closing) return closing;
     closed = true;
+    markClosed();
     if (timer) clearInterval(timer);
     closing = serialized(async () => {
       await Promise.allSettled(
