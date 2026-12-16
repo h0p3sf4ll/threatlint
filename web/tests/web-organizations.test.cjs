@@ -210,7 +210,7 @@ it('lists every actual member including never-logged users, scopes admin lookup,
     app.management.memberships.get('org_Acme').add(subject);
   }
   app.management.user('github|candidate', 'shared@example.test', 'GitHub Candidate');
-  app.management.user('oauth2|gitlab|candidate', 'shared@example.test', 'GitLab Candidate');
+  app.management.user('oauth2|example|candidate', 'shared@example.test', 'GitLab Candidate');
   const admin = await app.login('github|admin', 'org_Acme'),
     member = await app.login('github|member0', 'org_Acme'),
     personal = await app.login('github|candidate');
@@ -253,7 +253,7 @@ it('lists every actual member including never-logged users, scopes admin lookup,
   assert.equal(assigned.status, 200);
   assert.equal((await app.login('github|candidate', 'org_Acme')).body.role, 'viewer');
   assert.equal(
-    app.management.memberships.get('org_Acme').has('oauth2|gitlab|candidate'),
+    app.management.memberships.get('org_Acme').has('oauth2|example|candidate'),
     false,
     'matching email never links or enrolls the other provider',
   );

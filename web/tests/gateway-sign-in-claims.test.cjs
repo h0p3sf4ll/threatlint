@@ -13,7 +13,7 @@ const { signInClaimsAccepted } = require('../lib/gateway/account-routes.cjs');
 const EXPECTED = { issuer: 'https://tenant.auth0.test/', clientId: 'fixture-client' };
 const VALID = Object.freeze({
   iss: 'https://tenant.auth0.test/',
-  sub: 'oauth2|gitlab|alice',
+  sub: 'oauth2|example|alice',
   azp: 'fixture-client',
   exp: 1_900_000_000,
 });

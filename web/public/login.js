@@ -51,7 +51,7 @@
     $('anonymous-note').hidden = !enabledProviders.has('anonymous');
     $('identity-sso-divider').hidden =
       !enabledProviders.has('sso') ||
-      !['github', 'gitlab', 'apple'].some(provider => enabledProviders.has(provider));
+      !['github', 'apple'].some(provider => enabledProviders.has(provider));
     if (!buttons.some(button => !button.hidden))
       throw new Error('Sign-in is not configured. Contact your administrator.');
   }

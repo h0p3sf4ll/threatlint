@@ -20,7 +20,7 @@ function fixture(t) {
   let loseResponse = false,
     grantFailure = false;
   const management = {
-    connections: ['con_GitLab'],
+    connections: ['con_Apple'],
     async listUserOrganizations(subject) {
       return [...remote.values()].filter(value => memberships.get(value.id)?.has(subject));
     },
@@ -230,8 +230,8 @@ it('drains a stopped creation queue without issuing further remote writes and le
 it('refuses to complete creation if enabled connections drift outside approved invitation-only policy', async t => {
   for (const connection of [
     { connection_id: 'con_Unapproved', assign_membership_on_login: false },
-    { connection_id: 'con_GitLab', assign_membership_on_login: true },
-    { connection_id: 'con_GitLab', assign_membership_on_login: false, is_signup_enabled: true },
+    { connection_id: 'con_Apple', assign_membership_on_login: true },
+    { connection_id: 'con_Apple', assign_membership_on_login: false, is_signup_enabled: true },
   ]) {
     const state = fixture(t);
     state.management.listConnections = async () => [connection];
@@ -257,7 +257,7 @@ it('resumes a rejected legacy social-connection request with the same journal en
     domain: 'tenant.auth0.test',
     clientId: 'fixture-m2m',
     clientSecret: 'fixture-only-secret',
-    connectionIds: ['con_GitLab', 'con_GitHub'],
+    connectionIds: ['con_Apple', 'con_GitHub'],
     transport: async (url, init) => {
       const route = new URL(url),
         body = init.body ? JSON.parse(init.body) : undefined;
@@ -344,7 +344,7 @@ it('resumes a rejected legacy social-connection request with the same journal en
   assert.equal(grants[0][0].subject, identity.subject);
   const accepted = [...remote.values()][0];
   assert.deepEqual(accepted.enabled_connections, [
-    { connection_id: 'con_GitLab', assign_membership_on_login: false },
+    { connection_id: 'con_Apple', assign_membership_on_login: false },
     { connection_id: 'con_GitHub', assign_membership_on_login: false },
   ]);
   assert.equal(

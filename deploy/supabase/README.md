@@ -92,7 +92,7 @@ Threatlint signs members in with the **code** from the email, never with a link.
 
    Do not use **Invite**. An invited user stays unconfirmed until they open the invitation link. Until then, requesting a code fails with "Your account is not confirmed yet".
 
-   If the member signs in to a Threatlint web gateway with GitHub or GitLab, and that gateway holds this project's secret key, the gateway has already created this user for their verified email. Skip to the next step. See [Create Supabase users on sign-in](../../docs/web-app.md#create-supabase-users-on-sign-in).
+   If the member signs in to a Threatlint web gateway with GitHub, and that gateway holds this project's secret key, the gateway has already created this user for their verified email. Skip to the next step. See [Create Supabase users on sign-in](../../docs/web-app.md#create-supabase-users-on-sign-in).
 
 2. In the SQL editor, give the member the name every member will see:
 

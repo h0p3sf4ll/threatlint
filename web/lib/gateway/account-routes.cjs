@@ -108,8 +108,7 @@ function registerAccountRoutes(
           })
         ) {
           return res.status(403).json({
-            error:
-              'Use GitLab, Apple, GitHub, or an approved enterprise SSO connection for Threatlint.',
+            error: 'Use GitHub, Apple, or an approved enterprise SSO connection for Threatlint.',
           });
         }
         const identity = await auth0Client.getUserInfo({
@@ -158,8 +157,8 @@ function registerAccountRoutes(
           subject: claims.sub,
           roles: claims[ROLE_CLAIM],
         });
-        // A GitHub or GitLab sign-in gets a Supabase Auth user in the team library's project
-        // (supabase-users.cjs). Sign-in goes on if that fails: the next such sign-in tries again.
+        // A GitHub sign-in gets a Supabase Auth user in the team library's project
+        // (supabase-users.cjs). Sign-in goes on if that fails: the next GitHub sign-in tries again.
         if (supabaseUsers)
           await supabaseUsers
             .ensure({

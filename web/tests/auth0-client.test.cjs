@@ -18,8 +18,8 @@ const publicConfig = {
   clientId: 'eysUAb8yPNapU4TXqRHpIfhSX4xC4Qqy',
   audience: 'https://threatlint.dev/api',
   redirectUri: 'https://app.threatlint.dev/',
-  connections: { gitlab: 'gitlab', apple: 'apple', github: 'github' },
-  enabledProviders: ['gitlab', 'apple', 'github', 'sso'],
+  connections: { apple: 'apple', github: 'github' },
+  enabledProviders: ['github', 'apple', 'sso'],
 };
 const plain = value => JSON.parse(JSON.stringify(value));
 function setup({
@@ -150,18 +150,18 @@ test('helper is inert on desktop and loads one bundled SDK only when authenticat
   });
 });
 
-test('GitLab, Apple, and GitHub redirects select the configured connections; SSO uses Universal Login', async () => {
+test('GitHub and Apple redirects select the configured connections; SSO uses Universal Login', async () => {
   const { auth, calls } = setup();
-  for (const provider of ['gitlab', 'apple', 'github', 'sso']) await auth.login(provider);
+  for (const provider of ['github', 'apple', 'sso']) await auth.login(provider);
   const redirects = calls.filter(call => call.kind === 'login');
-  assert.deepEqual(plain(redirects.slice(0, 3).map(call => call.options)), [
-    { appState: { companySlug: null }, authorizationParams: { connection: 'gitlab' } },
-    { appState: { companySlug: null }, authorizationParams: { connection: 'apple' } },
+  assert.deepEqual(plain(redirects.slice(0, 2).map(call => call.options)), [
     { appState: { companySlug: null }, authorizationParams: { connection: 'github' } },
+    { appState: { companySlug: null }, authorizationParams: { connection: 'apple' } },
   ]);
-  assert.deepEqual(plain(redirects[3].options), { appState: { companySlug: null } });
-  await assert.rejects(auth.login('password'), /not configured/);
-  assert.equal(calls.filter(call => call.kind === 'login').length, 4);
+  assert.deepEqual(plain(redirects[2].options), { appState: { companySlug: null } });
+  for (const provider of ['password', 'gitlab', 'google'])
+    await assert.rejects(auth.login(provider), /not configured/);
+  assert.equal(calls.filter(call => call.kind === 'login').length, 3);
 });
 
 test('callback processing relies on SDK validation, then exchanges only the access token in Authorization', async () => {
@@ -242,7 +242,7 @@ test('login page offers only social, SSO and anonymous buttons and does not auto
   assert.doesNotMatch(html, /name="companySlug"|id="company-input"/);
   assert.deepEqual(
     [...html.matchAll(/data-identity="([^"]+)"/g)].map(match => match[1]),
-    ['github', 'gitlab', 'apple', 'sso', 'anonymous'],
+    ['github', 'apple', 'sso', 'anonymous'],
   );
   const nodes = Object.fromEntries(
     [
@@ -254,7 +254,7 @@ test('login page offers only social, SSO and anonymous buttons and does not auto
       'anonymous-note',
     ].map(id => [id, { textContent: '', setAttribute: () => {}, addEventListener: () => {} }]),
   );
-  const buttons = ['github', 'gitlab', 'apple', 'sso'].map(identity => ({
+  const buttons = ['github', 'apple', 'sso'].map(identity => ({
     disabled: true,
     dataset: { identity },
     addEventListener: () => {},
@@ -293,14 +293,14 @@ test('login page offers only social, SSO and anonymous buttons and does not auto
 });
 
 test('the SDK never redirects to an unavailable provider even if its connection name is known', async () => {
-  const { auth, calls } = setup({ config: { ...publicConfig, enabledProviders: ['gitlab'] } });
-  await auth.login('gitlab');
-  for (const provider of ['apple', 'github', 'sso'])
+  const { auth, calls } = setup({ config: { ...publicConfig, enabledProviders: ['github'] } });
+  await auth.login('github');
+  for (const provider of ['apple', 'sso'])
     await assert.rejects(auth.login(provider), /not configured/);
   assert.equal(calls.filter(call => call.kind === 'login').length, 1);
   assert.equal(
     calls.find(call => call.kind === 'login').options.authorizationParams.connection,
-    'gitlab',
+    'github',
   );
 });
 
@@ -328,7 +328,7 @@ function identityButtons(html) {
 
 function assertIdentityButtonsShipHiddenAndDisabled(html) {
   const buttons = identityButtons(html);
-  assert.deepEqual([...buttons.keys()].sort(), ['anonymous', 'apple', 'github', 'gitlab', 'sso']);
+  assert.deepEqual([...buttons.keys()].sort(), ['anonymous', 'apple', 'github', 'sso']);
   for (const [provider, attributes] of buttons) {
     assert.ok(attributes.has('hidden'), `${provider} ships hidden`);
     assert.ok(attributes.has('disabled'), `${provider} ships disabled`);
@@ -350,7 +350,7 @@ test('Scenario: Given the identity buttons with their attributes reordered and o
   assert.throws(() => assertIdentityButtonsShipHiddenAndDisabled(enabled), /sso ships disabled/);
 });
 
-test('login options remain hidden until configuration resolves and GitLab-only deployments hide unavailable buttons and SSO divider', async () => {
+test('login options remain hidden until configuration resolves and GitHub-only deployments hide unavailable buttons and SSO divider', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/login.html'), 'utf8');
   assertIdentityButtonsShipHiddenAndDisabled(html);
   const nodes = Object.fromEntries(
@@ -366,7 +366,7 @@ test('login options remain hidden until configuration resolves and GitLab-only d
       { hidden: true, textContent: '', setAttribute: () => {}, addEventListener: () => {} },
     ]),
   );
-  const buttons = ['gitlab', 'apple', 'github', 'sso', 'anonymous'].map(identity => ({
+  const buttons = ['github', 'apple', 'sso', 'anonymous'].map(identity => ({
     hidden: true,
     disabled: true,
     dataset: { identity },
@@ -387,7 +387,7 @@ test('login options remain hidden until configuration resolves and GitLab-only d
     }),
   );
   assert.ok(buttons.every(button => button.hidden && button.disabled));
-  finishConfiguration({ config: { ...publicConfig, enabledProviders: ['gitlab'] } });
+  finishConfiguration({ config: { ...publicConfig, enabledProviders: ['github'] } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(buttons[0].hidden, false);
   assert.equal(buttons[0].disabled, false);

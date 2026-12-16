@@ -144,7 +144,7 @@ async function fixture(t) {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${provider.issue({
-          subject: `oauth2|gitlab|${subject}`,
+          subject: `oauth2|example|${subject}`,
           claims: { org_id: organizationId, 'https://threatlint.dev/roles': [role] },
         })}`,
       },

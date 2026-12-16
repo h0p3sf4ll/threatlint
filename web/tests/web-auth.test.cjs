@@ -19,7 +19,7 @@ function directory(t) {
 function identity(fields = {}) {
   return {
     issuer: ISSUER,
-    subject: 'oauth2|gitlab|user-123',
+    subject: 'oauth2|example|user-123',
     email: 'Alice@Example.test',
     displayName: ' Alice ',
     expiresAt: Date.now() + 3600000,
@@ -83,7 +83,7 @@ it('restores a stable issuer/subject profile without persisting provider or sess
     saved = JSON.parse(contents);
   assert.equal(saved.version, 3);
   assert.equal(saved.users[0].issuer, ISSUER);
-  assert.equal(saved.users[0].subject, 'oauth2|gitlab|user-123');
+  assert.equal(saved.users[0].subject, 'oauth2|example|user-123');
   assert.equal(contents.includes(first.token), false);
   assert.doesNotMatch(contents, /unpersisted-oidc|password|salt|accessToken|idToken|refreshToken/);
   assert.deepEqual(Object.keys(saved.users[0]).sort(), [
@@ -114,7 +114,7 @@ it('never links profiles by matching email and keeps subjects case-sensitive and
     auth.establish(identity()),
     auth.establish(identity({ subject: 'github|user-123' })),
     auth.establish(identity({ subject: 'apple|user-123' })),
-    auth.establish(identity({ subject: 'oauth2|gitlab|User-123' })),
+    auth.establish(identity({ subject: 'oauth2|example|User-123' })),
     auth.establish(identity({ issuer: 'https://other.example.auth0.com/' })),
   ];
   assert.equal(new Set(profiles.map(item => item.user.id)).size, profiles.length);
@@ -391,9 +391,9 @@ it('a saved Google account still loads but its session ends, it cannot sign in a
     () => auth.establish(identity({ subject: google.subject })),
     error => error.status === 401,
   );
-  const gitlab = auth.establish(identity());
-  assert.equal(auth.authenticate(request(gitlab.token)).user.id, gitlab.user.id);
-  assert.notEqual(gitlab.user.id, google.id);
+  const current = auth.establish(identity());
+  assert.equal(auth.authenticate(request(current.token)).user.id, current.user.id);
+  assert.notEqual(current.user.id, google.id);
   auth.revoke({ issuer: ISSUER, subject: google.subject, organizationId: 'org_Acme' });
   const saved = JSON.parse(fs.readFileSync(path.join(root, 'identities.json'), 'utf8'));
   assert.equal(
@@ -401,8 +401,8 @@ it('a saved Google account still loads but its session ends, it cannot sign in a
     false,
   );
   assert.equal(
-    createAuth({ directory: root }).authenticate(request(gitlab.token)).user.id,
-    gitlab.user.id,
+    createAuth({ directory: root }).authenticate(request(current.token)).user.id,
+    current.user.id,
   );
 });
 

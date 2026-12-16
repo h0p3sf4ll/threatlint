@@ -17,7 +17,7 @@ function createAuth0Fixture() {
   const identities = new Map(),
     requests = [];
   function issue({
-    subject = 'oauth2|gitlab|alice',
+    subject = 'oauth2|example|alice',
     email = 'alice@example.test',
     displayName = 'Alice',
     claims = {},

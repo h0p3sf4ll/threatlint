@@ -2,8 +2,7 @@
 
 /**
  * Creates a Supabase Auth user in the team library's project (deploy/supabase/README.md) for each
- * person who signs in to the web gateway with GitHub or GitLab, when that provider verified their
- * email. The user is confirmed and has no password, as the README's "Add a member" step creates one.
+ * person who signs in to the web gateway with GitHub, when GitHub verified their email. The user is confirmed and has no password, as the README's "Add a member" step creates one.
  * It is never made a library member: the library owner still adds its threatlint_members row, so a
  * new user sees no shared report until the owner approves them.
  *
@@ -42,12 +41,9 @@ function supabaseUsersConfig(env = process.env) {
   return { url: project.url, key };
 }
 
-/** 'github' or 'gitlab' when a verified Auth0 subject signed in through that provider, else null. */
-function signInProvider(subject, gitlabConnection) {
-  if (typeof subject !== 'string') return null;
-  if (subject.startsWith('github|')) return 'github';
-  if (gitlabConnection && subject.startsWith(`oauth2|${gitlabConnection}|`)) return 'gitlab';
-  return null;
+/** 'github' when a verified Auth0 subject signed in through GitHub, else null. */
+function signInProvider(subject) {
+  return typeof subject === 'string' && subject.startsWith('github|') ? 'github' : null;
 }
 
 function failure(reason) {
@@ -59,25 +55,18 @@ function failure(reason) {
 
 /**
  * ensure({ subject, email, emailVerified }) answers 'created' or 'existing' once the project has a user
- * for that email, 'skipped' for a provider other than GitHub or GitLab, and 'unverified' when the email
+ * for that email, 'skipped' for a provider other than GitHub, and 'unverified' when the email
  * is missing, malformed or not verified by the provider. It throws a supabase_user_failed error when
  * the project did not answer or refused. fetchImpl is the only way out to the network.
  */
-function createSupabaseUsers({
-  url,
-  key,
-  gitlabConnection,
-  fetchImpl = globalThis.fetch,
-  timeoutMs = 5000,
-  signal,
-}) {
+function createSupabaseUsers({ url, key, fetchImpl = globalThis.fetch, timeoutMs = 5000, signal }) {
   if (typeof fetchImpl !== 'function') throw new TypeError('Supabase user creation needs fetch');
   const headers = { apikey: key, 'Content-Type': 'application/json', Accept: 'application/json' };
   // A legacy service_role JWT also goes in Authorization. A secret key is no JWT, and Supabase
   // refuses one there, so it travels in apikey alone.
   if (!SECRET_KEY.test(key)) headers.Authorization = `Bearer ${key}`;
   async function ensure({ subject, email, emailVerified }) {
-    if (!signInProvider(subject, gitlabConnection)) return 'skipped';
+    if (!signInProvider(subject)) return 'skipped';
     if (emailVerified !== true || typeof email !== 'string') return 'unverified';
     const address = email.trim().toLowerCase();
     if (address.length > 254 || !EMAIL.test(address)) return 'unverified';

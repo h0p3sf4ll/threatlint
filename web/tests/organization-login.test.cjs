@@ -66,7 +66,7 @@ function setup({
   create,
   redirectFails = 0,
   storedDraft,
-  enabledProviders = ['gitlab', 'github', 'sso'],
+  enabledProviders = ['github', 'sso'],
   signedIn = true,
   signIn,
   opening,
@@ -289,7 +289,7 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
     async () => {
       assert.deepEqual(
         IDENTITIES,
-        ['github', 'gitlab', 'apple', 'sso', 'anonymous'],
+        ['github', 'apple', 'sso', 'anonymous'],
         'what login.html ships',
       );
       const ui = await signedOut({ enabledProviders: ['github'] });
@@ -298,7 +298,7 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
       assert.equal(busy(ui), 'false');
       assert.equal(text(ui, 'login-status'), '');
       assert.equal(text(ui, 'login-error'), '');
-      for (const name of ['gitlab', 'apple', 'sso', 'anonymous']) await press(identity(ui, name));
+      for (const name of ['apple', 'sso', 'anonymous']) await press(identity(ui, name));
       assert.deepEqual(ui.logins, [], 'a provider that is not configured never starts a sign-in');
       identity(ui, 'github').click();
       await tick();
@@ -310,8 +310,8 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
     'Scenario: Given anonymous access is configured, when the page loads signed out, ' +
       'then the anonymous option shows below SSO with its note and opens a personal workspace',
     async () => {
-      const ui = await signedOut({ enabledProviders: ['github', 'gitlab', 'sso', 'anonymous'] });
-      assert.deepEqual(shown(ui), ['github', 'gitlab', 'sso', 'anonymous']);
+      const ui = await signedOut({ enabledProviders: ['github', 'sso', 'anonymous'] });
+      assert.deepEqual(shown(ui), ['github', 'sso', 'anonymous']);
       assert.equal(ui.nodes['anonymous-note'].hidden, false);
       identity(ui, 'anonymous').click();
       await tick();
@@ -347,11 +347,11 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
       const ui = setup({
         callback: false,
         anonymousSession: true,
-        enabledProviders: ['github', 'gitlab', 'anonymous'],
+        enabledProviders: ['github', 'apple', 'anonymous'],
       });
       await tick();
       await tick();
-      assert.deepEqual(shown(ui), ['github', 'gitlab', 'anonymous']);
+      assert.deepEqual(shown(ui), ['github', 'apple', 'anonymous']);
       assert.equal(
         ui.requests.some(request => request.url === '/auth/organizations'),
         false,
@@ -369,8 +369,8 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
       'then the divider shows only between SSO and a social provider',
     async () => {
       const divider = ui => ui.nodes['identity-sso-divider'].hidden;
-      const mixed = await signedOut({ enabledProviders: ['gitlab', 'sso'] });
-      assert.deepEqual(shown(mixed), ['gitlab', 'sso']);
+      const mixed = await signedOut({ enabledProviders: ['apple', 'sso'] });
+      assert.deepEqual(shown(mixed), ['apple', 'sso']);
       assert.equal(divider(mixed), false);
       assert.equal(divider(await signedOut({ enabledProviders: ['sso'] })), true);
       assert.equal(divider(await signedOut({ enabledProviders: ['github'] })), true);
@@ -388,13 +388,13 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
     async () => {
       const signIn = Promise.withResolvers();
       const ui = await signedOut({ signIn: signIn.promise });
-      assert.deepEqual(enabled(ui), ['github', 'gitlab', 'sso']);
+      assert.deepEqual(enabled(ui), ['github', 'sso']);
       identity(ui, 'github').click();
       await tick();
       assert.deepEqual(enabled(ui), []);
       assert.equal(busy(ui), 'true');
       assert.equal(text(ui, 'login-status'), 'Opening secure sign-in…');
-      await press(identity(ui, 'gitlab'));
+      await press(identity(ui, 'sso'));
       await press(identity(ui, 'github'));
       assert.deepEqual(ui.logins, ['github']);
       signIn.reject(new Error('The sign-in window was closed.'));
@@ -402,7 +402,7 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
       assert.equal(text(ui, 'login-error'), 'The sign-in window was closed.');
       assert.equal(text(ui, 'login-status'), '');
       assert.equal(busy(ui), 'false');
-      assert.deepEqual(enabled(ui), ['github', 'gitlab', 'sso'], 'apple is not configured');
+      assert.deepEqual(enabled(ui), ['github', 'sso'], 'apple is not configured');
     },
   );
 

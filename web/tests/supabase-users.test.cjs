@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * GitHub and GitLab sign-ins to the web gateway create a Supabase Auth user in the team library's
+ * GitHub sign-ins to the web gateway create a Supabase Auth user in the team library's
  * project (lib/supabase-users.cjs): the settings, the Admin API request, and end to end through
  * createWebApp with the loopback Auth0 fixture and a fake Supabase transport. Nothing leaves the machine.
  */
@@ -102,19 +102,19 @@ describe('Feature: the gateway settings for Supabase user creation', () => {
   });
 });
 
-describe('Feature: a Supabase Auth user for a GitHub or GitLab identity', () => {
-  it('Scenario: Given GitHub and GitLab subjects, then only those providers are recognized', () => {
-    assert.equal(signInProvider('github|42', 'gitlab'), 'github');
-    assert.equal(signInProvider('oauth2|gitlab|42', 'gitlab'), 'gitlab');
-    assert.equal(signInProvider('oauth2|gitlab-eu|42', 'gitlab-eu'), 'gitlab');
+describe('Feature: a Supabase Auth user for a GitHub identity', () => {
+  it('Scenario: Given GitHub and other subjects, then only GitHub is recognized', () => {
+    assert.equal(signInProvider('github|42'), 'github');
     for (const subject of [
+      'oauth2|gitlab|42',
       'oauth2|other|42',
-      'oauth2|gitlab-eu|42',
+      'google-oauth2|42',
       'apple|42',
       'samlp|acme|42',
+      'anonymous|42',
       7,
     ])
-      assert.equal(signInProvider(subject, 'gitlab'), null, String(subject));
+      assert.equal(signInProvider(subject), null, String(subject));
   });
 
   it('Scenario: Given a verified email, then one confirmed, password-less user is created with the secret key in apikey only', async () => {
@@ -122,12 +122,11 @@ describe('Feature: a Supabase Auth user for a GitHub or GitLab identity', () => 
     const users = createSupabaseUsers({
       url: PROJECT,
       key: SECRET,
-      gitlabConnection: 'gitlab',
       fetchImpl: supabase.fetch,
     });
     assert.equal(
       await users.ensure({
-        subject: 'oauth2|gitlab|7',
+        subject: 'github|7',
         email: ' Alice@Example.test ',
         emailVerified: true,
       }),
@@ -171,7 +170,6 @@ describe('Feature: a Supabase Auth user for a GitHub or GitLab identity', () => 
     const users = createSupabaseUsers({
       url: PROJECT,
       key: SECRET,
-      gitlabConnection: 'gitlab',
       fetchImpl: supabase.fetch,
     });
     assert.equal(
@@ -280,7 +278,7 @@ async function gateway(t, { answer, supabaseUsers = { url: PROJECT, key: SECRET 
       },
       async close() {},
     },
-    auth0: { ...provider.configuration, enabledProviders: ['gitlab', 'apple', 'github', 'sso'] },
+    auth0: { ...provider.configuration, enabledProviders: ['github', 'apple', 'sso'] },
     auth0Fetch: provider.fetch,
     auth0Management: { clientId: '', clientSecret: '' },
     supabaseUsers,
@@ -302,12 +300,13 @@ async function gateway(t, { answer, supabaseUsers = { url: PROJECT, key: SECRET 
   return { signIn, supabase, logged };
 }
 
-describe('Feature: signing in to the web gateway with GitHub or GitLab creates the Supabase user', () => {
-  it('Scenario: Given verified GitHub and GitLab sign-ins, then each creates its user; Apple and an unverified email do not', async t => {
+describe('Feature: signing in to the web gateway with GitHub creates the Supabase user', () => {
+  it('Scenario: Given verified GitHub sign-ins, then each creates its user; Apple, another social connection and an unverified email do not', async t => {
     const { signIn, supabase } = await gateway(t);
     assert.equal((await signIn('github|alice', { email: 'alice@example.test' })).status, 200);
-    assert.equal((await signIn('oauth2|gitlab|bob', { email: 'Bob@Example.test' })).status, 200);
+    assert.equal((await signIn('github|bob', { email: 'Bob@Example.test' })).status, 200);
     assert.equal((await signIn('apple|carol', { email: 'carol@example.test' })).status, 200);
+    assert.equal((await signIn('oauth2|example|erin', { email: 'erin@example.test' })).status, 200);
     assert.equal(
       (await signIn('github|dave', { email: 'dave@example.test', emailVerified: false })).status,
       200,
@@ -332,13 +331,13 @@ describe('Feature: signing in to the web gateway with GitHub or GitLab creates t
     const { signIn, supabase, logged } = await gateway(t, {
       answer: () => new Response('down', { status: 503 }),
     });
-    const first = await signIn('oauth2|gitlab|bob', { email: 'bob@example.test' });
+    const first = await signIn('github|bob', { email: 'bob@example.test' });
     assert.equal(first.status, 200);
     assert.equal(first.body.user.email, 'bob@example.test');
     assert.equal(logged.length, 1);
     assert.match(logged[0], /Supabase user could not be created \(HTTP 503\)/);
     assert.doesNotMatch(logged[0], /bob@example/);
-    assert.equal((await signIn('oauth2|gitlab|bob', { email: 'bob@example.test' })).status, 200);
+    assert.equal((await signIn('github|bob', { email: 'bob@example.test' })).status, 200);
     assert.equal(supabase.requests.length, 2);
   });
 

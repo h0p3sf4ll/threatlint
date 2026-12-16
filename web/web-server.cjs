@@ -45,7 +45,7 @@ function createWebApp(options = {}) {
     options.origin || process.env.THREATLINT_WEB_ORIGIN || 'https://app.threatlint.dev',
   );
   const configuration = auth0Configuration(origin, options.auth0);
-  // GitHub and GitLab sign-ins get a Supabase Auth user (lib/supabase-users.cjs) when the gateway holds
+  // GitHub sign-ins get a Supabase Auth user (lib/supabase-users.cjs) when the gateway holds
   // the team library's secret key. options.supabaseUsers replaces the environment's settings; false is off.
   const supabaseProject =
     options.supabaseUsers === undefined ? supabaseUsersConfig() : options.supabaseUsers || null;
@@ -270,7 +270,6 @@ function createWebApp(options = {}) {
       supabaseProject &&
       createSupabaseUsers({
         ...supabaseProject,
-        gitlabConnection: configuration.connections.gitlab,
         fetchImpl: options.supabaseFetch || fetch,
         signal: authShutdown.signal,
       }),

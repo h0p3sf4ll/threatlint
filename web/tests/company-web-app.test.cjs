@@ -77,7 +77,7 @@ async function start(root, active, companies = COMPANIES) {
   }
   function signIn(company) {
     const token = provider.issue({
-      subject: 'oauth2|gitlab|same-person',
+      subject: 'oauth2|example|same-person',
       email: 'same@example.test',
       displayName: 'Same Person',
       ...(company

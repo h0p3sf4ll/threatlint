@@ -137,7 +137,7 @@
       );
     if (
       provider !== 'sso' &&
-      (!['github', 'gitlab', 'apple'].includes(provider) || !config.connections?.[provider])
+      (!['github', 'apple'].includes(provider) || !config.connections?.[provider])
     )
       throw new Error(
         'That sign-in option is unavailable. Use your organization’s single sign-on.',
