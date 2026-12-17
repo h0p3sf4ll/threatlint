@@ -114,14 +114,16 @@ function createPrivateBrowser({
   env = process.env,
   home = os.homedir(),
 } = {}) {
+  // The paths of the platform asked for, not of the host: the two differ in the tests.
+  const paths = platform === 'win32' ? path.win32 : path.posix;
   const macApp = app =>
-    ['/Applications', path.join(home, 'Applications'), '/System/Applications']
-      .map(dir => path.join(dir, `${app}.app`))
+    ['/Applications', paths.join(home, 'Applications'), '/System/Applications']
+      .map(dir => paths.join(dir, `${app}.app`))
       .find(exists);
   function onPath(names) {
-    for (const dir of (env.PATH || '').split(path.delimiter).filter(Boolean))
+    for (const dir of (env.PATH || '').split(paths.delimiter).filter(Boolean))
       for (const name of names) {
-        const file = path.join(dir, platform === 'win32' ? `${name}.exe` : name);
+        const file = paths.join(dir, platform === 'win32' ? `${name}.exe` : name);
         if (exists(file)) return file;
       }
     return null;
@@ -147,7 +149,7 @@ function createPrivateBrowser({
   async function defaultId() {
     try {
       if (platform === 'darwin') {
-        const plist = path.join(
+        const plist = paths.join(
           home,
           'Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist',
         );

@@ -1,17 +1,16 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const { createPrivateBrowser } = require('../lib/private-browser.cjs');
 const { findSetupLink } = require('../desktop/setup-link.cjs');
 
 const URL_ = 'https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD-EFGH';
 
-function make({ platform, id, installed = [], runs = [], launches = [] }) {
+function make({ platform, id, installed = [], runs = [], launches = [], PATH = '/usr/bin' }) {
   return createPrivateBrowser({
     platform,
     home: '/home/u',
-    env: { PATH: '/usr/bin' },
+    env: { PATH },
     exists: file => installed.includes(file),
     run: async (file, args) => {
       runs.push([file, ...args]);
@@ -73,17 +72,19 @@ test('Windows and Linux start the detected browser with its private flag, never 
   const win = await make({
     platform: 'win32',
     id: 'MSEdgeHTM',
-    installed: [path.join('/usr/bin', 'msedge.exe')],
+    installed: ['C:\\Edge\\msedge.exe'],
     launches,
+    PATH: 'C:\\Windows;C:\\Edge',
   }).open(URL_);
   assert.deepEqual(win, { browser: 'Microsoft Edge', isDefault: true });
-  assert.deepEqual(launches[0].slice(1), ['--inprivate', URL_]);
+  assert.deepEqual(launches[0], ['C:\\Edge\\msedge.exe', '--inprivate', URL_]);
   const linuxLaunches = [];
   const linux = await make({
     platform: 'linux',
     id: 'firefox.desktop',
     installed: ['/usr/bin/firefox'],
     launches: linuxLaunches,
+    PATH: '/opt/tools:/usr/bin',
   }).open(URL_);
   assert.equal(linux.browser, 'Firefox');
   assert.deepEqual(linuxLaunches[0], ['/usr/bin/firefox', '-private-window', URL_]);
