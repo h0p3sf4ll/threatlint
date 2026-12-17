@@ -2122,4 +2122,3 @@ def test_given_the_command_line_then_unless_newer_report_is_off_unless_named():
     base = ["avit", "resolve", AVIT, "--report", "r.md", "--pdf", "r.pdf"]
     assert parser.parse_args(base).unless_newer_report is False
     assert parser.parse_args([*base, "--unless-newer-report"]).unless_newer_report is True
-
