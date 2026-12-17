@@ -80,6 +80,11 @@ def add_resolve_parsers(actions) -> None:
         help="Filename for the new AVIT report that replaces any previous Threatlint report",
     )
     resolve.add_argument(
+        "--unless-newer-report",
+        action="store_true",
+        help="Change nothing if the AVIT already has a newer Threatlint report than --attachment-name (for retrying a write-back).",
+    )
+    resolve.add_argument(
         "--semgrep-deployment", help="Semgrep deployment slug when the token can access several"
     )
     resolve.add_argument(
@@ -232,6 +237,11 @@ def cmd_fix_pr(args) -> int:
     return 0
 
 
+# `avit resolve` exits 6 when ServiceNow did not complete the write-back (docs/ci-templates.md#exit-codes), so a
+# caller can resolve again with the same report once the cause is fixed, without reviewing the AVIT again.
+WRITE_BACK_INCOMPLETE = 6
+
+
 def run(handler, args, *, remove_checkout) -> int:
     from threatlint.avit_report import ClosedAvitSemgrepError, RuleNotTuned  # noqa: PLC0415
     from threatlint.avit_semgrep import TriageScopeBlocked  # noqa: PLC0415
@@ -254,7 +264,7 @@ def run(handler, args, *, remove_checkout) -> int:
         return 3
     except (ResolveError, sn.ServiceNowError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+        return WRITE_BACK_INCOMPLETE if getattr(exc, "write_back_incomplete", False) else 1
     finally:
         if (
             getattr(args, "avit_command", "") in ("resolve", "semgrep")

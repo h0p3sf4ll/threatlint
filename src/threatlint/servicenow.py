@@ -9,11 +9,17 @@ FP reviewer, in the same form as an attached SARIF or Markdown file.
 from __future__ import annotations
 
 import datetime
+import errno
+import http.client
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -78,6 +84,19 @@ def access_help() -> str:
 
 class ServiceNowError(RuntimeError):
     """A user-actionable failure; messages never contain credential values."""
+
+
+class ServiceNowUnreachable(ServiceNowError):
+    """The network failed, not the request: ServiceNow could not be reached, or stopped answering.
+
+    `received` is False when the request never reached ServiceNow, so nothing it asked for was applied, and None
+    when it was sent but no reply arrived, or a gateway in front of ServiceNow failed a write (HTTP 502 or 504), so
+    a write may or may not have taken effect.
+    """
+
+    def __init__(self, message: str, *, received: bool | None) -> None:
+        super().__init__(message)
+        self.received = received
 
 
 def parse_avit_numbers(values) -> list[str]:
@@ -151,26 +170,197 @@ def _opener():
 _OPENER = tls.LazyOpener(_opener)
 
 
+# A transient network failure is retried after each of these pauses, so a request gets three attempts in all. A failed
+# connection is retried for every method, because ServiceNow never received the request. A reply lost after the request
+# was sent is retried only for idempotent methods: a POST or PATCH may already have been applied.
+_RETRY_DELAYS_S = (5, 15)
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+# Requesting an OAuth token changes no record, so its POST is as safe to repeat as a GET.
+_TOKEN_PATH = "/oauth_token.do"
+# 429 and 503 mean ServiceNow turned the request away unprocessed, so every method is retried. 502 and 504 come from a
+# gateway that may already have passed the request on, so only idempotent methods are.
+_REFUSED_STATUSES = frozenset({429, 503})
+_GATEWAY_STATUSES = frozenset({502, 504})
+_RETRY_AFTER_MAX_S = 60
+_HTTP_HINTS = {
+    401: " Check the client ID and secret.",
+    403: " The OAuth client may not read the AVIT table.",
+    302: " The instance redirected (likely an SSO page); use the instance's direct URL.",
+    429: " ServiceNow is rate-limiting this client; wait a few minutes, then retry.",
+    502: " A gateway in front of ServiceNow failed; retry later.",
+    503: " ServiceNow is unavailable (maintenance or overload); retry later.",
+    504: " A gateway in front of ServiceNow timed out; retry later.",
+}
+_NETWORK_HINT = "Check the network or VPN connection, then retry."
+_TLS_HINT = "If a proxy inspects TLS, its CA certificate must be trusted by the system."
+_sleep = time.sleep  # Replaced in tests.
+
+
+def _failure_reason(error: BaseException, *, sent: bool) -> str:
+    """Plain words for a connection or transfer failure; never any request content."""
+    if isinstance(error, http.client.RemoteDisconnected):  # Before ConnectionError: it is one.
+        return "ServiceNow closed the connection without replying"
+    if isinstance(error, http.client.IncompleteRead):
+        return "the reply was cut off"
+    if isinstance(error, TimeoutError):
+        return "the connection timed out" + (" before ServiceNow replied" if sent else "")
+    if isinstance(error, ssl.SSLCertVerificationError):
+        detail = getattr(error, "verify_message", None) or getattr(error, "reason", None)
+        return f"its TLS certificate is not trusted ({detail or error})"
+    if isinstance(error, socket.gaierror):
+        return "the host name could not be resolved"
+    if isinstance(error, ConnectionRefusedError):
+        return "the connection was refused"
+    if isinstance(error, ConnectionError) or (
+        isinstance(error, OSError) and error.errno == errno.ENETRESET
+    ):
+        return "the connection was dropped"
+    if isinstance(error, OSError) and error.errno in (
+        errno.ENETUNREACH,
+        errno.EHOSTUNREACH,
+        errno.ENETDOWN,
+        errno.EHOSTDOWN,
+    ):
+        return "the network is unreachable"
+    return str(error) or type(error).__name__
+
+
+def _outcome_unknown(verb: str) -> str:
+    # web/lib/pending-writebacks.cjs reads "may or may not have applied this PATCH" in a kept review's error and
+    # asks before retrying it (outcomeUnknown), so this sentence is a contract: keep its words.
+    return f"ServiceNow may or may not have applied this {verb}; check the record before retrying."
+
+
+def _repeatable(verb: str, url: str) -> bool:
+    """Whether a request may be sent again after its reply was lost or a gateway failed it."""
+    return verb in _IDEMPOTENT_METHODS or urllib.parse.urlsplit(url).path == _TOKEN_PATH
+
+
+def _prepare_tls(host: str) -> None:
+    """Build the shared opener, and with it the TLS context, before the first attempt.
+
+    A trust store that cannot be loaded (such as a malformed SSL_CERT_FILE) is a local setup failure: it is not
+    retried, and it is not reported as a lost reply. A stand-in opener (in tests) has nothing to build.
+    """
+    if not isinstance(_OPENER, tls.LazyOpener):
+        return
+    try:
+        _OPENER._get()  # Builds once; later calls return the same opener.
+    except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError.
+        raise ServiceNowError(
+            f"Could not set up TLS for ServiceNow at {host}: {exc}. ServiceNow did not receive the request. "
+            f"{_TLS_HINT}"
+        ) from exc
+
+
+def _retry_after(error: urllib.error.HTTPError, default: float) -> float:
+    """The server's Retry-After in seconds, capped; the default when it is absent or a date."""
+    try:
+        seconds = float((error.headers or {}).get("Retry-After", ""))
+    except (TypeError, ValueError):
+        return default
+    return min(seconds, _RETRY_AFTER_MAX_S) if seconds >= 0 else default
+
+
+def _note_retry(host: str, reason: str, wait: float, attempt: int, attempts: int) -> None:
+    # stderr, so a command whose stdout is JSON stays parseable.
+    print(
+        f"  ServiceNow at {host}: {reason}; retrying in {wait:g} s (attempt {attempt + 1} of {attempts})",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def _request_json(
-    url: str, *, data: bytes | None = None, headers: dict[str, str], method: str | None = None
+    url: str,
+    *,
+    data: bytes | None = None,
+    headers: dict[str, str],
+    method: str | None = None,
+    idempotent: bool | None = None,
 ) -> dict:
+    """The JSON reply to one ServiceNow request, retried through transient failures where that is safe.
+
+    `idempotent` says whether the request may be sent again after its reply was lost or a gateway failed it; None
+    decides by the method (the OAuth token request counts as safe, because it changes no record).
+    """
     request = urllib.request.Request(
         url, data=data, headers={"Accept": "application/json", **headers}, method=method
     )
-    try:
-        with _OPENER.open(request, timeout=_HTTP_TIMEOUT_S) as response:  # noqa: S310 - HTTPS origin validated
-            if method == "DELETE" and response.status == 204:
-                return {}
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        hint = {
-            401: " Check the client ID and secret.",
-            403: " The OAuth client may not read the AVIT table.",
-            302: " The instance redirected (likely an SSO page); use the instance's direct URL.",
-        }.get(exc.code, "")
-        raise ServiceNowError(f"ServiceNow returned HTTP {exc.code}.{hint}") from exc
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise ServiceNowError(f"ServiceNow request failed: {exc}") from exc
+    verb = request.get_method()
+    repeatable = _repeatable(verb, url) if idempotent is None else idempotent
+    host = urllib.parse.urlsplit(url).hostname or "the instance"
+    _prepare_tls(host)
+    attempts = len(_RETRY_DELAYS_S) + 1
+    for attempt in range(1, attempts + 1):
+        last = attempt == attempts
+        pause = 0 if last else _RETRY_DELAYS_S[attempt - 1]
+        tries = f" (after {attempt} attempts)" if attempt > 1 else ""
+        try:
+            with _OPENER.open(request, timeout=_HTTP_TIMEOUT_S) as response:  # noqa: S310 - HTTPS origin validated
+                if method == "DELETE" and response.status == 204:
+                    return {}
+                body = response.read()
+        except urllib.error.HTTPError as exc:
+            gateway = exc.code in _GATEWAY_STATUSES
+            if not last and (exc.code in _REFUSED_STATUSES or (gateway and repeatable)):
+                wait = _retry_after(exc, pause)
+                exc.close()
+                _note_retry(host, f"HTTP {exc.code}", wait, attempt, attempts)
+                _sleep(wait)
+                continue
+            message = f"ServiceNow returned HTTP {exc.code}{tries}.{_HTTP_HINTS.get(exc.code, '')}"
+            if (gateway or exc.code == 500) and not repeatable:
+                # A gateway may have passed the write on before it failed, as when a reply is lost; a 500 may come
+                # from a business rule that failed after the record was written.
+                raise ServiceNowUnreachable(
+                    f"{message} {_outcome_unknown(verb)}", received=None
+                ) from exc
+            raise ServiceNowError(message) from exc
+        except urllib.error.URLError as exc:
+            # urllib raises URLError only while connecting or sending, so ServiceNow never received the whole request.
+            reason = exc.reason
+            if not isinstance(reason, OSError):
+                raise ServiceNowError(f"ServiceNow request failed: {exc}") from exc
+            certificate = isinstance(reason, ssl.SSLCertVerificationError)
+            if not last and not certificate:
+                _note_retry(host, _failure_reason(reason, sent=False), pause, attempt, attempts)
+                _sleep(pause)
+                continue
+            raise ServiceNowUnreachable(
+                f"Could not reach ServiceNow at {host}: {_failure_reason(reason, sent=False)}{tries}. "
+                f"ServiceNow did not receive the request. {_TLS_HINT if certificate else _NETWORK_HINT}",
+                received=False,
+            ) from exc
+        except (OSError, http.client.IncompleteRead) as exc:
+            # Not a URLError, so the request went out and the reply was lost: a timeout, a reset, a TLS failure, or a
+            # network error such as EHOSTUNREACH while waiting for it. ServiceNow may have acted on it.
+            reason = _failure_reason(exc, sent=True)
+            if not repeatable:
+                raise ServiceNowUnreachable(
+                    f"The request to ServiceNow at {host} was sent, but no reply arrived: {reason}. "
+                    f"{_outcome_unknown(verb)}",
+                    received=None,
+                ) from exc
+            if not last:
+                _note_retry(host, reason, pause, attempt, attempts)
+                _sleep(pause)
+                continue
+            raise ServiceNowUnreachable(
+                f"The request to ServiceNow at {host} was sent, but no reply arrived: {reason}{tries}. {_NETWORK_HINT}",
+                received=None,
+            ) from exc
+        except (ValueError, http.client.HTTPException) as exc:
+            raise ServiceNowError(f"ServiceNow request failed: {exc}") from exc
+        try:
+            return json.loads(body.decode("utf-8"))
+        except ValueError as exc:
+            raise ServiceNowError(
+                "ServiceNow returned a reply that is not JSON, such as a sign-in or maintenance page. "
+                "Use the instance's direct URL, or retry later."
+            ) from exc
+    # Unreachable: the last attempt returns or raises.
+    raise ServiceNowError("ServiceNow request failed")
 
 
 def access_token(instance: str, client_id: str, client_secret: str) -> str:
@@ -178,8 +368,9 @@ def access_token(instance: str, client_id: str, client_secret: str) -> str:
     body = urllib.parse.urlencode(
         {"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret}
     ).encode()
+    # A lost reply is retried like a GET's: _request_json treats this path (_TOKEN_PATH) as safe to repeat.
     payload = _request_json(
-        f"{instance}/oauth_token.do",
+        f"{instance}{_TOKEN_PATH}",
         data=body,
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )

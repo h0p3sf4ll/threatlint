@@ -111,8 +111,11 @@ when credentials come from a named AWS profile. Fetch also accepts repeated
 Threatlint records attachment, closure, finding triage, and rule deployment separately.
 After verified FP attachment and closure, `avit resolve` exits `3` when the Semgrep
 triage scope cannot be isolated and `4` when rule tuning could not complete.
-A combined scope and tuning refusal returns `4` with both reasons. Operational
-failures, including uncertain writes, return `1`. A close skipped because another
+A combined scope and tuning refusal returns `4` with both reasons. When ServiceNow
+does not complete the write-back (it cannot be reached, refuses or fails a request, or
+does not confirm a write), or the ServiceNow session cannot start (credentials, the
+instance address, the TLS trust store), `avit resolve` exits `6`: fix the cause and
+resolve again with the same report. Other operational failures return `1`. See [Exit codes](ci-templates.md#exit-codes). A close skipped because another
 writer already closed or changed the AVIT returns `0` with a `SKIPPED:` line, and
 a step that waited out another Threatlint process's lock returns `1`; see
 [Concurrent writers](#concurrent-writers).
@@ -281,6 +284,15 @@ A manual `avit resolve` uses `<AVIT>-threatlint-fp-review.pdf` and
 reviews add a UTC timestamp suffix to both names to identify the review. The
 summary leads with the verdict and a one-sentence bottom line on a single US
 Letter page; the PDF report keeps the full evidence.
+
+`--attachment-name NAME` sets the report name. With `--unless-newer-report`, the
+name must carry the timestamp (`<AVIT>-threatlint-fp-review-<YYYYMMDDTHHMMSSffffffZ>.pdf`),
+and `resolve` changes nothing and exits `1` when the AVIT already has a Threatlint
+report with a later timestamp. A report with the same timestamp is this review's own
+earlier upload and is replaced as usual. Only stamped reports count: a manual
+`resolve`'s unstamped `<AVIT>-threatlint-fp-review.pdf` is never treated as newer, and
+is replaced like any earlier Threatlint report. Use it when resolving a finished
+review again after an exit `6`, so an older review never replaces a newer one.
 
 ServiceNow cannot overwrite an attachment, so every Threatlint write replaces
 earlier reports by deleting them first. Before uploading a report for an AVIT,

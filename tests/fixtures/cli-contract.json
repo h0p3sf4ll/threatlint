@@ -1952,6 +1952,21 @@
       },
       {
        "choices": null,
+       "default": false,
+       "dest": "unless_newer_report",
+       "flags": [
+        "--unless-newer-report"
+       ],
+       "help": "Change nothing if the AVIT already has a newer Threatlint report than --attachment-name (for retrying a write-back).",
+       "hidden": false,
+       "kind": "StoreTrueAction",
+       "metavar": null,
+       "nargs": 0,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
        "default": null,
        "dest": "semgrep_deployment",
        "flags": [

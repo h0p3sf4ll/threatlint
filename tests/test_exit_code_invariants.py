@@ -70,6 +70,16 @@ def _triage_scope_blocked():
     return TriageScopeBlocked("Semgrep triage blocked: peers")
 
 
+def _write_back_incomplete():
+    from threatlint import servicenow as sn
+
+    error = sn.ServiceNowUnreachable(
+        "AVIT0000001 was not changed: Could not reach ServiceNow.", received=False
+    )
+    error.write_back_incomplete = True
+    return error
+
+
 @pytest.mark.parametrize(
     ("make_error", "code", "out", "err"),
     [
@@ -81,8 +91,14 @@ def _triage_scope_blocked():
         ),
         (_rule_not_tuned, 4, "  ! Rule not tuned: fixture failed\n", ""),
         (_triage_scope_blocked, 3, "", "BLOCKED: Semgrep triage blocked: peers\n"),
+        (
+            _write_back_incomplete,
+            6,
+            "",
+            "ERROR: AVIT0000001 was not changed: Could not reach ServiceNow.\n",
+        ),
     ],
-    ids=["5 semgrep follow-up", "4 rule not tuned", "3 scope blocked"],
+    ids=["5 semgrep follow-up", "4 rule not tuned", "3 scope blocked", "6 write-back incomplete"],
 )
 def test_given_an_avit_command_whose_handler_raises_when_main_runs_then_it_exits_with_the_mapped_code(
     cli, monkeypatch, capsys, make_error, code, out, err
@@ -153,6 +169,91 @@ def test_given_an_avit_already_closed_when_close_removed_runs_then_it_exits_zero
         "did not close it again and left Semgrep unchanged.\n",
         "",
     )
+
+
+# ── avit resolve: 6 when ServiceNow did not complete the write-back, 1 beside it ─────────────────────────────────
+
+AVIT = "AVIT0000001"
+KEPT = f"{AVIT}-threatlint-fp-review-20261204T101500123456Z.pdf"
+NEWER = f"{AVIT}-threatlint-fp-review-20261205T080000000000Z.pdf"
+RESOLVE_REPORT = f"""# FP Review
+
+#### [FP-001] — Synthetic finding
+
+**Original finding**: {AVIT}; synthetic.rule; Semgrep Code; src/app.py:3
+**Disposition**: TRUE POSITIVE
+**Severity**: LOW
+**Confidence**: CONFIRMED
+**Evidence**: `src/app.py:3` — the synthetic sink receives the request value.
+"""
+
+
+def _resolve_servicenow(listed: str, *, delete_error=None):
+    """A ServiceNow fake for `avit resolve`: one AVIT with one earlier Threatlint report named `listed`."""
+    import urllib.parse
+
+    from threatlint import servicenow as sn
+
+    calls = []
+
+    def request(url, *, data=None, headers, method=None):
+        verb = method or ("POST" if data is not None else "GET")
+        path = urllib.parse.urlsplit(url).path
+        calls.append((verb, path))
+        if path.endswith("/oauth_token.do"):
+            return {"access_token": "synthetic-token"}
+        if path.endswith("/api/now/attachment"):
+            row = {"sys_id": "d" * 32, "file_name": listed}
+            return {"result": [{**row, "table_name": sn.AVIT_TABLE, "table_sys_id": "a" * 32}]}
+        if verb == "DELETE":
+            raise delete_error
+        if path.endswith(f"/table/{sn.AVIT_TABLE}"):
+            return {"result": [{"sys_id": {"value": "a" * 32}, "number": {"value": AVIT}}]}
+        return {"result": []}
+
+    return request, calls
+
+
+@pytest.mark.parametrize(
+    ("listed", "delete_error", "code", "err"),
+    [
+        (
+            NEWER,
+            None,
+            1,
+            f"ERROR: A newer Threatlint report ({NEWER}) is already on {AVIT}, so this kept review was not "
+            "written. Discard it, or review the AVIT again.\n",
+        ),
+        (
+            KEPT,
+            "ServiceNow returned HTTP 503 (after 3 attempts).",
+            6,
+            f"ERROR: Could not remove the previous Threatlint report for {AVIT} from {AVIT}; no new report was "
+            "uploaded. ServiceNow returned HTTP 503 (after 3 attempts).\n",
+        ),
+    ],
+    ids=["1 newer report refused", "6 earlier report not deleted"],
+)
+def test_given_a_kept_review_when_avit_resolve_unless_newer_report_runs_then_only_a_servicenow_failure_exits_six(
+    cli, monkeypatch, capsys, tmp_path, listed, delete_error, code, err
+):
+    from threatlint import servicenow as sn
+
+    request, calls = _resolve_servicenow(
+        listed, delete_error=sn.ServiceNowError(delete_error) if delete_error else None
+    )
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _profile: ("id", "secret"))
+    report, pdf = tmp_path / "report.md", tmp_path / "report.pdf"
+    report.write_text(RESOLVE_REPORT, encoding="utf-8")
+    pdf.write_bytes(b"%PDF-1.4 synthetic")
+    argv = ["avit", "resolve", AVIT, "--report", str(report), "--pdf", str(pdf)]
+    argv += ["--attachment-name", KEPT, "--unless-newer-report", "--yes"]
+    argv += ["--snow-instance", "https://example.service-now.com"]
+    assert _main(cli, monkeypatch, argv) == code
+    assert capsys.readouterr().err == err
+    assert not [call for call in calls if call[0] in ("POST", "PATCH") and "oauth" not in call[1]]
 
 
 # ── detect-xshell: 3 from --fail-on ──────────────────────────────────────────────────────────────────────────────

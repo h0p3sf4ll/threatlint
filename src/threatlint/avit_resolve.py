@@ -69,6 +69,41 @@ _DOCX = report_document.DOCX_TYPE  # Reports attached before PDF export.
 # ── ServiceNow writes ────────────────────────────────────────────────────────
 
 
+def _caused_by_servicenow(exc: BaseException) -> bool:
+    while exc is not None:
+        if isinstance(exc, sn.ServiceNowError):
+            return True
+        exc = exc.__cause__
+    return False
+
+
+@contextmanager
+def _servicenow_step(outcome: str):
+    """Leads a ServiceNow failure in this step with what it left on the AVIT; the error keeps its type.
+
+    Every ServiceNowError in a step is marked write_back_incomplete, which `avit resolve` exits with as 6: a failure
+    ServiceNow caused, and one that stopped the ServiceNow session from starting (credentials, the instance address,
+    the TLS trust store, the record view), since the review itself is finished and only its update must run again.
+    Resolving again with the same report, once the cause is fixed, converges, because it replaces earlier Threatlint
+    reports first. An error that replace_reports already words for its partial outcome keeps its message and is
+    only marked.
+    """
+    try:
+        yield
+    except sn.ServiceNowUnreachable as exc:
+        error = sn.ServiceNowUnreachable(f"{outcome}: {exc}", received=exc.received)
+        error.write_back_incomplete = True
+        raise error from exc
+    except sn.ServiceNowError as exc:
+        error = sn.ServiceNowError(f"{outcome}: {exc}")
+        error.write_back_incomplete = True
+        raise error from exc
+    except ResolveError as exc:
+        if _caused_by_servicenow(exc):
+            exc.write_back_incomplete = True
+        raise
+
+
 def _record(instance: str, token: str, avit: str) -> dict:
     from threatlint.servicenow_table import is_sys_id  # noqa: PLC0415 - loaded on use, not with --help
 
@@ -172,7 +207,11 @@ def attach(
     result = response.get("result") if isinstance(response, dict) else None
     attachment_id = sn._field_value(result.get("sys_id")) if isinstance(result, dict) else ""
     if not is_sys_id(attachment_id):
-        raise ResolveError("ServiceNow did not confirm the new report attachment")
+        # ServiceNow answered but did not confirm, so it may have stored the file: a ServiceNow failure that
+        # resolving again converges, because the next run replaces any stored copy first.
+        raise ResolveError("ServiceNow did not confirm the new report attachment") from (
+            sn.ServiceNowError("The attachment reply carried no record ID")
+        )
     return attachment_id
 
 
@@ -180,11 +219,18 @@ def _report_attachments(
     instance: str, token: str, sys_id: str, number: str, table: str = sn.AVIT_TABLE
 ) -> set[str]:
     """The IDs of earlier Threatlint reports for this number on this record; unrelated attachments are never listed."""
+    return set(_report_files(instance, token, sys_id, number, table))
+
+
+def _report_files(
+    instance: str, token: str, sys_id: str, number: str, table: str = sn.AVIT_TABLE
+) -> dict[str, str]:
+    """{attachment ID: file name} of the earlier Threatlint reports for this number on this record."""
     from threatlint.servicenow_table import attachments_query, is_sys_id  # noqa: PLC0415 - loaded on use, not with --help
     from threatlint.servicenow_report_names import report_family  # noqa: PLC0415 - loaded on use, not with --help
 
     family = report_family(number)
-    reports: set[str] = set()
+    reports: dict[str, str] = {}
     limit = 200
     for offset in range(0, 2000, limit):
         query = urllib.parse.urlencode(
@@ -218,10 +264,27 @@ def _report_attachments(
                 raise ResolveError(
                     "ServiceNow did not identify a previous report on this record; no new report was uploaded"
                 )
-            reports.add(attachment_id)
+            reports[attachment_id] = sn._field_value(row.get("file_name"))
         if len(rows) < limit:
             return reports
     raise ResolveError("The attachment list exceeded the review limit; no new report was uploaded")
+
+
+def _newer_review(number: str, stamp: str, names) -> str:
+    """The latest of `names` that is a review of `number` stamped later than `stamp`, or ''.
+
+    An unstamped name is never newer, and an equal stamp is the same review's own earlier upload.
+    """
+    from threatlint.servicenow_report_names import fp_review_pattern  # noqa: PLC0415 - loaded on use, not with --help
+
+    pattern = fp_review_pattern(number)
+    newer, latest = "", stamp
+    for name in names:
+        match = pattern.fullmatch(name)
+        # Stamps have one fixed width (%Y%m%dT%H%M%S%fZ), so they compare in time order as text.
+        if match and match["stamp"] and match["stamp"] > latest:
+            newer, latest = name, match["stamp"]
+    return newer
 
 
 def replace_reports(
@@ -234,11 +297,14 @@ def replace_reports(
     table: str = sn.AVIT_TABLE,
     label: str = "",
     partial: str = "",
+    unless_newer_than: str = "",
     out=None,
 ) -> dict[str, str]:
     """Delete every earlier Threatlint report for `number` on the record, confirm they are gone, then upload `files`.
 
-    Nothing is uploaded unless the deletion is confirmed. Returns {file name: new attachment sys_id}.
+    Nothing is uploaded unless the deletion is confirmed. Returns {file name: new attachment sys_id}. With
+    `unless_newer_than` (a review's UTC stamp), nothing is deleted or uploaded when the record already has a review
+    of `number` stamped later.
     """
     label = label or number
     # Delete-then-upload is two steps: another Threatlint process must not interleave its own on the same record.
@@ -254,6 +320,7 @@ def replace_reports(
             table=table,
             label=label,
             partial=partial,
+            unless_newer_than=unless_newer_than,
             out=out,
         )
 
@@ -268,11 +335,20 @@ def _replace_reports_locked(
     table: str,
     label: str,
     partial: str,
+    unless_newer_than: str,
     out,
 ) -> dict[str, str]:
     from threatlint.servicenow_table import attachment_url  # noqa: PLC0415 - loaded on use, not with --help
 
-    previous = _report_attachments(instance, token, sys_id, number, table)
+    # Under the record lock, so no other Threatlint process adds a newer report between this check and the upload.
+    listed = _report_files(instance, token, sys_id, number, table)
+    newer = _newer_review(number, unless_newer_than, listed.values()) if unless_newer_than else ""
+    if newer:
+        raise ResolveError(
+            f"A newer Threatlint report ({newer}) is already on {label}, so this kept review was not written. "
+            "Discard it, or review the AVIT again."
+        )
+    previous = set(listed)
     if previous:
         failure: Exception | None = None
         for attachment_id in sorted(previous):
@@ -289,15 +365,22 @@ def _replace_reports_locked(
         try:
             remaining = _report_attachments(instance, token, sys_id, number, table)
         except (ResolveError, sn.ServiceNowError) as exc:
+            # The listing worked before the deletes, so ServiceNow caused this one (exit 6), even an unreadable reply:
+            # the earlier report may be gone, and resolving again with the same report restores it.
+            cause = exc
+            if not _caused_by_servicenow(exc):
+                cause = sn.ServiceNowError(str(exc))
+                cause.__cause__ = exc
             raise ResolveError(
                 f"Could not confirm removal of the previous Threatlint report for {number} from {label}; "
                 f"no new report was uploaded. {exc}"
-            ) from exc
+            ) from cause
         if remaining:
+            # From the DELETE's own failure, when one failed, so the caller can tell ServiceNow caused it.
             raise ResolveError(
                 f"Could not remove the previous Threatlint report for {number} from {label}; no new report was uploaded. "
                 f"{failure or 'ServiceNow still lists a previous report'}"
-            )
+            ) from failure
         print(
             f"  ✓ Removed {len(previous)} earlier Threatlint report file{'s' if len(previous) != 1 else ''} for {number}",
             file=out,
@@ -331,6 +414,8 @@ def _replace_report(
     name: str,
     content: bytes,
     summary: bytes | None = None,
+    *,
+    unless_newer_than: str = "",
 ) -> None:
     """Replace earlier Threatlint reports and one-page summaries, then attach the report and its summary."""
     files = [(name, content, report_document.content_type(name))] + (
@@ -345,6 +430,7 @@ def _replace_report(
         avit,
         files,
         partial="the AVIT state was not changed. Run resolve again to replace both.",
+        unless_newer_than=unless_newer_than,
     )
 
 
@@ -756,27 +842,43 @@ def cmd_close_removed(args) -> int:
     return 0 if closed else 1
 
 
+def _review_stamp(avit: str, name: str) -> str:
+    """The UTC stamp in a review's attachment name, which --unless-newer-report needs."""
+    from threatlint.servicenow_report_names import FP_REVIEW_STEM, fp_review_pattern  # noqa: PLC0415 - loaded on use, not with --help
+
+    match = fp_review_pattern(avit).fullmatch(name)
+    if not match or not match["stamp"]:
+        raise ResolveError(
+            "--unless-newer-report needs a stamped --attachment-name "
+            f"({avit}{FP_REVIEW_STEM}-<YYYYMMDDTHHMMSSffffffZ>.pdf); {avit} was not changed"
+        )
+    return match["stamp"]
+
+
 def cmd_resolve(args) -> int:
     from threatlint.servicenow_report_names import fp_review_name, fp_review_pattern  # noqa: PLC0415 - loaded on use, not with --help
 
     [avit] = sn.parse_avit_numbers(args.number)
+    document = args.document
+    name = getattr(args, "attachment_name", None) or fp_review_name(
+        avit, report_document.extension(document)
+    )
+    # Read before any ServiceNow request: the stamp the listed reports are compared with.
+    newer_than = _review_stamp(avit, name) if getattr(args, "unless_newer_report", False) else ""
     with open(os.path.expanduser(args.report), encoding="utf-8") as handle:
         markdown = handle.read()
     verdict = verdict_for(markdown, avit)
     print(
         f"  {avit} : {verdict['id']} · {verdict['disposition']} ({verdict['confidence'] or 'confidence not stated'}) · {verdict['title']}"
     )
-    instance, token = _session(args)
-    record = _record(instance, token, avit)
+    with _servicenow_step(f"{avit} was not changed"):
+        instance, token = _session(args)
+        record = _record(instance, token, avit)
     if getattr(args, "semgrep_rule_hash_id", None):
         record["context"]["rule_hash_id"] = args.semgrep_rule_hash_id
     code_security = sn.in_code_security_view(record)
     kind = sn.finding_kind(record)
     false_positive = verdict["disposition"] == "FALSE POSITIVE"
-    document = args.document
-    name = getattr(args, "attachment_name", None) or fp_review_name(
-        avit, report_document.extension(document)
-    )
     if not fp_review_pattern(avit).fullmatch(name):
         raise ResolveError("The AVIT report attachment name is invalid")
     with open(os.path.expanduser(document), "rb") as handle:
@@ -812,13 +914,30 @@ def cmd_resolve(args) -> int:
     # The report replacement and the state update are one write to the AVIT: no other Threatlint process
     # interleaves with them, and a close acts only on the AVIT as it stands under the lock.
     with sn.avit_lock(avit, ResolveError):
-        if (
-            false_positive
-            and (skipped := closing_skip(avit, record, _record(instance, token, avit)))[0]
+        if false_positive:
+            with _servicenow_step(f"{avit} was not changed"):
+                current = _record(instance, token, avit)
+            if (skipped := closing_skip(avit, record, current))[0]:
+                return _skip(args, skipped)
+        # replace_reports words its own partial outcomes; a bare ServiceNow error here precedes any confirmed change.
+        # Its refusal of a newer report on the AVIT is not caused by ServiceNow, so it exits 1, not 6.
+        with _servicenow_step(
+            f"The report was not confirmed on {avit}, and its state was not changed"
         ):
-            return _skip(args, skipped)
-        _replace_report(instance, token, record["sys_id"], avit, name, content, summary)
-        stored = update(instance, token, record["sys_id"], values)
+            _replace_report(
+                instance,
+                token,
+                record["sys_id"],
+                avit,
+                name,
+                content,
+                summary,
+                unless_newer_than=newer_than,
+            )
+        with _servicenow_step(
+            f"The report is attached to {avit}, but the {'closure' if false_positive else 'work note'} was not confirmed"
+        ):
+            stored = update(instance, token, record["sys_id"], values)
     if false_positive:
         # The state decides whether it closed; AVR business rules may clear the substate, which is reported, not failed.
         closed = str(stored.get("state")) == str(values["state"])
