@@ -37,6 +37,31 @@ const SKIP =
   !URL_VALUE &&
   'set THREATLINT_TEST_DATABASE_URL to a PostgreSQL database on localhost to run these tests';
 
+/**
+ * How long a scenario waits for something that must happen (a lock taken back, a session the
+ * server ends). Only a bound on the wait: on a busy machine the database can take seconds to get
+ * there. Where a scenario claims how fast something happens, it asserts that time separately.
+ */
+const SETTLES_MS = 30_000;
+/**
+ * The lock check timeout of the scenarios that scale the lock checks down to one every 50 ms: the
+ * gateway's own (LOCK_CHECK_TIMEOUT_MS in database.cjs). A busy machine's database can take seconds
+ * to answer, so a scenario never asks it to answer faster than a gateway does.
+ */
+const CHECK_TIMEOUT_MS = 5000;
+/** Seconds of a statement that must outlast a lock check: its interval, its timeout and more. */
+const OUTLASTS_CHECK_S = (CHECK_TIMEOUT_MS + 500) / 1000;
+
+/** Whether condition(), which may be async, holds within `within` ms; polled every 10 ms. */
+async function eventually(condition, within = SETTLES_MS) {
+  const end = Date.now() + within;
+  for (;;) {
+    if (await condition()) return true;
+    if (Date.now() >= end) return false;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
 describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP }, () => {
   const schema = `threatlint_documents_${crypto.randomBytes(6).toString('hex')}`;
   let admin, pool, db, root;
@@ -271,12 +296,11 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
         [GATEWAY_LOCK_CLASS, schemaLockKey(schema)],
       );
       assert.deepEqual(ended.rows, [{ ended: true }]);
-      for (let round = 0; round < 100 && !lines.length; round++)
-        await new Promise(resolve => setTimeout(resolve, 20));
+      await eventually(() => lines.length > 0);
       assert.match(lines[0], /connection holding this gateway's database lock was lost/);
       assert.equal(await gateway.healthy(), false);
-      for (let round = 0; round < 150 && !(await gateway.healthy()); round++)
-        await new Promise(resolve => setTimeout(resolve, 20));
+      // Taken back a second later, or at the next attempt when the ended session still held it then.
+      await eventually(() => gateway.healthy());
       assert.equal(await gateway.healthy(), true);
       assert.equal(lines.at(-1), 'This gateway holds its database lock again.');
     } finally {
@@ -313,7 +337,8 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
     relayed.hostname = '127.0.0.1';
     relayed.port = String(relay.address().port);
     const lines = [];
-    // Scaled down: a check every 50 ms with a 200 ms timeout.
+    // Scaled down: a check every 50 ms, with the gateway's own 5 s timeout.
+    const lockCheckMs = 50;
     const gateway = createDatabase({
       pool: new Pool({
         connectionString: relayed.toString(),
@@ -321,33 +346,43 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
         options: `-c search_path=${schema}`,
       }),
       log: line => lines.push(line),
-      lockCheckMs: 50,
-      lockCheckTimeoutMs: 200,
+      lockCheckMs,
+      lockCheckTimeoutMs: CHECK_TIMEOUT_MS,
     });
     let statement;
     try {
       await gateway.lockGateway();
-      // Six check timeouts long, with nothing large to send: no slow link explains it, the server is
-      // simply busy. A check queued behind it on the session would end the session mid-statement.
-      const { rows } = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [1.2]);
+      // The checks during a statement ask the server on the pool's other connection: it is opened now,
+      // as a gateway's own check connection is opened when it takes the lock.
+      await gateway.query('SELECT 1', []);
+      // Longer than a check interval and its timeout, with nothing large to send: no slow link explains
+      // it, the server is simply busy. A check queued behind it on the session would end the session
+      // mid-statement.
+      const { rows } = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [
+        OUTLASTS_CHECK_S,
+      ]);
       assert.deepEqual(rows, [{ slept: '' }]);
       assert.equal(gateway.lockState(), 'held');
       assert.deepEqual(lines, []);
       // The partition comes mid-statement: neither the statement nor the check through the pool is
-      // answered, and the lock counts as lost after the check timeout.
+      // answered, and the lock counts as lost after the check timeout. The statement is sent in the
+      // turn the last one was answered in, so every check from now on is one during a save.
       statement = gateway
         .lockedQuery('SELECT pg_sleep($1::float8) AS slept', [0.5])
         .catch(error => error);
       await new Promise(resolve => setTimeout(resolve, 20));
       partitioned = true;
       const cut = Date.now();
-      for (let round = 0; round < 100 && gateway.lockState() === 'held'; round++)
-        await new Promise(resolve => setTimeout(resolve, 10));
+      const within = lockCheckMs + CHECK_TIMEOUT_MS + 400;
+      await eventually(() => gateway.lockState() !== 'held', 2 * within);
+      const noticed = Date.now() - cut;
       assert.equal(gateway.lockState(), 'lost');
-      assert.ok(Date.now() - cut < 50 + 200 + 400, 'within the interval and the timeout');
+      assert.ok(noticed < within, `within the interval and the timeout (${noticed} ms)`);
       assert.match(
         lines[0],
-        /lock was lost \(the database did not confirm the lock within 200 ms while a save ran on the lock connection\)/,
+        new RegExp(
+          `lock was lost \\(the database did not confirm the lock within ${CHECK_TIMEOUT_MS} ms while a save ran on the lock connection\\)`,
+        ),
       );
     } finally {
       // Connections held up by the partition end with the relay, so the pool can close.
@@ -355,54 +390,64 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
       for (const socket of sockets) socket.destroy();
       await gateway.close();
       await relayClosed;
-      // The server ends the given-up session once it notices; later scenarios lock.
-      for (let round = 0; round < 150; round++) {
-        const { rows } = await admin.query(
-          "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objsubid = 2 AND objid = $2::bigint & 4294967295 AND granted",
-          [GATEWAY_LOCK_CLASS, schemaLockKey(schema)],
-        );
-        if (!rows.length) break;
-        await new Promise(resolve => setTimeout(resolve, 20));
-      }
+      await lockFreed();
     }
     assert.ok((await statement) instanceof Error, 'the statement on the given-up session failed');
   });
 
+  /** The pid of the session holding this schema's gateway lock, if one does. */
+  const LOCK_SESSION =
+    "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objsubid = 2 AND objid = $2::bigint & 4294967295 AND granted";
   /** Waits until no session holds this schema's gateway lock (the server ends a given-up session). */
   async function lockFreed() {
-    for (let round = 0; round < 300; round++) {
-      const { rows } = await admin.query(
-        "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objsubid = 2 AND objid = $2::bigint & 4294967295 AND granted",
-        [GATEWAY_LOCK_CLASS, schemaLockKey(schema)],
-      );
-      if (!rows.length) return;
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
+    await eventually(
+      async () =>
+        !(await admin.query(LOCK_SESSION, [GATEWAY_LOCK_CLASS, schemaLockKey(schema)])).rows.length,
+    );
   }
 
   it('Scenario: Given a gateway database made from its URL whose pool is kept busy by other traffic (report library downloads and publishing), when a statement on the lock session runs longer than the lock check timeout, then every check is answered on the check connection of its own and the lock stays held', async () => {
     const url = new URL(URL_VALUE);
     url.searchParams.set('options', `-c search_path=${schema}`);
     const lines = [];
-    // Scaled down: a check every 50 ms with a 300 ms timeout.
+    // Scaled down: a check every 50 ms, with the gateway's own 5 s timeout.
     const gateway = createDatabase({
       url: url.toString(),
       log: line => lines.push(line),
       lockCheckMs: 50,
-      lockCheckTimeoutMs: 300,
+      lockCheckTimeoutMs: CHECK_TIMEOUT_MS,
     });
+    // Other traffic: statements that run until the scenario cancels them.
+    const busy = `SELECT pg_sleep(20) -- other traffic in ${schema}`;
     let traffic = [];
     try {
       await gateway.lockGateway();
       // The pool has ten connections: the lock session holds one, other traffic the other nine.
-      traffic = Array.from({ length: 9 }, () => gateway.query('SELECT pg_sleep(2)', []));
-      await new Promise(resolve => setTimeout(resolve, 100));
-      const { rows } = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [1.2]);
+      traffic = Array.from({ length: 9 }, () => gateway.query(busy, []).catch(error => error));
+      assert.ok(
+        await eventually(
+          async () =>
+            (
+              await admin.query(
+                "SELECT count(*)::int AS running FROM pg_stat_activity WHERE query = $1 AND state = 'active'",
+                [busy],
+              )
+            ).rows[0].running === 9,
+        ),
+        'other traffic holds the rest of the pool',
+      );
+      // Longer than a check interval and its timeout.
+      const { rows } = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [
+        OUTLASTS_CHECK_S,
+      ]);
       assert.deepEqual(rows, [{ slept: '' }]);
       assert.equal(gateway.lockState(), 'held');
       assert.deepEqual(lines, []);
     } finally {
-      await Promise.allSettled(traffic);
+      await admin.query('SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE query = $1', [
+        busy,
+      ]);
+      await Promise.all(traffic);
       await gateway.close();
       await lockFreed();
     }
@@ -443,23 +488,52 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
     url.hostname = '127.0.0.1';
     url.port = String(relay.address().port);
     url.searchParams.set('options', `-c search_path=${schema}`);
+    // A name of its own for the gateway's sessions: the server says when the check connection is open.
+    const application = `${schema}_refused`;
+    url.searchParams.set('application_name', application);
     const lines = [];
-    // Scaled down: a check every 50 ms with a 300 ms timeout.
+    // The gateway's own timers, counted: a lock check is scheduled each time the one before it ended.
+    const lockCheckMs = 50;
+    let checksEnded = 0;
+    const timers = {
+      setTimeout(callback, delay) {
+        if (delay === lockCheckMs) checksEnded++;
+        return setTimeout(callback, delay);
+      },
+      clearTimeout,
+    };
+    // Scaled down: a check every 50 ms, with the gateway's own 5 s timeout.
     const gateway = createDatabase({
       url: url.toString(),
       log: line => lines.push(line),
-      lockCheckMs: 50,
-      lockCheckTimeoutMs: 300,
+      timers,
+      lockCheckMs,
+      lockCheckTimeoutMs: CHECK_TIMEOUT_MS,
     });
     const lost = () => lines.filter(line => /database lock was lost/.test(line));
     try {
       await gateway.lockGateway();
       // The lock session and, right after it, the check connection.
-      for (let round = 0; round < 100 && relayed.length < 2; round++)
-        await new Promise(resolve => setTimeout(resolve, 20));
+      await eventually(() => relayed.length >= 2);
       assert.equal(relayed.length, 2, 'the check connection is opened when the lock is taken');
+      // Open: the session that does not hold the lock has answered its first statement.
+      assert.ok(
+        await eventually(
+          async () =>
+            (
+              await admin.query(
+                `SELECT 1 FROM pg_stat_activity WHERE application_name = $3 AND state = 'idle' AND query = 'SELECT 1' AND pid NOT IN (${LOCK_SESSION})`,
+                [GATEWAY_LOCK_CLASS, schemaLockKey(schema), application],
+              )
+            ).rows.length === 1,
+        ),
+        'the check connection is open',
+      );
       refuseNew = true;
-      const slept = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [0.6]);
+      // Longer than a check interval and its timeout.
+      const slept = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [
+        OUTLASTS_CHECK_S,
+      ]);
       assert.deepEqual(slept.rows, [{ slept: '' }]);
       assert.equal(gateway.lockState(), 'held');
       assert.deepEqual(lost(), []);
@@ -473,13 +547,15 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
       // The check pool notices: an idle check connection is dropped from it, and a check that was on
       // its way when it broke is inconclusive (the save that was running has just been answered).
       const noticed = () => lines.some(line => /connection lost|could not be confirmed/.test(line));
-      for (let round = 0; round < 100 && !noticed(); round++)
-        await new Promise(resolve => setTimeout(resolve, 20));
-      assert.ok(noticed(), 'the broken check connection is noticed');
-      // Idle checks on the lock session confirm the lock meanwhile.
-      await new Promise(resolve => setTimeout(resolve, 200));
+      assert.ok(await eventually(noticed), 'the broken check connection is noticed');
+      // Idle checks on the lock session confirm the lock meanwhile: two more checks end, so at least
+      // one ran whole after the break was noticed.
+      const ended = checksEnded;
+      await eventually(() => checksEnded >= ended + 2);
       const before = lines.length;
-      const again = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [0.6]);
+      const again = await gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [
+        OUTLASTS_CHECK_S,
+      ]);
       assert.deepEqual(again.rows, [{ slept: '' }]);
       assert.equal(gateway.lockState(), 'held');
       assert.deepEqual(lost(), []);
@@ -500,42 +576,51 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
     }
   });
 
-  it('Scenario: Given a pool whose statements PostgreSQL cancels after 500 ms, when a statement on the lock session takes 1.2 s and sends enough bytes to earn that time, then it completes; a small statement that takes as long reaches its time limit and the session is given up', async () => {
+  it('Scenario: Given a pool whose statements PostgreSQL cancels after 500 ms, when a statement on the lock session takes 2 s and sends enough bytes to earn that time, then it completes; a small statement that takes as long reaches its time limit and the session is given up', async () => {
     const { Pool } = require('pg');
     const lines = [];
-    // Scaled down: a 500 ms server limit, and 0.8 s plus a second per 1 MB on the lock session.
+    // Scaled down: a 500 ms server limit, and 1.5 s plus a second per 500 KB on the lock session. Any
+    // other answer may take 10 s, as a busy machine's database can.
     const gateway = createDatabase({
       pool: new Pool({
         connectionString: URL_VALUE,
         max: 2,
         options: `-c search_path=${schema}`,
         statement_timeout: 500,
-        query_timeout: 800,
+        query_timeout: 10_000,
+      }),
+      // The lock checks on a connection of their own, as a gateway made from its URL has: the pool's
+      // 500 ms server limit is for the statements this scenario sends.
+      checkPool: new Pool({
+        connectionString: URL_VALUE,
+        max: 1,
+        options: `-c search_path=${schema}`,
       }),
       log: line => lines.push(line),
       lockCheckMs: 50,
-      lockCheckTimeoutMs: 300,
-      saveTimeoutMs: 800,
-      slowestLinkBytesPerSecond: 1_000_000,
+      lockCheckTimeoutMs: CHECK_TIMEOUT_MS,
+      saveTimeoutMs: 1500,
+      slowestLinkBytesPerSecond: 500_000,
     });
     try {
       await gateway.lockGateway();
-      await assert.rejects(gateway.query('SELECT pg_sleep(1.2)', []), /statement timeout/);
+      await assert.rejects(gateway.query('SELECT pg_sleep(2)', []), /statement timeout/);
+      // 2 MB earn 4 s more: 5.5 s in all.
       const { rows } = await gateway.lockedQuery(
         'SELECT pg_sleep($1::float8) AS slept, length($2::text) AS n',
-        [1.2, 'x'.repeat(1_000_000)],
+        [2, 'x'.repeat(2_000_000)],
       );
-      assert.deepEqual(rows, [{ slept: '', n: 1_000_000 }]);
+      assert.deepEqual(rows, [{ slept: '', n: 2_000_000 }]);
       assert.equal(gateway.lockState(), 'held');
       assert.deepEqual(lines, []);
       await assert.rejects(
-        gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [1.2]),
+        gateway.lockedQuery('SELECT pg_sleep($1::float8) AS slept', [2]),
         /Query read timeout/,
       );
       assert.equal(gateway.lockState(), 'lost');
       assert.match(
         lines[0],
-        /lock was lost \(a save on the lock connection got no answer within its time limit of 1 s\)/,
+        /lock was lost \(a save on the lock connection got no answer within its time limit of 2 s\)/,
       );
     } finally {
       await gateway.close();
@@ -597,15 +682,10 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
         [GATEWAY_LOCK_CLASS, schemaLockKey(schema)],
       );
       assert.deepEqual(ended.rows, [{ ended: true }]);
-      for (let round = 0; round < 100 && holder.database.lockState() !== 'lost'; round++)
-        await new Promise(resolve => setTimeout(resolve, 20));
+      await eventually(() => holder.database.lockState() === 'lost');
       assert.equal(holder.database.lockState(), 'lost');
     }
-    const settled = async condition => {
-      for (let round = 0; round < 150 && !condition(); round++)
-        await new Promise(resolve => setTimeout(resolve, 20));
-      assert.ok(condition());
-    };
+    const settled = async condition => assert.ok(await eventually(condition));
 
     it('Scenario: Given gateway A whose lock session ends and gateway B that takes the lock, when A takes its lock back, then A refused every change meanwhile, is superseded, and B alone writes the record', async () => {
       const file = path.join(root, 'identities.json');
@@ -680,13 +760,17 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
         ]);
         a.documents.write(file, 'A-2 (member removed on A)');
         // The save is on A's lock session, waiting for the row.
-        for (let round = 0; round < 100; round++) {
-          const { rows } = await admin.query(
-            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO documents%'",
-          );
-          if (rows.length) break;
-          await new Promise(resolve => setTimeout(resolve, 20));
-        }
+        assert.ok(
+          await eventually(
+            async () =>
+              (
+                await admin.query(
+                  "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO documents%'",
+                )
+              ).rows.length > 0,
+          ),
+          "A's save waits for the row",
+        );
         await endLockSession(a);
         await locker.query('COMMIT');
         assert.deepEqual(await row('identities.json'), { version: '1', body: 'A-1' });
