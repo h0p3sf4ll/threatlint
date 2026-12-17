@@ -10,7 +10,10 @@
  *                                   leave a true positive open with a work note; deletes the checkout
  * ServiceNow, Git, and Semgrep work goes through the Python CLI so the Workbench and `/fp-review` behave
  * identically. Each AVIT gets its own report and its own closure; one AVIT failing does not stop the rest.
- * The report is not kept locally: it is attached to the AVIT, then its files and history entry are deleted.
+ * The report is not kept locally: it is attached to the AVIT, then its files and history entry are deleted. When
+ * ServiceNow does not complete that update, a copy of the finished report is kept (pending-writebacks.cjs) so
+ * retryWriteback can update the AVIT later without reviewing again, on the instance it was reviewed for; the
+ * checkout is never kept. One review is kept per AVIT, and a newer review of it replaces the kept one.
  *
  * Several review sets (avit-runs.cjs) run at once through one createAvitBatch. What every kind of set shares is
  * created once per Workbench (server.js) and passed in, so DefectDojo and SonarQube sets (scanner-batch.cjs) use it
@@ -23,6 +26,8 @@
  * - the external-update lane: every ServiceNow, fix-PR and Semgrep write from any set, and every write a person
  *   makes outside the sets (manual-writes.cjs), runs one at a time, so Semgrep tuning never races and an AVIT is
  *   never updated by two writers at once.
+ * A kept review's retry (retryWriteback) takes its AVIT's claim and the lane too, so it runs beside the sets: a set
+ * that reaches the AVIT meanwhile shows the retry's result, and a retry waits for no set that holds the AVIT.
  *
  * Production code imports only createAvitBatch (server.js) and parseBatchInput and avitExecution
  * (avit-runs.cjs) from here. The re-exports redactSecrets (checkout-redaction.cjs), resolveOutcome,
@@ -146,6 +151,24 @@ function planBatch(order, fromTasks, max = Infinity) {
 
 const WAITING_FOR_LANE =
   'Waiting for another service update to finish (updates run one at a time across the Workbench)';
+// Who holds an AVIT's claim during a kept review's retry when no listed set kept the review.
+const RETRY_OWNER = 'a ServiceNow update retry';
+
+/** `--aws-profile NAME` for the CLI, from the page's AWS profile when it is a valid name. */
+function awsProfileArgs(message) {
+  return typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile)
+    ? ['--aws-profile', message.awsProfile]
+    : [];
+}
+
+/** The origin of an instance URL, or '' when there is none or it cannot be read. */
+function originOf(instance) {
+  try {
+    return instance ? new URL(instance).origin : '';
+  } catch {
+    return '';
+  }
+}
 // What a set copies from another set's final AVIT event when it shows that result.
 const MIRRORED_FIELDS = ['stage', 'detail', 'disposition', 'outcome', 'url', 'result'];
 // What an AVIT's final event adds when it fails or is cancelled before its review.
@@ -173,6 +196,10 @@ function createAvitBatch({
     directory: store.directory,
     remove: integrations.removeAvitTemporaryDirectory,
   });
+  // Finished reviews whose ServiceNow update did not complete, kept for a write-back retry (no checkout, no secrets).
+  const pending = require('./pending-writebacks.cjs').createPendingWritebacks({
+    directory: integrations.pendingWritebacksDirectory ?? store.directory,
+  });
   // ServiceNow values typed on the page this session count as configured.
   const missingSetup = async env =>
     (await setupStatus(cli, env)).filter(
@@ -193,7 +220,7 @@ function createAvitBatch({
     } catch {
       throw new HttpError(REVIEW_UNAVAILABLE, 500);
     }
-    reviewer = createAvitReview({ cli, store, reports, override, cleanup });
+    reviewer = createAvitReview({ cli, store, reports, override, cleanup, pending });
     return reviewer;
   }
 
@@ -231,6 +258,17 @@ function createAvitBatch({
     return env;
   }
 
+  /** The ServiceNow instance the CLI writes to with `env` (it inherits the process environment), or ''. */
+  function snowInstance(env) {
+    return (
+      env.THREATLINT_SNOW_INSTANCE ||
+      process.env.THREATLINT_SNOW_INSTANCE ||
+      readServiceNow().instance ||
+      orgValue('snowInstance') ||
+      ''
+    );
+  }
+
   /**
    * Runs one review set. A queue can run for hours: keep the Mac from idle-sleeping until it finishes, succeeds or
    * fails. `context` ({ runId, name }) is how other sets name this one when they share a record with it.
@@ -264,15 +302,11 @@ function createAvitBatch({
     const { numbers, sctasks, issts, order, settings, execution } = validate(message);
     checkAbort(controller.signal);
     const { reviewOne } = loadReviewer();
-    await cleanup.retry();
+    await retryCleanup();
     checkAbort(controller.signal);
     const semgrep = await semgrepVersion();
     const env = cliEnv(message);
-    const instance =
-      env.THREATLINT_SNOW_INSTANCE ||
-      process.env.THREATLINT_SNOW_INSTANCE ||
-      readServiceNow().instance ||
-      orgValue('snowInstance');
+    const instance = snowInstance(env);
     const setup = await missingSetup(env);
     const missingSemgrepToken = setup.some(item => item.name === 'Semgrep API token');
     const missing = setup.filter(item => item.name !== 'Semgrep API token');
@@ -284,10 +318,7 @@ function createAvitBatch({
         ),
         { code: 'setup_incomplete' },
       );
-    const profile =
-      typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile)
-        ? ['--aws-profile', message.awsProfile]
-        : [];
+    const profile = awsProfileArgs(message);
     // SCTASKs name their AVITs in the description; ISSTs identify theirs by repository and branch. Both expand to
     // AVITs, are reviewed the same way, and are finalized by their own CLI verb (sctask close vs isst summarize).
     const groupKind = {};
@@ -622,7 +653,217 @@ function createAvitBatch({
     send({ type: 'avit_batch_complete', cancelled: controller.signal.aborted });
   }
 
-  return { run, retryCleanup: cleanup.retry, slots: reviewSlots.limit };
+  /** A kept review by id (pending-writebacks.cjs), or a 404 when it was retried, discarded, expired or never kept. */
+  function keptReview(id) {
+    const entry = pending.get(id);
+    if (!entry)
+      throw Object.assign(
+        new HttpError(
+          'This kept review is no longer available: it was already updated, discarded, or expired.',
+          404,
+        ),
+        { code: 'writeback_missing' },
+      );
+    return entry;
+  }
+
+  /**
+   * Checks, before anything runs, that a kept review can be retried with the page's session-only ServiceNow values
+   * (or the saved config) and AWS profile, as a set uses them: it must still be kept (404 writeback_missing), and
+   * ServiceNow must be set to the instance it was reviewed for (409 instance_mismatch), because resolve finds the
+   * AVIT by number on whichever instance it is given. A review whose update is already on the AVIT is never retried
+   * (409 already_updated: discard it), and one whose earlier PATCH may have been applied only when the page says the
+   * user confirmed it (409 outcome_unknown without `confirmed: true`), whatever list the page last drew.
+   *
+   * Then it takes the AVIT's record claim for `owner` ({ runId, name }: how sets and a person's writes name the
+   * retry while it holds the AVIT), so no set reviews or updates the AVIT while it is retried. While a set holds the
+   * AVIT it refuses with 409 record_in_review_set instead of waiting: that set's newer review replaces the kept one
+   * once it reaches ServiceNow. Returns what retryWriteback takes; release(prepared) gives the claim back unused.
+   */
+  function prepareRetry(message, owner = {}) {
+    const entry = keptReview(message?.id);
+    const described = pending.describe(entry); // the entry this retry would run, not a second read
+    if (described.alreadyUpdated)
+      throw Object.assign(
+        new HttpError(
+          `ServiceNow already has this review's update for ${entry.avit}. Discard it: a retry would add the work note or closure again.`,
+          409,
+        ),
+        { code: 'already_updated' },
+      );
+    const env = cliEnv(message);
+    const current = originOf(snowInstance(env));
+    if (current !== entry.instance) {
+      const kept = new URL(entry.instance).host;
+      const now = current ? new URL(current).host : 'no instance';
+      throw Object.assign(
+        new HttpError(
+          `This review was kept for ${kept}, but ServiceNow is now set to ${now}. Set ServiceNow back to ${kept} to retry it, or discard it.`,
+          409,
+        ),
+        { code: 'instance_mismatch' },
+      );
+    }
+    if (described.outcomeUnknown && message?.confirmed !== true)
+      throw Object.assign(
+        new HttpError(
+          `ServiceNow may already have applied part of this update to ${entry.avit}. Check the AVIT, then confirm the retry.`,
+          409,
+        ),
+        { code: 'outcome_unknown' },
+      );
+    const member = claims.join({ runId: owner.runId ?? null, name: owner.name || RETRY_OWNER });
+    const claim = member.claim(claimKey(entry.instance, entry.avit));
+    if (!claim.owned) {
+      member.leave();
+      throw Object.assign(
+        new HttpError(
+          `${entry.avit} is being reviewed in ${claim.owner.name}. Retry this update once that set has finished with it; a newer review that reaches ServiceNow replaces the kept one.`,
+          409,
+        ),
+        { code: 'record_in_review_set' },
+      );
+    }
+    return { entry, env, profile: awsProfileArgs(message), member, claim };
+  }
+
+  /** Gives back a prepared retry's claim without running it. */
+  function releaseRetry(prepared) {
+    prepared.claim.release(null);
+    prepared.member.leave();
+  }
+
+  /**
+   * Retries the ServiceNow update of one kept review prepared by prepareRetry, in the update lane every set and every
+   * person's write share; `signal` takes it out of the lane while it still waits there (the Workbench is closing),
+   * and an update that has started always finishes. The review is held for the whole retry, so no prune, expiry or
+   * newer keep removes it, and is removed only when its update is on the AVIT (avit-review.cjs wasUpdated /
+   * writtenToServiceNow); otherwise it stays kept with the attempt recorded. When it cannot be removed then, its error
+   * says not to retry it. Events go to `rawSend` as avit_item steps marked writebackRetry, ending with one final step.
+   *
+   * The AVIT's claim settles with that final step once the update began, so a set that waited for the retry shows
+   * its result and does not update the AVIT again; a retry taken out of the lane before it began settles undecided.
+   * Returns { id, avit, kept, updated, stage, result, detail, outcomeUnknown } (outcomeUnknown: the review still kept
+   * may already be on the AVIT, from any attempt).
+   */
+  async function retryWriteback({ entry, env, profile, member, claim }, rawSend, { signal } = {}) {
+    let final = null,
+      admitted = false;
+    const send = event => {
+      const stamped = { at: new Date().toISOString(), ...event };
+      if (stamped.done) final = stamped;
+      rawSend(stamped);
+    };
+    const step = (stage, detail, extra = {}) =>
+      send({
+        type: 'avit_item',
+        avit: entry.avit,
+        stage,
+        detail,
+        ...(entry.url ? { url: entry.url } : {}),
+        writebackRetry: entry.id,
+        ...extra,
+      });
+    pending.hold(entry.id);
+    try {
+      const { retryWriteback: retry } = loadReviewer();
+      if (writeback.active) step('resolving', WAITING_FOR_LANE);
+      let outcome;
+      try {
+        outcome = await writeback(
+          () => {
+            admitted = true;
+            return retry(entry, { env, profile, send });
+          },
+          { signal },
+        );
+      } catch (error) {
+        if (admitted || final) throw error;
+        // Out of the lane before it began (the Workbench is closing, or the lane is full): nothing was written, and
+        // the review stays kept as it was.
+        const kept = pending.describe(entry.id);
+        const reason = signal?.aborted
+          ? 'The Workbench closed before this ServiceNow update was retried; nothing was written.'
+          : `The ServiceNow update was not retried: ${error.message}`;
+        step(
+          'error',
+          kept
+            ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} The finished review is still kept.`
+            : reason,
+          {
+            disposition: entry.disposition,
+            ...(kept ? { writeback: { id: kept.id, expiresAt: kept.expiresAt } } : {}),
+            done: true,
+            result: 'error',
+          },
+        );
+        return {
+          id: entry.id,
+          avit: entry.avit,
+          kept: !!kept,
+          updated: false,
+          stage: 'error',
+          result: 'error',
+          detail: final.detail,
+          outcomeUnknown: kept?.outcomeUnknown === true,
+        };
+      }
+      if (outcome.updated) {
+        try {
+          pending.remove(entry.id);
+        } catch (error) {
+          // Left in the list, it must never be retried: that would write the work note or closure again. markUpdated
+          // makes prepareRetry refuse it (in this process even when the mark cannot be written) and never throws.
+          const marked = pending.markUpdated(
+            entry.id,
+            `ServiceNow was already updated with this review, but it could not be removed here (${error.message}). Discard it; do not retry it.`,
+          );
+          return {
+            id: entry.id,
+            avit: entry.avit,
+            ...outcome,
+            kept: marked !== null || !!pending.get(entry.id),
+            outcomeUnknown: false,
+          };
+        }
+      }
+      // Whether the review still kept may already be on the AVIT: from any attempt, not only this one.
+      const outcomeUnknown = !!outcome.kept && pending.describe(entry.id)?.outcomeUnknown === true;
+      return { id: entry.id, avit: entry.avit, ...outcome, outcomeUnknown };
+    } finally {
+      pending.release(entry.id);
+      claim.release(admitted ? decided(final) : null);
+      member.leave();
+    }
+  }
+
+  /** Deletes a kept review without updating ServiceNow. */
+  function discardWriteback(id) {
+    keptReview(id);
+    pending.remove(id);
+  }
+
+  // Expired kept reviews go with the leftover checkouts: at each set and when the Workbench starts.
+  async function retryCleanup() {
+    try {
+      pending.prune();
+    } catch {
+      /* Pruned again on the next listing. */
+    }
+    return cleanup.retry();
+  }
+
+  return {
+    run,
+    retryCleanup,
+    slots: reviewSlots.limit,
+    keptReviews: () => pending.list(),
+    keptReview,
+    prepareRetry,
+    releaseRetry,
+    retryWriteback,
+    discardWriteback,
+  };
 }
 
 module.exports = {

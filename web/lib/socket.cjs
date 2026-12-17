@@ -24,6 +24,14 @@
  * They name a set by runId. Without one, avit_batch_attach and avit_batch_cancel keep their single-run meaning (the
  * most recent set; the only active set) for pages from before review sets; the scanner_* family, newer than review
  * sets, always needs one. Disconnecting only stops following.
+ *
+ * Finished ServiceNow reviews whose update did not complete are kept (pending-writebacks.cjs): avit_writeback_list,
+ * retry_avit_writeback and discard_avit_writeback list them (avit_writeback_pending), retry their update beside
+ * running sets, or delete them. A retry reaches the page that asked for it and every page that watches the ServiceNow
+ * sets: avit_writeback_started, its avit_item steps (writebackRetry; with the runId of the set that kept the review
+ * when it joins that set's log), then avit_writeback_done or avit_writeback_error. A discard reaches them all as
+ * avit_writeback_discarded. A retry or discard refused before it starts answers only the asking page, with
+ * avit_writeback_error naming the review.
  */
 
 const { WebSocketServer } = require('ws');
@@ -241,6 +249,47 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns }
     // This page receives review-set events while it is open; the sets themselves never depend on it.
     const follow = event => send(event);
 
+    // Finished reviews kept because their ServiceNow update did not complete (pending-writebacks.cjs).
+    const keptId = message => (typeof message.id === 'string' ? message.id : null);
+    function listKeptReviews() {
+      try {
+        send({
+          type: 'avit_writeback_pending',
+          items: avitRuns.keptReviews(),
+          retrying: avitRuns.retrying,
+        });
+      } catch (error) {
+        send({ type: 'avit_writeback_error', code: error.code, message: error.message });
+      }
+    }
+    function retryKeptReview(message) {
+      try {
+        // The same function the ServiceNow watch registered, so a watching page gets each retry event once.
+        avitRuns.retryWriteback(message, follow);
+      } catch (error) {
+        send({
+          type: 'avit_writeback_error',
+          id: keptId(message),
+          code: error.code,
+          message: error.message,
+        });
+      }
+    }
+    function discardKeptReview(message) {
+      try {
+        // avit_writeback_discarded reaches this page and every other watching page.
+        avitRuns.discardWriteback(keptId(message), follow);
+      } catch (error) {
+        send({
+          type: 'avit_writeback_error',
+          id: keptId(message),
+          code: error.code,
+          message: error.message,
+        });
+      }
+      listKeptReviews();
+    }
+
     async function chat(message) {
       if (jobs.chat) {
         send({ type: 'chat_error', message: 'Wait for the current answer or stop it first' });
@@ -267,6 +316,9 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns }
       chat,
       chat_cancel: () => jobs.chat?.abort(),
       ...reviewSetActions(avitRuns, AVIT_MESSAGES, { send, follow, legacy: true }),
+      avit_writeback_list: listKeptReviews,
+      retry_avit_writeback: retryKeptReview,
+      discard_avit_writeback: discardKeptReview,
       ...reviewSetActions(scannerRuns, SCANNER_MESSAGES, {
         send,
         follow,

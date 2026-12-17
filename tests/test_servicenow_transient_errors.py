@@ -14,11 +14,14 @@ import socket
 import ssl
 import types
 import urllib.error
+from pathlib import Path
 
 import pytest
 
 from threatlint import servicenow as sn
 from threatlint import tls
+
+ROOT = Path(__file__).resolve().parents[1]
 
 INSTANCE = "https://example.service-now.com"
 URL = f"{INSTANCE}/api/now/table/{sn.AVIT_TABLE}?sysparm_limit=1"
@@ -405,8 +408,8 @@ def test_given_a_write_turned_away_and_then_failed_by_a_gateway_then_the_attempt
     assert str(error.value).startswith("ServiceNow returned HTTP 504 (after 2 attempts). A gateway")
 
 
-# An update whose outcome is unknown says so in these words, so a caller (and the Workbench's kept-review retry, once
-# it lands) can tell it from one ServiceNow never received and ask before sending it again.
+# web/lib/pending-writebacks.cjs marks a kept Workbench review outcomeUnknown when its error contains this phrase,
+# and the Workbench then asks before retrying it. The phrase is a contract between the two: keep them in step.
 OUTCOME_UNKNOWN = "may or may not have applied this PATCH"
 
 
@@ -427,6 +430,10 @@ def test_given_a_patch_whose_outcome_is_unknown_then_its_error_carries_the_phras
     with pytest.raises(sn.ServiceNowUnreachable) as error:
         request("PATCH")
     assert OUTCOME_UNKNOWN in str(error.value)
+    source = (ROOT / "web" / "lib" / "pending-writebacks.cjs").read_text(encoding="utf-8")
+    assert OUTCOME_UNKNOWN in source, (
+        "web/lib/pending-writebacks.cjs no longer looks for this phrase; change both together"
+    )
 
 
 def test_given_a_gateway_timeout_on_every_read_then_the_attempts_are_reported(monkeypatch, sleeps):

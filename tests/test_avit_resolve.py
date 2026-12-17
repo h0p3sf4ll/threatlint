@@ -2122,3 +2122,104 @@ def test_given_the_command_line_then_unless_newer_report_is_off_unless_named():
     base = ["avit", "resolve", AVIT, "--report", "r.md", "--pdf", "r.pdf"]
     assert parser.parse_args(base).unless_newer_report is False
     assert parser.parse_args([*base, "--unless-newer-report"]).unless_newer_report is True
+
+
+# The Workbench reads these lines of resolve's output to tell whether a review's update is already on the AVIT
+# (web/lib/avit-review-policy.cjs resolveOutcome, web/lib/avit-review.cjs writtenToServiceNow). A review whose update
+# is written is never kept for a retry, since a retry would add the work note or closure again. Each case pins the
+# line resolve prints and the fragment the Workbench matches it with: change both together.
+_WORKBENCH_POLICY = Path(__file__).resolve().parents[1] / "web" / "lib" / "avit-review-policy.cjs"
+_WORKBENCH_REVIEW = Path(__file__).resolve().parents[1] / "web" / "lib" / "avit-review.cjs"
+
+
+def _patch_reply(stored):
+    def reply(fake):
+        original = fake.__call__
+
+        def answer(url, **kwargs):
+            if kwargs.get("method") == "PATCH":
+                fake.calls.append(("PATCH", url.split("?")[0], kwargs.get("data")))
+                return {"result": stored}
+            return original(url, **kwargs)
+
+        return answer
+
+    return reply
+
+
+# Each pattern is the Workbench's regex source, character for character, as /<source>/m in the named file. Python's re
+# reads these the same way, so the test runs the Workbench's own pattern on the line resolve prints.
+_ATTACHED = (_WORKBENCH_POLICY, r"^\s*✓ (?:Attached .+|.+ is already attached)\s*$")
+
+
+@pytest.mark.parametrize(
+    ("disposition", "reply", "code", "patterns"),
+    [
+        (
+            "FALSE POSITIVE",
+            None,
+            0,
+            [(_WORKBENCH_POLICY, r"^\s*✓ Closed as false positive\b")],
+        ),
+        (
+            "FALSE POSITIVE",
+            _patch_reply({"state": "1", "substate": ""}),
+            1,
+            [(_WORKBENCH_POLICY, r"^\s*! ServiceNow kept state\b")],
+        ),
+        (
+            "TRUE POSITIVE",
+            None,
+            0,
+            [
+                (_WORKBENCH_POLICY, r"^\s*✓ Work note added; AVIT left open\b"),
+                (_WORKBENCH_REVIEW, r"^\s*✓ Work note added; AVIT left open\b"),
+            ],
+        ),
+        (
+            "TRUE POSITIVE",
+            _patch_reply({}),
+            1,
+            [(_WORKBENCH_REVIEW, r"^\s*! Work note added and report attached\b")],
+        ),
+        (
+            "TRUE POSITIVE",
+            _patch_reply({"state": "3", "substate": "3"}),
+            0,
+            [
+                (
+                    _WORKBENCH_POLICY,
+                    r"^\s*INFO: (AVIT is already closed in ServiceNow; work note added and report attached\.)\s*$",
+                )
+            ],
+        ),
+    ],
+    ids=[
+        "fp-closed",
+        "fp-state-kept",
+        "tp-left-open",
+        "tp-open-state-unconfirmed",
+        "tp-already-closed",
+    ],
+)
+def test_the_lines_the_workbench_reads_to_tell_an_update_was_written_are_printed_as_it_matches_them(
+    monkeypatch, tmp_path, disposition, reply, code, patterns
+):
+    import re
+
+    fake = FakeServiceNow()
+    monkeypatch.setattr(sn, "_request_json", reply(fake) if reply else fake)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    output = io.StringIO()
+    monkeypatch.setattr("sys.stdout", output)
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", disposition))
+    args.skip_semgrep = True
+    assert ar.cmd_resolve(args) == code
+    printed = output.getvalue()
+    for source, pattern in [_ATTACHED, *patterns]:
+        # Exactly the m flag: g or y would change what the Workbench matches.
+        literal = re.escape(f"/{pattern}/m") + r"(?![A-Za-z])"
+        assert re.search(literal, source.read_text(encoding="utf-8")), (
+            f"{source.name} no longer matches with /{pattern}/m; change resolve's line and the Workbench together"
+        )
+        assert re.search(pattern, printed, re.MULTILINE), (pattern, printed)

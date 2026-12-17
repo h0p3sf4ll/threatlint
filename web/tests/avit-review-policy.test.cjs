@@ -515,6 +515,33 @@ describe('Feature: the avit resolve arguments', () => {
       '--yes',
     ]);
   });
+  it('Scenario: Given a write-back retry (unlessNewerReport, no checkout), when the arguments are built, then --unless-newer-report follows the attachment name', () => {
+    assert.deepEqual(
+      policy.resolveArgs({
+        ...base,
+        repo: null,
+        unlessNewerReport: true,
+        missingSemgrepToken: true,
+      }),
+      [
+        'avit',
+        'resolve',
+        ...head.slice(0, 7),
+        '--unless-newer-report',
+        '--skip-semgrep',
+        '--yes',
+        '--aws-profile',
+        'p',
+      ],
+    );
+  });
+  for (const unlessNewerReport of [undefined, false])
+    it(`Scenario: Given unlessNewerReport ${unlessNewerReport}, when the arguments are built, then --unless-newer-report is not sent`, () => {
+      assert.equal(
+        policy.resolveArgs({ ...base, unlessNewerReport }).includes('--unless-newer-report'),
+        false,
+      );
+    });
 });
 
 describe('Feature: the false-positive resolve verdict, in order', () => {

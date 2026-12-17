@@ -4,6 +4,9 @@
  * Every runner event (avit_batch_start, sctask_item, avit_item, avit_batch_complete, avit_batch_error) is applied
  * to the cards and appended to two chronological logs: one per AVIT / SCTASK card and one for the whole run.
  * Entries are only ever appended; the current stage stays at the top of each card. All values are set as text.
+ * The steps of a kept review's ServiceNow update retry (avit_item with writebackRetry), which the Workbench adds to
+ * the log of the set that kept the review, update only the card whose own final event kept it (writeback.id); they
+ * never start a run or add a card, and the retry's final event becomes the card's result.
  *
  * Leaving and returning: a run belongs to the Workbench, not to this page (web/lib/avit-runs.cjs). It keeps going
  * when the page is left, reloaded, or loses its connection; on (re)connecting the page attaches and the server
@@ -86,6 +89,41 @@
     } catch {
       return false;
     }
+  }
+  /**
+   * The AVIT's ServiceNow record as a link that opens in a new tab, or null when neither the
+   * record URL nor the instance gives one that passes these checks. The run's cards and the
+   * kept-review panel (fpreview-pending.js) both link through it.
+   */
+  function recordLink(id, recordUrl, instance) {
+    let url;
+    try {
+      if (!recordUrl && !instance) return null;
+      url = new URL(
+        recordUrl ||
+          `/nav_to.do?uri=${encodeURIComponent(`sn_vul_app_vulnerable_item.do?sysparm_query=number=${id}`)}`,
+        instance || undefined,
+      );
+      // A value that is not itself an absolute URL is a reference relative to the instance and
+      // must stay on it (//host, /\host and their tab and backslash spellings name another
+      // host). A full https URL to another host is still accepted, as a saved report keeps it.
+      if (!absoluteUrl(recordUrl) && url.origin !== new URL(instance).origin) return null;
+      if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        url.pathname !== '/nav_to.do'
+      )
+        return null;
+    } catch {
+      return null;
+    }
+    const link = el('a', 'avit-id', id);
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = `Open ${id} in ServiceNow`;
+    return link;
   }
   /** The bucket for a final event when an older runner sent no `result`. */
   function resultOf(event) {
@@ -256,35 +294,14 @@
 
     // ── Cards ──
     function linkAvit(item, id, recordUrl) {
-      let url;
+      let instance;
       try {
-        const instance = getServiceNowInstance();
-        if (!recordUrl && !instance) return;
-        url = new URL(
-          recordUrl ||
-            `/nav_to.do?uri=${encodeURIComponent(`sn_vul_app_vulnerable_item.do?sysparm_query=number=${id}`)}`,
-          instance || undefined,
-        );
-        // A value that is not itself an absolute URL is a reference relative to the instance and
-        // must stay on it (//host, /\host and their tab and backslash spellings name another
-        // host). A full https URL to another host is still accepted, as a saved report keeps it.
-        if (!absoluteUrl(recordUrl) && url.origin !== new URL(instance).origin) return;
-        if (
-          url.protocol !== 'https:' ||
-          url.username ||
-          url.password ||
-          url.pathname !== '/nav_to.do'
-        )
-          return;
+        instance = getServiceNowInstance();
       } catch {
         return;
       }
-      const link = el('a', 'avit-id', id);
-      link.href = url.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.title = `Open ${id} in ServiceNow`;
-      item.node.querySelector('.avit-id').replaceWith(link);
+      const link = recordLink(id, recordUrl, instance);
+      if (link) item.node.querySelector('.avit-id').replaceWith(link);
     }
     function card(kind, id) {
       const map = kind === 'avit' ? run.avits : run.tasks;
@@ -579,6 +596,10 @@
           break;
         }
         case 'avit_item': {
+          // A kept review's ServiceNow update retry (writebackRetry), during or after the set,
+          // updates only the card whose own final event kept that review (keptId), so a retry of a
+          // review another set kept, even of the same AVIT, leaves this set's cards and counts.
+          if (foreignRetry(event)) return;
           const item = card('avit', event.avit);
           if (event.target) item.target = event.target;
           if (event.url) linkAvit(item, event.avit, event.url);
@@ -628,6 +649,9 @@
           if (event.done) {
             finish(item, resultOf(event));
             sharedFrom(item, event);
+            // The review kept for a ServiceNow update retry, if this final event kept one: a
+            // retry's last step names it again while it stays kept, and none once it is removed.
+            item.keptId = typeof event.writeback?.id === 'string' ? event.writeback.id : null;
           } else if (event.stage !== 'queued') activate(item);
           for (const task of run.avitTasks.get(event.avit) || []) refreshTaskChips(task);
           break;
@@ -670,6 +694,10 @@
       }
       if (replaying) reveal();
       else summarize();
+    }
+    /** A retry step for no card of this set: no card's final event kept that review. */
+    function foreignRetry(event) {
+      return !!event.writebackRetry && run.avits.get(event.avit)?.keptId !== event.writebackRetry;
     }
     /** Nothing is still in progress once the run ends: stop every spinner. */
     function settle() {
@@ -797,6 +825,9 @@
 
     function handle(event) {
       const stamped = event.at ? event : { ...event, at: new Date().toISOString() };
+      // A write-back retry never starts a set's view: with no set shown, or no card of it that kept
+      // the review, its steps show nowhere here and are not stored.
+      if (stamped.writebackRetry && (!run.startedAt || foreignRetry(stamped))) return;
       if (stamped.type !== 'fp_run_start' && !run.startedAt && stamped.type !== 'avit_batch_error')
         apply({ type: 'fp_run_start', at: stamped.at, avits: [], sctasks: [] });
       remember(stamped);
@@ -999,5 +1030,5 @@
     };
   }
 
-  window.ThreatlintFpRun = { create, parseInput };
+  window.ThreatlintFpRun = { create, parseInput, recordLink };
 })();

@@ -432,6 +432,21 @@ function createReviewSetRegistry({
       return true;
     }
 
+    /**
+     * The newest retained set whose last final event for `record` `matches(final)` accepts, as { runId, name }, or
+     * null: the set that decided a record a later event (note) belongs to.
+     */
+    function find(record, matches) {
+      const { type, key } = family.item;
+      for (const run of members().reverse()) {
+        const final = run.events.findLast(
+          stored => stored.type === type && stored.done && stored[key] === record,
+        );
+        if (final && matches(final)) return { runId: run.id, name: run.summary.name };
+      }
+      return null;
+    }
+
     return {
       start,
       attach,
@@ -442,6 +457,7 @@ function createReviewSetRegistry({
       cancel,
       dismiss,
       note,
+      find,
       /** The Workbench is quitting: stops every set of every kind and waits for them. */
       close,
       limits,

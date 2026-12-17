@@ -429,6 +429,7 @@ function createWorkbench(options = {}) {
         mcpActivity.active > 0 ||
         socketOperations > 0 ||
         sets.active ||
+        avitRuns.retrying !== null ||
         scanImports.active ||
         twoShellFleet.active ||
         [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
@@ -467,7 +468,8 @@ function createWorkbench(options = {}) {
   async function close() {
     awsParameters.close();
     pipeline.abortAll();
-    const setsClosing = sets.close();
+    // Every set of every kind, and a kept review's ServiceNow update retry (avit-runs.cjs).
+    const setsClosing = Promise.all([sets.close(), avitRuns.closeRetries()]);
     unsubscribe();
     await Promise.all([
       setsClosing,

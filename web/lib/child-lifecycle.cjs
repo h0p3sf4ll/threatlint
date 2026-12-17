@@ -76,9 +76,11 @@ function superviseChild(
 
   child.once('error', () => {
     const error = new Error(startMessage);
-    if (!child.pid)
-      finish(error); // spawn failed, so there is no process to drain
-    else stop(error);
+    if (!child.pid) {
+      // Spawn failed, so there is no process to drain; notStarted tells callers the command never ran.
+      error.notStarted = true;
+      finish(error);
+    } else stop(error);
   });
   child.once('close', code => {
     closed = true;

@@ -58,10 +58,10 @@ function resolveOutcome(output) {
     ),
     closed: /^\s*✓ Closed as false positive\b/m.test(text)
       ? true
-      : /ServiceNow kept state/.test(text)
+      : /^\s*! ServiceNow kept state\b/m.test(text)
         ? 'state not applied'
         : false,
-    leftOpen: /AVIT left open/.test(text),
+    leftOpen: /^\s*✓ Work note added; AVIT left open\b/m.test(text),
     information:
       text.match(
         /^\s*INFO: (AVIT is already closed in ServiceNow; work note added and report attached\.)\s*$/m,
@@ -266,11 +266,16 @@ function nextTuningAction({ tuning, followups, unavailable, branchDeleted }) {
   return { action: 'repair', reason, attempt: followups.tuning + 1 };
 }
 
-/** The `avit resolve` argv: files and the profile only; credentials stay in the environment. */
+/**
+ * The `avit resolve` argv: files and the profile only; credentials stay in the environment. unlessNewerReport (a
+ * write-back retry) makes resolve change nothing when the AVIT already has a report stamped later than
+ * attachmentName.
+ */
 function resolveArgs({
   avit,
   report,
   attachmentName,
+  unlessNewerReport = false,
   repo,
   missingSemgrepToken,
   tuningReason,
@@ -287,8 +292,9 @@ function resolveArgs({
     report.pdfPath,
     '--attachment-name',
     attachmentName,
-    '--checkout',
-    repo,
+    ...(unlessNewerReport ? ['--unless-newer-report'] : []),
+    // A write-back retry has no checkout: resolve then clones the AVIT branch itself where Semgrep needs it.
+    ...(repo ? ['--checkout', repo] : []),
     ...(missingSemgrepToken
       ? ['--skip-semgrep']
       : tuningReason

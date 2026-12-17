@@ -124,7 +124,34 @@ test('spawn failure without a pid rejects promptly and removes timers', async ()
     }),
   );
   process.emit('error', new Error('credentials must not be echoed'));
-  await assert.rejects(pending, /fixture failed to start/);
+  await assert.rejects(pending, error => {
+    assert.match(error.message, /fixture failed to start/);
+    // The command never ran, so nothing it would have changed was changed.
+    assert.equal(error.notStarted, true);
+    return true;
+  });
+});
+
+test('an error after the child started is not marked as never started', async () => {
+  const process = child();
+  const pending = new Promise((resolve, reject) =>
+    superviseChild(process, {
+      timeoutMs: 10000,
+      killGraceMs: 1,
+      timeoutMessage: 'timeout',
+      startMessage: 'fixture failed after start',
+      resolve,
+      reject,
+      onClose: (_code, finish) => finish(null, 'done'),
+    }),
+  );
+  process.emit('error', new Error('pipe broke'));
+  process.emit('close', null);
+  await assert.rejects(pending, error => {
+    assert.match(error.message, /fixture failed after start/);
+    assert.equal(error.notStarted, undefined);
+    return true;
+  });
 });
 
 // Advances mocked time the way real time passes: one interval tick at a time.

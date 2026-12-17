@@ -255,10 +255,13 @@
     node.addEventListener('click', action);
     return node;
   }
+  /** error: true for an error, 'warning' for a warning; either stays up longer than news. */
   function toast(message, error = false) {
     clearTimeout(state.toastTimer);
+    const warning = error === 'warning';
     $('toast').textContent = message;
-    $('toast').classList.toggle('error', error);
+    $('toast').classList.toggle('error', !!error && !warning);
+    $('toast').classList.toggle('warning', warning);
     $('toast').classList.remove('hidden');
     state.toastTimer = setTimeout(() => $('toast').classList.add('hidden'), error ? 8500 : 4000);
   }
@@ -597,6 +600,7 @@
         'Viewer access · browse saved findings and reports. Ask an administrator to enable reviews.';
     $('run-summary').textContent = summary;
     $('run-status-dot').classList.toggle('waiting', !state.session);
+    state.fpPending?.refresh(); // kept reviews act only while connected
   }
   function toggleAgent(id) {
     if (state.running) {
@@ -1615,14 +1619,145 @@
         createFixPr: $('fpreview-fix-pr').checked,
         execution: { maxConcurrency },
         ...providerKeys(provider),
-        awsProfile: $('snow-aws-profile').value.trim() || undefined,
-        servicenow: {
-          instance: state.preferences.snowInstance,
-          clientId: state.credentials.snowClientId || undefined,
-          clientSecret: state.credentials.snowClientSecret || undefined,
-        },
+        ...servicenowFields(),
       }),
     );
+  }
+  /** The AWS profile and ServiceNow values a set and a write-back retry send; never stored here. */
+  function servicenowFields() {
+    return {
+      awsProfile: $('snow-aws-profile').value.trim() || undefined,
+      servicenow: {
+        instance: state.preferences.snowInstance,
+        clientId: state.credentials.snowClientId || undefined,
+        clientSecret: state.credentials.snowClientSecret || undefined,
+      },
+    };
+  }
+
+  // ── Kept reviews: finished reviews whose ServiceNow update did not complete ──
+  // The panel lives in fpreview-pending.js and is created on first use. A retry runs beside any
+  // review sets; every page that watches them hears when it starts and ends
+  // (avit_writeback_started, then avit_writeback_done or avit_writeback_error), so no page polls.
+  // Its steps also show on the card of the set that kept the review (fpreview-run.js). The page
+  // that asked for the retry reports how it ended; the others only redraw.
+  function fpPending() {
+    const root = $('fpreview-pending');
+    if (!state.fpPending && window.ThreatlintFpPending && root)
+      state.fpPending = window.ThreatlintFpPending.create(root, {
+        retry: retryKeptReview,
+        discard: discardKeptReview,
+        canAct: () => state.connected && state.ws?.readyState === 1,
+        getServiceNowInstance: () => state.preferences.snowInstance,
+        // The panel sits above the review sets: their New review set button takes focus next.
+        focusFallback: () => $('review-sets-new').focus(),
+      });
+    return state.fpPending;
+  }
+  /** Asks the Workbench for its kept reviews; its answer (avit_writeback_pending) redraws them. */
+  function listKeptReviews() {
+    if (fpPending() && state.ws?.readyState === 1)
+      state.ws.send(JSON.stringify({ action: 'avit_writeback_list' }));
+  }
+  /**
+   * Sends a kept review's ServiceNow update again, with what a set sends; true when sent.
+   * `confirmed` says the user confirmed retrying an update ServiceNow may already have applied
+   * (outcomeUnknown): the Workbench refuses that retry without it.
+   */
+  function retryKeptReview(item, { confirmed = false } = {}) {
+    if (!state.connected || state.ws?.readyState !== 1) return false;
+    // Without ServiceNow settings the Workbench refuses the retry before it runs; ask for them first.
+    if (!servicenowReady()) {
+      showSettingsSection('servicenow');
+      toast('Configure ServiceNow before retrying its update.', true);
+      return false;
+    }
+    state.ws.send(
+      JSON.stringify({
+        action: 'retry_avit_writeback',
+        id: item.id,
+        ...(confirmed === true ? { confirmed: true } : {}),
+        ...servicenowFields(),
+      }),
+    );
+    state.keptRetrySocket = state.ws; // the connection that follows it
+    return true;
+  }
+  function discardKeptReview(item) {
+    if (!state.connected || state.ws?.readyState !== 1) return false;
+    state.ws.send(JSON.stringify({ action: 'discard_avit_writeback', id: item.id }));
+    // A refusal names the review and comes back on this connection: reported here, as asked.
+    state.keptDiscard = { id: item.id, socket: state.ws };
+    return true;
+  }
+  /** The Workbench's kept reviews, and the retry it runs now, if any. */
+  function showKeptReviews(event) {
+    const pending = fpPending();
+    if (!pending) return;
+    // A retry this page started on a connection that closed: this connection, which watches the
+    // sets, hears how it ends while the Workbench still runs it; otherwise it already ended.
+    if (pending.started && state.keptRetrySocket !== state.ws) {
+      if (event.retrying === pending.started) state.keptRetrySocket = state.ws;
+      else pending.setRetrying(null);
+    }
+    pending.render(event.items, event.retrying);
+  }
+  /** avit_writeback_done: only the page that asked says how it ended; every page asks again. */
+  function keptReviewDone(event) {
+    const mine = !!state.fpPending?.end(event.id);
+    listKeptReviews();
+    if (!mine) return;
+    const avit = event.avit || 'The AVIT';
+    // The final step's detail, without the server's note that the review was kept (said here).
+    const detail = String(event.detail || '')
+      .replace(/\s*The finished review (?:was|is still) kept[\s\S]*$/, '')
+      .trim();
+    if (event.updated === true && event.kept)
+      // Updated, but the kept copy could not be removed: it is listed with Discard only.
+      toast(
+        `${avit}: ServiceNow updated, but the kept review could not be removed. Discard it; do not retry it.`,
+        'warning',
+      );
+    else if (event.updated === true)
+      // Updated, with what followed it when that was not plain done (a fix not validated warns).
+      toast(
+        `${avit}: ServiceNow updated${event.stage !== 'done' && detail ? `. ${detail}` : ''}`,
+        event.result === 'error' ? 'warning' : false,
+      );
+    else if (event.kept)
+      // When the update may have reached ServiceNow (this attempt or an earlier one), the toast does
+      // not say it did not.
+      toast(
+        `${avit}: ${
+          event.outcomeUnknown === true || /may or may not have applied this [A-Z]+\b/.test(detail)
+            ? 'ServiceNow did not confirm the update'
+            : 'ServiceNow was still not updated'
+        }; the review is still kept. ${detail}`.trim(),
+        true,
+      );
+    else toast(`${avit}: the kept review is no longer available.`, true);
+  }
+  /**
+   * avit_writeback_error: a retry refused or ended without a result, a refused discard (both name
+   * the review), or a list that failed (asking again would repeat it). Reported on the page that
+   * asked; a retry another page asked for only ends here.
+   */
+  function keptReviewError(event) {
+    const discarding =
+      !!event.id && event.id === state.keptDiscard?.id && state.keptDiscard.socket === state.ws;
+    if (discarding) state.keptDiscard = null;
+    const mine = !event.id || discarding || !!state.fpPending?.end(event.id);
+    if (mine) toast(event.message || 'The kept reviews could not be read.', true);
+    if (event.id) listKeptReviews();
+  }
+  /** avit_writeback_discarded reaches every watching page; only the page that asked says so. */
+  function keptReviewDiscarded(event) {
+    if (event.id === state.keptDiscard?.id) {
+      state.keptDiscard = null;
+      const avit = state.fpPending?.avitOf(event.id);
+      toast(avit ? `The kept review of ${avit} was discarded.` : 'The kept review was discarded.');
+    }
+    listKeptReviews();
   }
 
   function handleEvent(event) {
@@ -1630,15 +1765,49 @@
       // Finding triage: every set's events carry its runId, and the review-sets module routes
       // them to that set's view; avit_batch_error or scanner_batch_error without a runId refuses
       // a start from this page (the ServiceNow form, or a DefectDojo or SonarQube one).
+      case 'avit_item':
+        // A retry's steps (writebackRetry) show on its kept review, and on the card of the set
+        // that kept it when they carry that set's runId (fpreview-run.js).
+        if (event.writebackRetry) fpPending()?.step(event);
+        handleReviewSetEvent(event);
+        // A review kept for a ServiceNow update retry, or a newer review of a kept AVIT, which
+        // replaces the kept one; a retry's own end is listed on avit_writeback_done.
+        if (
+          !event.writebackRetry &&
+          (event.writeback || (event.done && state.fpPending?.keeps(event.avit)))
+        )
+          listKeptReviews();
+        break;
+      case 'avit_runs':
+        handleReviewSetEvent(event);
+        // The answer to the watch sent on every (re)connect: the kept reviews come next.
+        listKeptReviews();
+        break;
+      case 'avit_batch_complete':
+        handleReviewSetEvent(event);
+        listKeptReviews();
+        break;
+      case 'avit_writeback_pending':
+        showKeptReviews(event);
+        break;
+      case 'avit_writeback_started':
+        fpPending()?.begin(event.id);
+        break;
+      case 'avit_writeback_done':
+        keptReviewDone(event);
+        break;
+      case 'avit_writeback_error':
+        keptReviewError(event);
+        break;
+      case 'avit_writeback_discarded':
+        keptReviewDiscarded(event);
+        break;
       case 'fp_run_start':
       case 'avit_batch_start':
       case 'sctask_item':
-      case 'avit_item':
-      case 'avit_batch_complete':
       case 'avit_batch_error':
       case 'avit_batch_replay':
       case 'avit_batch_cancel_ack':
-      case 'avit_runs':
       case 'avit_run_update':
       case 'avit_run_removed':
       case 'avit_run_created':

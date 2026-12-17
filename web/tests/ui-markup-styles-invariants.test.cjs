@@ -154,6 +154,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/vendor/purify.js',
         '/ui-kernel.js',
         '/fpreview-run.js',
+        '/fpreview-pending.js',
         '/scanner-run.js',
         '/activity-log.js',
         '/poller-pager.js',

@@ -321,7 +321,7 @@ Workbench-wide controls:
 | --- | --- | --- |
 | `THREATLINT_REVIEW_SETS` | `4`, or `2` in a hosted per-user worker | Integer `1–8`; ServiceNow, DefectDojo, and SonarQube sets active at once, counted together. A further start of any of them is refused with code `set_limit` until a set finishes or is stopped |
 | `THREATLINT_REVIEW_SLOTS` | `8`, or `4` in a hosted per-user worker | Integer `1–16`; AVIT reviews and DefectDojo/SonarQube finding reviews in progress across all sets, and across `start_scanner_review` MCP jobs, admitted first come, first served. Each set also stays within its own **Parallel reviews** or **Parallel reviewers** |
-| External update lane | `1`, fixed | ServiceNow resolution and removed-repository closure, fix PRs, Semgrep tuning, SCTASK closure, and ISST summaries from every ServiceNow set, and every write made outside the sets (see [Writes outside review sets](#writes-outside-review-sets)); up to 512 updates wait. DefectDojo and SonarQube sets write nothing while they run; posting their results takes the lane |
+| External update lane | `1`, fixed | ServiceNow resolution and removed-repository closure, fix PRs, Semgrep tuning, SCTASK closure, and ISST summaries from every ServiceNow set, the update of a kept review's retry, and every write made outside the sets (see [Writes outside review sets](#writes-outside-review-sets)); up to 512 updates wait. DefectDojo and SonarQube sets write nothing while they run; posting their results takes the lane |
 
 The limits are read when the Workbench starts, and a value out of range stops it with an
 error naming the variable. A hosted gateway passes its own `THREATLINT_REVIEW_SETS` and
@@ -403,6 +403,16 @@ set's card or with the `post_scanner_review` MCP tool:
 Trivy, MobSF, ABAP, CodeSonar, and Datadog SAIST tuning from Findings only saves local
 policy files, so it neither checks claims nor takes the lane.
 
+A **Retry update** of a kept review (see
+[ServiceNow updates to retry](avit-integration.md#servicenow-updates-to-retry)) is not a
+write outside the sets: it claims its AVIT, by instance and number, as a set does. While a
+set holds the AVIT it is refused with code `record_in_review_set`, and while it holds the
+AVIT a set that names it waits and reports the retry's result with `sharedFrom` naming
+`the ServiceNow update retry of Set N` (the set that kept the review), or
+`a ServiceNow update retry` when the Workbench no longer lists that set. Its update then
+takes the lane. One retry runs at a time (`retry_active`); review sets start and run
+beside it.
+
 ### Review sets over the WebSocket
 
 Every event of a ServiceNow, DefectDojo, or SonarQube set carries the set's `runId`. A
@@ -415,6 +425,15 @@ client follows ServiceNow sets with these messages:
 | `{"action":"avit_batch_attach","runId":"…"}` | `avit_batch_replay` with that set's `runId`, `active`, and `events`; `missing:true` when the set is no longer retained |
 | `{"action":"avit_batch_cancel","runId":"…"}` | `avit_batch_cancel_ack` with `runId` and `accepted` |
 | `{"action":"avit_run_dismiss","runId":"…"}` | `avit_run_dismiss_ack` with `runId` and `accepted`; only a finished set can be dismissed |
+
+Kept reviews have their own messages. Each is answered on the asking socket, and the
+retry's progress and a discard reach every socket that sent `avit_runs_attach` too:
+
+| Client sends | Server replies |
+| --- | --- |
+| `{"action":"avit_writeback_list"}` | `avit_writeback_pending` with `items` (the kept reviews) and `retrying` (the id of the review being retried, or `null`) |
+| `retry_avit_writeback` with `id`, the ServiceNow settings and AWS profile a set sends, and `confirmed:true` for a review whose update ServiceNow may already have applied | `avit_writeback_started` (`id`, `avit`), the retry's `avit_item` steps marked `writebackRetry` (with the `runId` of the set that kept the review while the Workbench lists it, its steps then joining that set's log), then `avit_writeback_done` (`id`, `avit`, `updated`, `kept`, `stage`, `result`, `detail`, `outcomeUnknown`) or `avit_writeback_error` (`id`, `avit`, `code`, `message`). A retry refused before it starts answers only the asking socket with `avit_writeback_error`: `retry_active`, `writeback_missing`, `already_updated`, `instance_mismatch`, `outcome_unknown`, or `record_in_review_set` |
+| `{"action":"discard_avit_writeback","id":"…"}` | `avit_writeback_discarded` with `id`, or `avit_writeback_error` (`retry_active` while that review's retry runs); then `avit_writeback_pending` either way |
 
 Without `runId`, `avit_batch_attach` replays the most recently started set, and
 `avit_batch_cancel` stops the only active set and refuses (`accepted:false`) when several

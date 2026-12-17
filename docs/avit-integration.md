@@ -292,7 +292,8 @@ report with a later timestamp. A report with the same timestamp is this review's
 earlier upload and is replaced as usual. Only stamped reports count: a manual
 `resolve`'s unstamped `<AVIT>-threatlint-fp-review.pdf` is never treated as newer, and
 is replaced like any earlier Threatlint report. Use it when resolving a finished
-review again after an exit `6`, so an older review never replaces a newer one.
+review again after an exit `6`, so an older review never replaces a newer one. A
+Workbench retry of a kept review passes this flag.
 
 ServiceNow cannot overwrite an attachment, so every Threatlint write replaces
 earlier reports by deleting them first. Before uploading a report for an AVIT,
@@ -608,9 +609,18 @@ already started finishes before the set stops. Network or API failures can still
 leave partial external updates.
 
 Each set attempts to remove local reports, history entries, and working files even
-when a review or external update fails. A failed attachment does not leave a retained
-local review report. Check each result for a successful attachment before relying on
-ServiceNow as the retained copy, and address any reported cleanup warning.
+when a review or external update fails. When the update succeeds, nothing is kept
+locally. A copy of the finished redacted report and its PDF is kept when `avit resolve`
+exits 6, when it cannot start or reaches its time limit, when it is interrupted or
+crashes (it ends without an exit code, or exits 1 without an `ERROR:` line and with a
+Python traceback or no `!` outcome line of its own), or when the set is stopped before
+the update starts; see [ServiceNow updates to retry](#servicenow-updates-to-retry).
+Other failures are not kept, and neither is a review whose update `resolve` already
+confirmed (the report attached and the false positive closed or its state kept by
+ServiceNow, or the true positive's work note added) before it failed or stopped: a retry
+would only add the work note or closure again. Check each result for a successful
+attachment before relying on ServiceNow as the retained copy, and address any reported
+cleanup warning.
 Credential-like values in the flagged file, neighboring files, and the AVIT evidence
 are heuristically redacted from the generated report (see
 [Credential redaction](#credential-redaction)); still review sensitive content before sharing.
@@ -648,6 +658,65 @@ the sets' updates; see [Writes outside review sets](review-orchestration.md#writ
 They update ServiceNow from the Workbench server outside the per-record locks, so another
 Workbench or a terminal run does not wait for them. Do not point those at the same
 records at the same time.
+
+### ServiceNow updates to retry
+
+A kept review stays in the Workbench state directory (`pending-writebacks/`, readable
+only by the Workbench user) for up to 14 days, at most 200 at a time, with the
+ServiceNow instance it was reviewed for. The checkout is never kept. At most one review
+of an AVIT is kept for each instance: when a newer review of the same AVIT on the same
+instance starts its update, in any set, it replaces the kept one, and that set's log
+says so.
+
+Retry or discard a kept review under **ServiceNow updates to retry**, above the review
+sets on the Finding triage page; each item shows the instance it was kept for. A retry
+runs `avit resolve` again with the kept report, the attachment name chosen when it was
+kept, `--unless-newer-report`, and no checkout (Semgrep steps for a false positive clone
+the AVIT branch themselves). It never opens a fix PR. A retry runs beside the review
+sets, so sets can start while it runs and it can start while they run, but one retry
+runs at a time in the Workbench. It claims the AVIT as a set does (see
+[Records in more than one set](#records-in-more-than-one-set)):
+
+- While a set is reviewing or updating that AVIT, the retry is refused with a message
+  naming the set; retry once that set has decided it. When that set's update reaches
+  ServiceNow, its newer review replaces the kept one.
+- A set that names the AVIT while the retry holds it waits, then shows the retry's
+  result, marked as coming from **the ServiceNow update retry of Set N** (the set that
+  kept the review), without a second review or update. If the retry ends before its
+  update started, the waiting set reviews the AVIT itself.
+- Its update takes its turn in the update lane with every set's updates and the
+  Workbench's manual writes, and its item says when it is waiting for that turn.
+  Quitting the Workbench takes a waiting retry out of the lane, writes nothing, and keeps
+  the review; a retry already updating ServiceNow finishes first.
+
+Every open Workbench page shows the retry's progress on its item. While the Workbench
+still lists the set that kept the review, the retry's steps are added to that set's log,
+so its card and counts show the retry's result after a reload too. A retry is refused,
+and ServiceNow is not changed, when ServiceNow is now set to a different instance than
+the one the review was kept for (set it back, or discard the review), or when a newer
+Threatlint report is already on the AVIT. When an earlier error said ServiceNow may or
+may not have applied a PATCH, the Workbench asks before this and every later retry of
+that review, and refuses a retry the page did not confirm: check the AVIT first, because
+a retry can add a second work note or closure. Errors say so when ServiceNow's reply to
+a write was lost, a gateway or ServiceNow returned HTTP 500, 502 or 504 to it, `resolve`
+reached its time limit or was stopped by a signal, or it crashed after attaching the
+report. A kept review is removed when its retry's update is on the AVIT: a false
+positive is attached and closed (or ServiceNow kept its state), or a true positive is
+attached and noted, even if `resolve` then failed. After any other outcome it stays kept
+with its latest error until you discard it or it expires. If it cannot be removed after
+its update reached ServiceNow, it is listed with Discard only, and the Workbench refuses
+to retry it; when even that mark cannot be saved, the refusal lasts only until the
+Workbench restarts, so discard it. A retry does not finalize a SCTASK or ISST from the
+same set again; re-run that task in a new set afterwards.
+
+ServiceNow requests in the CLI get up to three attempts on transient failures: a
+failed connection is retried for every request; a lost reply, or HTTP 502 or 504, only
+for reads, deletes, and the OAuth token request, since another POST or PATCH may
+already have been applied; HTTP 429 and 503 for every request, honoring `Retry-After`
+up to 60 s. Other HTTP errors are not retried. When a write's reply is lost or it gets
+HTTP 500, 502 or 504, the error says ServiceNow may or may not have applied it; check
+the AVIT before resolving again. A TLS certificate failure, or a local TLS configuration
+error, is never retried.
 
 ## Workbench: report reader
 
@@ -825,7 +894,7 @@ not treated as citations.
 | OAuth client | Saved config or AWS Parameter Store → ServiceNow token endpoint |
 | AVIT evidence | ServiceNow → Markdown → reviewer; treat record content as untrusted data |
 | Source | ADO/GitHub → checkout → reviewer/model tools; not just a local-only operation when using a hosted model |
-| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench review sets attempt cleanup even after failure |
+| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench review sets attempt cleanup even after failure. When a set does not complete the ServiceNow update, the Workbench keeps the redacted report and PDF in `pending-writebacks/` (owner-only) for up to 14 days, at most 200 at a time, until a retry updates ServiceNow or the review is discarded |
 | Semgrep token | Credential source → Semgrep API and rule publishing |
 | ADO service-account PAT | Configured AWS parameter → runtime memory → Azure DevOps; no local PAT copy |
 | Proposed fix | Reviewed diff → isolated applicability check → separate Azure DevOps or GitHub branch and PR with reviewers notified |

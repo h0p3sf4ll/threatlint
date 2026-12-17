@@ -1995,6 +1995,11 @@
     background: var(--tone-danger-bg);
     border-color: var(--tone-danger-border);
   }
+  .toast.warning {
+    color: var(--amber);
+    background: var(--surface2);
+    border-color: var(--amber);
+  }
   @keyframes appear {
     from {
       opacity: 0.3;
@@ -6231,6 +6236,99 @@
   .fp-progress-seg {
     transition: none;
   }
+}
+/* Finding triage: finished reviews kept for a ServiceNow update retry (fpreview-pending.js). */
+.fp-pending {
+  max-width: 820px;
+  margin-bottom: 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--amber);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.fp-pending-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fp-pending-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 550;
+}
+.fp-pending-note,
+.fp-pending-status {
+  margin: 8px 0 0;
+}
+.fp-pending-status:empty {
+  margin-top: 0;
+}
+.fp-pending-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fp-pending-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface2);
+}
+.fp-pending-item.retrying {
+  border-color: var(--accent);
+}
+.fp-pending-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fp-pending-head .avit-id {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--accent);
+}
+.fp-pending-head a.avit-id {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fp-pending-head a.avit-id:hover {
+  color: var(--text);
+}
+.fp-pending-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+.fp-pending-progress .fp-spinner {
+  display: inline-block;
+}
+.fp-pending-step,
+.fp-pending-meta,
+.fp-pending-instance,
+.fp-pending-error,
+.fp-pending-fixpr,
+.fp-pending-updated {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fp-pending-error {
+  color: var(--red);
+}
+.fp-pending-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
 }
 .setup-checklist {
   margin: 6px 0 0;

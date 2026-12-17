@@ -121,18 +121,36 @@ function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
   try {
     python = module.exports.python();
   } catch (error) {
+    // No interpreter was found, so the command never ran (see child-lifecycle.cjs).
+    if (error && typeof error === 'object') error.notStarted = true;
     return Promise.reject(error);
   }
   const pythonpath = childPythonPath(process.env.PYTHONPATH);
   return new Promise((resolve, reject) => {
-    const child = spawnImpl(
-      python,
-      pythonArgs(['-c', 'from threatlint.cli import main; main()', ...args]),
-      {
-        env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8', ...env },
-        windowsHide: true,
-      },
-    );
+    let child;
+    try {
+      child = spawnImpl(
+        python,
+        pythonArgs(['-c', 'from threatlint.cli import main; main()', ...args]),
+        {
+          // Unbuffered, so each line the command printed arrives even when it is killed: the Workbench reads them to
+          // tell what an `avit resolve` already wrote to ServiceNow (avit-review.cjs writtenToServiceNow).
+          env: {
+            ...process.env,
+            PYTHONPATH: pythonpath,
+            PYTHONIOENCODING: 'utf-8',
+            PYTHONUNBUFFERED: '1',
+            ...env,
+          },
+          windowsHide: true,
+        },
+      );
+    } catch (error) {
+      // spawn refused before creating a process (an invalid argument, E2BIG): the command never ran.
+      if (error && typeof error === 'object') error.notStarted = true;
+      reject(error);
+      return;
+    }
     let stdout = '',
       stderr = '';
     const lifecycle = superviseChild(child, {
@@ -144,6 +162,9 @@ function runCli(args, { env = {}, signal, input, spawnImpl = spawn } = {}) {
       reject,
       onClose: (code, finish) => finish(null, { code, stdout, stderr }),
     });
+    // A spawn that failed before creating its pipes (EMFILE) has none: its 'error' event, which superviseChild
+    // reports as never started, ends it.
+    if (!child.stdout || !child.stderr || !child.stdin) return;
     child.stdout.on('data', chunk => {
       stdout += chunk;
     });

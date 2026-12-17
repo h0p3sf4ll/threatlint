@@ -12,6 +12,7 @@
     "/vendor/purify.js": "text/javascript; charset=utf-8",
     "/ui-kernel.js": "text/javascript; charset=utf-8",
     "/fpreview-run.js": "text/javascript; charset=utf-8",
+    "/fpreview-pending.js": "text/javascript; charset=utf-8",
     "/scanner-run.js": "text/javascript; charset=utf-8",
     "/activity-log.js": "text/javascript; charset=utf-8",
     "/poller-pager.js": "text/javascript; charset=utf-8",

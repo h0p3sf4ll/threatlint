@@ -22,9 +22,10 @@
     <!-- 2. Vendor: Markdown and the sanitizer every Markdown view goes through. -->
     <script src="/vendor/marked.js" defer></script>
     <script src="/vendor/purify.js" defer></script>
-    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the review-set run views (ServiceNow, then DefectDojo and SonarQube), the activity log, polling and paging, and the review-builder controls. -->
+    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the review-set run views (ServiceNow and its panel of kept reviews to retry, then DefectDojo and SonarQube), the activity log, polling and paging, and the review-builder controls. -->
     <script src="/ui-kernel.js" defer></script>
     <script src="/fpreview-run.js" defer></script>
+    <script src="/fpreview-pending.js" defer></script>
     <script src="/scanner-run.js" defer></script>
     <script src="/activity-log.js" defer></script>
     <script src="/poller-pager.js" defer></script>
@@ -2941,6 +2942,7 @@
               </p>
             </div>
           </div>
+          <section id="fpreview-pending" class="fp-pending" hidden></section>
           <div class="triage-workspace">
             <aside class="review-sets" id="review-sets" aria-labelledby="review-sets-title">
               <div class="review-sets-header">
