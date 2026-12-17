@@ -42,6 +42,14 @@ const SHARED_LIBRARY_OFF = Object.freeze({
   THREATLINT_SUPABASE_PUBLISHABLE_KEY: undefined,
   THREATLINT_SUPABASE_ALLOWED_HOSTS: undefined,
 });
+/** The GitHub App's settings (lib/github-app.cjs ENV and its key), which override the private home's file. */
+const GITHUB_APP_OFF = Object.freeze({
+  THREATLINT_GITHUB_APP_ID: undefined,
+  THREATLINT_GITHUB_APP_INSTALLATION_ID: undefined,
+  THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE: undefined,
+  THREATLINT_GITHUB_APP_PRIVATE_KEY: undefined,
+  THREATLINT_GITHUB_API_URL: undefined,
+});
 
 // process.env is shared by every harness in the process, so overrides are layered: the newest live
 // harness wins, and a variable returns to its original value only when no live harness sets it.
@@ -130,7 +138,7 @@ function listen(server) {
 /**
  * options are createWorkbench options (runProvider, integrations, sourceManagers, runtimeScanner)
  * plus `env`: extra environment for the life of the Workbench, undefined to unset a variable. The
- * THREATLINT_SUPABASE_* variables are unset unless `env` sets them.
+ * THREATLINT_SUPABASE_* and GitHub App variables are unset unless `env` sets them.
  * storageDir is not accepted: the harness owns storage so that teardown can remove it.
  *
  * Returns { workbench, base, api, request, connect, run, createWorkspace, close, root, home,
@@ -177,6 +185,8 @@ async function startWorkbench(t, options = {}) {
       // No team library (a Supabase project) unless the test names one: the developer's own
       // configuration never reaches a test Workbench.
       ...SHARED_LIBRARY_OFF,
+      // Nor does a saved GitHub App: listing the source connections would mint a token with its key.
+      ...GITHUB_APP_OFF,
       ...env,
       THREATLINT_HOME: home,
       // Outside node --test the default Workbench built by require('../server.js') keeps state on

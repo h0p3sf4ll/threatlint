@@ -125,6 +125,8 @@ describe('Bedrock credentials and endpoint isolation', () => {
       home: home(),
       run: async () => ({ stdout: '' }),
       claudeCodeStatus: async () => ({ source: 'Claude Code login' }),
+      // Without a fake this looks for a Codex CLI installed on the machine and starts it.
+      codexStatus: async () => ({ installed: false, loggedIn: false, source: null }),
     });
     assert.equal(sources.bedrock, 'AWS_BEARER_TOKEN_BEDROCK');
     assert.doesNotMatch(JSON.stringify(sources), /secret-bedrock/);

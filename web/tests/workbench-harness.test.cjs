@@ -841,6 +841,40 @@ describe('Feature: Workbench test harness keeps to a private home', () => {
   );
 
   it(
+    "Scenario: Given the developer's GitHub App in the environment, when a Workbench starts, " +
+      'then it sees no App, and the variables are back after it closes',
+    SERVER_TEST,
+    async t => {
+      const app = {
+        THREATLINT_GITHUB_APP_ID: '1',
+        THREATLINT_GITHUB_APP_INSTALLATION_ID: '2',
+        THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE: path.resolve('synthetic-app.pem'),
+        THREATLINT_GITHUB_APP_PRIVATE_KEY: 'synthetic key, not a real one',
+        THREATLINT_GITHUB_API_URL: 'https://github.example.test/api/v3',
+      };
+      const outer = Object.fromEntries(Object.keys(app).map(name => [name, process.env[name]]));
+      t.after(() => {
+        for (const [name, value] of Object.entries(outer))
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+      });
+      Object.assign(process.env, app);
+      const context = manualContext();
+      t.after(() => context.finish());
+
+      const harness = await startWorkbench(context);
+      const { body } = await harness.api('/api/github/settings');
+      const during = Object.keys(app).filter(name => Object.hasOwn(process.env, name));
+      await context.finish();
+
+      assert.deepEqual([body.configured, body.fromEnvironment], [false, false]);
+      assert.equal(body.path, path.join(harness.home, 'github-app.json'));
+      assert.deepEqual(during, []);
+      for (const [name, value] of Object.entries(app)) assert.equal(process.env[name], value);
+    },
+  );
+
+  it(
     'Scenario: Given extra environment, when the Workbench closes, then every variable is ' +
       'back to its earlier value',
     SERVER_TEST,
