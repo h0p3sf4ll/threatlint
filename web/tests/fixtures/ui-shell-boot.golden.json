@@ -106,6 +106,7 @@
     "document threatlint:runtime-evidence": ["<anonymous 0f9cb49a>"],
     "document threatlint:configure-review": ["<anonymous 9c859508>"],
     "document threatlint:navigate": ["<anonymous efccf0d1>"],
+    "document threatlint:open-fix-prs": ["<anonymous f50ba614>"],
     "document threatlint:review-targets": ["<anonymous 109801dd>"],
     "document threatlint:choose-repository": ["<anonymous 04b2bc35>"],
     "document threatlint:settings-open": ["<anonymous 2b4a0790>"],

@@ -1542,7 +1542,7 @@
       : 'Choose a model in Settings first.';
   }
   async function startAvitBatch(event) {
-    event.preventDefault();
+    event?.preventDefault();
     // One start at a time until it is sent: a second submit (a double-click, or Enter and then a
     // click) while the setup check below is awaited would start the same list again, as the start
     // button waits only once the start is sent, and the Workbench runs identical sets side by side.
@@ -2426,6 +2426,24 @@
       );
     });
     document.addEventListener('threatlint:navigate', event => showView(event.detail.view));
+    // Open pull request in the Issue inbox (management-pull-requests.js): its AVITs start one
+    // Finding triage review set with fix PRs on, so each PR is opened, and its reviewers asked,
+    // exactly as any review set does. The set's own checks (model, ServiceNow, setup) still apply.
+    document.addEventListener('threatlint:open-fix-prs', event => {
+      const avits = Array.isArray(event.detail?.avits)
+        ? event.detail.avits.filter(avit => typeof avit === 'string' && /^AVIT\d{7,15}$/.test(avit))
+        : [];
+      if (!avits.length) return;
+      if (profile?.permissions?.review === false) {
+        toast('Your role cannot run reviews.', true);
+        return;
+      }
+      showView('fpreview');
+      $('fpreview-avits').value = [...new Set(avits)].join('\n');
+      $('fpreview-fix-pr').checked = true;
+      $('fpreview-error').textContent = '';
+      void startAvitBatch();
+    });
     // The in-page repository/branch picker (review-source.js) changes the selection without leaving the page.
     document.addEventListener('threatlint:review-targets', event => {
       if (state.running) {
