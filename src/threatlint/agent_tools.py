@@ -177,13 +177,14 @@ _WINDOWS = os.name == "nt"
 # the share walk on Windows (_windows_link_reaches_share). Each walk makes the lookups it counts and
 # the call it counts for at most as many again, so one command's checks make at most twice the
 # bound's lookups; the names of a call's own path count by its text. The root's own resolve(), which
-# the checks keep for the command, counts one each time it is asked again. Text counts too: every
-# 1,024 characters of a word, an attached value or a part after a colon that a check reads, and of a
-# path it looks up, count one more, since reading every tail of a long short-option cluster took
-# seconds before any lookup. The honest commands of the review corpus make at most 150. A command
-# that needs more is refused with _OUTSIDE before the lookup that would pass the bound, so no check
-# is cut short and no command runs unchecked. The Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs)
-# is the same.
+# the checks keep for the command, counts one each time it is asked again. The folder the command
+# line runs in is resolved at most once for a command and stays out of the count (_names_the_root):
+# no word chooses its names. Text counts too: every 1,024 characters of a word, an attached value or
+# a part after a colon that a check reads, and of a path it looks up, count one more, since reading
+# every tail of a long short-option cluster took seconds before any lookup. The honest commands of
+# the review corpus make at most 150. A command that needs more is refused with _OUTSIDE before the
+# lookup that would pass the bound, so no check is cut short and no command runs unchecked. The
+# Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs) is the same.
 _PATH_LOOKUP_LIMIT = 4096
 _TEXT_PER_LOOKUP = 1024
 
@@ -194,6 +195,8 @@ class _PathBudget:
     def __init__(self) -> None:
         self.used = 0.0
         self.real_roots: dict[str, Path] = {}
+        # Whether a working folder names a root (_names_the_root), asked once for the command.
+        self.working_folders: dict[tuple[str, str], bool] = {}
 
 
 # The budget of the command _validate_bash is judging in this thread, or None (a path given to
@@ -295,7 +298,9 @@ def _root_spellings(repo_root: str, windows: bool) -> list[str]:
     root as given holds no "." or ".." segment: there the system applies a ".." after following the
     links before it, so a normalised /x/link/../repo can name another folder than the root; on
     Windows the system applies a ".." on the text, so normalising is exact there. The root the checks
-    use comes last."""
+    use comes last. The folder the command line runs in is one more, where it names the root
+    (_working_folder, _names_the_root): _on_the_root reads it, and only for a link's target
+    spelled through it."""
     if windows:
         given: str | None = ntpath.normpath(repo_root)
     elif any(name in (".", "..") for name in _path_names(repo_root)):
@@ -327,7 +332,47 @@ def _holds_dotdot(rest: str, windows: bool) -> bool:
     return ".." in (re.split(r"[\\/]", rest) if windows else _path_names(rest))
 
 
-def _on_the_root(repo_root: str, path: str, windows: bool) -> str:
+def _working_folder(windows: bool) -> str | None:
+    """The folder the command line runs in, as the user named it, taken from the process alone,
+    never from a word: no command can change the process's working folder or its environment. On
+    Windows os.getcwd(), made normal: Windows keeps a process's working folder as it was set, the
+    links on its path unresolved. On Linux and macOS os.getcwd() gives the physical path, which
+    adds nothing to the root the checks use, so there it is the shell's PWD, and only one that is
+    absolute and holds no "." or ".." name, since the system applies a ".." after following the
+    links before it. Nothing is looked up. None when there is none."""
+    if windows:
+        try:
+            return ntpath.normpath(os.getcwd())
+        except OSError:
+            return None
+    named = os.environ.get("PWD", "")
+    if not os.path.splitroot(named)[1] or any(name in (".", "..") for name in _path_names(named)):
+        return None
+    return os.path.abspath(named)
+
+
+def _names_the_root(repo_root: str, folder: str) -> bool:
+    """Whether folder (_working_folder) names the root itself: its realpath is the root the
+    checks use, compared as the root check compares paths (os.path.normcase). The realpath looks
+    up the folder's own names, the ones the process runs in, at most once for a command
+    (budget.working_folders), and stays out of the command's count: it depends on the process and
+    the root alone, on no word, and no word can make it look up another name. A folder that cannot
+    be resolved names no root."""
+    budget = _COMMAND_BUDGET.get()
+    key = (repo_root, folder)
+    names = budget.working_folders.get(key) if budget is not None else None
+    if names is None:
+        real = os.path.normcase(str(_root_of(repo_root)))
+        try:
+            names = os.path.normcase(os.path.realpath(folder)) == real
+        except (OSError, ValueError, RuntimeError, RecursionError):
+            names = False
+        if budget is not None:
+            budget.working_folders[key] = names
+    return names
+
+
+def _on_the_root(repo_root: str, path: str, windows: bool, target: bool = True) -> str:
     """An absolute path a counted walk is to follow (a link's target as os.readlink gives it, the
     namespace prefix of a drive path dropped, or a path of the word's own) read on the root: one
     that is, by its text, one of the root's spellings (_root_spellings), or starts with one followed
@@ -336,12 +381,29 @@ def _on_the_root(repo_root: str, path: str, windows: bool) -> str:
     where it did; "." names in the rest are read as usual. One whose rest holds a ".." name is not,
     wherever that ".." leads: the system applies it where the names before it lead, which the text
     does not tell (so <spelling>/../<root name>/src stays refused). Every other path is returned as
-    it is, and judged as before."""
+    it is, and judged as before.
+
+    For a link's target (target), the folder the command line runs in (_working_folder) is a
+    spelling too where it names the root itself: threatlint run gives the tools a repository's real
+    path (cli._review_root), so the folder as the user named it, which npm and pnpm spell their
+    junctions through, reaches the checks this way alone. It is asked last, and resolved
+    (_names_the_root) only for a target that is spelled through it by its text. A path of the
+    word's own is not read through it, on any system: the model is told the root as the tools
+    receive it."""
     spellings = _root_spellings(repo_root, windows)
     real = spellings[-1]
     for spelling in spellings:
         rest = _rest_after(spelling, path, windows)
         if rest is not None and not _holds_dotdot(rest, windows):
+            return real.rstrip(_separators(windows)) + rest if rest else real
+    folder = _working_folder(windows) if target else None
+    if folder is not None:
+        rest = _rest_after(folder, path, windows)
+        if (
+            rest is not None
+            and not _holds_dotdot(rest, windows)
+            and _names_the_root(repo_root, folder)
+        ):
             return real.rstrip(_separators(windows)) + rest if rest else real
     return path
 
@@ -457,7 +519,7 @@ def _count_resolve(repo_root: str, path: str) -> None:
     if _WINDOWS:
         _look_up(_resolve_names(path), path)
         return
-    walked = _on_the_root(repo_root, path, False) if os.path.splitroot(path)[1] else path
+    walked = _on_the_root(repo_root, path, False, False) if os.path.splitroot(path)[1] else path
     drive, root, tail = os.path.splitroot(walked)
     if _follow_links(repo_root, drive + root if root else os.getcwd(), _path_names(tail)):
         raise ValueError(_OUTSIDE)

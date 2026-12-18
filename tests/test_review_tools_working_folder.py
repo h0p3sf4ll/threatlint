@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 from test_review_tools_edge_rule import _judged, _link, _planted
 
-from threatlint import agent_tools
+from threatlint import agent_tools, cli
 
 WINDOWS = os.name == "nt"
 READINGS = ["native", "posix"] if WINDOWS else ["native"]
@@ -93,6 +93,38 @@ def _verdict(root: str, command: str) -> str:
     except ValueError as error:
         return "outside" if str(error) == agent_tools._OUTSIDE else str(error)
     return "runs"
+
+
+def test_given_the_working_folder_names_the_root_through_a_link_above_it_when_a_link_in_it_names_its_src_folder_through_that_name_then_words_through_the_link_run(
+    worked, reading, monkeypatch
+):
+    _link(worked.real / "in", worked.alias / "src", reading)
+    _work_in(monkeypatch, worked.alias, reading)
+    for command in THROUGH_IN:
+        assert _verdict(worked.root, command) == "runs", command
+
+
+def test_given_threatlint_runs_in_a_folder_opened_through_a_link_above_it_when_the_root_is_taken_from_the_review_root_itself_then_words_through_a_link_spelled_through_that_folder_run(
+    worked, reading, monkeypatch
+):
+    _link(worked.real / "in", worked.alias / "src", reading)
+    _work_in(monkeypatch, worked.alias, reading)
+    root = cli._review_root()
+    # The owner's decision of 2026-12-04 stays: the tools receive the real path.
+    assert root == worked.root
+    for command in THROUGH_IN:
+        assert _verdict(root, command) == "runs", command
+
+
+def test_given_the_working_folder_names_the_root_through_a_link_above_it_when_a_link_in_it_names_the_folder_through_that_name_with_dot_names_after_it_then_words_through_it_run(
+    worked, reading, monkeypatch
+):
+    # '.' names in the rest after a spelling are read as usual.
+    target = os.sep.join([str(worked.top), "alias", "repo", ".", "src", "."])
+    _planted(monkeypatch, [worked.real / "in", worked.alias / "in"], target)
+    _work_in(monkeypatch, worked.alias, reading)
+    for command in THROUGH_IN:
+        assert _verdict(worked.root, command) == "runs", (target, command)
 
 
 # Where the process is and what PWD says, each from the names of the fixture (None: PWD unset),
@@ -235,6 +267,16 @@ def _resolving(monkeypatch) -> list[str]:
     return asked
 
 
+def test_given_the_working_folder_names_the_root_through_a_link_above_it_when_one_command_has_many_words_through_a_link_spelled_through_it_then_the_working_folder_is_resolved_once(
+    worked, reading, monkeypatch
+):
+    _link(worked.real / "in", worked.alias / "src", reading)
+    _work_in(monkeypatch, worked.alias, reading)
+    asked = _resolving(monkeypatch)
+    assert _verdict(worked.root, "cat in/a.txt in/a.txt in/a.txt in/a.txt") == "runs"
+    assert asked.count(_key(worked.alias)) == 1, asked
+
+
 def test_given_a_working_folder_elsewhere_when_no_link_target_is_spelled_through_it_then_it_is_never_resolved(
     worked, reading, monkeypatch
 ):
@@ -247,3 +289,25 @@ def test_given_a_working_folder_elsewhere_when_no_link_target_is_spelled_through
     assert _verdict(worked.root, "cat own/a.txt src/a.txt") == "runs"
     assert _verdict(worked.root, "cat in/a.txt") == "outside"
     assert _key(worked.top / "outside") not in asked, asked
+
+
+def test_given_the_shells_pwd_when_the_working_folder_is_taken_on_linux_and_macos_then_only_an_absolute_one_without_dot_names_counts_and_on_windows_the_process_tells(
+    monkeypatch, tmp_path
+):
+    here = str(tmp_path.resolve())
+    monkeypatch.chdir(here)
+    for pwd in (
+        None,
+        "",
+        ".",
+        "repo",
+        os.sep.join([here, "x", "..", "repo"]),
+        os.sep.join([here, ".", "repo"]),
+        os.sep.join([here, "repo", ".."]),
+    ):
+        _stand(monkeypatch, Path(here), pwd)
+        assert agent_tools._working_folder(False) is None, pwd
+        if WINDOWS:
+            assert _key(agent_tools._working_folder(True)) == _key(here), pwd
+    _stand(monkeypatch, Path(here), os.sep.join([here, "alias", "repo"]))
+    assert agent_tools._working_folder(False) == os.sep.join([here, "alias", "repo"])
