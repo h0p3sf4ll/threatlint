@@ -388,22 +388,18 @@ def test_given_the_golden_when_its_size_is_checked_then_every_agent_has_a_substa
 
 
 @pytest.mark.parametrize("agent", AGENTS)
-def test_given_an_agent_when_its_prompt_is_composed_then_every_recorded_requirement_is_present(
-    agent, prompts, golden
-):
-    missing = missing_requirements(prompts[agent], ledger_of(golden["agents"][agent], "python"))
-    assert missing == [], (
-        f"{agent} lost {len(missing)} recorded requirement(s). Restore them, or: {REGENERATE}"
-    )
-
-
-@pytest.mark.parametrize("agent", AGENTS)
 def test_given_an_agent_when_its_prompt_is_composed_then_its_sha256_equals_the_golden(
     agent, prompts, golden
 ):
     entry = golden["agents"][agent]
     assert "python" in entry, f"{agent}: the Python half is missing. {REGENERATE}"
     recorded = ledger_of(entry, "python")
+    # A lost requirement is reported first and by name, apart from a deliberate addition.
+    missing = missing_requirements(prompts[agent], recorded)
+    assert missing == [], (
+        f"{agent} lost {len(missing)} recorded requirement(s): {missing[:5]}. "
+        f"Restore them, or: {REGENERATE}"
+    )
     current = requirements(prompts[agent])
     added = [sentence for sentence in current if sentence not in recorded]
     assert sha256(prompts[agent]) == entry["python"]["sha256"], (

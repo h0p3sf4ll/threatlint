@@ -3,10 +3,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const net = require('node:net');
 const { execFile } = require('node:child_process');
 const express = require('express');
 const { WebSocket, WebSocketServer } = require('ws');
@@ -14,6 +12,8 @@ const { createWebApp } = require('../web-server.cjs');
 const { acquireStateLock } = require('../lib/web-state.cjs');
 const { ROLE_CLAIM } = require('../lib/rbac.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
+const { closedPort: freePort } = require('./helpers/ports.cjs');
+const { temporaryDirectory } = require('./helpers/fs-env.cjs');
 
 const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' }];
 const WORKER_TOKEN = 'fixture-gateway-worker-token';
@@ -22,24 +22,8 @@ const INTERNAL_WORKER_PORT = 3000;
 const HIDDEN_ERROR =
   'Your Workbench could not start. Ask the administrator to check the profile runtime.';
 
-function temporaryDirectory(t, prefix) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-  });
-  return root;
-}
-
 function listen(server) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-}
-
-async function freePort() {
-  const reserve = net.createServer();
-  await listen(reserve);
-  const port = reserve.address().port;
-  await new Promise(resolve => reserve.close(resolve));
-  return port;
 }
 
 /**
@@ -209,23 +193,6 @@ describe('Feature: the gateway proxy hides browser credentials from profile work
       assert.equal(received.headers.host, `127.0.0.1:${INTERNAL_WORKER_PORT}`);
       assert.equal(received.headers.origin, `http://127.0.0.1:${INTERNAL_WORKER_PORT}`);
       assert.equal(received.headers['x-client-marker'], 'kept');
-    },
-  );
-
-  it(
-    'Scenario: Given a worker response with Set-Cookie, caching and its own CSP, when the ' +
-      'gateway relays it, then Set-Cookie is dropped and the gateway CSP and no-store apply',
-    async t => {
-      const gateway = await startGateway(t);
-      const alice = await gateway.login('github|alice');
-      const gatewayCsp = (await gateway.call('/healthz')).headers.get('content-security-policy');
-      const response = await gateway.call('/api/agents', { cookie: alice.cookie });
-      assert.equal(response.status, 200);
-      assert.equal(response.headers.get('set-cookie'), null);
-      assert.equal(response.headers.get('cache-control'), 'no-store');
-      assert.equal(response.headers.get('content-security-policy'), gatewayCsp);
-      assert.match(gatewayCsp, /connect-src 'self' ws: wss: https:\/\/tenant\.auth0\.test/);
-      assert.equal(response.headers.get('x-worker-marker'), 'kept');
     },
   );
 

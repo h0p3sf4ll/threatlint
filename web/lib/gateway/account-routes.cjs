@@ -32,11 +32,13 @@ function signInClaimsAccepted(claims, { issuer, clientId }) {
 
 /**
  * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
- * organization discovery and creation, the /auth 404, the vendor SPA SDK, the sign-in pages, the OAuth
- * callback at / and the /c/:slug company entry pages. createWebApp registers them after /healthz and the
- * /internal block and before the session and RBAC gate. webRoot is the install's web/ folder. A
- * sign-out waits for saved(inEffect, { signOut: true }) (web-server.cjs): once the database has it the
- * answer is { ok: true }; otherwise it is still a success, { ok: true, saved: false, warning }, because
+ * organization discovery and creation, invitation acceptance, the /auth 404, the vendor SPA SDK, the
+ * sign-in pages (including /invite, where an invitation link lands), the OAuth callback at / and the
+ * /c/:slug company entry pages. POST /auth/invitations/accept answers { status: 'accepted', company }
+ * or { status: 'awaiting_approval' } (lib/invitation-service.cjs); it is limited per profile.
+ * createWebApp registers them after /healthz and the /internal block and before the session and RBAC
+ * gate. webRoot is the install's web/ folder. A sign-out waits for saved(inEffect, { signOut: true })
+ * (web-server.cjs): once the database has it the answer is { ok: true }; otherwise it is still a success, { ok: true, saved: false, warning }, because
  * the session is ended and the cookie goes either way and the browser must go on to end the identity
  * provider's session. A sign-out the database refuses outright changes nothing and is answered 503.
  */
@@ -49,6 +51,7 @@ function registerAccountRoutes(
     access,
     auth,
     organizations,
+    invitations,
     auth0Router,
     auth0Client,
     admitSignIn,
@@ -288,6 +291,86 @@ function registerAccountRoutes(
       next(error);
     }
   });
+  // An invitation link (/invite#t=…) is accepted after the invitee's own personal sign-in: the same
+  // checks as POST /auth/session, a fresh UserInfo call for the email and whether it is verified, and
+  // the personal session of exactly that identity. There is no unauthenticated invitation route.
+  app.post(
+    '/auth/invitations/accept',
+    admitSignIn,
+    auth0Router,
+    requiresAuth({ scopes: 'openid' }),
+    async (req, res, next) => {
+      try {
+        const claims = req.auth0.user;
+        if (
+          !signInClaimsAccepted(claims, {
+            issuer: `${tenantOrigin}/`,
+            clientId: configuration.clientId,
+          })
+        )
+          return res.status(403).json({
+            error: 'Use GitHub, Apple, or an approved enterprise SSO connection for Threatlint.',
+          });
+        const session = await verifiedSession(req);
+        if (!session)
+          return res
+            .set('X-Threatlint-Auth', 'required')
+            .status(401)
+            .json({ error: 'Sign in to continue' });
+        if (
+          req.headers['x-threatlint-profile'] !== undefined &&
+          req.headers['x-threatlint-profile'] !== session.user.id
+        )
+          return res.status(409).json({
+            error: 'Your active profile changed. Reload this page.',
+            code: 'profile_changed',
+          });
+        const signedIn = auth.identity(session.user.id);
+        if (
+          session.user.company ||
+          session.user.anonymous ||
+          signedIn?.issuer !== claims.iss ||
+          signedIn?.subject !== claims.sub
+        )
+          // The browser keeps the invitation for this answer: signing in again can still accept it.
+          return res.status(403).json({
+            error: 'Sign in again to accept this invitation.',
+            code: 'invitation_sign_in_again',
+          });
+        if (!limit(req, 'invitation-accept', session.user.id))
+          return res
+            .set('Retry-After', '900')
+            .status(429)
+            .json({ error: 'Too many invitation requests. Try again later.' });
+        if (!req.body || Object.keys(req.body).some(key => key !== 'token'))
+          return res.status(400).json({ error: 'Open the invitation link from your email again.' });
+        const identity = await auth0Client.getUserInfo({
+          accessToken: req.auth0.token,
+          expectedSubject: claims.sub,
+        });
+        if (isClosing()) throw unavailable();
+        if (identity.sub !== claims.sub)
+          return res.status(401).json({ error: 'Auth0 identity could not be verified' });
+        const result = await organizations.serialize(() =>
+          invitations.accept({ issuer: claims.iss, subject: claims.sub }, req.body.token, {
+            email: identity.email,
+            emailVerified: identity.email_verified,
+            provider: claims.sub.split('|')[0],
+            displayName: identity.name || identity.nickname,
+          }),
+        );
+        if (result.status !== 'accepted') return res.json({ status: result.status });
+        forgetMemberships();
+        res.json({ status: 'accepted', company: result.company });
+      } catch (error) {
+        if (error.code === 'userinfo_error' || error.name === 'UserInfoError')
+          return res
+            .status(401)
+            .json({ error: 'Auth0 identity could not be verified. Sign in again.' });
+        next(error);
+      }
+    },
+  );
   app.use('/auth', (_req, res) => res.status(404).json({ error: 'Unknown account route' }));
   app.get('/vendor/auth0-spa-js.js', (_req, res) =>
     res.sendFile(
@@ -298,6 +381,7 @@ function registerAccountRoutes(
   for (const [url, file] of Object.entries({
     '/login': 'login.html',
     '/login.html': 'login.html',
+    '/invite': 'login.html',
     '/login.js': 'login.js',
     '/auth0-client.js': 'auth0-client.js',
     '/login.css': 'login.css',

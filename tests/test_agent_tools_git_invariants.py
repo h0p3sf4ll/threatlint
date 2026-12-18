@@ -216,6 +216,9 @@ def test_given_a_folder_without_git_data_when_bash_starts_git_then_git_dir_is_do
     starts, built = started_gits(monkeypatch)
     agent_tools._tool_bash(str(root), command)
     check_git_starts(starts, built, {".git"})
+    # No work tree is named; git runs in the folder itself.
+    assert all("GIT_WORK_TREE" not in options["env"] for options in starts)
+    assert all(options["cwd"] == str(root) for options in starts)
 
 
 def test_given_git_dir_taken_from_the_environment_when_bash_starts_git_then_the_check_fails(

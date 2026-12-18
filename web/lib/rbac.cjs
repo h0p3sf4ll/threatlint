@@ -453,6 +453,43 @@ function createAccessControl({
     save(state, [...state.members.filter(item => key(item) !== key(value)), member]);
     return publicMember(member);
   }
+  /** Whether an administrator removed this identity from the company; read-only, it never restores anyone. */
+  function wasRemoved(input, company) {
+    const value = identity(input, { recorded: true });
+    return byKey(loadScope(companyDirectory(company)).removed).has(key(value));
+  }
+  /**
+   * The role an accepted invitation grants, saved before Auth0 makes the identity a member. Like
+   * grantCreator it needs no acting administrator, and it never leaves the company without an
+   * administrator. It refuses a removed identity unless restore is set, which only an administrator's
+   * approval of that identity's claim does; restoring clears the removal, as assignIdentity does.
+   */
+  function acceptInvitation(input, company, invitedRole, { restore = false } = {}) {
+    const value = identity(input),
+      state = loadScope(companyDirectory(company)),
+      existing = bound(state, value),
+      removed = removedIdentity(state, value);
+    if (!roleValue(invitedRole)) throw fail('Choose a valid role');
+    if (removed && restore !== true) throw fail('Company membership was removed', 403);
+    if (!removed && existing?.source === 'administrator' && existing.role === invitedRole)
+      return publicMember(existing);
+    guardLastAdministrator(state, existing, invitedRole);
+    const member = {
+      ...value,
+      userId: existing?.userId || removed?.userId || null,
+      displayName: metadata(existing?.displayName, value.subject, 80),
+      email: existing?.email || '',
+      role: invitedRole,
+      source: 'administrator',
+    };
+    save(
+      state,
+      [...state.members.filter(item => key(item) !== key(value)), member],
+      state.legacyMembers,
+      state.removed.filter(item => key(item) !== key(value)),
+    );
+    return publicMember(member);
+  }
   function mergeMembers(actor, remoteMembers, { issuer, profileForIdentity } = {}) {
     const state = requireAdministrator(actor);
     if (!Array.isArray(remoteMembers) || remoteMembers.length > MAX_MEMBERS)
@@ -543,6 +580,8 @@ function createAccessControl({
     assignIdentity,
     updateIdentity,
     grantCreator,
+    wasRemoved,
+    acceptInvitation,
     mergeMembers,
     assertRemovable,
     removeIdentity,
@@ -571,9 +610,14 @@ function requiredPermission(method, pathname) {
     /^\/api\/scanners\/[^/]+\/settings(?:\/|$)/.test(pathname)
   )
     return 'manageSettings';
-  // Each analyst owns a separate model profile and in-memory source sessions. These actions
-  // never change organization connection settings or another member's runtime.
-  if (pathname === '/api/model-preferences' || /^\/api\/scm\/connections(?:\/|$)/.test(pathname))
+  // Each analyst owns a separate model profile and in-memory source sessions, and their own Codex
+  // CLI login in their runtime. These actions never change organization connection settings or
+  // another member's runtime.
+  if (
+    pathname === '/api/model-preferences' ||
+    pathname === '/api/codex/login' ||
+    /^\/api\/scm\/connections(?:\/|$)/.test(pathname)
+  )
     return 'review';
   // POST is also used for these read-only queries. They never configure credentials or write findings.
   if (

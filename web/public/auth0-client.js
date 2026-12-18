@@ -218,6 +218,22 @@
       history.replaceState({}, document.title, config.redirectUri);
     }
   }
+  /**
+   * The personal access token of the account that just signed in, for a call that needs the
+   * identity provider's proof as well as the session (POST /auth/invitations/accept). It is never
+   * scoped to an organization; the server checks it as it does at sign-in.
+   */
+  async function accessToken() {
+    const { client, config } = await initialize();
+    if (config.company)
+      throw new Error('Open the invitation link from your email again, then sign in.');
+    const token = await client.getTokenSilently();
+    if (typeof token !== 'string' || !token)
+      throw new Error(
+        'The identity provider did not return an access token. Please sign in again.',
+      );
+    return token;
+  }
   /** Opens a temporary anonymous personal workspace on the gateway; no identity provider is involved. */
   async function loginAnonymous() {
     const { config } = await initialize();
@@ -247,6 +263,7 @@
     loginAnonymous,
     loginOrganization,
     completeRedirect,
+    accessToken,
     callbackPresent,
     logout,
     normalizeCompanySlug,

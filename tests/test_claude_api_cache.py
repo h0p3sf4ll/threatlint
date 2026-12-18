@@ -13,6 +13,7 @@ import subprocess
 import urllib.error
 
 import pytest
+from helpers.sse import sse as _sse
 
 from threatlint import agent_tools, bedrock, claude_api
 from threatlint.agent_tools import _TOOLS
@@ -32,12 +33,6 @@ IMAGE = {
     "source": {"type": "base64", "media_type": "image/png", "data": "c3ludA=="},
 }
 SYSTEM_PROMPT = "Synthetic agent instructions.\r\nRéport ✅  " * 40
-
-
-def _sse(*events):
-    return "".join(
-        "event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n" for event in events
-    ).encode()
 
 
 def _turn(text="", *reads):

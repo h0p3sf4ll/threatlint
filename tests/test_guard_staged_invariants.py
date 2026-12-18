@@ -15,19 +15,13 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from helpers.guard_files import junction as _junction, write as _write
 
 from threatlint import guard
 from threatlint.guard import cli, scanning
 
 AWS_LINE = "AWS_KEY=" + "AKIA" + "IOSFODNN7EXAMPLE" + "\n"
-EVAL_LINE = "result = eval(user_input)\n"
 IDENTITY = ("-c", "user.name=Guard Test", "-c", "user.email=guard@example.invalid")
-
-
-def _write(path, text=EVAL_LINE):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 def _git(*args):
@@ -257,13 +251,6 @@ def test_given_a_staged_secret_whose_path_is_now_a_folder_when_guarded_then_the_
     (repo / "app.env").mkdir()
 
     assert _guard(capsys) == (0, [("app.env", "TL-SECRET-AWS")])
-
-
-def _junction(link, target):
-    """A Windows directory junction, which Git for Windows treats as an ordinary folder."""
-    import _winapi
-
-    _winapi.CreateJunction(str(target), str(link))
 
 
 @pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")

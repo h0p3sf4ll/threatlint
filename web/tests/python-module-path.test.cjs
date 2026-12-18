@@ -21,11 +21,10 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
-const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { PassThrough } = require('node:stream');
+const { fakeChild, fresh } = require('./helpers/fresh-module.cjs');
 const { interpreterOnPath } = require('./helpers/test-python.cjs');
 
 const INTERPRETER = process.env.THREATLINT_PYTHON || interpreterOnPath();
@@ -49,19 +48,6 @@ function temporary(t, prefix) {
   return folder;
 }
 
-function fakeChild() {
-  const child = new EventEmitter();
-  child.pid = 4242;
-  child.stdin = new PassThrough();
-  child.stdout = new PassThrough();
-  child.stderr = new PassThrough();
-  child.kill = () => {
-    setImmediate(() => child.emit('close', 1));
-    return true;
-  };
-  return child;
-}
-
 /** A fake spawn that records each start as { file, args, options } and closes it with code. */
 function recorder(code = 0) {
   const starts = [];
@@ -72,19 +58,6 @@ function recorder(code = 0) {
     return child;
   };
   return { starts, spawnImpl };
-}
-
-/** A fresh copy of a module (its own cached state), leaving the shared copy in place. */
-function fresh(specifier) {
-  const resolved = require.resolve(specifier);
-  const cached = require.cache[resolved];
-  delete require.cache[resolved];
-  try {
-    return require(resolved);
-  } finally {
-    if (cached) require.cache[resolved] = cached;
-    else delete require.cache[resolved];
-  }
 }
 
 /** A fresh copy of a module, loaded while child_process[name] is replaced (it is read at load). */

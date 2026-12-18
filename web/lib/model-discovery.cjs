@@ -111,14 +111,20 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
     }
     if (provider === 'codex') {
       const status = await (integrations.codexStatus || require('./codex.cjs').status)();
+      // The web version signs Codex in from Settings (codex-login.cjs): there is no terminal to run it in.
+      const web = (integrations.env || process.env).THREATLINT_PROFILE_WORKER === '1';
       if (!status.installed)
         throw new HttpError(
-          'Codex CLI is not installed. Install it, run `codex login`, then retry.',
+          web
+            ? 'Codex CLI is not installed in your profile runtime. Ask your administrator to rebuild it from the Threatlint web image.'
+            : 'Codex CLI is not installed. Install it, run `codex login`, then retry.',
           401,
         );
       if (!status.loggedIn)
         throw new HttpError(
-          'Codex CLI is not signed in. Run `codex login` in a terminal and retry.',
+          web
+            ? 'Codex CLI is not signed in. Press Sign in to Codex in Settings, approve the code at auth.openai.com, then try again.'
+            : 'Codex CLI is not signed in. Run `codex login` in a terminal and retry.',
           401,
         );
       return publicResult({ source: status.source, models: [] });
@@ -134,14 +140,19 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
     secrets.push(credential.key);
     if (provider === 'daybreak' && !credential.key) {
       const status = await (integrations.codexStatus || require('./codex.cjs').status)();
+      const web = (integrations.env || process.env).THREATLINT_PROFILE_WORKER === '1';
       if (!status.installed)
         throw new HttpError(
-          'Daybreak Blue needs your Codex login or an OpenAI API key. Install Codex and sign in, or enter an API key in Settings.',
+          web
+            ? 'Daybreak Blue needs your Codex login or an OpenAI API key. Codex is not installed in your profile runtime; enter an API key in Settings, or ask your administrator.'
+            : 'Daybreak Blue needs your Codex login or an OpenAI API key. Install Codex and sign in, or enter an API key in Settings.',
           401,
         );
       if (!status.loggedIn)
         throw new HttpError(
-          'Sign in to Codex with your Daybreak Blue account (`codex login`), or enter an OpenAI API key in Settings.',
+          web
+            ? 'Sign in to Codex with your Daybreak Blue account (Sign in to Codex in Settings), or enter an OpenAI API key in Settings.'
+            : 'Sign in to Codex with your Daybreak Blue account (`codex login`), or enter an OpenAI API key in Settings.',
           401,
         );
       return publicResult({

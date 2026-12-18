@@ -10,7 +10,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const net = require('node:net');
 const {
   supabaseUsersConfig,
   createSupabaseUsers,
@@ -18,6 +17,7 @@ const {
 } = require('../lib/supabase-users.cjs');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
+const { boundPort } = require('./helpers/ports.cjs');
 
 const PROJECT = 'https://abcdefghijklmnopqrst.supabase.co';
 const SECRET = 'sb_secret_fixture-0123456789';
@@ -232,26 +232,6 @@ describe('Feature: a Supabase Auth user for a GitHub identity', () => {
     }
   });
 });
-
-async function boundPort() {
-  const holder = net.createServer();
-  await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
-  let handedOver = false;
-  return {
-    port: holder.address().port,
-    serveOn: server =>
-      new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(holder, () => {
-          server.off('error', reject);
-          handedOver = true;
-          resolve();
-        });
-      }),
-    close: () =>
-      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
-  };
-}
 
 /** A gateway with the Auth0 fixture and a fake Supabase; options.supabaseUsers and answer pass on. */
 async function gateway(t, { answer, supabaseUsers = { url: PROJECT, key: SECRET } } = {}) {

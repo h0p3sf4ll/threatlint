@@ -37,6 +37,7 @@ const onePager = require('../lib/one-pager.cjs');
 const { registerScanImportRoutes } = require('../lib/routes/scan-import.cjs');
 const { createClaims, claimKey } = require('../lib/review-claims.cjs');
 const { createUpdateLane } = require('../lib/concurrency.cjs');
+const { until, holdLane } = require('./helpers/wait.cjs');
 const { createManualWrites } = require('../lib/manual-writes.cjs');
 
 after(() => {
@@ -1182,25 +1183,6 @@ describe('Feature: a stop never leaves the automatic upload running or stuck', (
     assert.equal(imports.get(id).upload.state, 'succeeded');
   });
 });
-
-async function until(condition, what) {
-  const deadline = Date.now() + 5000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-}
-
-/** A set's update holding the update lane until the returned function lets it go. */
-async function holdLane(lane) {
-  let release;
-  const held = lane(() => new Promise(resolve => (release = resolve)));
-  await until(() => lane.active === 1 && release, 'the set update to hold the lane');
-  return async () => {
-    release();
-    await held;
-  };
-}
 
 /** Set 3 (a review set) reviewing and updating `numbers` on the fake instance. */
 function holding(claims, numbers) {

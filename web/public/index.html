@@ -50,6 +50,7 @@
     <script src="/management-pull-requests.js" defer></script>
     <script src="/management.js" defer></script>
     <script src="/aws-sign-in.js" defer></script>
+    <script src="/codex-login.js" defer></script>
     <script src="/shared-library.js" defer></script>
     <script src="/scan-import.js" defer></script>
     <script src="/charts.js" defer></script>
@@ -4011,6 +4012,36 @@
                     >Use Daybreak Blue for this Codex run (approved access required).</span
                   ></label
                 >
+                <div id="codex-login" hidden>
+                  <p id="codex-login-status" class="field-note small subtle" aria-live="polite"></p>
+                  <p id="codex-login-error" class="form-error" role="alert"></p>
+                  <div id="codex-device" hidden>
+                    <p class="field-note small">
+                      1.
+                      <a id="codex-verification-url" target="_blank" rel="noopener noreferrer"
+                        >Open auth.openai.com/codex/device</a
+                      >
+                      and sign in with your ChatGPT account.
+                    </p>
+                    <p class="field-note small">
+                      2. Enter this one-time code:
+                      <strong><code id="codex-user-code"></code></strong>
+                    </p>
+                    <p class="field-note small subtle">
+                      This code was created for your Threatlint profile just now. Enter it only at
+                      auth.openai.com, and only while this page is waiting. If someone else gave you
+                      a code, cancel.
+                    </p>
+                  </div>
+                  <div class="input-row">
+                    <button class="button secondary" id="codex-sign-in" type="button">
+                      Sign in to Codex
+                    </button>
+                    <button class="button secondary" id="codex-sign-in-cancel" type="button" hidden>
+                      Cancel sign-in
+                    </button>
+                  </div>
+                </div>
                 <div id="cloud-settings" class="hidden">
                   <label for="api-key" id="api-key-label"
                     >API key <span class="subtle">session only</span></label

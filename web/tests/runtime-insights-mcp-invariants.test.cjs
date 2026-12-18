@@ -3,7 +3,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
@@ -11,14 +10,7 @@ const { createMcpServer, MAX_RESULT_BYTES } = require('../lib/mcp.cjs');
 const { csvCell } = require('../lib/routes/insights.cjs');
 const { createFindingIntelligenceStore } = require('../lib/finding-intelligence.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
-
-function temporaryDirectory(t, prefix) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() =>
-    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
-  );
-  return directory;
-}
+const { temporaryDirectory } = require('./helpers/fs-env.cjs');
 
 function dependencies(overrides = {}) {
   return {
@@ -95,7 +87,7 @@ describe('Feature: the MCP tool envelope bounds results and scrubs diagnostics',
       throw new Error(`Rejected ${JSON.stringify(config.auth)}`);
     },
   });
-  for (const key of [
+  const secretKeys = [
     'token',
     'refreshToken',
     'clientSecret',
@@ -103,22 +95,6 @@ describe('Feature: the MCP tool envelope bounds results and scrubs diagnostics',
     'apiKey',
     'privateKey',
     'authorization',
-  ]) {
-    it(`Scenario: Given a nested ${key} echoed by an error when returned then it is redacted`, async t => {
-      const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
-      const client = await connect(t, deps);
-      const secret = `synthetic-${key}-value`;
-      const response = await client.callTool({
-        name: 'start_runtime_scan',
-        arguments: { config: { auth: { [key]: secret } }, confirm: true },
-      });
-      const text = errorText(response);
-      assert.equal(text.includes(secret), false);
-      assert.match(text, /\[REDACTED\]/);
-    });
-  }
-
-  for (const key of [
     'cookie',
     'cookies',
     'Cookie',
@@ -133,20 +109,21 @@ describe('Feature: the MCP tool envelope bounds results and scrubs diagnostics',
     'credential',
     'credentials',
     'clientCredential',
-  ]) {
-    it(`Scenario: Given a nested ${key} echoed by an error when returned then it is redacted`, async t => {
-      const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
-      const client = await connect(t, deps);
+  ];
+  it('Scenario: Given each nested secret key echoed by an error when returned then it is redacted', async t => {
+    const deps = dependencies({ runtime: runtimeFailure(), history: { add() {} } });
+    const client = await connect(t, deps);
+    for (const key of secretKeys) {
       const secret = `synthetic-${key}-value`;
       const response = await client.callTool({
         name: 'start_runtime_scan',
         arguments: { config: { auth: { [key]: secret } }, confirm: true },
       });
       const text = errorText(response);
-      assert.equal(text.includes(secret), false);
-      assert.match(text, /\[REDACTED\]/);
-    });
-  }
+      assert.equal(text.includes(secret), false, key);
+      assert.match(text, /\[REDACTED\]/, key);
+    }
+  });
 
   // The shapes validateAuth accepts, where the secret sits under a non-matching name.
   const secretShapes = [

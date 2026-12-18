@@ -1170,7 +1170,7 @@
       : codex
         ? source
           ? `Using your ${source}. Agents run through Codex CLI in a read-only sandbox; no API key is copied into Threatlint.`
-          : 'Codex CLI is not installed or not signed in. Run `codex login` in a terminal, then reload Settings.'
+          : 'Codex CLI is not installed or not signed in. Press Sign in to Codex below, or run `codex login` in a terminal, then reload Settings.'
         : login
           ? source
             ? `Using your ${source}. Agents run through Claude Code in restricted, read-only mode.`
@@ -1202,10 +1202,20 @@
           ? `Using ${source} for the OpenAI API. Leave this empty, or enter a key for this session only.`
           : state.config.providers.codex
             ? `Using your ${state.config.providers.codex} with Daybreak Blue enabled. No API key is needed. Agents run through Codex in a read-only sandbox.`
-            : 'Sign in with `codex login` and reload Settings, or enter an API key from a project with Daybreak Blue enabled.';
+            : 'Press Sign in to Codex below, or enter an API key from a project with Daybreak Blue enabled.';
       $('model-source').textContent =
         'GPT-6 Sol with Daybreak Blue. Requires approved access on your Codex account or OpenAI API project; a detected login does not verify Daybreak approval.';
     } else $('api-key').placeholder = 'Leave empty to use the configured key';
+    // Codex signs in from here (codex-login.js); Daybreak Blue does too when no API key is in use.
+    $('codex-login').hidden = !(
+      codex ||
+      (provider === 'daybreak' &&
+        !$('api-key').value.trim() &&
+        !(source && source !== state.config.providers.codex))
+    );
+    $('codex-sign-in').textContent = state.config.providers.codex
+      ? 'Sign in to Codex again'
+      : 'Sign in to Codex';
     if (daybreakBedrock)
       $('model-source').textContent =
         'GPT-5.6 Sol Daybreak Blue on Bedrock requires approved AWS model access in us-east-2. Selecting this option does not grant access.';
@@ -1230,11 +1240,13 @@
       else if (login)
         $('environment-key-note').textContent = source
           ? `Using ${source} configured inside your profile runtime on the server. Your laptop's CLI login is separate.`
-          : `${codex ? 'Codex' : 'Claude Code'} must be installed and signed in inside your profile runtime. Ask your administrator to provision it, or choose an API-key provider.`;
+          : codex
+            ? 'Codex is not signed in inside your profile runtime. Press Sign in to Codex below and approve the code with your ChatGPT account.'
+            : 'Claude Code must be installed and signed in inside your profile runtime. Ask your administrator to provision it, or choose an API-key provider.';
       else if (provider === 'daybreak')
         $('environment-key-note').textContent = $('api-key').value.trim()
           ? 'Using the OpenAI project API key entered for this session.'
-          : 'Use an API key from an approved Daybreak Blue project, or a Codex login provisioned inside your profile runtime.';
+          : 'Use an API key from an approved Daybreak Blue project, or press Sign in to Codex below.';
       else
         $('environment-key-note').textContent = source
           ? `Using ${source} configured in your profile runtime. Leave this empty, or enter a key for this session only.`
@@ -2236,7 +2248,9 @@
               ? 'Run `claude setup-token` on your own computer and paste the token it prints into Settings.'
               : 'Install Claude Code and run `claude` once in a terminal to sign in, or paste the token `claude setup-token` prints into Settings.'
             : provider === 'codex'
-              ? 'Install Codex CLI and run `codex login` in a terminal, then reload Settings.'
+              ? profile?.web
+                ? 'Sign in to Codex in Settings, then start the review again.'
+                : 'Install Codex CLI and sign in (Settings > Sign in to Codex, or `codex login` in a terminal), then reload Settings.'
               : 'A provider API key is required for this review.',
         true,
       );
@@ -2593,6 +2607,19 @@
     document.addEventListener('threatlint:settings-open', event =>
       showSettingsSection(event.detail?.section),
     );
+    // A Codex sign-in in Settings ended (codex-login.js): read the login sources again. The form is
+    // only refreshed, so an unsaved provider choice stays (loadSettingsForm would reset it). Before
+    // Settings has been opened no provider is checked yet, and opening it reads the new config.
+    document.addEventListener('threatlint:codex-login', async () => {
+      try {
+        state.config = await request('/api/config');
+      } catch {
+        toast('Codex sign-in finished; reopen Settings to refresh its status.', true);
+        return;
+      }
+      const checked = document.querySelector('input[name=provider]:checked');
+      if (checked) updateSettingsFields(checked.value);
+    });
     // Other views open a saved report in the Findings reader: by { reportId } through the report
     // library, or by its { previewUrl }, switching to its workspace when idle (workbench-reports.js
     // checks both).

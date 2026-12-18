@@ -91,6 +91,17 @@
       "ipc": "A desktop IPC channel has the same name. The File menu sends it, and preload.cjs calls the shell's chooseRepository directly through onChooseRepository, never through this document event. Renaming one does not rename the other.",
       "pinnedBy": ["review-source-ui.test.cjs", "ui-shell-invariants.test.cjs"]
     },
+    "threatlint:codex-login": {
+      "kind": "notice",
+      "summary": "A Codex sign-in started in Settings ended. The shell reads /api/config again and refreshes the Settings fields, keeping an unsaved provider choice.",
+      "dispatchers": ["codex-login.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "state": "The sign-in state that ended the flow: ready, failed or cancelled. The shell re-reads /api/config and ignores it."
+      },
+      "bubbles": false,
+      "pinnedBy": ["ui-operations-satellites-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
     "threatlint:configure-review": {
       "kind": "command",
       "summary": "Specialist workflows set the review pipeline to these specialists, and the shell shows the Workbench.",
@@ -677,6 +688,7 @@
         "app.js",
         "aws-sign-in.js",
         "chat.js",
+        "codex-login.js",
         "finding-intelligence.js",
         "insights.js",
         "management.js",

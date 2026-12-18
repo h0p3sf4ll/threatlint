@@ -45,10 +45,6 @@ function createManagementFixture() {
       return Response.json({ message: 'fixture failure' }, { status: 503 });
     }
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent).slice(2);
-    if (parts[0] === 'users-by-email')
-      return Response.json(
-        [...users.values()].filter(value => value.email === url.searchParams.get('email')),
-      );
     if (parts[0] === 'users' && parts.length === 2)
       return users.has(parts[1])
         ? Response.json(users.get(parts[1]))

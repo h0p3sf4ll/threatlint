@@ -10,26 +10,12 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { PassThrough } = require('node:stream');
+const { fakeChild } = require('./helpers/fresh-module.cjs');
 
 const launcher = require('../lib/python-cli.cjs');
-
-function fakeChild() {
-  const child = new EventEmitter();
-  child.pid = 4242;
-  child.stdin = new PassThrough();
-  child.stdout = new PassThrough();
-  child.stderr = new PassThrough();
-  child.kill = () => {
-    setImmediate(() => child.emit('close', 1));
-    return true;
-  };
-  return child;
-}
 
 describe('Feature: avit-batch re-exports the launcher it no longer owns', () => {
   it('Scenario: Given avit-batch and python-cli are loaded, when their exports are compared, then the launcher functions are the same objects', () => {

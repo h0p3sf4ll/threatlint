@@ -809,6 +809,83 @@ describe('Feature: session keys reach the shared context but no global and no st
   );
 
   it(
+    'Scenario: Given Settings, when the provider changes, then the Codex sign-in shows for Codex ' +
+      'and for Daybreak Blue without an API key or another key source, and is hidden otherwise',
+    async () => {
+      const f = await openSettings({ preferences: openai });
+      const shown = () => !f.node('codex-login').hidden;
+      for (const [provider, expected] of [
+        ['codex', true],
+        ['daybreak', true],
+        ['openai', false],
+        ['claude-code', false],
+        ['claude', false],
+      ]) {
+        await chooseProvider(f, provider);
+        assert.equal(shown(), expected, provider);
+      }
+      await chooseProvider(f, 'daybreak');
+      f.node('api-key').value = 'synthetic-daybreak-key';
+      f.node('api-key').dispatchEvent(new Event('input'));
+      assert.equal(shown(), false, 'a typed key is used instead');
+      const keyed = await openSettings({
+        preferences: openai,
+        config: { providers: { daybreak: 'OPENAI_API_KEY' } },
+      });
+      await chooseProvider(keyed, 'daybreak');
+      assert.equal(keyed.node('codex-login').hidden, true, 'a configured key is used instead');
+      const signedIn = await openSettings({
+        preferences: openai,
+        config: {
+          providers: { daybreak: 'Codex login (ChatGPT)', codex: 'Codex login (ChatGPT)' },
+        },
+      });
+      await chooseProvider(signedIn, 'daybreak');
+      assert.equal(signedIn.node('codex-login').hidden, false);
+      assert.equal(signedIn.node('codex-sign-in').textContent, 'Sign in to Codex again');
+    },
+  );
+
+  it(
+    'Scenario: Given an unsaved provider choice, when threatlint:codex-login arrives, then the ' +
+      'config is read again and the checked provider stays',
+    async () => {
+      const f = await openSettings({ preferences: openai });
+      await chooseProvider(f, 'codex');
+      const since = f.requests.length;
+      f.emit('threatlint:codex-login', { state: 'ready' });
+      await f.flush();
+      assert.deepEqual(
+        f.after(since).map(item => [item.method, item.url]),
+        [['GET', '/api/config']],
+      );
+      assert.equal(
+        f.document.querySelector('input[name=provider]:checked').value,
+        'codex',
+        'the unsaved choice is kept',
+      );
+      assert.equal(f.node('codex-login').hidden, false);
+    },
+  );
+
+  it(
+    'Scenario: Given Settings never opened and no provider checked, when threatlint:codex-login ' +
+      'arrives, then the config is read again and no error toast is shown',
+    async () => {
+      const f = await bootShell();
+      assert.equal(f.document.querySelector('input[name=provider]:checked'), null);
+      const since = f.requests.length;
+      f.emit('threatlint:codex-login', { state: 'ready' });
+      await f.flush();
+      assert.deepEqual(
+        f.after(since).map(item => [item.method, item.url]),
+        [['GET', '/api/config']],
+      );
+      assert.equal(f.toast(), '');
+    },
+  );
+
+  it(
     'Scenario: Given a session API key, when context is requested, then the snapshot is ' +
       'frozen only at the top and carries the selected provider key and the socket',
     async () => {

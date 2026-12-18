@@ -230,16 +230,25 @@ def test_given_a_tripped_stage_and_an_errored_stage_when_judged_then_the_run_is_
 
 
 @pytest.mark.parametrize(
-    ("severity", "tripped"),
-    [("high", True), ("Critical", True), ("BLOCKER", False), (None, False)],
+    ("severities", "tripped"),
+    [
+        (["HIGH"], True),
+        (["CRITICAL"], True),
+        (["high"], True),
+        (["Critical"], True),
+        (["MEDIUM", "LOW"], False),
+        (["BLOCKER"], False),
+        ([None], False),
+        ([], False),
+    ],
 )
 def test_given_any_casing_or_unknown_severity_when_gated_then_only_critical_or_high_trip(
-    severity, tripped
+    severities, tripped
 ):
-    result = gate.evaluate([{"severity": severity}])
+    result = gate.evaluate([{"severity": severity} for severity in severities])
 
     assert result["tripped"] is tripped
-    assert sum(result["counts"].values()) == 1
+    assert sum(result["counts"].values()) == len(severities)
 
 
 def test_given_semgrep_cannot_run_when_dynamic_is_clean_then_the_verdict_is_error_not_qualified(

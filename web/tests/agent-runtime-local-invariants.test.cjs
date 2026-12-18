@@ -4,13 +4,12 @@ const { describe, it } = require('node:test');
 // On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
 require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
-const childProcess = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { startedArguments } = require('./helpers/windows-command-line.cjs');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 const claudeCode = require('../lib/claude-code.cjs');
 const codex = require('../lib/codex.cjs');
 
@@ -38,22 +37,7 @@ const NOT_PERMITTED =
  * A private copy of tools.cjs whose execFile is a recorder, so no command really runs.
  * tools.cjs binds execFile when it loads, so the fake must be in place for that require only.
  */
-function loadToolsWithFakeExecFile() {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args: startedArguments(args, options), options });
-    process.nextTick(() => callback(null, { stdout: 'fake-output\n', stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadToolsWithFakeExecFile = () => loadRecordedTools({ stdout: 'fake-output\n' });
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-pin-runtime-'));

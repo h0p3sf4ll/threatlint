@@ -6,20 +6,14 @@ every transport is a fake opener: nothing reaches a network or a model.
 
 from __future__ import annotations
 
-import json
 import types
 
 import pytest
+from helpers.sse import sse as _sse
 
 from threatlint import claude_api
 
 LIMIT_MESSAGE = "Model stream exceeded the response limit."
-
-
-def _sse(*events):
-    return "".join(
-        "event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n" for event in events
-    ).encode()
 
 
 def _report_events(text="Report."):

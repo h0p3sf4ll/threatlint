@@ -8,6 +8,7 @@ import urllib.parse
 from pathlib import Path
 
 import pytest
+from helpers.servicenow import Response
 
 from threatlint import avit_resolve as ar
 from threatlint import servicenow as sn
@@ -67,13 +68,6 @@ def _with_tuning(report, rule, *, fixtures=True):
 @pytest.fixture(autouse=True)
 def isolate_operation_audits(monkeypatch, tmp_path):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "threatlint-home"))
-
-
-def test_avit_numbers_are_avit_plus_7_to_15_digits():
-    assert sn.parse_avit_numbers(f"{AVIT.lower()}, AVIT0042599") == [AVIT, "AVIT0042599"]
-    for bad in ("AVIT123456", "AVIT0000000959384621", "AVIT00000009593846X"):
-        with pytest.raises(sn.ServiceNowError, match="7 to 15 digits"):
-            sn.parse_avit_numbers(bad)
 
 
 def test_context_comes_from_form_labels_and_targets_the_ado_repo_branch_and_file():
@@ -1478,13 +1472,6 @@ def test_a_renamed_ado_repository_is_followed_through_its_guid(monkeypatch):
         lambda organization="", profile=None: seen.update(profile=profile) or ("pat", "x"),
     )
 
-    class Response(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
     monkeypatch.setattr(
         "threatlint.avit_repositories._open",
         lambda request, **_k: Response(b'{"name": "workflow-pro-api"}')
@@ -1603,13 +1590,6 @@ def test_a_huge_ado_repository_falls_back_to_downloading_the_flagged_folder(monk
     monkeypatch.setattr("sys.stdout", io.StringIO())
     seen = []
 
-    class Response(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
     def urlopen(request, timeout):
         seen.append(request.full_url)
         if "scopePath" in request.full_url:
@@ -1654,13 +1634,6 @@ def test_close_removed_closes_only_after_azure_devops_confirms_the_repository_is
     monkeypatch.setattr(ar, "renamed_ado_repository", lambda *a: None)
     monkeypatch.setattr("sys.stdout", io.StringIO())
     listing = {"value": [{"name": "other-repo"}]}
-
-    class Response(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
 
     monkeypatch.setattr(
         "threatlint.avit_repositories._open", lambda *a, **k: Response(json.dumps(listing).encode())

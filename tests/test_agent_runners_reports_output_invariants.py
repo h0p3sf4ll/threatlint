@@ -108,10 +108,6 @@ def _golden(path: Path = FIXTURES / "one-pager-content.golden") -> bytes:
     return _lf(path.read_bytes())
 
 
-def test_given_the_fixture_review_when_the_one_pager_is_drawn_then_the_content_stream_is_golden():
-    assert _content_stream(one_pager.build(_report(), AVIT)) == _golden()
-
-
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["lf", "crlf"])
 def test_given_fixtures_checked_out_with_either_line_ending_when_drawn_then_the_stream_is_golden(
     tmp_path, ending
@@ -146,9 +142,3 @@ def test_given_text_outside_cp1252_when_drawn_then_it_is_replaced_not_rejected()
     stream = _content_stream(one_pager.build(report, AVIT))
     stream.decode("cp1252")
     assert b"(Invoice export -> ?? builds a shell command from the file name) Tj" in stream
-
-
-def test_given_the_same_review_when_drawn_twice_then_the_content_stream_is_identical():
-    first = _content_stream(one_pager.build(_report(), AVIT))
-    second = _content_stream(one_pager.build(_report(), AVIT))
-    assert first == second

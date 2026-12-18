@@ -42,18 +42,20 @@ If membership discovery is unavailable, retry or continue personally. An unavail
 
 If you do not belong to an organization, enter its display name and choose **Create organization** after sign-in. Threatlint creates the workspace, makes you its first administrator, and takes you through organization sign-in. The workspace address is generated for you.
 
-Organization creation does not enable automatic membership. Add each teammate deliberately.
+Organization creation does not enable automatic membership. Invite each teammate deliberately. If you were invited to an existing organization, open the link in the invitation email instead of creating one.
 
 ## Manage members and access
 
 Organization administrators can open **Settings → Roles & access** to see every member, including people who have not opened the Workbench yet.
 
-1. To add a teammate, enter the email they use for Threatlint and choose **Find account**. They must sign in to Threatlint once before you can add them.
-2. Choose the correct provider account if more than one identity matches. Select a role, then choose **Add member**.
-3. To change an existing member's role, choose the role on their row and select **Save role**.
-4. To revoke membership, select **Remove access** and confirm.
+1. To add a teammate, enter their email address under **Invite a member**, choose a role (Viewer by default), then choose **Send invitation**. They do not need to have signed in before.
+2. They get an email from support@threatlint.dev with a link that works once and lasts 7 days. They open it and sign in with GitHub, Apple or your single sign-on.
+3. If the account they sign in with has a verified email that matches the invitation, they join right away. Otherwise, and for every Administrator invitation, the invitation appears under **Pending invitations** with the account that used it. Choose **Approve** to add that account, or **Decline**.
+4. Use **Resend** to send a new link (the old one stops working), or **Revoke** to cancel an invitation.
+5. To change an existing member's role, choose the role on their row and select **Save role**.
+6. To revoke membership, select **Remove access** and confirm.
 
-Account lookup uses the exact email recorded by the sign-in provider, including its letter case. If **Find account** returns no match after the person has signed in, confirm that provider's recorded address before retrying.
+Approve only an account you recognize: it gets the invited role in this organization. To bring back a person whose access was removed, invite them again: when they use the removed account, the invitation waits for approval and says the account was removed before. Approving it restores their access.
 
 | Role | Access |
 | --- | --- |

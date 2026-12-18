@@ -3,7 +3,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -15,6 +14,7 @@ const { createAccessControl } = require('../lib/rbac.cjs');
 const { createCompanies } = require('../lib/companies.cjs');
 const { createOrganizationService } = require('../lib/organization-service.cjs');
 const { profileEnvironment } = require('../lib/profile-workers.cjs');
+const { temporaryDirectory, withEnvironment } = require('./helpers/fs-env.cjs');
 
 const ISSUER = 'https://tenant.auth0.test/';
 const COMPANY = { slug: 'acme-team', name: 'Acme', organizationId: 'org_Acme123' };
@@ -22,26 +22,6 @@ const PROFILE_WORKERS = require.resolve('../lib/profile-workers.cjs');
 const AWS_LOGIN = require.resolve('../lib/aws-login.cjs');
 // A store's temporary file is "<store file>.<random UUID>.tmp".
 const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
-
-function temporaryDirectory(t, prefix) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-  });
-  return root;
-}
-
-function withEnvironment(t, values) {
-  const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
-  const apply = entries => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-  apply(values);
-  t.after(() => apply(previous));
-}
 
 function filesUnder(root) {
   return fs
@@ -186,35 +166,6 @@ describe('Feature: gateway stores are written atomically and privately', () => {
         filesUnder(root).filter(file => file.endsWith('.tmp')),
         [],
       );
-    },
-  );
-
-  it(
-    'Scenario: Given each gateway store already written, when the rename of a later write ' +
-      'fails, then the error surfaces, the store file is unchanged and no temporary file remains',
-    async t => {
-      const root = temporaryDirectory(t, 'threatlint-core-rename-');
-      for (const store of gatewayStores(root)) {
-        await store.write();
-        const before = fs.readFileSync(store.file);
-        const { renameSync } = fs;
-        await withFs(
-          {
-            renameSync(from, to) {
-              if (String(to) !== store.file) return renameSync.call(fs, from, to);
-              throw Object.assign(new Error('injected rename failure'), { code: 'EIO' });
-            },
-          },
-          () => assert.rejects(store.write(), /injected rename failure/, store.name),
-        );
-        assert.deepEqual(fs.readFileSync(store.file), before, store.name);
-        const siblings = fs.readdirSync(path.dirname(store.file));
-        assert.deepEqual(
-          siblings.filter(name => name.endsWith('.tmp')),
-          [],
-          store.name,
-        );
-      }
     },
   );
 

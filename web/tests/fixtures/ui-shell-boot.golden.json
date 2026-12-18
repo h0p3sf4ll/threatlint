@@ -113,6 +113,7 @@
     "document threatlint:review-targets": ["<anonymous 109801dd>"],
     "document threatlint:choose-repository": ["<anonymous 04b2bc35>"],
     "document threatlint:settings-open": ["<anonymous 2b4a0790>"],
+    "document threatlint:codex-login": ["<anonymous b3a4ea32>"],
     "#report-resolve-selected click": ["<anonymous a985cabc>"],
     "#findings-filters submit": ["<anonymous 8fc0028c>"],
     "#findings-search input": ["<anonymous b2042915>"],

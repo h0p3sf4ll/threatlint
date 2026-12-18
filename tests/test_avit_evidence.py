@@ -2,12 +2,11 @@
 
 import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.cli import main as run_main
 
 from threatlint import ado_login, avit_cli, avit_evidence as evidence, avit_pr, servicenow
 from test_avit_pr import AVIT, PATCH, SOURCE, TARGET, checkout, git, report
@@ -480,35 +479,23 @@ def test_prepare_fix_cli_rejects_other_avit_target(checkout, tmp_path):
         avit_cli.cmd_prepare_fix(args)
 
 
-def test_prepare_fix_command_dispatches_without_tracker_settings(checkout, tmp_path):
+def test_prepare_fix_command_dispatches_without_tracker_settings(
+    checkout, tmp_path, monkeypatch, capsys
+):
+    from threatlint import cli
+
     markdown = tmp_path / "review.md"
     markdown.write_text(confirmed(), encoding="utf-8")
     target = tmp_path / "target.json"
     target.write_text(json.dumps({**TARGET, "avit": AVIT, "file_path": "app.py"}), encoding="utf-8")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from threatlint.cli import main; main()",
-            "avit",
-            "prepare-fix",
-            AVIT,
-            "--report",
-            str(markdown),
-            "--checkout",
-            str(checkout),
-            "--target",
-            str(target),
-            "--aws-profile",
-            "no-authentication-needed",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["status"] == "ready"
+    # main() sets the profile in os.environ; delenv restores whatever was there afterwards.
+    monkeypatch.delenv("THREATLINT_AWS_PROFILE", raising=False)
+    argv = ["avit", "prepare-fix", AVIT, "--report", str(markdown), "--checkout", str(checkout)]
+    argv += ["--target", str(target), "--aws-profile", "no-authentication-needed"]
+    code = run_main(cli, monkeypatch, argv)
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    assert json.loads(captured.out)["status"] == "ready"
 
 
 @pytest.mark.parametrize(
@@ -539,19 +526,60 @@ def test_label_with_extra_words_is_not_mistaken_for_the_section():
     )
 
 
-def test_qualified_evidence_and_exploit_labels_pass_readiness(checkout):
-    text = confirmed().replace("**Evidence**:", "**Evidence (checkout fixture, path prefix ./)**:")
-    text = text.replace("**Exploit path**:", "**Exploit path (traced statically, not executed)**:")
-    assert assess(checkout, text) == {"status": "ready", "issues": [], "prompt": ""}
-
-
-def test_qualifier_after_the_bold_label_passes_readiness(checkout):
-    # The exact shape a reviewer returned for a live AVIT: the note follows the closing ** and may hold bold text.
-    text = confirmed().replace(
-        "**Evidence**:",
-        "**Evidence** (checkout `fixture`; short excerpts, credential values redacted):",
-    )
-    text = text.replace("**Exploit path**:", "**Exploit path** (static analysis; **NOT RUN**):")
+@pytest.mark.parametrize(
+    "replacements",
+    [
+        pytest.param(
+            [
+                ("**Evidence**:", "**Evidence (checkout fixture, path prefix ./)**:"),
+                ("**Exploit path**:", "**Exploit path (traced statically, not executed)**:"),
+            ],
+            id="qualifier-inside-the-bold-label",
+        ),
+        # The exact shape a reviewer returned for a live AVIT: the note follows the closing ** and
+        # may hold bold text.
+        pytest.param(
+            [
+                (
+                    "**Evidence**:",
+                    "**Evidence** (checkout `fixture`; short excerpts, credential values redacted):",
+                ),
+                ("**Exploit path**:", "**Exploit path** (static analysis; **NOT RUN**):"),
+            ],
+            id="qualifier-after-the-bold-label",
+        ),
+        # The live report shape: a labelled list under the exploit path label.
+        pytest.param(
+            [
+                (
+                    "**Exploit path**: The caller controls value, which reaches eval at app.py:2 without a guard and can execute an expression.",
+                    "**Exploit path** (static analysis; **NOT RUN**):\n"
+                    "- **Entry:** The caller supplies value to parse (app.py:1).\n"
+                    "- **Execution:** value reaches eval at app.py:2 without a guard and can execute an expression.\n",
+                ),
+                ("**Evidence**:", "**Evidence** (checkout `fixture`; short excerpts):"),
+            ],
+            id="labelled-exploit-list",
+        ),
+        # The shape a reviewer returned for a live AVIT: the note ends the line and no colon follows.
+        pytest.param(
+            [
+                (
+                    "**Evidence**: `app.py:1-2`",
+                    "**Evidence** (checkout `fixture`; paths are relative to the repository root)\n`app.py:1-2`",
+                )
+            ],
+            id="label-note-without-a-colon",
+        ),
+    ],
+)
+def test_given_a_qualified_evidence_or_exploit_label_when_assessed_then_readiness_passes(
+    checkout, replacements
+):
+    text = confirmed()
+    for old, new in replacements:
+        assert old in text
+        text = text.replace(old, new)
     assert assess(checkout, text) == {"status": "ready", "issues": [], "prompt": ""}
 
 
@@ -606,17 +634,6 @@ def test_sibling_bullet_fields_still_end_a_bulleted_label():
     assert report_section("- **Evidence**:\n- **Exploit path**: x\n", ("Evidence",)) == ""
 
 
-def test_live_report_shape_with_labelled_exploit_list_passes_readiness(checkout):
-    text = confirmed().replace(
-        "**Exploit path**: The caller controls value, which reaches eval at app.py:2 without a guard and can execute an expression.",
-        "**Exploit path** (static analysis; **NOT RUN**):\n"
-        "- **Entry:** The caller supplies value to parse (app.py:1).\n"
-        "- **Execution:** value reaches eval at app.py:2 without a guard and can execute an expression.\n",
-    )
-    text = text.replace("**Evidence**:", "**Evidence** (checkout `fixture`; short excerpts):")
-    assert assess(checkout, text) == {"status": "ready", "issues": [], "prompt": ""}
-
-
 @pytest.mark.parametrize(
     ("stated", "expected"),
     [
@@ -638,12 +655,3 @@ def test_confirmed_with_a_full_stop_is_not_treated_as_unverified(checkout):
     assert assess(
         checkout, confirmed().replace("**Confidence**: CONFIRMED", "**Confidence**: CONFIRMED.")
     ) == {"status": "ready", "issues": [], "prompt": ""}
-
-
-def test_label_note_without_a_colon_passes_readiness(checkout):
-    # The shape a reviewer returned for a live AVIT: the note ends the line and no colon follows.
-    text = confirmed().replace(
-        "**Evidence**: `app.py:1-2`",
-        "**Evidence** (checkout `fixture`; paths are relative to the repository root)\n`app.py:1-2`",
-    )
-    assert assess(checkout, text) == {"status": "ready", "issues": [], "prompt": ""}

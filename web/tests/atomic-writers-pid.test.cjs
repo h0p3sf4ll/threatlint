@@ -10,6 +10,12 @@ const { writeServiceNow, writeSemgrep } = require('../lib/threatlint-config.cjs'
 const { writeConfig } = require('../lib/scanners.cjs');
 const { createGitHubApp } = require('../lib/github-app.cjs');
 const { createTempCleanup } = require('../lib/temp-cleanup.cjs');
+const {
+  TEMPORARY_SUFFIX,
+  onPlatform,
+  withChmod,
+  assertTemporaryChmod,
+} = require('./helpers/atomic-write.cjs');
 
 const GITHUB_ENVIRONMENT = [
   'THREATLINT_GITHUB_APP_ID',
@@ -43,35 +49,6 @@ function directory(t) {
 }
 
 const pidTemporary = file => `${file}.${process.pid}.tmp`;
-// The writers' temporary file is now "<file>.<random UUID>.tmp".
-const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
-
-/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
-async function onPlatform(platform, action) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
-  try {
-    return await action();
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor);
-  }
-}
-
-/**
- * Replaces chmodSync with `fake` while action runs and returns the calls aimed at target or at a
- * file whose name starts with it (its temporary siblings).
- */
-async function withChmod(t, target, fake, action) {
-  const chmod = t.mock.method(fs, 'chmodSync', fake);
-  try {
-    await action();
-  } finally {
-    chmod.mock.restore();
-  }
-  return chmod.mock.calls
-    .map(call => call.arguments)
-    .filter(([file]) => String(file).startsWith(target));
-}
 
 /** A volume that refuses file modes (a CIFS mount owned by another uid). */
 const chmodFailure = () => {
@@ -82,14 +59,6 @@ const chmodFailure = () => {
 const chmodError = () => {
   throw Object.assign(new Error('injected chmod error'), { code: 'EIO' });
 };
-
-/** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
-function assertTemporaryChmod(calls, target, label) {
-  assert.equal(calls.length, 1, label);
-  const [[file, mode]] = calls;
-  assert.match(String(file).slice(target.length), TEMPORARY_SUFFIX, label);
-  assert.equal(mode, 0o600, label);
-}
 
 /** One exclusive 0600 write to a UUID sibling of target, then one rename onto target. */
 function assertUuidWrite(calls, target, label) {
@@ -246,30 +215,6 @@ describe('Feature: credential writers that name temporary files after the proces
     }
   });
 
-  it('Scenario: Given each writer already saved when a later rename fails then the same error surfaces, the file is unchanged and no temporary file remains', async t => {
-    for (const writer of pidWriters(t)) {
-      await writer.write(1);
-      const before = fs.readFileSync(writer.file);
-      const failure = Object.assign(new Error('injected rename failure'), { code: 'EIO' });
-      const { renameSync } = fs;
-      const rename = t.mock.method(fs, 'renameSync', (from, to) => {
-        if (String(to) !== writer.file) return renameSync.call(fs, from, to);
-        throw failure;
-      });
-      try {
-        await assert.rejects(
-          async () => writer.write(2),
-          error => error === failure,
-          writer.name,
-        );
-      } finally {
-        rename.mock.restore();
-      }
-      assert.deepEqual(fs.readFileSync(writer.file), before, writer.name);
-      assert.deepEqual(temporaries(writer.file), [], writer.name);
-    }
-  });
-
   it('Scenario: Given a symlink already at <file>.<pid>.tmp pointing outside when each writer saves then it is not followed, the outside file is unchanged and the file is a regular file holding the credential', async t => {
     for (const writer of pidWriters(t)) {
       await writer.write(1);
@@ -280,25 +225,6 @@ describe('Feature: credential writers that name temporary files after the proces
       assert.equal(fs.readFileSync(outside, 'utf8'), 'outside', writer.name);
       assert.equal(fs.lstatSync(writer.file).isSymbolicLink(), false, writer.name);
       assert.ok(fs.readFileSync(writer.file, 'utf8').includes(writer.marker(2)), writer.name);
-    }
-  });
-
-  it('Scenario: Given each writer on a POSIX platform when it saves then only its UUID temporary file is set to 0600 and never the saved file, and nothing when the platform reads win32', async t => {
-    for (const writer of pidWriters(t)) {
-      const posix = await withChmod(
-        t,
-        writer.file,
-        () => {},
-        () => onPlatform('linux', () => writer.write(1)),
-      );
-      assertTemporaryChmod(posix, writer.file, writer.name);
-      const windows = await withChmod(
-        t,
-        writer.file,
-        () => {},
-        () => onPlatform('win32', () => writer.write(2)),
-      );
-      assert.deepEqual(windows, [], writer.name);
     }
   });
 

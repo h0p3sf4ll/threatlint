@@ -3,6 +3,11 @@
 (() => {
   const $ = id => document.getElementById(id);
   const buttons = [...document.querySelectorAll('[data-identity]')];
+  // An invitation link (/invite#t=…) keeps its token in this tab only, out of the address bar,
+  // until the invitee has signed in; POST /auth/invitations/accept then checks it.
+  const PENDING_INVITATION = 'threatlint.auth.pending-invitation.v1';
+  const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+  const invited = location.pathname === '/invite';
   const enabledProviders = new Set();
   let pending = true,
     currentUser = null,
@@ -42,11 +47,46 @@
       throw new Error(result.error || 'Your workspaces could not be loaded. Try again.');
     return result;
   }
+  function pendingInvitation() {
+    try {
+      const token = window.sessionStorage.getItem(PENDING_INVITATION);
+      return INVITATION_TOKEN.test(token || '') ? token : null;
+    } catch {
+      return null;
+    }
+  }
+  function clearInvitation() {
+    try {
+      window.sessionStorage.removeItem(PENDING_INVITATION);
+    } catch {
+      /* the token ends with this tab */
+    }
+  }
+  /** Moves the token of an invitation link into this tab's storage and out of the address bar. */
+  function captureInvitation() {
+    if (!invited) return;
+    const token = new URLSearchParams((location.hash || '').slice(1)).get('t');
+    if (token === null) return;
+    history.replaceState({}, document.title, '/invite');
+    if (!INVITATION_TOKEN.test(token)) return;
+    try {
+      window.sessionStorage.setItem(PENDING_INVITATION, token);
+    } catch {
+      /* without storage the invitation cannot survive sign-in; the page says so */
+    }
+  }
+  function showInvitation() {
+    $('login-title').textContent = 'Accept your invitation';
+    if (!pendingInvitation())
+      throw new Error('This invitation link is incomplete. Open the link from your email again.');
+    $('login-description').textContent =
+      'You’ve been invited to join an organization on Threatlint. Sign in to accept.';
+  }
   function showProviders(config) {
     for (const provider of Array.isArray(config.enabledProviders) ? config.enabledProviders : [])
       enabledProviders.add(provider);
-    // An anonymous workspace is personal: a company entry point never offers one.
-    if (config.company) enabledProviders.delete('anonymous');
+    // An anonymous workspace is personal: a company entry point or an invitation never offers one.
+    if (config.company || invited) enabledProviders.delete('anonymous');
     for (const button of buttons) button.hidden = !enabledProviders.has(button.dataset.identity);
     $('anonymous-note').hidden = !enabledProviders.has('anonymous');
     $('identity-sso-divider').hidden =
@@ -111,6 +151,8 @@
     $('workspace-options').hidden = false;
     $('organization-create').hidden = true;
     $('organizations-retry').hidden = true;
+    $('invitation-retry').hidden = true;
+    $('invitation-hint').hidden = true;
     $('organization-list').replaceChildren();
     $('login-error').textContent = '';
     try {
@@ -132,6 +174,7 @@
         ? 'You already belong to these organizations. Choose where to continue.'
         : 'Create an organization to work with your team, or continue with your personal workspace.';
       renderOrganizations(organizations);
+      $('invitation-hint').hidden = organizations.length > 0;
       $('organization-create').hidden = !(data.canCreate === true && organizations.length === 0);
       if (!$('organization-create').hidden) {
         try {
@@ -162,6 +205,85 @@
       setPending(false);
     }
   }
+  /** The workspace choices left after an invitation that did not open its organization. */
+  function invitationOptions(description) {
+    $('identity-options').hidden = true;
+    $('company-context').hidden = true;
+    $('personal-login-link').hidden = true;
+    $('workspace-options').hidden = false;
+    $('organization-create').hidden = true;
+    $('organizations-retry').hidden = true;
+    $('invitation-hint').hidden = true;
+    $('workspace-description').textContent = description;
+  }
+  /** Accepts the pending invitation with the access token of the account that just signed in. */
+  async function acceptInvitation() {
+    setPending(true, 'Accepting your invitation…');
+    invitationOptions('');
+    $('invitation-retry').hidden = true;
+    $('organization-list').replaceChildren();
+    $('login-title').textContent = 'Your invitation';
+    $('login-description').textContent = currentUser?.email
+      ? `Signed in as ${currentUser.email}`
+      : 'You’re signed in securely.';
+    $('login-error').textContent = '';
+    let response, result;
+    try {
+      const accessToken = await window.ThreatlintAuth.accessToken();
+      response = await fetch('/auth/invitations/accept', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          ...(currentUser?.id ? { 'X-Threatlint-Profile': currentUser.id } : {}),
+        },
+        body: JSON.stringify({ token: pendingInvitation() }),
+      });
+      result = await response.json().catch(() => ({}));
+    } catch (error) {
+      $('invitation-retry').hidden = false;
+      showError(error);
+      setPending(false);
+      return;
+    }
+    if (response.ok && result.status === 'accepted' && result.company) {
+      clearInvitation();
+      $('login-title').textContent = 'Invitation accepted';
+      invitationOptions(`You’ve joined ${result.company.name}. Opening it now.`);
+      renderOrganizations([result.company]);
+      await openOrganization(result.company);
+      return;
+    }
+    if (response.ok && result.status === 'awaiting_approval') {
+      // The token stays in this tab, so signing in again here opens the organization once approved.
+      $('login-title').textContent = 'Waiting for approval';
+      invitationOptions(
+        'An administrator of this organization needs to confirm this account. You’ll be able to open it once they do.',
+      );
+      setPending(false);
+      return;
+    }
+    // A used, expired or revoked link, or a refused account, cannot succeed later. "Sign in again"
+    // keeps the invitation, so the next sign-in in this tab accepts it.
+    const final =
+      [400, 403, 410].includes(response.status) && result.code !== 'invitation_sign_in_again';
+    if (final) clearInvitation();
+    $('invitation-retry').hidden = final;
+    showError(
+      new Error(
+        result.error ||
+          (response.ok
+            ? 'Your invitation could not be verified. Try again.'
+            : 'Your invitation could not be accepted. Try again.'),
+      ),
+    );
+    setPending(false);
+  }
+  $('invitation-retry')?.addEventListener('click', () => {
+    if (!pending) void acceptInvitation();
+  });
   $('personal-workspace')?.addEventListener('click', () => {
     if (!pending) personal();
   });
@@ -262,6 +384,7 @@
     });
   (async () => {
     try {
+      captureInvitation();
       const { config } = await window.ThreatlintAuth.initialize();
       showProviders(config);
       showCompany(config.company);
@@ -280,11 +403,19 @@
           goHome(currentUser);
           return;
         }
+        // An invitation is accepted before discovery, and its invitee is not asked to create one.
+        if (pendingInvitation()) {
+          await acceptInvitation();
+          return;
+        }
         await loadWorkspaces({ automatic: true });
         return;
       }
+      // An invitation needs a fresh sign-in: only its access token proves the account's email.
+      if (invited) showInvitation();
       const params = new URLSearchParams(location.search);
       if (
+        !invited &&
         !config.company &&
         typeof fetch === 'function' &&
         params.get('workspace') !== 'personal'

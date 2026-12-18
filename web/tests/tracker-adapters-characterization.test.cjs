@@ -18,6 +18,7 @@ const express = require('express');
 const trackers = require('../lib/issue-trackers.cjs');
 const { createManagementStore, reviewReference } = require('../lib/integration-management.cjs');
 const { registerManagementRoutes } = require('../lib/routes/management.cjs');
+const { recorder } = require('./helpers/fetch-recorder.cjs');
 
 const RAW = Object.freeze({
   jira: {
@@ -63,15 +64,6 @@ const SERVICENOW = Object.freeze({
 });
 const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
 const connectionFor = provider => trackers.validateConnection(RAW[provider]);
-
-function recorder(answer = () => new Response('not found', { status: 404 })) {
-  const calls = [];
-  async function fetchImpl(url, options = {}) {
-    calls.push({ url, options, body: options.body ? JSON.parse(options.body) : undefined });
-    return answer(url, options, calls.length);
-  }
-  return { fetchImpl, calls };
-}
 
 const GOLDEN_PROVIDERS = [
   {

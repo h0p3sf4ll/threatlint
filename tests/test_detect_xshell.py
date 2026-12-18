@@ -623,39 +623,34 @@ def test_maven_style_versions_parse_and_order():
     assert parse("${log4j.version}") is None
 
 
-@pytest.mark.parametrize(
-    "key,version,affected",
-    [
-        ("log4shell-rce", "2.0-beta8", False),
-        ("log4shell-rce", "2.0-beta9", True),
-        ("log4shell-rce", "2.3", True),
-        ("log4shell-rce", "2.3.1", False),
-        ("log4shell-rce", "2.12.1", True),
-        ("log4shell-rce", "2.12.2", False),
-        ("log4shell-rce", "2.14.1", True),
-        ("log4shell-rce", "2.15.0", False),
-        ("log4j-context-lookup-rce", "2.15.0", True),
-        ("log4j-context-lookup-rce", "2.16.0", False),
-        ("log4j-followups", "2.16.0", True),
-        ("log4j-followups", "2.17.0", False),
-        ("log4j-followups", "2.12.3", False),
-        ("spring4shell-rce", "5.3.17", True),
-        ("spring4shell-rce", "5.3.18", False),
-        ("spring4shell-rce", "5.2.19.RELEASE", True),
-        ("spring4shell-rce", "5.2.20.RELEASE", False),
-        ("spring4shell-rce", "4.3.30.RELEASE", True),
-        ("spring-boot-spring4shell", "2.6.5", True),
-        ("spring-boot-spring4shell", "2.6.6", False),
-        ("spring-boot-spring4shell", "2.5.11", True),
-        ("spring-boot-spring4shell", "2.5.12", False),
-        ("text4shell-rce", "1.4", False),
-        ("text4shell-rce", "1.5", True),
-        ("text4shell-rce", "1.9", True),
-        ("text4shell-rce", "1.10.0", False),
-    ],
-)
-def test_4shell_versions(key, version, affected):
-    assert bool(scanner.matching_line(adv(key), parse(version))) is affected
+JAVA_4SHELL_VERSIONS = [
+    ("log4shell-rce", "2.0-beta8", False),
+    ("log4shell-rce", "2.0-beta9", True),
+    ("log4shell-rce", "2.3", True),
+    ("log4shell-rce", "2.3.1", False),
+    ("log4shell-rce", "2.12.1", True),
+    ("log4shell-rce", "2.12.2", False),
+    ("log4shell-rce", "2.14.1", True),
+    ("log4shell-rce", "2.15.0", False),
+    ("log4j-context-lookup-rce", "2.15.0", True),
+    ("log4j-context-lookup-rce", "2.16.0", False),
+    ("log4j-followups", "2.16.0", True),
+    ("log4j-followups", "2.17.0", False),
+    ("log4j-followups", "2.12.3", False),
+    ("spring4shell-rce", "5.3.17", True),
+    ("spring4shell-rce", "5.3.18", False),
+    ("spring4shell-rce", "5.2.19.RELEASE", True),
+    ("spring4shell-rce", "5.2.20.RELEASE", False),
+    ("spring4shell-rce", "4.3.30.RELEASE", True),
+    ("spring-boot-spring4shell", "2.6.5", True),
+    ("spring-boot-spring4shell", "2.6.6", False),
+    ("spring-boot-spring4shell", "2.5.11", True),
+    ("spring-boot-spring4shell", "2.5.12", False),
+    ("text4shell-rce", "1.4", False),
+    ("text4shell-rce", "1.5", True),
+    ("text4shell-rce", "1.9", True),
+    ("text4shell-rce", "1.10.0", False),
+]
 
 
 def test_every_advisory_has_a_family():
@@ -821,6 +816,7 @@ from threatlint.detect_xshell import runtimes  # noqa: E402
 @pytest.mark.parametrize(
     "key,version,affected",
     [
+        *JAVA_4SHELL_VERSIONS,
         ("php2shell-rce", "8.3.35", True),
         ("php2shell-rce", "8.3.36", False),
         ("php2shell-rce", "8.5.11", True),
@@ -861,7 +857,7 @@ from threatlint.detect_xshell import runtimes  # noqa: E402
         ("java4shell-base64", "11.0.25", False),
     ],
 )
-def test_2026_versions(key, version, affected):
+def test_4shell_and_2026_versions(key, version, affected):
     assert bool(scanner.matching_line(adv(key), parse(version))) is affected
 
 
@@ -1466,26 +1462,20 @@ def test_bitbucket_data_center_collects_with_bearer_paging_and_default_branches(
     assert {r.get_header("Authorization") for r in opener.requests} == {"Bearer dc-synthetic-token"}
 
 
-@pytest.mark.parametrize(
-    "item, message",
-    [
-        ({"id": "b", "provider": "bitbucket", "token": "t"}, "valid workspace"),
-        ({"id": "b", "provider": "bitbucket-server", "token": "t"}, "base URL"),
-        (
-            {
-                "id": "b",
-                "provider": "bitbucket-server",
-                "token": "t",
-                "apiBase": "http://bitbucket.corp.example",
-            },
-            "https://",
-        ),
-        ({"id": "b", "provider": "github", "token": "t", "email": "dev@example.test"}, "email"),
-    ],
-)
-def test_bitbucket_credentials_are_validated(item, message):
-    with pytest.raises(fleet.FleetError, match=message):
-        fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [item]})})
+BITBUCKET_CREDENTIAL_ERRORS = [
+    ({"id": "b", "provider": "bitbucket", "token": "t"}, "valid workspace"),
+    ({"id": "b", "provider": "bitbucket-server", "token": "t"}, "base URL"),
+    (
+        {
+            "id": "b",
+            "provider": "bitbucket-server",
+            "token": "t",
+            "apiBase": "http://bitbucket.corp.example",
+        },
+        "https://",
+    ),
+    ({"id": "b", "provider": "github", "token": "t", "email": "dev@example.test"}, "email"),
+]
 
 
 # ─── GitLab ──────────────────────────────────────────────────────────────────
@@ -1716,6 +1706,7 @@ def test_gitlab_saved_logins_become_connections(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "item, message",
     [
+        *BITBUCKET_CREDENTIAL_ERRORS,
         (
             {"id": "g", "provider": "gitlab", "token": "t", "organization": "acme/../x"},
             "group full path",
@@ -1759,7 +1750,7 @@ def test_gitlab_saved_logins_become_connections(tmp_path, monkeypatch):
         ({"id": "g", "provider": "gitlab", "token": "t", "email": "dev@example.test"}, "email"),
     ],
 )
-def test_gitlab_credentials_are_validated(item, message):
+def test_bitbucket_and_gitlab_credentials_are_validated(item, message):
     with pytest.raises(fleet.FleetError, match=message):
         fleet.load_connections({fleet.CREDENTIALS_ENV: json.dumps({"connections": [item]})})
 

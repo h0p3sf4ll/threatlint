@@ -7,9 +7,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { createScannerPolicies } = require('../lib/scanner-policies.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
+const {
+  TEMPORARY_SUFFIX,
+  onPlatform,
+  withChmod,
+  assertTemporaryChmod,
+} = require('./helpers/atomic-write.cjs');
 
-// A writer's temporary file is "<target file>.<random UUID>.tmp".
-const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 const FOREVER = '9999-12-31';
 
 function directory(t) {
@@ -78,33 +82,6 @@ function policyFixture(t) {
   return { state, session, target, file: path.join(state, 'reviewed-scanner-policies.json') };
 }
 
-/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
-async function onPlatform(platform, action) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
-  try {
-    return await action();
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor);
-  }
-}
-
-/**
- * Replaces chmodSync with `fake` while action runs and returns the calls aimed at target or at a
- * file whose name starts with it (its temporary siblings).
- */
-async function withChmod(t, target, fake, action) {
-  const chmod = t.mock.method(fs, 'chmodSync', fake);
-  try {
-    await action();
-  } finally {
-    chmod.mock.restore();
-  }
-  return chmod.mock.calls
-    .map(call => call.arguments)
-    .filter(([file]) => String(file).startsWith(target));
-}
-
 /** A volume that refuses file modes (a CIFS mount owned by another uid). */
 const chmodRefusal = () => {
   throw Object.assign(new Error('injected chmod refusal'), { code: 'EPERM' });
@@ -114,14 +91,6 @@ const chmodRefusal = () => {
 const chmodFailure = () => {
   throw Object.assign(new Error('injected chmod failure'), { code: 'EIO' });
 };
-
-/** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
-function assertTemporaryChmod(calls, target, label) {
-  assert.equal(calls.length, 1, label);
-  const [[file, mode]] = calls;
-  assert.match(String(file).slice(target.length), TEMPORARY_SUFFIX, label);
-  assert.equal(mode, 0o600, label);
-}
 
 describe('Feature: route-level settings are replaced through a temporary file', () => {
   it('Scenario: Given chosen metrics sources when they are saved then the preference file is their compact JSON written through an exclusive UUID sibling with mode 0600', async t => {

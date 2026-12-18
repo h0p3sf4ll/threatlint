@@ -8,7 +8,7 @@
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const childProcess = require('node:child_process');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,22 +21,7 @@ const ROWS = JSON.parse(
 ).rows;
 
 /** A private copy of tools.cjs whose execFile records each start and answers "ok". */
-function loadToolsWithRecorder() {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args });
-    process.nextTick(() => callback(null, { stdout: 'ok\n', stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadToolsWithRecorder = () => loadRecordedTools({ raw: true });
 
 let folder;
 before(() => {

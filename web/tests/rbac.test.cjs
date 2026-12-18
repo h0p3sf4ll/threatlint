@@ -1,6 +1,6 @@
 'use strict';
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -125,6 +125,11 @@ it('covers existing settings, integration writes and reviews with route-specific
     '/API/GITHUB/SETTINGS',
   ]) {
     assert.equal(requiredPermission('POST', route), 'manageSettings', route);
+    assert.equal(requiredPermission('GET', route), 'read', route);
+  }
+  for (const route of ['/api/codex/login', '/API/CODEX/LOGIN/']) {
+    assert.equal(requiredPermission('POST', route), 'review', route);
+    assert.equal(requiredPermission('DELETE', route), 'review', route);
     assert.equal(requiredPermission('GET', route), 'read', route);
   }
   for (const route of [
@@ -504,4 +509,109 @@ it('lists and removes a saved Google member, never grants one access, and reload
       .members.find(member => member.subject === 'google-oauth2|legacy').blocked,
     true,
   );
+});
+
+describe('Feature: an accepted invitation grants its role', () => {
+  it('Scenario: Given a new identity, when its invitation is accepted, then the invited role is saved as an administrator assignment and kept through first login', t => {
+    const control = createAccessControl({ directory: fixture(t), issuer: ISSUER }),
+      member = user();
+    const granted = control.acceptInvitation(
+      { issuer: ISSUER, subject: 'github|invitee' },
+      ACME,
+      'viewer',
+    );
+    assert.equal(granted.role, 'viewer');
+    assert.equal(granted.userId, null);
+    assert.equal(
+      control.observe(member, { issuer: ISSUER, subject: 'github|invitee', roles: ['analyst'] })
+        .role,
+      'viewer',
+    );
+    assert.equal(
+      control.acceptInvitation({ issuer: ISSUER, subject: 'github|invitee' }, ACME, 'viewer')
+        .userId,
+      member.id,
+      'a retry keeps the bound profile',
+    );
+  });
+
+  it('Scenario: Given a removed identity, when an invitation is accepted, then it is refused with 403 and stays removed', t => {
+    const control = createAccessControl({
+        directory: fixture(t),
+        issuer: ISSUER,
+        adminSubjects: ['github|admin'],
+      }),
+      admin = user();
+    control.observe(admin, { issuer: ISSUER, subject: 'github|admin' });
+    control.assignIdentity(admin, { issuer: ISSUER, subject: 'github|gone', role: 'analyst' });
+    assert.equal(control.wasRemoved({ issuer: ISSUER, subject: 'github|gone' }, ACME), false);
+    control.removeIdentity(admin, { issuer: ISSUER, subject: 'github|gone' });
+    assert.equal(control.wasRemoved({ issuer: ISSUER, subject: 'github|gone' }, ACME), true);
+    assert.throws(
+      () => control.acceptInvitation({ issuer: ISSUER, subject: 'github|gone' }, ACME, 'viewer'),
+      { status: 403 },
+    );
+    assert.equal(control.wasRemoved({ issuer: ISSUER, subject: 'github|gone' }, ACME), true);
+    assert.equal(control.wasRemoved({ issuer: ISSUER, subject: 'github|gone' }, BETA), false);
+  });
+
+  it('Scenario: Given a removed identity, when an approved invitation restores it, then the removal is cleared, its profile binding is kept and the invited role applies', t => {
+    const control = createAccessControl({
+        directory: fixture(t),
+        issuer: ISSUER,
+        adminSubjects: ['github|admin'],
+      }),
+      admin = user(),
+      gone = user();
+    control.observe(admin, { issuer: ISSUER, subject: 'github|admin' });
+    control.observe(gone, { issuer: ISSUER, subject: 'github|gone' });
+    control.removeIdentity(admin, { issuer: ISSUER, subject: 'github|gone' });
+    assert.throws(() => control.access(gone), { status: 403 });
+    for (const restore of [false, 'yes', 1])
+      assert.throws(
+        () =>
+          control.acceptInvitation({ issuer: ISSUER, subject: 'github|gone' }, ACME, 'viewer', {
+            restore,
+          }),
+        { status: 403 },
+      );
+    const restored = control.acceptInvitation(
+      { issuer: ISSUER, subject: 'github|gone' },
+      ACME,
+      'viewer',
+      { restore: true },
+    );
+    assert.equal(restored.role, 'viewer');
+    assert.equal(restored.userId, gone.id);
+    assert.equal(control.wasRemoved({ issuer: ISSUER, subject: 'github|gone' }, ACME), false);
+    assert.equal(control.access(gone).role, 'viewer');
+  });
+
+  it('Scenario: Given the only administrator, when an invitation for a lower role is accepted by them, then the last administrator is kept', t => {
+    const control = createAccessControl({ directory: fixture(t), issuer: ISSUER }),
+      creator = user();
+    control.grantCreator({ issuer: ISSUER, subject: 'github|creator' }, ACME);
+    control.observe(creator, { issuer: ISSUER, subject: 'github|creator' });
+    assert.throws(
+      () => control.acceptInvitation({ issuer: ISSUER, subject: 'github|creator' }, ACME, 'viewer'),
+      { status: 409 },
+    );
+    assert.equal(control.access(creator).role, 'administrator');
+  });
+
+  it('Scenario: Given an invalid role or a non-federated identity, when an invitation is accepted, then it is refused', t => {
+    const control = createAccessControl({ directory: fixture(t), issuer: ISSUER });
+    assert.throws(
+      () => control.acceptInvitation({ issuer: ISSUER, subject: 'github|x' }, ACME, 'owner'),
+      { status: 400 },
+    );
+    assert.throws(
+      () => control.acceptInvitation({ issuer: ISSUER, subject: 'auth0|password' }, ACME, 'viewer'),
+      { status: 400 },
+    );
+    assert.throws(
+      () => control.acceptInvitation({ issuer: OTHER_ISSUER, subject: 'github|x' }, ACME, 'viewer'),
+      { status: 400 },
+    );
+  });
 });

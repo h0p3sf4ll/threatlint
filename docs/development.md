@@ -108,6 +108,29 @@ python3 -m build --wheel
 Use temporary directories and synthetic clients in tests. Do not validate a
 refactor against live queues, credentials, or customer data.
 
+### Keep the tests lean
+
+Every change, and every new feature, keeps the suites lean:
+
+- Before you add a test, search for one that already asserts the behaviour.
+  Extend it with a new case or table row instead of adding a near-copy.
+- Two tests with the same body and different data become one test:
+  `pytest.mark.parametrize` in Python, a table with a `for` loop around `it()`
+  in `web/tests`.
+- A helper that a second test file needs moves to one shared place:
+  `tests/helpers/<topic>.py` (imported as `from helpers.<topic> import name`)
+  or `web/tests/helpers/<topic>.cjs`. Do not copy it.
+- Test a mechanism once, where it is implemented. Callers check only their
+  wiring to it, not the whole matrix again.
+- Do not wait on real time. Inject the timer or the clock instead of sleeping,
+  and use a small limit instead of hundreds of real requests or files. Start
+  one process, server or repository per test file or table, not one per case,
+  when that proves the same thing.
+- A test whose comment cites an owner decision or a pinned defect stays unless
+  another test asserts the same thing more strongly. When you remove a test
+  because another covers it, move any assertion only it makes into the test
+  you keep.
+
 ## Python source design
 
 Split by responsibility—not by an arbitrary line-count target.

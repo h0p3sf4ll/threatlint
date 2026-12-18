@@ -17,7 +17,6 @@ DESCRIPTION = (
 
 def test_avits_are_parsed_from_the_description_in_order_without_duplicates():
     assert sctask.avits_in(DESCRIPTION) == ["AVIT000000095891574", "AVIT000000097930184"]
-    assert sctask.parse_sctask_numbers("sctask14120565") == ["SCTASK14120565"]
 
 
 def test_given_the_sctask_module_when_its_report_suffix_is_read_then_it_is_the_fp_review_pdf_suffix():

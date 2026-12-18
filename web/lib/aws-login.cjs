@@ -12,11 +12,10 @@
  * connect form's reference with that session; otherwise it reads with the AWS CLI profile. The only
  * thing saved is a setup code's validated, secret-free settings (org-config.cjs).
  */
-const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { HttpError, handle } = require('./http.cjs');
 const { orgValue, parseSetupCode, saveOrgSettings } = require('./org-config.cjs');
-const { superviseChild } = require('./child-lifecycle.cjs');
+const { superviseChild, withTreeKill } = require('./child-lifecycle.cjs');
 
 // The Parameter Store bindings a company setup code may name (the keys the removed Parameter Store
 // page loaded). A setup code naming others is refused; the bindings are saved to org.json as given.
@@ -263,28 +262,7 @@ function createAwsLogin({
     // child the real spawn started has a process tree of its own. A child from an injected
     // spawnImpl is a stand-in: it is ended through its own kill(), so its made-up process id never
     // reaches process.kill or taskkill.
-    if (spawnImpl === spawn) {
-      const originalKill = child.kill.bind(child);
-      child.kill = signal => {
-        try {
-          if (child.pid && process.platform !== 'win32') {
-            process.kill(-child.pid, signal);
-            return true;
-          }
-          if (child.pid && process.platform === 'win32') {
-            spawn(
-              path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
-              ['/PID', String(child.pid), '/T', '/F'],
-              { windowsHide: true, stdio: 'ignore' },
-            ).on('error', () => originalKill(signal));
-            return true;
-          }
-        } catch {
-          /* exited */
-        }
-        return originalKill(signal);
-      };
-    }
+    if (spawnImpl === spawn) withTreeKill(child, { env, spawn });
     let pending = '',
       authenticated = false;
     const finished = new Promise((resolve, reject) => {

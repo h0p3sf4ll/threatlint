@@ -223,4 +223,19 @@ const GOLDEN_FILTERS = Object.freeze({
   shopCommitC1: { repoId: '/repos/shop', commit: 'c1' },
 });
 
-module.exports = { buildGoldenLedger, GOLDEN_FILTERS };
+/**
+ * Verified evidence for the api.js:10 fixture finding, as a review's newEvidence entry. Shared by
+ * finding-intelligence and intelligence-service-invariants.
+ */
+function verifiedEvidence(quote, extra = {}) {
+  return {
+    path: 'api.js',
+    line: 10,
+    quote,
+    verification: 'verified',
+    verificationMethod: 'Manual source and caller review in the bound revision',
+    ...extra,
+  };
+}
+
+module.exports = { buildGoldenLedger, GOLDEN_FILTERS, verifiedEvidence };

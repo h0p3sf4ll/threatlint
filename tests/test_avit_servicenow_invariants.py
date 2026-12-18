@@ -414,10 +414,13 @@ def test_given_an_unexpected_review_error_when_headless_runs_then_only_its_type_
         "AVIT0000001^NQnumberISNOTEMPTY",
         "AVIT000000",
         "AVIT0000000000000001",
+        "AVIT00000009593846X",
+        "CVE-2024-0001",
     ],
 )
 def test_given_an_avit_number_with_query_syntax_when_parsed_then_it_is_refused(number):
-    with pytest.raises(sn.ServiceNowError, match="Not an AVIT number"):
+    # Only AVIT followed by 7 to 15 digits is a number; anything else never reaches a query.
+    with pytest.raises(sn.ServiceNowError, match=r"^Not an AVIT number: .*7 to 15 digits"):
         sn.parse_avit_numbers(number)
 
 
@@ -626,30 +629,6 @@ def test_given_an_avit_sys_id_with_query_syntax_when_reading_an_outcome_then_it_
     assert queries == [f"number={AVIT}"], "no attachment query follows a malformed sys_id"
 
 
-def test_given_an_attachment_id_when_downloading_then_the_shared_no_redirect_opener_is_used(
-    monkeypatch,
-):
-    seen = []
-
-    class Response(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    def open_request(request, timeout):
-        seen.append((request, timeout))
-        return Response(b"%PDF-downloaded")
-
-    monkeypatch.setattr(sn, "_OPENER", types.SimpleNamespace(open=open_request))
-    assert sctask._download(INSTANCE, "synthetic-token", REPORT_ID) == b"%PDF-downloaded"
-    [(request, timeout)] = seen
-    assert request.full_url == f"{INSTANCE}/api/now/attachment/{REPORT_ID}/file"
-    assert request.get_header("Authorization") == "Bearer synthetic-token"
-    assert timeout == sn._HTTP_TIMEOUT_S
-
-
 def test_given_the_shared_opener_when_built_then_it_refuses_redirects():
     assert any(isinstance(handler, sn._NoRedirect) for handler in sn._OPENER.handlers)
     redirect = sn._NoRedirect().redirect_request(
@@ -781,15 +760,16 @@ def test_given_a_reason_with_a_credential_when_logging_a_followup_then_it_is_scr
 
 
 def test_given_an_unwritable_backlog_when_a_reason_has_a_credential_then_the_notice_is_scrubbed(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, capsys
 ):
+    # A logging failure never raises: record returns False and tells stderr.
     blocker = tmp_path / "file-not-folder"
     blocker.write_text("x")
     monkeypatch.setenv("THREATLINT_HOME", str(blocker))
-    err = io.StringIO()
-    assert tuning_backlog.record(AVIT, "semgrep", f"client_secret={SECRET}", out=err) is False
-    assert SECRET not in err.getvalue()
-    assert err.getvalue().endswith("note it manually: client_secret=[REDACTED]\n")
+    assert tuning_backlog.record(AVIT, "semgrep", f"client_secret={SECRET}") is False
+    err = capsys.readouterr().err
+    assert "could not be logged" in err and SECRET not in err
+    assert err.endswith("note it manually: client_secret=[REDACTED]\n")
 
 
 @pytest.mark.parametrize(

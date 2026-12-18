@@ -82,6 +82,7 @@ function page({
   visible = false,
   routes = {},
   confirmAnswer = true,
+  timers = { setTimeout, clearTimeout },
 } = {}) {
   const requests = [];
   const replaced = [];
@@ -184,8 +185,8 @@ function page({
     URL,
     URLSearchParams,
     AbortController,
-    setTimeout,
-    clearTimeout,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
     console,
   });
   const $ = id => document.getElementById(id);
@@ -557,7 +558,7 @@ describe('Feature: access shapes the Sources entry, the role notices and the pul
   );
 });
 
-describe('Feature: organization members are listed, changed, removed and added', () => {
+describe('Feature: organization members are listed, changed, removed and invited', () => {
   const ACME = { name: 'Acme', slug: 'acme' };
   const ROLES = ['administrator', 'analyst', 'viewer'];
   const bob = { subject: 'auth0|bob', displayName: 'Bob', email: 'bob@acme.test', role: 'analyst' };
@@ -650,6 +651,7 @@ describe('Feature: organization members are listed, changed, removed and added',
             body: { subject: 'auth0|bob', role: 'viewer' },
           },
           { url: '/api/access', method: 'GET' },
+          { url: '/api/access/invitations', method: 'GET' },
         ],
       );
       assert.deepEqual(toasts(f), [{ message: 'Member role updated.', error: false }]);
@@ -678,7 +680,11 @@ describe('Feature: organization members are listed, changed, removed and added',
       let before = f.requests.length;
       f.buttons('management-members', 'Remove access')[0].click();
       await until(() => toasts(f).length === 1);
-      assert.deepEqual(f.since(before), ['/api/access/members/auth0%7Cbob', '/api/access']);
+      assert.deepEqual(f.since(before), [
+        '/api/access/members/auth0%7Cbob',
+        '/api/access',
+        '/api/access/invitations',
+      ]);
       assert.deepEqual(toasts(f), [{ message: 'Organization access removed.', error: false }]);
       refuse = true;
       before = f.requests.length;
@@ -691,126 +697,432 @@ describe('Feature: organization members are listed, changed, removed and added',
     },
   );
 
-  function addForm(f) {
-    const form = f.$('management-members').querySelector('.management-add-member');
+  const HELP =
+    "We'll email an invitation from support@threatlint.dev. They can join with GitHub, Apple or " +
+    "your single sign-on. If the account they use has a different email address, you'll be " +
+    'asked to approve it.';
+  const EXPIRES = '2026-12-25T14:00:00.000Z';
+  const dana = {
+    id: '11111111-1111-4111-8111-111111111111',
+    email: 'dana@acme.test',
+    role: 'viewer',
+    status: 'pending',
+    expiresAt: EXPIRES,
+  };
+  const erin = {
+    id: '22222222-2222-4222-8222-222222222222',
+    email: 'erin@acme.test',
+    role: 'analyst',
+    status: 'awaiting_approval',
+    expiresAt: EXPIRES,
+    claimedBy: {
+      subject: 'github|42',
+      provider: 'github',
+      displayName: 'Erin',
+      email: 'erin@home.test',
+      emailVerified: false,
+    },
+  };
+  const LIST = '/api/access/invitations';
+  const path = (item, action = '') => `${LIST}/${item.id}${action}`;
+  function inviteForm(f) {
+    const form = f.$('management-members').querySelector('.management-invite-member');
     const [email] = form.querySelectorAll('input');
-    const [choices, role] = form.querySelectorAll('select');
-    const [find, add] = form.querySelectorAll('button');
-    const note = form.querySelectorAll('p').at(-1);
-    return { form, email, choices, role, find, add, note };
+    const [role] = form.querySelectorAll('select');
+    const [send] = form.querySelectorAll('button');
+    return { form, email, role, send };
   }
+  const pendingRows = f => f.$('management-members').querySelectorAll('.management-invitation');
+  const pendingNote = f =>
+    f.$('management-members').querySelector('.management-invitations').querySelectorAll('p')[0];
+  const labels = row => row.querySelectorAll('button').map(item => item.textContent);
+  const lines = row => row.querySelectorAll('span').map(item => item.textContent);
 
   it(
-    'Scenario: Given an account lookup that is answered after the email changed, when the ' +
-      'answer arrives, then it is ignored and Add stays disabled',
+    'Scenario: Given an administrator of a company, when access loads, then the invite form ' +
+      'shows its help text and defaults to viewer, and the pending list loads after the members',
     async () => {
-      const held = deferred();
-      const f = page({
-        company: ACME,
-        access: access(),
-        routes: {
-          '/api/access/candidates?email=a%40acme.test': () =>
-            held.promise.then(() =>
-              response({ users: [{ subject: 'auth0|a', email: 'a@acme.test' }] }),
-            ),
-        },
-      });
+      const f = page({ company: ACME, access: access() });
       await f.ready();
-      const form = addForm(f);
-      assert.equal(form.add.disabled, true);
-      assert.equal(form.role.value, 'analyst');
-      form.email.value = ' a@acme.test ';
-      form.find.click();
-      assert.equal(form.note.textContent, 'Checking sign-in accounts…');
-      form.email.value = 'b@acme.test';
-      form.email.dispatchEvent(new Event('input'));
-      held.resolve();
-      await settle(10);
-      assert.equal(form.choices.hidden, true);
-      assert.equal(form.add.disabled, true);
-      assert.equal(form.note.textContent, '');
-      assert.equal(form.find.disabled, false);
+      await until(() => pendingNote(f).textContent === 'No pending invitations.');
+      const form = inviteForm(f);
+      assert.equal(form.form.getAttribute('aria-label'), 'Invite a member');
+      assert.equal(form.form.querySelector('h3').textContent, 'Invite a member');
+      assert.equal(form.form.querySelector('p').textContent, HELP);
+      assert.equal(form.form.querySelector('label').textContent, 'Email address');
+      assert.equal(form.email.type, 'email');
+      assert.equal(form.role.value, 'viewer');
+      assert.deepEqual(
+        form.role.children.map(item => item.value),
+        ROLES,
+      );
+      assert.equal(form.send.textContent, 'Send invitation');
+      assert.equal(
+        f.$('management-members').querySelector('.management-invitations h3').textContent,
+        'Pending invitations',
+      );
+      assert.deepEqual(
+        f.requests.map(request => request.url).filter(url => url.startsWith('/api/access')),
+        ['/api/access', LIST],
+      );
+      assert.equal(
+        f.requests.some(request => request.url.startsWith('/api/access/candidates')),
+        false,
+        'no account lookup remains',
+      );
     },
   );
 
   it(
-    'Scenario: Given an email with two sign-in accounts, when one is chosen and added, then Add ' +
-      'unlocks only for a listed account and the post carries its subject and the chosen role',
+    'Scenario: Given an email and a role, when the invitation is sent, then the post carries ' +
+      'the trimmed email and the role, a toast names the email, the field clears and the ' +
+      'pending list reloads',
     async () => {
-      const users = [
-        { subject: 'auth0|one', displayName: 'One', email: 'one@acme.test', provider: 'Okta' },
-        { subject: 'google|one', email: 'one@acme.test' },
-      ];
+      let sent = false;
       const f = page({
         company: ACME,
         access: access(),
         routes: {
-          '/api/access/candidates?email=one%40acme.test': () => response({ users }),
-          '/api/access/members': () => response({ ok: true }),
+          [LIST]: ({ init }) => {
+            if (init.method === 'POST') {
+              sent = true;
+              return response({ invitation: dana }, { status: 201 });
+            }
+            return response({ invitations: sent ? [dana] : [] });
+          },
         },
       });
       await f.ready();
-      const form = addForm(f);
-      form.email.value = 'one@acme.test';
-      form.find.click();
-      await until(() => form.choices.hidden === false);
+      const form = inviteForm(f);
+      form.email.value = ' dana@acme.test ';
+      form.role.value = 'analyst';
+      const before = f.requests.length;
+      form.form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => toasts(f).length === 1);
+      await until(() => pendingRows(f).length === 1);
       assert.deepEqual(
-        form.choices.children.map(item => [item.value, item.textContent]),
+        plain(f.requests.slice(before).map(({ url, method, body }) => ({ url, method, body }))),
         [
-          ['', 'Choose a sign-in account'],
-          ['auth0|one', 'One · Okta'],
-          ['google|one', 'one@acme.test · SSO'],
+          { url: LIST, method: 'POST', body: { email: 'dana@acme.test', role: 'analyst' } },
+          { url: LIST, method: 'GET' },
         ],
       );
-      assert.equal(form.add.disabled, true);
-      assert.equal(
-        form.note.textContent,
-        'Select the account and access level, then add the member.',
-      );
-      form.choices.value = 'google|one';
-      form.choices.dispatchEvent(new Event('change'));
-      assert.equal(form.add.disabled, false);
-      form.role.value = 'viewer';
-      const before = f.requests.length;
-      form.add.click();
-      await until(() => toasts(f).length === 1);
-      assert.deepEqual(plain(f.requests[before].body), { subject: 'google|one', role: 'viewer' });
-      assert.equal(f.requests[before + 1].url, '/api/access');
       assert.deepEqual(toasts(f), [
-        { message: 'Member added to this organization.', error: false },
+        { message: 'Invitation sent to dana@acme.test.', error: false },
+      ]);
+      assert.equal(form.email.value, '');
+      assert.equal(form.send.disabled, false);
+      assert.equal(pendingNote(f).textContent, '');
+    },
+  );
+
+  it(
+    'Scenario: Given an invitation the server refuses, when it is sent, then its message is ' +
+      'shown, the email stays and Send is enabled again',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          [LIST]: ({ init }) =>
+            init.method === 'POST'
+              ? response(
+                  { error: 'An invitation to this email address is already pending.' },
+                  { status: 409 },
+                )
+              : response({ invitations: [] }),
+        },
+      });
+      await f.ready();
+      const form = inviteForm(f);
+      form.email.value = 'dana@acme.test';
+      form.send.click();
+      await until(() => f.$('management-access-error').textContent !== '');
+      assert.equal(
+        f.$('management-access-error').textContent,
+        'An invitation to this email address is already pending.',
+      );
+      assert.equal(form.email.value, 'dana@acme.test');
+      assert.equal(form.send.disabled, false);
+      assert.deepEqual(toasts(f), []);
+    },
+  );
+
+  it(
+    'Scenario: Given a pending invitation and one awaiting approval, when the list renders, ' +
+      'then the pending one offers Resend and Revoke and the other names the account that ' +
+      'opened the link and offers Approve and Decline',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: { [LIST]: () => response({ invitations: [dana, erin] }) },
+      });
+      await f.ready();
+      await until(() => pendingRows(f).length === 2);
+      const [pending, held] = pendingRows(f);
+      const expires = `Expires ${new Date(EXPIRES).toLocaleDateString()}`;
+      assert.equal(pending.querySelector('strong').textContent, 'dana@acme.test');
+      assert.deepEqual(lines(pending), [`viewer · ${expires}`, 'Waiting for them to accept.']);
+      assert.deepEqual(labels(pending), ['Resend', 'Revoke']);
+      assert.equal(held.querySelector('strong').textContent, 'erin@acme.test');
+      assert.deepEqual(lines(held), [
+        `analyst · ${expires}`,
+        'Accepted by GitHub account erin@home.test (Erin)',
+        'This email address is not verified.',
+      ]);
+      assert.deepEqual(labels(held), ['Approve', 'Decline']);
+      assert.equal(rows(f).length, 2, 'invitation rows are not counted as members');
+    },
+  );
+
+  it(
+    'Scenario: Given claims without an email, by single sign-on, with a verified email or by a ' +
+      'removed account, when they render, then the account line says no email or SSO, only an ' +
+      'unverified email is flagged and a removed account says approval restores it',
+    async () => {
+      const claim = (id, claimedBy) => ({
+        ...erin,
+        id: `3333333${id}-3333-4333-8333-333333333333`,
+        claimedBy: { subject: `x|${id}`, ...claimedBy },
+      });
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          [LIST]: () =>
+            response({
+              invitations: [
+                claim(1, { provider: 'apple', emailVerified: false }),
+                claim(2, { provider: 'samlp', email: 'erin@acme.test', emailVerified: true }),
+                claim(3, {
+                  provider: 'google-oauth2',
+                  email: 'erin@acme.test',
+                  emailVerified: true,
+                }),
+                claim(4, {
+                  provider: 'github',
+                  email: 'erin@acme.test',
+                  emailVerified: true,
+                  previouslyRemoved: true,
+                }),
+              ],
+            }),
+        },
+      });
+      await f.ready();
+      await until(() => pendingRows(f).length === 4);
+      const [none, sso, retired, removed] = pendingRows(f);
+      assert.deepEqual(lines(none).slice(1), ['Accepted by Apple account no email']);
+      assert.deepEqual(lines(sso).slice(1), ['Accepted by SSO account erin@acme.test']);
+      // Google sign-in was removed, so a google-oauth2 claim is not named as Google.
+      assert.deepEqual(lines(retired).slice(1), ['Accepted by SSO account erin@acme.test']);
+      assert.deepEqual(lines(removed).slice(1), [
+        'Accepted by GitHub account erin@acme.test',
+        'This account was removed before. Approving it restores its access.',
       ]);
     },
   );
 
   it(
-    'Scenario: Given an email with one account and one with none, when each is looked up, then ' +
-      'the single account is chosen at once and none says to sign in first',
+    'Scenario: Given a pending invitation, when it is resent and then revoked, then each ' +
+      'calls its route, sends its toast and reloads the list, and Revoke asks first',
     async () => {
       const f = page({
         company: ACME,
         access: access(),
         routes: {
-          '/api/access/candidates?email=solo%40acme.test': () =>
-            response({ users: [{ subject: 'auth0|solo', email: 'solo@acme.test' }] }),
-          '/api/access/candidates?email=nobody%40acme.test': () => response({ users: [] }),
+          [LIST]: () => response({ invitations: [dana] }),
+          [path(dana, '/resend')]: () => response({ invitation: dana }),
+          [path(dana)]: () => response({ invitation: { ...dana, status: 'revoked' } }),
         },
       });
       await f.ready();
-      const form = addForm(f);
-      form.email.value = 'solo@acme.test';
-      form.find.click();
-      await until(() => form.choices.hidden === false);
-      assert.equal(form.choices.value, 'auth0|solo');
-      assert.equal(form.add.disabled, false);
-      form.email.value = 'nobody@acme.test';
-      form.find.click();
-      await until(() => /No sign-in account/.test(form.note.textContent));
-      assert.equal(form.choices.hidden, true);
-      assert.equal(form.add.disabled, true);
-      assert.equal(
-        form.note.textContent,
-        'No sign-in account found. Ask them to sign in to Threatlint first, then try again.',
+      await until(() => pendingRows(f).length === 1);
+      let before = f.requests.length;
+      f.buttons('management-members', 'Resend')[0].click();
+      await until(() => toasts(f).length === 1);
+      await settle(5);
+      assert.deepEqual(
+        plain(f.requests.slice(before).map(({ url, method }) => ({ url, method }))),
+        [
+          { url: path(dana, '/resend'), method: 'POST' },
+          { url: LIST, method: 'GET' },
+        ],
       );
+      assert.deepEqual(toasts(f), [
+        { message: 'Invitation sent again to dana@acme.test.', error: false },
+      ]);
+      before = f.requests.length;
+      f.buttons('management-members', 'Revoke')[0].click();
+      await until(() => toasts(f).length === 2);
+      await settle(5);
+      assert.deepEqual(f.confirms, [
+        'Revoke the invitation to dana@acme.test? The link in their email will stop working.',
+      ]);
+      assert.deepEqual(
+        plain(f.requests.slice(before).map(({ url, method }) => ({ url, method }))),
+        [
+          { url: path(dana), method: 'DELETE' },
+          { url: LIST, method: 'GET' },
+        ],
+      );
+      assert.equal(toasts(f)[1].message, 'Invitation revoked.');
+    },
+  );
+
+  it(
+    'Scenario: Given Revoke and Decline are not confirmed, when they are pressed, then nothing ' +
+      'is sent',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        confirmAnswer: false,
+        routes: { [LIST]: () => response({ invitations: [dana, erin] }) },
+      });
+      await f.ready();
+      await until(() => pendingRows(f).length === 2);
+      const before = f.requests.length;
+      f.buttons('management-members', 'Revoke')[0].click();
+      f.buttons('management-members', 'Decline')[0].click();
+      await settle(5);
+      assert.equal(f.confirms.length, 2);
+      assert.deepEqual(f.since(before), []);
+    },
+  );
+
+  it(
+    'Scenario: Given an invitation awaiting approval, when it is approved, then the post names ' +
+      'the account shown, access and the list reload and a toast confirms it',
+    async () => {
+      let approved = false;
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          [LIST]: () => response({ invitations: approved ? [] : [erin] }),
+          [path(erin, '/approve')]: () => {
+            approved = true;
+            return response({ invitation: { ...erin, status: 'accepted' } });
+          },
+        },
+      });
+      await f.ready();
+      await until(() => pendingRows(f).length === 1);
+      const before = f.requests.length;
+      f.buttons('management-members', 'Approve')[0].click();
+      await until(() => toasts(f).length === 1);
+      await until(() => pendingNote(f).textContent === 'No pending invitations.');
+      assert.deepEqual(
+        plain(f.requests.slice(before).map(({ url, method, body }) => ({ url, method, body }))),
+        [
+          { url: path(erin, '/approve'), method: 'POST', body: { subject: 'github|42' } },
+          { url: '/api/access', method: 'GET' },
+          { url: LIST, method: 'GET' },
+        ],
+      );
+      assert.deepEqual(f.confirms, []);
+      assert.deepEqual(toasts(f), [
+        { message: 'Account approved. It has joined this organization.', error: false },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given an invitation awaiting approval, when it is declined and when an approval ' +
+      'is refused, then decline asks first and names the account, and a refusal shows its ' +
+      'message and re-enables Approve',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          [LIST]: () => response({ invitations: [erin] }),
+          [path(erin, '/approve')]: () =>
+            response(
+              { error: 'The account waiting for approval changed. Reload and check it again.' },
+              { status: 409 },
+            ),
+          [path(erin, '/decline')]: () => response({ invitation: { ...erin, status: 'declined' } }),
+        },
+      });
+      await f.ready();
+      await until(() => pendingRows(f).length === 1);
+      const approve = f.buttons('management-members', 'Approve')[0];
+      approve.click();
+      await until(() => f.$('management-access-error').textContent !== '');
+      assert.equal(
+        f.$('management-access-error').textContent,
+        'The account waiting for approval changed. Reload and check it again.',
+      );
+      assert.equal(approve.disabled, false);
+      const before = f.requests.length;
+      f.buttons('management-members', 'Decline')[0].click();
+      await until(() => toasts(f).length === 1);
+      await settle(5);
+      assert.deepEqual(f.confirms, [
+        "Decline this account for erin@acme.test? The invitation will stop working and they won't get access.",
+      ]);
+      assert.deepEqual(
+        plain(f.requests.slice(before).map(({ url, method, body }) => ({ url, method, body }))),
+        [
+          { url: path(erin, '/decline'), method: 'POST', body: { subject: 'github|42' } },
+          { url: LIST, method: 'GET' },
+        ],
+      );
+      assert.deepEqual(toasts(f), [{ message: 'Invitation declined.', error: false }]);
+    },
+  );
+
+  it(
+    'Scenario: Given a pending list still loading when an invitation is sent, when the ' +
+      'earlier answer arrives last, then it is ignored and the newer list stays',
+    async () => {
+      const held = deferred();
+      let calls = 0;
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          [LIST]: ({ init }) => {
+            if (init.method === 'POST') return response({ invitation: erin }, { status: 201 });
+            calls++;
+            return calls === 1
+              ? held.promise.then(() => response({ invitations: [dana] }))
+              : response({ invitations: [erin] });
+          },
+        },
+      });
+      await f.ready();
+      const form = inviteForm(f);
+      form.email.value = 'erin@acme.test';
+      form.send.click();
+      await until(() => pendingRows(f).length === 1);
+      held.resolve();
+      await settle(10);
+      assert.equal(calls, 2);
+      assert.equal(pendingRows(f).length, 1);
+      assert.equal(pendingRows(f)[0].querySelector('strong').textContent, 'erin@acme.test');
+    },
+  );
+
+  it(
+    'Scenario: Given the pending list cannot load, when access loads, then its error is shown ' +
+      'and no invitation rows appear',
+    async () => {
+      const f = page({
+        company: ACME,
+        access: access(),
+        routes: {
+          [LIST]: () => response({ error: 'Invitations are unavailable.' }, { status: 503 }),
+        },
+      });
+      await f.ready();
+      await until(() => f.$('management-access-error').textContent !== '');
+      assert.equal(f.$('management-access-error').textContent, 'Invitations are unavailable.');
+      assert.equal(pendingNote(f).textContent, '');
+      assert.equal(pendingRows(f).length, 0);
     },
   );
 });
@@ -1709,7 +2021,17 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
     async () => {
       const VALUES = '/api/trackers/servicenow-avit/context-values';
       const answers = [];
-      const a = await avitPage({});
+      // A recording timer: the typing pause is fired by the test, not waited for.
+      const pending = new Map();
+      let nextTimer = 0;
+      const timers = {
+        setTimeout: (callback, delay) => {
+          pending.set(++nextTimer, { callback, delay });
+          return nextTimer;
+        },
+        clearTimeout: id => pending.delete(id),
+      };
+      const a = await avitPage({}, { timers });
       a.f.profile.fetch = (original => async (url, init) => {
         if (!url.startsWith(VALUES)) return original(url, init);
         a.f.requests.push({ url, method: 'GET' });
@@ -1740,12 +2062,19 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
           `${VALUES}?field=organization&q=ac&scm=github&repository=repo`,
         ],
       );
+      const before = new Set(pending.keys());
       a.field('organization').dispatchEvent(new Event('input'));
       a.field('organization').dispatchEvent(new Event('input'));
-      await new Promise(resolve => setTimeout(resolve, 120));
+      const typed = [...pending].filter(([id]) => !before.has(id)).map(([, timer]) => timer);
+      assert.deepEqual(
+        typed.map(timer => timer.delay),
+        [250],
+        'the second keystroke restarts the one pause',
+      );
+      await settle(5);
       assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 2);
       answers.push(() => response({ error: 'down' }, { status: 502 }));
-      await new Promise(resolve => setTimeout(resolve, 260));
+      typed[0].callback();
       await settle(5);
       assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 3);
       assert.deepEqual(list(), []);
