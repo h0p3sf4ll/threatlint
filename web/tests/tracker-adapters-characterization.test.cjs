@@ -102,6 +102,12 @@ const GOLDEN_PROVIDERS = [
         label: 'False-positive close transition ID',
         placeholder: 'Workflow transition to a Done status',
       },
+      {
+        name: 'triageQuery',
+        label: 'Security findings JQL',
+        placeholder: 'project = SEC AND labels = security',
+        maxLength: 1000,
+      },
     ],
   },
   {

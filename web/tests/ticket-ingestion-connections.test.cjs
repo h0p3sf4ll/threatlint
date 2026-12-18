@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const tickets = require('../lib/ticket-ingestion.cjs');
+const trackers = require('../lib/issue-trackers.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const JIRA = {
@@ -89,6 +90,54 @@ describe('Feature: ticket triage and Metrics use the Integrations connection of 
       organization: 'example',
       project: 'Application',
     });
+  });
+
+  it('Scenario: Given Jira rows with and without a Security findings JQL and a legacy tracker-jira.json query, when the Jira connection is chosen, then the row query wins, then the legacy query, then the whole project', async t => {
+    const home = privateHome(t);
+    const own = { ...JIRA, triageQuery: ' project = SEC AND labels = security ' };
+    // The JQL is an optional, non-secret Jira field of up to 1000 characters, saved trimmed.
+    const { id: _id, ...unsaved } = own;
+    assert.equal(
+      trackers.validateConnection(unsaved).triageQuery,
+      'project = SEC AND labels = security',
+    );
+    assert.equal(trackers.validateConnection({ ...unsaved, triageQuery: '' }).triageQuery, '');
+    assert.throws(
+      () => trackers.validateConnection({ ...unsaved, triageQuery: 'x'.repeat(1001) }),
+      { status: 400, message: 'Enter a valid Security findings JQL' },
+    );
+    assert.equal(
+      (await tickets.savedConnection('jira', async () => [own])).connection.query,
+      'project = SEC AND labels = security',
+    );
+    assert.equal(
+      (await tickets.savedConnection('jira', async () => [JIRA])).connection.query,
+      'project = "SEC" ORDER BY created ASC',
+    );
+    fs.writeFileSync(
+      path.join(home, 'tracker-jira.json'),
+      JSON.stringify({
+        token: 'fixture-legacy-token',
+        url: 'https://legacy.atlassian.net',
+        email: 'legacy@example.test',
+        query: 'project = SEC AND labels = legacy',
+      }),
+    );
+    const legacyQuery = await tickets.savedConnection('jira', async () => [JIRA]);
+    // Only the legacy query is taken: the token and site stay the row's own.
+    assert.deepEqual(legacyQuery, {
+      source: 'integrations',
+      connection: {
+        token: 'fixture-jira-token',
+        url: 'https://team.atlassian.net',
+        email: 'analyst@example.test',
+        query: 'project = SEC AND labels = legacy',
+      },
+    });
+    assert.equal(
+      (await tickets.savedConnection('jira', async () => [own])).connection.query,
+      'project = SEC AND labels = security',
+    );
   });
 
   it('Scenario: Given no Integrations connection, when a legacy tracker file exists, then it is read as a fallback; with neither the tracker is not connected', async t => {
