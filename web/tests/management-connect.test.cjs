@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,6 +22,32 @@ const JIRA = {
 };
 const REFERENCE = '/team/fixture/jira-token';
 const DECRYPTED = 'fixture-decrypted-parameter-token';
+const ADO_PAT = {
+  provider: 'azure-devops',
+  kind: 'scm',
+  name: 'Azure DevOps · example',
+  organization: 'example',
+  signIn: 'pat',
+  token: 'fixture-ado-pat',
+};
+const ADO_ENTRA = {
+  ...ADO_PAT,
+  signIn: 'entra-password',
+  token: undefined,
+  username: 'svc@example.com',
+  tenantId: 'example.com',
+  clientId: '00000000-0000-4000-8000-000000000001',
+  password: 'fixture-entra-password',
+};
+const ENTRA_TOKEN = 'fixture-entra-access-token';
+/** The provider: Microsoft Entra and GitHub mint tokens, every other request is accepted. */
+async function minting(url) {
+  if (new URL(url).hostname === 'login.microsoftonline.com')
+    return Response.json({ token_type: 'Bearer', access_token: ENTRA_TOKEN, expires_in: 3600 });
+  if (url.endsWith('/access_tokens'))
+    return Response.json({ token: 'ghs_fixture-installation', expires_at: '2099-01-01T00:00:00Z' });
+  return Response.json({});
+}
 
 /**
  * A management router on a private temporary store. `answer(url, options)` is the provider; each
@@ -29,7 +56,7 @@ const DECRYPTED = 'fixture-decrypted-parameter-token';
  */
 async function fixture(
   t,
-  { answer = async () => Response.json({}), hosted, reads = {}, seed } = {},
+  { answer = async () => Response.json({}), hosted, reads = {}, seed, cli } = {},
 ) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-connect-'));
   if (seed) {
@@ -53,6 +80,7 @@ async function fixture(
         parameterReads.push({ names, options });
         return Object.fromEntries(names.filter(n => n in reads).map(n => [n, reads[n]]));
       },
+      ...(cli ? { threatlintCli: cli } : {}),
     },
   });
   const server = app.listen(0, '127.0.0.1');
@@ -61,11 +89,11 @@ async function fixture(
     await new Promise(resolve => server.close(resolve));
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  async function call(route, body) {
+  async function call(route, body, method = body === undefined ? 'GET' : 'POST') {
     const response = await fetch(
       `http://127.0.0.1:${server.address().port}/api/management${route}`,
       {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
@@ -320,5 +348,266 @@ describe('Feature: Connect tests a tracker or source-control connection before i
       '/API/MANAGEMENT/CONNECTIONS/CONNECT/',
     ])
       assert.equal(requiredPermission('POST', route), 'manageSettings', route);
+  });
+});
+
+/** The connection as listed, by id. */
+const listedOf = async (f, id) =>
+  (await f.call('/connections')).body.connections.find(item => item.id === id);
+
+describe('Feature: Azure DevOps connections sign in with a PAT or Microsoft Entra ID', () => {
+  it('Scenario: Given a PAT and then an Entra sign-in for one organization, when each is connected, then the PAT is sent as Basic, the password is exchanged for a bearer token, and only sealed secrets are saved', async t => {
+    const f = await fixture(t, { answer: minting });
+    const pat = await f.call('/connections/connect', ADO_PAT);
+    assert.equal(pat.status, 200, pat.text);
+    assert.equal(
+      f.requests[0].options.headers.Authorization,
+      `Basic ${Buffer.from(`:${ADO_PAT.token}`).toString('base64')}`,
+    );
+    const id = pat.body.connection.id;
+    const entra = await f.call('/connections/connect', { ...ADO_ENTRA, id });
+    assert.equal(entra.status, 200, entra.text);
+    assert.deepEqual(
+      f.requests.slice(1).map(request => new URL(request.url).hostname),
+      ['login.microsoftonline.com', 'dev.azure.com'],
+    );
+    assert.equal(f.requests[2].options.headers.Authorization, `Bearer ${ENTRA_TOKEN}`);
+    const row = JSON.parse(f.saved()).connections[0];
+    assert.match(row.encryptedPassword, /^tlsec1:/);
+    assert.equal(Object.hasOwn(row, 'encryptedToken'), false, 'the PAT is dropped');
+    assert.deepEqual(
+      [entra.body.connection.hasToken, entra.body.connection.hasPassword],
+      [false, true],
+    );
+    const audit = (await f.call('/audit')).text;
+    for (const text of [entra.text, audit, f.saved()])
+      for (const secret of [ADO_ENTRA.password, ADO_PAT.token, ENTRA_TOKEN])
+        assert.equal(text.includes(secret), false);
+  });
+
+  it('Scenario: Given an Entra sign-in, when a body also sends the PAT its sign-in type hides, then it is refused before any request', async t => {
+    const f = await fixture(t, { answer: minting });
+    for (const body of [
+      { ...ADO_ENTRA, token: 'fixture-stale-pat' },
+      { ...ADO_ENTRA, tokenParameter: { parameter: REFERENCE } },
+      { ...ADO_PAT, password: 'fixture-stale-password' },
+    ]) {
+      const refused = await f.call('/connections/connect', body);
+      assert.equal(refused.status, 400);
+      assert.equal(refused.body.error, 'Remove fields this sign-in type does not use');
+    }
+    assert.equal(f.requests.length, 0);
+  });
+
+  it('Scenario: Given a saved Entra connection, when an edit changes the user and leaves the password blank, then it asks for the password again before any request', async t => {
+    const f = await fixture(t, { answer: minting });
+    const id = (await f.call('/connections/connect', ADO_ENTRA)).body.connection.id;
+    const sent = f.requests.length;
+    const refused = await f.call('/connections/connect', {
+      ...ADO_ENTRA,
+      id,
+      username: 'other@example.com',
+      password: '',
+    });
+    assert.equal(refused.status, 400);
+    assert.equal(
+      refused.body.error,
+      'Enter the password again, or choose its Parameter Store reference, to sign in to a new destination or as another user.',
+    );
+    assert.equal(f.requests.length, sent);
+  });
+
+  it('Scenario: Given a connected organization, when another connection names it in any case, then it is refused with 409 before any request', async t => {
+    const f = await fixture(t, { answer: minting });
+    await f.call('/connections/connect', ADO_PAT);
+    const refused = await f.call('/connections/connect', {
+      ...ADO_PAT,
+      name: 'Second',
+      organization: 'EXAMPLE',
+    });
+    assert.equal(refused.status, 409);
+    assert.equal(
+      refused.body.error,
+      'Azure DevOps organization EXAMPLE is already connected. Edit that connection to change its sign-in.',
+    );
+    assert.equal(f.requests.length, 1);
+  });
+});
+
+describe('Feature: Each provider has its own default, and deleting a connection keeps its history only', () => {
+  it('Scenario: Given two Jira connections and a GitHub source, when one Jira connection is made default, then only the other Jira default is cleared', async t => {
+    const f = await fixture(t, { answer: minting });
+    const first = (await f.call('/connections/connect', { ...JIRA, isDefault: true })).body
+      .connection;
+    const second = (await f.call('/connections/connect', { ...JIRA, name: 'Second' })).body
+      .connection;
+    const github = (
+      await f.call('/connections/connect', {
+        provider: 'github',
+        kind: 'scm',
+        name: 'GitHub',
+        token: 'fixture-github-token',
+        isDefault: true,
+      })
+    ).body.connection;
+    const changed = await f.call(`/connections/${second.id}/default`, {});
+    assert.equal(changed.status, 200, changed.text);
+    const flags = Object.fromEntries(
+      changed.body.connections.map(item => [item.id, item.isDefault]),
+    );
+    assert.deepEqual(flags, { [first.id]: false, [second.id]: true, [github.id]: true });
+    assert.equal(
+      requiredPermission('POST', `/api/management/connections/${second.id}/default`),
+      'manageSettings',
+    );
+  });
+
+  it('Scenario: Given a connected source, when it is deleted, then it leaves every list, its row keeps only its history with no secret, and it cannot be found again', async t => {
+    const f = await fixture(t, { answer: minting });
+    const id = (await f.call('/connections/connect', ADO_ENTRA)).body.connection.id;
+    const removed = await f.call(`/connections/${id}`, undefined, 'DELETE');
+    assert.equal(removed.status, 200, removed.text);
+    assert.deepEqual(removed.body.connections, []);
+    const row = JSON.parse(f.saved()).connections[0];
+    assert.equal(row.id, id);
+    assert.equal(Number.isFinite(row.deletedAt), true);
+    assert.deepEqual([row.enabled, row.isDefault], [false, false]);
+    assert.equal(
+      Object.keys(row).some(key => key.startsWith('encrypted')),
+      false,
+    );
+    assert.equal((await f.call(`/connections/${id}/test`, {})).status, 404);
+    assert.equal(await listedOf(f, id), undefined);
+    // The organization is free again for a new connection.
+    assert.equal((await f.call('/connections/connect', ADO_PAT)).status, 200);
+  });
+});
+
+describe('Feature: A local Workbench imports what the CLI saved', () => {
+  /** A private THREATLINT_HOME for the GitHub App the CLI saved, with the App variables unset. */
+  function cliHome(t) {
+    const names = [
+      'THREATLINT_HOME',
+      'THREATLINT_GITHUB_APP_ID',
+      'THREATLINT_GITHUB_APP_INSTALLATION_ID',
+      'THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE',
+      'THREATLINT_GITHUB_APP_PRIVATE_KEY',
+      'THREATLINT_GITHUB_API_URL',
+    ];
+    const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-import-'));
+    for (const name of names.slice(1)) delete process.env[name];
+    process.env.THREATLINT_HOME = home;
+    t.after(() => {
+      for (const [name, value] of Object.entries(saved))
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+    return home;
+  }
+  const adoCli = organizations => async args => {
+    const command = args.join(' ');
+    if (command === 'ado status --json')
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          organizations: organizations.map(name => ({ name })),
+        }),
+      };
+    const token = /^ado token --organization (\S+)$/.exec(command)?.[1];
+    if (token === 'contoso') return { code: 0, stdout: 'fixture-cli-pat\n' };
+    if (token) return { code: 1, stdout: '' };
+    throw new Error(`unexpected ${command}`);
+  };
+
+  it('Scenario: Given organizations the CLI saved, when they are listed and imported, then each readable PAT is tested and saved, an unreadable one is reported, and a second import of a connected one is refused', async t => {
+    const f = await fixture(t, {
+      answer: minting,
+      cli: adoCli(['contoso', 'fabrikam', 'https://dev.azure.com/x']),
+    });
+    assert.deepEqual((await f.call('/connections/import/ado')).body, {
+      items: ['contoso', 'fabrikam'],
+    });
+    const imported = await f.call('/connections/import/ado', {});
+    assert.equal(imported.status, 200, imported.text);
+    assert.deepEqual(imported.body.imported, ['contoso']);
+    assert.deepEqual(imported.body.failed, [
+      { organization: 'fabrikam', reason: 'The PAT the CLI saved could not be read' },
+    ]);
+    assert.deepEqual(
+      imported.body.connections.map(item => [item.provider, item.name, item.signIn]),
+      [['azure-devops', 'Azure DevOps · contoso', 'pat']],
+    );
+    assert.equal(imported.text.includes('fixture-cli-pat'), false);
+    assert.equal(
+      f.requests[0].options.headers.Authorization,
+      `Basic ${Buffer.from(':fixture-cli-pat').toString('base64')}`,
+    );
+    assert.deepEqual((await f.call('/connections/import/ado')).body, { items: ['fabrikam'] });
+    const g = await fixture(t, { answer: minting, cli: adoCli(['contoso']) });
+    await g.call('/connections/import/ado', {});
+    assert.equal((await g.call('/connections/import/ado', {})).status, 409);
+  });
+
+  it('Scenario: Given the GitHub App the CLI saved with a key file, when it is imported, then the key is sealed into Integrations, never returned, and a second import is refused', async t => {
+    const home = cliHome(t);
+    const { privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const keyFile = path.join(home, 'fixture-app.pem');
+    fs.writeFileSync(keyFile, privateKey);
+    fs.writeFileSync(
+      path.join(home, 'github-app.json'),
+      JSON.stringify({ appId: '12345', installationId: '678', privateKeyFile: keyFile }),
+    );
+    const f = await fixture(t, { answer: minting });
+    assert.deepEqual((await f.call('/connections/import/github-app')).body, {
+      items: ['GitHub App 12345'],
+    });
+    const imported = await f.call('/connections/import/github-app', {});
+    assert.equal(imported.status, 200, imported.text);
+    assert.deepEqual(imported.body.imported, ['GitHub App 12345']);
+    const [row] = JSON.parse(f.saved()).connections;
+    assert.deepEqual(
+      [row.provider, row.appId, row.installationId, row.baseUrl],
+      ['github-app', '12345', '678', ''],
+    );
+    assert.match(row.encryptedPrivateKey, /^tlsec1:/);
+    for (const text of [imported.text, f.saved()])
+      assert.equal(text.includes(privateKey.split('\n')[1]), false);
+    assert.deepEqual((await f.call('/connections/import/github-app')).body, { items: [] });
+    const again = await f.call('/connections/import/github-app', {});
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error, 'This App is already in Integrations');
+  });
+
+  it('Scenario: Given the GitHub App key in THREATLINT_GITHUB_APP_PRIVATE_KEY, when it is imported, then it is refused and nothing is saved', async t => {
+    cliHome(t);
+    process.env.THREATLINT_GITHUB_APP_ID = '12345';
+    process.env.THREATLINT_GITHUB_APP_INSTALLATION_ID = '678';
+    process.env.THREATLINT_GITHUB_APP_PRIVATE_KEY = 'fixture key, not a real one';
+    const f = await fixture(t, { answer: minting });
+    assert.deepEqual((await f.call('/connections/import/github-app')).body, { items: [] });
+    const refused = await f.call('/connections/import/github-app', {});
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /THREATLINT_GITHUB_APP_PRIVATE_KEY/);
+    assert.equal(f.saved(), '');
+  });
+
+  it('Scenario: Given the hosted gateway or an unknown source, when import is asked for, then it answers 404 and runs nothing', async t => {
+    const cli = async () => assert.fail('the CLI is never run');
+    const hosted = await fixture(t, { hosted: true, cli });
+    const local = await fixture(t, { cli });
+    for (const [f, source] of [
+      [hosted, 'ado'],
+      [hosted, 'github-app'],
+      [local, 'gitlab'],
+    ]) {
+      assert.equal((await f.call(`/connections/import/${source}`)).status, 404);
+      assert.equal((await f.call(`/connections/import/${source}`, {})).status, 404);
+    }
   });
 });

@@ -169,7 +169,7 @@ describe('Feature: gateway documents on a real PostgreSQL server', { skip: SKIP 
     const name = `${path.relative(root, scope).split(path.sep).join('/')}/integration-management.json`;
     const saved = await row(name);
     assert.equal(saved.body.includes('fixture-tracker-token'), false);
-    assert.ok(fs.existsSync(path.join(scope, 'integration-management.key')));
+    assert.ok(fs.existsSync(path.join(scope, 'secrets.key')));
     assert.equal(
       (await db.query("SELECT count(*)::int AS count FROM documents WHERE name LIKE '%.key'"))
         .rows[0].count,

@@ -2,13 +2,56 @@
 
 /**
  * What the Issue-management facade (../issue-trackers.cjs) and more than one tracker adapter share: the
- * page size and the text, input and path-segment helpers. A helper only one adapter uses lives in that
- * adapter's file.
+ * page size, the text, input and path-segment helpers, the named field patterns and the host-policy
+ * helpers. A helper only one adapter uses lives in that adapter's file.
  */
 const { HttpError } = require('../http.cjs');
+const { EMAIL, gitlabPath } = require('../scm-providers/shared.cjs');
 
 const PAGE_SIZE = 100;
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DOMAIN =
+  /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+/**
+ * The named rules a descriptor field may declare as `pattern` (checked by the facade on a non-blank value;
+ * an organization field without one uses slug). Each is the rule of the code that later uses the value:
+ * the source manager's owner, workspace and group checks, Entra's tenant and client ids, and the GitHub App
+ * ids of ../github-app.cjs.
+ */
+const PATTERNS = Object.freeze({
+  slug: ORGANIZATION,
+  githubOwner: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/,
+  bitbucketWorkspace: /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/,
+  gitlabGroup: Object.freeze({
+    test(value) {
+      try {
+        gitlabPath(value, 1, 20, 255, 'SCM_INVALID_ORGANIZATION');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  }),
+  guid: GUID,
+  tenant: Object.freeze({
+    test: value => GUID.test(value) || DOMAIN.test(value) || value === 'organizations',
+  }),
+  email: EMAIL,
+  appId: /^[A-Za-z0-9.]{1,64}$/,
+  digits: /^[1-9][0-9]{0,19}$/,
+});
+const PATTERN_MESSAGES = Object.freeze({
+  slug: 'Use an organization slug, not a URL',
+  githubOwner: 'Enter a GitHub organization or user name, not a URL',
+  bitbucketWorkspace: 'Enter the Bitbucket workspace ID, not a URL',
+  gitlabGroup: 'Enter a GitLab group path such as group/subgroup',
+  guid: 'Enter the application (client) ID as a GUID',
+  tenant: 'Enter the directory (tenant) ID, a verified domain, or organizations',
+  email: 'Enter a valid email address',
+  appId: "The GitHub App ID is not valid (digits, or the App's client ID)",
+  digits: 'The installation ID must be digits',
+});
 
 /** Clips provider text and strips control characters: ticket text stays data, never markup or prompts. */
 function text(value, max = 300) {
@@ -56,6 +99,21 @@ function exactHost(hostname) {
   return httpsHost(name => name === hostname);
 }
 /**
+ * An HTTPS URL without userinfo under a row's own validated base URL (origin, port included, and context
+ * path) and API scope, such as '/rest/api/1.0/': the host policy of a server a user typed.
+ */
+function sameBase(url, base, scope) {
+  if (typeof base !== 'string' || !base) return false;
+  const root = new URL(base);
+  return (
+    url.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    url.origin === root.origin &&
+    url.pathname.startsWith(root.pathname.replace(/\/+$/, '') + scope)
+  );
+}
+/**
  * The static host policies of the two credential families that two adapters each share: GitHub
  * (github-issues and the github probe) and Azure DevOps (azure-boards and the azure-devops probe).
  */
@@ -66,8 +124,14 @@ function githubAuthorization(connection) {
   return `Bearer ${connection.token}`;
 }
 const GITHUB_HEADERS = Object.freeze({ 'X-GitHub-Api-Version': '2022-11-28' });
-/** Azure DevOps takes a personal access token as Basic ':<token>' (azure-boards and the probe). */
-function azureAuthorization(connection) {
+/**
+ * Azure DevOps takes a personal access token as Basic ':<token>' (azure-boards and the probe), or, for an
+ * azure-devops row signed in with Microsoft Entra, a Bearer access token that auth.mintEntra derives from the
+ * row's password in this process.
+ */
+async function azureAuthorization(connection, auth) {
+  if (connection.signIn === 'entra-password')
+    return `Bearer ${(await auth.mintEntra(connection)).token}`;
   return `Basic ${Buffer.from(`:${connection.token}`).toString('base64')}`;
 }
 /** Freezes an adapter and every plain object and array inside it, so no caller can re-point one. */
@@ -82,12 +146,16 @@ function frozen(value) {
 module.exports = {
   PAGE_SIZE,
   ORGANIZATION,
+  PATTERNS,
+  PATTERN_MESSAGES,
   GITHUB_HOSTS,
   GITHUB_HEADERS,
   AZURE_HOSTS,
   githubAuthorization,
   azureAuthorization,
   httpsHost,
+  exactHost,
+  sameBase,
   text,
   input,
   segment,

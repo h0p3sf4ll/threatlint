@@ -304,6 +304,7 @@ it('Scenario: Given an organization tracker connection on the gateway, when a me
   assert.deepEqual(f.seen[0].body, {
     connections: [
       {
+        id: saved.body.connection.id,
         provider: 'jira',
         token: 'fixture-gateway-jira-token',
         baseUrl: 'https://acme.atlassian.net',

@@ -8,14 +8,68 @@
  * their contract is documented in ./trackers/registry.cjs. What stays here is shared by every provider:
  * the connection save rules, the ticket identity re-check, create retry safety and the closure readback.
  */
+const crypto = require('node:crypto');
 const { HttpError } = require('./http.cjs');
 const { contextFor } = require('./trackers/transport.cjs');
-const { ORGANIZATION, text, input } = require('./trackers/shared.cjs');
+const { PATTERNS, PATTERN_MESSAGES, text, input } = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
 const { PROVIDERS, adapterById, adapterFor, isPullOnly, descriptorFor } = registry;
 
-function validateConnection(raw, previous = null) {
+const HIDDEN_SECRET = 'Remove fields this sign-in type does not use';
+/** Holds an unread Parameter Store secret's place in Connect's first check. */
+const PENDING_REFERENCE = 'parameter-store-reference';
+const PEM =
+  /^-----BEGIN (?:RSA )?PRIVATE KEY-----\n(?:[A-Za-z0-9+/=]{1,76}\n)+-----END (?:RSA )?PRIVATE KEY-----\n?$/;
+const blank = value => value === undefined || value === null || value === '';
+/** Whether a field or secret with this showWhen is shown for the values chosen so far. */
+function shown(item, value) {
+  return !item.showWhen || value[item.showWhen.field] === item.showWhen.equals;
+}
+/** A secret in its format's rule, or the format's fixed 400; the value is never echoed. */
+function secretValue(format, secret) {
+  if (format === 'password') {
+    if (
+      typeof secret !== 'string' ||
+      !secret ||
+      secret.length > 1024 ||
+      /[\p{Cc}\p{Cf}]/u.test(secret)
+    )
+      throw new HttpError('Enter the password');
+    return secret;
+  }
+  if (format === 'pem') {
+    const pem = typeof secret === 'string' ? secret.replace(/\r\n/g, '\n') : '';
+    let rsa = false;
+    try {
+      rsa =
+        pem.length <= 16384 &&
+        PEM.test(pem) &&
+        crypto.createPrivateKey(pem).asymmetricKeyType === 'rsa';
+    } catch {
+      rsa = false;
+    }
+    if (!rsa) throw new HttpError('Upload the GitHub App private key (.pem)');
+    return pem;
+  }
+  if (
+    typeof secret !== 'string' ||
+    !secret ||
+    secret.length > 8192 ||
+    /\s|[\p{Cc}\p{Cf}]/u.test(secret)
+  )
+    throw new HttpError('Enter an API token without whitespace');
+  return secret;
+}
+/**
+ * The save rules every provider shares, then the adapter's own. A field hidden by its showWhen is saved as
+ * ''; a select takes its default when blank; a non-blank field with a pattern (an organization without one
+ * uses slug) must match it. Every shown secret is required, typed or kept from `previous`; a hidden one
+ * is dropped, and one sent anyway is refused, so a stale secret is never kept silently. A secret named in
+ * `pending` (a Parameter Store reference Connect has not read yet) holds its place unchecked; Connect
+ * validates the read value again.
+ */
+function validateConnection(raw, previous = null, { pending = [] } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
   const adapter = adapterById(raw.provider);
@@ -33,36 +87,56 @@ function validateConnection(raw, previous = null) {
     enabled: raw.enabled !== false,
     isDefault: raw.isDefault === true,
   };
-  for (const field of provider.fields)
+  for (const field of provider.fields) {
+    if (!shown(field, value)) {
+      value[field.name] = '';
+      continue;
+    }
+    if (field.type === 'select') {
+      const choice = blank(raw[field.name]) ? (field.default ?? '') : raw[field.name];
+      if (!field.options.some(option => option.value === choice))
+        throw new HttpError(`Choose a ${field.label.toLowerCase()}`);
+      value[field.name] = choice;
+      continue;
+    }
     value[field.name] = input(
       raw[field.name],
       field.label,
       field.name === 'baseUrl' ? 300 : field.maxLength || 200,
       !field.required,
     );
-  const token = raw.token === undefined || raw.token === '' ? previous?.token : raw.token;
-  if (
-    typeof token !== 'string' ||
-    !token ||
-    token.length > 8192 ||
-    /\s|[\p{Cc}\p{Cf}]/u.test(token)
-  )
-    throw new HttpError('Enter an API token without whitespace');
-  value.token = token;
-  if (value.organization && !ORGANIZATION.test(value.organization))
-    throw new HttpError('Use an organization slug, not a URL');
+    const pattern = field.pattern || (field.name === 'organization' ? 'slug' : undefined);
+    if (value[field.name] && pattern && !PATTERNS[pattern].test(value[field.name]))
+      throw new HttpError(PATTERN_MESSAGES[pattern]);
+  }
+  for (const secret of provider.secrets) {
+    if (!shown(secret, value)) {
+      if (!blank(raw[secret.name])) throw new HttpError(HIDDEN_SECRET);
+      continue;
+    }
+    value[secret.name] = pending.includes(secret.name)
+      ? PENDING_REFERENCE
+      : secretValue(
+          secret.format,
+          blank(raw[secret.name]) ? previous?.[secret.name] : raw[secret.name],
+        );
+  }
   adapter.validate(value);
   return value;
 }
 function externalId(connection, value) {
   return adapterFor(connection, 'externalId').externalId(connection, value);
 }
-async function getIssue(connection, id, { fetchImpl } = {}) {
+/*
+ * Every operation takes network options { fetchImpl?, lookup?, allowPrivate? } (contextFor in
+ * ./trackers/transport.cjs); production passes no fetchImpl, so a server a user typed is always pinned.
+ */
+async function getIssue(connection, id, network = {}) {
   const adapter = adapterFor(connection, 'getIssue');
   const expected = adapter.externalId(connection, id),
     issue = adapter.normalize(
       connection,
-      await contextFor(adapter, connection, fetchImpl).request(
+      await contextFor(adapter, connection, network).request(
         adapter.issueSuffix(connection, expected),
       ),
     );
@@ -70,19 +144,19 @@ async function getIssue(connection, id, { fetchImpl } = {}) {
     throw new HttpError('Provider returned an unexpected ticket identity', 502);
   return issue;
 }
-async function testConnection(connection, { fetchImpl } = {}) {
+async function testConnection(connection, network = {}) {
   const adapter = adapterFor(connection, 'testConnection');
-  await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
+  await contextFor(adapter, connection, network).request(adapter.probeSuffix(connection));
   return { ok: true };
 }
-async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
+async function createIssue(connection, finding, { onCreated, ...network } = {}) {
   const adapter = adapterFor(connection, 'createIssue');
   const title = text(`[ThreatLint] ${finding.title}`, 250),
     body = finding.body;
   let response;
   try {
     const { suffix, options } = adapter.createRequest(connection, title, body);
-    response = await contextFor(adapter, connection, fetchImpl).request(suffix, options);
+    response = await contextFor(adapter, connection, network).request(suffix, options);
   } catch (error) {
     // An explicit client rejection of the POST did not create a ticket. Readback errors below remain uncertain.
     if ([400, 401, 403, 404, 405, 409, 422, 429].includes(error.upstreamStatus))
@@ -91,17 +165,17 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
   }
   const id = adapter.externalId(connection, adapter.createdId(response));
   if (onCreated) await onCreated(id);
-  return getIssue(connection, id, { fetchImpl });
+  return getIssue(connection, id, network);
 }
-async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
+async function closeIssue(connection, id, note, { onClosed, ...network } = {}) {
   const adapter = adapterFor(connection, 'closeIssue');
-  const before = await getIssue(connection, id, { fetchImpl });
+  const before = await getIssue(connection, id, network);
   if (before.closed) return { ...before, alreadyClosed: true };
-  await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
+  await adapter.close(contextFor(adapter, connection, network), connection, id, note, before);
   // Record only an acknowledged closing mutation. A failed or merely attempted request cannot
   // justify reclassifying a ticket that a later read finds closed by somebody else.
   if (onClosed) await onClosed();
-  const after = await getIssue(connection, id, { fetchImpl });
+  const after = await getIssue(connection, id, network);
   if (!after.closed)
     throw new HttpError(
       'The provider did not confirm closure. Check its workflow or approval rules.',
@@ -127,10 +201,10 @@ function pullFilters(connection, raw = {}) {
 /** One read-only page. All URLs are constructed from the saved scope, never a provider-supplied URL. */
 async function pullIssues(
   connection,
-  { filters, position = null, fetchImpl, signal, serviceNowPage } = {},
+  { filters, position = null, signal, serviceNowPage, ...network } = {},
 ) {
   const adapter = adapterFor(connection, 'pullIssues');
-  return adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
+  return adapter.pullPage(contextFor(adapter, connection, network), connection, {
     filters,
     selected: adapter.ownFilters ? undefined : pullFilters(connection, filters),
     position,
@@ -150,6 +224,7 @@ function reviewReference(connection, externalId) {
 
 module.exports = {
   PROVIDERS,
+  HIDDEN_SECRET,
   isPullOnly,
   descriptorFor,
   validateConnection,

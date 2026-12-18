@@ -1,29 +1,44 @@
 'use strict';
 
 /**
- * Organization-scoped connection and ticket registry. Secrets never enter public records. Each token
- * saved by this build is encrypted with the store key and bound to its row (tokenBinding), so it decrypts
- * only for the row it was saved with. A ciphertext saved before tokens were bound has no binding and
- * still decrypts for any row (decrypt's unbound fallback), so a copy of an older file can be pasted back
- * under an edited row. The live file is exposed the same way: loading never saves, so after an upgrade
- * integration-management.json keeps its unbound ciphertexts until its first change is saved, and until
- * then a row can be edited on disk, with its own current ciphertext left alone, and still load through
- * the fallback. Both stay so until the owner decides on a one-way key migration.
+ * Organization-scoped connection and ticket registry. Secrets never enter public records.
+ *
+ * Each saved secret (a token, an Azure DevOps Entra password, a GitHub App private key) is sealed in its own
+ * column (SECRET_COLUMNS) with the directory's secrets.key (./secret-box.cjs, envelope "tlsec1:") and bound to
+ * its row's id, provider and kind, its own name and its SECRET_BINDING fields, so it opens only for the row,
+ * column and destination it was saved for. The key is a private file in the store's directory and never goes
+ * where the documents go.
+ *
+ * A registry saved by an older build holds unprefixed tokens under integration-management.key. While that key
+ * exists they are read as before (bound to tokenBinding, else unbound), and the first load re-seals every row
+ * under secrets.key and then renames the old key integration-management.key.retired: right after the write
+ * with the file adapter, after documents.flush() with the database one, so the old key is retired only once
+ * the sealed registry is durable. A crash in between is finished by the next load. Once it is retired an
+ * unprefixed value, from a backup or an older copy, makes the whole file refused: there is no unbound read.
+ *
+ * Deleting a connection is soft: the row keeps its id and history with deletedAt set, is disabled, loses
+ * its default flag and every secret column (the secrets are shredded), and no lookup, list, hand-off or
+ * duplicate check sees it again. At most MAX_CONNECTIONS live rows and MAX_ROWS rows in all are loaded.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
 const { documentsOption } = require('./data/documents.cjs');
+const { binding, createSecretBox, isSealed, MESSAGES, PREFIX } = require('./secret-box.cjs');
 const {
   validateConnection,
   descriptorFor,
   text,
   reviewReference,
 } = require('./issue-trackers.cjs');
+const { adapterById, SECRET_COLUMNS } = require('./trackers/registry.cjs');
 
 const MAX_CONNECTIONS = 100,
+  MAX_ROWS = 1000,
   MAX_FINDINGS = 10000;
+const STORE = 'integration-management';
+const LEGACY_KEY = 'integration-management.key';
 /**
  * The saved fields that name a connection's ticket destination: a connection with ticket history may not
  * change them. Literal on purpose; every tracker adapter's scopeFields must be listed here.
@@ -43,25 +58,38 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
   'closeState',
 ]);
 /**
- * The saved fields bound into each saved token with its row's id, provider and kind (tokenBinding).
- * Literal on purpose and separate from DESTINATION_FIELDS: a field is bound only when the row carries
- * it, so appending a field no saved row carries yet is safe, but appending one that saved rows already
- * carry, removing one or reordering them makes those rows' tokens unreadable and the whole file is
- * refused. Every token-holding adapter's scopeFields must be listed here (tracker-registry.test.cjs).
- * The binding holds only for tokens saved by this build: a ciphertext saved before binding still decrypts
- * for any row (see decrypt).
+ * The saved fields bound, with the row's id, provider and kind, into each secret it holds, per secret name.
+ * Literal and frozen: a field is bound only when the row carries it, so a field is appended only while no
+ * saved row carries it yet. username stays out of token's list on purpose: Jira rows carry their account
+ * email in it, and editing it must keep the token readable. Every adapter's scopeFields must be in the list
+ * of each secret its rows hold (tracker-registry.test.cjs). Rebinding on edit (routes/management.cjs) uses
+ * the same lists.
  */
+const SECRET_BINDING = Object.freeze({
+  token: Object.freeze(['baseUrl', 'project', 'repository', 'organization', 'signIn', 'email']),
+  password: Object.freeze([
+    'baseUrl',
+    'organization',
+    'signIn',
+    'username',
+    'tenantId',
+    'clientId',
+  ]),
+  privateKey: Object.freeze(['baseUrl', 'appId']),
+});
+/** The fields an older build bound into its tokens; read only while integration-management.key exists. */
 const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
-/**
- * The associated data a saved token is encrypted with. For a token saved by this build, editing the row's
- * id, provider, kind or a bound field in integration-management.json, adding or deleting a bound field, or
- * pasting one row's encryptedToken into another row makes the token fail authentication, so the whole file
- * is refused before any connection is used. A ciphertext saved before binding is not covered: it still
- * decrypts for any row until the owner decides on a one-way key migration (see decrypt). That holds for a copy
- * of an older file pasted back and for the live file itself, which loading never re-saves: until its first
- * saved change after an upgrade, its rows keep their unbound ciphertexts, so a row edited on disk with its own
- * ciphertext left alone still loads.
- */
+const SECRETS = Object.freeze(Object.keys(SECRET_COLUMNS));
+
+/** The associated data a secret of this row is sealed with (the row as saved, before upgradeStored). */
+function secretBinding(name, connection) {
+  return binding(STORE, connection.id, name, [
+    ['provider', connection.provider],
+    ['kind', connection.kind],
+    ...SECRET_BINDING[name].map(field => [field, connection[field]]),
+  ]);
+}
+/** An older build's associated data for a token; only the legacy read uses it. */
 function tokenBinding(connection) {
   return Buffer.from(
     JSON.stringify([
@@ -77,6 +105,7 @@ function tokenBinding(connection) {
     'utf8',
   );
 }
+const live = connection => connection.deletedAt === undefined;
 function publicConnection(connection) {
   // descriptorFor never throws, so an unknown saved row is still listed (without field keys).
   const provider = descriptorFor(connection.provider);
@@ -88,6 +117,8 @@ function publicConnection(connection) {
     enabled: connection.enabled !== false,
     isDefault: connection.isDefault === true,
     hasToken: !!connection.token,
+    hasPassword: !!connection.password,
+    hasPrivateKey: !!connection.privateKey,
     updatedAt: connection.updatedAt,
     ...(provider?.credentialSource
       ? {
@@ -105,21 +136,47 @@ function publicFinding(finding) {
   const { body, revision, closed, closureAcknowledgement, ...safe } = finding;
   return { ...safe };
 }
+/** The fixed load errors that name secrets.key; anything else is the generic unreadable-registry error. */
+const KEY_ERRORS = new Set([MESSAGES.missingKey, MESSAGES.invalidKey]);
+/** Whether a file in the directory holds a sealed value (a substring scan, as secret-box does). */
+function sealedFile(file) {
+  try {
+    return fs.readFileSync(file, 'utf8').includes(`"${PREFIX}`);
+  } catch {
+    return false;
+  }
+}
+/** An older build's token: bound to tokenBinding, else unbound (only while its key exists). */
+function legacyToken(key, value, connection) {
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length < 29) throw new Error('Invalid encrypted token');
+  const open = aad => {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
+    if (aad) decipher.setAAD(aad);
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+  };
+  try {
+    return open(tokenBinding(connection));
+  } catch {
+    return open(null);
+  }
+}
 /**
  * The registry for one scope. With a directory, integration-management.json is read and written through
- * `documents` (the file adapter unless one is given), and its encryption key, integration-management.key,
- * is always a private file in that directory: the key never goes where the documents go. Without a
- * directory the registry lives in memory only.
+ * `documents` (the file adapter unless one is given), and its key, secrets.key, is always a private file in
+ * that directory: the key never goes where the documents go. Without a directory the registry lives in
+ * memory only.
  */
 function createManagementStore(directory = null, { documents: documentsAdapter } = {}) {
   const documents = documentsOption(documentsAdapter);
   const file = directory ? path.join(directory, 'integration-management.json') : null;
-  let key = null;
-  let state = { version: 1, connections: [], findings: [], operations: [], audit: [] };
+  let box = null;
+  let state = { version: 3, connections: [], findings: [], operations: [], audit: [] };
   if (file) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    // Read before the key is checked: a saved registry without its key must be refused, not re-keyed.
-    // A registry that exists but cannot be read counts as saved, as existsSync counted it.
+    // Read before any key is touched: a saved registry without its key must be refused, not re-keyed.
+    // A registry that exists but cannot be read counts as saved.
     let text = null,
       unreadable = false;
     try {
@@ -127,31 +184,75 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     } catch {
       unreadable = true;
     }
-    const keyFile = path.join(directory, 'integration-management.key');
-    if (!fs.existsSync(keyFile)) {
-      if (text !== null || unreadable)
-        throw new Error(
-          'The integration encryption key is unavailable; existing data was preserved',
-        );
-      try {
-        fs.writeFileSync(keyFile, crypto.randomBytes(32), { mode: 0o600, flag: 'wx' });
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-      }
+    box = createSecretBox(directory, {
+      hasSealedData: () =>
+        unreadable ||
+        (text ?? '').includes(`"${PREFIX}`) ||
+        sealedFile(path.join(directory, 'shared-library.json')),
+    });
+    const legacyFile = path.join(directory, LEGACY_KEY);
+    let legacyKey = null;
+    if (fs.existsSync(legacyFile)) {
+      legacyKey = fs.readFileSync(legacyFile);
+      if (legacyKey.length !== 32) throw new Error('The integration encryption key is invalid');
     }
-    key = fs.readFileSync(keyFile);
-    if (key.length !== 32) throw new Error('The integration encryption key is invalid');
+    let legacyValues = false;
+    /** One saved row in memory: its secrets opened, then the adapter's defaults for older rows. */
+    function openRow(connection, version) {
+      if (!connection || typeof connection !== 'object' || Array.isArray(connection))
+        throw new Error('Invalid connection');
+      if (connection.deletedAt !== undefined && !Number.isFinite(connection.deletedAt))
+        throw new Error('Invalid deletion');
+      if (connection.provider === 'servicenow-avit') {
+        if (
+          ![2, 3].includes(version) ||
+          connection.credentialSource !== 'servicenow-settings' ||
+          SECRETS.some(name => Object.hasOwn(connection, name)) ||
+          Object.values(SECRET_COLUMNS).some(column => Object.hasOwn(connection, column)) ||
+          require('./servicenow.cjs').validateInstanceUrl(connection.instance) !==
+            connection.instance ||
+          connection.id !== serviceNowId(connection.instance)
+        )
+          throw new Error('Invalid ServiceNow descriptor');
+        // The integration was renamed; the name is not bound into anything.
+        const name =
+          typeof connection.name === 'string'
+            ? connection.name.replace(/^ServiceNow AVIT — /, 'ServiceNow AVR — ')
+            : connection.name;
+        return { ...connection, name };
+      }
+      if (SECRETS.some(name => Object.hasOwn(connection, name)))
+        throw new Error('A plaintext secret');
+      const row = { ...connection };
+      for (const [name, column] of Object.entries(SECRET_COLUMNS)) {
+        if (!Object.hasOwn(connection, column)) continue;
+        delete row[column];
+        const value = connection[column];
+        if (isSealed(value)) row[name] = box.open(value, secretBinding(name, connection));
+        else if (name !== 'token' || typeof value !== 'string') throw new Error('Invalid secret');
+        else if (!legacyKey) throw new Error('An unsealed secret without its older key');
+        else {
+          row[name] = legacyToken(legacyKey, value, connection);
+          legacyValues = true;
+        }
+      }
+      if (live(row) ? !SECRETS.some(name => row[name]) : SECRETS.some(name => row[name]))
+        throw new Error('A live connection holds a secret, a deleted one none');
+      adapterById(row.provider)?.upgradeStored?.(row);
+      return row;
+    }
     if (text !== null || unreadable) {
       try {
         if (unreadable) throw new Error('Unreadable registry');
         const saved = JSON.parse(text);
         if (
-          ![1, 2].includes(saved.version) ||
+          ![1, 2, 3].includes(saved.version) ||
           !Array.isArray(saved.connections) ||
           !Array.isArray(saved.findings) ||
           !Array.isArray(saved.operations) ||
           !Array.isArray(saved.audit) ||
-          saved.connections.length > MAX_CONNECTIONS ||
+          saved.connections.length > MAX_ROWS ||
+          saved.connections.filter(live).length > MAX_CONNECTIONS ||
           saved.findings.length > MAX_FINDINGS ||
           saved.operations.length > MAX_FINDINGS ||
           saved.audit.length > 2000
@@ -160,83 +261,93 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
         state = {
           ...state,
           ...saved,
-          connections: saved.connections.map(connection => {
-            if (connection.provider === 'servicenow-avit') {
-              if (
-                saved.version !== 2 ||
-                connection.credentialSource !== 'servicenow-settings' ||
-                Object.hasOwn(connection, 'encryptedToken') ||
-                Object.hasOwn(connection, 'token') ||
-                require('./servicenow.cjs').validateInstanceUrl(connection.instance) !==
-                  connection.instance ||
-                connection.id !== serviceNowId(connection.instance)
-              )
-                throw new Error('Invalid ServiceNow descriptor');
-              return { ...connection };
-            }
-            return { ...connection, token: decrypt(connection.encryptedToken, connection) };
-          }),
+          connections: saved.connections.map(connection => openRow(connection, saved.version)),
         };
-      } catch {
+      } catch (error) {
+        if (KEY_ERRORS.has(error?.message)) throw new Error(error.message);
         throw new Error('Integration settings could not be read; existing data was preserved');
       }
     }
-  }
-  function encrypt(token, connection) {
-    const iv = crypto.randomBytes(12),
-      cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    cipher.setAAD(tokenBinding(connection));
-    const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
-  }
-  function open(value, binding) {
-    const bytes = Buffer.from(value, 'base64');
-    if (bytes.length < 29) throw new Error('Invalid encrypted token');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-    if (binding) decipher.setAAD(binding);
-    decipher.setAuthTag(bytes.subarray(12, 28));
-    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
-  }
-  function decrypt(value, connection) {
-    try {
-      return open(value, tokenBinding(connection));
-    } catch {
-      // A token saved before tokens were bound to their row; save() re-encrypts it bound. Nothing ends this
-      // fallback, so any unbound ciphertext under this key (from an older copy of the file) still decrypts
-      // for any row, also after that save: pinned as a defect in tracker-token-binding.test.cjs.
-      return open(value, null);
+    // The one-way migration: re-seal under secrets.key, then retire the older key once that is durable. A
+    // write the documents adapter refuses (a database without the gateway lock) leaves both as they are, and
+    // the next load tries again.
+    let resealed = true;
+    if (legacyValues)
+      try {
+        save();
+      } catch {
+        resealed = false;
+      }
+    if (legacyKey && resealed) {
+      const retire = () => {
+        try {
+          fs.renameSync(legacyFile, `${legacyFile}.retired`);
+        } catch {
+          /* The next load retires it. */
+        }
+      };
+      if (typeof documents.flush === 'function') documents.flush().then(retire, () => {});
+      else retire();
     }
   }
   function save() {
     if (!file) return;
     const connections = state.connections.map(connection => {
-      const { token, encryptedToken, ...safe } = connection;
-      return connection.provider === 'servicenow-avit'
-        ? safe
-        : { ...safe, encryptedToken: encrypt(token, connection) };
+      const safe = { ...connection };
+      for (const [name, column] of Object.entries(SECRET_COLUMNS)) {
+        delete safe[name];
+        delete safe[column];
+        if (typeof connection[name] === 'string' && connection[name])
+          safe[column] = box.seal(connection[name], secretBinding(name, connection));
+      }
+      return safe;
     });
+    state.version = 3;
     documents.write(file, JSON.stringify({ ...state, connections }, null, 2), {
       ifModeRefused: 'continue',
     });
   }
+  /** The rows that are not deleted, decrypted: every lookup, list and hand-off starts here. */
+  const liveConnections = () => state.connections.filter(live);
   function connection(id, { enabled = true, kind } = {}) {
-    const value = typeof id === 'string' && state.connections.find(item => item.id === id);
+    const value = typeof id === 'string' && liveConnections().find(item => item.id === id);
     if (!value) throw new HttpError('Connection not found', 404);
     if (kind && value.kind !== kind) throw new HttpError(`Choose a ${kind} connection`);
     if (enabled && value.enabled === false)
       throw new HttpError('Enable this connection in Settings before using it', 409);
     return value;
   }
-  /**
-   * upsert's refusals without changing anything: the connection limit, a provider or kind change, and the
-   * ticket-history destination lock. Returns the validated candidate and the row it edits, so a caller
-   * that must ask the provider first (Connect) refuses before any request.
-   */
-  function checkUpsert(raw) {
-    const previous = raw?.id ? connection(raw.id, { enabled: false }) : null;
-    if (!previous && state.connections.length >= MAX_CONNECTIONS)
+  function roomFor(rows) {
+    if (liveConnections().length >= MAX_CONNECTIONS)
       throw new HttpError('At most 100 saved connections are supported', 409);
-    const candidate = validateConnection(raw, previous);
+    if (state.connections.length + rows > MAX_ROWS)
+      throw new HttpError('At most 1,000 saved and deleted connections are supported', 409);
+  }
+  /**
+   * upsert's refusals without changing anything: the connection limit, a provider or kind change, a second
+   * Azure DevOps connection for one organization, and the ticket-history destination lock. Returns the
+   * validated candidate and the row it edits, so a caller that must ask the provider first (Connect)
+   * refuses before any request.
+   */
+  function checkUpsert(raw, { pending } = {}) {
+    const previous = raw?.id ? connection(raw.id, { enabled: false }) : null;
+    if (!previous) roomFor(1);
+    const candidate = validateConnection(raw, previous, { pending });
+    if (candidate.provider === 'azure-devops') {
+      const organization = candidate.organization.toLowerCase();
+      if (
+        liveConnections().some(
+          item =>
+            item !== previous &&
+            item.provider === 'azure-devops' &&
+            String(item.organization || '').toLowerCase() === organization,
+        )
+      )
+        throw new HttpError(
+          `Azure DevOps organization ${candidate.organization} is already connected. Edit that connection to change its sign-in.`,
+          409,
+        );
+    }
     if (
       previous &&
       (state.findings.some(item => item.connectionId === previous.id) ||
@@ -256,10 +367,25 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     const { previous, candidate } = checkUpsert(raw);
     const value = { ...candidate, id: previous?.id || crypto.randomUUID(), updatedAt: Date.now() };
     if (!value.enabled) value.isDefault = false;
+    // The default is per provider: one GitHub, one Azure DevOps organization, one Jira, and so on.
     if (value.isDefault)
-      for (const item of state.connections) if (item.kind === value.kind) item.isDefault = false;
+      for (const item of state.connections)
+        if (item.provider === value.provider) item.isDefault = false;
     if (previous) state.connections[state.connections.indexOf(previous)] = value;
     else state.connections.push(value);
+    return value;
+  }
+  /** Makes an enabled connection its provider's default and clears the provider's other one. */
+  function setDefault(id) {
+    const value = connection(id);
+    if (descriptorFor(value.provider)?.credentialSource)
+      throw new HttpError(
+        'ServiceNow AVR uses the current profile’s settings and has no default',
+        409,
+      );
+    for (const item of liveConnections())
+      if (item.provider === value.provider) item.isDefault = item === value;
+    value.updatedAt = Date.now();
     return value;
   }
   function serviceNowId(instance) {
@@ -269,16 +395,16 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     const normalized = require('./servicenow.cjs').validateInstanceUrl(instance),
       id = serviceNowId(normalized);
     const previous = state.connections.find(item => item.id === id);
-    if (previous) {
+    if (previous && live(previous)) {
       if (previous.enabled === false)
         throw new HttpError('This ServiceNow issue source is disabled', 409);
       return previous;
     }
-    if (create && state.connections.length >= MAX_CONNECTIONS)
-      throw new HttpError('At most 100 saved connections are supported', 409);
+    // A deleted descriptor revived in place adds a live row but no row.
+    if (create) roomFor(previous ? 0 : 1);
     const value = {
       id,
-      name: 'ServiceNow AVIT — ' + new URL(normalized).hostname,
+      name: 'ServiceNow AVR — ' + new URL(normalized).hostname,
       provider: 'servicenow-avit',
       kind: 'tracker',
       credentialSource: 'servicenow-settings',
@@ -288,11 +414,13 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
       updatedAt: Date.now(),
     };
     if (create) {
-      state.version = 2;
-      state.connections.push(value);
+      // A deleted descriptor of this instance comes back in its place, so its id stays unique.
+      if (previous) state.connections[state.connections.indexOf(previous)] = value;
+      else state.connections.push(value);
     }
     return value;
   }
+  /** Soft delete: the row stays, disabled and without its secrets, and nothing reads it again. */
   function remove(id) {
     const value = connection(id, { enabled: false });
     if (
@@ -303,7 +431,14 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
         'This connection has tracked findings or ticket operations. Disable it to preserve ticket history.',
         409,
       );
-    state.connections = state.connections.filter(item => item !== value);
+    for (const name of SECRETS) delete value[name];
+    Object.assign(value, {
+      enabled: false,
+      isDefault: false,
+      deletedAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    return value;
   }
   function audit(actor, action, target, outcome = 'success') {
     state.audit.push({
@@ -366,7 +501,9 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
       throw error;
     }
   }
-  const cursorKey = key || crypto.randomBytes(32);
+  // The pull-cursor HMAC key is derived from secrets.key (its own HKDF purpose), or random in memory.
+  let cursorSecret = null;
+  const cursorKey = () => (cursorSecret ||= box ? box.cursorKey() : crypto.randomBytes(32));
   function cursorScope(connection, filters) {
     return crypto
       .createHash('sha256')
@@ -386,7 +523,7 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
       JSON.stringify({ version: 1, scope: cursorScope(connection, filters), position }),
     ).toString('base64url');
     const signature = crypto
-      .createHmac('sha256', cursorKey)
+      .createHmac('sha256', cursorKey())
       .update('issue-pull-v1:' + payload)
       .digest('base64url');
     return payload + '.' + signature;
@@ -401,7 +538,7 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
       throw new HttpError('Invalid issue pull cursor; start this source again');
     const [payload, signature] = cursor.split('.'),
       expected = crypto
-        .createHmac('sha256', cursorKey)
+        .createHmac('sha256', cursorKey())
         .update('issue-pull-v1:' + payload)
         .digest('base64url');
     if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))
@@ -426,13 +563,15 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     connection,
     checkUpsert,
     upsert,
+    setDefault,
     remove,
     audit,
     putFinding,
     serviceNowConnection,
     pullCursor,
     readPullCursor,
-    listConnections: () => state.connections.map(publicConnection),
+    liveConnections,
+    listConnections: () => liveConnections().map(publicConnection),
     listFindings: () => state.findings.map(publicFinding),
   };
 }
@@ -445,6 +584,9 @@ module.exports = {
   DESTINATION_FIELDS,
   CURSOR_SCOPE_FIELDS,
   TOKEN_BINDING_FIELDS,
+  SECRET_COLUMNS,
+  SECRET_BINDING,
   MAX_CONNECTIONS,
+  MAX_ROWS,
   MAX_FINDINGS,
 };

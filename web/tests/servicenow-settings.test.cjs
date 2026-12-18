@@ -70,6 +70,22 @@ describe('Saved ServiceNow settings', () => {
       clientSecret: 'super-secret',
     });
   });
+  it('Scenario: Given a saved client secret, when a masked save names another instance, then it is refused before any request, asks for the secret again and the file is unchanged', async () => {
+    const file = path.join(home, 'servicenow.json');
+    const before = fs.readFileSync(file, 'utf8');
+    tokenRequests.length = 0;
+    const moved = await call('POST', {
+      instance: 'https://elsewhere.service-now.com',
+      clientId: 'client-id-2',
+    });
+    assert.equal(moved.status, 400);
+    assert.equal(
+      moved.body.error,
+      'Enter the client secret again, or choose its Parameter Store reference, to connect to a new instance.',
+    );
+    assert.deepEqual(tokenRequests, []);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  });
   it('Scenario: Given new credentials, when they are saved, then the instance issues a token for exactly them, without redirects, before the file is written', async () => {
     tokenRequests.length = 0;
     const saved = await call('POST', {
@@ -329,128 +345,17 @@ describe('Feature: a Semgrep token can come from one Parameter Store reference',
   });
 });
 
-describe('Saved Azure DevOps PAT and required setup', () => {
-  it('configures the existing service-account parameter with metadata only and refuses a personal override', async () => {
-    const calls = [],
-      PAT = 'never-return-this-secret-value';
-    let configured = false;
-    const shared = {
-      configured: true,
-      parameter: '/team/ado/pat',
-      profile: 'appsec',
-      region: 'us-west-2',
-      organizations: ['Contoso', 'Fabrikam'],
-    };
+describe('Feature: required setup is read from the CLI by source only', () => {
+  it('Scenario: Given the CLI setup check, when the Workbench asks for it, then each item and its source are answered and Azure DevOps has no settings route', async () => {
     const threatlintCli = async args => {
-      calls.push(args);
-      if (args[1] === 'service-account') {
-        configured = true;
-        return { code: 0, stdout: 'Configured', stderr: '' };
-      }
-      if (args[1] === 'status')
-        return {
-          code: 0,
-          stdout: JSON.stringify({
-            hasPat: configured,
-            source: configured ? 'AWS Parameter Store (service account)' : null,
-            organizations: configured
-              ? shared.organizations.map(name => ({
-                  name,
-                  source: 'AWS Parameter Store (service account)',
-                }))
-              : [],
-            serviceAccount: configured ? shared : {},
-            pat: PAT,
-          }),
-          stderr: '',
-        };
-      throw new Error(`unexpected ${args.join(' ')}`);
-    };
-    const wb = createWorkbench({
-      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')),
-      integrations: { threatlintCli },
-    });
-    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
-    const base = `http://127.0.0.1:${wb.server.address().port}`;
-    const post = (route, body) =>
-      fetch(`${base}/api/ado/${route}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-    try {
-      assert.equal((await post('service-account', { ...shared, parameter: '--help' })).status, 400);
-      assert.equal(
-        (
-          await post('service-account', {
-            ...shared,
-            organizations: ['https://dev.azure.com/Contoso'],
-          })
-        ).status,
-        400,
-      );
-      const response = await post('service-account', shared);
-      assert.equal(response.status, 200);
-      const body = await response.json();
-      assert.deepEqual(body.serviceAccount, shared);
-      assert.ok(!JSON.stringify(body).includes(PAT));
-      assert.deepEqual(
-        calls.find(args => args[1] === 'service-account'),
-        [
-          'ado',
-          'service-account',
-          '--parameter',
-          '/team/ado/pat',
-          '--organization',
-          'Contoso',
-          '--organization',
-          'Fabrikam',
-          '--aws-profile',
-          'appsec',
-          '--region',
-          'us-west-2',
-        ],
-      );
-      assert.equal(
-        (await post('settings', { organization: 'Contoso', pat: 'z'.repeat(52) })).status,
-        400,
-      );
-      assert.ok(!calls.some(args => args[1] === 'login'));
-    } finally {
-      await wb.close();
-    }
-  });
-
-  it('passes the PAT to `threatlint ado login` on stdin only, and never returns it', async () => {
-    const PAT = 'z'.repeat(52),
-      calls = [];
-    let saved = false;
-    const threatlintCli = async (args, options = {}) => {
-      calls.push({ args, input: options.input });
-      if (args[0] === 'ado' && args[1] === 'login') {
-        saved = options.input === PAT;
-        return {
-          code: 0,
-          stdout: '✓ PAT validated and saved to the OS credential store\n',
-          stderr: '',
-        };
-      }
-      if (args[0] === 'ado')
-        return {
-          code: 0,
-          stdout: saved
-            ? 'Azure DevOps PAT: OS credential store\n'
-            : 'No Azure DevOps PAT configured.\n',
-          stderr: '',
-        };
       if (args[0] === 'setup')
         return {
           code: 1,
           stdout: JSON.stringify([
             {
               name: 'Azure DevOps PAT',
-              configured: saved,
-              source: saved ? 'OS credential store' : null,
+              configured: true,
+              source: 'OS credential store',
               fix: 'threatlint ado login',
             },
           ]),
@@ -464,86 +369,11 @@ describe('Saved Azure DevOps PAT and required setup', () => {
     });
     await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${wb.server.address().port}`;
-    const post = body =>
-      fetch(`${base}/api/ado/settings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
     try {
-      assert.equal(
-        (await (await fetch(`${base}/api/setup/status`)).json()).items[0].configured,
-        false,
-      );
-      assert.equal((await post({ organization: 'https://dev.azure.com/x', pat: PAT })).status, 400);
-      const response = await post({ organization: 'contoso', pat: PAT });
-      const text = await response.text();
-      assert.equal(response.status, 200);
-      assert.doesNotMatch(text, /zzzzzzzz/);
-      assert.equal(JSON.parse(text).hasPat, true);
-      assert.ok(
-        calls.every(call => !call.args.includes(PAT)),
-        'the PAT is never in argv',
-      );
-      assert.equal(
-        (await (await fetch(`${base}/api/setup/status`)).json()).items[0].configured,
-        true,
-      );
-    } finally {
-      await wb.close();
-    }
-  });
-});
-
-describe('Feature: an Azure DevOps PAT can come from one Parameter Store reference', () => {
-  it('Scenario: Given patParameter, when the PAT is saved, then the server reads it and hands it to `threatlint ado login` on stdin only, never in argv or the response', async () => {
-    const PAT = 'r'.repeat(52),
-      calls = [],
-      reads = [];
-    const threatlintCli = async (args, options = {}) => {
-      calls.push({ args, input: options.input });
-      if (args[1] === 'login') return { code: 0, stdout: 'saved\n', stderr: '' };
-      if (args[1] === 'status')
-        return {
-          code: 0,
-          stdout: JSON.stringify({ hasPat: calls.some(call => call.args[1] === 'login') }),
-          stderr: '',
-        };
-      throw new Error(args.join(' '));
-    };
-    const wb = createWorkbench({
-      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')),
-      integrations: {
-        threatlintCli,
-        readParameters: async (names, options) => {
-          reads.push({ names, options });
-          return { [names[0]]: PAT };
-        },
-      },
-    });
-    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
-    try {
-      const response = await fetch(
-        `http://127.0.0.1:${wb.server.address().port}/api/ado/settings`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            organization: 'contoso',
-            patParameter: { parameter: '/team/ado/pat', profile: 'work-sso' },
-          }),
-        },
-      );
-      const text = await response.text();
-      assert.equal(response.status, 200, text);
-      assert.deepEqual(reads, [{ names: ['/team/ado/pat'], options: { profile: 'work-sso' } }]);
-      const login = calls.find(call => call.args[1] === 'login');
-      assert.deepEqual(login, {
-        args: ['ado', 'login', '--organization', 'contoso', '--pat-stdin'],
-        input: PAT,
-      });
-      assert.ok(calls.every(call => !call.args.includes(PAT)));
-      assert.equal(text.includes(PAT), false);
+      const [item] = (await (await fetch(`${base}/api/setup/status`)).json()).items;
+      assert.deepEqual([item.configured, item.source], [true, 'OS credential store']);
+      for (const route of ['settings', 'settings/contoso', 'service-account'])
+        assert.equal((await fetch(`${base}/api/ado/${route}`, { method: 'POST' })).status, 404);
     } finally {
       await wb.close();
     }

@@ -159,7 +159,7 @@ it('enforces company roles before forwarding API calls and rejects forged header
     '/api/runtime/scans',
     '/api/servicenow/close-false-positive',
     '/api/management/findings/create',
-    '/API/GITHUB/SETTINGS',
+    '/API/MANAGEMENT/CONNECTIONS/ONE/DEFAULT',
     ...platformMutations,
   ]) {
     assert.equal(
@@ -176,8 +176,8 @@ it('enforces company roles before forwarding API calls and rejects forged header
     );
   }
   for (const route of [
-    '/api/github/settings',
-    '/api/ado/service-account',
+    '/api/management/connections/one/default',
+    '/api/management/connections/import/ado',
     '/api/scanners/dojo/settings',
     '/api/issue-trackers/github/settings',
     '/api/issue-trackers/jira/settings',
@@ -340,8 +340,13 @@ it('keeps personal sign-in as owner and closes an existing socket after viewer d
     personal = await app.login('github|personal', 'viewer', null);
   assert.equal(personal.body.role, 'administrator');
   assert.equal(
-    (await app.call('/api/github/settings', { cookie: personal.cookie, method: 'POST', json: {} }))
-      .status,
+    (
+      await app.call('/api/servicenow/settings', {
+        cookie: personal.cookie,
+        method: 'POST',
+        json: {},
+      })
+    ).status,
     200,
   );
   const socket = await new Promise((resolve, reject) => {

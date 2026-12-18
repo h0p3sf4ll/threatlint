@@ -479,6 +479,10 @@ describe('Feature: the first database start imports the existing document files'
       [`management/personal/${personal}/access.json`]: '{"version":2,"members":[]}\n',
       // Never documents: the key, the lock, temporary files and anything else.
       [`management/organizations/${organization}/integration-management.key`]: 'k'.repeat(32),
+      [`management/organizations/${organization}/integration-management.key.retired`]: 'k'.repeat(
+        32,
+      ),
+      [`management/organizations/${organization}/secrets.key`]: 's'.repeat(32),
       'gateway.lock': '{"pid":1}',
       'identities.json.0b5d1f3c-2f5e-4a6b-9c1d-123456789abc.tmp': 'partial',
       'profiles/x/identities.json': 'not a gateway document',

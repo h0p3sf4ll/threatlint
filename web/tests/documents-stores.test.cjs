@@ -201,16 +201,14 @@ describe('Feature: each gateway store persists through the documents adapter it 
     assert.equal(saved, JSON.stringify(JSON.parse(saved), null, 2), 'pretty, no trailing newline');
     assert.equal(saved.includes(TRACKER.token), false);
     assert.equal(typeof JSON.parse(saved).connections[0].encryptedToken, 'string');
-    assert.deepEqual(filesUnder(db.root), [
-      `management/organizations/${COMPANY_HASH}/integration-management.key`,
-    ]);
-    const key = fs.readFileSync(path.join(scope, 'integration-management.key'));
+    assert.deepEqual(filesUnder(db.root), [`management/organizations/${COMPANY_HASH}/secrets.key`]);
+    const key = fs.readFileSync(path.join(scope, 'secrets.key'));
     assert.equal(
       Object.values(db.table.bodies()).some(body => body.includes(key.toString('base64'))),
       false,
     );
     if (process.platform !== 'win32')
-      assert.equal(fs.statSync(path.join(scope, 'integration-management.key')).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.join(scope, 'secrets.key')).mode & 0o777, 0o600);
     const restarted = createManagementStore(scope, { documents: await db.start() });
     assert.equal(restarted.connection(id, { kind: 'tracker' }).token, TRACKER.token);
   });
@@ -221,13 +219,49 @@ describe('Feature: each gateway store persists through the documents adapter it 
     const store = createManagementStore(scope, { documents: await db.start() });
     store.transaction(() => store.upsert(TRACKER));
     await db.flush();
-    fs.rmSync(path.join(scope, 'integration-management.key'));
+    fs.rmSync(path.join(scope, 'secrets.key'));
     const documents = await db.start();
     assert.throws(
       () => createManagementStore(scope, { documents }),
-      /The integration encryption key is unavailable; existing data was preserved/,
+      /The Threatlint secrets key \(secrets\.key\) is missing; saved secrets were preserved/,
     );
+    assert.equal(fs.existsSync(path.join(scope, 'secrets.key')), false);
+  });
+
+  it('Scenario: Given an older registry in the database and its integration-management.key on disk, when the store opens, then it re-seals the registry and retires the old key only once the database holds it', async t => {
+    const db = database(t);
+    const scope = path.join(db.root, 'management', 'organizations', COMPANY_HASH);
+    fs.mkdirSync(scope, { recursive: true });
+    const key = crypto.randomBytes(32);
+    fs.writeFileSync(path.join(scope, 'integration-management.key'), key);
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const sealed = Buffer.concat([cipher.update(TRACKER.token, 'utf8'), cipher.final()]);
+    const { token: _token, ...row } = { ...TRACKER, id: crypto.randomUUID(), enabled: true };
+    const name = `management/organizations/${COMPANY_HASH}/integration-management.json`;
+    db.table.rows.set(name, {
+      version: 1,
+      body: JSON.stringify({
+        version: 2,
+        connections: [
+          {
+            ...row,
+            encryptedToken: Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64'),
+          },
+        ],
+        findings: [],
+        operations: [],
+        audit: [],
+      }),
+    });
+    const store = createManagementStore(scope, { documents: await db.start() });
+    assert.equal(store.connection(row.id).token, TRACKER.token);
+    assert.equal(fs.existsSync(path.join(scope, 'integration-management.key')), true);
+    await db.flush();
+    await new Promise(setImmediate);
+    assert.match(JSON.parse(db.document(name)).connections[0].encryptedToken, /^tlsec1:/);
     assert.equal(fs.existsSync(path.join(scope, 'integration-management.key')), false);
+    assert.equal(fs.existsSync(path.join(scope, 'integration-management.key.retired')), true);
   });
 
   it('Scenario: Given a corrupt document in the database, when its store opens, then it is refused with the store message and the row is left as it was', async t => {

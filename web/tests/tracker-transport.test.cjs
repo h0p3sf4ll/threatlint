@@ -136,3 +136,72 @@ describe('Feature: Tracker transport', () => {
     assert.equal(result.headers.get('link'), '<https://x>; rel="next"');
   });
 });
+
+describe('Feature: A server a user typed is looked up and pinned before anything is sent', () => {
+  const PRIVATE =
+    'This server is on a private network. Private servers can be connected from the desktop app, or when your administrator allows them.';
+  for (const [address, allowPrivate, outcome] of [
+    ['140.82.112.4', false, 'sent'],
+    ['10.0.0.5', true, 'sent'],
+    ['10.0.0.5', false, 'private'],
+    ['127.0.0.1', true, 'refused'],
+    ['169.254.169.254', true, 'refused'],
+    ['0.0.0.0', true, 'refused'],
+  ])
+    it(`Scenario: Given a custom host resolving to ${address} with private networks ${allowPrivate ? 'allowed' : 'refused'}, when request runs, then it is ${outcome}`, async () => {
+      const { fetchImpl, calls } = recorder();
+      const lookups = [];
+      const lookup = async host => {
+        lookups.push({ host, sent: calls.length });
+        return [{ address, family: 4 }];
+      };
+      const sending = transport.request(prepared('https://tracker.example.test/x'), {}, fetchImpl, {
+        custom: true,
+        lookup,
+        allowPrivate,
+      });
+      if (outcome === 'sent') {
+        assert.deepEqual(await sending, { ok: true });
+        assert.equal(calls.length, 1);
+      } else {
+        await assert.rejects(
+          sending,
+          outcome === 'private'
+            ? { status: 400, message: PRIVATE }
+            : { status: 502, message: GENERIC },
+        );
+        assert.equal(calls.length, 0);
+      }
+      assert.deepEqual(lookups, [{ host: 'tracker.example.test', sent: 0 }]);
+    });
+
+  it('Scenario: Given a fixed provider host, when request runs, then nothing is looked up', async () => {
+    const { fetchImpl, calls } = recorder();
+    const lookup = async () => assert.fail('looked up a fixed provider host');
+    await transport.request(prepared('https://tracker.example.test/x'), {}, fetchImpl, { lookup });
+    assert.equal(calls.length, 1);
+  });
+
+  it('Scenario: Given an adapter whose credential sign-in fails, when its context requests twice, then the fixed sign-in error reaches the caller unchanged, it is asked once and nothing is sent', async () => {
+    const { HttpError } = require('../lib/http.cjs');
+    const { fetchImpl, calls } = recorder();
+    let asked = 0;
+    const adapter = {
+      url: (_connection, suffix) => `https://tracker.example.test${suffix}`,
+      authorization: async () => {
+        asked++;
+        throw new HttpError('Microsoft Entra ID refused the sign-in', 400);
+      },
+      extraHeaders: {},
+      hosts: { allows: ONLY_EXAMPLE },
+    };
+    const ctx = transport.contextFor(adapter, {}, { fetchImpl });
+    for (let attempt = 0; attempt < 2; attempt++)
+      await assert.rejects(ctx.request('/x'), {
+        status: 400,
+        message: 'Microsoft Entra ID refused the sign-in',
+      });
+    assert.equal(asked, 1);
+    assert.equal(calls.length, 0);
+  });
+});

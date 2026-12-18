@@ -50,7 +50,7 @@ after(() => {
 
 const INVICTI = fs.readFileSync(path.join(__dirname, 'fixtures', 'scan-import', 'invicti.json'));
 const INSTANCE = 'https://example.service-now.com';
-const SETTINGS = 'Settings → Integrations → ServiceNow AVIT';
+const SETTINGS = 'Settings → Integrations → ServiceNow AVR';
 const SYS_ID = 'c'.repeat(32);
 const AVIT = 'AVIT0042599';
 const AVIT2 = 'AVIT0042600';

@@ -259,7 +259,7 @@ describe('Feature: GitHub App API URLs follow the GitHub host rule and custom ho
   });
 });
 
-describe('Workbench GitHub App settings and Sources', () => {
+describe('Workbench Sources with the GitHub App the CLI saved', () => {
   let checkoutAttempts = 0,
     rejectedCheckouts = 0;
   const checkoutDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-checkout-fixture-'));
@@ -267,11 +267,10 @@ describe('Workbench GitHub App settings and Sources', () => {
   const github = fakeGitHub();
   const connected = [];
   before(async () => {
-    const threatlintCli = async args => {
-      if (args.join(' ') === 'ado status --json')
-        return { code: 0, stdout: 'No Azure DevOps PAT configured.\n', stderr: '' };
-      throw new Error(`unexpected ${args.join(' ')}`);
-    };
+    // `threatlint github login` saved the App: only the key path is in the file.
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify(CONFIG), { mode: 0o600 });
+    const threatlintCli = async args => ({ code: 1, stdout: '', stderr: `unexpected ${args[0]}` });
     const scm = {
       list: () =>
         connected
@@ -338,52 +337,6 @@ describe('Workbench GitHub App settings and Sources', () => {
     assert.ok(!/eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(text), 'no JWT in a response');
   };
 
-  it('starts unconfigured', async () => {
-    const { status, text } = await call('GET', '/api/github/settings');
-    assert.equal(status, 200);
-    assert.equal(JSON.parse(text).configured, false);
-  });
-
-  it('rejects a missing key file and an http API URL', async () => {
-    assert.equal(
-      (
-        await call('POST', '/api/github/settings', {
-          appId: APP_ID,
-          installationId: INSTALLATION_ID,
-          privateKeyFile: path.join(keyDir, 'missing.pem'),
-        })
-      ).status,
-      400,
-    );
-    assert.equal(
-      (await call('POST', '/api/github/settings', { ...CONFIG, apiUrl: 'http://api.github.com' }))
-        .status,
-      400,
-    );
-    assert.ok(!fs.existsSync(configPath()));
-  });
-
-  it('validates by minting a token, saves only the key path (0600), and never returns the key or token', async () => {
-    const saved = await call('POST', '/api/github/settings', CONFIG);
-    assert.equal(saved.status, 200, saved.text);
-    const body = JSON.parse(saved.text);
-    assert.equal(body.configured, true);
-    assert.equal(body.repositories, 3);
-    assertNoSecrets(saved.text);
-    const file = fs.readFileSync(configPath(), 'utf8');
-    assert.deepEqual(JSON.parse(file), CONFIG);
-    assert.ok(!file.includes('PRIVATE KEY'));
-    if (process.platform !== 'win32') assert.equal(fs.statSync(configPath()).mode & 0o777, 0o600);
-    assert.ok(
-      github.calls.some(
-        entry =>
-          entry.url.endsWith('/installation/repositories?per_page=1') &&
-          entry.init.headers.Authorization === `Bearer ${TOKEN}`,
-      ),
-    );
-    assertNoSecrets((await call('GET', '/api/github/settings')).text);
-  });
-
   it('connects Sources → GitHub with an installation token that never reaches the browser', async () => {
     const first = await call('GET', '/api/scm/connections');
     const second = await call('GET', '/api/scm/connections');
@@ -393,6 +346,7 @@ describe('Workbench GitHub App settings and Sources', () => {
       'connected once while the token is fresh',
     );
     assert.equal(connected[0].provider, 'github');
+    assert.equal(connected[0].tokenType, 'installation');
     assert.equal(connected[0].token, TOKEN);
     const [item] = JSON.parse(second.text);
     assert.equal(item.label, 'GitHub App · example-org');
@@ -447,7 +401,7 @@ describe('Workbench GitHub App settings and Sources', () => {
       github.calls.filter(item => item.url.endsWith('/access_tokens')).length,
       before + 1,
     );
-    assert.equal(JSON.parse((await call('GET', '/api/github/settings')).text).configured, true);
+    assert.ok(fs.existsSync(configPath()), 'reconnect keeps the saved App');
     assertNoSecrets(result.text);
     assert.equal(
       (await call('POST', '/api/scm/reconnect', { provider: 'azure-devops' })).status,
@@ -455,11 +409,13 @@ describe('Workbench GitHub App settings and Sources', () => {
     );
   });
 
-  it('removes the settings and the App connection', async () => {
-    const removed = await call('DELETE', '/api/github/settings');
-    assert.equal(JSON.parse(removed.text).configured, false);
-    assert.ok(!fs.existsSync(configPath()));
-    assert.ok(fs.existsSync(KEY_FILE), 'the key file is left in place');
+  it('Scenario: Given the CLI removed its App, when sources are listed, then the App connection is closed and the Workbench has no settings route for it', async () => {
+    fs.rmSync(configPath());
+    const listed = await call('GET', '/api/scm/connections');
+    assert.equal(listed.status, 200, listed.text);
     assert.equal(connected.filter(item => !item.closed).length, 0);
+    assert.ok(fs.existsSync(KEY_FILE), 'the key file is left in place');
+    for (const method of ['GET', 'POST', 'DELETE'])
+      assert.equal((await call(method, '/api/github/settings')).status, 404);
   });
 });

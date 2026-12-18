@@ -14,7 +14,6 @@ const servicenow = require('../servicenow.cjs');
 const catalog = require('../model-catalog.cjs');
 const threatlintConfig = require('../threatlint-config.cjs');
 const { modelPolicy } = require('../model-policy.cjs');
-const { publicAdoStatus } = require('../ado-settings.cjs');
 const { createWorkspaces } = require('../workspaces.cjs');
 const { secretFromBody } = require('../secret-source.cjs');
 
@@ -107,12 +106,21 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       const instance = body.instance ? servicenow.validateInstanceUrl(body.instance) : '';
       const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
       const sent = await secretFromBody(body, 'clientSecret', secrets);
-      // An omitted secret keeps the saved one, so the masked field can be left untouched. A secret from
-      // the environment belongs to THREATLINT_SNOW_INSTANCE: it is tested only against that instance
-      // (or any, when no instance is pinned); another instance gets the file's own secret or none.
+      // An omitted secret keeps the saved one, so the masked field can be left untouched, but only for
+      // the instance it was saved for: a new instance needs the secret again, so a saved secret is never
+      // sent somewhere new. A secret from the environment belongs to THREATLINT_SNOW_INSTANCE: it is
+      // tested only against that instance (or any, when no instance is pinned).
       const typed = sent === null ? '' : sent.trim();
+      const sameInstance = !!instance && instance === saved.instance;
+      const environmentSecret =
+        !!process.env.THREATLINT_SNOW_CLIENT_SECRET && environmentInstanceMatches(instance);
+      if (!typed && !environmentSecret && saved.clientSecret && instance && !sameInstance)
+        throw new HttpError(
+          'Enter the client secret again, or choose its Parameter Store reference, to connect to a new instance.',
+        );
       const clientSecret =
-        typed || (environmentInstanceMatches(instance) ? current.clientSecret : saved.clientSecret);
+        typed ||
+        (environmentSecret ? current.clientSecret : sameInstance ? saved.clientSecret : '');
       if (clientId.length > 500 || clientSecret.length > 2000)
         throw new HttpError('ServiceNow client ID or secret is too long');
       if ((clientId || clientSecret) && !(instance && clientId && clientSecret))
@@ -127,7 +135,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       threatlintConfig.writeServiceNow({
         instance,
         clientId,
-        clientSecret: typed || saved.clientSecret,
+        clientSecret: typed || (sameInstance ? saved.clientSecret : ''),
       });
       return threatlintConfig.publicServiceNow();
     }),
@@ -179,108 +187,6 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         deployment: deployments.length === 1 ? deployments[0].slug : current.deployment,
       });
       return threatlintConfig.publicSemgrep();
-    }),
-  );
-  // Azure DevOps credential-source metadata, shared with the CLI. PATs are never returned.
-  const cli = (...args) =>
-    (integrations.threatlintCli || require('../python-cli.cjs').runCli)(...args);
-  const adoStatus = async () => {
-    const result = await cli(['ado', 'status', '--json']);
-    if (result.code !== 0)
-      throw new HttpError('Azure DevOps credential settings could not be read.', 503);
-    return publicAdoStatus(result.stdout);
-  };
-  app.delete(
-    '/api/ado/settings/:organization',
-    handle(async req => {
-      const organization = String(req.params.organization || '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(organization))
-        throw new HttpError('Invalid Azure DevOps organization');
-      await cli(['ado', 'logout', '--organization', organization]);
-      return adoStatus();
-    }),
-  );
-  app.get('/api/ado/settings', handle(adoStatus));
-  app.post(
-    '/api/ado/service-account',
-    handle(async req => {
-      const body = req.body || {};
-      const parameter = typeof body.parameter === 'string' ? body.parameter.trim() : '';
-      const organizations = Array.isArray(body.organizations)
-        ? [...new Set(body.organizations)]
-        : [];
-      const profile = typeof body.profile === 'string' ? body.profile.trim() : '';
-      const region = typeof body.region === 'string' ? body.region.trim() : '';
-      if (
-        !parameter ||
-        parameter.length > 2048 ||
-        !/^(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9_./-]+)$/.test(
-          parameter,
-        )
-      )
-        throw new HttpError(
-          'Enter the AWS Parameter Store name or ARN for the service-account PAT.',
-        );
-      if (
-        !organizations.length ||
-        organizations.length > 100 ||
-        organizations.some(
-          name => typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(name),
-        )
-      )
-        throw new HttpError('Enter one or more Azure DevOps organization names, not URLs.');
-      if (profile && !/^[\w.@+][\w.@+-]{0,127}$/.test(profile))
-        throw new HttpError('Enter a valid AWS profile name.');
-      if (region && !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/.test(region))
-        throw new HttpError('Enter a valid AWS region.');
-      const args = [
-        'ado',
-        'service-account',
-        '--parameter',
-        parameter,
-        ...organizations.flatMap(name => ['--organization', name]),
-        ...(profile ? ['--aws-profile', profile] : []),
-        ...(region ? ['--region', region] : []),
-      ];
-      const result = await cli(args);
-      if (result.code !== 0)
-        throw new HttpError(
-          (
-            result.stderr.trim().split(/\r?\n/).pop() || 'Service-account configuration failed.'
-          ).replace(/^ERROR:\s*/, ''),
-          400,
-        );
-      return adoStatus();
-    }),
-  );
-  app.post(
-    '/api/ado/settings',
-    handle(async req => {
-      if ((await adoStatus()).serviceAccount.parameter)
-        throw new HttpError(
-          'AWS Parameter Store is the configured Azure DevOps credential source. Update the service-account settings instead of saving a personal PAT.',
-        );
-      const organization =
-        typeof req.body?.organization === 'string' ? req.body.organization.trim() : '';
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(organization))
-        throw new HttpError('Enter the Azure DevOps organization name (e.g. contoso), not a URL');
-      // The PAT is typed or read from one Parameter Store reference (patParameter); either way it
-      // reaches the CLI on stdin only.
-      const pat = ((await secretFromBody(req.body, 'pat', secrets)) || '').trim();
-      if (!/^[A-Za-z0-9._~+/=-]{20,200}$/.test(pat))
-        throw new HttpError('That does not look like an Azure DevOps PAT');
-      const result = await cli(['ado', 'login', '--organization', organization, '--pat-stdin'], {
-        input: pat,
-      });
-      if (result.code !== 0)
-        throw new HttpError(
-          (result.stderr.trim().split(/\r?\n/).pop() || 'Azure DevOps rejected the PAT').replace(
-            /^ERROR:\s*/,
-            '',
-          ),
-          400,
-        );
-      return adoStatus();
     }),
   );
   // Required credentials for AVIT review, by source only (`threatlint setup --check`).
