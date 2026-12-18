@@ -13,14 +13,17 @@ const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_AWS_REGION = 'us-west-2';
-// Keep accepted references in step with src/threatlint/parameter_store.py.
+// Keep accepted references, profiles and regions in step with src/threatlint/parameter_store.py
+// (tests/test_parameter_store_invariants.py). secret-source.cjs and aws-login.cjs use these too.
 const PARAMETER_NAME =
   /^(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9_./-]+)$/;
+const PROFILE_NAME = /^[\w.@+][\w.@+-]{0,127}$/;
+const REGION_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/;
 const AWS_TIMEOUT_MS = 60_000;
 
 function awsRegion() {
   const region = orgValue('awsRegion') || DEFAULT_AWS_REGION;
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/.test(region))
+  if (!REGION_NAME.test(region))
     throw new HttpError(`Invalid AWS region. Set ${ORG_ENV.awsRegion} to a valid region.`, 412);
   return region;
 }
@@ -30,7 +33,7 @@ async function readParameters(
   names,
   { profile = orgValue('awsProfile') || undefined, region = awsRegion() } = {},
 ) {
-  if (typeof region !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/.test(region))
+  if (typeof region !== 'string' || !REGION_NAME.test(region))
     throw new HttpError('Invalid AWS region');
   if (
     !Array.isArray(names) ||
@@ -47,7 +50,7 @@ async function readParameters(
       'Invalid Parameter Store name. Supply a parameter name, path, or SSM parameter ARN.',
     );
   }
-  if (profile != null && (typeof profile !== 'string' || !/^[\w.@+][\w.@+-]{0,127}$/.test(profile)))
+  if (profile != null && (typeof profile !== 'string' || !PROFILE_NAME.test(profile)))
     throw new HttpError('Invalid AWS profile name');
   const args = [
     'ssm',
@@ -92,4 +95,4 @@ async function readParameters(
   }
 }
 
-module.exports = { awsRegion, readParameters };
+module.exports = { awsRegion, readParameters, PARAMETER_NAME, PROFILE_NAME, REGION_NAME };
