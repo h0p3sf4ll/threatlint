@@ -20,6 +20,7 @@ const { usePrivateHome, usePrivateProfile } = require('./helpers/private-home.cj
 usePrivateHome();
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -32,22 +33,7 @@ const OUTSIDE = 'Tool error: Command path is outside the repository';
  * A private copy of tools.cjs (so a builder of its own) whose execFile records each start and
  * answers with answer(file, args, options), by default "ok".
  */
-function loadTools(answer = () => [null, { stdout: 'ok\n', stderr: '' }]) {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args, options });
-    process.nextTick(() => callback(...answer(file, args, options)));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadTools = answer => loadRecordedTools({ answer, raw: true });
 
 /** A private copy of tools.cjs that starts real git. */
 function loadRealTools() {

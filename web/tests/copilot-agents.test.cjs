@@ -31,10 +31,6 @@ function loadCopilotAgents() {
 const agents = loadCopilotAgents();
 
 describe('Copilot Chat agent directory', () => {
-  it('directory exists', () => {
-    assert.ok(fs.existsSync(COPILOT_AGENTS_DIR), `Directory not found: ${COPILOT_AGENTS_DIR}`);
-  });
-
   it('contains exactly the registered agent files', () => {
     assert.deepEqual(Object.keys(agents).sort(), [...EXPECTED_COPILOT_AGENTS].sort());
   });
@@ -42,49 +38,26 @@ describe('Copilot Chat agent directory', () => {
 
 describe('Copilot Chat agent frontmatter', () => {
   for (const id of EXPECTED_COPILOT_AGENTS) {
-    it(`${id}: has name field`, () => {
+    it(`${id}: has a name, a description, only inspection tool groups and every assigned workflow in order`, () => {
       const a = agents[id];
       assert.ok(a, `Not loaded: ${id}`);
       assert.ok(a.meta.name && a.meta.name.length > 3, `${id}: missing or short name`);
-    });
-
-    it(`${id}: has description field`, () => {
-      const a = agents[id];
-      assert.ok(a, `Not loaded: ${id}`);
       assert.ok(
         a.meta.description && a.meta.description.length > 20,
         `${id}: missing or short description`,
       );
-    });
-
-    it(`${id}: exposes only inspection tool groups`, () => {
-      const a = agents[id];
-      assert.ok(a, `Not loaded: ${id}`);
       assert.ok(Array.isArray(a.meta.tools) && a.meta.tools.length > 0, `${id}: missing tools`);
       assert.ok(
         a.meta.tools.every(tool => ['read', 'search', 'execute'].includes(tool)),
         `${id}: unexpected tool group`,
       );
-    });
-
-    it(`${id}: references all assigned workflows in order`, () => {
       let previous = -1;
       for (const skill of SKILL_MAP[id]) {
-        const position = agents[id].body.indexOf(skill);
+        const position = a.body.indexOf(skill);
         assert.ok(position > previous, `${id}: missing or out-of-order ${skill}`);
         previous = position;
       }
-    });
-
-    it(`${id}: body is substantial (>200 chars)`, () => {
-      const a = agents[id];
-      assert.ok(a, `Not loaded: ${id}`);
       assert.ok(a.body.length > 200, `${id}: body too short (${a.body.length} chars)`);
-    });
-
-    it(`${id}: does not instruct file mutation`, () => {
-      const a = agents[id];
-      assert.ok(a, `Not loaded: ${id}`);
       assert.ok(!a.body.includes('fs.writeFile'), `${id}: contains writeFile`);
       assert.ok(!a.body.includes('git commit'), `${id}: contains git commit`);
     });

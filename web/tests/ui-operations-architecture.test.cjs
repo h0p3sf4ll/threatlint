@@ -12,6 +12,7 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const acorn = require('acorn');
+const { pageScripts, walk } = require('./helpers/acorn-walk.cjs');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 
@@ -59,23 +60,6 @@ const EARLIER = {
 const OUTSIDE_READERS = {
   ThreatlintSources: ['review-source.js', 'two-shell.js'],
 };
-
-function walk(root, visit) {
-  const ancestors = [];
-  const step = node => {
-    visit(node, ancestors);
-    ancestors.push(node);
-    for (const key of Object.keys(node)) {
-      if (key === 'loc') continue;
-      const value = node[key];
-      for (const child of Array.isArray(value) ? value : [value]) {
-        if (child && typeof child.type === 'string') step(child);
-      }
-    }
-    ancestors.pop();
-  };
-  step(root);
-}
 
 /**
  * The Threatlint namespaces a script names: { reads: name -> count, assigns: [{ name, frozen }],
@@ -131,9 +115,6 @@ function namespaces(file, source) {
   });
   return { reads, assigns, problems };
 }
-
-/** The same-origin scripts a page loads, in order. */
-const pageScripts = html => [...html.matchAll(/<script src="\/([^"]+)"/g)].map(match => match[1]);
 
 /** The problems of a set of scripts ({ file: source }) and a load order against the tables. */
 function boundaryProblems(sources, order, tables = { OWNERS, READS, EARLIER, OUTSIDE_READERS }) {

@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { inspect } = require('node:util');
+const { gitConfig: config } = require('./helpers/scm-fixture.cjs');
 const {
   createSourceManagers,
   SOURCE_MANAGER_CAPABILITIES: CAPABILITIES,
@@ -51,12 +52,6 @@ const azureRepository = (id = 'repo-id', fields = {}) => ({
   remoteUrl: `https://dev.azure.com/contoso/project-id/_git/${id}`,
   ...fields,
 });
-function config(env) {
-  const entries = [];
-  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index++)
-    entries.push([env[`GIT_CONFIG_KEY_${index}`], env[`GIT_CONFIG_VALUE_${index}`]]);
-  return new Map(entries);
-}
 function noSecret(value) {
   const serialized =
     typeof value === 'string' ? value : inspect(value, { depth: 10, showHidden: true });

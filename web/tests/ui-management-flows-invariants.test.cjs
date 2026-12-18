@@ -82,6 +82,7 @@ function page({
   visible = false,
   routes = {},
   confirmAnswer = true,
+  timers = { setTimeout, clearTimeout },
 } = {}) {
   const requests = [];
   const replaced = [];
@@ -178,8 +179,8 @@ function page({
     URL,
     URLSearchParams,
     AbortController,
-    setTimeout,
-    clearTimeout,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
     console,
   });
   const $ = id => document.getElementById(id);
@@ -1686,7 +1687,17 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
     async () => {
       const VALUES = '/api/trackers/servicenow-avit/context-values';
       const answers = [];
-      const a = await avitPage({});
+      // A recording timer: the typing pause is fired by the test, not waited for.
+      const pending = new Map();
+      let nextTimer = 0;
+      const timers = {
+        setTimeout: (callback, delay) => {
+          pending.set(++nextTimer, { callback, delay });
+          return nextTimer;
+        },
+        clearTimeout: id => pending.delete(id),
+      };
+      const a = await avitPage({}, { timers });
       a.f.profile.fetch = (original => async (url, init) => {
         if (!url.startsWith(VALUES)) return original(url, init);
         a.f.requests.push({ url, method: 'GET' });
@@ -1717,12 +1728,19 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
           `${VALUES}?field=organization&q=ac&scm=github&repository=repo`,
         ],
       );
+      const before = new Set(pending.keys());
       a.field('organization').dispatchEvent(new Event('input'));
       a.field('organization').dispatchEvent(new Event('input'));
-      await new Promise(resolve => setTimeout(resolve, 120));
+      const typed = [...pending].filter(([id]) => !before.has(id)).map(([, timer]) => timer);
+      assert.deepEqual(
+        typed.map(timer => timer.delay),
+        [250],
+        'the second keystroke restarts the one pause',
+      );
+      await settle(5);
       assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 2);
       answers.push(() => response({ error: 'down' }, { status: 502 }));
-      await new Promise(resolve => setTimeout(resolve, 260));
+      typed[0].callback();
       await settle(5);
       assert.equal(a.f.requests.filter(request => request.url.startsWith(VALUES)).length, 3);
       assert.deepEqual(list(), []);

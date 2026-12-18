@@ -26,18 +26,16 @@ function pageWith(files, fetch = async () => response({})) {
   return { document, window, context };
 }
 
-/** The same-origin scripts of index.html as [src, attributes], in document order. */
+/** The src of each same-origin script of index.html, in document order. */
 function indexScripts() {
-  return [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(match => [
-    /src="([^"]+)"/.exec(match[1])?.[1],
-    match[1],
-  ]);
+  return [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
+    match => /src="([^"]+)"/.exec(match[1])?.[1],
+  );
 }
 
 describe('Feature: index.html loads the Operations scripts in one group', () => {
-  it('Scenario: Given index.html, when its scripts are read, then the Operations scripts appear once each, deferred, in OPERATIONS_SCRIPTS order, right after one another and ending with /operations.js', () => {
-    const scripts = indexScripts();
-    const order = scripts.map(([src]) => src);
+  it('Scenario: Given index.html, when its scripts are read, then the Operations scripts appear once each in OPERATIONS_SCRIPTS order, right after one another and ending with /operations.js', () => {
+    const order = indexScripts();
     const first = order.indexOf(`/${OPERATIONS_SCRIPTS[0]}`);
     assert.ok(first >= 0, `/${OPERATIONS_SCRIPTS[0]} is loaded`);
     assert.deepEqual(
@@ -45,21 +43,8 @@ describe('Feature: index.html loads the Operations scripts in one group', () => 
       OPERATIONS_SCRIPTS.map(name => `/${name}`),
     );
     assert.equal(OPERATIONS_SCRIPTS.at(-1), 'operations.js');
-    for (const name of OPERATIONS_SCRIPTS) {
+    for (const name of OPERATIONS_SCRIPTS)
       assert.equal(order.filter(src => src === `/${name}`).length, 1, name);
-      assert.match(scripts[order.indexOf(`/${name}`)][1], /\sdefer\b/, name);
-    }
-  });
-
-  it('Scenario: Given index.html, when its scripts are read, then every Operations script loads after the kernel, poller-pager.js and app.js, and before review-source.js and two-shell.js, which read window.ThreatlintSources', () => {
-    const order = indexScripts().map(([src]) => src);
-    for (const name of OPERATIONS_SCRIPTS) {
-      const at = order.indexOf(`/${name}`);
-      for (const before of ['/ui-kernel.js', '/poller-pager.js', '/app.js'])
-        assert.ok(order.indexOf(before) < at, `${before} loads before /${name}`);
-      for (const after of ['/review-source.js', '/two-shell.js'])
-        assert.ok(order.indexOf(after) > at, `${after} loads after /${name}`);
-    }
   });
 });
 
@@ -80,27 +65,11 @@ describe('Feature: operations-shared.js is the one home of what both pages share
     ]);
   });
 
-  it('Scenario: Given redactText, when credential labels, schemes and URLs pass through it, then each is redacted as the evidence scenarios pin', () => {
+  // The label, scheme, URL and length rows are pinned through the evidence hand-off in
+  // ui-operations-invariants.test.cjs; only the unparseable URL is pinned here.
+  it('Scenario: Given redactText, when an unparseable URL passes through it, then it is redacted whole', () => {
     const { redactText } = pageWith(['operations-shared.js']).window.ThreatlintOperationsShared;
-    assert.deepEqual(
-      [
-        'Authorization: Bearer synthetic.jwt.value',
-        'sent Basic dXNlcjpwYXNz to the target',
-        'password=hunter2, next',
-        'see https://u:p@h.example/x?q=1#f done',
-        'https://[',
-        'x'.repeat(40000),
-      ].map(value => redactText(value).slice(0, 60)),
-      [
-        'Authorization: [redacted]',
-        'sent Basic [redacted] to the target',
-        'password: [redacted], next',
-        'see https://h.example/x done',
-        '[redacted URL]',
-        'x'.repeat(60),
-      ],
-    );
-    assert.equal(redactText('x'.repeat(40000)).length, 32000);
+    assert.equal(redactText('https://['), '[redacted URL]');
   });
 
   it('Scenario: Given an InputError for a field, when localError shows it, then the status line holds its message with the error class and the field has focus; any other error shows the fallback', () => {

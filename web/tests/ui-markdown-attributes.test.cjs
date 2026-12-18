@@ -2528,26 +2528,28 @@ const CONTROL_PLACES = [
 ];
 
 describe('Feature: every bidi control character in untrusted Markdown is shown as its marker', () => {
+  // Every code point but the surrogates (none of which is a bidi control), built once for both
+  // scenarios below.
+  const codes = [];
+  for (let code = 0; code <= 0x10ffff; code++) {
+    if (code < 0xd800 || code > 0xdfff) codes.push(code);
+  }
+  const chunk = list => {
+    let text = '';
+    for (let start = 0; start < list.length; start += 4096)
+      text += String.fromCodePoint(...list.slice(start, start + 4096));
+    return text;
+  };
+  const source = chunk(codes);
+
   it('Scenario: Given every code point, when the Unicode property Bidi_Control is read, then it holds exactly the twelve code points the kernel marks', () => {
-    const found = [];
-    for (let code = 0; code <= 0x10ffff; code++) {
-      if (ANY_BIDI_CONTROL.test(String.fromCodePoint(code))) found.push(code);
-    }
+    const found = [...source.matchAll(new RegExp(ANY_BIDI_CONTROL.source, 'gu'))].map(match =>
+      match[0].codePointAt(0),
+    );
     assert.deepEqual(found, BIDI_CONTROLS);
   });
 
   it('Scenario: Given a string of every code point but the surrogates, when the plain-text fallback shows it without marked and with a marked that throws, then exactly the twelve bidi control characters and the format characters RTL_FORMAT marks are replaced, each by its marker, and every other code point stays', () => {
-    const codes = [];
-    for (let code = 0; code <= 0x10ffff; code++) {
-      if (code < 0xd800 || code > 0xdfff) codes.push(code);
-    }
-    const chunk = list => {
-      let text = '';
-      for (let start = 0; start < list.length; start += 4096)
-        text += String.fromCodePoint(...list.slice(start, start + 4096));
-      return text;
-    };
-    const source = chunk(codes);
     const controls = new Set([
       ...BIDI_CONTROLS,
       ...Object.keys(RTL_FORMAT)
@@ -2798,13 +2800,9 @@ const REACH_ROWS = (() => {
 
 describe('Feature: one right-to-left letter in untrusted Markdown reaches the numbers around it', () => {
   for (const entry of ENTRIES) {
-    for (const [given, markdown, text, elements] of REACH_ROWS) {
-      it(`Residue, kept for honest text: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text with the letter as written and the row's elements, which Chromium draws with the numbers reversed`, () => {
-        const { render } = markdownPage();
-        const container = render(entry, markdown);
-        assert.equal(container.textContent, text, given);
-        assert.equal(elementsOf(container), elements, given);
-      });
+    for (const row of REACH_ROWS) {
+      it(`Residue, kept for honest text: Given ${row[0]}, when ${entry} renders it, then the page holds exactly the row's text with the letter as written and the row's elements, which Chromium draws with the numbers reversed`, () =>
+        assertRendersRow(entry, row));
     }
   }
 });
@@ -3005,6 +3003,14 @@ const DIRECTION_ROWS = [
 // element whose first strong character is Latin is drawn left to right.
 const REORDERED_TODAY = new Set();
 
+/** Renders a [given, Markdown, text, elements] row through entry and checks its text and elements. */
+function assertRendersRow(entry, [given, markdown, text, elements]) {
+  const { render } = markdownPage();
+  const container = render(entry, markdown);
+  assert.equal(container.textContent, text, given);
+  assert.equal(elementsOf(container), elements, given);
+}
+
 /** The elements below container in document order, each as tag[dir=value] when it has dir. */
 function elementsOf(container) {
   return [...container.querySelectorAll('*')]
@@ -3017,16 +3023,12 @@ function elementsOf(container) {
 
 describe('Feature: right-to-left marks, embeddings and isolates are shown as markers, and dir="rtl" becomes auto, so no Latin-only text is drawn reordered', () => {
   for (const entry of ENTRIES) {
-    for (const [given, markdown, text, elements] of DIRECTION_ROWS) {
+    for (const row of DIRECTION_ROWS) {
+      const [given] = row;
       const title = REORDERED_TODAY.has(given)
         ? `Defect, pinned as it is today: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text and the row's elements with their dir values, although Chromium draws it in another order`
         : `Scenario: Given ${given}, when ${entry} renders it, then the page holds exactly the row's text and the row's elements with their dir values, which Chromium draws as written`;
-      it(title, () => {
-        const { render } = markdownPage();
-        const container = render(entry, markdown);
-        assert.equal(container.textContent, text, given);
-        assert.equal(elementsOf(container), elements, given);
-      });
+      it(title, () => assertRendersRow(entry, row));
     }
   }
 });
