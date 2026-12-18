@@ -118,7 +118,10 @@
   };
   const GITLAB_GROUP = /^[a-z0-9_][a-z0-9_.-]*(?:\/[a-z0-9_][a-z0-9_.-]*){0,19}$/i;
   function providerMark(provider) {
-    const [label, variant] = PROVIDER_MARKS[provider] || PROVIDER_MARKS['azure-devops'];
+    // A GitHub Enterprise session, started from a saved Integrations connection, wears the GitHub mark.
+    const [label, variant] =
+      PROVIDER_MARKS[/^github-enterprise-/.test(provider) ? 'github' : provider] ||
+      PROVIDER_MARKS['azure-devops'];
     return el('span', `scm-provider-mark${variant}`, label);
   }
   const HTTPS_SERVER_URL = /^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i;

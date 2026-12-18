@@ -198,6 +198,8 @@ async function startWorkbench() {
     workbench.server.once('error', reject);
     workbench.server.listen(0, '127.0.0.1', resolve);
   });
+  // The start's sealing pass (seal-at-start.cjs), after listen; the CLI part runs in the background.
+  void require('../lib/seal-at-start.cjs').sealSecretsAtStart().cli;
   origin = `http://127.0.0.1:${workbench.server.address().port}`;
 }
 

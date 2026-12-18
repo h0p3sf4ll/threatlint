@@ -367,7 +367,7 @@ function createWebApp(options = {}) {
     secure,
   });
   // Organization management routes share their own verified tenant scope, before personal-worker proxying.
-  registerGatewayManagement(app, {
+  const gatewayManagement = registerGatewayManagement(app, {
     scopeDirectory: req => access.scopeDirectory(req.threatlintSession.user),
     userForRequest: req => req.threatlintSession.user,
     workers,
@@ -384,6 +384,9 @@ function createWebApp(options = {}) {
     allowed,
     origin,
     securityHeaders: { ...securityHeaders, ...transportSecurity },
+    // Review and scanner sets started from the page arrive over the WebSocket, which skips the
+    // management middleware: the worker is handed the organization's source-control connections first.
+    beforeUpgrade: req => gatewayManagement.handScm(req),
   });
   app.use(forward);
   app.use((error, _req, res, _next) => {

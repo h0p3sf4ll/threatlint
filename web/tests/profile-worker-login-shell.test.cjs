@@ -28,8 +28,8 @@ function temporaryFolder(t, prefix) {
 }
 
 /**
- * The child program: the real worker entry, with server.js and lib/system-env.cjs replaced (for
- * the worker's own requires only) by fakes that record what the entry asks of them, in order.
+ * The child program: the real worker entry, with server.js, lib/system-env.cjs and lib/seal-at-start.cjs
+ * replaced (for the worker's own requires only) by fakes that record what the entry asks of them, in order.
  */
 function harness() {
   const real = file => JSON.stringify(fs.realpathSync(file));
@@ -39,6 +39,7 @@ function harness() {
     `const WORKER = ${real(WORKER)};`,
     `const SERVER = ${real(path.join(WEB, 'server.js'))};`,
     `const SYSTEM_ENV = ${real(path.join(WEB, 'lib', 'system-env.cjs'))};`,
+    `const SEAL_AT_START = ${real(path.join(WEB, 'lib', 'seal-at-start.cjs'))};`,
     'const events = [];',
     'const systemEnv = {',
     '  extendPath(env, platform, options) {',
@@ -46,6 +47,9 @@ function harness() {
     '    return env.PATH;',
     '  },',
     "  prepareProcess() { events.push({ event: 'prepareProcess' }); },",
+    '};',
+    'const sealAtStart = {',
+    "  sealSecretsAtStart() { events.push({ event: 'seal secrets' }); return { sealed: [], cli: Promise.resolve(0) }; },",
     '};',
     'const workbench = {',
     "  server: { listen(port, host, done) { events.push({ event: 'listen' }); done(); }, address: () => ({ port: 1 }) },",
@@ -57,6 +61,7 @@ function harness() {
     '    const file = Module._resolveFilename(request, parent, isMain);',
     "    if (file === SERVER) { events.push({ event: 'require server.js' }); return workbench; }",
     '    if (file === SYSTEM_ENV) return systemEnv;',
+    '    if (file === SEAL_AT_START) return sealAtStart;',
     '  }',
     '  return load.apply(this, arguments);',
     '};',
@@ -66,7 +71,7 @@ function harness() {
 }
 
 describe('Feature: a profile worker starts no login shell', () => {
-  it('Scenario: Given the worker entry with fake server.js and system-env modules when it boots then it extends PATH without the login shell before it loads server.js', t => {
+  it('Scenario: Given the worker entry with fake server.js, system-env and seal-at-start modules when it boots then it extends PATH without the login shell before it loads server.js, and seals secrets after listen', t => {
     const dir = temporaryFolder(t, 'threatlint-worker-entry-');
     const home = path.join(dir, 'home');
     fs.mkdirSync(home);
@@ -97,6 +102,7 @@ describe('Feature: a profile worker starts no login shell', () => {
       },
       { event: 'require server.js' },
       { event: 'listen' },
+      { event: 'seal secrets' },
     ]);
   });
 

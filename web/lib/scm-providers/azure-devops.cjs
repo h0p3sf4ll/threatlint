@@ -186,7 +186,8 @@ const azureAdapter = {
     );
     return arrayBody(data, 'value').find(ref => ref?.name === `refs/heads/${branch}`)?.objectId;
   },
-  collectorFields: () => ({}),
+  // An Entra session's token is sent as Bearer, a PAT as Basic: the fleet collector needs to know which.
+  collectorFields: connection => (connection.tokenType === 'bearer' ? { tokenType: 'bearer' } : {}),
   tokenTypes: Object.freeze(['bearer']),
   refresh: Object.freeze({
     canRefresh: connection => connection.tokenType === 'bearer',

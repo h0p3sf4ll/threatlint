@@ -69,6 +69,10 @@ function relayedHeaders(reply, securityHeaders) {
  * only the worker's HANDSHAKE_HEADERS.
  * An HTTP reply is relayed through relayedHeaders. allowed(req) is the gateway's origin guard, origin
  * its own URL, and securityHeaders the headers its first middleware sets ({ name: value }).
+ * beforeUpgrade(req), when given, runs once an upgrade is admitted after the lease, with
+ * req.threatlintSession set, before the worker is reached: a WebSocket bypasses the express middleware,
+ * so this is where the gateway hands the worker what the runs started over it need (management.handScm).
+ * It must never throw.
  */
 function createWorkerProxy({
   workers,
@@ -78,6 +82,7 @@ function createWorkerProxy({
   allowed,
   origin,
   securityHeaders,
+  beforeUpgrade,
 }) {
   function workerHeaders(req, worker) {
     const headers = {
@@ -207,6 +212,11 @@ function createWorkerProxy({
       if (!access.permissionsFor(currentSession.user).permissions.review) {
         lease.release();
         return reject('403 Forbidden');
+      }
+      if (beforeUpgrade) {
+        req.threatlintSession = currentSession;
+        await beforeUpgrade(req);
+        if (socket.destroyed) return lease.release();
       }
       const request = http.request({
         hostname: '127.0.0.1',

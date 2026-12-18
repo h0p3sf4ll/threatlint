@@ -784,7 +784,8 @@ describe('Feature: the gateway origin guard admits only its own origin', () => {
       assert.equal(await rawUpgrade(gateway.origin, crossSiteUpgrade), 403);
       assert.equal(gateway.seen.acquired, 0);
       assert.equal(await rawUpgrade(gateway.origin, { ...cookie, Origin: gateway.origin }), 101);
-      assert.equal(gateway.seen.acquired, 1);
+      // The upgrade's own lease, then the source-control hand-off (management.handScm) before it is proxied.
+      assert.equal(gateway.seen.acquired, 2);
     },
   );
 });

@@ -51,11 +51,18 @@ async function main() {
       resolve,
     ),
   );
+  // The start's sealing pass (seal-at-start.cjs), after listen. Its background CLI run stops when the
+  // worker closes, so no `threatlint setup --seal-secrets` outlives the worker.
+  const sealing = new AbortController();
+  void require('./lib/seal-at-start.cjs').sealSecretsAtStart({
+    runCli: args => require('./lib/python-cli.cjs').runCli(args, { signal: sealing.signal }),
+  }).cli;
   process.send?.({ type: 'ready', port: workbench.server.address().port });
   let closing = false;
   async function close() {
     if (closing) return;
     closing = true;
+    sealing.abort();
     await workbench.close();
     process.exit(0);
   }

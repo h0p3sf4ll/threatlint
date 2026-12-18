@@ -297,6 +297,12 @@ async function startMain(
         state.cachesCleared = target;
       },
     },
+    '../lib/seal-at-start.cjs': {
+      sealSecretsAtStart: () => {
+        state.events.push('sealSecrets');
+        return { sealed: [], cli: Promise.resolve(0) };
+      },
+    },
     '../server.js': {
       get createWorkbench() {
         state.events.push('require:server');
@@ -565,10 +571,15 @@ describe('Feature: desktop default-session lockdown', () => {
 describe('Feature: desktop Workbench boot order', () => {
   it(
     'Scenario: Given startup when the server starts' +
-      ' then it binds 127.0.0.1 on an ephemeral port',
+      ' then it binds 127.0.0.1 on an ephemeral port and then seals secrets at rest once',
     async t => {
       const { state } = await started(t);
       assert.deepEqual(state.listen, [[0, '127.0.0.1']]);
+      // The start's sealing pass runs once, after listen.
+      assert.deepEqual(
+        state.events.filter(event => event === 'listen' || event === 'sealSecrets'),
+        ['listen', 'sealSecrets'],
+      );
       assert.equal(state.loaded[0], `http://127.0.0.1:${PORT}`);
     },
   );
