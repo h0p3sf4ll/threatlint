@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ServiceNow AVIT as a pull-only Issue-management source. Its contract is documented above the ADAPTERS
+ * ServiceNow AVR (AVIT records) as a pull-only Issue-management source. Its contract is documented above the ADAPTERS
  * table in ./registry.cjs. Its credential lives in the current profile's ServiceNow Settings and its
  * pages come from the injected serviceNowPage (servicenow.cjs, required lazily), never through the
  * tracker transport, so its host policy allows nothing there and it never calls ctx.request. Reads,
@@ -35,7 +35,7 @@ const serviceNowAvitAdapter = {
   kind: 'tracker',
   descriptor: {
     id: 'servicenow-avit',
-    label: 'ServiceNow AVIT',
+    label: 'ServiceNow AVR',
     kind: 'tracker',
     credentialSource: 'servicenow-settings',
     pullOnly: true,
@@ -56,7 +56,7 @@ const serviceNowAvitAdapter = {
   refusals: {
     getIssue: 'Use Pull issues to refresh ServiceNow AVIT records',
     testConnection: 'Check the current profile’s ServiceNow connection in Settings',
-    createIssue: 'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
+    createIssue: 'ServiceNow AVR is a read-only issue source; use the dedicated AVIT workflow',
     closeIssue: 'Use the dedicated AVIT review workflow to update ServiceNow',
   },
   // The instance is validated when the store loads a saved descriptor and when serviceNowConnection

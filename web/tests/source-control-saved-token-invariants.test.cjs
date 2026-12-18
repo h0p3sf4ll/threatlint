@@ -36,7 +36,6 @@ describe('Feature: Saved-token CLI commands own their providers', () => {
       });
       const rows = await routes.facade.list();
       assert.deepEqual(statusCommands(routes.commands), [
-        'ado status --json',
         'bitbucket status --json',
         'gitlab status --json',
       ]);
@@ -293,7 +292,6 @@ describe('Feature: Saved-token status rows are parsed per provider', () => {
       });
       const rows = await routes.facade.list();
       assert.deepEqual(statusCommands(routes.commands), [
-        'ado status --json',
         'bitbucket status --json',
         'gitlab status --json',
       ]);
@@ -363,14 +361,14 @@ describe('Feature: One saved-token table keyed by CLI command', () => {
 
   it(
     'Scenario: Given no saved logins, when listing, then each command in the table runs its ' +
-      'status once, in table order, after the Azure DevOps status',
+      'status once, in table order, and Azure DevOps is never read from the CLI',
     async t => {
       const routes = savedTokenRoutes(t, {});
       await routes.facade.list();
-      assert.deepEqual(statusCommands(routes.commands), [
-        'ado status --json',
-        ...Object.keys(SAVED_TOKEN_COMMANDS).map(command => `${command} status --json`),
-      ]);
+      assert.deepEqual(
+        statusCommands(routes.commands),
+        Object.keys(SAVED_TOKEN_COMMANDS).map(command => `${command} status --json`),
+      );
       assert.deepEqual(Object.keys(SAVED_TOKEN_COMMANDS), ['bitbucket', 'gitlab']);
     },
   );
@@ -396,7 +394,6 @@ describe('Feature: One saved-token table keyed by CLI command', () => {
       });
       const rows = await routes.facade.list();
       assert.deepEqual(statusCommands(routes.commands), [
-        'ado status --json',
         'bitbucket status --json',
         'gitlab status --json',
         'gitea status --json',
@@ -475,12 +472,21 @@ describe('Feature: A saved-token command or provider sources.cjs does not know f
 describe('Feature: Managed source activation forwards only provider, token and organization', () => {
   it(
     'Scenario: Given the managed integration catalog, when its scm kinds are listed, then they ' +
-      'are github and azure-devops only, the providers whose connect needs no base URL',
+      'are the eight source-control providers in registry order',
     () => {
       const { PROVIDERS } = require('../lib/issue-trackers.cjs');
       assert.deepEqual(
         PROVIDERS.filter(item => item.kind === 'scm').map(item => item.id),
-        ['github', 'azure-devops'],
+        [
+          'github',
+          'github-enterprise-cloud',
+          'github-enterprise-server',
+          'github-app',
+          'azure-devops',
+          'gitlab',
+          'bitbucket',
+          'bitbucket-server',
+        ],
       );
     },
   );

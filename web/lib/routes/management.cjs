@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('node:fs');
 const { HttpError } = require('../http.cjs');
 const trackers = require('../issue-trackers.cjs');
 const {
@@ -8,17 +9,56 @@ const {
   publicFinding,
   MAX_FINDINGS,
   DESTINATION_FIELDS,
-  TOKEN_BINDING_FIELDS,
+  SECRET_BINDING,
+  SECRET_COLUMNS,
 } = require('../integration-management.cjs');
 const { hasFpEvidence, structure } = require('../finding-disposition.cjs');
 const { secretFromBody } = require('../secret-source.cjs');
+const { privateHostsAllowed } = require('../pinned-https.cjs');
+const { activationInput, activationAuth } = require('../connection-activation.cjs');
+const { clearEntraTokens } = require('../entra-signin.cjs');
+const githubApp = require('../github-app.cjs');
 
-/** The fields whose change sends a connection somewhere new, so Connect will not reuse its saved token. */
-const REBIND_FIELDS = Object.freeze([...new Set([...DESTINATION_FIELDS, ...TOKEN_BINDING_FIELDS])]);
-const NEW_DESTINATION_TOKEN =
-  'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.';
-/** Holds a Parameter Store token's place in Connect's first check, before the reference is read. */
-const PENDING_REFERENCE = 'parameter-store-reference';
+/**
+ * Per secret, the fields whose change sends a connection somewhere new or signs in as someone else, so
+ * Connect will not reuse the saved secret: the ticket destination and the secret's own binding.
+ */
+const REBIND = Object.freeze(
+  Object.fromEntries(
+    Object.keys(SECRET_COLUMNS).map(name => [
+      name,
+      Object.freeze([...new Set([...DESTINATION_FIELDS, ...SECRET_BINDING[name]])]),
+    ]),
+  ),
+);
+const NEW_DESTINATION = Object.freeze({
+  token:
+    'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.',
+  password:
+    'Enter the password again, or choose its Parameter Store reference, to sign in to a new destination or as another user.',
+  privateKey:
+    'Upload the private key again, or choose its Parameter Store reference, to connect to a new destination.',
+});
+const PEM_FILE_LIMIT = 16 * 1024;
+const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
+
+/** The organization names `threatlint ado status --json` lists; nothing else of its answer is kept. */
+function cliOrganizations(stdout) {
+  let value;
+  try {
+    value = JSON.parse(String(stdout || '').trim());
+  } catch {
+    return [];
+  }
+  const listed = Array.isArray(value?.organizations) ? value.organizations : [];
+  return [
+    ...new Set(
+      listed
+        .map(item => item?.name)
+        .filter(name => typeof name === 'string' && ORGANIZATION.test(name)),
+    ),
+  ];
+}
 
 function originalReference(body) {
   const references = [];
@@ -37,7 +77,13 @@ function originalReference(body) {
 function registerManagementRoutes(app, options = {}) {
   const stores = new Map(),
     integrations = options.integrations || {};
-  const adapter = { fetchImpl: integrations.fetchImpl };
+  // Every provider request: the test seams, and the private-network policy of a server a user typed
+  // (allowed on desktop and local installs; on the hosted gateway only when the operator allows it).
+  const network = {
+    fetchImpl: integrations.fetchImpl,
+    lookup: integrations.lookup,
+    allowPrivate: privateHostsAllowed({ hosted: options.hosted === true }),
+  };
   // The gateway (options.hosted) has no AWS session, so a Parameter Store reference is refused there.
   const secrets = { hosted: options.hosted === true, readParameters: integrations.readParameters };
   const actor = req => (options.actor ? options.actor(req) : 'local');
@@ -177,7 +223,7 @@ function registerManagementRoutes(app, options = {}) {
       sources.push({
         id: 'servicenow-avit',
         provider: 'servicenow-avit',
-        name: 'ServiceNow AVIT (current profile)',
+        name: 'ServiceNow AVR (current profile)',
         kind: 'tracker',
         credentialSource: 'servicenow-settings',
         pullOnly: true,
@@ -237,7 +283,7 @@ function registerManagementRoutes(app, options = {}) {
             const page = await trackers.pullIssues(connection, {
               filters,
               position,
-              ...adapter,
+              ...network,
               signal,
               serviceNowPage: async (selected, input) => serviceNowPage(req, selected, input),
             });
@@ -297,6 +343,15 @@ function registerManagementRoutes(app, options = {}) {
       }),
     ),
   );
+  /** Tests the candidate with its provider, then saves and audits it; returns the saved row. */
+  async function connectRow(req, store, input, candidate, action) {
+    await trackers.testConnection(candidate, network);
+    return store.transaction(() => {
+      const saved = store.upsert(input);
+      store.audit(actor(req), action, saved.id);
+      return saved;
+    });
+  }
   // Connect: the candidate is tested with its provider before anything is saved. A failed test
   // answers the provider's fixed error and leaves the registry as it was.
   app.post(
@@ -306,47 +361,215 @@ function registerManagementRoutes(app, options = {}) {
         const body = req.body;
         if (!body || typeof body !== 'object' || Array.isArray(body))
           throw new HttpError('Enter connection settings');
-        const { tokenParameter: reference, ...raw } = body;
-        const typed = typeof raw.token === 'string' && raw.token.trim() !== '',
-          referenced = reference !== undefined && reference !== null;
-        // The store's refusals (connection limit, provider change, ticket-history destination lock) run
-        // before AWS or the provider is asked. A reference is not read yet, so its token's place is held
-        // by a stand-in that only passes the shape check; the read value is validated again below.
-        const { previous, candidate: checked } = store.checkUpsert(
-          typed || !referenced
-            ? { ...raw, token: typed ? raw.token : undefined }
-            : { ...raw, token: PENDING_REFERENCE },
+        const raw = { ...body };
+        const referenced = new Set();
+        for (const name of Object.keys(SECRET_COLUMNS)) {
+          const reference = raw[`${name}Parameter`];
+          delete raw[`${name}Parameter`];
+          const typed = typeof raw[name] === 'string' && raw[name].trim() !== '';
+          if (!typed && reference !== undefined && reference !== null) referenced.add(name);
+        }
+        // The store's refusals (connection limit, provider change, duplicate organization, ticket-history
+        // destination lock) run before AWS or the provider is asked. A reference is not read yet, so its
+        // secret's place is held unchecked; the read value is validated again below.
+        const { previous, candidate: checked } = store.checkUpsert(raw, {
+          pending: [...referenced],
+        });
+        const shown = trackers
+          .descriptorFor(checked.provider)
+          .secrets.filter(
+            secret => !secret.showWhen || checked[secret.showWhen.field] === secret.showWhen.equals,
+          )
+          .map(secret => secret.name);
+        if ([...referenced].some(name => !shown.includes(name)))
+          throw new HttpError(trackers.HIDDEN_SECRET);
+        // A saved secret stays with the destination and sign-in it was saved for: changing one needs it again.
+        for (const name of shown) {
+          const kept =
+            previous &&
+            !referenced.has(name) &&
+            !(typeof raw[name] === 'string' && raw[name].trim());
+          if (
+            kept &&
+            REBIND[name].some(field => (checked[field] || '') !== (previous[field] || ''))
+          )
+            throw new HttpError(NEW_DESTINATION[name]);
+        }
+        // A blank secret with no reference keeps the saved one when editing (validateConnection).
+        const input = { ...raw };
+        for (const name of shown) {
+          const secret = await secretFromBody(body, name, secrets);
+          input[name] = secret === null ? undefined : secret;
+        }
+        const { candidate } = store.checkUpsert(input);
+        const value = await connectRow(req, store, input, candidate, 'connection.connected');
+        return { connection: publicConnection(value), connections: store.listConnections() };
+      }),
+    ),
+  );
+  /*
+   * Import, on a local Workbench only (hosted and profile workers have no user-owned CLI settings): GET lists
+   * what the CLI saved that has no connection yet, by name only; POST tests and saves each item. Secrets are
+   * read over a pipe or from the user's key file, held only to test and seal them, and never returned. The
+   * CLI keeps its own copy: nothing is logged out or deleted.
+   */
+  const cli = (...args) =>
+    (integrations.threatlintCli || require('../python-cli.cjs').runCli)(...args);
+  const IMPORTS = Object.freeze({
+    __proto__: null,
+    ado: {
+      async items(store) {
+        const status = await cli(['ado', 'status', '--json']);
+        if (status.code !== 0)
+          throw new HttpError('Azure DevOps settings saved by the CLI could not be read.', 503);
+        const connected = new Set(
+          store
+            .liveConnections()
+            .filter(item => item.provider === 'azure-devops')
+            .map(item => String(item.organization || '').toLowerCase()),
         );
-        // A saved token stays with the destination it was saved for: changing one needs a new token.
-        if (
-          previous &&
-          !typed &&
-          !referenced &&
-          REBIND_FIELDS.some(field => (checked[field] || '') !== (previous[field] || ''))
-        )
-          throw new HttpError(NEW_DESTINATION_TOKEN);
-        // A blank token with no reference keeps the saved one when editing (validateConnection).
-        const token = await secretFromBody(body, 'token', secrets);
-        const input = token === null ? { ...raw, token: undefined } : { ...raw, token };
-        const candidate = token === null ? checked : store.checkUpsert(input).candidate;
-        await trackers.testConnection(candidate, adapter);
+        return cliOrganizations(status.stdout).filter(name => !connected.has(name.toLowerCase()));
+      },
+      async run(req, store) {
+        const organizations = await this.items(store);
+        if (!organizations.length)
+          throw new HttpError('These Azure DevOps organizations are already in Integrations', 409);
+        const imported = [],
+          failed = [];
+        for (const organization of organizations) {
+          try {
+            const token = await cli(['ado', 'token', '--organization', organization]);
+            if (token.code !== 0 || !token.stdout.trim())
+              throw new HttpError('The PAT the CLI saved could not be read');
+            const input = {
+              provider: 'azure-devops',
+              kind: 'scm',
+              name: `Azure DevOps · ${organization}`,
+              organization,
+              signIn: 'pat',
+              token: token.stdout.trim(),
+            };
+            const { candidate } = store.checkUpsert(input);
+            await connectRow(req, store, input, candidate, 'connection.imported');
+            imported.push(organization);
+          } catch (error) {
+            failed.push({
+              organization,
+              reason:
+                error instanceof HttpError ? error.message : 'The connection could not be imported',
+            });
+          }
+        }
+        return { imported, failed };
+      },
+    },
+    'github-app': {
+      config() {
+        const config = githubApp.readConfig();
+        // A key from THREATLINT_GITHUB_APP_PRIVATE_KEY is never saved: environment secrets stay where they are.
+        return config && config.privateKeyFile && !config.privateKeyEnvironment ? config : null;
+      },
+      input(config) {
+        return {
+          provider: 'github-app',
+          kind: 'scm',
+          name: `GitHub App ${config.appId}`,
+          appId: config.appId,
+          installationId: config.installationId,
+          baseUrl: config.apiUrl,
+        };
+      },
+      duplicate(store, candidate) {
+        return store
+          .liveConnections()
+          .some(
+            item =>
+              item.provider === 'github-app' &&
+              item.appId === candidate.appId &&
+              item.installationId === candidate.installationId &&
+              (item.baseUrl || '') === (candidate.baseUrl || ''),
+          );
+      },
+      async items(store) {
+        const config = this.config();
+        if (!config) return [];
+        let candidate;
+        try {
+          candidate = store.checkUpsert(this.input(config), { pending: ['privateKey'] }).candidate;
+        } catch {
+          return [];
+        }
+        return this.duplicate(store, candidate) ? [] : [`GitHub App ${config.appId}`];
+      },
+      async run(req, store) {
+        const saved = githubApp.readConfig();
+        if (saved?.privateKeyEnvironment)
+          throw new HttpError(
+            'This GitHub App key comes from THREATLINT_GITHUB_APP_PRIVATE_KEY, which is never saved. Add the App with its .pem file instead.',
+          );
+        const config = this.config();
+        if (!config) throw new HttpError('No GitHub App is saved for the CLI', 404);
+        let privateKey;
+        try {
+          if (fs.statSync(config.privateKeyFile).size > PEM_FILE_LIMIT)
+            throw new Error('Too large');
+          privateKey = fs.readFileSync(config.privateKeyFile, 'utf8');
+        } catch {
+          throw new HttpError("The GitHub App's private key file could not be read");
+        }
+        const input = { ...this.input(config), privateKey };
+        const { candidate } = store.checkUpsert(input);
+        if (this.duplicate(store, candidate))
+          throw new HttpError('This App is already in Integrations', 409);
+        await connectRow(req, store, input, candidate, 'connection.imported');
+        return { imported: [input.name], failed: [] };
+      },
+    },
+  });
+  function importSource(req) {
+    const source = IMPORTS[req.params.source];
+    if (!source || options.hosted === true || process.env.THREATLINT_PROFILE_WORKER === '1')
+      throw new HttpError('Not found', 404);
+    return source;
+  }
+  app.get(
+    '/api/management/connections/import/:source',
+    route(async (req, store) => ({ items: await importSource(req).items(store) })),
+  );
+  app.post(
+    '/api/management/connections/import/:source',
+    route((req, store) =>
+      store.mutate(async () => {
+        const result = await importSource(req).run(req, store);
+        return { ...result, connections: store.listConnections() };
+      }),
+    ),
+  );
+  app.post(
+    '/api/management/connections/:id/default',
+    route((req, store) =>
+      store.mutate(async () => {
         const value = store.transaction(() => {
-          const saved = store.upsert(input);
-          store.audit(actor(req), 'connection.connected', saved.id);
+          const saved = store.setDefault(req.params.id);
+          store.audit(actor(req), 'connection.default', saved.id);
           return saved;
         });
         return { connection: publicConnection(value), connections: store.listConnections() };
       }),
     ),
   );
+  // Soft delete: the row stays for its history, without its secrets; tokens minted from it are forgotten.
   app.delete(
     '/api/management/connections/:id',
     route((req, store) =>
       store.mutate(async () => {
-        store.transaction(() => {
-          store.remove(req.params.id);
+        const removed = store.transaction(() => {
+          const value = store.remove(req.params.id);
           store.audit(actor(req), 'connection.removed', req.params.id);
+          return value;
         });
+        clearEntraTokens(removed.id);
+        if (removed.provider === 'github-app') githubApp.clearInstallationTokens(removed);
         return { ok: true, connections: store.listConnections() };
       }),
     ),
@@ -356,25 +579,29 @@ function registerManagementRoutes(app, options = {}) {
     route((req, store) =>
       store.mutate(async () => {
         const connection = store.connection(req.params.id, { enabled: false });
-        const result = await trackers.testConnection(connection, adapter);
+        const result = await trackers.testConnection(connection, network);
         store.audit(actor(req), 'connection.tested', connection.id);
         store.save();
         return result;
       }),
     ),
   );
+  // A member activates a source into their own session. Only a derived short-lived token (Entra, GitHub
+  // App) or the row's own token leaves this process; a password or private key never does.
   app.post(
     '/api/management/connections/:id/activate',
     route((req, store) =>
       store.mutate(async () => {
-        const connection = store.connection(req.params.id, { kind: 'scm' });
+        const id = req.params.id;
+        const connection = store.connection(id, { kind: 'scm' });
         if (typeof options.activateSource !== 'function')
           throw new HttpError('Source activation is unavailable in this runtime', 503);
-        const activated = await options.activateSource(req, {
-          provider: connection.provider,
-          token: connection.token,
-          ...(connection.organization ? { organization: connection.organization } : {}),
-        });
+        const auth = activationAuth(network);
+        const activated = await options.activateSource(
+          req,
+          await activationInput(connection, auth),
+          { renew: () => activationInput(store.connection(id, { kind: 'scm' }), auth) },
+        );
         store.audit(actor(req), 'source.activated', connection.id);
         store.save();
         return { ok: true, connection: activated.connection || activated };
@@ -403,7 +630,7 @@ function registerManagementRoutes(app, options = {}) {
           imported = [];
         for (const id of ids) {
           try {
-            const issue = await trackers.getIssue(connection, id, adapter);
+            const issue = await trackers.getIssue(connection, id, network);
             // Recover an uncertain create only when its provider body contains the exact saved operation reference.
             const operation = store.state.operations.find(
               item =>
@@ -495,7 +722,7 @@ function registerManagementRoutes(app, options = {}) {
             connection,
             { title: finding.title, body },
             {
-              ...adapter,
+              ...network,
               onCreated: externalId => {
                 operation.externalId = externalId;
                 store.save();
@@ -572,7 +799,7 @@ function registerManagementRoutes(app, options = {}) {
               publicFinding(
                 store.putFinding(
                   connection,
-                  await trackers.getIssue(connection, row.externalId, adapter),
+                  await trackers.getIssue(connection, row.externalId, network),
                 ),
               ),
             );
@@ -645,7 +872,7 @@ function registerManagementRoutes(app, options = {}) {
           .slice(0, 60_000);
         try {
           const issue = await trackers.closeIssue(connection, row.externalId, note, {
-            ...adapter,
+            ...network,
             onClosed: () => {
               row.closureAcknowledgement = {
                 reportId: report.id,

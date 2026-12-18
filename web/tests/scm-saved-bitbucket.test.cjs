@@ -10,12 +10,6 @@ describe('Saved Bitbucket tokens', () => {
   before(async () => {
     const threatlintCli = async args => {
       const command = args.join(' ');
-      if (command === 'ado status --json')
-        return {
-          code: 0,
-          stdout: JSON.stringify({ hasPat: false, organizations: [], serviceAccount: {} }),
-          stderr: '',
-        };
       if (command === 'bitbucket status --json')
         return {
           code: 0,

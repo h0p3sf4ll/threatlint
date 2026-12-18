@@ -9,6 +9,9 @@
  *   const rows = await routes.facade.list();
  *   routes.commands  // every CLI argv, joined with spaces, in call order
  *   routes.connects  // every scm.connect input, tokens included, in call order
+ *
+ * options.managedSources yields Integrations rows; options.connect(input) answers scm.connect (default: refused),
+ * and a session it returns is listed until disconnected.
  */
 
 const fs = require('node:fs');
@@ -54,24 +57,27 @@ function savedTokenRoutes(t, options = {}) {
   const cli = async args => {
     const command = args.join(' ');
     commands.push(command);
-    if (command === 'ado status --json')
-      return {
-        code: 0,
-        stdout: JSON.stringify({ organizations: [], serviceAccount: {} }),
-        stderr: '',
-      };
     if (args[1] === 'status' && Object.hasOwn(status, args[0]))
       return { code: 0, stdout: JSON.stringify({ targets: status[args[0]] }), stderr: '' };
     if (Object.hasOwn(tokens, command)) return { code: 0, stdout: tokens[command], stderr: '' };
     return { code: 1, stdout: '', stderr: 'ERROR: none' };
   };
+  const sessions = [];
   const scm = {
-    list: () => [],
+    list: () => [...sessions],
     connect: async input => {
       connects.push(input);
-      throw Object.assign(new Error('synthetic refusal'), { code: 'SCM_PROVIDER_FAILED' });
+      if (!options.connect)
+        throw Object.assign(new Error('synthetic refusal'), { code: 'SCM_PROVIDER_FAILED' });
+      const session = await options.connect(input);
+      sessions.push(session);
+      return session;
     },
-    disconnect: () => true,
+    disconnect: id => {
+      const index = sessions.findIndex(item => item.id === id);
+      if (index >= 0) sessions.splice(index, 1);
+      return true;
+    },
   };
   const routes = [];
   const app = {};
@@ -82,12 +88,11 @@ function savedTokenRoutes(t, options = {}) {
       throw new Error('no GitHub App in this test');
     },
     clearTokens() {},
-    publicStatus: () => ({ configured: false }),
   };
   const facade = registerSourceRoutes(app, {
     store: {},
     scm,
-    integrations: { threatlintCli: cli, githubApp },
+    integrations: { threatlintCli: cli, githubApp, managedSources: options.managedSources },
   });
   return { facade, commands, connects, routes };
 }

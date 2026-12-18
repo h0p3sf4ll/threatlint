@@ -37,12 +37,6 @@ describe('Saved GitLab instances', () => {
     const threatlintCli = async args => {
       const command = args.join(' ');
       commands.push(command);
-      if (command === 'ado status --json')
-        return {
-          code: 0,
-          stdout: JSON.stringify({ hasPat: false, organizations: [], serviceAccount: {} }),
-          stderr: '',
-        };
       if (command === 'bitbucket status --json')
         return { code: 2, stdout: '', stderr: 'invalid choice' };
       if (command === 'gitlab status --json')
@@ -138,12 +132,6 @@ describe('Saved GitLab instances with an older CLI', () => {
   before(async () => {
     const threatlintCli = async args => {
       const command = args.join(' ');
-      if (command === 'ado status --json')
-        return {
-          code: 0,
-          stdout: JSON.stringify({ hasPat: false, organizations: [], serviceAccount: {} }),
-          stderr: '',
-        };
       if (args[0] === 'gitlab') throw new Error('invalid choice: gitlab');
       if (command === 'bitbucket status --json')
         return { code: 0, stdout: JSON.stringify({ targets: [] }), stderr: '' };

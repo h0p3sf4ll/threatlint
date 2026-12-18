@@ -109,11 +109,8 @@ it('scopes shared state by stable organization identity and keeps personal ident
 
 it('covers existing settings, integration writes and reviews with route-specific permissions', () => {
   for (const route of [
-    '/api/github/settings',
     '/api/servicenow/settings',
     '/api/semgrep/settings',
-    '/api/ado/settings/test-org',
-    '/api/ado/service-account',
     '/api/issue-trackers/github/settings',
     '/api/issue-trackers/jira/settings/',
     '/API/ISSUE-TRACKERS/AZURE-DEVOPS/SETTINGS',
@@ -122,7 +119,9 @@ it('covers existing settings, integration writes and reviews with route-specific
     '/api/management/connections/one',
     '/api/management/connections/one/test',
     '/api/management/connections/connect',
-    '/API/GITHUB/SETTINGS',
+    '/api/management/connections/one/default',
+    '/api/management/connections/import/ado',
+    '/API/SERVICENOW/SETTINGS',
   ]) {
     assert.equal(requiredPermission('POST', route), 'manageSettings', route);
     assert.equal(requiredPermission('GET', route), 'read', route);
@@ -144,6 +143,9 @@ it('covers existing settings, integration writes and reviews with route-specific
   assert.equal(requiredPermission('POST', '/api/access/members'), 'manageMembers');
   assert.equal(requiredPermission('POST', '/api/management/findings/create'), 'manageFindings');
   assert.equal(requiredPermission('POST', '/api/management/connections/one/activate'), 'review');
+  // The CLI's Azure DevOps and GitHub App settings routes are gone; their paths are no longer settings.
+  for (const route of ['/api/ado/settings', '/api/ado/service-account', '/api/github/settings'])
+    assert.equal(requiredPermission('POST', route), 'review', route);
   assert.equal(requiredPermission('POST', '/api/session/local'), 'review');
   assert.equal(requiredPermission('POST', '/api/runtime/scans'), 'review');
   assert.equal(requiredPermission('DELETE', '/api/session/one/reports/two'), 'review');

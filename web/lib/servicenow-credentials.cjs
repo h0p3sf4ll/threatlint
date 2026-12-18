@@ -86,7 +86,7 @@ function missingCredentialsRemedy({ upload = false } = {}) {
       ? `Connect ServiceNow for your profile in ${SETTINGS}, then retry. ${role}, or ${ATTACH_BY_HAND}.`
       : `Connect ServiceNow for your profile in ${SETTINGS}. ${role}.`;
   const remedy =
-    'Add the ServiceNow client ID and secret in Settings → Integrations → ServiceNow AVIT. The secret can come from AWS Parameter Store; sign in through SSO to request access.';
+    'Add the ServiceNow client ID and secret in Settings → Integrations → ServiceNow AVR. The secret can come from AWS Parameter Store; sign in through SSO to request access.';
   return upload ? remedy.replace(/\.$/, ', then retry.') : remedy;
 }
 

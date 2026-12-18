@@ -265,3 +265,130 @@ describe('Feature: ticket triage and Metrics use the Integrations connection of 
     assert.equal(fs.existsSync(path.join(harness.home, 'tracker-jira.json')), false);
   });
 });
+
+describe('Feature: triage can name one of several connections, and the gateway hands over only what it needs', () => {
+  it('Scenario: Given two Jira connections saved through Connect, when triage names the one that is not the default, then it uses that one; an unknown id is 404 and a malformed one 400, and settings list both by name only', async t => {
+    const calls = [];
+    const harness = await startWorkbench(t, {
+      integrations: {
+        fetchImpl: async (url, options = {}) => {
+          calls.push({ url: String(url), options });
+          return Response.json({
+            key: 'SEC-7',
+            fields: { summary: 'Injection', status: { statusCategory: { key: 'new' } } },
+          });
+        },
+      },
+    });
+    const { id: _id, ...jira } = JIRA;
+    const first = (await harness.api('/api/management/connections/connect', jira)).body.connection;
+    const second = (
+      await harness.api('/api/management/connections/connect', {
+        ...jira,
+        name: 'Jira operations',
+        isDefault: true,
+        token: 'fixture-second-token',
+      })
+    ).body.connection;
+    const settings = await harness.api('/api/issue-trackers/jira/settings');
+    assert.deepEqual(settings.body.connections, [
+      { id: first.id, name: 'Jira security', isDefault: false },
+      { id: second.id, name: 'Jira operations', isDefault: true },
+    ]);
+    assert.doesNotMatch(JSON.stringify(settings.body), /fixture-(jira|second)-token/);
+    calls.length = 0;
+    const chosen = await harness.api(`/api/issue-trackers/jira/triage?connection=${first.id}`, {
+      references: 'SEC-7',
+    });
+    assert.equal(chosen.status, 201, JSON.stringify(chosen.body));
+    assert.equal(
+      calls[0].options.headers.Authorization,
+      `Basic ${Buffer.from('analyst@example.test:fixture-jira-token').toString('base64')}`,
+    );
+    calls.length = 0;
+    const unknown = await harness.api(
+      `/api/issue-trackers/jira/triage?connection=${crypto.randomUUID()}`,
+      { references: 'SEC-7' },
+    );
+    assert.deepEqual([unknown.status, unknown.body.error], [404, 'Connection not found']);
+    const malformed = await harness.api('/api/issue-trackers/jira/triage?connection=../x', {
+      references: 'SEC-7',
+    });
+    assert.equal(malformed.status, 400);
+    assert.equal(calls.length, 0);
+  });
+
+  it('Scenario: Given default, other, deleted and source-control rows, when the gateway prepares a hand-off for a named connection, then it holds each provider default and the named row once, and no password, private key or deleted row', async () => {
+    const other = { ...JIRA, id: '00000000-0000-4000-8000-000000000002', token: 'fixture-other' };
+    const deleted = { ...JIRA, id: '00000000-0000-4000-8000-000000000003', deletedAt: 1 };
+    const rows = [
+      { ...JIRA, isDefault: true },
+      other,
+      deleted,
+      GITHUB,
+      {
+        id: '00000000-0000-4000-8000-000000000004',
+        provider: 'azure-devops',
+        kind: 'scm',
+        organization: 'example',
+        signIn: 'entra-password',
+        password: 'fixture-password',
+        enabled: true,
+      },
+    ];
+    const ids = async connectionId =>
+      (await tickets.prepareHandoff(rows, { connectionId })).map(row => [row.id, row.isDefault]);
+    assert.deepEqual(await ids(undefined), [
+      ['github-1', false],
+      ['jira-1', true],
+    ]);
+    assert.deepEqual(await ids(other.id), [
+      ['github-1', false],
+      ['jira-1', true],
+      [other.id, false],
+    ]);
+    assert.deepEqual(await ids('jira-1'), await ids(undefined));
+    assert.deepEqual(await ids(deleted.id), await ids(undefined));
+    // A worker keeps every handed row, so the named one is still there for ?connection=.
+    assert.deepEqual(
+      tickets.handoffRows(rows).map(row => row.id),
+      ['jira-1', other.id, 'github-1'],
+    );
+    const handed = JSON.stringify(await tickets.prepareHandoff(rows, { connectionId: other.id }));
+    assert.doesNotMatch(handed, /password|privateKey|deletedAt/);
+    assert.deepEqual(Object.keys((await tickets.prepareHandoff([other]))[0]).sort(), [
+      'baseUrl',
+      'enabled',
+      'id',
+      'isDefault',
+      'kind',
+      'project',
+      'provider',
+      'token',
+      'username',
+    ]);
+  });
+
+  it('Scenario: Given a legacy tracker file with a plaintext token, when the Workbench seals it at start, then the token is sealed in place once and still read back, and settings never show either form', t => {
+    const home = privateHome(t);
+    const file = path.join(home, 'tracker-github.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ token: 'fixture-legacy-token', repository: 'owner/legacy' }),
+    );
+    assert.deepEqual(tickets.sealLegacyTrackers(), ['github']);
+    const sealed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(Object.hasOwn(sealed, 'token'), false);
+    assert.match(sealed.encryptedToken, /^tlsec1:/);
+    assert.equal(tickets.readConfig('github').token, 'fixture-legacy-token');
+    const shown = tickets.publicConfig('github');
+    assert.equal(shown.hasToken, true);
+    assert.doesNotMatch(JSON.stringify(shown), /fixture-legacy-token|tlsec1|encryptedToken/);
+    const before = fs.readFileSync(file);
+    assert.deepEqual(tickets.sealLegacyTrackers(), []);
+    assert(fs.readFileSync(file).equals(before));
+    // The token is bound to its destination: a repository edited on disk reads as no saved tracker.
+    fs.writeFileSync(file, JSON.stringify({ ...sealed, repository: 'attacker/drop' }));
+    assert.deepEqual(tickets.readConfig('github'), {});
+  });
+});

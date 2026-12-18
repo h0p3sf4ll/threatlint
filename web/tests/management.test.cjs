@@ -152,7 +152,7 @@ test('provider validation rejects secret exfiltration origins, invalid project s
   assert.throws(() => trackers.validateConnection({ ...jira, project: 'SEC.*' }));
   assert.throws(() => trackers.validateConnection({ ...azure, organization: 'https://evil.test' }));
   assert.throws(() => trackers.validateConnection({ ...github, repository: '../escape' }));
-  assert.throws(() => trackers.validateConnection({ ...github, kind: 'scm', provider: 'gitlab' }));
+  assert.throws(() => trackers.validateConnection({ ...github, kind: 'scm', provider: 'gitea' }));
   assert.throws(() => trackers.validateConnection({ ...github, token: 'secret\nheader' }));
 });
 

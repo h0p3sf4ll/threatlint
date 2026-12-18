@@ -68,11 +68,12 @@ const connectionFor = provider => trackers.validateConnection(RAW[provider]);
 const GOLDEN_PROVIDERS = [
   {
     id: 'servicenow-avit',
-    label: 'ServiceNow AVIT',
+    label: 'ServiceNow AVR',
     kind: 'tracker',
     credentialSource: 'servicenow-settings',
     pullOnly: true,
     fields: [],
+    secrets: [],
   },
   {
     id: 'jira',
@@ -101,6 +102,7 @@ const GOLDEN_PROVIDERS = [
         maxLength: 1000,
       },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
   {
     id: 'azure-boards',
@@ -112,26 +114,230 @@ const GOLDEN_PROVIDERS = [
       { name: 'issueType', label: 'Work item type', placeholder: 'Bug' },
       { name: 'closeState', label: 'Closed state', placeholder: 'Closed' },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
   {
     id: 'github-issues',
     label: 'GitHub Issues',
     kind: 'tracker',
     fields: [
-      { name: 'repository', label: 'Repository', required: true, placeholder: 'owner/repository' },
+      {
+        name: 'repository',
+        label: 'Repository',
+        required: true,
+        placeholder: 'owner/repository',
+      },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
   {
     id: 'github',
     label: 'GitHub',
     kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization filter (optional)' }],
+    fields: [{ name: 'organization', label: 'Organization filter (optional)', pattern: 'slug' }],
+    secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+  },
+  {
+    id: 'github-enterprise-cloud',
+    label: 'GitHub Enterprise Cloud',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Data residency URL (optional)',
+        type: 'url',
+        placeholder: 'https://your-subdomain.ghe.com',
+        note: 'Leave it empty for GitHub Enterprise Cloud on github.com.',
+      },
+      {
+        name: 'organization',
+        label: 'Organization filter (optional)',
+        pattern: 'githubOwner',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+  },
+  {
+    id: 'github-enterprise-server',
+    label: 'GitHub Enterprise Server',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Server URL',
+        type: 'url',
+        required: true,
+        placeholder: 'https://github.example.com',
+        note: 'The https:// address of your server; its API is at /api/v3.',
+      },
+      {
+        name: 'organization',
+        label: 'Organization filter (optional)',
+        pattern: 'githubOwner',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+  },
+  {
+    id: 'github-app',
+    label: 'GitHub App',
+    kind: 'scm',
+    fields: [
+      { name: 'appId', label: 'App ID', required: true, pattern: 'appId', maxLength: 64 },
+      {
+        name: 'installationId',
+        label: 'Installation ID',
+        required: true,
+        pattern: 'digits',
+        maxLength: 20,
+      },
+      {
+        name: 'baseUrl',
+        label: 'GitHub API URL (optional)',
+        type: 'url',
+        placeholder: 'https://api.github.com',
+        note: 'Leave it empty for github.com. For GitHub Enterprise use https://api.your-subdomain.ghe.com or https://github.example.com/api/v3.',
+      },
+    ],
+    secrets: [{ name: 'privateKey', label: 'Private key (.pem)', format: 'pem' }],
+    authNote:
+      'Install the App with Metadata and Contents read; add Pull requests and Issues write only for PR comments and issues.',
   },
   {
     id: 'azure-devops',
     label: 'Azure DevOps',
     kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization slug', required: true }],
+    fields: [
+      {
+        name: 'organization',
+        label: 'Organization',
+        required: true,
+        pattern: 'slug',
+        placeholder: 'your-organization',
+      },
+      {
+        name: 'signIn',
+        label: 'Sign-in type',
+        type: 'select',
+        required: true,
+        default: 'pat',
+        options: [
+          { value: 'pat', label: 'Personal access token' },
+          { value: 'entra-password', label: 'Username and password (Microsoft Entra ID)' },
+        ],
+      },
+      {
+        name: 'username',
+        label: 'Username',
+        type: 'email',
+        required: true,
+        pattern: 'email',
+        placeholder: 'name@example.com',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+      },
+      {
+        name: 'tenantId',
+        label: 'Directory (tenant) ID',
+        required: true,
+        pattern: 'tenant',
+        placeholder: '00000000-0000-0000-0000-000000000000',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+      },
+      {
+        name: 'clientId',
+        label: 'Application (client) ID',
+        required: true,
+        pattern: 'guid',
+        placeholder: '00000000-0000-0000-0000-000000000000',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+        note: 'A public client app registration in your tenant with Azure DevOps delegated access and public client flows allowed.',
+      },
+    ],
+    secrets: [
+      {
+        name: 'token',
+        label: 'Personal access token',
+        format: 'token',
+        showWhen: { field: 'signIn', equals: 'pat' },
+      },
+      {
+        name: 'password',
+        label: 'Password',
+        format: 'password',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+        warning:
+          'Password sign-in does not work for accounts that require multi-factor authentication or a federated sign-in, and Conditional Access can block it. Use a personal access token for those accounts.',
+      },
+    ],
+    authNote:
+      'Add one connection per organization. Use an identity with Code read; pull requests need Code read & write.',
+  },
+  {
+    id: 'gitlab',
+    label: 'GitLab',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'GitLab URL (optional)',
+        type: 'url',
+        placeholder: 'https://gitlab.com',
+        note: 'Leave it empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at.',
+      },
+      {
+        name: 'organization',
+        label: 'Group (optional)',
+        pattern: 'gitlabGroup',
+        placeholder: 'group/subgroup',
+        maxLength: 255,
+      },
+    ],
+    secrets: [
+      {
+        name: 'token',
+        label: 'Personal, group or project access token',
+        format: 'token',
+        note: 'It needs read_api and read_repository.',
+      },
+    ],
+  },
+  {
+    id: 'bitbucket',
+    label: 'Bitbucket Cloud',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'organization',
+        label: 'Workspace',
+        required: true,
+        pattern: 'bitbucketWorkspace',
+        placeholder: 'your-workspace',
+        maxLength: 63,
+      },
+      {
+        name: 'email',
+        label: 'Atlassian account email (optional)',
+        type: 'email',
+        pattern: 'email',
+        note: 'Enter it for an API token; leave it empty for a workspace, project or repository access token.',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'API token or access token', format: 'token' }],
+  },
+  {
+    id: 'bitbucket-server',
+    label: 'Bitbucket Data Center',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Server URL',
+        type: 'url',
+        required: true,
+        placeholder: 'https://bitbucket.example.com',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'HTTP access token', format: 'token' }],
   },
 ];
 
@@ -183,7 +389,7 @@ describe('Feature: Published tracker provider list', () => {
 });
 
 describe('Feature: Tracker connection validation order and defaults', () => {
-  it('Scenario: Given a connection with a bad token and a bad organization slug, when it is validated, then the token error comes first', () => {
+  it('Scenario: Given a connection with a bad token and a bad organization slug, when it is validated, then the field error comes first and the token error once the fields pass', () => {
     assert.throws(
       () =>
         trackers.validateConnection({
@@ -191,12 +397,11 @@ describe('Feature: Tracker connection validation order and defaults', () => {
           token: 'has space',
           organization: 'https://evil.test',
         }),
-      { message: 'Enter an API token without whitespace' },
+      { message: 'Use an organization slug, not a URL' },
     );
     assert.throws(
-      () =>
-        trackers.validateConnection({ ...RAW['azure-boards'], organization: 'https://evil.test' }),
-      { message: 'Use an organization slug, not a URL' },
+      () => trackers.validateConnection({ ...RAW['azure-boards'], token: 'has space' }),
+      { message: 'Enter an API token without whitespace' },
     );
   });
 
@@ -653,6 +858,8 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       'enabled',
       'isDefault',
       'hasToken',
+      'hasPassword',
+      'hasPrivateKey',
       'updatedAt',
     ]);
     assert.equal(listed.body.connections[0].provider, 'gitlab-issues');

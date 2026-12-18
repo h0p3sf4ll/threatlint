@@ -867,12 +867,16 @@ describe('Feature: Workbench test harness keeps to a private home', () => {
       t.after(() => context.finish());
 
       const harness = await startWorkbench(context);
-      const { body } = await harness.api('/api/github/settings');
+      const { body } = await harness.api('/api/scm/connections');
       const during = Object.keys(app).filter(name => Object.hasOwn(process.env, name));
+      const configFile = require('../lib/github-app.cjs').configPath();
       await context.finish();
 
-      assert.deepEqual([body.configured, body.fromEnvironment], [false, false]);
-      assert.equal(body.path, path.join(harness.home, 'github-app.json'));
+      assert.deepEqual(
+        body.filter(item => item.source === 'GitHub App'),
+        [],
+      );
+      assert.equal(configFile, path.join(harness.home, 'github-app.json'));
       assert.deepEqual(during, []);
       for (const [name, value] of Object.entries(app)) assert.equal(process.env[name], value);
     },
