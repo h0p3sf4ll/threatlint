@@ -277,6 +277,13 @@ RECORDED = {
     ("OpenAI SDK install step", "appsec-chain-findings.yml"): (
         (_OPENAI, "        if: env.PROVIDER == 'openai' && steps.collect.outputs.count != '0'"),
     ),
+    # Chain findings writes no report, so runs no gate, when it collected nothing to chain.
+    ("gate step", "appsec-chain-findings.yml"): (
+        (
+            "        if: always() && env.GATE_SEVERITY != ''",
+            "        if: always() && env.GATE_SEVERITY != '' && steps.collect.outputs.count != '0'",
+        ),
+    ),
     # PR review records alerts against the pull request head it reviewed.
     ("SARIF steps", "appsec-pr-review.yml"): (
         (

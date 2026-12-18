@@ -1181,6 +1181,14 @@ def test_given_the_appsec_workflows_when_gates_are_listed_then_every_review_has_
     assert set(GATED) == set(APPSEC) - {"appsec-auto-fix.yml"}
 
 
+# Chain findings writes no report when it collected nothing to chain, so its gate skips that run.
+GATE_CONDITIONS = {
+    "appsec-chain-findings.yml": (
+        "always() && env.GATE_SEVERITY != '' && steps.collect.outputs.count != '0'"
+    ),
+}
+
+
 @pytest.mark.parametrize("name", GATED)
 def test_given_an_empty_gate_variable_when_resolved_then_the_gate_still_uses_critical(name):
     job, step = _gate_step(name)
@@ -1188,7 +1196,23 @@ def test_given_an_empty_gate_variable_when_resolved_then_the_gate_still_uses_cri
     assert mapping(value(job, "env", 4))["GATE_SEVERITY"] == (
         "${{ vars.APPSEC_GATE_SEVERITY || 'CRITICAL' }}"
     )
-    assert value(step, "if", 8) == "always() && env.GATE_SEVERITY != ''"
+    assert value(step, "if", 8) == GATE_CONDITIONS.get(name, "always() && env.GATE_SEVERITY != ''")
+
+
+# A run that collected no reports writes none and says so in a notice; neither the gate (exit 2 in
+# fail mode, a warning in warn mode) nor the report upload (a no-files warning) may run after it.
+@pytest.mark.parametrize("step_name", ["Gate on severity threshold", "Upload chain report"])
+def test_given_nothing_to_chain_when_the_chain_workflow_ends_then_its_report_steps_are_skipped(
+    step_name,
+):
+    text = read("appsec-chain-findings.yml")
+    collect = step_named(text, "chain-findings", "Collect the latest AppSec report artifacts")
+    step = step_named(text, "chain-findings", step_name)
+
+    assert value(collect, "id", 8) == "collect"
+    assert 'echo "count=$count" >> "$GITHUB_OUTPUT"' in collect
+    assert value(step, "if", 8).startswith("always() &&")
+    assert value(step, "if", 8).endswith("&& steps.collect.outputs.count != '0'")
 
 
 DISABLING_CLAIM = re.compile(r"(?i)\b(disabl\w*|turns? off|switch\w* off)\b[^.]*\bgat")
