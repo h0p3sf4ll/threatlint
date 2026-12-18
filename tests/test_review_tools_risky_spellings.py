@@ -263,6 +263,11 @@ LINKS_OWN = [
     "find . -printf %y:%p:%l",
     "find . -name xtype",
     "find src -perm -u+r",
+    # The value of -I and of -w is no option, and "%%" is a percent sign.
+    "ls -IlF src",
+    "ls -wF -l src",
+    "find . -printf %%Y",
+    "find . -printf %y%%Y%l",
 ]
 
 
@@ -271,6 +276,52 @@ def test_given_an_ls_or_find_option_that_prints_what_a_link_itself_holds_when_ba
     repo, command
 ):
     assert _reply(repo, command) == RUNS
+
+
+# ls in its long format with an indicator of each name's kind, and GNU find's -xtype and %Y, look
+# up what a link leads to and print its kind, or that it leads nowhere: for a link out of the
+# folder that tells what lies outside it (finding H8-2 of the eighth review). Refused as -L is.
+TARGETS_TOLD = [
+    "ls -lF src",
+    "ls -laF",
+    "ls -Fl",
+    "ls -l -F src",
+    "ls -F src -l",
+    "ls src -lF",
+    "ls -gF",
+    "ls -nF src",
+    "ls -oF src",
+    "ls -AlhF src",
+    "ls -w80 -lF src",
+    "ls -lI x -F src",
+    "ls -l --classify",
+    "ls -l --classify=always src",
+    "ls --cl -l",
+    "ls -l --file-type",
+    "ls -l --file src",
+    "ls -l --indicator-style=file-type",
+    "ls -l --indicator-style=classify",
+    "ls -l --ind=c src",
+    "ls -l --indicator-style classify src",
+    "ls --format=long -F",
+    "ls --format long -F src",
+    "ls --form=verb --classify",
+    "ls --full-time -F",
+    "ls --fu --file-type src",
+    "find . -xtype l",
+    "find src -xtype d -name x",
+    "find . -printf %Y",
+    "find . -printf '%p %Y'",
+    "find . -type l -printf %-3Y",
+    "find . -printf %%%Y",
+]
+
+
+@pytest.mark.parametrize("command", TARGETS_TOLD)
+def test_given_an_ls_or_find_form_that_prints_the_kind_of_what_a_link_leads_to_when_bash_runs_then_it_is_refused_with_the_option_sentence(
+    repo, command
+):
+    assert _reply(repo, command) == OPTION
 
 
 # ---------------------------------------------------------------------------------------------

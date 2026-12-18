@@ -1685,6 +1685,51 @@ def _tool_read(
     return "".join(f"{i + offset + 1}\t{line}" for i, line in enumerate(chunk))
 
 
+def _abbreviates(name: str, option: str) -> bool:
+    """Whether name is option or an abbreviation of it that getopt takes (any prefix longer than
+    the two dashes; one that is not unique makes the program fail, which is as good)."""
+    return len(name) > 2 and name.startswith("--") and option.startswith(name)
+
+
+def _ls_tells_of_targets(args: list[str]) -> bool:
+    """Whether ls is asked for its long format together with an indicator of each name's kind
+    that it reads through a link: with both, ls looks up what each link it lists leads to and
+    prints "/" after the target of one that leads to a folder, "*" for a program and nothing for
+    one that leads nowhere, so the line tells the kind of a name outside the repository and
+    whether it is there (finding H8-2 of the eighth review; measured with GNU ls 9 of Git for
+    Windows: ls -lF, -lgF, -nF, -oF, ls -l --classify, --file-type and
+    --indicator-style=file-type or classify, --format=long or verbose and --full-time for the
+    long format, each long option under any abbreviation). Either alone asks no target: ls -l
+    prints the link's own text, ls -F prints "@", and -p and --indicator-style=slash print
+    nothing for a link. The words before a "--" are read as GNU ls reads them: in a cluster the
+    letters up to one that takes the rest as its value (-I, -w, -T), and the value of --format
+    and --indicator-style attached or in the next word."""
+    long_format = indicator = False
+    words = itertools.takewhile(lambda w: w != "--", args[1:])
+    for word in words:
+        if word.startswith("--"):
+            name, attached, value = word.partition("=")
+            valued = [o for o in ("--format", "--indicator-style") if _abbreviates(name, o)]
+            if valued and not attached:
+                value = next(words, "")
+            if "--format" in valued and value:
+                long_format |= "long".startswith(value) or "verbose".startswith(value)
+            if "--indicator-style" in valued and value:
+                indicator |= "file-type".startswith(value) or "classify".startswith(value)
+            long_format |= _abbreviates(name, "--full-time")
+            indicator |= _abbreviates(name, "--classify") or _abbreviates(name, "--file-type")
+        elif word.startswith("-"):
+            flags = "".join(itertools.takewhile(lambda flag: flag not in "IwT", word[1:]))
+            long_format |= any(flag in "lgno" for flag in flags)
+            indicator |= "F" in flags
+    return long_format and indicator
+
+
+# find -printf's %Y is the kind of what a link leads to (N for nothing, L for a loop); "%%" is a
+# percent sign, and flags and a width may stand between the two.
+_FIND_TARGET_KIND = re.compile(r"%[-+ #0-9.]*Y")
+
+
 def _check_bash_command(args: list[str]) -> None:
     if args[0] == "git":
         if len(args) < 2 or args[1] not in _GIT_SUBCOMMANDS:
@@ -1699,6 +1744,16 @@ def _check_bash_command(args: list[str]) -> None:
         for word in itertools.takewhile(lambda w: w != "--" and w.startswith("-"), args[1:]):
             if re.match(r"-[EHLPXdsx]*[Lf]", word):
                 raise ValueError(_UNSAFE_OPTION)
+        # GNU find -xtype tests, and -printf's %Y prints, the kind of what a link leads to, so
+        # either tells the kind of a name outside the repository and whether it is there (finding
+        # H8-2 of the eighth review). -type, %y, %l, -lname and -ls read the link itself.
+        for word, value in zip(args[1:], [*args[2:], ""], strict=True):
+            if word == "-xtype" or (
+                word == "-printf" and _FIND_TARGET_KIND.search(value.replace("%%", ""))
+            ):
+                raise ValueError(_UNSAFE_OPTION)
+    if args[0] == "ls" and _ls_tells_of_targets(args):
+        raise ValueError(_UNSAFE_OPTION)
     # tail -f, -F and --follow wait for the file to grow until the tool's time limit, and so does a
     # cluster or an obsolete form (-2f, -nf, +2f) that holds an f or F, before a "--"; getopt takes
     # any unique abbreviation of --follow (the Workbench refuses the same words).
