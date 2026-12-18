@@ -197,6 +197,9 @@ class _PathBudget:
         self.real_roots: dict[str, Path] = {}
         # Whether a working folder names a root (_names_the_root), asked once for the command.
         self.working_folders: dict[tuple[str, str], bool] = {}
+        # How many link targets that hold a ".." name the share walk has read
+        # (_windows_judged_as_written).
+        self.dotted_targets = 0
 
 
 # The budget of the command _validate_bash is judging in this thread, or None (a path given to
@@ -670,6 +673,12 @@ def _windows_climbs_above_volume(repo_root: str, word: str) -> bool:
     return False
 
 
+def _dotted_targets() -> int:
+    """How many link targets that hold a ".." name the command's share walks have read so far."""
+    budget = _COMMAND_BUDGET.get()
+    return budget.dotted_targets if budget is not None else 0
+
+
 def _path_operands(argument: str) -> list[str]:
     """The words of an argument a program may open, as the Workbench's pathOperands reads them: a
     value attached to an option (--name=value, or any tail of a short cluster) and the argument."""
@@ -800,6 +809,122 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
         current = "".join(ntpath.splitroot(resolved)[:2])
         parts = [part for part in re.split(r"[\\/]", resolved[len(current) :]) if part] + parts
     return False
+
+
+def _windows_names_as_written(repo_root: str, word: str) -> tuple[str, list[str]]:
+    """The folder a word is read from and its names as written, "." and ".." kept, for the walk of
+    the word as written (_windows_walk_as_written): the names trimmed and cut at a colon as
+    _windows_reading reads them; a relative word, and a drive-relative one on the root's drive, from
+    the root the checks use; a rooted word from the drive root of the root as the tool received it;
+    a word on a drive from that drive's root. The Workbench's windowsReading gives the same names
+    (its walk)."""
+    drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
+    parts = re.split(r"[\\/]", word[len(drive) :])
+    anchored = len(parts) > 1 and parts[0] == ""
+    if anchored:
+        parts = parts[1:]
+    root_drive = repo_root[:2] if _WINDOWS_DRIVE.match(repo_root) else ""
+    if drive and (anchored or drive.upper() != root_drive.upper()):
+        start = drive + "\\"
+    elif anchored:
+        start = "".join(ntpath.splitroot(ntpath.normpath(repo_root))[:2])
+    else:
+        start = str(_root_of(repo_root))
+    ends_in_name = not (len(parts) > 1 and parts[-1] == "")
+    return start, _located_windows_names(_trimmed_windows_names(parts, ends_in_name))
+
+
+def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
+    """On Windows, in Bash's checks: a word walked name by name as it is written, each link followed
+    before the ".." after it applies, as a program built on the MSYS2 runtime opens a relative word
+    written with "/" (Git for Windows' cat, head, tail, wc, cut, grep and ls: cat L/../x opens x in
+    the folder above the one L leads to). _windows_reading applies every ".." on the text, as Win32
+    does for git, the Windows find.exe, a word that holds a backslash and a drive path; which build
+    of a program runs, the checks do not know, so every word of every program is judged in both
+    readings, and so is a link's target: it is walked name by name here, where the share walk applies
+    its ".." on the text, as the system does.
+
+    The walk keeps to the folder's edge as every counted walk does: each step counts (_look_up)
+    before it looks; the root and the folders above it on its own path are passed without a lookup;
+    a name inside the root is looked at with os.lstat, which follows no link, and a link's target
+    is read with os.readlink, decided on its text (_windows_refused) and read on the root
+    (_on_the_root); the first name outside the root is never looked up. A walk that meets it, or
+    ends above the root, after following a link refuses the word with _OUTSIDE (a ".." after the
+    link included); one that does so on the word's own text ends there and gives that place, which
+    a word judged as a path is refused for (_check_path_word: a word that leaves the root and comes
+    back). More than _WINDOWS_LINK_HOPS links refuse the word. A name that cannot be looked at ends
+    the lookups, and the rest of the word is read on its text, to the same edge. None when the word
+    stays in the root. The Workbench's linkReachesShare and openedPath walk a word the same way."""
+    real = str(_root_of(repo_root))
+    given = ntpath.normpath(repo_root)
+    current, parts = _windows_names_as_written(repo_root, word)
+    hops, looking = 0, True
+    while parts:
+        part = parts.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = ntpath.dirname(current)
+            continue
+        candidate = current + part if current.endswith("\\") else current + "\\" + part
+        if looking:
+            _look_up(1, candidate)
+        if not hops and _windows_within(given, candidate):
+            # A word's own path through the root as the tool received it is read on the root the
+            # checks use.
+            candidate = real.rstrip("\\") + candidate[len(given.rstrip("\\")) :]
+        if _windows_on_path(real, candidate) or (not hops and _windows_on_path(given, candidate)):
+            current = candidate
+            continue
+        if not _windows_within(real, candidate):
+            if hops:
+                raise ValueError(_OUTSIDE)
+            return candidate
+        if not looking:
+            current = candidate
+            continue
+        try:
+            status = os.lstat(candidate)
+        except (OSError, ValueError):
+            current, looking = candidate, False
+            continue
+        if not (
+            stat.S_ISLNK(status.st_mode)
+            or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
+        ):
+            current = candidate
+            continue
+        _look_up(1, candidate)
+        try:
+            target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
+        except (OSError, ValueError):
+            current, looking = candidate, False
+            continue
+        hops += 1
+        if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
+            raise ValueError(_OUTSIDE)
+        # The target's names follow from the link's folder, or from its own drive root, as written.
+        joined = ntpath.join(current, _on_the_root(repo_root, target, True))
+        current = "".join(ntpath.splitroot(joined)[:2])
+        if not current.endswith("\\"):
+            current += "\\"
+        names = re.split(r"[\\/]", joined[len("".join(ntpath.splitroot(joined)[:2])) :])
+        parts = [name.split(":", 1)[0] for name in names] + parts
+    if not _windows_within(real, current):
+        if hops:
+            raise ValueError(_OUTSIDE)
+        return current
+    return None
+
+
+def _windows_judged_as_written(repo_root: str, word: str, targets: int) -> str | None:
+    """_windows_walk_as_written for a word or an attached value the share walk has walked in the
+    reading of _windows_reading, where the two readings can differ: the word holds a ".." name.
+    Any other word is walked once, as before. The place outside the root the word reaches on its
+    own text, or None."""
+    if ".." in re.split(r"[\\/]", word):
+        return _windows_walk_as_written(repo_root, word)
+    return None
 
 
 def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
@@ -995,8 +1120,10 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     # looks it up; one with a separator after the colon (Q:/x) is judged as any other word.
     if _WINDOWS and program != "git" and _windows_drive_relative(argument):
         raise ValueError(_OUTSIDE)
-    # On Windows a word is looked up in the form the started program opens, never as written.
+    # On Windows a word is looked up in the form a Win32 program opens, and walked as written too.
     form = argument
+    # The place outside the root the word reaches on its own text when walked as written, or None.
+    left: str | None = None
     if _WINDOWS:
         # A link on the way that leads to a share is refused before exists() could follow it: on
         # the way to the word and to a value attached to an option (grep --file=lnk, -flnk), which
@@ -1004,8 +1131,14 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         for operand in filter(None, _path_operands(argument)):
             _look_up(0, operand)
             reading = _windows_reading(repo_root, operand)
+            targets = _dotted_targets()
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
+            # And the word as written, where a program can open another place than the reading: a
+            # ".." after a link (cat L/../x).
+            outside = _windows_judged_as_written(repo_root, operand, targets)
+            if operand == argument:
+                left = outside
         form = _windows_reading(repo_root, argument) or argument
     # A git word that starts with "-" and holds a separator is judged as a whole relative path, as
     # the Workbench's verifyCommandPaths judges it, for every subcommand: git blame reads the
@@ -1027,11 +1160,15 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         or _exists(repo_root, form)
     )
     if looks_like_path:
-        _check_path_word(repo_root, argument, form, program)
+        _check_path_word(repo_root, argument, form, program, left)
 
 
-def _check_path_word(repo_root: str, argument: str, form: str, program: str) -> None:
-    """Refuse a word judged as a path, read by the started program as form, outside the root."""
+def _check_path_word(
+    repo_root: str, argument: str, form: str, program: str, left: str | None = None
+) -> None:
+    """Refuse a word judged as a path, read by the started program as form, outside the root; left
+    is the place outside the root the word reaches on its own text when walked as written
+    (_windows_walk_as_written), or None."""
     # The check and the program must read a word the same way, and for a rooted word without a
     # drive they do not on Windows, so it is never a path inside the root (git excepted).
     if _WINDOWS and program != "git" and _windows_rooted_without_drive(argument):
@@ -1114,12 +1251,15 @@ def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
         return
     for value in _git_blame_file_values(args[2:]):
         form = value
+        left: str | None = None
         if _WINDOWS:
             reading = _windows_reading(repo_root, value)
+            targets = _dotted_targets()
             if reading is None or _windows_link_reaches_share(repo_root, reading):
                 raise ValueError(_OUTSIDE)
             form = reading
-        _check_path_word(repo_root, value, form, "git")
+            left = _windows_judged_as_written(repo_root, value, targets)
+        _check_path_word(repo_root, value, form, "git", left)
 
 
 # Words refused anywhere after git's subcommand, by their exact name (the per-program option tables
@@ -1311,6 +1451,7 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     if sum(word.count(":") for word in _git_colon_words(args[2:], subcommand)) > _GIT_COLON_LIMIT:
         raise ValueError(_OUTSIDE)
     forms: list[str] = []
+    written: dict[str, list[str]] = {}
     for part in _git_colon_path_parts(args[2:], subcommand, _WINDOWS):
         _look_up(0, part)
         form = part
@@ -1326,10 +1467,16 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
         if not _colon_part_inside_on_text(repo_root, form):
             raise ValueError(_OUTSIDE)
         forms.append(form)
+        written.setdefault(form, []).append(part)
     # Two parts read alike are looked up once: their checks would answer the same again.
     forms = list(dict.fromkeys(forms))
-    if _WINDOWS and any(_windows_link_reaches_share(repo_root, form) for form in forms):
-        raise ValueError(_OUTSIDE)
+    for form in forms if _WINDOWS else []:
+        targets = _dotted_targets()
+        if _windows_link_reaches_share(repo_root, form):
+            raise ValueError(_OUTSIDE)
+        # And each part as written (_windows_walk_as_written).
+        for part in written[form]:
+            _windows_judged_as_written(repo_root, part, targets)
     for form in forms:
         _repository_path(repo_root, form)
 

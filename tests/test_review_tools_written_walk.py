@@ -33,7 +33,7 @@ READINGS = ["native", "posix"] if WINDOWS else ["native"]
 # The reading of Linux and macOS alone: their own, and on Windows the one forced.
 POSIX_READING = ["posix"] if WINDOWS else ["native"]
 # The readings each refusal is pinned in.
-AFTER_A_LINK_READINGS = POSIX_READING
+AFTER_A_LINK_READINGS = READINGS
 COMES_BACK_READINGS = POSIX_READING
 DOTTED_TARGET_READINGS = POSIX_READING
 # The names next to the folder, each of three letters, so every word through them has one length:
@@ -355,3 +355,139 @@ def test_given_a_link_in_the_folder_whose_target_holds_a_dotdot_after_a_link_to_
     verdict, beyond, followed = _recorded(monkeypatch, written, command)
     assert verdict == "outside", command
     assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+# The same on Windows in the forms it alone reads as paths, and in a value attached to an option:
+# an MSYS2 program reads a word that holds a backslash or a drive on its text, where these stay in
+# the folder, and the checks judge both readings whatever the program.
+AFTER_A_LINK_ON_WINDOWS = [
+    "cat 'L\\..\\marker.txt'",
+    "cat 'L\\../marker.txt'",
+    "cat 'L/..\\marker.txt'",
+    "cat '.\\L/../marker.txt'",
+    "cat 'Ls\\..\\marker.txt'",
+    "cat {repo}/L/../marker.txt",
+    "cat '{repo_backslash}\\L\\..\\marker.txt'",
+    "grep --file=L/../marker.txt alpha src/a.txt",
+    "grep '--file=L\\..\\marker.txt' alpha src/a.txt",
+    "grep -fL/../marker.txt alpha src/a.txt",
+    "grep --exclude-from=L/../marker.txt alpha src/a.txt",
+    "find MARKER L/../marker.txt",
+    "git log -- 'L\\..\\marker.txt'",
+    "git blame '--contents=L\\..\\marker.txt' -- src/a.txt",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="backslash and drive words are paths on Windows only")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize("command", AFTER_A_LINK_ON_WINDOWS)
+def test_given_a_link_in_the_folder_on_windows_when_a_word_with_backslashes_a_drive_or_an_attached_value_leaves_the_folder_through_it_and_a_dotdot_after_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    written, reading, monkeypatch, command
+):
+    verdict, beyond, followed = _recorded(monkeypatch, written, _filled(written, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+PADDING = " ".join(f"src/f/{index}.txt" for index in range(150))
+
+
+@pytest.mark.parametrize("reading", READINGS, indirect=True)
+@pytest.mark.parametrize("program", ["cat", "git log --"])
+@pytest.mark.parametrize("padding", ["", PADDING], ids=["alone", "padded"])
+def test_given_a_link_in_the_folder_to_a_folder_outside_when_a_word_through_it_and_two_dotdots_names_a_missing_name_a_file_a_folder_or_a_link_there_then_its_verdict_and_its_count_are_the_same_for_each(
+    written, reading, monkeypatch, program, padding
+):
+    seen = {}
+    for name in BEYOND:
+        command = f"{program} L/{name}/../../marker.txt {padding}".strip()
+        verdict, used = _judged(monkeypatch, written.repo, command, lifted=True)
+        bounded, _ = _judged(monkeypatch, written.repo, command)
+        seen[name] = (verdict, bounded, used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["mis"][:2] == ("outside", "outside"), seen
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the walk of a word as written is the Windows checks' own")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+def test_given_a_link_in_the_folder_to_a_share_on_windows_when_only_the_word_as_written_passes_it_then_the_word_is_refused_on_the_targets_text_and_nothing_follows_the_link(
+    written, reading, monkeypatch
+):
+    # The reading applies the '..' on the text and never meets U; the word as written does.
+    import ntpath
+    import stat as stat_module
+
+    planted = written.repo / "U"
+    planted.write_text("", encoding="ascii")
+    share = "\\\\host.invalid\\share\\x"
+    followed: list[tuple[str, str]] = []
+    lstat, stat_, readlink = os.lstat, os.stat, os.readlink
+
+    def reaches(path) -> bool:
+        text = os.fspath(path)
+        return "host.invalid" in text or (_under(path, planted) and _key(path) != _key(planted))
+
+    def planted_lstat(path, *args, **kwargs):
+        if _key(path) == _key(planted):
+            return SimpleNamespace(st_mode=stat_module.S_IFLNK | 0o777, st_reparse_tag=0xA000000C)
+        if reaches(path):
+            followed.append(("lstat", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return lstat(path, *args, **kwargs)
+
+    def planted_stat(path, *args, **kwargs):
+        if reaches(path) or _key(path) == _key(planted):
+            followed.append(("stat", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return stat_(path, *args, **kwargs)
+
+    def planted_readlink(path, *args, **kwargs):
+        if _key(path) == _key(planted):
+            return share
+        if reaches(path):
+            followed.append(("readlink", os.fspath(path)))
+            raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+        return readlink(path, *args, **kwargs)
+
+    def guarded(name, original):
+        def call(path, *args, **kwargs):
+            if reaches(path) or _key(path) == _key(planted):
+                followed.append((name, os.fspath(path)))
+                raise FileNotFoundError(2, "followed and not made", os.fspath(path))
+            return original(path, *args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(os, "lstat", planted_lstat)
+    monkeypatch.setattr(os, "stat", planted_stat)
+    monkeypatch.setattr(os, "readlink", planted_readlink)
+    # ntpath binds these at import: its own names are the ones realpath calls.
+    for name in ("_getfinalpathname", "_nt_readlink", "readlink"):
+        if hasattr(ntpath, name):
+            monkeypatch.setattr(ntpath, name, guarded(name, getattr(ntpath, name)))
+    for command in ("cat U/../src/a.txt", "grep --file=U/../src/a.txt alpha src/a.js"):
+        assert _verdict(monkeypatch, written.repo, command) == "outside", command
+    assert followed == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the walk of a word as written is the Windows checks' own")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+def test_given_a_link_that_stays_in_the_folder_on_windows_when_one_word_passes_it_and_a_dotdot_then_it_runs_up_to_the_most_links_a_walk_follows_and_gets_the_outside_refusal_beyond(
+    written, reading, monkeypatch
+):
+    most = agent_tools._WINDOWS_LINK_HOPS
+    assert _verdict(monkeypatch, written.repo, "cat " + "in/../" * most + "src/a.txt") == "runs"
+    beyond = "cat " + "in/../" * (most + 1) + "src/a.txt"
+    assert _judged(monkeypatch, written.repo, beyond, lifted=True)[0] == "outside"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the walk of a word as written is the Windows checks' own")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+def test_given_a_link_that_stays_in_the_folder_on_windows_when_many_words_pass_it_and_a_dotdot_then_the_command_gets_the_outside_refusal_at_the_bound_and_runs_with_it_lifted(
+    written, reading, monkeypatch
+):
+    command = "cat " + " ".join(["in/../in/../in/../src/a.txt"] * 120)
+    assert len(command) <= agent_tools._MAX_BASH_COMMAND
+    assert _judged(monkeypatch, written.repo, command)[0] == "outside"
+    verdict, used = _judged(monkeypatch, written.repo, command, lifted=True)
+    assert verdict == "runs" and used > agent_tools._PATH_LOOKUP_LIMIT, used

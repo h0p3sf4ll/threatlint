@@ -759,8 +759,8 @@ def test_given_a_root_and_a_word_given_as_text_when_asked_whether_the_word_climb
 
 @pytest.fixture
 def share_validator(text_file_system, monkeypatch):
-    """_validate_bash with Windows stood in for and the two steps that touch the file system
-    replaced: the link walk finds no link, and the containment check decides on the text alone
+    """_validate_bash with Windows stood in for and the steps that touch the file system
+    replaced: the link walks find no link, and the containment check decides on the text alone
     (what resolve() and is_relative_to decide for a path without links), recording each form it is
     asked about. The validator still asks whether a word without a slash exists under the root
     (git's "log" and "--", ".."): text_file_system answers that on the text, so no share word
@@ -776,6 +776,7 @@ def share_validator(text_file_system, monkeypatch):
 
     monkeypatch.setattr(agent_tools, "_WINDOWS", True)
     monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", lambda root, full: False)
+    monkeypatch.setattr(agent_tools, "_windows_walk_as_written", lambda root, word: None)
     monkeypatch.setattr(agent_tools, "_repository_path", contained)
 
     def asked_only_stand_ins() -> set[str]:
