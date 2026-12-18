@@ -12,7 +12,8 @@
  * Model runs count in the AVIT fixture's models, modelActive and maxModelActive, so a test sees every review in
  * progress whatever its kind. hooks: model(reference, args, f) (may wait on a gate), search(options) (awaited before a
  * filter search answers; options carry its signal), found (the references a filter search returns),
- * disposition(reference) (default FALSE POSITIVE).
+ * disposition(reference) (default FALSE POSITIVE), allowPrivate (the private-network decision the runner hands every
+ * CLI child; default privateHostsAllowed()).
  *
  * `cli` and `model` handle scanner work and hand anything else to the AVIT fixture's, so a Workbench built with them
  * runs both kinds. Configure the connection first: THREATLINT_DOJO_URL and THREATLINT_DOJO_TOKEN.
@@ -72,6 +73,7 @@ function scanners(f, hooks = {}) {
     integrations: { threatlintCli: cli },
     reviewSlots: f.reviewSlots,
     claims: f.claims,
+    allowPrivate: hooks.allowPrivate,
   });
   const message = { tool: 'dojo', provider: 'lmstudio', model: 'fixture' };
   return {

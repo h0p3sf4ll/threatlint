@@ -616,6 +616,24 @@ describe('Feature: a DefectDojo or SonarQube review set', () => {
     assert.equal(f.models.length, 0, 'nothing was reviewed');
   });
 
+  for (const allowPrivate of [true, false])
+    it(`Scenario: Given a Workbench that ${allowPrivate ? 'allows' : 'refuses'} private networks, when a DefectDojo set fetches and checks out a finding, then every CLI child is handed that decision`, async t => {
+      const f = fixture(t, { slots: 1 });
+      const s = scanners(f, { allowPrivate });
+      await s.run(['DOJO-1']);
+      const calls = f.calls.filter(call => call.args[0] === 'dojo');
+      assert.deepEqual(
+        ['fetch', 'checkout'].filter(command => calls.some(call => call.args[1] === command)),
+        ['fetch', 'checkout'],
+      );
+      for (const call of calls)
+        assert.equal(
+          call.options.env.THREATLINT_INTEGRATIONS_ALLOW_PRIVATE_HOSTS,
+          allowPrivate ? '1' : '0',
+          call.args.join(' '),
+        );
+    });
+
   it('Scenario: Given a set whose runner throws because the set was stopped, when it ends, then the set is stopped, not failed', async () => {
     const runs = createScannerRuns(
       {

@@ -17,8 +17,8 @@ The Workbench's private-network policy travels with the rows ("allowPrivate", we
 privateHostsAllowed): when the hand-off carries it, a row on a server a user typed (GitHub Enterprise
 Server, GitLab Self-Managed, Bitbucket Data Center) is used only after its host is resolved again: a
 loopback, link-local or unspecified answer is refused always, and any other non-public answer unless
-allowPrivate is true. So a hosted worker never sends an organization token to its own network, even when
-the name was repointed after Connect tested it. A GitLab row is chosen for the project's group: the row
+allowPrivate is true (the address rules of kernel/pinned_https.py). So a hosted worker never sends an
+organization token to its own network, even when the name was repointed after Connect tested it. A GitLab row is chosen for the project's group: the row
 whose group is the project's or an ancestor of it, else an unscoped row, never another group's.
 """
 
@@ -34,6 +34,8 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from types import MappingProxyType
+
+from threatlint.kernel.pinned_https import public, reserved
 
 ENV = "THREATLINT_SCM_CREDENTIALS"
 SOURCE = "Workbench connection"
@@ -188,7 +190,6 @@ _rows: tuple[Handed, ...] | None = None
 _invalid = False
 # None: the hand-off carries no policy, so no address is checked. A bool: its allowPrivate.
 _allow_private: bool | None = None
-_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 # The resolver a custom host's address check asks; a seam for tests.
 _resolve = socket.getaddrinfo
 
@@ -205,31 +206,6 @@ def take(environ=os.environ) -> None:
         _allow_private = json.loads(raw).get("allowPrivate")
     except HandoffError:
         _rows, _invalid = (), True
-
-
-def _embedded_v4(address: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
-    """The IPv4 address an IPv6 spelling carries: mapped, compatible, translated, NAT64, 6to4 or Teredo."""
-    if address.ipv4_mapped:
-        return address.ipv4_mapped
-    if address.sixtofour:
-        return address.sixtofour
-    if address.teredo:
-        return address.teredo[1]
-    value = int(address)
-    # ::a.b.c.d (compatible), ::ffff:0:a.b.c.d (translated), 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64).
-    if value >> 32 in (0, 0xFFFF0000, 0x0064FF9B << 64) or address in _NAT64_LOCAL:
-        return ipaddress.IPv4Address(value & 0xFFFFFFFF)
-    return None
-
-
-def _reserved(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Loopback, link-local and unspecified, in any spelling: never a source server."""
-    if address.version == 6:
-        embedded = _embedded_v4(address)
-        if embedded is not None and int(address) > 1:
-            return _reserved(embedded)
-        return address.is_loopback or address.is_unspecified or address.is_link_local
-    return address.is_loopback or address.is_link_local or int(address) >> 24 == 0
 
 
 def _custom(row: Handed) -> bool:
@@ -257,11 +233,9 @@ def _checked(row: Handed | None) -> Handed | None:
         raise HandoffError(UNRESOLVED_HOST)
     for answer in answers:
         address = ipaddress.ip_address(str(answer[4][0]).split("%", 1)[0])
-        if _reserved(address):
+        if reserved(address):
             raise HandoffError(RESERVED_HOST)
-        embedded = _embedded_v4(address) if address.version == 6 else None
-        public = address.is_global and (embedded is None or embedded.is_global)
-        if not _allow_private and not public:
+        if not _allow_private and not public(address):
             raise HandoffError(PRIVATE_HOST)
     return row
 
