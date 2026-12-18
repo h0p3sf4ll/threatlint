@@ -1,4 +1,11 @@
-"""ServiceNow client credentials from organization settings, saved config, and AWS SSM."""
+"""ServiceNow client credentials from organization settings, saved config, and AWS SSM.
+
+The saved config is servicenow.json in THREATLINT_HOME (or ~/.threatlint), shared with the Workbench.
+Its client secret is sealed as encryptedClientSecret, bound to the instance and client ID
+(kernel/secret_box.py, the same envelope web/lib/threatlint-config.cjs writes); a file an older build
+saved in plaintext is still read, and seal_saved() seals it once. saved_config(secret=False) never
+decrypts, so instance-only callers work without the key or the cryptography package.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +13,13 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 from threatlint import parameter_store, tls
+from threatlint.kernel import secret_box, secret_store
 from threatlint.kernel.program_search import find_program
+
+STORE = "servicenow"
 
 
 def client_parameters() -> tuple[str, str]:
@@ -113,16 +124,67 @@ def read_parameter_store(profile, *, client_parameters, access_help, region, tim
     return client_id, client_secret
 
 
-def saved_config() -> dict[str, str]:
-    """Workbench connection; THREATLINT_HOME overrides the default location."""
+def _path() -> Path:
     home = os.environ.get("THREATLINT_HOME") or os.path.join(os.path.expanduser("~"), ".threatlint")
+    return Path(home) / "servicenow.json"
+
+
+def _saved() -> dict | None:
     try:
-        with open(os.path.join(home, "servicenow.json"), encoding="utf-8") as handle:
+        with open(_path(), encoding="utf-8") as handle:
             value = json.load(handle)
     except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _sealing(record: dict) -> dict:
+    return {
+        "store": STORE,
+        "context": [
+            ("instance", _text(record.get("instance"))),
+            ("clientId", _text(record.get("clientId"))),
+        ],
+        "directory": _path().parent,
+    }
+
+
+def saved_config(*, secret: bool = True) -> dict[str, str]:
+    """Workbench connection; THREATLINT_HOME overrides the default location.
+
+    With secret=False the client secret is never decrypted and clientSecret is left out.
+    """
+    value = _saved()
+    if value is None:
         return {}
-    return (
-        {key: str(value.get(key) or "") for key in ("instance", "clientId", "clientSecret")}
-        if isinstance(value, dict)
-        else {}
+    config = {key: str(value.get(key) or "") for key in ("instance", "clientId")}
+    if secret:
+        config["clientSecret"] = secret_box.read_secret(value, "clientSecret", **_sealing(value))
+    return config
+
+
+def has_saved_secret() -> bool:
+    """Whether servicenow.json holds a client secret, sealed or in plaintext (never decrypts)."""
+    value = _saved() or {}
+    return any(
+        isinstance(item, str) and item
+        for item in (value.get(secret_box.sealed_field("clientSecret")), value.get("clientSecret"))
     )
+
+
+def seal_saved() -> int:
+    """Seal a plaintext client secret an older build saved; the number of secrets sealed (0 or 1)."""
+    value = _saved()
+    if value is None or "clientSecret" not in value:
+        return 0
+    plain = value.pop("clientSecret")
+    sealed = int(isinstance(plain, str) and bool(plain))
+    # A plaintext copy beside a sealed one is dropped; read_secret prefers the sealed one.
+    if sealed and secret_box.sealed_field("clientSecret") not in value:
+        value = secret_box.seal_into(value, "clientSecret", plain, **_sealing(value))
+    secret_store.write_private_json(_path(), value, indent=2)
+    return sealed

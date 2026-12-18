@@ -124,7 +124,8 @@ def test_given_a_recording_keyring_on_sys_path_when_each_store_saves_a_credentia
     assert save() == str(store_path())
 
     assert _calls(stand_in) == []
-    assert TOKEN in store_path().read_text(encoding="utf-8")
+    # The credential went to the file (sealed or not, the store's own business), not to the keyring.
+    assert '"storage": "file"' in store_path().read_text(encoding="utf-8")
 
 
 def test_given_a_recording_keyring_on_sys_path_when_keyring_is_imported_then_the_import_fails(

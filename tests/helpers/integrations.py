@@ -1,11 +1,19 @@
-"""Drive threatlint.integrations through a fake module-level `request` seam. Mocked HTTP only."""
+"""Drive threatlint.integrations through a fake module-level `request` seam. Mocked HTTP only.
+
+Also `sealed_file`, which writes a saved-credentials file the way the Workbench saves one, so Python
+readers are tested against the sealed shape both runtimes share.
+"""
 
 from __future__ import annotations
 
+import json
 import urllib.parse
+from collections.abc import Sequence
+from pathlib import Path
 
 from threatlint.integrations import reviewable, verbs
 from threatlint.integrations.common import IntegrationError
+from threatlint.kernel import secret_box
 
 
 def run(args) -> int:
@@ -50,3 +58,28 @@ def http_error(status):
     error = IntegrationError(f"HTTP {status}")
     error.status = status
     return error
+
+
+def sealed_file(
+    path: Path,
+    store: str,
+    field: str,
+    secret: str,
+    context: Sequence[tuple[str, str]] = (),
+    *,
+    record_key: str = "",
+) -> dict:
+    """Write path as the Workbench saves it: the context fields, then encrypted<Field> sealed under
+    the secrets.key beside it (created when missing), indent 2 and a final newline; returns the record."""
+    record = secret_box.seal_into(
+        dict(context),
+        field,
+        secret,
+        store=store,
+        record_key=record_key,
+        context=context,
+        directory=path.parent,
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record

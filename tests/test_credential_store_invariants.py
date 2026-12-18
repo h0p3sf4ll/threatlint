@@ -1,9 +1,12 @@
-"""Feature: the five credential stores keep their bytes, logout contracts and keyring rules.
+"""Feature: the credential stores keep their bytes, logout contracts and keyring rules, and seal secrets at rest.
 
 Characterisation pins for ado.json, gitlab.json, bitbucket.json, semgrep.json and the ServiceNow file
 the setup wizard writes: the exact bytes and key order on each platform, how logout answers and what
 it rewrites, what a failing keyring does, which keyring user each store reads, and which kill switch
 each store obeys. The login validators' redirect handling is pinned too, against loopback servers.
+The sealed stores (kernel/secret_box.py) share one table: a saved secret is only in encrypted<Field>,
+a plaintext file an older build wrote still reads and seal_saved() seals it, and a sealed value fails
+closed without its key or in another file.
 Every scenario uses a private home, a fake keyring (or none) and no network.
 """
 
@@ -19,14 +22,20 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import json
+
 import pytest
 from helpers.fake_os import OsView as _OsView
+from helpers.integrations import sealed_file
 
-from threatlint import ado_login, org_config, setup_wizard
+from threatlint import ado_login, org_config, servicenow_credentials, setup_wizard
 from threatlint import bitbucket_login as bl
 from threatlint import gitlab_login as gl
 from threatlint import semgrep_platform as sp
-from threatlint.kernel import secret_store, transport
+from threatlint.integrations import common
+from threatlint.integrations.findings_management import defectdojo
+from threatlint.integrations.scanning import sonarqube
+from threatlint.kernel import secret_box, secret_store, transport
 from threatlint.sidekick import clients
 
 PAT = "synthetic-ado-pat-0123456789"
@@ -76,6 +85,8 @@ def homes(tmp_path, monkeypatch):
         "THREATLINT_NO_KEYRING",
         "THREATLINT_PROFILE_WORKER",
         "SEMGREP_APP_TOKEN",
+        "THREATLINT_DOJO_TOKEN",
+        "THREATLINT_SONAR_TOKEN",
         *ado_login.ENV_NAMES,
         *org_config.ENV.values(),
         gl.ENV_TOKEN,
@@ -228,8 +239,9 @@ def test_given_file_or_keyring_storage_when_a_semgrep_token_is_saved_then_the_re
     monkeypatch,
 ):
     assert sp.save_token(TOKEN, "example_org") == str(sp.store_path())
+    envelope = json.loads(_text(sp.store_path()))["encryptedToken"]
     assert _text(sp.store_path()) == (
-        '{"deployment": "example_org", "storage": "file", "token": "' + TOKEN + '"}'
+        '{"deployment": "example_org", "storage": "file", "encryptedToken": "' + envelope + '"}'
     )
     keyring = _use_keyring(monkeypatch, FakeKeyring())
     assert sp.save_token(TOKEN) == "the OS credential store"
@@ -260,6 +272,108 @@ def test_given_an_os_when_the_setup_wizard_saves_servicenow_then_it_is_created_o
     path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
     assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
     assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+
+
+# ── Secrets at rest ───────────────────────────────────────────────────────────
+
+DOJO = "https://dojo.example.test"
+SONAR = "https://sonar.example.test"
+SNOW = (("instance", "https://example.service-now.com"), ("clientId", "client-1"))
+
+
+def _home() -> Path:
+    return Path(os.environ["THREATLINT_HOME"])
+
+
+def _scanner(integration, url: str):
+    filename = integration.config_file
+    return (
+        lambda: common.save_config(filename, {"url": url, "token": TOKEN}),
+        lambda: integration.token(interactive=False),
+        lambda: common.seal_saved(filename),
+        lambda: _home() / filename,
+        "token",
+        {"url": url},
+    )
+
+
+# name: (save, read, seal_saved, path, secret field, the record beside the secret)
+SEALED_STORES = {
+    "semgrep": (
+        lambda: sp.save_token(TOKEN, "example_org"),
+        lambda: sp.saved_token()[0],
+        sp.seal_saved,
+        sp.store_path,
+        "token",
+        {"deployment": "example_org", "storage": "file"},
+    ),
+    "defectdojo": _scanner(defectdojo.INTEGRATION, DOJO),
+    "sonarqube": _scanner(sonarqube.INTEGRATION, SONAR),
+    # Python only reads it: the Workbench writes it (sealed_file stands in for that writer).
+    "servicenow": (
+        lambda: sealed_file(_home() / "servicenow.json", "servicenow", "clientSecret", TOKEN, SNOW),
+        lambda: servicenow_credentials.saved_config().get("clientSecret", ""),
+        servicenow_credentials.seal_saved,
+        lambda: _home() / "servicenow.json",
+        "clientSecret",
+        dict(SNOW),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SEALED_STORES))
+def test_given_a_sealed_store_when_its_secret_is_saved_then_only_the_sealed_field_holds_it(name):
+    save, read, _seal, path, field, record = SEALED_STORES[name]
+    save()
+    assert TOKEN not in _text(path())
+    assert list(json.loads(_text(path()))) == [*record, secret_box.sealed_field(field)]
+    assert read() == TOKEN
+
+
+@pytest.mark.parametrize("name", sorted(SEALED_STORES))
+def test_given_a_plaintext_file_from_an_older_build_when_read_then_sealed_then_only_the_pass_writes(
+    name,
+):
+    _save, read, seal, path, field, record = SEALED_STORES[name]
+    path().parent.mkdir(parents=True, exist_ok=True)
+    path().write_text(json.dumps({**record, field: TOKEN}), encoding="utf-8")
+    before = path().read_bytes()
+    assert read() == TOKEN
+    assert path().read_bytes() == before
+    assert not (path().parent / "secrets.key").exists()
+    assert seal() == 1
+    assert TOKEN not in _text(path())
+    assert read() == TOKEN
+    assert seal() == 0
+
+
+@pytest.mark.parametrize("name", sorted(SEALED_STORES))
+def test_given_a_sealed_store_when_its_key_is_lost_or_its_envelope_moved_then_the_read_fails_closed(
+    name,
+):
+    save, read, _seal, path, field, record = SEALED_STORES[name]
+    other = sorted(SEALED_STORES)[(sorted(SEALED_STORES).index(name) + 1) % len(SEALED_STORES)]
+    *_, other_path, other_field, other_record = SEALED_STORES[other]
+    save()
+    envelope = json.loads(_text(path()))[secret_box.sealed_field(field)]
+    other_path().write_text(
+        json.dumps({**other_record, secret_box.sealed_field(other_field): envelope}),
+        encoding="utf-8",
+    )
+    # Each store answers the fixed sentence (a SecretBoxError, or its own error carrying it).
+    with pytest.raises(RuntimeError, match="could not be decrypted"):
+        SEALED_STORES[other][1]()
+    (path().parent / "secrets.key").unlink()
+    with pytest.raises(RuntimeError, match=r"secrets key \(secrets.key\) is missing"):
+        read()
+
+
+def test_given_a_sealed_servicenow_file_without_its_key_when_instance_only_callers_read_then_no_decryption_runs():
+    save, *_ = SEALED_STORES["servicenow"]
+    save()
+    (_home() / "secrets.key").unlink()
+    assert servicenow_credentials.saved_config(secret=False) == dict(SNOW)
+    assert servicenow_credentials.has_saved_secret() is True
 
 
 # ── Logout ────────────────────────────────────────────────────────────────────

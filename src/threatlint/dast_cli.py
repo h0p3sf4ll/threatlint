@@ -94,7 +94,8 @@ def configure_parser(actions, description: str | None = None) -> None:
     )
     dast.add_argument(
         "--snow-instance",
-        default=os.environ.get(sn.INSTANCE_ENV, "") or sn.saved_config().get("instance", ""),
+        default=os.environ.get(sn.INSTANCE_ENV, "")
+        or sn.saved_config(secret=False).get("instance", ""),
         help="ServiceNow instance URL",
     )
     dast.add_argument(

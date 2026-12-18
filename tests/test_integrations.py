@@ -516,10 +516,8 @@ def test_dojo_login_validates_then_saves_owner_only(monkeypatch, tmp_path):
         ["dojo", "login", "--url", f"{DOJO}/api/v2/", "--token-stdin"]
     )
     assert run(args) == 0
-    assert json.loads((tmp_path / "defectdojo.json").read_text()) == {
-        "url": DOJO,
-        "token": "new-token",
-    }
+    assert "new-token" not in (tmp_path / "defectdojo.json").read_text()
+    assert base.saved_config("defectdojo.json") == {"url": DOJO, "token": "new-token"}
     assert fake.calls[0]["headers"]["Authorization"] == "Token new-token"
 
 

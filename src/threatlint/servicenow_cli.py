@@ -23,7 +23,7 @@ def add_avit_arguments(parser, *, instance_env, saved_config):
     parser.add_argument(
         "--snow-instance",
         metavar="URL",
-        default=os.environ.get(instance_env, "") or saved_config().get("instance", ""),
+        default=os.environ.get(instance_env, "") or saved_config(secret=False).get("instance", ""),
         help=f"ServiceNow instance URL, e.g. https://<instance>.service-now.com (or set {instance_env}; defaults to the Workbench's saved instance)",
     )
     parser.add_argument(
