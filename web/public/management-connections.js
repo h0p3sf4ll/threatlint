@@ -470,10 +470,11 @@
       $('management-connection-token-parameter').disabled = true;
     }
   }
+  /** The rendered field of one secret. querySelectorAll gives a NodeList, which has no find. */
   function secretWrap(secret) {
-    return $('management-connection-secrets')
-      .querySelectorAll('.secret-field')
-      .find(wrap => wrap.dataset.secret === secret.name);
+    return [...$('management-connection-secrets').querySelectorAll('.secret-field')].find(
+      wrap => wrap.dataset.secret === secret.name,
+    );
   }
   /**
    * One secret, or the AWS Parameter Store reference chosen in its Secret source control, as the
