@@ -587,12 +587,18 @@ const PROGRAM_DENY = {
   // resolves the name to, each link on the way followed: for a link out of the root, where a
   // name outside it leads (measured with GNU ls 8.32). Its values never and auto (no terminal
   // reads the output) write none, and are told by their first letters, as ls tells them.
+  // --group-directories-first (any abbreviation, down to --g) lists the folders first and with
+  // them each link that leads to a folder now, whatever the link's own type (a file-typed link to
+  // a folder is among them, a folder-typed link to a missing name or to a file is not): the order
+  // tells the kind of a name outside the root (measured with GNU ls 8.32). agent_tools.py refuses
+  // it too.
   ls: rest =>
     rest.some(
       arg =>
         /^-[^-]*L/.test(arg) ||
         arg.startsWith('--der') ||
-        (abbreviates(arg, '--hyperlink') && !/=(?:n|au|t|i)/.test(arg)),
+        (abbreviates(arg, '--hyperlink') && !/=(?:n|au|t|i)/.test(arg)) ||
+        abbreviates(arg, '--group-directories-first'),
     ) || lsMarksLinkTargets(rest),
   // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
   // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take

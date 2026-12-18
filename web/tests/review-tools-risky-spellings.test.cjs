@@ -478,6 +478,22 @@ describe('Feature: Bash ls prints no kind of what a link points at', () => {
     NOT_PERMITTED,
     REFUSED,
   );
+  // --group-directories-first lists the folders first, and with them every link that leads to a
+  // folder now, whatever the link's own type: the order tells the kind of what each link leads
+  // to. getopt takes it down to --g.
+  scenarios(
+    fixture,
+    [
+      'ls --group-directories-first src',
+      'ls --group-dir src',
+      'ls --group src',
+      'ls --g',
+      'ls -l --group-directories-first src',
+      'ls -x src --group-directories-first',
+    ],
+    NOT_PERMITTED,
+    REFUSED,
+  );
   scenarios(
     fixture,
     [
@@ -486,6 +502,8 @@ describe('Feature: Bash ls prints no kind of what a link points at', () => {
       'ls --hide=x src',
       'ls -h src',
       'ls --human-readable -l src',
+      'ls --no-group -l src',
+      'ls -G src',
     ],
     RUNS,
     'ls starts',
