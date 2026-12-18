@@ -33,7 +33,9 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
+import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -1121,6 +1123,14 @@ OPTIONAL_THIRD_PARTY: dict[tuple[str, str], str] = {
     ("threatlint.kernel.secret_store", "keyring"): "optional: the OS keyring when it is installed",
 }
 
+# The one runtime dependency pyproject.toml installs; it too loads lazily, on first use.
+RUNTIME_DEPENDENCIES: dict[tuple[str, str], str] = {
+    ("threatlint.kernel.secret_box", "cryptography"): (
+        "required: AES-256-GCM for secrets at rest; imported only when a secret is read or written"
+    ),
+}
+RUNTIME_PACKAGES = frozenset(top for _module, top in RUNTIME_DEPENDENCIES)
+
 ENTRY_POINT_LOADER = ("threatlint.integrations", "_plugins")
 
 
@@ -1227,17 +1237,48 @@ def test_given_every_module_when_imports_are_read_then_no_third_party_module_loa
         for line, top, eager in third_party_imports(tree)
         if eager
     ]
-    assert not found, "Threatlint's runtime is the standard library only:\n" + "\n".join(found)
-
-
-def test_given_every_module_when_imports_are_read_then_each_optional_third_party_import_is_listed(
-    trees,
-):
-    found = optional_imports(trees)
-    drift = edge_drift(
-        found, OPTIONAL_THIRD_PARTY, "a third-party module is optional and loads on first use"
+    assert not found, "No third-party module loads at import; import it where it is used:\n" + (
+        "\n".join(found)
     )
-    assert not drift, drift.message(name="OPTIONAL_THIRD_PARTY", locations=found)
+
+
+@pytest.mark.parametrize(
+    ("name", "runtime", "rule"),
+    [
+        (
+            "OPTIONAL_THIRD_PARTY",
+            False,
+            "a third-party module is optional and loads on first use",
+        ),
+        (
+            "RUNTIME_DEPENDENCIES",
+            True,
+            "a runtime dependency is imported only where it is used, on first use",
+        ),
+    ],
+)
+def test_given_every_module_when_imports_are_read_then_each_lazy_third_party_import_is_listed(
+    trees, name, runtime, rule
+):
+    found = {
+        pair: where
+        for pair, where in optional_imports(trees).items()
+        if (pair[1] in RUNTIME_PACKAGES) is runtime
+    }
+    drift = edge_drift(found, globals()[name], rule)
+    assert not drift, drift.message(name=name, locations=found)
+
+
+def test_given_pyproject_when_its_dependencies_are_read_then_they_are_the_runtime_dependencies():
+    pyproject = tomllib.loads((SRC.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    # Each distribution here installs a top-level module of the same name.
+    names = {
+        re.match(r"[A-Za-z0-9._-]+", requirement).group(0).lower()
+        for requirement in pyproject["project"]["dependencies"]
+    }
+    assert names == RUNTIME_PACKAGES, (
+        "pyproject.toml [project].dependencies and RUNTIME_DEPENDENCIES must name the same packages"
+    )
 
 
 def test_given_every_edge_when_read_then_only_main_imports_threatlint_cli(graph):
@@ -1272,7 +1313,12 @@ def test_given_the_cli_exemptions_when_checked_then_each_names_an_existing_modul
 
 def test_given_every_allowlist_when_read_then_each_entry_states_its_reason():
     reasons = [entry.reason for entry in ALLOWED_CYCLES]
-    for table in (ALLOWED_CLI_IMPORTERS, ALLOWED_FACADES, OPTIONAL_THIRD_PARTY):
+    for table in (
+        ALLOWED_CLI_IMPORTERS,
+        ALLOWED_FACADES,
+        OPTIONAL_THIRD_PARTY,
+        RUNTIME_DEPENDENCIES,
+    ):
         reasons += list(table.values())
     assert all(reason.strip() and not reason.startswith("TODO") for reason in reasons)
     assert all(list(entry.modules) == sorted(entry.modules) for entry in ALLOWED_CYCLES)
