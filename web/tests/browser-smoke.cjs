@@ -33,7 +33,7 @@ async function trackerMetrics(page) {
     { id: 'all', label: 'All sources', available: true },
     { id: 'report', label: 'Threatlint reports', available: true },
     { id: 'runtime', label: 'Runtime scans', available: true },
-    { id: 'servicenow-avit', label: 'ServiceNow AVIT', available: true },
+    { id: 'servicenow-avit', label: 'ServiceNow AVR', available: true },
     { id: 'defectdojo', label: 'DefectDojo', available: true },
   ];
   const json = (route, body, status = 200) =>
@@ -50,7 +50,7 @@ async function trackerMetrics(page) {
           trackers: [
             {
               id: 'servicenow-avit',
-              label: 'ServiceNow AVIT',
+              label: 'ServiceNow AVR',
               available: true,
               connected: serviceNowConfigured,
               count: counts['servicenow-avit'],
@@ -171,7 +171,7 @@ async function trackerMetrics(page) {
     'a failed aggregate refresh preserves the prior count',
   );
   assert.equal(await page.locator('#metrics-tracker-cards .metrics-tracker-card').count(), 2);
-  assert.match(await page.locator('#metrics-tracker-cards').innerText(), /ServiceNow AVIT/);
+  assert.match(await page.locator('#metrics-tracker-cards').innerText(), /ServiceNow AVR/);
   assert.match(await page.locator('#metrics-tracker-cards').innerText(), /DefectDojo/);
   await page.locator('.metrics-other-trackers summary').click();
   assert.match(
@@ -871,59 +871,57 @@ async function scannerFlows(page) {
   assert.equal(await page.locator('#scanner-dojo-DOJO-1201 [data-post]').count(), 0);
   await page.unroute(/\/api\/scanners\/(dojo|sonar)\/(settings|resolve)$/);
 }
-/** Settings → GitHub against a stubbed /api/github/settings: only "set" flags come back, the typed values are cleared. */
+/**
+ * Settings → Integrations → GitHub App against a stubbed connect route: the App ID, installation
+ * ID and private key are posted once, the App has no token row, and Edit never shows the key.
+ */
 async function githubSettings(page) {
   const posted = [];
-  const status = configured => ({
-    configured,
-    appIdSet: configured,
-    installationIdSet: configured,
-    privateKeyFileSet: configured,
-    apiUrl: 'https://api.github.com',
-    fromEnvironment: false,
-    path: '/tmp/github-app.json',
-  });
-  await page.route(/\/api\/github\/settings$/, async route => {
-    const request = route.request();
-    if (request.method() === 'POST') {
-      posted.push(request.postDataJSON());
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ...status(true), repositories: 2, owner: 'example-org' }),
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(status(posted.length > 0)),
-    });
+  const pem = '-----BEGIN PRIVATE KEY-----\nc3ludGhldGljLWtleQ==\n-----END PRIVATE KEY-----';
+  const saved = {
+    id: 'app-1',
+    name: 'GitHub App',
+    kind: 'scm',
+    provider: 'github-app',
+    enabled: true,
+    appId: '1000001',
+    installationId: '2000002',
+    baseUrl: '',
+    hasPrivateKey: true,
+  };
+  await page.route(/\/api\/management\/connections\/connect$/, route => {
+    posted.push(route.request().postDataJSON());
+    return route.fulfill({ json: { connection: saved, connections: [saved] } });
   });
   await page.locator('#settings-button').click();
   await page.locator('.settings-nav [data-settings-category=general]').click();
   await page.locator('.settings-nav [data-settings-category=integrations]').click();
   await page.locator('[data-integration=github-app] .integration-row-actions button').click();
+  await page.locator('#management-connection-dialog').waitFor();
   assert.equal(
-    await page.locator('#github-app-fields').isVisible(),
+    await page.locator('#management-connection-token-row').isVisible(),
     false,
-    'App fields stay hidden until "Use GitHub App" is checked',
+    'a GitHub App connection has no token',
   );
-  await page.locator('#github-use-app').check();
-  await page.locator('#github-app-id').fill('1000001');
-  await page.locator('#github-installation-id').fill('2000002');
-  await page.locator('#github-private-key-file').fill('/tmp/synthetic-app.pem');
-  await page.locator('#github-form button[type=submit]').click();
-  await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
-  assert.match(await page.locator('#github-status').textContent(), /GitHub App in use/);
-  assert.deepEqual(posted[0], {
-    appId: '1000001',
-    installationId: '2000002',
-    privateKeyFile: '/tmp/synthetic-app.pem',
-    apiUrl: 'https://api.github.com',
-  });
-  for (const id of ['#github-app-id', '#github-installation-id', '#github-private-key-file'])
-    assert.equal(await page.locator(id).inputValue(), '', `${id} is cleared after saving`);
-  await page.unroute(/\/api\/github\/settings$/);
+  await page.locator('#management-field-appId').fill('1000001');
+  await page.locator('#management-field-installationId').fill('2000002');
+  await page.locator('#management-connection-privateKey').fill(pem);
+  await page.locator('#management-save-connection').click();
+  await page.locator('#management-connection-dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(
+    [posted[0].provider, posted[0].appId, posted[0].installationId, posted[0].privateKey],
+    ['github-app', '1000001', '2000002', pem],
+  );
+  assert.equal(Object.hasOwn(posted[0], 'token'), false);
+  await page.locator('#integration-connections-github-app button', { hasText: 'Edit' }).click();
+  assert.equal(
+    await page.locator('#management-connection-privateKey').inputValue(),
+    '',
+    'the saved key is never shown',
+  );
+  await page.keyboard.press('Escape');
+  await page.locator('#management-connection-dialog').waitFor({ state: 'hidden' });
+  await page.unroute(/\/api\/management\/connections\/connect$/);
 }
 function base(page) {
   return new URL(page.url()).origin;

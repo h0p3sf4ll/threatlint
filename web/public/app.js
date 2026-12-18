@@ -1048,8 +1048,6 @@
     renderAccessNotes();
     fillServiceNowForm();
     void loadSemgrepSettings();
-    void loadAdoSettings();
-    void loadGithubSettings();
     updateSettingsFields(provider);
   }
   // The sections that open Settings → Integrations: the integrations, the aws and scanners pages
@@ -1064,6 +1062,10 @@
     'ado',
     'github',
     'github-app',
+    'github-enterprise-cloud',
+    'github-enterprise-server',
+    'gitlab',
+    'bitbucket',
     'defectdojo',
     'sonarqube',
     'jira',
@@ -1641,7 +1643,8 @@
   // The sets list, each set's run view (fpreview-run.js, or scanner-run.js for the DefectDojo and
   // SonarQube sets that scanners.js starts) and their history live in workbench-review-sets.js;
   // this form starts a set and never waits for running ones.
-  // Required setup, as `threatlint setup --check` sees it; ServiceNow values typed this session also count.
+  // Required setup, as `threatlint setup --check` sees it; ServiceNow values typed this session also
+  // count. ado opens the Azure DevOps row.
   const SETUP_SECTIONS = {
     'ServiceNow OAuth client': 'servicenow',
     'Azure DevOps PAT': 'ado',
@@ -2761,8 +2764,6 @@
   const {
     fillServiceNowForm,
     loadSemgrepSettings,
-    loadAdoSettings,
-    loadGithubSettings,
     loadSavedServiceNow,
     servicenowReady,
     wireIntegrationSettings,
@@ -2771,7 +2772,6 @@
     state,
     request,
     toast,
-    button,
     cachePreferences,
   });
   const { tuneSourceScanner, openFalsePositiveActions, wireFalsePositiveActions } =

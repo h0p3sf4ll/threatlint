@@ -456,14 +456,14 @@ the host and is unavailable in the standard hosted server image.
 ## Sources and repository checkout
 
 `list_source_providers` describes providers and required read permissions. Use `list_sources`
-to activate saved GitHub App/Azure DevOps credentials and list active accounts. Configure
-saved credentials from the terminal with `threatlint github login` and `threatlint ado login`;
-see [integration setup](integrations.md). These calls use the Python CLI, so make sure
+to activate saved GitHub App/Azure DevOps credentials and list active accounts. Save
+connections in **Settings → Integrations** ([integration setup](integrations.md)); a local
+Workbench also reconnects the Azure DevOps organizations saved there. The standalone CLI keeps
+its own logins (`threatlint github login`, `threatlint ado login`). These calls use the Python CLI, so make sure
 `THREATLINT_PYTHON` selects the installed environment.
 
 For a session-only PAT, call `connect_source` with `provider`, `token`, optional `organization`,
-and `confirm: true`. The token stays in source-manager memory and is never returned. A
-configured Azure DevOps service account remains authoritative; manual tokens cannot replace it.
+and `confirm: true`. The token stays in source-manager memory and is never returned.
 
 Call `list_repositories`, then `list_branches`, using IDs returned by that connection. Call
 `checkout_repository` with `connectionId`, `repositoryId`, optional short `branch`, and

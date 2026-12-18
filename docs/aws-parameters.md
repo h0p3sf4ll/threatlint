@@ -9,7 +9,7 @@ description: Name an AWS Parameter Store parameter as the source of an integrati
 - **Before you start:** An AWS account and a signed-in AWS CLI profile that can read the parameters.
 :::
 
-Each secret in a connect sub-card of **Settings → Integrations** can come from AWS Parameter Store. Threatlint reads the parameter you name on your machine, tests the integration with its value, and saves that value the way a typed secret for the integration is saved; the reference itself is not kept. After you rotate the parameter, connect the integration again so Threatlint saves the new value. Only the Azure DevOps service account keeps a reference and reads its current value each time. The browser never receives the decrypted value. Teams can also use the CLI setup wizard to import shared configuration.
+Each secret in a connect sub-card of **Settings → Integrations** can come from AWS Parameter Store. Threatlint reads the parameter you name on your machine, tests the integration with its value, and saves that value the way a typed secret for the integration is saved; the reference itself is not kept. After you rotate the parameter, connect the integration again so Threatlint saves the new value; this includes an Azure DevOps PAT saved on the **Azure DevOps** row. Only the CLI's Azure DevOps service account keeps a reference and reads its current value each time. The browser never receives the decrypted value. Teams can also use the CLI setup wizard to import shared configuration.
 
 ## Company sign-in (easiest)
 
@@ -67,7 +67,7 @@ Parameter Store is available in the desktop app and the local Workbench. Hosted 
 3. Enter the **Parameter name or SSM ARN**. **AWS CLI profile** and **Region** are optional; without them Threatlint uses your organization's configured profile and region.
 4. Choose **Connect**. Threatlint reads the parameter, tests the integration with it, and saves the connection only if the test passes. A failure shows under the form and saves nothing.
 
-The secret source is offered for the ServiceNow client secret, the Semgrep token, the DefectDojo and SonarQube tokens, the personal Azure DevOps PAT, and the token of each Jira, Azure Boards, GitHub Issues, GitHub, and Azure DevOps connection. The Azure DevOps service account always reads its PAT from Parameter Store.
+The secret source is offered for the ServiceNow client secret, the Semgrep token, the DefectDojo and SonarQube tokens, the token of each Jira, Azure Boards, GitHub Issues, GitHub, GitHub Enterprise, Azure DevOps, GitLab and Bitbucket connection, the password of an Azure DevOps connection that signs in with a username and password, and the private key of a GitHub App connection. The CLI's Azure DevOps service account always reads its PAT from Parameter Store. A hosted workspace does not offer Parameter Store.
 
 The flow uses AWS CLI [device-code authorization](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html). Chrome uses Incognito and Edge uses InPrivate. Safari uses **New Private Window** and may need macOS Automation and Accessibility permission. If that fails, choose Chrome/Edge or copy the offered link into a [Safari Private Window](https://support.apple.com/guide/mac-help/browse-the-web-mchlgtd_web01/mac). Threatlint does not fall back to a normal browser window.
 
@@ -116,7 +116,9 @@ AWS sign-in or shared-settings failures stop setup before integration prompts. A
 
 ## Configure the Azure DevOps service account
 
-Use **Settings → Integrations → Azure DevOps service account**, or run:
+In the Workbench, add one connection per organization on the **Settings → Integrations → Azure DevOps** row and choose its **Sign-in type**. Its PAT or password can come from Parameter Store as above: the value is read once when you connect and saved encrypted, so connect again after rotating it.
+
+The standalone CLI keeps a service-account reference instead. Run:
 
 ```bash
 threatlint ado service-account --parameter /your-team/ado/pat --organization your-organization --aws-profile appsec --region us-west-2

@@ -2401,7 +2401,7 @@
           <section class="panel avit-aggregate" aria-labelledby="avit-aggregate-title">
             <div class="metrics-connections-heading">
               <div>
-                <span class="eyebrow">SERVICENOW AVIT · ALL READABLE RECORDS</span>
+                <span class="eyebrow">SERVICENOW AVR · ALL READABLE AVITS</span>
                 <h2 id="avit-aggregate-title">All AVITs summary</h2>
                 <p class="field-note subtle">
                   ServiceNow computes these counts across every AVIT your connection can read.
@@ -3092,10 +3092,10 @@
                     fixes</label
                   >
                   <p class="field-note small subtle">
-                    Uses the Azure DevOps service account from Settings → Integrations.
-                    True-positive findings with a concrete fix get a pull request against the
-                    reviewed branch. Branch-policy reviewers, code owners and the developers who
-                    last changed the code are notified.
+                    Uses the Azure DevOps connection for the reviewed organization in Settings →
+                    Integrations. True-positive findings with a concrete fix get a pull request
+                    against the reviewed branch. Branch-policy reviewers, code owners and the
+                    developers who last changed the code are notified.
                   </p>
                   <p class="form-error" id="fpreview-error" role="alert"></p>
                   <p
@@ -4317,13 +4317,15 @@
             autocomplete="off"
           />
         </div>
-        <label for="management-connection-provider">Provider</label
+        <label for="management-connection-provider" id="management-connection-provider-label"
+          >Provider</label
         ><select id="management-connection-provider" required></select>
         <div id="management-connection-fields" class="management-connection-fields"></div>
         <div id="management-connection-token-row">
           <div class="secret-field">
             <div class="secret-field-heading">
-              <label for="management-connection-token">Access token</label
+              <label for="management-connection-token" id="management-connection-token-label"
+                >Access token</label
               ><select
                 id="management-connection-token-source"
                 class="secret-source-select"
@@ -4342,7 +4344,7 @@
                 maxlength="4000"
               />
               <p class="field-note small subtle" id="management-token-note">
-                The token is saved in the workspace runtime and is never returned to this page.
+                The token is encrypted in the workspace runtime and is never returned to this page.
               </p>
             </div>
             <div id="management-connection-token-reference" class="secret-reference" hidden>
@@ -4383,6 +4385,7 @@
             </div>
           </div>
         </div>
+        <div id="management-connection-secrets"></div>
         <div class="management-connection-options">
           <label class="checkbox-label"
             ><input id="management-connection-enabled" type="checkbox" checked /><span
@@ -4390,6 +4393,7 @@
             ></label
           ><label class="checkbox-label"
             ><input id="management-connection-default" type="checkbox" /><span
+              id="management-connection-default-label"
               >Use as the default for this kind of tool</span
             ></label
           >
@@ -4430,8 +4434,8 @@
           aria-labelledby="integration-connect-title"
         >
           <p id="snow-access-note" class="field-note small subtle">
-            To triage ServiceNow application vulnerable items (AVITs), enter your instance URL and
-            OAuth client ID and secret.
+            To triage ServiceNow application vulnerable items (AVITs) in ServiceNow AVR, enter your
+            instance URL and OAuth client ID and secret.
           </p>
           <label for="snow-instance">Instance URL</label
           ><input
@@ -4591,202 +4595,6 @@
           <div class="dialog-footer">
             <span class="small subtle"
               >The token is checked against Semgrep before it is saved.</span
-            ><button class="button primary" type="submit">Connect</button>
-          </div>
-        </form>
-        <form
-          id="ado-form"
-          hidden
-          class="integration-form"
-          aria-labelledby="integration-connect-title"
-        >
-          <p class="field-note small subtle">
-            Use an Azure DevOps service account for repository access and proposed-fix pull
-            requests. The account needs <strong>Code: Read &amp; write</strong> and permission to
-            create branches and pull requests. Threatlint reads the current PAT from AWS Parameter
-            Store when needed; it saves only the parameter reference.
-          </p>
-          <div id="ado-organizations" class="ado-organizations" aria-live="polite"></div>
-          <label for="ado-auth-mode">Credential source</label
-          ><select id="ado-auth-mode">
-            <option value="service-account">Service account (AWS Parameter Store)</option>
-            <option value="personal">Personal PAT (legacy)</option>
-          </select>
-          <div id="ado-service-account-fields">
-            <label for="ado-service-parameter">PAT parameter name or ARN</label
-            ><input
-              id="ado-service-parameter"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="/your-team/ado/pat"
-            />
-            <p class="field-note small subtle">
-              Uses the existing <code>adoPatParameter</code> setting.
-            </p>
-            <label for="ado-service-organizations">Allowed Azure DevOps organizations</label
-            ><input
-              id="ado-service-organizations"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="organization-a, organization-b"
-            />
-            <label for="ado-aws-profile">AWS CLI profile (optional)</label
-            ><input
-              id="ado-aws-profile"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="Use the AWS default credential chain"
-            />
-            <label for="ado-aws-region">AWS region</label
-            ><input
-              id="ado-aws-region"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="us-west-2"
-            />
-          </div>
-          <div id="ado-personal-fields" hidden>
-            <label for="ado-organization">Add or replace an organization</label
-            ><input
-              id="ado-organization"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="your-organization"
-            />
-            <div class="secret-field">
-              <div class="secret-field-heading">
-                <label for="ado-pat">Personal access token</label
-                ><select
-                  id="ado-pat-source"
-                  class="secret-source-select"
-                  aria-label="Where the personal access token comes from"
-                >
-                  <option value="value">Enter the secret</option>
-                  <option value="parameter">AWS Parameter Store</option>
-                </select>
-              </div>
-              <div id="ado-pat-value">
-                <input
-                  id="ado-pat"
-                  type="password"
-                  autocomplete="new-password"
-                  spellcheck="false"
-                />
-                <p class="field-note small subtle">
-                  One PAT is kept per organization: connecting a new organization adds it alongside
-                  the others; connecting the same organization replaces it.
-                </p>
-              </div>
-              <div id="ado-pat-reference" class="secret-reference" hidden>
-                <label for="ado-pat-parameter">Parameter name or SSM ARN</label
-                ><input
-                  id="ado-pat-parameter"
-                  autocomplete="off"
-                  spellcheck="false"
-                  maxlength="2048"
-                  placeholder="/your-team/ado/personal-pat"
-                />
-                <div class="secret-reference-grid">
-                  <div>
-                    <label for="ado-pat-profile">AWS CLI profile (optional)</label
-                    ><input
-                      id="ado-pat-profile"
-                      autocomplete="off"
-                      spellcheck="false"
-                      maxlength="128"
-                      placeholder="Default credential chain"
-                    />
-                  </div>
-                  <div>
-                    <label for="ado-pat-region">Region (optional)</label
-                    ><input
-                      id="ado-pat-region"
-                      autocomplete="off"
-                      spellcheck="false"
-                      maxlength="32"
-                      placeholder="Organization default"
-                    />
-                  </div>
-                </div>
-                <p class="field-note small subtle">
-                  The server reads this parameter with your AWS session when you connect. The secret
-                  is never sent to this page.
-                </p>
-              </div>
-            </div>
-          </div>
-          <p id="ado-status" class="field-note small subtle" aria-live="polite"></p>
-          <p class="form-error" id="ado-error" role="alert"></p>
-          <div class="dialog-footer">
-            <span class="small subtle" id="ado-save-note"
-              >The service account is validated for every allowed organization before saving the
-              reference.</span
-            ><button class="button primary" id="ado-save" type="submit">Connect</button>
-          </div>
-        </form>
-        <form
-          id="github-form"
-          hidden
-          class="integration-form"
-          aria-labelledby="integration-connect-title"
-        >
-          <p class="field-note small subtle">
-            A GitHub App gives Sources → GitHub, GitHub clones, PR comments, and issues a
-            short-lived installation token instead of a personal token. Create and install the App
-            (permissions
-            <strong>Metadata: read</strong> and <strong>Contents: read</strong>; add
-            <strong>Pull requests</strong> and <strong>Issues: read &amp; write</strong> only for PR
-            comments and issues), or run <code>threatlint github login</code>. See
-            docs/github-app.md.
-          </p>
-          <label class="checkbox-label"
-            ><input type="checkbox" id="github-use-app" /><span>Use GitHub App</span></label
-          >
-          <div id="github-app-fields" hidden>
-            <label for="github-app-id">App ID</label
-            ><input
-              id="github-app-id"
-              autocomplete="off"
-              spellcheck="false"
-              inputmode="text"
-              maxlength="64"
-            />
-            <label for="github-installation-id">Installation ID</label
-            ><input
-              id="github-installation-id"
-              autocomplete="off"
-              spellcheck="false"
-              inputmode="numeric"
-              maxlength="20"
-            />
-            <label for="github-private-key-file">Private key file</label
-            ><input
-              id="github-private-key-file"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="/path/to/your-app.private-key.pem"
-              maxlength="1024"
-            />
-            <p class="field-note small subtle" id="github-private-key-note">
-              Only the path is saved; the key stays in that file and is read on this machine when a
-              token is minted. Leave a field blank to keep its saved value.
-            </p>
-            <label for="github-api-url">API URL</label
-            ><input
-              id="github-api-url"
-              type="url"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="https://api.github.com"
-            />
-          </div>
-          <p id="github-status" class="field-note small subtle" aria-live="polite"></p>
-          <p class="form-error" id="github-error" role="alert"></p>
-          <div class="dialog-footer">
-            <span class="small subtle"
-              >Settings are checked by minting a token before they are saved. The key and tokens
-              never reach this page.</span
-            ><button class="button secondary" type="button" id="github-remove" hidden>Remove</button
             ><button class="button primary" type="submit">Connect</button>
           </div>
         </form>

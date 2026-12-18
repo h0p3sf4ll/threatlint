@@ -8,7 +8,7 @@ description: "Manage an AVIT queue, run bounded batches, and recover safely from
 :::info At a glance
 - **What it's for:** Run large ServiceNow AVIT queues in safe, resumable batches.
 - **Who it's for:** Teams processing many AVITs.
-- **Before you start:** A working ServiceNow AVIT setup.
+- **Before you start:** A working ServiceNow AVR setup.
 :::
 
 Batch reviews need a reliable answer to “what ran, what failed, and what is safe to

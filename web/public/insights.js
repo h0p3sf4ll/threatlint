@@ -604,7 +604,7 @@
         const scope = el('div', 'metrics-avit-scope');
         const type = el('select');
         type.id = 'metrics-avit-scope-type';
-        type.setAttribute('aria-label', 'ServiceNow AVIT sync scope');
+        type.setAttribute('aria-label', 'ServiceNow AVR sync scope');
         for (const [value, label] of [
           ['avits', 'AVIT numbers'],
           ['query', 'Encoded query from a saved filter'],
@@ -619,7 +619,7 @@
         entry.rows = 2;
         entry.maxLength = 16000;
         entry.spellcheck = false;
-        entry.setAttribute('aria-label', 'ServiceNow AVIT sync scope value');
+        entry.setAttribute('aria-label', 'ServiceNow AVR sync scope value');
         const note = el('p', 'small subtle');
         const update = () => {
           const isNumbers = type.value === 'avits';

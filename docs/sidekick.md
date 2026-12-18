@@ -24,8 +24,9 @@ report history so teams can discuss scope, ownership, and progress together.
    threatlint ado login --organization YOUR_ORG
    ```
 
-   Save a PAT for each Azure DevOps organization you use. ServiceNow and Semgrep
-   share the [AVIT integration settings](avit-integration.md).
+   Save a PAT for each Azure DevOps organization you use, or connect each organization
+   in **Settings → Integrations → Azure DevOps** in the Workbench. ServiceNow and Semgrep
+   share the [ServiceNow AVR integration settings](avit-integration.md).
 
 2. Set `adoOrganizations` in `~/.threatlint/org.json`, or
    `THREATLINT_ADO_ORGANIZATIONS`, using your own organization names.

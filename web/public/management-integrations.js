@@ -15,6 +15,7 @@
   document,
   profile,
   state,
+  api,
   node,
   toast,
   can,
@@ -22,31 +23,46 @@
   openConnection,
   connectionCard,
   connectionsLoaded,
+  reloadConnections,
 }) {
-  // The client catalog. provider: a saved-connection provider (any number of named connections);
-  // form: the id of the one form that connects it.
+  // The client catalog. providers: the saved-connection providers of a row (any number of named
+  // connections each; the first is the one a new connection starts with); form: the id of the one
+  // form that connects it.
   const GROUPS = Object.freeze([
     {
       id: 'trackers',
       title: 'Issue trackers',
       items: [
         {
-          id: 'jira',
-          name: 'Jira',
-          provider: 'jira',
-          description: 'Create and close tickets in Jira Cloud projects, and pull their issues.',
-        },
-        {
           id: 'azure-boards',
           name: 'Azure Boards',
-          provider: 'azure-boards',
+          providers: ['azure-boards'],
           description: 'Track findings as Azure DevOps work items in a project.',
+        },
+        {
+          id: 'jira',
+          name: 'Jira',
+          providers: ['jira'],
+          description: 'Create and close tickets in Jira Cloud projects, and pull their issues.',
         },
         {
           id: 'github-issues',
           name: 'GitHub Issues',
-          provider: 'github-issues',
+          providers: ['github-issues'],
           description: 'Open and close issues in a GitHub repository.',
+        },
+        {
+          id: 'defectdojo',
+          name: 'DefectDojo',
+          form: 'dojo-form',
+          description: 'Fetch findings for review and post verdicts back.',
+        },
+        {
+          id: 'servicenow',
+          name: 'ServiceNow AVR',
+          form: 'servicenow-form',
+          description:
+            'Import application vulnerable items (AVITs) for triage, Metrics and closure.',
         },
       ],
     },
@@ -57,50 +73,46 @@
         {
           id: 'github',
           name: 'GitHub',
-          provider: 'github',
-          description: 'Repository access with a personal or fine-grained access token.',
+          providers: ['github'],
+          description: 'Repositories on github.com with a personal or fine-grained access token.',
+        },
+        {
+          id: 'github-enterprise-cloud',
+          name: 'GitHub Enterprise Cloud',
+          providers: ['github-enterprise-cloud'],
+          description:
+            'Enterprise organizations on github.com or a GHE.com data residency subdomain.',
+        },
+        {
+          id: 'github-enterprise-server',
+          name: 'GitHub Enterprise Server',
+          providers: ['github-enterprise-server'],
+          description: 'A self-hosted GitHub Enterprise Server.',
         },
         {
           id: 'github-app',
           name: 'GitHub App',
-          form: 'github-form',
+          providers: ['github-app'],
           description: 'Short-lived installation tokens for clones, PR comments and issues.',
         },
         {
           id: 'azure-devops',
           name: 'Azure DevOps',
-          provider: 'azure-devops',
-          description: 'Repository access with a personal access token.',
+          providers: ['azure-devops'],
+          description:
+            'Repositories in one organization per connection, with a PAT or a Microsoft Entra sign-in.',
         },
         {
-          id: 'ado',
-          name: 'Azure DevOps service account',
-          form: 'ado-form',
-          description: 'Repository access and proposed-fix pull requests for AVIT review.',
+          id: 'gitlab',
+          name: 'GitLab',
+          providers: ['gitlab'],
+          description: 'Projects on gitlab.com or a GitLab Self-Managed or Dedicated server.',
         },
-      ],
-    },
-    {
-      id: 'vulnerability-sources',
-      title: 'Vulnerability and ticket sources',
-      items: [
         {
-          id: 'servicenow',
-          name: 'ServiceNow AVIT',
-          form: 'servicenow-form',
-          description: 'Import application vulnerable items for triage, Metrics and closure.',
-        },
-      ],
-    },
-    {
-      id: 'findings-management',
-      title: 'Findings management',
-      items: [
-        {
-          id: 'defectdojo',
-          name: 'DefectDojo',
-          form: 'dojo-form',
-          description: 'Fetch findings for review and post verdicts back.',
+          id: 'bitbucket',
+          name: 'Bitbucket',
+          providers: ['bitbucket', 'bitbucket-server'],
+          description: 'Repositories in a Bitbucket Cloud workspace or on Bitbucket Data Center.',
         },
       ],
     },
@@ -124,12 +136,21 @@
     },
   ]);
   const ITEMS = new Map(GROUPS.flatMap(group => group.items.map(item => [item.id, item])));
+  // The row of each saved-connection provider; one row may hold several (Bitbucket Cloud and
+  // Bitbucket Data Center), so integration-connected, which names a provider, finds its row here.
+  const PROVIDER_ROWS = new Map(
+    GROUPS.flatMap(group =>
+      group.items.flatMap(item => (item.providers || []).map(provider => [provider, item.id])),
+    ),
+  );
   // The Settings sections that name one integration. github is the GitHub App, as every earlier
-  // link meant it; tracker-<id> are the triage tracker cards these rows replace. A Map compares
-  // without coercion, so a section that is not a string never matches a key.
+  // link meant it; ado is Azure DevOps, whose service-account row its sign-in types replaced;
+  // tracker-<id> are the triage tracker cards these rows replace. A Map compares without
+  // coercion, so a section that is not a string never matches a key.
   const SECTIONS = new Map([
     ...[...ITEMS.keys()].map(id => [id, id]),
     ['github', 'github-app'],
+    ['ado', 'azure-devops'],
     ['tracker-github', 'github-issues'],
     ['tracker-jira', 'jira'],
     ['tracker-azure-devops', 'azure-boards'],
@@ -143,13 +164,22 @@
   // The sub-card's fields the user changed since it opened, with what they typed, so a status
   // load that finishes while the sub-card is open does not overwrite them.
   const edited = new Map();
+  // Settings the standalone CLI saved that a local Workbench can import as saved connections, by
+  // the row that offers them: the Azure DevOps organizations of `threatlint ado login` and the
+  // App of `threatlint github login`. Only their names reach the page, never a secret.
+  const IMPORTS = new Map([
+    ['azure-devops', 'ado'],
+    ['github-app', 'github-app'],
+  ]);
+  const importable = new Map();
 
   function groupOf(item) {
     return GROUPS.find(group => group.items.includes(item));
   }
   function connectionsOf(item) {
     return state.connections.filter(
-      connection => connection.provider === item.provider && !automaticServiceNow(connection),
+      connection =>
+        item.providers.includes(connection.provider) && !automaticServiceNow(connection),
     );
   }
   /** The saved connections Threatlint uses: a disabled one is listed but does not connect. */
@@ -157,14 +187,14 @@
     return connectionsOf(item).filter(connection => connection.enabled !== false);
   }
   function connected(item) {
-    return item.provider ? enabledOf(item).length > 0 : configured.get(item.id) === true;
+    return item.providers ? enabledOf(item).length > 0 : configured.get(item.id) === true;
   }
   function rowOf(id) {
     return [...$('management-connections').querySelectorAll('.integration-row')].find(
       entry => entry.dataset.integration === id,
     );
   }
-  /** Focuses a row's Connect or Manage button, or its Connect another button when asked. */
+  /** Focuses a row's Connect or Manage button, or its Add connection button when asked. */
   function focusRow(id, control = 'action') {
     const entry = rowOf(id);
     if (!entry) return;
@@ -177,7 +207,7 @@
   }
   /**
    * Rebuilds every row. The focus stays on the row it was in (its new Connect or Manage button,
-   * or Connect another), since the button the keyboard was on is replaced.
+   * or Add connection), since the button the keyboard was on is replaced.
    */
   function renderConnections() {
     const list = $('management-connections');
@@ -206,8 +236,8 @@
     const summary = node('div', 'integration-row-summary');
     const info = node('div', 'integration-row-info');
     info.append(node('strong', '', item.name), node('p', 'subtle small', item.description));
-    const saved = item.provider ? connectionsOf(item) : [];
-    const enabled = item.provider ? enabledOf(item) : [];
+    const saved = item.providers ? connectionsOf(item) : [];
+    const enabled = item.providers ? enabledOf(item) : [];
     const isConnected = connected(item);
     const badge = node(
       'span',
@@ -229,9 +259,11 @@
     action.disabled = !can('manageSettings');
     const controls = node('div', 'integration-row-actions');
     controls.append(badge, action);
+    const names = importable.get(IMPORTS.get(item.id)) || [];
+    if (names.length) controls.append(importButton(item, names));
     summary.append(info, controls);
     entry.append(summary);
-    if (item.provider && saved.length) {
+    if (item.providers && saved.length) {
       // Every saved connection is listed, a disabled one with its Disabled badge. While none is
       // enabled the row offers Connect and its disabled connections stay in view.
       const details = node('div', 'integration-connections');
@@ -239,13 +271,9 @@
       details.hidden = isConnected && !expanded.has(item.id);
       for (const connection of saved) details.append(connectionCard(connection));
       if (isConnected) {
-        const another = node(
-          'button',
-          'text-button integration-connect-another',
-          'Connect another',
-        );
+        const another = node('button', 'text-button integration-connect-another', 'Add connection');
         another.type = 'button';
-        another.setAttribute('aria-label', `Connect another ${item.name} account`);
+        another.setAttribute('aria-label', `Add a ${item.name} connection`);
         another.dataset.managementAdmin = '';
         another.disabled = !can('manageSettings');
         another.addEventListener('click', () => openIntegration(item.id));
@@ -264,6 +292,67 @@
     } else action.addEventListener('click', () => openIntegration(item.id));
     return entry;
   }
+  /** Import from the CLI: tests and saves what the CLI saved for this row, then reloads the list. */
+  function importButton(item, names) {
+    const source = IMPORTS.get(item.id);
+    const control = node('button', 'button secondary small-button integration-import', 'Import');
+    control.type = 'button';
+    control.setAttribute(
+      'aria-label',
+      `Import ${item.name} settings saved by the Threatlint CLI: ${names.join(', ')}`,
+    );
+    control.title = `Saved by the Threatlint CLI: ${names.join(', ')}`;
+    control.dataset.managementAdmin = '';
+    control.disabled = !can('manageSettings');
+    control.addEventListener('click', async () => {
+      control.disabled = true;
+      try {
+        const result = await api(`/api/management/connections/import/${source}`, {
+          method: 'POST',
+          body: {},
+        });
+        importable.delete(source);
+        await reloadConnections();
+        const imported = Array.isArray(result?.imported) ? result.imported : [];
+        const failed = Array.isArray(result?.failed) ? result.failed : [];
+        toast(
+          imported.length
+            ? `Imported ${imported.map(entry => entry?.name ?? entry).join(', ')}.`
+            : `${item.name} settings imported.`,
+        );
+        for (const entry of failed)
+          toast(`${entry?.organization ?? entry?.name ?? item.name}: ${entry?.reason}`, true);
+        renderConnections();
+      } catch (error) {
+        toast(error.message, true);
+        control.disabled = !can('manageSettings');
+      }
+    });
+    return control;
+  }
+  /**
+   * Asks which CLI settings can be imported, on a local Workbench only (a hosted workspace has no
+   * CLI settings to read), and shows Import on the rows that have some. A failed or empty answer
+   * offers nothing.
+   */
+  async function loadImports() {
+    importable.clear();
+    if (profile?.web || !can('manageSettings')) return;
+    await Promise.all(
+      [...IMPORTS.values()].map(async source => {
+        try {
+          const listed = await api(`/api/management/connections/import/${source}`);
+          const names = (Array.isArray(listed?.items) ? listed.items : [])
+            .map(entry => (typeof entry === 'string' ? entry : entry?.name))
+            .filter(name => typeof name === 'string' && name);
+          if (names.length) importable.set(source, names);
+        } catch {
+          // Nothing to import.
+        }
+      }),
+    );
+    if (importable.size) renderConnections();
+  }
   /** The sub-card's heading and submit wording for a single-configuration integration. */
   function nameSubCard(item) {
     const isConnected = connected(item);
@@ -277,8 +366,8 @@
   function openIntegration(id) {
     const item = ITEMS.get(id);
     if (!item || !can('manageSettings')) return;
-    if (item.provider) {
-      openConnection(null, item.provider);
+    if (item.providers) {
+      openConnection(null, item.providers);
       return;
     }
     current = item.id;
@@ -314,7 +403,7 @@
   async function openSection(section) {
     if (!SECTIONS.has(section)) return;
     const item = ITEMS.get(SECTIONS.get(section));
-    if (!item.provider) {
+    if (!item.providers) {
       openIntegration(item.id);
       return;
     }
@@ -343,11 +432,17 @@
       showSecretSource(select);
     }
   }
-  for (const select of document.querySelectorAll('.secret-source-select')) {
-    // A hosted workspace has no AWS session on its server, which refuses Parameter Store.
+  /**
+   * Wires one Secret source control: hidden in a hosted workspace, which has no AWS session on its
+   * server (the server refuses Parameter Store), and shown for its current choice. The connection
+   * dialog calls it for each secret it builds after this part was created.
+   */
+  function wireSecretSource(select) {
     if (profile?.web) select.hidden = true;
     select.addEventListener('change', () => showSecretSource(select));
+    showSecretSource(select);
   }
+  for (const select of document.querySelectorAll('.secret-source-select')) wireSecretSource(select);
   const subCard = $('integration-connect-dialog');
   // What the user types into the open sub-card's text fields. The scripts that own its forms fill
   // them when their saved settings load, which can finish after a deep link has opened the
@@ -385,7 +480,7 @@
    */
   function integrationStatus(detail) {
     const item = ITEMS.get(detail?.integration);
-    if (!item || item.provider) return;
+    if (!item || item.providers) return;
     configured.set(item.id, detail.connected === true);
     renderConnections();
     if (current === item.id) {
@@ -398,9 +493,10 @@
    * to the row's new Manage button, since the one the sub-card was opened from is replaced.
    */
   function integrationConnected(detail) {
-    const item = ITEMS.get(detail?.integration);
+    const integration = detail?.integration;
+    const item = ITEMS.get(PROVIDER_ROWS.get(integration) ?? integration);
     if (!item) return;
-    if (item.provider) expanded.add(item.id);
+    if (item.providers) expanded.add(item.id);
     else {
       configured.set(item.id, true);
       if (current === item.id) $('integration-connect-dialog').close();
@@ -415,5 +511,7 @@
     openSection,
     integrationStatus,
     integrationConnected,
+    wireSecretSource,
+    loadImports,
   };
 };

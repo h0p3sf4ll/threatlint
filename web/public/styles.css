@@ -6321,21 +6321,6 @@
 .setup-checklist a {
   color: var(--accent);
 }
-.ado-organizations {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 8px 0 4px;
-}
-.ado-org-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ado-org-row button {
-  margin-left: auto;
-}
 .sctask-card {
   border-left: 3px solid var(--accent);
 }
@@ -6968,6 +6953,16 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+/* A PEM private key spans several lines, so it is typed into a textarea, masked where the browser
+   supports it (Firefox shows the text); it is never pre-filled and is cleared on close. */
+.secret-textarea {
+  font-family: var(--mono);
+  -webkit-text-security: disc;
+  resize: vertical;
+}
+.field-note.field-warning {
+  color: var(--amber);
 }
 .management-connection {
   border: 1px solid var(--border);

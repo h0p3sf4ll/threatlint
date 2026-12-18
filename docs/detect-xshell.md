@@ -57,7 +57,7 @@ The **`appsec-xshell-detector` agent** then verifies reachability in source and 
 In the Workbench the review runs on the **model provider you select in Settings**. The Workbench itself evaluates nothing: it only collects the inputs and hands them to the `appsec-xshell-detector` agent.
 
 1. Choose a model provider and model in **Settings**.
-2. Connect GitHub (token or GitHub App), Azure DevOps (PAT), GitLab.com or self-managed GitLab (token), or Bitbucket Cloud or Data Center (token) under **Sources**. See [GitLab](gitlab.md) and [Bitbucket](bitbucket.md).
+2. Connect GitHub, GitHub Enterprise (token or GitHub App), Azure DevOps (PAT, or a username and password signed in through Microsoft Entra ID), GitLab.com or self-managed GitLab (token), or Bitbucket Cloud or Data Center (token) under **Sources**, or save them in **Settings → Integrations**. See [Manage connections](integrations.md), [GitLab](gitlab.md) and [Bitbucket](bitbucket.md).
 3. Open **Test → *-Shell exposure**. The page shows which provider and model the review will run on.
 4. Pick the connected sources, then **All repositories this credential can access** or the repositories you choose.
 5. Pick **Default branch**, **All branches** (up to 5 per repository), or a comma-separated list such as `main, release/*`. A review covers up to 100 repository branches.

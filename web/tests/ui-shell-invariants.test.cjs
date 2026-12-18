@@ -1470,29 +1470,6 @@ describe('Feature: destructive actions wait for the user to confirm', () => {
   );
 
   it(
-    'Scenario: Given saved GitHub App and Azure DevOps PAT settings, when removal is declined ' +
-      'and then accepted, then each DELETE is sent only after its confirmation',
-    async () => {
-      const route = request =>
-        request.url === '/api/ado/settings' && request.method === 'GET'
-          ? reply({ organizations: [{ name: 'contoso', source: 'config' }], hasPat: true })
-          : undefined;
-      for (const confirm of [false, true]) {
-        const f = await bootShell({ route, confirm });
-        f.emit('threatlint:navigate', { view: 'settings' });
-        await f.flush();
-        f.node('github-remove').click();
-        buttonIn(f.node('ado-organizations'), 'Remove').click();
-        await f.flush();
-        assert.equal(f.confirmations.length, 2);
-        const deletes = f.requests.filter(item => item.method === 'DELETE').map(item => item.url);
-        const removed = ['/api/github/settings', '/api/ado/settings/contoso'];
-        assert.deepEqual(deletes, confirm ? removed : []);
-      }
-    },
-  );
-
-  it(
     'Scenario: Given false-positive findings, when scanner tuning, closing the AVIT and ' +
       'ignoring Semgrep matches are declined, then none of them is posted',
     async () => {

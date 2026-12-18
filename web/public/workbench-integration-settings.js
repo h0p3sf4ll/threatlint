@@ -1,7 +1,8 @@
 'use strict';
 
-// The Workbench shell's integration settings: the ServiceNow, Semgrep, Azure DevOps and GitHub App
-// forms, which Settings → Integrations shows in its connect sub-card. Each load announces whether
+// The Workbench shell's integration settings: the ServiceNow and Semgrep forms, which Settings →
+// Integrations shows in its connect sub-card (Azure DevOps and GitHub App are saved connections of
+// management-connections.js). Each load announces whether
 // its integration is connected (threatlint:integration-status) and each successful connect says
 // so (threatlint:integration-connected); management-integrations.js keeps the rows and the
 // sub-card in step. app.js creates it with env and the shell names it needs (see
@@ -9,9 +10,8 @@
 (createIntegrationSettings => {
   window.ThreatlintWorkbenchIntegrationSettings = Object.freeze({ createIntegrationSettings });
 })(function createIntegrationSettings(env, shell) {
-  const { el } = env.window.ThreatlintKernel;
-  const { confirm, document } = env;
-  const { $, state, request, toast, button, cachePreferences } = shell;
+  const { document } = env;
+  const { $, state, request, toast, cachePreferences } = shell;
   // The saved connection lives in the Threatlint config (shared with the CLI); the secret never
   // reaches the page. A saved secret shows as this placeholder, never as a value; a blank secret
   // input keeps it.
@@ -99,196 +99,6 @@
     }
     await loadSemgrepSettings();
     connectedIntegration('semgrep');
-  }
-  function updateAdoFields() {
-    const shared = $('ado-auth-mode').value === 'service-account';
-    $('ado-service-account-fields').hidden = !shared;
-    $('ado-personal-fields').hidden = shared;
-    $('ado-save-note').textContent = shared
-      ? 'The service account is validated for every allowed organization before saving the reference.'
-      : 'The PAT is checked against Azure DevOps before it is saved.';
-    if (shared) $('ado-pat').value = '';
-  }
-  // The page receives credential-source metadata; the shared PAT stays in the local runner's memory.
-  async function loadAdoSettings() {
-    try {
-      state.adoSaved = await request('/api/ado/settings');
-    } catch {
-      state.adoSaved = null;
-    }
-    const orgs = state.adoSaved?.organizations || [];
-    const serviceAccount = state.adoSaved?.serviceAccount || {};
-    const shared = !!serviceAccount.parameter;
-    $('ado-auth-mode').value = shared || !state.adoSaved?.hasPat ? 'service-account' : 'personal';
-    $('ado-auth-mode').querySelector('option[value=personal]').disabled = shared;
-    $('ado-service-parameter').value = serviceAccount.parameter || '';
-    $('ado-service-organizations').value = (
-      serviceAccount.organizations?.length
-        ? serviceAccount.organizations
-        : orgs.map(org => org.name)
-    ).join(', ');
-    $('ado-aws-profile').value = serviceAccount.profile || '';
-    $('ado-aws-region').value = serviceAccount.region || '';
-    updateAdoFields();
-    const list = $('ado-organizations');
-    list.replaceChildren();
-    for (const org of orgs) {
-      const row = el('div', 'ado-org-row');
-      row.append(
-        el('strong', '', org.name),
-        el('span', 'small subtle', ` · ${org.source}${shared ? '' : ' · PAT ••••••••'}`),
-      );
-      if (!shared)
-        row.append(
-          button('Remove', 'button secondary small-button', async () => {
-            if (!confirm(`Remove the saved PAT for ${org.name}?`)) return;
-            try {
-              state.adoSaved = await request(`/api/ado/settings/${encodeURIComponent(org.name)}`, {
-                method: 'DELETE',
-              });
-            } catch (error) {
-              $('ado-error').textContent = error.message;
-              return;
-            }
-            await loadAdoSettings();
-            toast(`Removed the PAT for ${org.name}.`);
-          }),
-        );
-      list.append(row);
-    }
-    $('ado-pat').value = '';
-    $('ado-status').textContent = shared
-      ? `AWS Parameter Store service account: ${serviceAccount.parameter}. Used for ${serviceAccount.organizations?.join(', ') || 'the configured organizations'}; personal PATs are not used. The PAT is never shown or saved locally.`
-      : orgs.length
-        ? `${orgs.length} organization${orgs.length > 1 ? 's' : ''} configured with legacy PATs. Select the service account to read its PAT from AWS Parameter Store.`
-        : state.adoSaved?.hasPat
-          ? `Saved in ${state.adoSaved.source}. The PAT is never shown.`
-          : 'Not configured. Required to review AVITs.';
-    announce('ado', shared || orgs.length > 0 || state.adoSaved?.hasPat === true);
-  }
-  async function saveAdo(event) {
-    event.preventDefault();
-    $('ado-error').textContent = '';
-    if ($('ado-auth-mode').value === 'service-account') {
-      const body = {
-        parameter: $('ado-service-parameter').value.trim(),
-        organizations: $('ado-service-organizations')
-          .value.split(/[\s,;]+/)
-          .filter(Boolean),
-        profile: $('ado-aws-profile').value.trim(),
-        region: $('ado-aws-region').value.trim(),
-      };
-      if (!body.parameter || !body.organizations.length) {
-        $('ado-error').textContent =
-          'Enter the service-account parameter and its allowed Azure DevOps organizations.';
-        return;
-      }
-      try {
-        await request('/api/ado/service-account', { method: 'POST', body: JSON.stringify(body) });
-      } catch (error) {
-        $('ado-error').textContent = error.message;
-        return;
-      }
-      await loadAdoSettings();
-      connectedIntegration('ado');
-      return;
-    }
-    const organization = $('ado-organization').value.trim();
-    if (!organization) {
-      $('ado-error').textContent = 'Enter the organization this PAT is for.';
-      return;
-    }
-    let secret;
-    try {
-      secret = secretFor('ado-pat', 'pat');
-    } catch (error) {
-      $('ado-error').textContent = error.message;
-      return;
-    }
-    if (!Object.keys(secret).length) {
-      $('ado-error').textContent = 'Enter the PAT for this organization.';
-      return;
-    }
-    try {
-      await request('/api/ado/settings', {
-        method: 'POST',
-        body: JSON.stringify({ organization, ...secret }),
-      });
-    } catch (error) {
-      $('ado-error').textContent = error.message;
-      return;
-    }
-    $('ado-organization').value = '';
-    await loadAdoSettings();
-    connectedIntegration('ado');
-  }
-  // GitHub App (shared with `threatlint github login`): the page learns only which values are set.
-  async function loadGithubSettings() {
-    try {
-      state.githubSaved = await request('/api/github/settings');
-    } catch {
-      state.githubSaved = null;
-    }
-    const saved = state.githubSaved || {};
-    for (const id of ['github-app-id', 'github-installation-id', 'github-private-key-file'])
-      $(id).value = '';
-    $('github-app-id').placeholder = saved.appIdSet
-      ? 'Set (leave blank to keep)'
-      : 'App ID or client ID';
-    $('github-installation-id').placeholder = saved.installationIdSet
-      ? 'Set (leave blank to keep)'
-      : 'Installation ID';
-    $('github-private-key-file').placeholder = saved.privateKeyFileSet
-      ? 'Set (leave blank to keep)'
-      : '/path/to/your-app.private-key.pem';
-    $('github-api-url').value = saved.apiUrl || '';
-    $('github-use-app').checked = !!saved.configured;
-    $('github-app-fields').hidden = !saved.configured;
-    $('github-remove').hidden = !saved.configured;
-    $('github-status').textContent = saved.configured
-      ? `GitHub App in use${saved.fromEnvironment ? ' (environment overrides apply)' : ''}: App ID, installation ID, and private key file are set in ${saved.path}. Sources → GitHub lists the installation's repositories.`
-      : 'Not configured. GitHub uses GH_TOKEN / GITHUB_TOKEN or the GitHub CLI sign-in.';
-    announce('github-app', !!saved.configured);
-  }
-  async function saveGithub(event) {
-    event.preventDefault();
-    $('github-error').textContent = '';
-    if (!$('github-use-app').checked) {
-      toast('GitHub App is not enabled.');
-      return;
-    }
-    const body = {
-      appId: $('github-app-id').value.trim(),
-      installationId: $('github-installation-id').value.trim(),
-      privateKeyFile: $('github-private-key-file').value.trim(),
-      apiUrl: $('github-api-url').value.trim(),
-    };
-    let result;
-    try {
-      result = await request('/api/github/settings', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (error) {
-      $('github-error').textContent = error.message;
-      return;
-    }
-    await loadGithubSettings();
-    $('github-status').textContent +=
-      ` Validated: ${result.repositories} repositor${result.repositories === 1 ? 'y' : 'ies'} visible; the key is never copied.`;
-    connectedIntegration('github-app');
-  }
-  async function removeGithub() {
-    if (!confirm('Remove the saved GitHub App settings? The private key file is left in place.'))
-      return;
-    try {
-      state.githubSaved = await request('/api/github/settings', { method: 'DELETE' });
-    } catch (error) {
-      $('github-error').textContent = error.message;
-      return;
-    }
-    await loadGithubSettings();
-    toast('GitHub App settings removed.');
   }
   async function loadSavedServiceNow() {
     try {
@@ -378,24 +188,15 @@
     if (snowInstance) connectedIntegration('servicenow');
     else toast('ServiceNow settings removed from the Threatlint config.');
   }
-  /** The ServiceNow, Semgrep, Azure DevOps and GitHub App forms. */
+  /** The ServiceNow and Semgrep forms. */
   function wireIntegrationSettings() {
     $('servicenow-form').addEventListener('submit', saveServiceNow);
     $('semgrep-form').addEventListener('submit', saveSemgrep);
-    $('ado-form').addEventListener('submit', saveAdo);
-    $('ado-auth-mode').addEventListener('change', updateAdoFields);
-    $('github-form').addEventListener('submit', saveGithub);
-    $('github-remove').addEventListener('click', removeGithub);
-    $('github-use-app').addEventListener('change', () => {
-      $('github-app-fields').hidden = !$('github-use-app').checked;
-    });
   }
 
   return {
     fillServiceNowForm,
     loadSemgrepSettings,
-    loadAdoSettings,
-    loadGithubSettings,
     loadSavedServiceNow,
     servicenowReady,
     wireIntegrationSettings,

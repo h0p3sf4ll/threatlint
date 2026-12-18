@@ -43,7 +43,11 @@ Threatlint sends the token as a Bearer token for API calls and as the `oauth2` p
 
 Projects are named by their full path, so nested groups work: `acme/platform/payments-api`.
 
-Session connections live in memory only. To connect automatically after a restart, save the token with the CLI below. The Workbench then connects every saved instance whenever it lists sources. A saved instance that can't connect stays in the list, marked with the reason.
+Session connections live in memory only. To connect automatically after a restart, save a connection in **Settings → Integrations** or save the token with the CLI below. The Workbench then connects every saved instance whenever it lists sources. A saved instance that can't connect stays in the list, marked with the reason.
+
+### Save a connection in Settings → Integrations
+
+Choose **Connect** (or **Add connection**) on the **GitLab** row. Leave **GitLab URL** empty for GitLab.com, or enter the `https://` address of your Self-Managed or Dedicated instance; enter an optional group, then the token. Threatlint tests the connection before it saves it and encrypts the token. Add one connection per instance or group, and use **Set default** on a card to choose the default. **Use in Connect source** on a card activates it for your profile.
 
 ### Private self-managed instances
 
@@ -62,7 +66,7 @@ threatlint gitlab status          # saved instances; never prints a token
 threatlint gitlab logout --base-url https://git.example.com/gitlab
 ```
 
-Each token is validated before it's saved, and one token is kept per instance. Tokens go to the OS credential store when `keyring` is installed, otherwise to `~/.threatlint/gitlab.json`, which only you can read. In CI, `THREATLINT_GITLAB_TOKEN` takes precedence for the instance named by `THREATLINT_GITLAB_URL` (GitLab.com when unset); it is never sent to another instance. `threatlint gitlab logout` without `--base-url` removes every saved instance.
+Each token is validated before it's saved, and one token is kept per instance. Tokens go to the OS credential store when `keyring` is installed, otherwise to `gitlab.json` in `THREATLINT_HOME` (default `~/.threatlint`), which only you can read, with the token encrypted (see [Secrets at rest](workbench.md#secrets-at-rest)). In CI, `THREATLINT_GITLAB_TOKEN` takes precedence for the instance named by `THREATLINT_GITLAB_URL` (GitLab.com when unset); it is never sent to another instance. `threatlint gitlab logout` without `--base-url` removes every saved instance.
 
 ## \*-Shell scans
 
