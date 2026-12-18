@@ -202,9 +202,12 @@ class _PathBudget:
         self.real_roots: dict[str, Path] = {}
         # Whether a working folder names a root (_names_the_root), asked once for the command.
         self.working_folders: dict[tuple[str, str], bool] = {}
-        # How many link targets that hold a ".." name the share walk has read
-        # (_windows_judged_as_written).
-        self.dotted_targets = 0
+        # How many link targets the walks have read that a program built on the MSYS2 runtime
+        # reads otherwise than the system: one that holds a ".." name, a character such a program
+        # maps, or a name with a trailing dot or space (_windows_target_unlike), and how many of
+        # them had been read when the word being judged began (_windows_share_walk).
+        self.unlike_targets = 0
+        self.targets_before = 0
         # Where the share walk of the word being judged ended at a last name that is not there,
         # and after how many links: a program built on the MSYS2 runtime tries such a name under
         # other names (_windows_tried_names). None when it did not end so.
@@ -726,10 +729,29 @@ def _windows_climbs_above_volume(repo_root: str, word: str) -> bool:
     return False
 
 
-def _dotted_targets() -> int:
-    """How many link targets that hold a ".." name the command's share walks have read so far."""
+def _unlike_targets() -> int:
+    """How many link targets that the two readings read otherwise (_windows_target_unlike) the
+    command's walks have read so far."""
     budget = _COMMAND_BUDGET.get()
-    return budget.dotted_targets if budget is not None else 0
+    return budget.unlike_targets if budget is not None else 0
+
+
+def _windows_target_unlike(target: str) -> bool:
+    """Whether a link's target, as os.readlink gives it, is one a program built on the MSYS2
+    runtime reads otherwise than the system: it holds a ".." name, which such a program applies
+    where the names before it lead; a character it maps in a name (_MSYS_MAPPED: T1 ->
+    CC:x\\up\\marker.txt is followed through the folder CC<U+F03A>x); or a name with a trailing
+    dot or space, which it keeps and Win32 trims. Counted for the command when it is (budget), so
+    the word is walked in those readings too."""
+    drive = target[:2] if _WINDOWS_DRIVE.match(target) else ""
+    names = [name for name in re.split(r"[\\/]", target[len(drive) :]) if name not in ("", ".")]
+    unlike = ".." in names or any(
+        _msys_name(name) != name or (name != ".." and name.endswith((".", " "))) for name in names
+    )
+    budget = _COMMAND_BUDGET.get()
+    if unlike and budget is not None:
+        budget.unlike_targets += 1
+    return unlike
 
 
 def _path_operands(argument: str) -> list[str]:
@@ -917,9 +939,7 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
         hops += 1
         if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
             return True
-        budget = _COMMAND_BUDGET.get()
-        if budget is not None and _holds_dotdot(target, True):
-            budget.dotted_targets += 1
+        _windows_target_unlike(target)
         if inside:
             # The link's folder, spelled on the root the checks use, which a relative target is
             # read from.
@@ -1184,15 +1204,20 @@ def _windows_walk_names(
             current, looking = candidate, False
             continue
         hops += 1
-        if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
+        read = _on_the_root(repo_root, target, True)
+        # A drive-relative target is read by nobody alike: refused unwalked, as the Workbench does.
+        if hops > _WINDOWS_LINK_HOPS or _windows_refused(target) or _windows_drive_relative(read):
             raise ValueError(_OUTSIDE)
-        # The target's names follow from the link's folder, or from its own drive root, as written.
-        joined = ntpath.join(current, _on_the_root(repo_root, target, True))
+        _windows_target_unlike(target)
+        # The target's names follow from the link's folder, or from its own drive root, as written:
+        # cut at a colon as Win32 reads them, or, with opened, as an MSYS2 program opens them, each
+        # mapped and none trimmed (a kept name is then compared with its folder's listing above).
+        joined = ntpath.join(current, read)
         current = "".join(ntpath.splitroot(joined)[:2])
+        names = re.split(r"[\\/]", joined[len(current) :])
         if not current.endswith("\\"):
             current += "\\"
-        names = re.split(r"[\\/]", joined[len("".join(ntpath.splitroot(joined)[:2])) :])
-        parts.extend(name.split(":", 1)[0] for name in names[::-1])
+        parts.extend(_msys_name(name) if opened else name.split(":", 1)[0] for name in names[::-1])
     if not _windows_within(real, current):
         if hops:
             raise ValueError(_OUTSIDE)
@@ -1235,11 +1260,18 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
     opened = _windows_word_names(word, True)[2]
     if _windows_same_names(word):
         missing = budget.missing_last if budget is not None else None
-        if missing is None:
-            # The same names, decided on the text, and a last name that is there, or none the
-            # share walk reached: nothing is asked, the root not either.
+        unlike = budget is not None and budget.unlike_targets > budget.targets_before
+        if missing is None and not unlike:
+            # The same names, decided on the text, a last name that is there, or none the share
+            # walk reached, and no link's target on the way that such a program reads otherwise:
+            # nothing is asked, the root not either.
             return None, False
-        if ".." not in opened and _windows_in_either_root(repo_root, missing[0]):
+        if (
+            missing is not None
+            and not unlike
+            and ".." not in opened
+            and _windows_in_either_root(repo_root, missing[0])
+        ):
             # The share walk walked these very names to a last name that is not there: only the
             # names such a program tries for it are left to judge, from where that walk ended.
             if opened[-1] in ("", "."):
@@ -1262,21 +1294,21 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
 def _windows_share_walk(repo_root: str, reading: str) -> bool:
     """_windows_link_reaches_share for the reading of a word, an attached value or a part after a
     colon that Bash's checks judge next, as written and as opened: what the walk tells them of
-    this word (budget.missing_last) starts cleared."""
+    this word (budget.missing_last, budget.targets_before) starts anew."""
     budget = _COMMAND_BUDGET.get()
     if budget is not None:
-        budget.missing_last = None
+        budget.missing_last, budget.targets_before = None, budget.unlike_targets
     return _windows_link_reaches_share(repo_root, reading)
 
 
 def _windows_judged_as_written(repo_root: str, word: str, targets: int) -> str | None:
     """_windows_walk_as_written for a word or an attached value the share walk has walked in the
     reading of _windows_reading, where the two readings can differ: the word holds a ".." name, or
-    the share walk read a link's target that holds one (_dotted_targets, more than targets before
-    it).
+    a walk read a link's target that the two readings read otherwise (_unlike_targets, more than
+    targets before it).
     Any other word is walked once, as before. The place outside the root the word reaches on its
     own text, or None."""
-    if ".." in re.split(r"[\\/]", word) or _dotted_targets() > targets:
+    if ".." in re.split(r"[\\/]", word) or _unlike_targets() > targets:
         return _windows_walk_as_written(repo_root, word)
     return None
 
@@ -1493,7 +1525,7 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         for operand in filter(None, _path_operands(argument)):
             _look_up(0, operand)
             reading = _windows_reading(repo_root, operand)
-            targets = _dotted_targets()
+            targets = _unlike_targets()
             if reading is None or _windows_share_walk(repo_root, reading):
                 raise ValueError(_OUTSIDE)
             # And the word as written, where a program can open another place than the reading: a
@@ -1631,7 +1663,7 @@ def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
         left: str | None = None
         if _WINDOWS:
             reading = _windows_reading(repo_root, value)
-            targets = _dotted_targets()
+            targets = _unlike_targets()
             if reading is None or _windows_share_walk(repo_root, reading):
                 raise ValueError(_OUTSIDE)
             form = reading
@@ -1850,7 +1882,7 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     # Two parts read alike are looked up once: their checks would answer the same again.
     forms = list(dict.fromkeys(forms))
     for form in forms if _WINDOWS else []:
-        targets = _dotted_targets()
+        targets = _unlike_targets()
         if _windows_share_walk(repo_root, form):
             raise ValueError(_OUTSIDE)
         # And each part as written (_windows_walk_as_written): one that leaves the root on its own

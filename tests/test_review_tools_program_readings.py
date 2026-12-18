@@ -8,7 +8,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
   for a word, an attached value, a part after a colon, a link's target and the Grep tool's path
   (_windows_tried_names);
 - a WSL symbolic link and an app execution alias, reparse points that os.lstat reports as plain
-  files, are followed where they point (_windows_unread_link).
+  files, are followed where they point (_windows_unread_link);
+- a link's target is read name by name in the names such a program opens: the characters it maps,
+  a trailing dot or space kept (_windows_walk_names with opened).
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -668,3 +670,89 @@ def test_given_a_file_the_system_reports_as_a_reparse_point_that_stands_for_anot
     assert agent_tools._tool_read(str(folder.repo), "src/a.txt") == OUTSIDE
     assert _grep_tool(monkeypatch, folder.repo, "src/a.txt") == (OUTSIDE, [])
     assert agent_tools._tool_glob(str(folder.repo), "src/a.t*") == "(no matches)"
+
+
+# ---------------------------------------------------------------------------------------------
+# C: a link whose target is written with a character an MSYS2 program maps, or with a name it
+# keeps (finding MUST-B of the seventh security review and M-2 of the seventh correctness review).
+
+MAPPED_TARGETS = [
+    "cat T1",
+    "cat ./T1",
+    "cat src/../T1",
+    "cat {repo}/T1",
+    "head -n 1 T1",
+    "grep -n x T1",
+    "ls T7",
+    "cat T7/marker.txt",
+    "cat 'T7\\marker.txt'",
+    "ls T7/..",
+    "grep -rn x T7",
+    "cat F3",
+    "cat T10",
+    "cut -c1-5 T10",
+    "cat T12",
+    "cat T13",
+    "cat T14",
+    "cat DL7",
+    "cat Tabs",
+    "grep --file=T1 alpha src/a.txt",
+    "grep -nfT1 alpha src/a.txt",
+    "git log -- T1",
+    "git show HEAD:T7/marker.txt",
+    "git blame --contents T1 -- src/a.txt",
+]
+
+
+@pytest.mark.parametrize("command", MAPPED_TARGETS)
+def test_given_a_link_whose_target_is_written_with_a_mapped_character_when_a_word_names_it_or_goes_through_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    linked, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, linked, _filled(linked, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize(
+    "path", ["T1", "T7", "T7/marker.txt", "F3", "T10", "T12", "T13", "T14", "DL7", "Tabs"]
+)
+def test_given_a_link_whose_target_is_written_with_a_mapped_character_when_the_grep_tool_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    linked, monkeypatch, path
+):
+    def tool(patched):
+        return _grep_tool(patched, linked.repo, path)
+
+    (answer, started), beyond, followed = _recorded(monkeypatch, linked, tool)
+    assert (answer, started) == (OUTSIDE, []), path
+    assert beyond == [] and followed == [], (path, beyond, followed)
+
+
+def test_given_a_link_whose_target_holds_a_name_with_a_trailing_dot_when_its_folder_lists_that_name_then_a_word_and_the_grep_tool_get_the_outside_refusal_and_run_when_it_does_not(
+    linked, monkeypatch
+):
+    # Tk -> kd.\\L\\marker.txt: Win32 trims the dot and finds no kd, an MSYS2 program keeps it.
+    assert _judged(monkeypatch, linked.repo, "cat Tk")[0] == "runs"
+    assert _grep_tool(monkeypatch, linked.repo, "Tk")[0] == "started"
+    _listed(monkeypatch, linked.repo, "kd.")
+    assert _judged(monkeypatch, linked.repo, "cat Tk")[0] == "outside"
+    assert _grep_tool(monkeypatch, linked.repo, "Tk") == (OUTSIDE, [])
+
+
+def test_given_a_link_with_a_drive_relative_target_when_a_word_names_it_then_it_gets_the_outside_refusal(
+    linked, monkeypatch
+):
+    _link(linked.repo / "Tdr", "Q:x")
+    assert _judged(monkeypatch, linked.repo, "cat Tdr")[0] == "outside"
+
+
+@pytest.mark.parametrize("program", ["cat", "git log --", "grep alpha --file="])
+def test_given_links_with_a_mapped_target_to_a_missing_name_a_file_and_a_folder_outside_when_a_word_names_each_then_the_verdict_and_the_count_are_the_same(
+    linked, monkeypatch, program
+):
+    seen = {}
+    for name in ("Tm", "Tf", "Td"):
+        command = f"{program} {name}".replace("= ", "=")
+        verdict, used = _judged(monkeypatch, linked.repo, command, lifted=True)
+        seen[name] = (verdict, _judged(monkeypatch, linked.repo, command)[0], used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["Tm"][:2] == ("outside", "outside"), seen
