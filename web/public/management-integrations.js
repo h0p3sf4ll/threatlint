@@ -21,6 +21,7 @@
   automaticServiceNow,
   openConnection,
   connectionCard,
+  connectionsLoaded,
 }) {
   // The client catalog. provider: a saved-connection provider (any number of named connections);
   // form: the id of the one form that connects it.
@@ -139,6 +140,9 @@
   const expanded = new Set();
   // The integration whose form the sub-card shows.
   let current = null;
+  // The sub-card's fields the user changed since it opened, with what they typed, so a status
+  // load that finishes while the sub-card is open does not overwrite them.
+  const edited = new Map();
 
   function groupOf(item) {
     return GROUPS.find(group => group.items.includes(item));
@@ -148,11 +152,40 @@
       connection => connection.provider === item.provider && !automaticServiceNow(connection),
     );
   }
-  function connected(item) {
-    return item.provider ? connectionsOf(item).length > 0 : configured.get(item.id) === true;
+  /** The saved connections Threatlint uses: a disabled one is listed but does not connect. */
+  function enabledOf(item) {
+    return connectionsOf(item).filter(connection => connection.enabled !== false);
   }
+  function connected(item) {
+    return item.provider ? enabledOf(item).length > 0 : configured.get(item.id) === true;
+  }
+  function rowOf(id) {
+    return [...$('management-connections').querySelectorAll('.integration-row')].find(
+      entry => entry.dataset.integration === id,
+    );
+  }
+  /** Focuses a row's Connect or Manage button, or its Connect another button when asked. */
+  function focusRow(id, control = 'action') {
+    const entry = rowOf(id);
+    if (!entry) return;
+    const another = entry.querySelector('.integration-connect-another');
+    const target =
+      control === 'another' && another && !another.parentNode.hidden
+        ? another
+        : entry.querySelector('.integration-row-actions button');
+    target?.focus();
+  }
+  /**
+   * Rebuilds every row. The focus stays on the row it was in (its new Connect or Manage button,
+   * or Connect another), since the button the keyboard was on is replaced.
+   */
   function renderConnections() {
     const list = $('management-connections');
+    const active = document.activeElement;
+    const focused = active && list.contains(active) ? active.closest('.integration-row') : null;
+    const control = active?.classList?.contains('integration-connect-another')
+      ? 'another'
+      : 'action';
     list.replaceChildren();
     for (const group of GROUPS) {
       const section = node('section', 'integration-group');
@@ -165,6 +198,7 @@
       section.append(heading, rows);
       list.append(section);
     }
+    if (focused) focusRow(focused.dataset.integration, control);
   }
   function row(item) {
     const entry = node('li', 'integration-row');
@@ -173,13 +207,14 @@
     const info = node('div', 'integration-row-info');
     info.append(node('strong', '', item.name), node('p', 'subtle small', item.description));
     const saved = item.provider ? connectionsOf(item) : [];
+    const enabled = item.provider ? enabledOf(item) : [];
     const isConnected = connected(item);
     const badge = node(
       'span',
       `management-badge integration-status${isConnected ? '' : ' muted'}`,
       isConnected
-        ? saved.length > 1
-          ? `Connected · ${saved.length}`
+        ? enabled.length > 1
+          ? `Connected · ${enabled.length}`
           : 'Connected'
         : 'Not connected',
     );
@@ -197,29 +232,46 @@
     summary.append(info, controls);
     entry.append(summary);
     if (item.provider && saved.length) {
+      // Every saved connection is listed, a disabled one with its Disabled badge. While none is
+      // enabled the row offers Connect and its disabled connections stay in view.
       const details = node('div', 'integration-connections');
       details.id = `integration-connections-${item.id}`;
-      details.hidden = !expanded.has(item.id);
+      details.hidden = isConnected && !expanded.has(item.id);
       for (const connection of saved) details.append(connectionCard(connection));
-      const another = node('button', 'text-button integration-connect-another', 'Connect another');
-      another.type = 'button';
-      another.setAttribute('aria-label', `Connect another ${item.name} account`);
-      another.dataset.managementAdmin = '';
-      another.disabled = !can('manageSettings');
-      another.addEventListener('click', () => openIntegration(item.id));
-      details.append(another);
-      action.setAttribute('aria-controls', details.id);
-      action.setAttribute('aria-expanded', String(!details.hidden));
-      // Manage shows and hides this provider's saved connections.
-      action.addEventListener('click', () => {
-        if (expanded.has(item.id)) expanded.delete(item.id);
-        else expanded.add(item.id);
-        details.hidden = !expanded.has(item.id);
+      if (isConnected) {
+        const another = node(
+          'button',
+          'text-button integration-connect-another',
+          'Connect another',
+        );
+        another.type = 'button';
+        another.setAttribute('aria-label', `Connect another ${item.name} account`);
+        another.dataset.managementAdmin = '';
+        another.disabled = !can('manageSettings');
+        another.addEventListener('click', () => openIntegration(item.id));
+        details.append(another);
+        action.setAttribute('aria-controls', details.id);
         action.setAttribute('aria-expanded', String(!details.hidden));
-      });
+        // Manage shows and hides this provider's saved connections.
+        action.addEventListener('click', () => {
+          if (expanded.has(item.id)) expanded.delete(item.id);
+          else expanded.add(item.id);
+          details.hidden = !expanded.has(item.id);
+          action.setAttribute('aria-expanded', String(!details.hidden));
+        });
+      } else action.addEventListener('click', () => openIntegration(item.id));
       entry.append(details);
     } else action.addEventListener('click', () => openIntegration(item.id));
     return entry;
+  }
+  /** The sub-card's heading and submit wording for a single-configuration integration. */
+  function nameSubCard(item) {
+    const isConnected = connected(item);
+    const form = $(item.form);
+    const submit = form?.querySelector('button[type="submit"]');
+    if (submit) submit.textContent = isConnected ? 'Save and reconnect' : 'Connect';
+    $('integration-connect-title').textContent =
+      `${isConnected ? 'Manage' : 'Connect'} ${item.name}`;
   }
   /** Opens the connect sub-card of one integration from the catalog; anything else is ignored. */
   function openIntegration(id) {
@@ -229,24 +281,46 @@
       openConnection(null, item.provider);
       return;
     }
-    const isConnected = connected(item);
     current = item.id;
+    edited.clear();
     for (const form of $('integration-connect-body').querySelectorAll('form')) {
       form.hidden = form.id !== item.form;
       if (form.hidden) continue;
       const alert = form.querySelector('[role="alert"]');
       if (alert) alert.textContent = '';
-      const submit = form.querySelector('button[type="submit"]');
-      if (submit) submit.textContent = isConnected ? 'Save and reconnect' : 'Connect';
     }
     $('integration-connect-eyebrow').textContent = groupOf(item).title.toUpperCase();
-    $('integration-connect-title').textContent =
-      `${isConnected ? 'Manage' : 'Connect'} ${item.name}`;
+    nameSubCard(item);
     $('integration-connect-dialog').showModal();
   }
-  /** Opens the sub-card a Settings section names (servicenow, tracker-jira, ...), if any. */
-  function openSection(section) {
-    if (SECTIONS.has(section)) openIntegration(SECTIONS.get(section));
+  /**
+   * Brings a saved-connection provider's row into view with its saved connections shown, and the
+   * focus on its Manage (or Connect) button.
+   */
+  function revealIntegration(item) {
+    expanded.add(item.id);
+    renderConnections();
+    const entry = rowOf(item.id);
+    if (!entry) return;
+    entry.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    focusRow(item.id);
+  }
+  /**
+   * Opens what a Settings section names (servicenow, tracker-jira, ...), if anything. A
+   * saved-connection provider waits for the saved connections: one that has some shows them under
+   * its row, since a blank connect dialog would add a duplicate; one that has none opens the
+   * dialog to connect the first.
+   */
+  async function openSection(section) {
+    if (!SECTIONS.has(section)) return;
+    const item = ITEMS.get(SECTIONS.get(section));
+    if (!item.provider) {
+      openIntegration(item.id);
+      return;
+    }
+    await connectionsLoaded();
+    if (connectionsOf(item).length) revealIntegration(item);
+    else openIntegration(item.id);
   }
   // The Secret source control beside each secret input: <id>-source chooses between typing the
   // secret (<id>-value) and naming an AWS Parameter Store parameter (<id>-reference). The script
@@ -274,8 +348,28 @@
     if (profile?.web) select.hidden = true;
     select.addEventListener('change', () => showSecretSource(select));
   }
-  $('integration-connect-dialog').addEventListener('close', () => {
+  const subCard = $('integration-connect-dialog');
+  // What the user types into the open sub-card's text fields. The scripts that own its forms fill
+  // them when their saved settings load, which can finish after a deep link has opened the
+  // sub-card. A secret input is never read or kept here.
+  subCard.addEventListener('input', event => {
+    const field = event.target;
+    if (
+      current &&
+      field?.localName === 'input' &&
+      !['checkbox', 'radio', 'password'].includes(field.type)
+    )
+      edited.set(field, field.value);
+  });
+  // A submit sends what was typed; the load that follows a successful connect fills the saved state.
+  subCard.addEventListener('submit', () => edited.clear());
+  /** Puts back what the user typed that a status load overwrote while the sub-card was open. */
+  function restoreEdits() {
+    for (const [field, value] of edited) if (field.value !== value) field.value = value;
+  }
+  subCard.addEventListener('close', () => {
     current = null;
+    edited.clear();
     // A typed secret never outlives the sub-card.
     for (const input of $('integration-connect-body').querySelectorAll('input[type="password"]'))
       input.value = '';
@@ -284,14 +378,25 @@
   $('management-connection-dialog').addEventListener('close', () =>
     resetSecretSources($('management-connection-dialog')),
   );
-  /** threatlint:integration-status: a single-configuration integration's saved state. */
+  /**
+   * threatlint:integration-status: a single-configuration integration's saved state. Its script
+   * announces it after filling its form, so an open sub-card of it gets back what the user typed
+   * and is renamed for the state (Connect or Manage).
+   */
   function integrationStatus(detail) {
     const item = ITEMS.get(detail?.integration);
     if (!item || item.provider) return;
     configured.set(item.id, detail.connected === true);
     renderConnections();
+    if (current === item.id) {
+      restoreEdits();
+      nameSubCard(item);
+    }
   }
-  /** threatlint:integration-connected: the server tested and saved an integration. */
+  /**
+   * threatlint:integration-connected: the server tested and saved an integration. The focus goes
+   * to the row's new Manage button, since the one the sub-card was opened from is replaced.
+   */
   function integrationConnected(detail) {
     const item = ITEMS.get(detail?.integration);
     if (!item) return;
@@ -301,6 +406,7 @@
       if (current === item.id) $('integration-connect-dialog').close();
     }
     renderConnections();
+    focusRow(item.id);
     toast(`${item.name} connected.`);
   }
   return {

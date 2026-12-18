@@ -938,8 +938,9 @@ describe('Feature: Integrations rows connect, and saved connections are activate
 
   it(
     'Scenario: Given saved connections, when the Integrations render, then each group lists its ' +
-      'rows, a provider with connections says Connected and offers Manage, which shows and hides ' +
-      'its connections, and one without offers Connect',
+      'rows, a provider with enabled connections says Connected (counting only the enabled ' +
+      'ones) and offers Manage, which shows and hides all its connections, and one without ' +
+      'offers Connect',
     async () => {
       const { f } = await integrations();
       const groups = f.$('management-connections').querySelectorAll('section');
@@ -966,7 +967,8 @@ describe('Feature: Integrations rows connect, and saved connections are activate
         row(id).querySelector('.integration-row-actions button').textContent,
       ];
       assert.deepEqual(state('jira'), ['Connected', 'Manage']);
-      assert.deepEqual(state('github'), ['Connected · 2', 'Manage']);
+      // gh-2 is disabled: it is listed under the row but not counted.
+      assert.deepEqual(state('github'), ['Connected', 'Manage']);
       assert.deepEqual(state('azure-boards'), ['Not connected', 'Connect']);
       assert.deepEqual(state('servicenow'), ['Not connected', 'Connect']);
       const details = row('github').querySelector('.integration-connections');

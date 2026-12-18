@@ -825,7 +825,16 @@ describe('Feature: createIntegrations owns the Integrations rows and the connect
     const { part, calls, listeners } = construct(
       'createIntegrations',
       { state: { connections: [], providers: [] }, profile: null },
-      ['$', 'node', 'toast', 'can', 'automaticServiceNow', 'openConnection', 'connectionCard'],
+      [
+        '$',
+        'node',
+        'toast',
+        'can',
+        'automaticServiceNow',
+        'openConnection',
+        'connectionCard',
+        'connectionsLoaded',
+      ],
     );
     assert.deepEqual(Object.keys(part), [
       'renderConnections',

@@ -702,6 +702,8 @@
     if (SECTION_CATEGORIES.has(section)) return SECTION_CATEGORIES.get(section);
     return section?.startsWith('tracker-') ? 'integrations' : 'general';
   }
+  // The latest load of the saved connections, which a section that names a provider waits for.
+  let connectionsLoading = Promise.resolve();
   function chooseCategory(category) {
     if (!SETTINGS_CATEGORIES.includes(category)) category = 'general';
     state.category = category;
@@ -711,7 +713,7 @@
       item.classList.toggle('active', item.dataset.settingsCategory === category);
       item.setAttribute('aria-pressed', String(item.dataset.settingsCategory === category));
     }
-    if (category === 'integrations') void loadConnections();
+    if (category === 'integrations') connectionsLoading = loadConnections();
     if (category === 'access') void loadAccess();
   }
   const { renderConnections, openSection, integrationStatus, integrationConnected } =
@@ -726,6 +728,7 @@
       automaticServiceNow,
       openConnection: (...args) => openConnection(...args),
       connectionCard: connection => connectionCard(connection),
+      connectionsLoaded: () => connectionsLoading,
     });
   const { loadConnections, connectionCard, openConnection } = parts.createConnections({
     $,
@@ -1010,7 +1013,7 @@
   });
   document.addEventListener('threatlint:settings-section', event => {
     chooseCategory(settingsCategoryFor(event.detail.section));
-    openSection(event.detail.section);
+    void openSection(event.detail.section);
   });
   document.addEventListener('threatlint:context', event => {
     state.contextSession = event.detail.session?.id || null;
