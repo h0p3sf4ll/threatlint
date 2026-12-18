@@ -99,6 +99,17 @@ using your AWS session (`--aws-profile`). Workbench shares the file; direct conn
 saved values over environment. Tokens are masked/not returned to the page. Redirects are refused;
 pagination stays on the validated base URL.
 
+The Workbench's own requests to DefectDojo, the token check on save included, check the address before
+every request and connect only to the addresses they checked. Review sets and Post verdict run
+through the `threatlint` CLI, which does not repeat this check: their address is checked only when
+the connection is saved. A DefectDojo instance on a private network is allowed
+in the desktop app and local installs. A hosted, multi-tenant Workbench blocks private addresses, so
+one user can't reach the host's internal network; the request fails with "resolves to a private
+network address". An operator who runs a single-tenant hosted Workbench can set
+`THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1` to allow private instances. Loopback and link-local addresses
+(the cloud metadata address among them) are always refused, whether written in the URL or resolved
+from its name.
+
 ## Resolve
 
 Inspect the matching report section first. To update **only DefectDojo**:

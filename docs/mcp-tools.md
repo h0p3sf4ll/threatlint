@@ -2399,13 +2399,13 @@ Review selected DefectDojo or SonarQube findings with the existing scanner-revie
 
 ### `triage_tickets`
 
-Pull explicit Jira, Azure Boards or GitHub issue references into the shared background findings-triage workflow.
+Pull explicit Jira, Azure Boards, GitHub issue or DefectDojo finding references into the shared background findings-triage workflow.
 
 **MCP annotations:** `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=true`.
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
-| `tracker` | string | **Yes** | Allowed: `"github"`, `"jira"`, `"azure-devops"` |
+| `tracker` | string | **Yes** | Allowed: `"github"`, `"jira"`, `"azure-devops"`, `"defectdojo"` |
 | `references` | string | **Yes** | Min length: 1; Max length: 12000 |
 | `sessionId` | string | No | Min length: 1; Max length: 200 |
 | `provider` | string | No | 14 allowed values; see full schema |
@@ -2425,7 +2425,8 @@ Pull explicit Jira, Azure Boards or GitHub issue references into the shared back
       "enum": [
         "github",
         "jira",
-        "azure-devops"
+        "azure-devops",
+        "defectdojo"
       ]
     },
     "references": {
