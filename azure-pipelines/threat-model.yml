@@ -97,11 +97,12 @@ jobs:
           TL_MODEL: ${{ parameters.model }}
 
       - script: |
-          python3 - << 'PYEOF'
+          python3 -E - << 'PYEOF'
           import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
           # The line above takes the working directory, the caller's checkout, off sys.path: a module
           # it holds (anthropic.py, subprocess.py) must not run with the API key. Not python3 -I, which
-          # would also drop the user site, where pip may have installed anthropic.
+          # would also drop the user site, where pip may have installed anthropic. -E keeps PYTHONPATH
+          # off sys.path, so a sitecustomize.py there is not imported before the line above runs.
           import os, subprocess
           import anthropic
 

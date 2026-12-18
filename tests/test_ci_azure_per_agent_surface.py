@@ -539,7 +539,9 @@ def _reads_the_repository(script):
         r"python3 (?:-[A-Za-z]+ )*\S*appsec_api\.py", script
     ):
         return True
-    return "python3 - <<" in script and ("['git'" in script or "inside_checkout(" in script)
+    return bool(re.search(r"python3 (?:-[A-Za-z]+ )*- <<", script)) and (
+        "['git'" in script or "inside_checkout(" in script
+    )
 
 
 @pytest.mark.parametrize("stem", PER_AGENT)

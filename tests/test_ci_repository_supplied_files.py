@@ -719,19 +719,16 @@ def _ci_entry_points():
 
 
 CI_ENTRY_POINTS = _ci_entry_points()
-# Recorded exceptions, each line exactly as the file has it: the Azure per-agent Claude programs
-# read from a heredoc. Their first line, the checkout guard (CHECKOUT_GUARD in
-# tests/test_ci_contracts.py), takes the working directory and every folder under it off
-# sys.path, and the script-root contract holds it; it does not undo a PYTHONPATH entry outside
-# that folder, nor a module Python imports at start-up (encodings), before the guard line runs.
-# detect-xshell's Claude step is frozen surface. Give a line -E, then delete its row.
+# Recorded exceptions, each line exactly as the file has it. Only detect-xshell's Azure Claude
+# program is left: that step is frozen surface. Its first line, the checkout guard
+# (CHECKOUT_GUARD in tests/test_ci_contracts.py), takes the working directory and every folder
+# under it off sys.path; it does not undo a PYTHONPATH entry outside that folder, nor a module
+# Python imports at start-up (sitecustomize, usercustomize, encodings) before the guard line
+# runs. The other Azure heredoc programs start with -E (the model programs) or -I (auto-fix's
+# job-token programs). Give a line -E or -I, then delete its row.
 HEREDOC_PROGRAM = "python3 - << 'PYEOF'"
 UNGUARDED_PYTHON3 = {
-    "azure-pipelines/auto-fix.yml": [HEREDOC_PROGRAM] * 3,
     "azure-pipelines/detect-xshell.yml": [HEREDOC_PROGRAM],
-    "azure-pipelines/pr-review.yml": [HEREDOC_PROGRAM],
-    "azure-pipelines/templates/internal-per-agent-job.yml": [HEREDOC_PROGRAM],
-    "azure-pipelines/threat-model.yml": [HEREDOC_PROGRAM],
 }
 _PYTHON3 = re.compile(r"(?<![\w./-])python3(?![\w.-])(\s+\S+)?")
 
@@ -813,6 +810,101 @@ def test_given_the_recorded_python3_exceptions_when_listed_then_each_names_a_shi
         "vars/threatlint.groovy",
     ):
         assert name in CI_ENTRY_POINTS
+
+
+# The Azure heredoc programs that hold a key or the job token: the per-agent Claude programs
+# (ANTHROPIC_API_KEY), auto-fix's model program (ANTHROPIC_API_KEY), and its push and
+# pull-request programs (SYSTEM_ACCESSTOKEN). Each row is a file and the program's place in it.
+HEREDOC_START = re.compile(r"^(\s*)(python3\b[^\n<]*?)\s*<<\s*'PYEOF'\s*$", re.M)
+KEY_HEREDOCS = [
+    ("azure-pipelines/pr-review.yml", 0),
+    ("azure-pipelines/threat-model.yml", 0),
+    ("azure-pipelines/templates/internal-per-agent-job.yml", 0),
+    ("azure-pipelines/auto-fix.yml", 0),
+    ("azure-pipelines/auto-fix.yml", 1),
+    ("azure-pipelines/auto-fix.yml", 2),
+]
+
+
+def _heredoc_programs(path):
+    """Each `python3 ... << 'PYEOF'` in the file: its options and its dedented program."""
+    text = path.read_text(encoding="utf-8")
+    programs = []
+    for start in HEREDOC_START.finditer(text):
+        indent = start[1]
+        end = text.index(f"\n{indent}PYEOF\n", start.end())
+        body = textwrap.dedent(text[start.end() + 1 : end + 1])
+        options = shlex.split(start[2])[1:]
+        assert options[-1] == "-", start[0]
+        programs.append((options[:-1], body))
+    return programs
+
+
+# Started by Python before the program's first line, from any folder on PYTHONPATH: the checkout
+# guard line cannot take it back. It records that it ran.
+PLANTED_AT_START_UP = ("sitecustomize", "usercustomize")
+
+
+def _run_heredoc(options, program, checkout, markers):
+    for name in PLANTED_AT_START_UP:
+        (checkout / f"{name}.py").write_text(PLANTED, encoding="utf-8")
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(checkout.parent),
+        "PYTHONPATH": str(checkout),
+        "PLANTED_MARKERS": str(markers),
+        # Not an Azure Repos build, no fix branch and no API key: each program stops at once.
+        "BUILD_REPOSITORY_PROVIDER": "GitHub",
+        "AGENT_TEMPDIRECTORY": str(checkout.parent),
+    }
+    for name in ("SYSTEMROOT", "TEMP", "TMP"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    return subprocess.run(
+        [sys.executable, *options, "-"],
+        input=program,
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize(("name", "index"), KEY_HEREDOCS)
+def test_given_pythonpath_names_a_checkout_with_a_planted_sitecustomize_when_an_azure_heredoc_program_holding_a_key_starts_then_it_does_not_run(
+    tmp_path, name, index
+):
+    # sitecustomize.py and usercustomize.py are imported at start-up from any folder on
+    # PYTHONPATH, before the program's checkout guard line runs. The model programs start with
+    # -E and the job-token programs with -I, so Python does not read PYTHONPATH at all.
+    options, program = _heredoc_programs(ROOT / name)[index]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    markers = tmp_path / "markers"
+    markers.mkdir()
+
+    _run_heredoc(options, program, checkout, markers)
+
+    assert list(markers.iterdir()) == []
+    assert options in (["-E"], ["-I"])
+
+
+@pytest.mark.parametrize(("name", "index"), KEY_HEREDOCS[:1])
+def test_given_the_same_program_without_e_or_i_when_it_starts_then_the_planted_sitecustomize_runs(
+    tmp_path, name, index
+):
+    # The plant the scenario above relies on works: plain `python3 -` imports it at start-up.
+    _, program = _heredoc_programs(ROOT / name)[index]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    markers = tmp_path / "markers"
+    markers.mkdir()
+
+    _run_heredoc([], program, checkout, markers)
+
+    # usercustomize runs too where the user site is on (it is off in a virtual environment).
+    assert "sitecustomize.ran" in {path.name for path in markers.iterdir()}
 
 
 @pytest.mark.parametrize(

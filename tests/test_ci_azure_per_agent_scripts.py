@@ -8,13 +8,15 @@ run it, with no model, network or scanner:
   agent does when the step starts; a macro whose variable is not defined stays as it is.
 - Every bash step runs in Git Bash or a POSIX bash with python3, pip and threatlint replaced by
   shell functions that record their arguments: once with the report present, once without.
-- Every Claude step runs its `python3 - << 'PYEOF'` program with a fake anthropic module, in a
+- Every Claude step runs its `python3 [-E] - << 'PYEOF'` program with a fake anthropic module, in a
   throwaway git repository under GIT_CEILING_DIRECTORIES, and the fake records the model, system
   string and prompt it is sent. A fake find stands in for find, so that the files it lists do not
   depend on the file system's order. On Windows, Python would start System32's find.exe, which
   PATH cannot override, so a sitecustomize shim in the fake folder sends the call to the fake;
   it patches subprocess only once the program imports it, so that a checkout's own
-  subprocess.py is still imported the way it would be on the agent.
+  subprocess.py is still imported the way it would be on the agent. The program runs without
+  its -E, so that the fakes on PYTHONPATH load; tests/test_ci_repository_supplied_files.py
+  runs it with -E against a planted sitecustomize.
 
 What each run did is compared with tests/fixtures/azure-legacy/<agent>.<case>.<part>.txt, once
 with the default parameters and once with a set of non-default ones. The renderer emulates
@@ -393,7 +395,8 @@ def write_fakes(tmp):
 
 # --- Running the steps ---------------------------------------------------------------------------------
 
-HEREDOC = re.compile(r"python3 - << 'PYEOF'\n(.*\n)PYEOF\n", re.S)
+# The model programs start with -E; detect-xshell's frozen program has no option.
+HEREDOC = re.compile(r"python3 (?:-E )?- << 'PYEOF'\n(.*\n)PYEOF\n", re.S)
 
 
 def claude_steps(rendered):

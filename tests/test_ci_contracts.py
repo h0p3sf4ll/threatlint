@@ -1803,18 +1803,19 @@ MUTATIONS = [
         "python3 -E .github/scripts/threatlint_chat.py",
         ["runs .github/scripts/threatlint_chat.py"],
     ),
+    # Only the model program needs the guard: the push and pull-request programs run under -I.
     (
         "azure-auto-fix",
         "script-root",
         CHECKOUT_GUARD + "\n",
         "",
-        [STDIN_PROBLEM, STDIN_PROBLEM, STDIN_PROBLEM],
+        [STDIN_PROBLEM],
     ),
     (
         "azure-pr-review",
         "script-root",
-        "python3 - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
-        "python3 << 'PYEOF'\n",
+        "python3 -E - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
+        "python3 -E << 'PYEOF'\n",
         [STDIN_PROBLEM],
     ),
     (
@@ -1880,13 +1881,13 @@ MUTATIONS = [
     ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
-    # The pull-request program alone without its guard line.
+    # The pull-request program alone without its -I.
     (
         "azure-auto-fix",
         "script-root",
-        f"python3 - << 'PYEOF'\n          {CHECKOUT_GUARD}\n          # The line above takes the"
-        " working directory, the caller's checkout, off sys.path: a json.py",
-        "python3 - << 'PYEOF'\n          # a json.py",
+        "python3 -I - << 'PYEOF'\n          # -I: neither the working directory, the caller's"
+        " checkout, nor PYTHONPATH is on sys.path,\n          # so no module there (json.py",
+        "python3 - << 'PYEOF'\n          # so no module there (json.py",
         [STDIN_PROBLEM],
     ),
     # The allowedAuthors check without its -I: SYSTEM_ACCESSTOKEN and the provider keys are in its

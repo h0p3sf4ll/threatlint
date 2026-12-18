@@ -41,7 +41,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959",
+              "script": "sha256:bb659b60195a2ce3e0d55e503db25c95d281c96040e3694f4ab4ebf689da5878",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -237,7 +237,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8",
+              "script": "sha256:963404671e9c4916b12db467bf4269d0b04db27e23f491894a54777d83115655",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -439,7 +439,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET_SEVERITY": "${{ parameters.targetSeverity }}"
               },
-              "script": "sha256:02fab3581945bb430fa05a1e1f0ef0ae70282ac688653a27ea5fc4d096f98bbf",
+              "script": "sha256:78313575df40ad1e0e73c6035afb312cd02c24867dbf485d8ed1c9bb84cc7f0b",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -455,7 +455,7 @@
               "env": {
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)"
               },
-              "script": "sha256:db67623808c0ccbeda1cf81ed76887a3086a440f493310f1ced58214c2472201"
+              "script": "sha256:17d68630d35242c9346b06bac76a9bc5e1e9f679d7b9675f3b767768e3445a78"
             },
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
@@ -464,7 +464,7 @@
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
                 "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
               },
-              "script": "sha256:507f959622431da92a186a27648edc1fa365212f8324160323606b345f2cb5ea"
+              "script": "sha256:7f177a6fc64b2b7c3bee2020f2569a3329f1dd0bc5e06a0319d487bb590fcc3d"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",
@@ -551,7 +551,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014",
+              "script": "sha256:dfa94641e5f4c5387b0ce64260968e6bea7f8dcf1fe3da6d8285403f9bead028",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -747,7 +747,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736",
+              "script": "sha256:dc3c20a9f08352e92ae8a32407d4941683931972c5ea6efa7ac801ab0571170e",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -948,7 +948,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c",
+              "script": "sha256:179708c8d46ba1956148b581bcb75de1b3cd5e4d5641d06de16d80b5dea7e9ed",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1380,7 +1380,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128",
+              "script": "sha256:1cb56a243c7fbf67249dac06e75cd4c9776f5a5e72e7f13047ed3569117a19eb",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1575,7 +1575,7 @@
                 "REPORT_FILE": "$(REPORT_FILE)",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651",
+              "script": "sha256:8154048b8d9137e026f8c631daa1d1f8e66b52e0ef16989df557aeedf4977107",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1770,7 +1770,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203",
+              "script": "sha256:f45895f71044ef30400f56e866d7dda50651c30f6d460a3d96063089237f87c4",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1971,7 +1971,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50",
+              "script": "sha256:1941a90246d6b35904883904cc77ed672a4bfaf57c60e08b6c4e909657256f65",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -2168,7 +2168,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:df8fc65b30f0101500920087c10e987186814787a55057cb3896265623c81c14",
+              "script": "sha256:378b0b911fcb93426b692812f2596bdaf284ac9dc8a7edc894434bb016a448c6",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"

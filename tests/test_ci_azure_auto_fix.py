@@ -4,10 +4,11 @@ azure-pipelines/auto-fix.yml is the one write-enabled Azure pipeline. Its steps 
 the way tests/test_ci_azure_per_agent_scripts.py runs the per-agent pipelines (that module's
 renderer emulates Azure's expansion; it does not prove it):
 
-- the fix step's `python3 -` program runs with a fake anthropic module in a throwaway git
+- the fix step's `python3 -E -` program runs (without its -E) with a fake anthropic module in a throwaway git
   repository, which records the model, system string and prompt, and shows what gets staged;
 - the branch, commit, push and pull-request steps run in bash with git replaced by a function
-  that records its arguments, and the real python3 with a sitecustomize on PYTHONPATH. It
+  that records its arguments, and the real python3 with a sitecustomize on PYTHONPATH (for the
+  push and pull-request programs' `python3 -I -`, a launcher loads it by its path). It
   answers each urllib request with a set status and body instead of sending it, recording the
   method, URL, headers, body and whether the opener refuses redirects; and it records each git
   call the push program makes, with the git variables of its environment, and answers it
@@ -359,7 +360,25 @@ git() {
   if [ "$1" = diff ]; then printf '%s' "${FAKE_STAGED:-}"; fi
 }
 curl() { _tl_record curl "$@"; printf '%s' "$FAKE_CURL_BODY"; }
-python3() { "$TL_PYTHON" "$@"; }
+# The push and pull-request programs start with `python3 -I -`, which reads no PYTHONPATH: the
+# launcher loads the fake sitecustomize by its path, then runs the program from stdin.
+python3() {
+  if [ "${1:-}" = -I ]; then shift; "$TL_PYTHON" -I "$TL_ISOLATED_LAUNCHER" "$@"
+  else "$TL_PYTHON" "$@"; fi
+}
+"""
+ISOLATED_LAUNCHER = """\
+import importlib.util
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location("sitecustomize", os.environ["TL_FAKE_SITE"])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+if sys.argv[1:] != ["-"]:
+    sys.exit(f"the launcher runs `python3 -I -` only, not {sys.argv[1:]}")
+sys.argv = ["-"]
+exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})
 """
 BRANCH = "appsec/auto-fix-4242"
 # Loaded by every python3 the steps start (PYTHONPATH): no request leaves the machine. Like
@@ -510,6 +529,8 @@ def _shell_run(
     fakes = tmp_path / "fake-http"
     fakes.mkdir()
     (fakes / "sitecustomize.py").write_text(FAKE_HTTP, encoding="utf-8")
+    launcher = tmp_path / "isolated-launcher.py"
+    launcher.write_text(ISOLATED_LAUNCHER, encoding="utf-8")
     if checkout:
         checkout(cwd)
     variables = {
@@ -528,6 +549,8 @@ def _shell_run(
         "FAKE_CURL_BODY": body,
         "TL_PYTHON": Path(sys.executable).as_posix(),
         "PYTHONPATH": str(fakes),
+        "TL_FAKE_SITE": str(fakes / "sitecustomize.py"),
+        "TL_ISOLATED_LAUNCHER": launcher.as_posix(),
         "TL_FAKE_HTTP_LOG": str(tmp_path / "http.jsonl"),
         "TL_FAKE_HTTP_STATUS": str(status),
         "TL_FAKE_HTTP_BODY": body,
@@ -682,9 +705,9 @@ PLANTED_HTTP = ("json.py", "urllib/request.py")
 def test_given_a_checkout_with_its_own_json_module_when_auto_fix_creates_the_pr_then_it_is_not_imported(
     tmp_path,
 ):
-    # The pull request is created by a python3 - program whose first line takes the working
-    # directory, the caller's checkout, off sys.path: a json.py or urllib/ there never runs with
-    # the job token in the environment.
+    # The pull request is created by a python3 -I - program: Python puts neither the working
+    # directory, the caller's checkout, nor PYTHONPATH on sys.path, so a json.py or urllib/ there
+    # never runs with the job token in the environment.
     markers = {name: tmp_path / f"planted-{name.replace('/', '-')}-ran" for name in PLANTED_HTTP}
 
     def plant(cwd):
