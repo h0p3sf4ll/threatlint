@@ -9,12 +9,13 @@ How it works:
 - Report files live in a private Storage bucket, `threatlint-reports`. Members read another member's files only for the current version of a live report.
 - Threatlint hosts no server. There is no Threatlint backend between the Workbench and your project.
 
-There are two migrations. Apply them in order:
+There are three migrations. Apply them in order:
 
 - [migrations/0001_threatlint_shared_library.sql](migrations/0001_threatlint_shared_library.sql), the shared report library;
 - [migrations/0002_threatlint_gateway_directory.sql](migrations/0002_threatlint_gateway_directory.sql), the organizations and member invitations of a Threatlint web gateway. Only the gateway reaches these, with the project's secret key ([docs/web-app.md](../../docs/web-app.md#invitations-and-organizations-in-supabase)). Apply it even if you run no gateway: it adds nothing members can reach.
+- [migrations/0003_threatlint_list_reports_agent_aliases.sql](migrations/0003_threatlint_list_reports_agent_aliases.sql), which only replaces the report list function so its agent filter also lists reports published under an agent's retired id (`appsec-fp-reviewer`, now `appsec-findings-reviewer`). It changes no table, row, policy or grant. Until it is applied, the Workbench still works, but the agent filter does not list reports published before the rename.
 
-They create:
+The first two create:
 
 | Object | Purpose |
 |---|---|
@@ -53,14 +54,16 @@ Both counts should be 0. The member query in step 3 refuses such accounts anyway
 
 ## 1. Apply the migration
 
-Apply `0001_threatlint_shared_library.sql`, then `0002_threatlint_gateway_directory.sql`, as the project's `postgres` role, either way:
+Apply `0001_threatlint_shared_library.sql`, then `0002_threatlint_gateway_directory.sql`, then `0003_threatlint_list_reports_agent_aliases.sql`, as the project's `postgres` role, either way:
 
 - **SQL editor:** open a new query, paste the whole file and run it. Then do the same with the next file.
-- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the first file's content, then with `threatlint_gateway_directory` and the second's. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first. For the first file those are its `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions; for the second, its `drop trigger if exists` statements for its own no-delete and append-only triggers, and the updates inside its functions (it has no deletes). None of them touches anything else. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply it from an interactive session. The client may also pass the `\uXXXX` escapes in the `display_name` check as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
+- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the first file's content, then with `threatlint_gateway_directory` and the second's, then with `threatlint_list_reports_agent_aliases` and the third's. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first. For the first file those are its `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions; for the second, its `drop trigger if exists` statements for its own no-delete and append-only triggers, and the updates inside its functions (it has no deletes). None of them touches anything else. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply it from an interactive session. The client may also pass the `\uXXXX` escapes in the `display_name` check as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
 
 The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`. The second migration stops if the first is missing, or if the project has no `service_role` role.
 
-You can apply both again at any time. They create only what is missing, replace their functions, drop and recreate their policies and triggers, and apply their grants again. The first also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
+You can apply each again at any time. The third only replaces its function and applies its grant again.
+
+The first two can be applied again too: they create only what is missing, replace their functions, drop and recreate their policies and triggers, and apply their grants again. The first also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
 
 The gateway tables of the second migration have row level security on and no policy, and every right on them is revoked from `anon`, `authenticated` and `service_role`. Not even the secret key reads or writes them through the Data API: the gateway goes through the `threatlint_gateway_*` functions, which only `service_role` may run. A trigger refuses every `delete` and `truncate` on them, also yours in the SQL editor, and any change to the invitation history.
 

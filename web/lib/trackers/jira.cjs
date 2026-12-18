@@ -11,7 +11,16 @@
  * on a one-way key migration.
  */
 const { HttpError } = require('../http.cjs');
-const { PAGE_SIZE, httpsHost, text, input, segment, ticketRow, frozen } = require('./shared.cjs');
+const {
+  PAGE_SIZE,
+  severityLabel,
+  httpsHost,
+  text,
+  input,
+  segment,
+  ticketRow,
+  frozen,
+} = require('./shared.cjs');
 
 const JIRA_HOST = /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/;
 const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,39}$/;
@@ -76,7 +85,7 @@ const jiraAdapter = {
       },
       { name: 'username', label: 'Account email', required: true },
       { name: 'project', label: 'Project key', required: true },
-      { name: 'issueType', label: 'Issue type', placeholder: 'Task' },
+      { name: 'issueType', label: 'Issue type', required: true, placeholder: 'Task' },
       {
         name: 'closeTransitionId',
         label: 'False-positive close transition ID',
@@ -117,7 +126,6 @@ const jiraAdapter = {
     if (!JIRA_PROJECT.test(value.project)) throw new HttpError('Use the Jira project key');
     if (value.closeTransitionId && !/^\d{1,10}$/.test(value.closeTransitionId))
       throw new HttpError('Use a numeric Jira close transition ID');
-    value.issueType ||= 'Task';
   },
   url: (connection, suffix) => connection.baseUrl + '/rest/api/3' + suffix,
   authorization: connection =>
@@ -144,7 +152,7 @@ const jiraAdapter = {
       issueType: text(fields.issuetype?.name, 200),
     };
   },
-  createRequest: (connection, title, body) => ({
+  createRequest: (connection, title, body, severity) => ({
     suffix: '/issue',
     options: {
       method: 'POST',
@@ -154,7 +162,7 @@ const jiraAdapter = {
           summary: title,
           description: adf(body),
           issuetype: { name: connection.issueType },
-          labels: ['threatlint'],
+          labels: ['threatlint', severityLabel(severity, '-')].filter(Boolean),
         },
       },
     },

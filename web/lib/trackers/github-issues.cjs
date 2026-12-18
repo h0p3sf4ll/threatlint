@@ -8,6 +8,7 @@
 const { HttpError } = require('../http.cjs');
 const {
   PAGE_SIZE,
+  severityLabel,
   GITHUB_HOSTS,
   GITHUB_HEADERS,
   githubAuthorization,
@@ -87,9 +88,12 @@ const githubIssuesAdapter = {
       severity: 'UNSPECIFIED',
     };
   },
-  createRequest: (_connection, title, body) => ({
+  createRequest: (_connection, title, body, severity) => ({
     suffix: '/issues',
-    options: { method: 'POST', body: { title, body } },
+    options: {
+      method: 'POST',
+      body: { title, body, labels: ['threatlint', severityLabel(severity, ':')].filter(Boolean) },
+    },
   }),
   createdId: response => response.number,
   async close(ctx, _connection, id, note) {

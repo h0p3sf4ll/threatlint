@@ -18,7 +18,7 @@ function dependencies(extra = {}) {
           {
             id: 'one',
             repoPath: '/repo/one',
-            reports: [{ id: 'report-one', agentId: 'appsec-fp-reviewer' }],
+            reports: [{ id: 'report-one', agentId: 'appsec-findings-reviewer' }],
           },
         ],
         [
@@ -26,7 +26,7 @@ function dependencies(extra = {}) {
           {
             id: 'two',
             repoPath: '/repo/two',
-            reports: [{ id: 'report-two', agentId: 'appsec-fp-reviewer' }],
+            reports: [{ id: 'report-two', agentId: 'appsec-findings-reviewer' }],
           },
         ],
       ]),

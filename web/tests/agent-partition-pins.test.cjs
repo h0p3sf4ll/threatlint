@@ -3,7 +3,8 @@
  * Feature: which agents the Workbench may split into parallel source scopes.
  *
  * web/lib/review-scopes.cjs splits a review by source-file ownership only for a source-evidence
- * agent other than the runtime reviewer; src/threatlint/agent_batch.py writes the same rule for
+ * agent other than the runtime reviewer and the vulnerability scanner, which chains findings across
+ * the whole repository; src/threatlint/agent_batch.py writes the same rule for
  * the CLI (pinned in tests/test_mode_routing_agreement.py). This pins the Workbench side for
  * every agent against a reviewed list, so a new agent needs a decision. Only the file system of
  * a temporary repository is used.
@@ -20,7 +21,7 @@ delete process.env.THREATLINT_DATA_DIR;
 const { AGENTS } = require('../lib/agents.cjs');
 const { prepareScopes } = require('../lib/review-scopes.cjs');
 
-/** Source-evidence agents, except the runtime reviewer: reviewed. */
+/** Source-evidence agents, except the runtime reviewer and the vulnerability scanner: reviewed. */
 const PARTITIONABLE = [
   'appsec-threat-modeler',
   'appsec-code-reviewer',

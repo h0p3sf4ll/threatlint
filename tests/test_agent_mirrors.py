@@ -43,6 +43,7 @@ COPILOT_FIXED_HEADER = {
     "appsec-runtime-reviewer",
     "appsec-secure-codegen-reviewer",
     "appsec-security-test-planner",
+    "appsec-vulnerability-scanner",
     "appsec-xshell-detector",
 }
 GITHUB_SCRIPT_COPIES = {
@@ -134,10 +135,10 @@ def test_given_a_codex_agent_copy_when_parsed_then_it_has_exactly_three_keys(age
 @pytest.mark.parametrize(
     ("folder", "pattern", "count"),
     [
-        (".agents/skills", "*/SKILL.md", 30),
-        (".github/skills", "*/SKILL.md", 31),
-        (".codex/skills", "*/SKILL.md", 25),
-        (".claude/skills", "*/SKILL.md", 29),
+        (".agents/skills", "*/SKILL.md", 31),
+        (".github/skills", "*/SKILL.md", 32),
+        (".codex/skills", "*/SKILL.md", 26),
+        (".claude/skills", "*/SKILL.md", 30),
     ],
 )
 def test_given_a_skill_mirror_folder_when_read_as_bytes_then_no_file_holds_a_carriage_return(
@@ -169,7 +170,9 @@ def codex_pointer(agent, skills):
     )
 
 
-@pytest.mark.parametrize("agent", [agent for agent in AGENTS if agent != "appsec-fp-reviewer"])
+@pytest.mark.parametrize(
+    "agent", [agent for agent in AGENTS if agent != "appsec-findings-reviewer"]
+)
 def test_given_a_codex_skill_pointer_when_read_then_it_is_the_fixed_pointer_text(agent):
     skills = json.loads((DATA / "agent-skills.json").read_text(encoding="utf-8"))[agent]
     text = (ROOT / ".codex" / "skills" / agent / "SKILL.md").read_text(encoding="utf-8")
@@ -180,7 +183,7 @@ def test_given_a_codex_skill_pointer_when_read_then_it_is_the_fixed_pointer_text
 def test_given_the_codex_fp_skill_when_read_then_its_preamble_names_no_word_report():
     # The ServiceNow opening of the Codex FP skill is the installer's text (sign-off item
     # MIR-04); tests/test_installation.py pins it against installation._fp_workflow("codex").
-    text = (ROOT / ".codex" / "skills" / "appsec-fp-reviewer" / "SKILL.md").read_text("utf-8")
+    text = (ROOT / ".codex" / "skills" / "appsec-findings-reviewer" / "SKILL.md").read_text("utf-8")
 
     assert "Word report" not in text
     assert text.index("## Headless ServiceNow reviews") < text.index("Read and apply the [")
@@ -297,13 +300,13 @@ def test_given_the_repository_when_expected_files_are_listed_then_every_mirror_f
         folders[folder] = folders.get(folder, 0) + 1
 
     assert folders == {
-        ".claude/agents": 25,
-        ".claude/commands": 48,
-        ".agents/skills": 29,
-        ".github/skills": 29,
-        ".codex/agents": 25,
-        ".codex/skills": 24,
-        ".github/agents": 11,
+        ".claude/agents": 26,
+        ".claude/commands": 50,
+        ".agents/skills": 30,
+        ".github/skills": 30,
+        ".codex/agents": 26,
+        ".codex/skills": 25,
+        ".github/agents": 12,
         ".github/scripts": 15,
         ".claude/scripts": 1,
     }
@@ -415,7 +418,7 @@ def test_given_an_agent_in_both_copilot_tables_when_rendered_then_the_generator_
 def test_given_a_hand_maintained_file_that_now_matches_when_checked_then_it_is_a_stale_exception(
     mirrors, repo
 ):
-    path = ".codex/skills/appsec-fp-reviewer/SKILL.md"
+    path = ".codex/skills/appsec-findings-reviewer/SKILL.md"
     (repo / path).write_bytes(mirrors.rendered_files(repo)[path])
 
     assert mirrors.check(repo) == [
@@ -483,15 +486,15 @@ def test_given_a_made_up_skill_under_github_skills_when_checked_then_it_is_still
 def test_given_a_changed_canonical_agent_when_written_then_hand_maintained_copies_stay(
     mirrors, repo
 ):
-    source = repo / "src/threatlint/data/agents/appsec-fp-reviewer.md"
+    source = repo / "src/threatlint/data/agents/appsec-findings-reviewer.md"
     source.write_bytes(source.read_bytes() + b"\nA synthetic new rule.\n")
     hand = {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED}
 
     written = mirrors.write(repo)
 
     assert written == [
-        ".claude/agents/appsec-fp-reviewer.md",
-        ".codex/agents/appsec-fp-reviewer.toml",
+        ".claude/agents/appsec-findings-reviewer.md",
+        ".codex/agents/appsec-findings-reviewer.toml",
     ]
     assert {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED} == hand
     assert mirrors.check(repo) == []
@@ -658,7 +661,7 @@ def test_given_drift_when_run_without_arguments_then_the_file_is_rewritten(mirro
 # Links: a mirror is written and checked only as a real file in real folders of the checkout.
 
 LINKED = "{} is a symbolic link or junction: a mirror must be a real file in real folders"
-CANONICAL_FP = "src/threatlint/data/agents/appsec-fp-reviewer.md"
+CANONICAL_FINDINGS_REVIEWER = "src/threatlint/data/agents/appsec-findings-reviewer.md"
 
 
 def test_given_a_mirror_folder_linked_outside_when_written_then_it_refuses_and_nothing_changes(
@@ -681,20 +684,20 @@ def test_given_a_mirror_folder_linked_outside_when_written_then_it_refuses_and_n
     "mirror",
     [
         ".claude/commands/fp-review.md",  # differs from its link target, so writing would follow it
-        ".claude/agents/appsec-fp-reviewer.md",  # matches its link target byte for byte
+        ".claude/agents/appsec-findings-reviewer.md",  # matches its link target byte for byte
     ],
 )
 def test_given_a_mirror_linked_to_a_canonical_file_when_written_then_the_canonical_bytes_stay(
     mirrors, repo, symlink, mirror
 ):
     (repo / mirror).unlink()
-    symlink(repo / mirror, Path("../..", CANONICAL_FP))
-    canonical_bytes = (repo / CANONICAL_FP).read_bytes()
+    symlink(repo / mirror, Path("../..", CANONICAL_FINDINGS_REVIEWER))
+    canonical_bytes = (repo / CANONICAL_FINDINGS_REVIEWER).read_bytes()
     before = snapshot(repo.parent)
 
     with pytest.raises(mirrors.MirrorError, match=f"refusing to write: {mirror} is a"):
         mirrors.write(repo)
-    assert (repo / CANONICAL_FP).read_bytes() == canonical_bytes
+    assert (repo / CANONICAL_FINDINGS_REVIEWER).read_bytes() == canonical_bytes
     assert snapshot(repo.parent) == before
     assert mirrors.check(repo) == [LINKED.format(mirror)]
 
@@ -704,7 +707,7 @@ def test_given_a_mirror_linked_to_a_hand_maintained_file_when_written_then_that_
 ):
     mirror = ".github/agents/appsec-crypto-reviewer.agent.md"
     (repo / mirror).unlink()
-    symlink(repo / mirror, Path("appsec-fp-reviewer.agent.md"))
+    symlink(repo / mirror, Path("appsec-findings-reviewer.agent.md"))
     hand = {path: (repo / path).read_bytes() for path in mirrors.HAND_MAINTAINED}
     before = snapshot(repo.parent)
 
@@ -718,7 +721,7 @@ def test_given_a_mirror_linked_to_a_hand_maintained_file_when_written_then_that_
 @pytest.mark.parametrize(
     "exception",
     [
-        ".github/agents/appsec-fp-reviewer.agent.md",
+        ".github/agents/appsec-findings-reviewer.agent.md",
         ".agents/skills/source-command-fp-review/SKILL.md",
     ],
 )
@@ -757,11 +760,12 @@ def test_given_two_linked_mirror_folders_when_written_then_the_refusal_names_bot
 def test_given_a_rule_that_targets_canonical_text_when_rendered_then_the_error_names_the_rule(
     mirrors, repo, monkeypatch
 ):
-    rule = mirrors.Rule("demo", "x/*", lambda sources, agents: {CANONICAL_FP: "x"})
+    rule = mirrors.Rule("demo", "x/*", lambda sources, agents: {CANONICAL_FINDINGS_REVIEWER: "x"})
     monkeypatch.setattr(mirrors, "MIRRORS", (rule,))
 
     with pytest.raises(
-        mirrors.MirrorError, match=f"^the demo rule targets canonical .*{CANONICAL_FP}"
+        mirrors.MirrorError,
+        match=f"^the demo rule targets canonical .*{CANONICAL_FINDINGS_REVIEWER}",
     ):
         mirrors.rendered_files(repo)
 
@@ -792,7 +796,7 @@ SOURCE_LINKED = (
             ".claude/skills/threatlint-auth-security/SKILL.md",
             ".claude/skills/threatlint-auth-security/SKILL.md",
         ),
-        ("src/threatlint/data/agents/appsec-fp-reviewer.md", "src/threatlint/data/agents"),
+        ("src/threatlint/data/agents/appsec-findings-reviewer.md", "src/threatlint/data/agents"),
     ],
     ids=["new-command", "command", "script", "skill-stub", "agents-folder"],
 )
@@ -834,7 +838,7 @@ HARD_LINKED = "{} has more than one hard link: a mirror must be a file of its ow
         # differs from its source, so writing would truncate the file it shares with the outside
         (".claude/commands/fp-review.md", None),
         # matches its source byte for byte because it is the canonical file itself
-        (".claude/agents/appsec-fp-reviewer.md", CANONICAL_FP),
+        (".claude/agents/appsec-findings-reviewer.md", CANONICAL_FINDINGS_REVIEWER),
     ],
     ids=["outside-file", "canonical-file"],
 )

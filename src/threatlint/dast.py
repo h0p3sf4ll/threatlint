@@ -6,7 +6,7 @@
   test       run the repository's own test suite against the deployment
   probe      send the bounded checks for the AVIT's Invicti finding to the sandbox app only; record redacted evidence
   teardown   remove the run's containers, networks, volumes and built images (always, also on failure)
-  review     write the review request for the FP reviewer (or run it with --review-provider); the reviewer writes
+  review     write the review request for the findings reviewer (or run it with --review-provider); the reviewer writes
              fp_review.md with the same Original finding / Disposition / Severity / Confidence lines as SAST
   resolve    `threatlint avit resolve`: attach the report; close a false positive, add a work note to a true positive
 Each step can run alone with `--step STEP --work DIR`; state is kept in DIR/dast-state.json.
@@ -308,7 +308,7 @@ def step_review(args, state: dict, env: rt.EnvironmentProvider | None = None) ->
         save_state(state)
         print(f"  ✓ Review request: {path}")
         print(
-            f"    Next: have appsec-fp-reviewer (Claude Code `/fp-review {path}`) write {report}, then run `--step resolve --work {state['work']}`"
+            f"    Next: have appsec-findings-reviewer (Claude Code `/fp-review {path}`) write {report}, then run `--step resolve --work {state['work']}`"
         )
         return state
     from threatlint import cli  # noqa: PLC0415
@@ -331,7 +331,7 @@ def step_review(args, state: dict, env: rt.EnvironmentProvider | None = None) ->
     output = runner(
         endpoint,
         cli._default_run_model(provider, args.model),
-        agent_prompt("appsec-fp-reviewer"),
+        agent_prompt("appsec-findings-reviewer"),
         message + "\nBegin your analysis now and produce the complete report as specified.",
         state["checkout"],
         api_key=api_key,

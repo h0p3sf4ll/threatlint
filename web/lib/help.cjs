@@ -14,11 +14,11 @@ const TOOLTIPS = {
   pipeline:
     'Auto mode overlaps independent source reviews within a bounded limit. Synthesis roles wait for earlier evidence. Sequential mode passes all prior reports in order. Advanced mode adds scoped workers and independent provider challenge.',
   playbooks:
-    'Curated agent combinations for common developer tasks. Click one to load it into your pipeline.',
+    'Curated agent combinations for common developer tasks. Click one to load it into your pipeline, or build a custom workflow of your own specialists and repositories, saved to your profile.',
   scope:
     'Optional. Narrow the review: a path (src/api), a diff range (main...HEAD), or a question (“is the upload route safe?”).',
   attach:
-    'Attach SARIF or Semgrep JSON so the triage agent can separate true positives from noise.',
+    'Attach SARIF or Semgrep JSON, or enter tickets from a configured issue tracker (ServiceNow AVITs, DefectDojo, Jira, Azure DevOps Boards, GitHub Issues), so the triage agent can separate true positives from noise.',
   provider:
     'Choose LM Studio for fully local analysis, or Claude / OpenAI. Keys stay in memory only.',
   'start-run': 'Starts the pipeline. You can stop at any time; completed reports are kept.',

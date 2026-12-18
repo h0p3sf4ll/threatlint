@@ -42,6 +42,7 @@ const SECURITY_REVIEWERS = Object.freeze([
   'appsec-runtime-reviewer',
   'appsec-secrets-scanner',
   'appsec-secure-codegen-reviewer',
+  'appsec-vulnerability-scanner',
   'appsec-xshell-detector',
 ]);
 const PAGE_KINDS = new Set([...REVIEW_KINDS.values(), SECURITY_REVIEW]);

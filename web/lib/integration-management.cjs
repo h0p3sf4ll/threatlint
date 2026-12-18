@@ -28,7 +28,13 @@ const MAX_CONNECTIONS = 100,
  * The saved fields that name a connection's ticket destination: a connection with ticket history may not
  * change them. Literal on purpose; every tracker adapter's scopeFields must be listed here.
  */
-const DESTINATION_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
+const DESTINATION_FIELDS = Object.freeze([
+  'baseUrl',
+  'project',
+  'repository',
+  'organization',
+  'test',
+]);
 /**
  * The saved fields bound into a pull cursor's scope hash, in this order. Literal on purpose: changing it
  * invalidates every outstanding cursor. Every tracker adapter's scopeFields must be listed here.
@@ -41,6 +47,7 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
   'repository',
   'issueType',
   'closeState',
+  'test',
 ]);
 /**
  * The saved fields bound into each saved token with its row's id, provider and kind (tokenBinding).
@@ -51,7 +58,13 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
  * The binding holds only for tokens saved by this build: a ciphertext saved before binding still decrypts
  * for any row (see decrypt).
  */
-const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
+const TOKEN_BINDING_FIELDS = Object.freeze([
+  'baseUrl',
+  'project',
+  'repository',
+  'organization',
+  'test',
+]);
 /**
  * The associated data a saved token is encrypted with. For a token saved by this build, editing the row's
  * id, provider, kind or a bound field in integration-management.json, adding or deleting a bound field, or

@@ -3,6 +3,7 @@
 /** Ingestion: an untrusted scan, report or import becomes one normalised, revision-bound record. */
 const path = require('node:path');
 const { parseReport } = require('./reports.cjs');
+const { canonicalAgentId, fingerprintAgentId } = require('./agents.cjs');
 const {
   WEIGHTS,
   hash,
@@ -12,6 +13,23 @@ const {
   observedSeverity,
 } = require('./finding-intelligence-model.cjs');
 
+/**
+ * A copy of a ledger value with every agent id it carries as a source or coverage scope mapped to
+ * the current id. Ledger records written before a rename keep the retired id on disk; they are
+ * shown through this, and hashes never see its output.
+ */
+function currentAgentIds(value) {
+  if (Array.isArray(value)) return value.map(currentAgentIds);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      (key === 'source' || key === 'scope') && typeof item === 'string'
+        ? canonicalAgentId(item)
+        : currentAgentIds(item),
+    ]),
+  );
+}
 /** The repository, revision, source and origin an ingestion is bound to, in a fixed key order. */
 function normalizeProvenance(input) {
   const repo = {
@@ -93,7 +111,13 @@ function normalizeFinding(raw, provenance, observedAt) {
 function normalizeIngestion(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new Error('An ingestion object is required');
-  const provenance = normalizeProvenance(input);
+  // Every id and digest below hashes an agent's retired id (fingerprintAgentId), so a report
+  // ingested before a rename is the same ingestion, lineage and finding when it is synced again,
+  // and a finding keeps one lineage across the rename. The record then carries the current id.
+  const provenance = normalizeProvenance({
+    ...input,
+    source: fingerprintAgentId(input.source),
+  });
   const observedAt = timestamp(input.observedAt);
   if (!Array.isArray(input.findings) || input.findings.length > 10000)
     throw new Error('An ingestion accepts at most 10000 findings');
@@ -101,19 +125,28 @@ function normalizeIngestion(input) {
     status: ['complete', 'partial', 'unknown', 'failed'].includes(input.coverage?.status)
       ? input.coverage.status
       : 'unknown',
-    scope: text(input.coverage?.scope, 'coverage scope', 3000) || 'Not recorded',
+    scope:
+      fingerprintAgentId(text(input.coverage?.scope, 'coverage scope', 3000)) || 'Not recorded',
     limitations: Array.isArray(input.coverage?.limitations)
       ? input.coverage.limitations.slice(0, 50).map(item => text(item, 'coverage limitation', 2000))
       : [],
   };
-  const findings = input.findings.map(raw => normalizeFinding(raw, provenance, observedAt));
+  const findings = input.findings.map(raw =>
+    normalizeFinding(
+      raw && typeof raw === 'object' && raw.source
+        ? { ...raw, source: fingerprintAgentId(raw.source) }
+        : raw,
+      provenance,
+      observedAt,
+    ),
+  );
   const id = `in_${hash([provenance.repo.id, provenance.branch, provenance.commit, provenance.contentDigest, provenance.source, provenance.sourceId])}`;
   const payloadDigest = hash({
     provenance,
     coverage,
     findings: findings.map(({ firstObservedAt, lastObservedAt, ...finding }) => finding),
   });
-  return { id, payloadDigest, provenance, observedAt, coverage, findings };
+  return currentAgentIds({ id, payloadDigest, provenance, observedAt, coverage, findings });
 }
 
 function ingestionFromScan(scan, session) {
@@ -161,22 +194,24 @@ function ingestionFromScan(scan, session) {
   };
 }
 function ingestionFromReport(report, session) {
+  // A stored report may name a retired agent id; the ingestion carries the current one.
+  const agentId = canonicalAgentId(report.agentId);
   const findings = Array.isArray(report.findings)
     ? report.findings
-    : parseReport(report.markdown || '', report.agentId).findings;
+    : parseReport(report.markdown || '', agentId).findings;
   return {
     repo: { id: session.repoPath, name: path.basename(session.repoPath) },
     sessionId: session.id,
     branch: report.provenance?.branch,
     commit: report.provenance?.commit,
     contentDigest: report.provenance?.contentDigest,
-    source: report.agentId || 'saved-report',
+    source: agentId || 'saved-report',
     sourceId: report.id,
     origin: 'saved-report',
     observedAt: report.timestamp,
     coverage: {
       status: 'unknown',
-      scope: report.label || report.agentId || 'Saved report',
+      scope: report.label || agentId || 'Saved report',
       limitations: [
         'Historical reports may not record the reviewed branch, commit, or complete scanner coverage.',
       ],
@@ -250,6 +285,7 @@ module.exports = {
   normalizeFinding,
   normalizeIngestion,
   applyIngestion,
+  currentAgentIds,
   ingestionFromScan,
   ingestionFromReport,
   ingestionFromImport,

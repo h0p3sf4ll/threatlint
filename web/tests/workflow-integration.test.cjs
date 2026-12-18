@@ -117,7 +117,7 @@ test('findings triage consumes an earlier threat model even without an attached 
     seen = [],
     gate = deferred();
   const modeler = 'appsec-threat-modeler',
-    triage = 'appsec-fp-reviewer';
+    triage = 'appsec-findings-reviewer';
   const pipeline = createPipeline({
     sessions: store.sessions,
     reports,

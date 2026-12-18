@@ -50,7 +50,7 @@
       "outputs": "Identity lifecycle and boundary findings; framework-specific remediation; bypass checks.",
       "boundaries": "Do not authenticate as a user, reuse supplied tokens, or treat authentication as authorization."
     },
-    "appsec-fp-reviewer": {
+    "appsec-findings-reviewer": {
       "evidenceMode": "upstream",
       "inputs": "Scanner findings with original identifiers, source, rule provenance and available validation evidence.",
       "outputs": "Binary dispositions with decision basis; proposed fixes; proof-gated tuning; acceptance matrix.",
@@ -88,7 +88,7 @@
     },
     "appsec-runtime-reviewer": {
       "evidenceMode": "source",
-      "inputs": "Supplied authorized runtime captures, authentication/role state and matching source.",
+      "inputs": "Supplied authorized runtime captures, authentication/role state, matching source, and optional supporting documentation or code.",
       "outputs": "Source/capture evidence matrix; qualified runtime findings; NOT RUN validation proposals.",
       "boundaries": "Do not initiate scans, acquire sessions or assume a capture proves another role/tenant is protected."
     },
@@ -151,6 +151,12 @@
       "inputs": "Repository source, deployment and infrastructure configuration, and the system's design documents and diagrams.",
       "outputs": "Architecture decision; control-domain assessment with enforcement locations; SA design findings with proposed design changes and acceptance criteria.",
       "boundaries": "Do not count a design document as an implemented control; rate unverifiable controls as such and name the evidence that would settle them."
+    },
+    "appsec-vulnerability-scanner": {
+      "evidenceMode": "source",
+      "inputs": "Repository source, configuration and tracked git history in the authorized scope, plus optional dependency-audit DA findings to chain.",
+      "outputs": "VS code-vulnerability and masked-secret findings with inherent and residual severity, a compensating-controls table per finding, evidence-gated VS chain findings with criticality uplift and weakest links, broken chains, and NOT RUN regression tests.",
+      "boundaries": "Do not print or test secrets, lower a rating for an unverified control, uplift a chain with an unverified link, run exploits, or contact live systems."
     }
   }
 }

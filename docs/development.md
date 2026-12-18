@@ -2065,15 +2065,16 @@ provider maps, the views, the pipeline, presets, agents and skills,
 workspaces, `startRun`, the runner socket and `handleEvent`, the Finding
 triage form's start (`startAvitBatch`, beside `handleEvent`, which routes
 every review-set message to workbench-review-sets.js), and the listeners for
-other views' events. Four slices live in their own scripts, which index.html
+other views' events. Five slices live in their own scripts, which index.html
 loads in group 4, immediately before `/app.js`:
 
 | Module | Owns | Receives from the shell | Gives back |
 | --- | --- | --- | --- |
 | `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms | `$`, `state`, `request`, `toast`, `button`, `cachePreferences` | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings` |
 | `workbench-false-positives.js` | Scanner tuning and the false-positive action dialog | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady` | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions` |
-| `workbench-reports.js` | The Findings page (findings across all reports, the Report library), the reader and its findings and handoffs, and the run view's list of this run's reports | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FP_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `refreshLibrary`, `openReportUrl`, `openRequestedReport`, `showFindings`, `wireReportReader`, `renderRunResults` |
+| `workbench-reports.js` | The Findings page (findings across all reports, the Report library), the reader and its findings and handoffs, and the run view's list of this run's reports | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FINDINGS_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `refreshLibrary`, `openReportUrl`, `openRequestedReport`, `showFindings`, `wireReportReader`, `renderRunResults` |
 | `workbench-review-sets.js` | Finding triage's review sets: the list and its rows (ServiceNow, DefectDojo, SonarQube and report sets), the selection and the pane, each ServiceNow set's run view (`fpreview-run.js`) and each DefectDojo or SonarQube set's (`scanner-run.js`) with their stored logs, the nav count and the status line | `$`, `state`, `profile`, `request`, `toast`, `showView` | `beginReviewSet`, `handleReviewSetEvent`, `restoreReviewSets`, `wireReviewSets` |
+| `workbench-custom-workflows.js` | The custom-workflow builder card and dialog, and the saved workflows' cards (profile storage key `threatlint.custom-workflows.v1`; delete is soft) | `$`, `state`, `button`, `toast`, `preferencesStorage`, `choosePipeline`, `setTargets`, `renderPresets`, `MAX_TARGETS` | `customWorkflowCards`, `wireCustomWorkflows` |
 
 - A module is one IIFE in app.js's own shape:
   `(createX => { window.ThreatlintWorkbenchX = Object.freeze({ createX }); })(function createX(env, shell) { ... })`.

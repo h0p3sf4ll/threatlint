@@ -259,8 +259,11 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
       );
     if (name === 'threatlint_list_reports') {
       const p = body.p || {};
+      // Migration 0002: agents lists every stored id of one agent; without it, agent alone.
+      const agents = Array.isArray(p.agents) ? p.agents : [p.agent].filter(Boolean);
       const rows = live()
         .filter(row => !p.mine || row.owner_id === uid)
+        .filter(row => !agents.length || agents.includes(row.agent_id))
         .sort(newestFirst);
       return reply(200, {
         total: rows.length,

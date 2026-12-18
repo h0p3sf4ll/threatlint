@@ -56,6 +56,7 @@ SECURITY_REVIEWERS = (
     "appsec-runtime-reviewer",
     "appsec-secrets-scanner",
     "appsec-secure-codegen-reviewer",
+    "appsec-vulnerability-scanner",
     "appsec-xshell-detector",
 )
 AGENTS = {

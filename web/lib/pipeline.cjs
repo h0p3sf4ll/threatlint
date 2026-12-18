@@ -14,13 +14,15 @@ const { runClaudeCode } = require('./claude-code.cjs');
 const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const servicenow = require('./servicenow.cjs');
+const tickets = require('./ticket-ingestion.cjs');
+const scanners = require('./scanners.cjs');
 const { configuredKey, copilotProtocol } = require('./model-catalog.cjs');
 const { HTTP_PROTOCOLS, modelProvider, modelRule } = require('./model-providers.cjs');
 const { resolveModelRoute, NO_ADDRESS } = require('./model-route.cjs');
 const { defaultModel } = require('./model-policy.cjs');
 const { normalizeEffort } = require('./effort.cjs');
 const { designContext } = require('./design-inputs.cjs');
-const { buildPlan, executePlan } = require('./workflow-plan.cjs');
+const { buildPlan, executePlan, canonicalRequest } = require('./workflow-plan.cjs');
 const { createLimiter, environmentLimit, checkAbort } = require('./concurrency.cjs');
 const { prepareScopes } = require('./review-scopes.cjs');
 const { ensembleRequest, orchestrateReview } = require('./review-orchestration.cjs');
@@ -73,7 +75,7 @@ function buildUserMessage(
   target = '',
   chainContexts = [],
   attachment = null,
-  { avits = null, semgrep = null } = {},
+  { avits = null, semgrep = null, tickets = null } = {},
 ) {
   let message = `Analyze the selected repository: ${repoPath}\n`;
   if (target) message += `\nUser-requested scope: ${target}\n`;
@@ -81,6 +83,8 @@ function buildUserMessage(
     message += `\nSemgrep CLI version ${semgrep} is installed. Use Semgrep Pro (--pro) for new scans and validation; never fall back silently to OSS. Report the input scan engine from its actual provenance, not the installed CLI version.\n`;
   if (avits)
     message += `\nThe findings artifact contains ${avits.length} ServiceNow application vulnerable items (${avits.join(', ')}). Triage every AVIT as one finding in a single cohesive report, keeping each AVIT number as the original finding ID, and locate the flagged code in this repository from the AVIT fields.\n`;
+  if (tickets)
+    message += `\nThe findings artifact contains ${tickets.references.length} ${tickets.label} tickets (${tickets.references.join(', ')}). Triage every ticket as one finding in a single cohesive report, keeping each ticket ID as the original finding ID, and locate the flagged code in this repository from the ticket fields.\n`;
   if (attachment) {
     message += `\nUSER-SUPPLIED FINDINGS ARTIFACT: ${JSON.stringify(attachment.name)}\n`;
     message +=
@@ -250,15 +254,31 @@ function runModel({
   });
 }
 
-/** ServiceNow AVIT request: FP review only, with session credentials; null when no AVITs were entered. */
-function validateAvitRequest(message) {
-  if (
+/** True when the request names ServiceNow AVITs (message.avits). */
+const hasAvits = message =>
+  !(
     message.avits == null ||
     (Array.isArray(message.avits) && !message.avits.length) ||
     message.avits === ''
-  )
-    return null;
-  if (!message.agentIds.includes('appsec-fp-reviewer'))
+  );
+
+/**
+ * The configured issue trackers a review takes tickets from in message.tickets, in the Workbench's order:
+ * DefectDojo findings (scanners.cjs) and the lib/ticket-ingestion.cjs trackers. ServiceNow, the first configured
+ * issue tracker, keeps its own field, message.avits, with its session credentials (validateAvitRequest).
+ */
+const TICKET_TRACKERS = {
+  defectdojo: scanners.TOOLS.dojo.label,
+  jira: tickets.LABELS.jira,
+  'azure-devops': tickets.LABELS['azure-devops'],
+  github: tickets.LABELS.github,
+};
+const MAX_TICKETS = 200;
+
+/** ServiceNow AVIT request: FP review only, with session credentials; null when no AVITs were entered. */
+function validateAvitRequest(message) {
+  if (!hasAvits(message)) return null;
+  if (!message.agentIds.includes('appsec-findings-reviewer'))
     throw new HttpError(
       'ServiceNow AVITs are reviewed by the Findings triage agent; add it to the pipeline',
     );
@@ -270,6 +290,60 @@ function validateAvitRequest(message) {
     numbers: servicenow.parseAvitNumbers(message.avits),
     credentials: servicenow.validateCredentials(message.servicenow),
   };
+}
+
+/**
+ * Tickets from one configured issue tracker (TICKET_TRACKERS): FP review only, fetched with the tracker's
+ * connection saved in Settings; null when no tickets were entered. One tracker and one target per review
+ * (socket.cjs).
+ */
+function validateTicketRequest(message) {
+  const request = message.tickets;
+  if (request == null) return null;
+  if (
+    typeof request !== 'object' ||
+    Array.isArray(request) ||
+    typeof request.tracker !== 'string' ||
+    !Object.hasOwn(TICKET_TRACKERS, request.tracker)
+  )
+    throw new HttpError(
+      'Choose a configured issue tracker for tickets: DefectDojo, Jira, Azure DevOps Boards, or GitHub Issues (ServiceNow AVITs are sent as avits)',
+    );
+  const { tracker } = request,
+    label = TICKET_TRACKERS[tracker];
+  if (!message.agentIds.includes('appsec-findings-reviewer'))
+    throw new HttpError(
+      `${label} tickets are reviewed by the Findings triage agent; add it to the pipeline`,
+    );
+  if (message.attachment)
+    throw new HttpError(
+      `Use either an attached findings file or ${label} tickets for one review, not both`,
+    );
+  if (hasAvits(message)) throw new HttpError('Enter tickets from one issue tracker per review');
+  const value = Array.isArray(request.references)
+    ? request.references.every(ref => typeof ref === 'string') && request.references.join(' ')
+    : request.references;
+  if (typeof value !== 'string' || !value.trim() || value.length > MAX_SCOPE)
+    throw new HttpError('Enter the ticket IDs to triage');
+  const dojo = tracker === 'defectdojo';
+  // DOJO-123 or 123 (scanners.cjs), as DefectDojo review sets and scan-import write-back name findings.
+  const references = dojo
+    ? scanners.parseReferences('dojo', value)
+    : tickets.references(tracker, value);
+  if (references.length > MAX_TICKETS)
+    throw new HttpError(`Review at most ${MAX_TICKETS} explicit tickets per batch`);
+  const config = dojo ? scanners.publicConfig('dojo') : tickets.publicConfig(tracker);
+  if (!config.hasToken || (dojo && !config.url))
+    throw new HttpError(`Connect ${label} in Settings before triaging its tickets`, 412);
+  return { tracker, label, references };
+}
+
+/** One tracker's tickets as review items: DefectDojo findings by id, or the ticket-ingestion.cjs fetch. */
+function fetchTickets(tracker, references, options) {
+  return tracker === 'defectdojo'
+    ? scanners.fetchDojoFindings(references, options)
+    : // The same fetch and findings shape as POST /api/issue-trackers/:id/triage.
+      tickets.fetchItems(tracker, { refs: references.join(' '), ...options });
 }
 
 /** options.integrations: { semgrepVersion, fetchImpl } test seams; defaults call the real CLI and network. */
@@ -343,6 +417,8 @@ function createPipeline({
     return {
       session,
       attachment: validateAttachment(message.attachment),
+      // Tickets first: tickets and AVITs together are refused as two trackers, not for the ServiceNow fields.
+      ticketRequest: validateTicketRequest(message),
       avitRequest: validateAvitRequest(message),
       settings,
       design,
@@ -513,6 +589,7 @@ function createPipeline({
       session,
       attachment: attached,
       avitRequest,
+      ticketRequest,
       settings,
       design,
       plan,
@@ -556,8 +633,34 @@ function createPipeline({
         });
         attachment = imported.attachment;
       }
+      let ticketIds = null;
+      if (ticketRequest) {
+        const { tracker, label, references } = ticketRequest;
+        emit({ type: 'ticket_fetch', tracker, label, count: references.length });
+        checkAbort(controller.signal);
+        const fetched = await fetchTickets(tracker, references, {
+          fetchImpl: integrations.fetchImpl,
+          signal: controller.signal,
+        });
+        checkAbort(controller.signal);
+        // One finding per ticket: '#42' and '42' (or '123' and 'ADO-123') name the same ticket.
+        const items = fetched.filter(
+          (item, index) => fetched.findIndex(other => other.id === item.id) === index,
+        );
+        // The model is told the IDs the findings file carries (such as owner/repo#42, ADO-123).
+        ticketIds = items.map(item => item.id);
+        emit({ type: 'ticket_loaded', tracker, label, retrieved: items.length });
+        attachment = {
+          name: `${tracker}-tickets.json`,
+          content: JSON.stringify({ threatlintFindings: items, target: label, tracker }),
+        };
+      }
       checkAbort(controller.signal);
-      const context = { semgrep, avits: avitRequest?.numbers || null };
+      const context = {
+        semgrep,
+        avits: avitRequest?.numbers || null,
+        tickets: ticketRequest && { label: ticketRequest.label, references: ticketIds },
+      };
       const admitRun = createLimiter(plan.maxConcurrency);
       emit({
         type: 'pipeline_start',
@@ -628,8 +731,9 @@ function createPipeline({
     }
   }
 
-  function run(...args) {
-    const promise = executePipeline(...args);
+  function run(message, ...rest) {
+    // Retired agent ids (a saved workflow, an older client) become current ids before validation.
+    const promise = executePipeline(canonicalRequest(message), ...rest);
     pending.add(promise);
     // Observe both outcomes without creating a second rejected cleanup promise.
     promise.then(

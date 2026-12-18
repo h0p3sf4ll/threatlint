@@ -24,13 +24,16 @@ On the web, company connections and tracked ticket records are shared within the
 
 | Provider | Required settings and access |
 | --- | --- |
-| Jira Cloud | `https://company.atlassian.net`, account email, project key, and API token. Browse access is needed to pull issues; creating or closing tickets needs the corresponding create, edit, comment, and transition permissions. Issue type defaults to `Task`. |
-| Azure Boards | Organization slug, project, and PAT with Work Items read to pull issues. Ticket creation or closure needs Work Items write. Work item type defaults to `Bug`; closed state defaults to `Closed`. |
+| Jira Cloud | `https://company.atlassian.net`, account email, project key, and API token. Browse access is needed to pull issues; creating or closing tickets needs the corresponding create, edit, comment, and transition permissions. Issue type is required: enter the exact issue type of the project, such as `Task`. |
+| Azure Boards | Organization slug, project, and PAT with Work Items read to pull issues. Ticket creation or closure needs Work Items write. Work item type is required: enter the exact type of the project, such as `Bug`. Closed state defaults to `Closed`. |
+| DefectDojo | HTTPS URL of your DefectDojo instance (an optional context path is kept), the numeric ID of the test that new findings are filed into, and an API v2 token. The token's user needs to read that test and to add, edit and comment on its findings. |
 | GitHub Issues | `owner/repository` and token with repository metadata and Issues read to pull issues. Ticket creation or closure needs Issues write. |
 | GitHub source | Token with Metadata and Contents read; optional organization filter. |
 | Azure DevOps source | Organization slug and PAT with Code read. |
 
-These connections support the listed cloud services. Jira Data Center, GitHub Enterprise, and Azure DevOps Server or custom hosts are not supported here. For ServiceNow, use the [AVIT integration guide](avit-integration.md).
+These connections support the listed cloud services and your own DefectDojo instance. A DefectDojo connection sends its token only to its saved HTTPS URL, and a URL with credentials, plain HTTP or another listed provider's host is refused. A DefectDojo instance on a private network is allowed in the desktop app and local installs. A hosted, multi-tenant Workbench blocks private addresses, so one user can't reach the host's internal network; requests then fail with "resolves to a private network address". An operator who runs a single-tenant hosted Workbench can set `THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1` to allow private instances. Loopback and link-local addresses are always refused, whether written in the URL or resolved from its name. Jira Data Center, GitHub Enterprise, and Azure DevOps Server or custom hosts are not supported here. For ServiceNow, use the [AVIT integration guide](avit-integration.md).
+
+Connections saved before the type was required keep the type they were saved with (`Task` or `Bug`); edit the connection to change it.
 
 For Jira false-positive closure, set a transition ID available from the ticket's current status that leads to a Done status category. Project defaults or automation must supply required custom fields and workflow validators. Unsupported workflows return a provider error rather than a confirmed closure.
 
@@ -41,7 +44,7 @@ When editing a connection, a blank token preserves the saved credential. Enter a
 ### Pull existing issues
 
 1. Open **Issue management → Pull issues**.
-2. Select one or more sources. Saved, enabled Jira, Azure Boards, and GitHub Issues connections appear here. The ServiceNow AVIT source uses your existing [ServiceNow settings](avit-integration.md).
+2. Select one or more sources. Saved, enabled Jira, Azure Boards, GitHub Issues, and DefectDojo connections appear here. A DefectDojo source pulls the findings of its saved test. The ServiceNow AVIT source uses your existing [ServiceNow settings](avit-integration.md).
 3. For Jira or Azure Boards, enter the exact issue or work item type used by that project. Custom types are supported; the saved connection provides the initial value. A pull override does not change the saved connection.
 4. Choose the status to pull, then select **Pull issues**. For ServiceNow, use the AVIT filters to narrow the results.
 5. Use **Load more** for a source with additional results.
@@ -56,9 +59,17 @@ Company administrators and analysts can pull issues into their company's inbox. 
 
 ### Create or import a specific ticket
 
-Use **Issue management** to create a ticket from a saved report finding, or create it directly from that finding. You can also import specific Jira, Azure Boards, or GitHub ticket IDs. Imported records retain their provider scope and native ticket link.
+Use **Issue management** to create a ticket from a saved report finding, or create it directly from that finding. You can also import specific Jira, Azure Boards, GitHub, or DefectDojo (`DOJO-123`) ticket IDs. Imported records retain their provider scope and native ticket link.
 
-Use status sync to refresh Jira, Azure Boards, and GitHub ticket records. A sync across all sources skips ServiceNow AVITs; pull them again instead. Check individual errors when an update is partial; a failed provider request does not erase existing records. Imports accept up to 100 IDs per request. Large status lists are paged.
+Each new ticket carries the finding's severity. GitHub Issues gets the labels `threatlint` and `severity:<level>`, Jira the labels `threatlint` and `severity-<level>`, and Azure Boards the tags `ThreatLint; severity-<level>`, where the level is `critical`, `high`, `medium`, `low` or `info`. A finding without a severity gets only the ThreatLint label or tag. DefectDojo files the finding in the saved test with the matching severity (Critical, High, Medium, Low or Info; a finding without a severity is filed as Info), active and unverified, found by that test's type.
+
+### Push several findings
+
+In a report's findings, choose **Push findings…** to push several findings to one tracker. The dialog preselects your selected findings, or every finding when none is selected. Choose an enabled tracker that creates tickets, change the findings if needed, then select **Push findings**.
+
+Findings are pushed one at a time, each through the same deduplicated creation as a single ticket. Each finding shows its result: created with its ticket ID, already pushed with the existing ticket, or failed with the reason. A finding already pushed to that tracker keeps its ticket and is not created again. If the tracker or your role refuses access, or the tracker rate-limits requests, pushing stops and the remaining findings are marked not pushed; fix the access, or wait for the rate limit to reset, and push them again. Pushing needs the same role as creating a ticket.
+
+Use status sync to refresh Jira, Azure Boards, GitHub, and DefectDojo ticket records. A sync across all sources skips ServiceNow AVITs; pull them again instead. Check individual errors when an update is partial; a failed provider request does not erase existing records. Imports accept up to 100 IDs per request. Large status lists are paged.
 
 ### Recover an uncertain ticket creation
 
@@ -74,7 +85,7 @@ Threatlint blocks another create request while the first result is uncertain to 
 
 ## Close a false positive
 
-Closure requires your confirmation and a saved **Finding Review** report from `appsec-fp-reviewer`. Its finding must be **FALSE POSITIVE**, verified, and include both **Evidence** and **Verified Safe Behavior**.
+Closure requires your confirmation and a saved **Finding Review** report from `appsec-findings-reviewer`. Its finding must be **FALSE POSITIVE**, verified, and include both **Evidence** and **Verified Safe Behavior**.
 
 1. Select the tracked ticket and the saved review finding.
 2. For an imported ticket or later review, ensure **Original finding** identifies the exact scoped ticket reference shown in Findings.
@@ -86,16 +97,17 @@ Closure requires your confirmation and a saved **Finding Review** report from `a
 | Jira Cloud | `https://company.atlassian.net/browse/SEC-123` |
 | GitHub Issues | `owner/repository#123` or the full issue URL |
 | Azure Boards | `organization/project#123` or the full work item URL |
+| DefectDojo | `https://defectdojo.example.test/finding/123` |
 
 Bare numeric IDs, bare Jira keys, and report-local IDs such as `F-001` do not establish identity across reports. The original report/finding pair is sufficient only for a ticket Threatlint created from it.
 
-Threatlint posts the review as a comment or history note, requests closure, and reads the ticket back before recording **FALSE POSITIVE**. If confirmation fails after an acknowledged closure, retry with the same review proof to check the result without repeating that mutation. An unacknowledged network failure stays uncertain.
+Threatlint posts the review as a comment or history note, requests closure (DefectDojo marks the finding false positive and inactive), and reads the ticket back before recording **FALSE POSITIVE**. If confirmation fails after an acknowledged closure, retry with the same review proof to check the result without repeating that mutation. An unacknowledged network failure stays uncertain.
 
 A ticket closed externally is not automatically reclassified as a false positive. Sync it to see the provider status. ServiceNow uses its separate [AVIT closure and tuning workflow](avit-integration.md).
 
 ## Review findings and report progress
 
-Named connections and the issue inbox are separate from the credentials used by **Finding triage** and **Metrics**. Configure the relevant source under **Settings → Scanning & triage** before using those views. Pulling issues does not automatically add them to Metrics or publish reports.
+Named connections and the issue inbox are separate from the credentials used by **Finding triage** and **Metrics**. Configure the relevant source under **Settings → Scanning & triage** before using those views. A DefectDojo connection here has its own token, separate from **Settings → DefectDojo**. Pulling issues does not automatically add them to Metrics or publish reports.
 
 - [Finding triage](workbench.md#triaging-a-scan-report) reviews ticket evidence or an uploaded scan report with the selected model and source context.
 - [DefectDojo](integrations/defectdojo.md) and [SonarQube](integrations/sonarqube.md) have dedicated review and confirmed posting workflows.

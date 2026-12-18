@@ -1,10 +1,10 @@
 ---
-description: "Triage scanner findings or review ServiceNow AVIT and ISST records with the shared Threatlint headless workflow."
-argument-hint: "SARIF/Semgrep report path, AVIT number, ISST number, or SCTASK number"
+description: "Triage scanner findings or tickets from a configured issue tracker (ServiceNow AVITs, DefectDojo, Jira, Azure DevOps Boards, GitHub Issues), including ServiceNow AVIT and ISST records, with the shared Threatlint headless workflow."
+argument-hint: "SARIF/Semgrep report path, issue tracker tickets export, AVIT number, ISST number, or SCTASK number"
 model: claude-opus-5-5
 ---
 
-Use the `appsec-fp-reviewer` agent for findings-file reviews. For ServiceNow
+Use the `appsec-findings-reviewer` agent for findings-file reviews. For ServiceNow
 records, delegate orchestration to the Threatlint CLI so Claude Code, Codex,
 and Copilot use the same checkout, report, verdict, attachment, closure, and
 Semgrep rule-tuning workflow. Do not use a browser or UI for record actions.
@@ -28,13 +28,16 @@ Semgrep rule-tuning workflow. Do not use a browser or UI for record actions.
 - **Report-only AVIT review**: omit `--resolve-avits --yes` when the user asks
   only for analysis. Do not infer write-back authorization from a findings-file
   review.
-- **SARIF, Semgrep JSON, or Threatlint report**: pass the file to the
-  `appsec-fp-reviewer` agent. If no path was supplied, look for `.sarif`,
-  `semgrep.json`, `semgrep-results.json`, `results.sarif`, or the latest
-  Threatlint Markdown report in the repository. If none exists, ask for the
-  findings source.
+- **SARIF, Semgrep JSON, Threatlint report, or issue tracker tickets export**
+  (an exported JSON of tickets from a configured issue tracker: DefectDojo,
+  Jira, Azure DevOps Boards, or GitHub Issues, with a `threatlintFindings`
+  array): pass the file to the
+  `appsec-findings-reviewer` agent.
+  If no path was supplied, look for `.sarif`, `semgrep.json`,
+  `semgrep-results.json`, `results.sarif`, or the latest Threatlint Markdown
+  report in the repository. If none exists, ask for the findings source.
 
-## Tracker workflow outcomes
+## ServiceNow workflow outcomes
 
 The shared CLI keeps its source checkout and report files in a temporary
 directory and removes them after the run. It writes a PDF report to each
@@ -52,7 +55,7 @@ AVIT or ISST workflow with manual ServiceNow or Semgrep calls.
 
 ## Findings-file report
 
-Give the selected file to `appsec-fp-reviewer` and require its full
+Give the selected file to `appsec-findings-reviewer` and require its full
 **Finding Review**: original ID mapping, code citations, disposition and
 confidence for each finding, proposed fixes, Semgrep tuning proposals with
 false-negative analysis, regression assertions, and a remediation roadmap.

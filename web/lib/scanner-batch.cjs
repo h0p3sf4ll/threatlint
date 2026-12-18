@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('./report-document.cjs');
 const os = require('node:os');
 const path = require('node:path');
-const { AGENTS } = require('./agents.cjs');
+const { AGENTS, canonicalAgentId } = require('./agents.cjs');
 const { runModel, providerRequest, buildUserMessage } = require('./pipeline.cjs');
 const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
@@ -43,7 +43,7 @@ const {
   CANCELLED_BEFORE_STARTING,
 } = require('./review-claims.cjs');
 
-const AGENT_ID = 'appsec-fp-reviewer';
+const AGENT_ID = 'appsec-findings-reviewer';
 const lastLine = text => String(text).trim().split(/\r?\n/).filter(Boolean).pop() || '';
 const errorOf = result =>
   (lastLine(result.stderr) || lastLine(result.stdout)).replace(/^ERROR:\s*/, '');
@@ -478,7 +478,7 @@ function createScannerBatch({
     const located = typeof body.reportId === 'string' ? reports.find(body.reportId) : null;
     if (!located) throw new HttpError('Report not found', 404);
     const { report } = located;
-    if (report.agentId !== AGENT_ID)
+    if (canonicalAgentId(report.agentId) !== AGENT_ID)
       throw new HttpError('Only Finding Review reports can be posted');
     const finding = reports
       .read(report)

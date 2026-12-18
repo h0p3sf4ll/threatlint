@@ -289,7 +289,7 @@ function runLibraryConformance({ describe, it, create }) {
         title: 'Old import',
         sourceKind: 'scan-import',
         sourceLabel: 'MobSF import',
-        agentId: 'appsec-fp-reviewer',
+        agentId: 'appsec-findings-reviewer',
         workspace: 'mobile-app',
         createdAt: 1_600_000_000_000,
         findings: [
@@ -397,7 +397,7 @@ function runLibraryConformance({ describe, it, create }) {
       assert.deepEqual(await ids({ q: 'mobsf' }), [old.id]);
       assert.deepEqual(await ids({ q: 'mobile-app' }), [old.id]);
       assert.deepEqual(await ids({ source: 'agent-review' }), [recent.id]);
-      assert.deepEqual(await ids({ agent: 'appsec-fp-reviewer' }), [old.id]);
+      assert.deepEqual(await ids({ agent: 'appsec-findings-reviewer' }), [old.id]);
       assert.deepEqual(await ids({ mine: true }), [old.id]);
       assert.deepEqual(await ids({ offset: 1, limit: 1 }), [old.id]);
       assert.equal(

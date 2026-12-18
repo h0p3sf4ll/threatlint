@@ -170,6 +170,48 @@ function loadAgents() {
 
 const AGENTS = loadAgents();
 
+// Retired agent ids and the id that replaced each. An old id still arrives from outside (pipeline
+// and MCP requests, saved custom workflows) and from stored data (session reports, library rows,
+// dashboard filters), so each entry point maps it here; nothing new is written with an old id.
+// src/threatlint/skills.py AGENT_ALIASES is the Python twin.
+const AGENT_ALIASES = Object.freeze({
+  'appsec-fp-reviewer': 'appsec-findings-reviewer',
+});
+// A retired id that is also a current one would be ambiguous. (web/tests/agents.test.cjs checks that
+// each target is a registered agent; a synthetic test registry need not register it.)
+for (const alias of Object.keys(AGENT_ALIASES)) {
+  if (Object.hasOwn(SKILL_MAP, alias)) throw new Error(`Invalid agent alias: ${alias}`);
+}
+
+/** The current id for an agent id, mapping a retired id; any other value is returned unchanged. */
+function canonicalAgentId(id) {
+  return typeof id === 'string' && Object.hasOwn(AGENT_ALIASES, id) ? AGENT_ALIASES[id] : id;
+}
+
+/** True for a current agent id or a retired id that maps to one. */
+function isKnownAgentId(id) {
+  return Object.hasOwn(AGENTS, canonicalAgentId(id));
+}
+
+/**
+ * The id a finding fingerprint is hashed with: an agent's first retired id when it has one, so a
+ * finding keeps one fingerprint across reports saved before and after a rename. It is only ever a
+ * hash input; reports, events and records carry the current id.
+ */
+function fingerprintAgentId(id) {
+  const canonical = canonicalAgentId(id);
+  return Object.keys(AGENT_ALIASES).find(alias => AGENT_ALIASES[alias] === canonical) ?? canonical;
+}
+
+/** Every stored id that means this agent: the current id and its retired ids (for queries). */
+function agentIdsMatching(id) {
+  const canonical = canonicalAgentId(id);
+  return [
+    canonical,
+    ...Object.keys(AGENT_ALIASES).filter(alias => AGENT_ALIASES[alias] === canonical),
+  ];
+}
+
 function publicAgent(agent) {
   const { systemPrompt, skills, ...fields } = agent;
   return {
@@ -180,6 +222,11 @@ function publicAgent(agent) {
 
 module.exports = {
   AGENTS,
+  AGENT_ALIASES,
+  canonicalAgentId,
+  isKnownAgentId,
+  agentIdsMatching,
+  fingerprintAgentId,
   SKILLS,
   DATA_DIR,
   SKILL_MAP,

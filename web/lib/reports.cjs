@@ -7,6 +7,7 @@ const {
   structure,
 } = require('./finding-disposition.cjs');
 const { NO_MATERIAL, reviewKind } = require('./one-pager.cjs');
+const { canonicalAgentId, fingerprintAgentId } = require('./agents.cjs');
 
 function plain(text) {
   return text.replaceAll(/[*_`]/g, '').trim();
@@ -111,13 +112,13 @@ function findingFromHeading(heading, text, headings, agentId) {
       ?.toUpperCase() || '';
   const rawDisposition = field(body, 'Disposition|Verdict');
   const reviewState =
-    agentId === 'appsec-fp-reviewer'
+    agentId === 'appsec-findings-reviewer'
       ? dispositionState(
           rawDisposition,
           /CONSERVATIVE DEFAULT|UNVERIFIED/i.test(field(body, 'Decision basis|Validation status')),
         )
       : {};
-  if (agentId === 'appsec-fp-reviewer') disposition = reviewState.disposition;
+  if (agentId === 'appsec-findings-reviewer') disposition = reviewState.disposition;
   const evidence = evidenceLocations(body);
   // Runtime and mobile scanner findings locate by URL or manifest/config file rather than path:line.
   const located = evidence.length > 0 || /^- Location: `[^`\n]+`/m.test(body);
@@ -143,7 +144,7 @@ function findingFromHeading(heading, text, headings, agentId) {
     scanner: field(body, 'Scanner origin'),
     fingerprint: crypto
       .createHash('sha256')
-      .update(`${agentId}|${id}|${title}|${evidence.join('|')}`)
+      .update(`${fingerprintAgentId(agentId)}|${id}|${title}|${evidence.join('|')}`)
       .digest('hex')
       .slice(0, 20),
   };
@@ -163,7 +164,7 @@ function findingIssues(finding, agentId) {
       !(finding.confidence === 'THEORETICAL' && reviewKind(agentId)));
   if (actionable && !/proposed fix|remediation|mitigation/i.test(finding.body))
     add('proposed remediation was not detected.');
-  if (agentId !== 'appsec-fp-reviewer') return issues;
+  if (agentId !== 'appsec-findings-reviewer') return issues;
   if (!finding.disposition) add('a triage disposition is missing.');
   if (finding.disposition === 'TRUE POSITIVE' && !/acceptance|regression/i.test(finding.body))
     add('acceptance or regression criteria were not detected.');
@@ -177,9 +178,12 @@ function findingIssues(finding, agentId) {
   return issues;
 }
 
-function parseReport(markdown, agentId = '') {
+function parseReport(markdown, storedAgentId = '') {
+  // A stored report may name a retired agent id; it is read as the current agent.
+  const agentId = canonicalAgentId(storedAgentId);
   const raw = String(markdown || '').replaceAll('\r\n', '\n');
-  const text = agentId === 'appsec-fp-reviewer' && raw.trim() ? normalizeReviewMarkdown(raw) : raw;
+  const text =
+    agentId === 'appsec-findings-reviewer' && raw.trim() ? normalizeReviewMarkdown(raw) : raw;
   const headings = scanHeadings(text);
   const findings = headings
     .map(heading => findingFromHeading(heading, text, headings, agentId))

@@ -9,7 +9,7 @@ describe('Production report parser', () => {
   it('retains complete fixes and regression fixtures, ignoring headings inside code fences', () => {
     const parsed = parseReport(
       fs.readFileSync(path.join(__dirname, '../examples/fp-review.md'), 'utf8'),
-      'appsec-fp-reviewer',
+      'appsec-findings-reviewer',
     );
     assert.equal(parsed.findings.length, 2);
     assert.equal(parsed.findings[0].disposition, 'TRUE POSITIVE');
@@ -49,7 +49,7 @@ describe('Production report parser', () => {
   it('labels the Finding Review and warns about missing evidence and fix criteria', () => {
     const report =
       '#### [FR-001] — Unsubstantiated\n**Disposition**: TRUE POSITIVE\n**Severity**: HIGH';
-    const parsed = parseReport(report, 'appsec-fp-reviewer');
+    const parsed = parseReport(report, 'appsec-findings-reviewer');
     assert.equal(parsed.markdown, '# Finding Review\n\n' + report);
     assert.equal(parsed.quality.status, 'needs-review');
     assert.ok(parsed.quality.issues.some(issue => issue.includes('evidence')));

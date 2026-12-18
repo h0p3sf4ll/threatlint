@@ -53,6 +53,13 @@ function pipelineTargets(message) {
     new Set(ids).size !== ids.length
   )
     throw new Error(`Choose between 1 and ${MAX_TARGETS} distinct workspaces to review`);
+  // Tickets from any issue tracker, ServiceNow AVITs included, name their own repositories, so a ticket review has
+  // one target (pipeline.cjs validates the rest).
+  const avits = message.avits != null && message.avits !== '' && message.avits.length !== 0;
+  if (ids.length > 1 && (message.tickets != null || avits))
+    throw new Error(
+      'Issue tracker tickets name their own repositories. Review one repository and branch at a time with tickets',
+    );
   return ids;
 }
 

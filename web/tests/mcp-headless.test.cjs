@@ -95,7 +95,7 @@ test('a fresh Workbench profile exposes usable specialists, repository inspectio
   assert.equal(workbench.server.listening, false);
   assert.deepEqual(await call(client, 'list_workspaces'), []);
   const agents = await call(client, 'list_agents');
-  assert.equal(agents.length, 25);
+  assert.equal(agents.length, 26);
   assert.ok(agents.every(agent => agent.skills.length > 0 && agent.contract.boundaries));
   const { sessionId } = await call(client, 'open_workspace', { repoPath: repo, confirm: true });
   assert.equal(
@@ -161,7 +161,7 @@ test('a fresh Workbench profile exposes usable specialists, repository inspectio
   );
   assert.equal(
     JSON.parse((await client.readResource({ uri: 'threatlint://agents' })).contents[0].text).length,
-    25,
+    26,
   );
   assert.match(
     (await client.readResource({ uri: `threatlint://agents/${agentId}` })).contents[0].text,
@@ -601,7 +601,7 @@ test(
     const pid = transport.pid;
     assert.ok(pid);
     assert.deepEqual(await call(client, 'list_workspaces'), []);
-    assert.equal((await call(client, 'list_agents')).length, 25);
+    assert.equal((await call(client, 'list_agents')).length, 26);
     const { sessionId } = await call(client, 'open_workspace', { repoPath: repo, confirm: true });
     assert.match(
       (await call(client, 'read_file', { sessionId, path: 'app.py' })).text,

@@ -1,0 +1,12 @@
+=== path ===
+~/.lmstudio/agents/appsec-findings-reviewer/SKILL.md
+=== end path ===
+=== file ===
+---
+name: appsec-findings-reviewer
+description: "Use to adjudicate SARIF, Semgrep JSON, security-report findings, and tickets from a configured issue tracker (ServiceNow AVITs, DefectDojo, Jira, Azure DevOps Boards, GitHub Issues). Produces an evidence-based findings report with proposed fixes, safe scanner tuning, regression tests, and a remediation plan."
+---
+
+<<tl:agent-prompt:appsec-findings-reviewer>>
+
+=== end file ===

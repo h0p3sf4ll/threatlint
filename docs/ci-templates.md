@@ -130,11 +130,11 @@ to the same reviewed commit SHA as the `uses:` line.
 
 | Reusable workflow | Composite action | Default | Description |
 | --- | --- | --- | --- |
-| `agents` | `agent` | `appsec-code-reviewer` | Comma-separated agent IDs (workflow, max 20) or a single ID (action). Any agent in the [agent catalogue](agents.md). |
+| `agents` | `agent` | `appsec-code-reviewer` | Comma-separated agent IDs (workflow, max 20) or a single ID (action). Any agent in the [agent catalogue](agents.md). A retired ID (`appsec-fp-reviewer`) runs the agent that replaced it (`appsec-findings-reviewer`), and the report, SARIF, artifact and SARIF category are named after the new ID. |
 | `provider` | `provider` | `claude` | `claude` (agentic, reads the repo) or `openai` (prompt-based). Legacy `github-models` input remains in some templates, but its inference service is retired. |
 | `model` | `model` | provider default (`claude-opus-5-5` for `claude`) | Model override, e.g. `claude-opus-5-5` or `gpt-4o`. |
 | `target` | `target` | `''` | Component, path, or objective; intended as analysis scope, not overriding instructions. |
-| — | `findings-file` | `''` | SARIF/JSON/Markdown evidence for `appsec-fp-reviewer` and specialist agents. |
+| — | `findings-file` | `''` | SARIF/JSON/Markdown evidence for `appsec-findings-reviewer` and specialist agents. |
 | — | `base` / `head` | PR base/head; push `before`/`GITHUB_SHA`; otherwise `HEAD~1`/`GITHUB_SHA` | Diff range; base falls back to `HEAD` if no parent exists. A value with a control character or whitespace, or starting with `-`, fails the step with an error annotation; every other ref name or revision is accepted. Pass only trusted refs or commit SHAs, never a pull request title, comment or other free text: shell metacharacters such as `;`, `&` and `$(` are valid in ref names, pass this check and reach the agent's prompt. |
 | `fail-on-severity` | `fail-on-severity` | `high` | Gate threshold: `none`, `low`, `medium`, `high`, `critical`. |
 | `gate-mode` | `gate-mode` | `warn` | `warn` annotates findings at or above the threshold and keeps the job green; `fail` fails the job. |
@@ -178,7 +178,7 @@ resource alias is not `threatlint`, set `threatlintRepository`.
 
 | Parameter | Default | Description |
 | --- | --- | --- |
-| `agents` (job) / `agent` (steps) | `[appsec-code-reviewer]` / `appsec-code-reviewer` | Agent IDs to run. |
+| `agents` (job) / `agent` (steps) | `[appsec-code-reviewer]` / `appsec-code-reviewer` | Agent IDs to run. A retired ID runs the agent that replaced it, and its report, SARIF and artifact take the new ID. |
 | `provider` | `claude` | `claude` runs the headless CLI with analysis-only agent instructions; `openai` uses `appsec_api.py`. Do not use the legacy retired `github-models` option. |
 | `model` | `''` | Model override. |
 | `target` | `''` | Scope passed to every agent. |
@@ -207,7 +207,7 @@ Bitbucket Pipelines, Jenkins and [GitLab CI/CD](#gitlab-cicd) run the same share
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TL_AGENT` | `appsec-code-reviewer` | Agent to run |
+| `TL_AGENT` | `appsec-code-reviewer` | Agent to run. A retired ID (`appsec-fp-reviewer`) runs the agent that replaced it, but the reports are named after the new ID (`threatlint-appsec-findings-reviewer.md`), so the GitLab MR note and Code Quality report and the Bitbucket PR comment, which look for the ID you set, are skipped: set the new ID. |
 | `TL_PROVIDER` | `claude` | `claude`, `openai` or `github-models` |
 | `TL_FAIL_ON` | `high` | `none`, `low`, `medium`, `high` or `critical` |
 | `TL_GATE_MODE` | `warn` | `warn` reports qualifying findings; `fail` fails the step |

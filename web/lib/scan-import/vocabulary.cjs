@@ -11,7 +11,7 @@
 const { HttpError, loadOnFirstUse } = require('../http.cjs');
 const { sourceEntry } = require('../scan-sources.cjs');
 
-const AGENT_ID = 'appsec-fp-reviewer';
+const AGENT_ID = 'appsec-findings-reviewer';
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const BATCH_SIZE = 20;
 const TEXT_LIMIT = 4000;

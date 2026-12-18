@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * AVIT import for the FP reviewer: reads the requested AVITs, follows same-instance references,
+ * AVIT import for the findings reviewer: reads the requested AVITs, follows same-instance references,
  * asks ServiceNow which are in the CodeSecurity view, and writes them as one findings artifact.
  * Mirrors src/threatlint/servicenow.py. servicenow.cjs loads this file on first use.
  */

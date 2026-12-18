@@ -62,16 +62,22 @@ TL_BASE_BRANCH="${TL_BASE_BRANCH:-${BITBUCKET_PR_DESTINATION_BRANCH:-${CHANGE_TA
 [[ -z "$TL_BASE_SHA" || "$TL_BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "invalid base commit: TL_BASE_SHA must be a full commit SHA"
 [ -f "$TL_ROOT/.github/scripts/appsec_api.py" ] || die "Threatlint was not found at TL_ROOT=$TL_ROOT"
 
-mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
+# A retired agent id maps to the id that replaced it; every later line uses the mapped id.
+resolved="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
 module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 modes = {agent: mode for mode, agent in module._MODE_TO_AGENT.items()}
-if sys.argv[2] not in modes:
+agent = module._AGENT_ALIASES.get(sys.argv[2], sys.argv[2])
+if agent not in modes:
     sys.exit(f'Unknown Threatlint agent: {sys.argv[2]}. Known: {", ".join(sorted(modes))}')
-print(modes[sys.argv[2]])
+print(modes[agent], agent)
 PY
 )" || die "could not resolve the mode of agent $TL_AGENT"
+mode="${resolved%% *}"
+# A caller's steps after the run (MR or PR comment, Code Quality) still name the reports after the id they set.
+[ "${resolved#* }" = "$TL_AGENT" ] || echo "threatlint: agent $TL_AGENT is now ${resolved#* }; the reports are named after ${resolved#* }, so set TL_AGENT to it" >&2
+TL_AGENT="${resolved#* }"
 
 cd "$TL_SOURCE" || die "cannot enter TL_SOURCE=$TL_SOURCE"
 head="$(git rev-parse HEAD)" || die "TL_SOURCE=$TL_SOURCE is not a git checkout with a commit"

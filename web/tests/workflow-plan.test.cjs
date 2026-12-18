@@ -17,7 +17,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('every role has a distinct, runtime-loaded handoff contract', () => {
   assert.deepEqual(Object.keys(CONTRACTS), Object.keys(AGENTS));
-  assert.equal(new Set(Object.values(CONTRACTS).map(contract => contract.inputs)).size, 25);
+  assert.equal(new Set(Object.values(CONTRACTS).map(contract => contract.inputs)).size, 26);
   for (const agent of Object.values(AGENTS)) {
     assert.ok(agent.systemPrompt.includes(agent.contract.boundaries));
     assert.equal(agent.inputHint, agent.contract.inputs);
@@ -36,7 +36,7 @@ test('auto plans independent roots and upstream report barriers; sequential pres
     [[], [A], [A, B]],
   );
   assert.equal(buildPlan([A, B], { mode: 'sequential', maxConcurrency: 8 }).maxConcurrency, 1);
-  const triage = 'appsec-fp-reviewer';
+  const triage = 'appsec-findings-reviewer';
   assert.deepEqual(buildPlan(['appsec-threat-modeler', triage]).nodes[1].dependsOn, [
     'appsec-threat-modeler',
   ]);

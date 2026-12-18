@@ -637,7 +637,7 @@ const AGENTS = [
   }),
   agent('appsec-code-reviewer', 'Code review', 'Review', 'CR'),
   agent('appsec-secrets-scanner', 'Secrets', 'Review', 'SS'),
-  agent('appsec-fp-reviewer', 'Finding review', 'Triage', 'FR'),
+  agent('appsec-findings-reviewer', 'Finding review', 'Triage', 'FR'),
 ];
 
 const SKILLS = [
@@ -664,7 +664,8 @@ const CONFIG = {
   providers: {},
   modelPolicy: { scan: 'claude-opus-5-5', general: 'claude-opus-5-5' },
   semgrep: null,
-  semgrepAgents: ['appsec-fp-reviewer'],
+  semgrepAgents: ['appsec-findings-reviewer'],
+  agentAliases: { 'appsec-fp-reviewer': 'appsec-findings-reviewer' },
   servicenow: {
     ssoUrl: '',
     parameterStoreUrl: '',
@@ -803,7 +804,7 @@ const OPEN_FINDING = {
 const SAVED_REPORT = {
   id: 'proof-fp',
   sessionId: FINDINGS_SESSION.id,
-  agentId: 'appsec-fp-reviewer',
+  agentId: 'appsec-findings-reviewer',
   label: 'Finding review',
   title: `Hostile report title ${PAYLOAD}`,
   timestamp: '2026-01-02T03:04:05.000Z',
@@ -932,7 +933,7 @@ const FINDINGS_API = Object.freeze({
   'GET /api/intelligence/overview': { revisionFindings: [] },
   'GET /api/examples/fp-review': {
     example: true,
-    agentId: 'appsec-fp-reviewer',
+    agentId: 'appsec-findings-reviewer',
     label: 'Finding review',
     title: 'Example finding review',
     markdown: `# Example\n\nSynthetic example body.\n\n${PAYLOAD}\n`,

@@ -98,7 +98,7 @@ async function saveReport(harness, title, { avit = false } = {}) {
       avit: 'AVIT0009999',
     };
   const report = await generateReport(
-    avit ? 'appsec-fp-reviewer' : 'appsec-threat-modeler',
+    avit ? 'appsec-findings-reviewer' : 'appsec-threat-modeler',
     avit ? AVIT_REVIEW : THREAT_MODEL,
     workspace,
     avit ? {} : { title, source: { kind: 'agent-review' } },

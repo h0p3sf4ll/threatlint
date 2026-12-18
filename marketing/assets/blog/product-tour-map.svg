@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
   <title id="t">The ThreatLint tour: six stops from your first scan to a verified fix</title>
-  <desc id="d">A route with six numbered stops. One: open your code from four code hosts or a local folder. Two: scan, with no model needed, plus an optional model-driven scan. Three: import the findings you already have, from SARIF, SonarQube, DefectDojo and ServiceNow. Four: ask one of 25 specialist roles, on the model you pick. Five: fix and verify, where fixes are proposed and not applied, and verified with proof. Six: report and track, with PDF reports, metrics and portfolio views. Below the route, the places ThreatLint runs: the web app, the desktop app, the command line, your editor, CI and pull requests, MCP clients and Microsoft Teams.</desc>
+  <desc id="d">A route with six numbered stops. One: open your code from four code hosts or a local folder. Two: scan, with no model needed, plus an optional model-driven scan. Three: import the findings you already have, from SARIF, SonarQube, DefectDojo and ServiceNow. Four: ask one of 26 specialist roles, on the model you pick. Five: fix and verify, where fixes are proposed and not applied, and verified with proof. Six: report and track, with PDF reports, metrics and portfolio views. Below the route, the places ThreatLint runs: the web app, the desktop app, the command line, your editor, CI and pull requests, MCP clients and Microsoft Teams.</desc>
   <rect width="960" height="360" rx="18" fill="#0c202a"/>
   <text x="28" y="44" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">THE THREATLINT TOUR · SIX STOPS, ONE EVIDENCE STANDARD</text>
   <text x="932" y="44" fill="#6f8a90" font-size="11" text-anchor="end">product tour</text>
@@ -30,7 +30,7 @@
     <text x="100" y="191">4 code hosts</text><text x="100" y="209">or a local folder</text>
     <text x="252" y="191">No model needed</text><text x="252" y="209">+ model-driven scan</text>
     <text x="404" y="191">SARIF · SonarQube</text><text x="404" y="209">DefectDojo · ServiceNow</text>
-    <text x="556" y="191">25 roles on the</text><text x="556" y="209">model you pick</text>
+    <text x="556" y="191">26 roles on the</text><text x="556" y="209">model you pick</text>
     <text x="708" y="191">Proposed, not applied</text><text x="708" y="209">Verified with proof</text>
     <text x="860" y="191">PDF · metrics</text><text x="860" y="209">portfolio views</text>
   </g>

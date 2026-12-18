@@ -811,6 +811,9 @@ LOCATION = re.compile(r"`?((?:[\w.@~-]+/)*[\w.@-]+\.[A-Za-z0-9]{1,8}:\d+(?:[-\u2
 TIER = re.compile(r"^TIER\s+(\d+)\s*[\u2014\u2013:-]+\s*(.+)$", re.I)
 # The eyebrow of the three review types that share one layout and have a one-page summary.
 REVIEW_KINDS = {
+    "appsec-findings-reviewer": "FINDING REVIEW",
+    # The retired id a stored report may still name (AGENT_ALIASES in threatlint/skills.py and
+    # web/lib/agents.cjs); this standalone script cannot import them.
     "appsec-fp-reviewer": "FINDING REVIEW",
     "appsec-threat-modeler": "THREAT MODEL",
     "appsec-architecture-reviewer": "ARCHITECTURE REVIEW",

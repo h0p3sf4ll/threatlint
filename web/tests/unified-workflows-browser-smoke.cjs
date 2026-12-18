@@ -101,7 +101,7 @@ const { createWorkbench } = require('../server.js');
     assert.ok(spacing.padding >= 40);
     assert.ok(spacing.height >= 44);
     await page.screenshot({ path: '/tmp/threatlint-triage-spacing-desktop.png', fullPage: true });
-    const covered = new Set(['appsec-fp-reviewer']);
+    const covered = new Set(['appsec-findings-reviewer']);
     for (const view of ['designreviews', 'specialistreviews']) {
       await page.locator(`[data-view="${view}"]`).click();
       const root = page.locator(`#view-${view}`);
@@ -198,7 +198,7 @@ const { createWorkbench } = require('../server.js');
     await page.screenshot({ path: '/tmp/threatlint-unified-runtime.png', fullPage: true });
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: all 25 agent entry points, accessible grouped tabs, mobile layouts, control spacing, unified scanner triage, GitHub ticket ingestion, private tracker settings, finding counts, persisted multi-source metrics, Pro descriptor, and source-runtime prompts.',
+      'PASS: all 26 agent entry points, accessible grouped tabs, mobile layouts, control spacing, unified scanner triage, GitHub ticket ingestion, private tracker settings, finding counts, persisted multi-source metrics, Pro descriptor, and source-runtime prompts.',
     );
   } catch (error) {
     console.error(error);

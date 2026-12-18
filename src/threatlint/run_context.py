@@ -31,7 +31,7 @@ _MODE_TO_AGENT: dict[str, str] = {
     "dependency-audit": "appsec-dependency-auditor",
     "api-security": "appsec-api-security-reviewer",
     "auth-review": "appsec-auth-reviewer",
-    "fp-review": "appsec-fp-reviewer",
+    "fp-review": "appsec-findings-reviewer",
     "compliance-check": "appsec-compliance-checker",
     "attack-tree": "appsec-attack-tree",
     "red-team": "appsec-red-team",
@@ -48,6 +48,7 @@ _MODE_TO_AGENT: dict[str, str] = {
     "detect-xshell": "appsec-xshell-detector",
     "chain-findings": "appsec-chain-analyst",
     "architecture-review": "appsec-architecture-reviewer",
+    "vulnerability-scan": "appsec-vulnerability-scanner",
 }
 
 
@@ -91,7 +92,7 @@ def _resolve_agent_file(mode: str) -> tuple[str, Path] | None:
     return None
 
 
-_SEMGREP_AGENTS = frozenset({"appsec-fp-reviewer"})
+_SEMGREP_AGENTS = frozenset({"appsec-findings-reviewer"})
 
 
 _SEMGREP_INSTALL = (

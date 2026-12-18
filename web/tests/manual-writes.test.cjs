@@ -355,7 +355,7 @@ describe('Feature: Workbench writes outside review sets respect the sets and the
     await new Promise(resolve => workbench.server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${workbench.server.address().port}`;
     const { sessionId } = (await api('/api/session/local', { repoPath: root })).body;
-    reportId = (await workbench.generateReport('appsec-fp-reviewer', REVIEW, sessionId)).id;
+    reportId = (await workbench.generateReport('appsec-findings-reviewer', REVIEW, sessionId)).id;
     const uploaded = await api('/api/scan-import', {
       filename: 'sonarqube-issues.json',
       content: fs

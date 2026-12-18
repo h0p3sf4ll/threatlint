@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { AGENTS, SKILLS, publicAgent } = require('../agents.cjs');
+const { AGENTS, AGENT_ALIASES, SKILLS, publicAgent, canonicalAgentId } = require('../agents.cjs');
 const { parseReport } = require('../reports.cjs');
 const { primaryFinding } = require('../report-one-page.cjs');
 const { listConfiguredModels } = require('../model-discovery.cjs');
@@ -47,6 +47,8 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         modelPolicy: modelPolicy(),
         semgrep,
         semgrepAgents: [...servicenow.SEMGREP_AGENTS],
+        // Retired agent ids the browser maps when it reads saved custom workflows.
+        agentAliases: { ...AGENT_ALIASES },
         servicenow: {
           ...servicenow.access(),
           instance: process.env.THREATLINT_SNOW_INSTANCE || '',
@@ -262,7 +264,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
     res.json({
       ...parseReport(
         fs.readFileSync(path.join(EXAMPLES, 'fp-review.md'), 'utf8'),
-        'appsec-fp-reviewer',
+        'appsec-findings-reviewer',
       ),
       example: true,
     }),
@@ -359,10 +361,14 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   app.get(
     '/api/report/:sessionId/:agentId/:ts/onepager',
     handle(async (req, res) => {
-      const { sessionId, agentId, ts } = req.params;
+      const { sessionId, ts } = req.params;
+      // An old link or stored report may name a retired agent id; either id finds the report.
+      const agentId = canonicalAgentId(req.params.agentId);
       const report = sessions
         .get(sessionId)
-        ?.reports.find(item => item.agentId === agentId && String(item.timestamp) === ts);
+        ?.reports.find(
+          item => canonicalAgentId(item.agentId) === agentId && String(item.timestamp) === ts,
+        );
       if (!report) throw new HttpError('Report not found', 404);
       const onePager = require('../one-pager.cjs');
       // A Threat Model or Architecture Review has one page for the whole review, and none per finding.
@@ -408,10 +414,13 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   );
 
   app.get('/api/report/:sessionId/:agentId/:ts/:fmt', (req, res) => {
-    const { sessionId, agentId, ts, fmt } = req.params;
+    const { sessionId, ts, fmt } = req.params;
+    const agentId = canonicalAgentId(req.params.agentId);
     const report = sessions
       .get(sessionId)
-      ?.reports.find(item => item.agentId === agentId && String(item.timestamp) === ts);
+      ?.reports.find(
+        item => canonicalAgentId(item.agentId) === agentId && String(item.timestamp) === ts,
+      );
     if (!report) return res.status(404).json({ error: 'Report not found' });
     if (fmt === 'json') {
       try {

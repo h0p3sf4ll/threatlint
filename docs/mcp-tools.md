@@ -1536,7 +1536,7 @@ Start a background specialist review using a configured server-side provider. Re
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `agentIds` | array of string | **Yes** | Min items: 1; Max items: 25; Nested constraints: see full schema |
+| `agentIds` | array of string | **Yes** | Min items: 1; Max items: 26; Nested constraints: see full schema |
 | `target` | string | No | Max length: 12000 |
 | `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
@@ -1561,7 +1561,7 @@ Start a background specialist review using a configured server-side provider. Re
     },
     "agentIds": {
       "minItems": 1,
-      "maxItems": 25,
+      "maxItems": 26,
       "type": "array",
       "items": {
         "type": "string",
@@ -1574,7 +1574,7 @@ Start a background specialist review using a configured server-side provider. Re
           "appsec-cicd-auditor",
           "appsec-api-security-reviewer",
           "appsec-auth-reviewer",
-          "appsec-fp-reviewer",
+          "appsec-findings-reviewer",
           "appsec-compliance-checker",
           "appsec-attack-tree",
           "appsec-red-team",
@@ -1590,7 +1590,8 @@ Start a background specialist review using a configured server-side provider. Re
           "appsec-privacy-reviewer",
           "appsec-xshell-detector",
           "appsec-chain-analyst",
-          "appsec-architecture-reviewer"
+          "appsec-architecture-reviewer",
+          "appsec-vulnerability-scanner"
         ]
       }
     },
@@ -4374,7 +4375,7 @@ Save a complete report written by the MCP client model. Marked as a client revie
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
-| `agentId` | string | **Yes** | 25 allowed values; see full schema |
+| `agentId` | string | **Yes** | 26 allowed values; see full schema |
 | `markdown` | string | **Yes** | Min length: 1; Max length: 1048576 |
 | `title` | string | No | Max length: 300 |
 | `confirm` | boolean | **Yes** | Must be `true` |
@@ -4402,7 +4403,7 @@ Save a complete report written by the MCP client model. Marked as a client revie
         "appsec-cicd-auditor",
         "appsec-api-security-reviewer",
         "appsec-auth-reviewer",
-        "appsec-fp-reviewer",
+        "appsec-findings-reviewer",
         "appsec-compliance-checker",
         "appsec-attack-tree",
         "appsec-red-team",
@@ -4418,7 +4419,8 @@ Save a complete report written by the MCP client model. Marked as a client revie
         "appsec-privacy-reviewer",
         "appsec-xshell-detector",
         "appsec-chain-analyst",
-        "appsec-architecture-reviewer"
+        "appsec-architecture-reviewer",
+        "appsec-vulnerability-scanner"
       ]
     },
     "markdown": {

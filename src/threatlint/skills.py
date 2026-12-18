@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import MappingProxyType
 
 DATA = Path(__file__).parent / "data"
 SKILLS = DATA / "skills"
@@ -16,6 +17,17 @@ CLOSING = (
     "\n\nThese evidence and reporting workflows govern this analysis. "
     "Proposals are advisory; no changes may be applied."
 )
+
+
+# Retired agent ids and the id that replaced each. An old id can still arrive from stored reports
+# or from library callers, so lookups map it here; nothing new is written with an old id.
+# web/lib/agents.cjs AGENT_ALIASES is the JavaScript twin.
+AGENT_ALIASES = MappingProxyType({"appsec-fp-reviewer": "appsec-findings-reviewer"})
+
+
+def canonical_agent_id(agent_id: str) -> str:
+    """The current id for an agent id, mapping a retired id; any other value is returned unchanged."""
+    return AGENT_ALIASES.get(agent_id, agent_id)
 
 
 def skill_map() -> dict[str, list[str]]:
@@ -30,7 +42,7 @@ def markdown_body(raw: str) -> str:
 def skill_context(agent_id: str) -> str:
     """Fail closed when a declared skill is unavailable, rather than silently omit it."""
     parts = []
-    for name in skill_map()[agent_id]:
+    for name in skill_map()[canonical_agent_id(agent_id)]:
         if not isinstance(name, str) or not re.fullmatch(r"threatlint-[a-z0-9-]+", name):
             raise ValueError(f"Invalid skill ID: {name}")
         body = markdown_body((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))
@@ -39,6 +51,7 @@ def skill_context(agent_id: str) -> str:
 
 
 def agent_prompt(agent_id: str, agent_file: Path | None = None) -> str:
+    agent_id = canonical_agent_id(agent_id)
     source = agent_file or DATA / "agents" / f"{agent_id}.md"
     return (
         markdown_body(source.read_text(encoding="utf-8"))
@@ -72,7 +85,7 @@ def report_style() -> str:
 
 
 def contract_context(agent_id: str) -> str:
-    contract = agent_contracts()[agent_id]
+    contract = agent_contracts()[canonical_agent_id(agent_id)]
     return report_style() + (
         "\n\n## Execution and Handoff Contract\n\n"
         f"Inputs: {contract['inputs']}\n\nOutputs: {contract['outputs']}\n\n"

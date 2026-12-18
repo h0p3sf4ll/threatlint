@@ -47,7 +47,7 @@ const {
   terminalResult,
 } = require('./avit-review-policy.cjs');
 
-const AGENT_ID = 'appsec-fp-reviewer';
+const AGENT_ID = 'appsec-findings-reviewer';
 // `avit resolve` exits 6 when ServiceNow did not complete the write-back (docs/ci-templates.md#exit-codes).
 const WRITE_BACK_INCOMPLETE = 6;
 const KEPT_NOTE =
