@@ -975,6 +975,11 @@ def main() -> None:
             else:
                 reconfigure(encoding="utf-8", errors="replace")
 
+    # The Workbench's source-control connections leave the environment before anything can start a
+    # child process (scm/handoff.py); stdlib only, so --help stays light.
+    from threatlint.scm import handoff  # noqa: PLC0415
+
+    handoff.take()
     argv = sys.argv[1:]
     parser = _parser_for(argv)
     args = parser.parse_args(argv)

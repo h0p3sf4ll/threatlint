@@ -136,7 +136,7 @@ class FakeGitHub:
 def api(checkout, monkeypatch):
     fake = FakeGitHub(checkout)
     monkeypatch.setattr(github_pr, "_request", fake)
-    monkeypatch.setattr(github_repository, "token", lambda: (TOKEN, "GitHub App"))
+    monkeypatch.setattr(github_repository, "token", lambda _organization="": (TOKEN, "GitHub App"))
     return fake
 
 
@@ -230,7 +230,7 @@ def test_origin_host_mismatch_precedes_credential_lookup(checkout, monkeypatch):
     monkeypatch.setattr(
         github_repository,
         "token",
-        lambda: pytest.fail("No credential lookup for a mismatched origin"),
+        lambda *_: pytest.fail("No credential lookup for a mismatched origin"),
     )
     with pytest.raises(ResolveError, match="origin"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
@@ -240,7 +240,7 @@ def test_unverified_review_skips_before_github_authentication(checkout, monkeypa
     monkeypatch.setattr(
         github_repository,
         "token",
-        lambda: pytest.fail("No credential lookup for unverified evidence"),
+        lambda *_: pytest.fail("No credential lookup for unverified evidence"),
     )
     monkeypatch.setattr(
         github_pr,

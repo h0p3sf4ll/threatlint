@@ -429,7 +429,9 @@ def test_given_a_token_rejected_twice_when_requesting_then_the_401_is_raised(mon
 
 
 def _ado_http(monkeypatch):
-    monkeypatch.setattr(clients.ado_login, "load", lambda organization: ("synthetic-pat", "env"))
+    monkeypatch.setattr(
+        clients.ado_login, "load", lambda organization, *_: ("synthetic-pat", "env")
+    )
 
     def http(url, *, headers, data=None, method=None):
         if "/contoso/" in url:
@@ -512,7 +514,9 @@ def ado_over_loopback(monkeypatch):
     monkeypatch.setattr(http.client, "HTTPSConnection", Loopback)
     monkeypatch.setattr(socket, "create_connection", loopback_only)
     monkeypatch.setattr(urllib.request, "getproxies", dict)
-    monkeypatch.setattr(clients.ado_login, "load", lambda organization: ("synthetic-pat", "env"))
+    monkeypatch.setattr(
+        clients.ado_login, "load", lambda organization, *_: ("synthetic-pat", "env")
+    )
     try:
         yield
     finally:

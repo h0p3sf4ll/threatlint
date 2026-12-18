@@ -10,9 +10,12 @@ access token: read_api and read_repository for source browsing, *-Shell scans an
 write_repository for fix merge requests. The API receives it as Bearer; Git over HTTPS as Basic oauth2:<token>.
 
 A token is validated with GET /api/v4/user before it is saved, one per instance. It is kept in the OS credential
-store when the optional `keyring` package is installed, otherwise in ~/.threatlint/gitlab.json readable only by the
-current user. THREATLINT_GITLAB_TOKEN takes precedence for CI, for the instance THREATLINT_GITLAB_URL names
-(https://gitlab.com when unset); it is never sent to another instance.
+store when the optional `keyring` package is installed, otherwise sealed (encryptedToken) in
+$THREATLINT_HOME/gitlab.json (~/.threatlint by default) readable only by the current user; a file an older build
+left in ~/.threatlint is read until `threatlint setup --seal-secrets` or the next save moves it.
+THREATLINT_GITLAB_TOKEN takes precedence for CI, for the instance THREATLINT_GITLAB_URL names (https://gitlab.com
+when unset); it is never sent to another instance. While the Workbench hands this process its connections
+(scm/handoff.py) they are the only source: no saved or environment token is read.
 """
 
 from __future__ import annotations
@@ -30,9 +33,11 @@ import urllib.request
 from pathlib import Path
 
 from threatlint import tls
-from threatlint.kernel import secret_store, transport
+from threatlint.kernel import keyed_store, secret_box, secret_store, transport
+from threatlint.scm import handoff
 
 KEYRING_SERVICE = "threatlint-gitlab"
+STORE = "gitlab"
 DEFAULT_BASE = "https://gitlab.com"
 ENV_TOKEN, ENV_URL = "THREATLINT_GITLAB_TOKEN", "THREATLINT_GITLAB_URL"
 _SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -51,7 +56,7 @@ class GitLabLoginError(ValueError):
 
 
 def store_path() -> Path:
-    return Path.home() / ".threatlint" / "gitlab.json"
+    return Path(os.environ.get("THREATLINT_HOME") or Path.home() / ".threatlint") / "gitlab.json"
 
 
 def normalize_base(value: str) -> str:
@@ -184,7 +189,7 @@ def _keyring():
 
 def _read_store() -> dict[str, dict]:
     try:
-        data = json.loads(store_path().read_text(encoding="utf-8"))
+        data = json.loads(keyed_store.source(store_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     records = data.get("targets") if isinstance(data, dict) else None
@@ -195,8 +200,41 @@ def _read_store() -> dict[str, dict]:
     }
 
 
-def _write_store(records: dict[str, dict]) -> None:
-    secret_store.write_private_json(store_path(), {"version": 1, "targets": records})
+def _sealing(key: str, record: dict) -> dict:
+    return {
+        "store": STORE,
+        "record_key": key,
+        "context": [(name, record.get(name)) for name in ("provider", "username")],
+        "directory": store_path().parent,
+    }
+
+
+def _seal_records(records: dict[str, dict]) -> tuple[dict[str, dict], int]:
+    return keyed_store.seal_records(
+        records,
+        "token",
+        secret_box.sealed_field("token"),
+        lambda key, record, plain: secret_box.seal_into(
+            record, "token", plain, **_sealing(key, record)
+        ),
+    )
+
+
+def _write_store(records: dict[str, dict]) -> int:
+    """Writers always seal, into store_path(), then remove an older build's copy; the number sealed."""
+    sealed, count = _seal_records(records)
+    secret_store.write_private_json(store_path(), {"version": 1, "targets": sealed})
+    keyed_store.retire(store_path())
+    return count
+
+
+def seal_saved() -> int:
+    """Seal the plaintext tokens an older build saved, moving its ~/.threatlint file here; the number sealed."""
+    records = _read_store()
+    moved = keyed_store.source(store_path()) != store_path()
+    if not moved and not keyed_store.has_plaintext(records, "token"):
+        return 0
+    return _write_store(records)
 
 
 def save(token: str, *, base_url: str = "", username: str = "") -> str:
@@ -219,7 +257,7 @@ def _secret(record: dict) -> str:
         return (
             keyring.get_password(KEYRING_SERVICE, record.get("keyring_user", "")) if keyring else ""
         ) or ""
-    return str(record.get("token") or "")
+    return secret_box.read_secret(record, "token", **_sealing(record["baseUrl"], record))
 
 
 def _source(record: dict) -> str:
@@ -248,18 +286,37 @@ def _environment_instance() -> str:
         return ""
 
 
+def _handed() -> list[str]:
+    """The instances of the Workbench's GitLab connections (a base this module refuses is left out)."""
+    found = []
+    for row in handoff.connections():
+        if row.provider == "gitlab":
+            try:
+                found.append(instance(row.api_base))
+            except GitLabLoginError:
+                pass
+    return list(dict.fromkeys(found))
+
+
 def instances() -> list[str]:
-    """Every instance with a usable credential: the environment token's instance, then saved ones."""
+    """Every instance with a usable credential: the environment token's instance, then saved ones; with a
+    Workbench hand-off, its connections' instances only."""
+    if handoff.active():
+        return _handed()
     found = [_environment_instance()] + list(_read_store())
     return [base for base in dict.fromkeys(found) if base]
 
 
 def load(base_url: str = "") -> tuple[str, str]:
-    """(token, source) for one instance (GitLab.com by default); ('', '') when none is configured."""
+    """(token, source) for one instance (GitLab.com by default); ('', '') when none is configured. With a
+    Workbench hand-off only its connection for the instance is used."""
     try:
         key = instance(base_url)
     except GitLabLoginError:
         return "", ""
+    if handoff.active():
+        row = handoff.find("gitlab", base_url=key, normalize=instance)
+        return (row.token, handoff.SOURCE) if row else ("", "")
     if os.environ.get(ENV_TOKEN) and _environment_instance() == key:
         return os.environ[ENV_TOKEN], ENV_TOKEN
     record = _read_store().get(key)
@@ -267,11 +324,16 @@ def load(base_url: str = "") -> tuple[str, str]:
     return (token, _source(record)) if token else ("", "")
 
 
+def _bases() -> list[str]:
+    """The configured instances: the Workbench's connections while it hands them over, else the saved ones."""
+    return _handed() if handoff.active() else list(_read_store())
+
+
 def server_base() -> str:
     """The Self-Managed or Dedicated instance an AVIT means when it names only a group and project."""
-    if os.environ.get(ENV_URL):
+    if os.environ.get(ENV_URL) and not handoff.active():
         return normalize_base(os.environ[ENV_URL])
-    servers = [key for key in _read_store() if key != DEFAULT_BASE]
+    servers = [key for key in _bases() if key != DEFAULT_BASE]
     if len(servers) != 1:
         raise GitLabLoginError(
             "Set THREATLINT_GITLAB_URL, or save exactly one GitLab Self-Managed or Dedicated instance with "
@@ -282,9 +344,9 @@ def server_base() -> str:
 
 def default_base() -> str:
     """The instance a plain "GitLab" AVIT means: THREATLINT_GITLAB_URL, the only saved instance, or GitLab.com."""
-    if os.environ.get(ENV_URL):
+    if os.environ.get(ENV_URL) and not handoff.active():
         return normalize_base(os.environ[ENV_URL])
-    saved = list(_read_store())
+    saved = _bases()
     return saved[0] if len(saved) == 1 else DEFAULT_BASE
 
 
@@ -335,6 +397,7 @@ def logout(*, base_url: str = "") -> int:
             _write_store(remaining)
         else:
             store_path().unlink(missing_ok=True)
+            keyed_store.retire(store_path())
     return len(chosen)
 
 
@@ -424,6 +487,6 @@ def cmd_gitlab(args) -> int:
                 else "No saved token"
             )
         return 0
-    except (GitLabLoginError, OSError) as exc:
+    except (GitLabLoginError, OSError, secret_box.SecretBoxError, handoff.HandoffError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

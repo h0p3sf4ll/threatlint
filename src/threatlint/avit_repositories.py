@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
@@ -86,8 +85,11 @@ def cmd_checkout(args, *, session, read_record, checkout_branch, renamed_reposit
         raise ResolveError(
             f"{avit} names no repository ({exc}); triage it from the AVIT evidence without a checkout"
         ) from exc
+    from threatlint.scm import handoff
+
     if (
         target["scm"] == "azure-devops"
+        and not handoff.active()  # a Workbench run owns its credentials; never prompt there
         and not sn.git_credential("azure-devops", target["organization"])[0]
         and sys.stdin.isatty()
     ):
@@ -169,7 +171,7 @@ def renamed_ado_repository(target: dict[str, str], args) -> str | None:
     function returns None silently. A PAT store that fails to load raises ServiceNowError.
     """
     from threatlint import semgrep_platform as sp
-    from threatlint.ado_login import AdoLoginError, load
+    from threatlint.ado_login import AdoLoginError, authorization
 
     try:
         token = sp.resolve_token(getattr(args, "aws_profile", None))[0]
@@ -183,15 +185,17 @@ def renamed_ado_repository(target: dict[str, str], args) -> str | None:
     url = str((project.get("project") or project).get("url", ""))
     match = re.search(r"/_apis/git/repositories/([0-9a-f-]{36})", url)
     try:
-        pat, _source = load(target["organization"], profile=getattr(args, "aws_profile", None))
+        header, _source, _secret = authorization(
+            target["organization"], getattr(args, "aws_profile", None)
+        )
     except AdoLoginError as exc:
         raise sn.ServiceNowError(str(exc)) from exc
-    if not match or not pat:
+    if not match or not header:
         return None
     request = urllib.request.Request(
         f"https://dev.azure.com/{urllib.parse.quote(target['organization'])}/_apis/git/repositories/{match.group(1)}?api-version=7.1",
         headers={
-            "Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode(),
+            "Authorization": header,
             "Accept": "application/json",
         },
     )

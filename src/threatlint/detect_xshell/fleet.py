@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Callable, Iterator
 
+from threatlint.scm import handoff
+
 from .lockfiles import MAX_FILE_BYTES, excluded, is_lockfile, is_manifest
 from .runtimes import is_runtime_file
 from .report import document, target_result
@@ -37,19 +39,14 @@ from .scanner import scan_source
 CREDENTIALS_ENV = "THREATLINT_XSHELL_CREDENTIALS"
 LEGACY_CREDENTIALS_ENV = "THREATLINT_2SHELL_CREDENTIALS"
 PROVIDERS = ("github", "azure-devops", "bitbucket", "bitbucket-server", "gitlab")
-BITBUCKET_API = "https://api.bitbucket.org"
-# The API base a credential without apiBase gets, for each provider this loader handles (GitLab connections go
-# through _gitlab_connection instead), with no fall-through. Bitbucket Data Center has no default: it must name
-# its own server.
-_DEFAULT_API = MappingProxyType(
-    {
-        "github": "https://api.github.com",
-        "azure-devops": "https://dev.azure.com/{organization}",
-        "bitbucket": BITBUCKET_API,
-        "bitbucket-server": "",
-    }
-)
-GITLAB_URL = "https://gitlab.com"  # GitLab connections name the instance base URL; the API root is <base>/api/v4.
+BITBUCKET_API = handoff.BITBUCKET_API
+# The API base a credential without apiBase gets, for each provider but GitLab (scm/handoff.py, the one reader of
+# both credential variables); GitLab connections go through _gitlab_connection instead. Bitbucket Data Center has
+# no default: it must name its own server.
+_DEFAULT_API = handoff.DEFAULT_API
+GITLAB_URL = (
+    handoff.GITLAB_URL
+)  # GitLab connections name the instance base URL; the API root is <base>/api/v4.
 MAX_TREE_PAGES = (
     200  # Bitbucket and GitLab file listings are paged; stop and mark the tree truncated past this.
 )
@@ -60,11 +57,7 @@ HARD_MAX_BRANCHES = 500
 MAX_WORKERS = 16
 HTTP_TIMEOUT_S = 30
 _NAME = re.compile(r"^[A-Za-z0-9._/*?\[\]-][A-Za-z0-9 ._/*?\[\]-]{0,199}$")
-_SAFE_ORG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
-_EMAIL = re.compile(r"^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$")
-_CONTROL = re.compile(
-    r"[\x00-\x1f\x7f]"
-)  # CR, LF, NUL and the other controls: a header value must be one line
+_SAFE_ORG = handoff.SAFE_ORG
 
 
 class FleetError(Exception):
@@ -100,6 +93,7 @@ class Connection:
     email: str = field(
         default="", repr=False
     )  # Atlassian account email for a Bitbucket Cloud API token
+    token_type: str = ""  # Azure DevOps: "bearer" for a Microsoft Entra access token, else a PAT
 
 
 @dataclass
@@ -150,92 +144,54 @@ def load_targets(data: dict) -> tuple[list[Selection], int, int]:
 
 
 def _https_base(value: str, default: str) -> str:
-    base = (value or default).rstrip("/")
-    parsed = urllib.parse.urlsplit(base)
-    # Any "@", "?" or "#" counts, even with nothing around it: ":pw@host", "@host", "host?" and "host#".
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or "@" in parsed.netloc
-        or "?" in base
-        or "#" in base
-    ):
-        raise FleetError("API base must be an https:// URL without credentials or query")
-    return base
-
-
-def _one_line(value) -> bool:
-    return isinstance(value, str) and value == value.strip() and not _CONTROL.search(value)
+    try:
+        return handoff.https_base(value, default)
+    except handoff.HandoffError as exc:
+        raise FleetError(str(exc)) from None
 
 
 def load_connections(environ=os.environ) -> list[Connection]:
+    """The Workbench's credentials (scm/handoff.py parse, the reader THREATLINT_SCM_CREDENTIALS shares), else
+    the saved logins. A GitHub Enterprise id arrives as github with its apiBase."""
     raw = environ.get(CREDENTIALS_ENV, "") or environ.get(LEGACY_CREDENTIALS_ENV, "")
-    if raw:
-        try:
-            items = json.loads(raw).get("connections", [])
-        except (ValueError, AttributeError):
-            raise FleetError(f"{CREDENTIALS_ENV} is not valid JSON") from None
-        connections = []
-        for index, item in enumerate(items):
-            provider = item.get("provider")
-            if provider not in PROVIDERS or not item.get("token"):
-                raise FleetError(
-                    f"Credential {index + 1} needs a provider ({', '.join(PROVIDERS)}) and a token"
-                )
-            if not _one_line(item["token"]):
-                raise FleetError(
-                    f"Credential {index + 1}: the token must be one line without surrounding spaces"
-                )
-            org = str(item.get("organization") or "")
-            if provider == "azure-devops" and not _SAFE_ORG.match(org):
-                raise FleetError(f"Credential {index + 1}: Azure DevOps needs a valid organization")
-            if provider == "bitbucket" and not _SAFE_ORG.match(org):
-                raise FleetError(f"Credential {index + 1}: Bitbucket Cloud needs a valid workspace")
-            if provider == "bitbucket-server" and not item.get("apiBase"):
-                raise FleetError(
-                    f"Credential {index + 1}: Bitbucket Data Center needs its https:// base URL"
-                )
-            email = str(item.get("email") or "")
-            if email and (provider != "bitbucket" or not _EMAIL.match(email)):
-                raise FleetError(
-                    f"Credential {index + 1}: an email is only used with a Bitbucket Cloud API token"
-                )
-            if provider == "gitlab":
-                connections.append(_gitlab_connection(item, index, org))
-                continue
-            default = _DEFAULT_API[provider].format(organization=org)
-            connections.append(
-                Connection(
-                    str(item.get("id") or f"{provider}-{index + 1}"),
-                    provider,
-                    item["token"],
-                    org,
-                    _https_base(item.get("apiBase", ""), default),
-                    email,
-                )
-            )
-        return connections
-    return _saved_connections()
+    if not raw:
+        return _saved_connections()
+    try:
+        rows = handoff.parse(raw, env_name=CREDENTIALS_ENV)
+    except handoff.HandoffError as exc:
+        raise FleetError(str(exc)) from None
+    return [
+        _gitlab_connection(row, index)
+        if row.provider == "gitlab"
+        else Connection(
+            row.id,
+            row.provider,
+            row.token,
+            row.organization,
+            row.api_base,
+            row.email,
+            row.token_type,
+        )
+        for index, row in enumerate(rows)
+    ]
 
 
-def _gitlab_connection(item: dict, index: int, group: str) -> Connection:
+def _gitlab_connection(row: handoff.Handed, index: int) -> Connection:
     """GitLab.com or a Self-Managed/Dedicated instance: https base URL (no /api/v4), optional group full path."""
     from threatlint import gitlab_login  # noqa: PLC0415
 
-    if group and not gitlab_login.valid_group(group):
+    if row.organization and not gitlab_login.valid_group(row.organization):
         raise FleetError(
             f"Credential {index + 1}: GitLab needs a group full path such as acme or acme/platform"
         )
     try:
-        base = gitlab_login.instance(str(item.get("apiBase") or ""))
+        base = gitlab_login.instance(row.api_base)
     except gitlab_login.GitLabLoginError:
         raise FleetError(
             f"Credential {index + 1}: GitLab needs its https:// instance base URL, without credentials, "
             "query or fragment"
         ) from None
-    return Connection(
-        str(item.get("id") or f"gitlab-{index + 1}"), "gitlab", item["token"], group, base
-    )
+    return Connection(row.id, "gitlab", row.token, row.organization, base)
 
 
 def _saved_connections() -> list[Connection]:
@@ -353,7 +309,7 @@ class Http:
         self.base, self.headers, self.sleep = base, headers, sleep
         self.opener = opener or _opener()
         self.host = urllib.parse.urlsplit(base).hostname
-        if not all(_one_line(value) for value in headers.values()):
+        if not all(handoff.one_line(value) for value in headers.values()):
             raise FleetError(
                 f"Refusing a credential for {self.host} that is not one line without surrounding spaces"
             )
@@ -535,11 +491,10 @@ class AzureDevOps:
 
     def __init__(self, connection: Connection, opener=None, sleep=time.sleep):
         self.connection = connection
-        basic = base64.b64encode(f":{connection.token}".encode()).decode()
         self.http = Http(
             connection.api_base,
             {
-                "Authorization": f"Basic {basic}",
+                "Authorization": handoff.ado_authorization(connection),
                 "Accept": "application/json",
                 "User-Agent": "threatlint-detect-xshell",
             },

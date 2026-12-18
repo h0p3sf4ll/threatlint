@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from helpers.scm_handoff import handed
+
 from threatlint import ado_login, avit_headless, bitbucket_login as bl, dast, github_app
 from threatlint import github_repository as gh, gitlab_login as gl, org_config
 from threatlint import servicenow as sn
@@ -212,7 +214,7 @@ GITHUB_APP_TEXT = (
     "Check the GitHub App installation and Contents: Read permission."
 )
 AUTH_TEXTS = {
-    "azure-devops": "Repository authentication or read access was rejected. Check the configured Azure DevOps PAT and Code: Read permission.",
+    "azure-devops": "Repository authentication or read access was rejected. Check the Azure DevOps connection (PAT or Microsoft Entra sign-in) and Code: Read permission.",
     "bitbucket": "Repository authentication or read access was rejected. Check the saved Bitbucket token (`threatlint bitbucket status`) and its read:repository:bitbucket scope.",
     "bitbucket-server": "Repository authentication or read access was rejected. Check the saved Bitbucket Data Center HTTP access token and its Repository read permission.",
     "gitlab": "Repository authentication or read access was rejected. Check the saved GitLab token (`threatlint gitlab status`) and its read_repository scope.",
@@ -259,6 +261,53 @@ def test_given_a_credential_when_the_git_env_is_built_then_the_header_is_scoped_
     assert calls == [(scm, organization)]
 
 
+HANDED = "synthetic-handed-token-0123456789"
+
+# (scm, organization): (the handed row, the header git receives, its host). The CLI's own settings point
+# elsewhere (GHES_API, saved logins); while the Workbench hands connections over only they are read.
+HANDED_GIT = {
+    ("azure-devops", "contoso"): (
+        {"provider": "azure-devops", "organization": "Contoso", "tokenType": "bearer"},
+        f"Bearer {HANDED}",
+        "https://dev.azure.com/",
+    ),
+    ("github", "acme"): (
+        {
+            "provider": "github-enterprise-cloud",
+            "apiBase": "https://api.acme.ghe.com",
+            "organization": "acme",
+        },
+        "Basic " + base64.b64encode(f"x-access-token:{HANDED}".encode()).decode(),
+        "https://acme.ghe.com/",
+    ),
+    ("gitlab", GITLAB_BASE): (
+        {"provider": "gitlab", "apiBase": GITLAB_BASE},
+        "Basic " + base64.b64encode(f"oauth2:{HANDED}".encode()).decode(),
+        GITLAB_BASE + "/",
+    ),
+    ("bitbucket-server", DC_BASE): (
+        {"provider": "bitbucket-server", "apiBase": DC_BASE},
+        f"Bearer {HANDED}",
+        DC_BASE + "/",
+    ),
+}
+
+
+@pytest.mark.parametrize("scm,organization", sorted(HANDED_GIT))
+def test_given_a_workbench_hand_off_when_the_git_env_is_built_then_its_connection_sets_header_and_host(
+    scm, organization, monkeypatch
+):
+    monkeypatch.setenv("THREATLINT_GITHUB_API_URL", GHES_API)
+    row, header, host = HANDED_GIT[scm, organization]
+    handed(monkeypatch, {"id": "w1", "token": HANDED, **row})
+    assert sn._git_auth_env(scm, organization) == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{host}.extraHeader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: {header}",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
 @pytest.mark.parametrize(
     "scm", ["azure-devops", "bitbucket", "bitbucket-server", "gitlab", "github", "git"]
 )
@@ -272,10 +321,10 @@ def test_given_no_credential_when_the_git_env_is_built_then_it_is_empty_without_
 def test_given_token_and_host_both_failing_when_the_git_env_is_built_then_the_credential_error_wins(
     monkeypatch,
 ):
-    def token():
+    def token(*_):
         raise gh.GitHubAppError("token-first")
 
-    def endpoints():
+    def endpoints(*_):
         raise gh.GitHubAppError("host-second")
 
     monkeypatch.setattr(gh, "token", token)
@@ -287,7 +336,7 @@ def test_given_token_and_host_both_failing_when_the_git_env_is_built_then_the_cr
 def test_given_a_broken_github_host_when_the_git_env_is_built_then_the_error_is_wrapped_from_none(
     monkeypatch,
 ):
-    def endpoints():
+    def endpoints(*_):
         raise gh.GitHubAppError("host-broken")
 
     monkeypatch.setattr(sn, "git_credential", lambda *a: (HEADER, "synthetic"))
@@ -311,7 +360,7 @@ def test_given_an_ado_or_github_error_when_resolving_then_it_becomes_a_serviceno
         sn.git_credential("azure-devops", "contoso")
     assert isinstance(raised.value.__cause__, ado_login.AdoLoginError)
 
-    def token():
+    def token(*_):
         raise gh.GitHubAppError("github-broken")
 
     monkeypatch.setattr(gh, "token", token)
@@ -351,7 +400,9 @@ def test_given_an_unknown_or_misspelled_scm_and_saved_credentials_when_resolving
     monkeypatch.setenv(bl.ENV_TOKEN, "bitbucket-synthetic-token")
     monkeypatch.setenv(gl.ENV_TOKEN, "gitlab-synthetic-token")
     monkeypatch.setenv("THREATLINT_ADO_PAT", "ado-synthetic-pat")
-    monkeypatch.setattr(gh, "token", lambda: pytest.fail("the GitHub credential must not be read"))
+    monkeypatch.setattr(
+        gh, "token", lambda *_: pytest.fail("the GitHub credential must not be read")
+    )
     tools = []
     assert sn.git_credential(scm, "acme") == ("", "")
     assert sn._git_auth_env(scm, "acme") == {}
