@@ -200,41 +200,59 @@ def _read_store() -> dict[str, dict]:
     }
 
 
-def _sealing(key: str, record: dict) -> dict:
+def _sealing(key: str, record: dict, directory: Path) -> dict:
     return {
         "store": STORE,
         "record_key": key,
         "context": [(name, record.get(name)) for name in ("provider", "username")],
-        "directory": store_path().parent,
+        "directory": directory,
     }
 
 
-def _seal_records(records: dict[str, dict]) -> tuple[dict[str, dict], int]:
-    return keyed_store.seal_records(
-        records,
-        "token",
-        secret_box.sealed_field("token"),
-        lambda key, record, plain: secret_box.seal_into(
-            record, "token", plain, **_sealing(key, record)
-        ),
+def _seal(key: str, record: dict, plain: str) -> dict:
+    return secret_box.seal_into(
+        record, "token", plain, **_sealing(key, record, store_path().parent)
     )
 
 
-def _write_store(records: dict[str, dict]) -> int:
-    """Writers always seal, into store_path(), then remove an older build's copy; the number sealed."""
-    sealed, count = _seal_records(records)
-    secret_store.write_private_json(store_path(), {"version": 1, "targets": sealed})
-    keyed_store.retire(store_path())
-    return count
+def _reopened(directory: Path, key: str, record: dict) -> str | None:
+    """The token of a record sealed in directory, or None when it does not open there."""
+    try:
+        return secret_box.read_secret(record, "token", **_sealing(key, record, directory)) or None
+    except secret_box.SecretBoxError:
+        return None
+
+
+def _write(sealed: dict[str, dict]) -> dict:
+    payload = {"version": 1, "targets": sealed}
+    secret_store.write_private_json(store_path(), payload)
+    return payload
+
+
+def _write_store(records: dict[str, dict], *, whole: bool = False) -> int:
+    """Writers always seal, into store_path(), moving an older build's copy (keyed_store.save); the
+    number sealed."""
+    return keyed_store.save(
+        store_path(),
+        records,
+        "token",
+        secret_box.sealed_field("token"),
+        seal=_seal,
+        reopen=_reopened,
+        write=_write,
+        whole=whole,
+    )
 
 
 def seal_saved() -> int:
-    """Seal the plaintext tokens an older build saved, moving its ~/.threatlint file here; the number sealed."""
+    """Seal the plaintext tokens an older build saved, moving its ~/.threatlint file here; the number sealed.
+
+    A ~/.threatlint record that does not open with that directory's key stops the move: nothing is written."""
     records = _read_store()
     moved = keyed_store.source(store_path()) != store_path()
     if not moved and not keyed_store.has_plaintext(records, "token"):
         return 0
-    return _write_store(records)
+    return _write_store(records, whole=True)
 
 
 def save(token: str, *, base_url: str = "", username: str = "") -> str:
@@ -257,7 +275,8 @@ def _secret(record: dict) -> str:
         return (
             keyring.get_password(KEYRING_SERVICE, record.get("keyring_user", "")) if keyring else ""
         ) or ""
-    return secret_box.read_secret(record, "token", **_sealing(record["baseUrl"], record))
+    directory = keyed_store.source(store_path()).parent
+    return secret_box.read_secret(record, "token", **_sealing(record["baseUrl"], record, directory))
 
 
 def _source(record: dict) -> str:
@@ -393,11 +412,10 @@ def logout(*, base_url: str = "") -> int:
                 pass
     if chosen:
         remaining = {key: value for key, value in records.items() if key not in chosen}
-        if remaining:
+        if remaining or keyed_store.source(store_path()) != store_path():
             _write_store(remaining)
         else:
             store_path().unlink(missing_ok=True)
-            keyed_store.retire(store_path())
     return len(chosen)
 
 
