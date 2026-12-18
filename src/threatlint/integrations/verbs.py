@@ -20,6 +20,7 @@ import sys
 
 from threatlint import report_document, servicenow as sn
 from threatlint.integrations.common import IntegrationError, save_config, saved_config, verdict_for
+from threatlint.kernel import secret_box
 
 
 def _common(parser, integration) -> None:
@@ -308,7 +309,7 @@ def cmd_login(integration, args) -> int:
     integration.validate_token(url, token)
     path = save_config(
         integration.config_file,
-        {**saved_config(integration.config_file), "url": url, "token": token},
+        {**saved_config(integration.config_file, secret=False), "url": url, "token": token},
     )
     print(f"✓ {integration.label} token accepted and saved to {path} (readable only by you)")
     return 0
@@ -330,7 +331,13 @@ def cmd_integration(args) -> int:
     )
     try:
         return handler(integration, args)
-    except (IntegrationError, sn.ServiceNowError, ar.ResolveError, OSError) as exc:
+    except (
+        IntegrationError,
+        sn.ServiceNowError,
+        ar.ResolveError,
+        secret_box.SecretBoxError,
+        OSError,
+    ) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     finally:

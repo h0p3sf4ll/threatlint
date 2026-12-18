@@ -120,8 +120,12 @@ def _sealing(filename: str, record: dict) -> dict:
 _TOKEN_FIELDS = ("token", secret_box.sealed_field("token"))
 
 
-def saved_config(filename: str) -> dict[str, str]:
-    """The saved settings as text, with the token decrypted; encryptedToken itself is never returned."""
+def saved_config(filename: str, *, secret: bool = True) -> dict[str, str]:
+    """The saved settings as text, with the token decrypted; encryptedToken itself is never returned.
+
+    With secret=False the token is never decrypted and is left out, so a token that no longer opens
+    does not stop a caller that needs only the URL, or a login that replaces it.
+    """
     value = _saved(filename)
     if value is None:
         return {}
@@ -130,6 +134,8 @@ def saved_config(filename: str) -> dict[str, str]:
         for key, item in value.items()
         if isinstance(item, (str, int)) and key not in _TOKEN_FIELDS
     }
+    if not secret:
+        return config
     token = secret_box.read_secret(value, "token", **_sealing(filename, value))
     return {**config, "token": token} if token else config
 
@@ -397,7 +403,9 @@ class ConnectedIntegration(Integration):
         return validate_base_url(value, self.label)
 
     def default_url(self) -> str:
-        return os.environ.get(self.url_env, "") or saved_config(self.config_file).get("url", "")
+        return os.environ.get(self.url_env, "") or saved_config(self.config_file, secret=False).get(
+            "url", ""
+        )
 
     def token(self, profile: str | None = None, *, interactive: bool = True) -> str:
         """The API token: environment, saved config, Parameter Store, then a prompt (never stored by this call)."""
