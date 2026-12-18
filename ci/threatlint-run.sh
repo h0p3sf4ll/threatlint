@@ -119,24 +119,26 @@ if [ "$TL_PROVIDER" = "claude" ]; then
     --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report"
 else
   # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor PYTHONPATH can stand in for pip
-  # while a key is set. -E ignores the other PYTHON* variables too, except PYTHONUSERBASE, which site still reads so pip can
-  # install to the user site: never point PYTHONUSERBASE into the checkout. The EXIT trap removes the folder; keep it the only EXIT trap.
+  # while a key is set; appsec_api.py and the later Threatlint scripts also start with -E, so PYTHONPATH cannot put a
+  # secrets.py or argparse.py ahead of the standard library for them. -E ignores the other PYTHON* variables too, except
+  # PYTHONUSERBASE, which site still reads so pip can install to the user site: never point PYTHONUSERBASE into the checkout.
+  # The EXIT trap removes the folder; keep it the only EXIT trap.
   pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
   args=(--mode "$mode" --provider "$TL_PROVIDER" --output "$report")
   [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
   [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")
   [ -n "$TL_FINDINGS" ] && args+=(--findings "$TL_FINDINGS")
   [ "$mode" = "pr-review" ] && args+=(--base "$base" --head "$head")
-  python3 "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}"
+  python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}"
 fi
 echo "Report written: $report ($(wc -c < "$report") bytes)"
 
 if [ "$TL_SARIF" = "true" ]; then
-  python3 "$TL_ROOT/.github/scripts/to_sarif.py" --report "$report" --output "$sarif" --tool "$TL_AGENT" --commit-sha "$head" || \
+  python3 -E "$TL_ROOT/.github/scripts/to_sarif.py" --report "$report" --output "$sarif" --tool "$TL_AGENT" --commit-sha "$head" || \
     echo "threatlint: SARIF conversion failed; the Markdown report is still available" >&2
 fi
 
 if [ "$TL_FAIL_ON" != "none" ]; then
-  python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$report" --severity "$(tr '[:lower:]' '[:upper:]' <<<"$TL_FAIL_ON")" \
+  python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --report "$report" --severity "$(tr '[:lower:]' '[:upper:]' <<<"$TL_FAIL_ON")" \
     --mode "$TL_GATE_MODE" --warn-exit-code "$TL_WARN_EXIT"
 fi

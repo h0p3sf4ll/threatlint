@@ -660,7 +660,8 @@ SCRIPT_ROOTS = ('"$TL_ROOT/', '"$TL_SCRIPTS/', ".threatlint/")
 def script_root_problems(text):
     """Threatlint's helper scripts run from the pinned Threatlint checkout, not from the caller's
     repository, which has no .github/scripts of its own."""
-    scripts = set(re.findall(r"python3 (\"?[^\s\"]+\.py)", text))
+    # Options such as -E may come before the script: `python3 -E "$TL_ROOT/x.py"` is read too.
+    scripts = set(re.findall(r"python3(?:[ \t]+-[A-Za-z]+)*[ \t]+(\"?[^\s\"]+\.py)", text))
     return sorted(f"runs {script}" for script in scripts if not script.startswith(SCRIPT_ROOTS))
 
 
@@ -905,7 +906,7 @@ def diff_base_problems(text):
 # variable for every later step (TL_ROOT, the report, the gate).
 SPEAKS_FOR_OTHERS = re.compile(
     r"anthropic\.Anthropic\(|@anthropic-ai/claude-code|threatlint detect-xshell"
-    r"|python3 \"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
+    r"|python3(?:[ \t]+-[A-Za-z]+)*[ \t]+\"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
 )
 SETTABLE = re.compile(r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +settableVariables:")
 # settableVariables limits only ##vso[task.setvariable]; restricted mode refuses most other
@@ -1750,8 +1751,8 @@ MUTATIONS = [
     (
         "azure-steps",
         "secrets",
-        'python3 "$TL_ROOT/.github/scripts/gate_report.py"',
-        'python3 "$TL_ROOT/.github/scripts/gate_report.py" --token "$(System.AccessToken)"',
+        'python3 -E "$TL_ROOT/.github/scripts/gate_report.py"',
+        'python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --token "$(System.AccessToken)"',
         ["$(System.AccessToken)"],
     ),
     (
@@ -2202,6 +2203,8 @@ steps:
       container: host
   - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
     displayName: Gate
+  - script: python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate with -E
   - script: threatlint detect-xshell scan --path .
     displayName: 'Detect'
   - bash: npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt"
@@ -2481,6 +2484,12 @@ BROKEN = {
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
     ),
+    "helper scripts after an option run from the caller's checkout": (
+        lambda: script_root_problems(
+            "python3 -E .github/scripts/gate_report.py --report r\npython3 -s -E ci/x.py\n"
+        ),
+        ["runs .github/scripts/gate_report.py", "runs ci/x.py"],
+    ),
     "a wider tool list": (
         lambda: tool_problems(BROKEN_GITHUB, "Read,Grep,Glob,Bash"),
         ["allows Read,Write,Bash"],
@@ -2502,6 +2511,8 @@ BROKEN = {
             "Run review (OpenAI) may run any logging command",
             "Gate can set any variable",
             "Gate may run any logging command",
+            "Gate with -E can set any variable",
+            "Gate with -E may run any logging command",
             "Detect can set any variable",
             "Detect may run any logging command",
             "Run Claude Code can set any variable",

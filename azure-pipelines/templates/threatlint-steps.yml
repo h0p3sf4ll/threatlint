@@ -173,7 +173,7 @@ steps:
         [ -n "$TL_FINDINGS" ] && args+=(--findings "$TL_FINDINGS")
         [ "$TL_MODE" = "pr-review" ] && args+=(--base "$TL_BASE" --head "$TL_HEAD")
         cd "$TL_SOURCE"
-        python3 "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}"
+        python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}"
       displayName: 'Threatlint: run ${{ parameters.agent }} (${{ parameters.provider }})'
       target:
         settableVariables: none  # its output can carry model or caller text
@@ -198,7 +198,7 @@ steps:
   - ${{ if eq(parameters.uploadSarif, true) }}:
     - bash: |
         if [ -f "$TL_REPORT" ]; then
-          python3 "$TL_ROOT/.github/scripts/to_sarif.py" --report "$TL_REPORT" --output "$TL_SARIF" --tool "$TL_AGENT" --commit-sha "$TL_HEAD"
+          python3 -E "$TL_ROOT/.github/scripts/to_sarif.py" --report "$TL_REPORT" --output "$TL_SARIF" --tool "$TL_AGENT" --commit-sha "$TL_HEAD"
         else
           echo "No report — skipping SARIF conversion."
         fi
@@ -294,7 +294,7 @@ steps:
     - bash: |
         # gate_report.py warns (warn mode, SucceededWithIssues) or fails (fail mode),
         # including when there is no readable report.
-        python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
+        python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
       displayName: 'Threatlint: ${{ parameters.gateMode }} on ${{ parameters.failOnSeverity }}+'
       condition: always()
       target:

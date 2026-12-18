@@ -232,15 +232,17 @@ runs:
       run: |
         set -euo pipefail
         # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor PYTHONPATH can stand in for pip
-        # while a key is set. -E ignores the other PYTHON* variables too, except PYTHONUSERBASE, which site still reads so pip can
-        # install to the user site: never point PYTHONUSERBASE into the checkout. The EXIT trap removes the folder; keep it the only EXIT trap.
+        # while a key is set; appsec_api.py and every later Threatlint script also start with -E, so PYTHONPATH cannot put a
+        # secrets.py or argparse.py ahead of the standard library for them. -E ignores the other PYTHON* variables too, except
+        # PYTHONUSERBASE, which site still reads so pip can install to the user site: never point PYTHONUSERBASE into the checkout.
+        # The EXIT trap removes the folder; keep it the only EXIT trap.
         pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
         args=(--mode "$TL_MODE" --provider "$TL_PROVIDER" --output "$TL_REPORT")
         [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
         [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")
         [ -n "$TL_FINDINGS" ] && args+=(--findings "$TL_FINDINGS")
         [ "$TL_MODE" = "pr-review" ] && args+=(--base "$TL_BASE" --head "$TL_HEAD")
-        python3 "$TL_SCRIPTS/appsec_api.py" "${args[@]}"
+        python3 -E "$TL_SCRIPTS/appsec_api.py" "${args[@]}"
 
     # ─── Publish ────────────────────────────────────────────────────────────
     - name: Upload Threatlint report
@@ -264,7 +266,7 @@ runs:
         TL_HEAD: ${{ steps.resolve.outputs.head }}
       run: |
         if [ -f "$TL_REPORT" ]; then
-          python3 "$TL_SCRIPTS/to_sarif.py" --report "$TL_REPORT" --output "$TL_SARIF" --tool "$TL_AGENT" --commit-sha "$TL_HEAD"
+          python3 -E "$TL_SCRIPTS/to_sarif.py" --report "$TL_REPORT" --output "$TL_SARIF" --tool "$TL_AGENT" --commit-sha "$TL_HEAD"
           echo "ready=true" >> "$GITHUB_OUTPUT"
         else
           echo "No report — skipping SARIF conversion."
@@ -289,7 +291,7 @@ runs:
         TL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         if [ -f "$TL_REPORT" ]; then
-          python3 "$TL_SCRIPTS/post_pr_comment.py" --report "$TL_REPORT" --pr "$TL_PR" --run-url "$TL_RUN_URL"
+          python3 -E "$TL_SCRIPTS/post_pr_comment.py" --report "$TL_REPORT" --pr "$TL_PR" --run-url "$TL_RUN_URL"
         else
           echo "No report — skipping PR comment."
         fi
@@ -305,7 +307,7 @@ runs:
         TL_GATE_MODE: ${{ inputs.gate-mode }}
       run: |
         # gate_report.py warns (warn mode) or fails (fail mode) on findings and when there is no readable report.
-        python3 "$TL_SCRIPTS/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
+        python3 -E "$TL_SCRIPTS/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
 
 branding:
   icon: shield

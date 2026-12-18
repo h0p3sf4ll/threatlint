@@ -5,10 +5,13 @@ azure-pipelines/templates/threatlint-steps.yml start python3 while the reviewed 
 working directory and a provider key or token may be in the environment. For `python3 -` (a
 heredoc on stdin), `python3 -c` and `python3 -m`, Python puts the working directory first on
 sys.path, so a module the reviewed repository commits at its root (secrets.py, argparse.py, a
-pip/ package) would be imported in place of the standard one. These scenarios run the real shell
-text with Git Bash or a POSIX bash in a throwaway repository: the mode lookup with the real
-python3 behind a shim and a fake appsec_api.py, and the pip install line with a python3 that
-records where pip would start and never runs a real pip. No network, model or scanner is used.
+pip/ package) would be imported in place of the standard one. A pipeline may also set PYTHONPATH
+to its workspace, which Python reads before the standard library for every python3 that does not
+start with -E or -I. These scenarios run the real shell text with Git Bash or a POSIX bash in a
+throwaway repository: the mode lookup with the real python3 behind a shim and a fake
+appsec_api.py, the pip install line with a python3 that records where pip would start and never
+runs a real pip, and appsec_api.py, to_sarif.py, gate_report.py and post_pr_comment.py as fakes
+that keep the real scripts' first imports. No network, model or scanner is used.
 """
 
 import os
@@ -550,6 +553,179 @@ def test_given_pythonpath_names_a_checkout_with_a_planted_pip_when_pip_installs_
     assert argv == PIP_ARGV
     assert listing == []
     assert list(ci["markers"].iterdir()) == []
+
+
+# The same PYTHONPATH reaches every later python3 of these steps. appsec_api.py runs with the
+# provider key in its environment and imports argparse and secrets before anything else (the fake
+# keeps that import header), and post_pr_comment.py holds GH_TOKEN; to_sarif.py and gate_report.py
+# decide what Code Scanning shows and whether the gate passes. Each Threatlint script therefore
+# starts with -E, so a planted argparse.py or secrets.py on PYTHONPATH is not imported in place of
+# the standard one. -E keeps site-packages and the user site, where pip put openai, and the
+# script's own folder stays first on sys.path.
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("name", PYTHONPATH_NAMES)
+@pytest.mark.parametrize("which", sorted(PIP_STEPS))
+def test_given_pythonpath_names_a_checkout_with_planted_stdlib_modules_when_appsec_api_runs_with_the_key_then_none_of_them_runs(
+    ci, which, name
+):
+    _plant(ci)
+    ci["env"][name] = str(ci["checkout"])
+
+    result = PIP_STEPS[which](ci, OPENAI_API_KEY="sk-test-dummy", GH_TOKEN="gh-test-dummy")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = ci["tmp"] / ("out/threatlint-" + AGENT + ".md" if which == "runner" else "report.md")
+    assert report.read_text(encoding="utf-8") == "REPORT\n"
+    assert list(ci["markers"].iterdir()) == []
+
+
+# Stands in for to_sarif.py, gate_report.py and post_pr_comment.py: the real scripts import
+# argparse first. It records that it ran, so a step that skipped it cannot pass.
+FAKE_SCRIPT = """\
+import argparse
+import os
+import sys
+
+with open(os.path.join(os.environ["SCRIPTS_RAN"], os.path.basename(sys.argv[0]) + ".ran"), "w"):
+    pass
+"""
+LATER_SCRIPTS = ("to_sarif.py", "gate_report.py", "post_pr_comment.py")
+
+
+def _later_scripts(ci):
+    ran = ci["tmp"] / "ran"
+    ran.mkdir()
+    ci["env"]["SCRIPTS_RAN"] = str(ran)
+    for script in LATER_SCRIPTS:
+        (ci["scripts"] / script).write_text(FAKE_SCRIPT, encoding="utf-8")
+    (ci["tmp"] / "report.md").write_text("REPORT\n", encoding="utf-8")
+    return ran
+
+
+def _action_step(marker, **variables):
+    def run(ci):
+        body = _literal_block(ACTION, marker, "run: |")
+        values = {
+            "TL_AGENT": AGENT,
+            "TL_SCRIPTS": ci["scripts"].as_posix(),
+            "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+            "TL_SARIF": (ci["tmp"] / "report.sarif").as_posix(),
+            "TL_HEAD": "c" * 40,
+            "GITHUB_OUTPUT": (ci["tmp"] / "github-output").as_posix(),
+            **variables,
+        }
+        return _run(ci, body, **values)
+
+    return run
+
+
+def _azure_step(marker, **variables):
+    def run(ci):
+        body = _literal_block(AZURE_STEPS, marker, "bash: |")
+        values = {
+            "TL_AGENT": AGENT,
+            "TL_ROOT": ci["root"].as_posix(),
+            "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+            "TL_SARIF": (ci["tmp"] / "report.sarif").as_posix(),
+            "TL_HEAD": "c" * 40,
+            **variables,
+        }
+        return _run(ci, body, **values)
+
+    return run
+
+
+def _runner_with_sarif_and_gate(ci):
+    return _runner(ci, TL_PROVIDER="openai", TL_SARIF="true", TL_FAIL_ON="high")
+
+
+GATE = {"TL_GATE": "HIGH", "TL_GATE_MODE": "warn"}
+LATER_STEPS = {
+    "runner": (_runner_with_sarif_and_gate, ["gate_report.py.ran", "to_sarif.py.ran"]),
+    "action sarif": (_action_step("- name: Convert report to SARIF"), ["to_sarif.py.ran"]),
+    "action comment": (
+        _action_step(
+            "- name: Post pull request comment",
+            GH_TOKEN="gh-test-dummy",
+            TL_PR="7",
+            TL_RUN_URL="https://example.invalid/run",
+        ),
+        ["post_pr_comment.py.ran"],
+    ),
+    "action gate": (
+        _action_step("- name: Gate on severity threshold", **GATE),
+        ["gate_report.py.ran"],
+    ),
+    "azure sarif": (
+        _azure_step("- ${{ if eq(parameters.uploadSarif, true) }}:"),
+        ["to_sarif.py.ran"],
+    ),
+    "azure gate": (
+        _azure_step("- ${{ if ne(parameters.failOnSeverity, 'none') }}:", **GATE),
+        ["gate_report.py.ran"],
+    ),
+}
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("name", PYTHONPATH_NAMES)
+@pytest.mark.parametrize("which", sorted(LATER_STEPS))
+def test_given_pythonpath_names_a_checkout_with_planted_stdlib_modules_when_a_later_threatlint_script_runs_then_none_of_them_runs(
+    ci, which, name
+):
+    _plant(ci)
+    ran = _later_scripts(ci)
+    ci["env"][name] = str(ci["checkout"])
+    step, expected = LATER_STEPS[which]
+
+    result = step(ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sorted(path.name for path in ran.iterdir()) == expected
+    assert list(ci["markers"].iterdir()) == []
+
+
+# Every python3 these files start carries -E or -I as its first option, so a later python3 line
+# that holds a key or decides the gate cannot drop it unnoticed. A python3 in a comment is prose.
+PYTHON_CALLERS = {"runner": RUNNER, "action": ACTION, "azure": AZURE_STEPS}
+_PYTHON3 = re.compile(r"(?<![\w./-])python3(?![\w.-])(\s+\S+)?")
+
+
+def _unguarded_python3(text):
+    found = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for call in _PYTHON3.finditer(line):
+            option = (call.group(1) or "").strip()
+            if not re.fullmatch(r"-[A-Za-z]*[EI][A-Za-z]*", option):
+                found.append(line.strip())
+    return found
+
+
+@pytest.mark.parametrize(
+    ("line", "unguarded"),
+    [
+        ('python3 "$TL_SCRIPTS/appsec_api.py" "${args[@]}"', True),
+        ('python3 -E "$TL_SCRIPTS/appsec_api.py"', False),
+        ("python3 -I - <<'PY'", False),
+        ('(cd "$d" && python3 -E -m pip install openai)', False),
+        ("x=$(python3 -c 'print(1)')", True),
+        ("python3 -s -E x.py", True),
+        ("  # python3 x.py runs here", False),
+    ],
+)
+def test_given_a_planted_line_when_python3_calls_are_checked_then_only_one_without_e_or_i_first_is_listed(
+    line, unguarded
+):
+    assert bool(_unguarded_python3(line)) is unguarded
+
+
+@pytest.mark.parametrize("which", sorted(PYTHON_CALLERS))
+def test_given_a_ci_entry_point_when_its_python3_calls_are_checked_then_each_starts_with_e_or_i(
+    which,
+):
+    assert _unguarded_python3(PYTHON_CALLERS[which].read_text(encoding="utf-8")) == []
 
 
 def _user_site(env):
