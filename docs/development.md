@@ -1297,9 +1297,10 @@ its target is a folder, which no such program opens so; the link is made
 with `mklink` without `/D`, or by Node with the type `file`.)
 More reads outside the folder are open on Windows, each older than this
 release and on main too. In both runtimes: an MSYS2 program that reads a
-symbolic link's target turns a private-use character U+F000 to U+F0FF in
-it back into the character it stands for (U+F02E into `.`, U+F03A into `:`)
-and drops a lone surrogate at the end of a name, while Win32, Python and
+symbolic link's target turns some private-use characters of U+F000 to
+U+F0FF in it back into what they stand for (U+F02E into `.`, U+F03A into
+`:`, the other characters a Windows name cannot hold likewise, U+F080 to
+U+F0FF into raw bytes; U+F02F and U+F05C stay as they are) and drops a lone surrogate at the end of a name, while Win32, Python and
 Node read the same target as an ordinary name in the folder that is not
 there, so the checks let the program start: with `Tq` a link whose target
 is `<U+F02E><U+F02E>\marker.txt`, `cat Tq` prints the file above the
@@ -1319,8 +1320,9 @@ but not off a name in a link's target, so the walk asks the trimmed name,
 finds nothing and looks no further, and `resolve()` then follows the link
 out of the folder: with `kd.` a folder, `kd.\L` a junction out of the
 folder and `Tk2 -> kd.\L\back\a.txt`, `Read Tk2` prints the file when
-`back` out there is a link into the folder and is refused otherwise, after
-lookups outside. All four are open.
+`back` out there is a junction into the folder; otherwise it is refused, or
+for a name that is not there answers the system's error with the full path,
+after lookups outside. All four are open.
 A reparse point that stands for another place and that Python cannot read as
 a link is followed by such a program and is a plain file to `os.lstat`: a WSL
 symbolic link (tag 0xA000001D, what a checkout made from WSL leaves for every
@@ -1513,8 +1515,8 @@ starts with a backslash), is listed once for a command, up to 4,096 names
 (about 3 ms), and the word is a path only when the listing holds the name
 as such a program would open it, in any case: the name itself, the name
 with `.lnk` wherever it stands in the word (`cat '..\Xq.\marker.txt'` goes
-through a link `Xq..lnk` to a folder; between the eighth review's fix and
-the ninth's that word ran and printed the file outside), or, where
+through a link `Xq..lnk` to a folder; on main, and between the eighth
+review's fix and the ninth's, that word ran and printed the file outside), or, where
 it is the word's last name, the name with `.exe`. Nothing in
 that folder is looked up, and each ask counts one lookup and the folder's
 text whatever the folder holds. A folder that holds more names or cannot
