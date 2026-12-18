@@ -8,7 +8,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { HttpError, handle } = require('./http.cjs');
 const { orgValue, orgParameters, parseSetupCode, saveOrgSettings } = require('./org-config.cjs');
-const { superviseChild } = require('./child-lifecycle.cjs');
+const { superviseChild, withTreeKill } = require('./child-lifecycle.cjs');
 
 const FIELDS = [
   ['THREATLINT_SNOW_INSTANCE', 'ServiceNow instance URL'],
@@ -414,28 +414,7 @@ function createAwsParameters({
     // child the real spawn started has a process tree of its own. A child from an injected
     // spawnImpl is a stand-in: it is ended through its own kill(), so its made-up process id never
     // reaches process.kill or taskkill.
-    if (spawnImpl === spawn) {
-      const originalKill = child.kill.bind(child);
-      child.kill = signal => {
-        try {
-          if (child.pid && process.platform !== 'win32') {
-            process.kill(-child.pid, signal);
-            return true;
-          }
-          if (child.pid && process.platform === 'win32') {
-            spawn(
-              path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
-              ['/PID', String(child.pid), '/T', '/F'],
-              { windowsHide: true, stdio: 'ignore' },
-            ).on('error', () => originalKill(signal));
-            return true;
-          }
-        } catch {
-          /* exited */
-        }
-        return originalKill(signal);
-      };
-    }
+    if (spawnImpl === spawn) withTreeKill(child, { env, spawn });
     let pending = '',
       authenticated = false;
     const finished = new Promise((resolve, reject) => {

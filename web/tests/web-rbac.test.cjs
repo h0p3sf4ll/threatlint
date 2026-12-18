@@ -205,6 +205,18 @@ it('enforces company roles before forwarding API calls and rejects forged header
       .status,
     200,
   );
+  const viewerCodexLogin = await app.call('/api/codex/login', {
+    cookie: viewer.cookie,
+    method: 'POST',
+    json: {},
+  });
+  assert.equal(viewerCodexLogin.status, 403);
+  assert.equal(viewerCodexLogin.body.code, 'role_forbidden');
+  assert.equal(
+    (await app.call('/api/codex/login', { cookie: analyst.cookie, method: 'POST', json: {} }))
+      .status,
+    200,
+  );
   assert.equal(
     (
       await app.call('/api/scm/connections/personal-session', {
@@ -231,6 +243,7 @@ it('enforces company roles before forwarding API calls and rejects forged header
     '/api/agents',
     '/API/MODEL-PREFERENCES/',
     '/api/scm/connections',
+    '/api/codex/login',
     '/api/scm/connections/personal-session',
     '/api/session/local',
     ...platformMutations,

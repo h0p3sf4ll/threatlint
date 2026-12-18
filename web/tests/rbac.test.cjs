@@ -126,6 +126,11 @@ it('covers existing settings, integration writes and reviews with route-specific
     assert.equal(requiredPermission('POST', route), 'manageSettings', route);
     assert.equal(requiredPermission('GET', route), 'read', route);
   }
+  for (const route of ['/api/codex/login', '/API/CODEX/LOGIN/']) {
+    assert.equal(requiredPermission('POST', route), 'review', route);
+    assert.equal(requiredPermission('DELETE', route), 'review', route);
+    assert.equal(requiredPermission('GET', route), 'read', route);
+  }
   for (const route of [
     '/api/model-preferences',
     '/API/MODEL-PREFERENCES/',

@@ -570,9 +570,14 @@ function requiredPermission(method, pathname) {
     /^\/api\/scanners\/[^/]+\/settings(?:\/|$)/.test(pathname)
   )
     return 'manageSettings';
-  // Each analyst owns a separate model profile and in-memory source sessions. These actions
-  // never change organization connection settings or another member's runtime.
-  if (pathname === '/api/model-preferences' || /^\/api\/scm\/connections(?:\/|$)/.test(pathname))
+  // Each analyst owns a separate model profile and in-memory source sessions, and their own Codex
+  // CLI login in their runtime. These actions never change organization connection settings or
+  // another member's runtime.
+  if (
+    pathname === '/api/model-preferences' ||
+    pathname === '/api/codex/login' ||
+    /^\/api\/scm\/connections(?:\/|$)/.test(pathname)
+  )
     return 'review';
   // POST is also used for these read-only queries. They never configure credentials or write findings.
   if (

@@ -161,6 +161,18 @@ it('MCP CLI models enforce login and retain API-key priority and Daybreak accoun
     claudeCodeStatus: async () => ({ installed: true, loggedIn: false }),
     fetchImpl: noFetch,
   });
+  const webSignedOut = await fixture(t, {
+    env: { THREATLINT_PROFILE_WORKER: '1' },
+    codexStatus: async () => ({ installed: true, loggedIn: false }),
+    resolveKey: async () => ({ key: '', source: null }),
+    fetchImpl: noFetch,
+  });
+  for (const provider of ['codex', 'daybreak'])
+    assert.match(
+      (await webSignedOut.call('list_models', { provider })).content[0].text,
+      /Sign in to Codex in Settings/,
+      provider,
+    );
   assert.match(
     (await signedOut.call('list_models', { provider: 'claude-code' })).content[0].text,
     /not signed in/,

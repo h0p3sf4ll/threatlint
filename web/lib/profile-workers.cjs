@@ -379,7 +379,7 @@ function createProfileWorkers({
     const token = crypto.randomBytes(32).toString('hex');
     if (mode === 'process') {
       const home = path.join(directory, 'profiles', user.id);
-      for (const sub of ['', 'tmp', 'workspace', '.config', '.threatlint'])
+      for (const sub of ['', 'tmp', 'workspace', '.config', '.threatlint', '.codex'])
         fs.mkdirSync(path.join(home, sub), { recursive: true, mode: 0o700 });
       const child = fork(ENTRY, [], {
         env: { ...profileEnvironment(home), THREATLINT_WORKER_TOKEN: token },

@@ -644,6 +644,11 @@ const URL_SINKS = [
     "$('aws-verification-url').href = verificationUrl",
     "the kernel's checkedHttpsUrl",
   ],
+  [
+    'codex-login.js',
+    "$('codex-verification-url').href = url",
+    "the kernel's checkedHttpsUrl, after the server's auth.openai.com allowlist",
+  ],
   ['finding-intelligence.js', 'link.href = url', BLOB],
   [
     'fpreview-run.js',

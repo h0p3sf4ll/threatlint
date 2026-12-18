@@ -18,14 +18,14 @@ RUN apt-get update \
 RUN <<'TOOLS'
 set -eu
 mkdir -p /opt/profile-tools/bin
-curl --fail --location --proto '=https' --tlsv1.2 'https://registry.npmjs.org/@openai/codex/-/codex-0.171.0.tgz' -o /tmp/codex.tgz
+curl --fail --location --proto '=https' --tlsv1.2 'https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz' -o /tmp/codex.tgz
 curl --fail --location --proto '=https' --tlsv1.2 'https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.330.tgz' -o /tmp/claude-code.tgz
 node <<'INTEGRITY'
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 // Integrity values published in the exact versions' official npm metadata.
 for (const [file, expected] of [
-  ['/tmp/codex.tgz', '1IOFzL2Xg86tLdw6kDo3GoKbkQENgQi7TI6rlEvN132R7ngSw7SNOIQoTcnKzSZZ8kf9N9GynCweSoaFbqk2Eg=='],
+  ['/tmp/codex.tgz', 'lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA=='],
   ['/tmp/claude-code.tgz', 'KQMl6kixLMGHRCDUhkUPebuBhw13MpxlH3+17QzHQx40FNVd1z3uFKUSqQXB5zF9vLQGcpoC/8wWe5R35lsWvQ=='],
 ]) {
   if (crypto.createHash('sha512').update(fs.readFileSync(file)).digest('base64') !== expected) throw new Error(`Package integrity mismatch: ${file}`);

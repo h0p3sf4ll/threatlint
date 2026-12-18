@@ -175,6 +175,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/management-tickets.js',
         '/management.js',
         '/aws-parameters.js',
+        '/codex-login.js',
         '/shared-library.js',
         '/scan-import.js',
         '/charts.js',
@@ -363,10 +364,21 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
     assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
   });
 
+  it('Scenario: Given the Codex sign-in link when read then it is noopener noreferrer with no static href', () => {
+    const link = INDEX.byId('codex-verification-url');
+    assert.equal(attr(link, 'target'), '_blank');
+    assert.deepEqual(attr(link, 'rel').split(/\s+/).sort(), ['noopener', 'noreferrer']);
+    assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
+  });
+
   it('Scenario: Given every new-tab link when read then each one is same-origin media', () => {
     const blank = INDEX.elements.filter(element => attr(element, 'target') === '_blank');
     const hrefs = blank
-      .filter(link => link !== INDEX.byId('aws-verification-url'))
+      .filter(
+        link =>
+          link !== INDEX.byId('aws-verification-url') &&
+          link !== INDEX.byId('codex-verification-url'),
+      )
       .map(link => attr(link, 'href'));
     assert.deepEqual(hrefs, [
       '/media/platform/security-scanner.png',

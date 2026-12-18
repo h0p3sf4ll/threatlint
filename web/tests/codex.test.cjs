@@ -114,6 +114,31 @@ test('Codex login status recognizes successful output on stderr', async () => {
   assert.equal(result.source, 'Codex login (ChatGPT)');
 });
 
+test('Codex login status is unknown only when the check cannot tell, never for "Not logged in"', async () => {
+  const check = (error, stdout, stderr) =>
+    status({
+      codexPath: '/fake/codex',
+      execFileImpl(_file, _args, _options, callback) {
+        callback(error, stdout, stderr);
+      },
+    });
+  const exited = Object.assign(new Error('Command failed'), { code: 1 });
+  const timedOut = Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' });
+  assert.deepEqual(await check(exited, '', 'Not logged in\n'), {
+    installed: true,
+    loggedIn: false,
+    source: null,
+  });
+  assert.deepEqual(await check(timedOut, '', ''), {
+    installed: true,
+    loggedIn: false,
+    source: null,
+    unknown: true,
+  });
+  assert.equal((await check(exited, '', 'Error loading configuration\n')).unknown, true);
+  assert.equal('unknown' in (await check(null, 'Logged in using ChatGPT\n', '')), false);
+});
+
 test('Codex command is ephemeral, read-only, and uses explicit Daybreak choice', () => {
   const args = command({ repoPath: '/repo', model: '', daybreakBlue: true });
   assert.deepEqual(args.slice(0, 9), [

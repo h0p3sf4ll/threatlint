@@ -33,6 +33,7 @@
     "/management-tickets.js": "text/javascript; charset=utf-8",
     "/management.js": "text/javascript; charset=utf-8",
     "/aws-parameters.js": "text/javascript; charset=utf-8",
+    "/codex-login.js": "text/javascript; charset=utf-8",
     "/shared-library.js": "text/javascript; charset=utf-8",
     "/scan-import.js": "text/javascript; charset=utf-8",
     "/charts.js": "text/javascript; charset=utf-8",

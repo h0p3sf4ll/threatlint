@@ -204,7 +204,7 @@ credential as the top-level `key` field.
 | `copilot` | `copilotToken` |
 | `lmstudio` | `lmstudioUrl`, `lmstudioModel` |
 | `claude-code` | Optional `claudeCodeToken` (the token `claude setup-token` prints); otherwise the CLI login on the server host |
-| `codex` | Use the CLI login on the server host |
+| `codex` | Use the CLI login on the server host (in the web version, the profile's **Sign in to Codex** login). No MCP tool starts a Codex sign-in. |
 
 For example, discover a model on a local compatible server, then use its returned model ID:
 

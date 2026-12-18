@@ -1,7 +1,7 @@
 'use strict';
 
 // Characterization tests for the scripts around the Sources and Runtime pages: review-source.js,
-// two-shell.js, aws-parameters.js, security-platform.js, scanners.js (with scanner-run.js, the
+// two-shell.js, aws-parameters.js, codex-login.js, security-platform.js, scanners.js (with scanner-run.js, the
 // view of a DefectDojo or SonarQube review set) and scan-import.js, plus the order index.html
 // loads them in. Each runs the real web/public file against the fake DOM.
 
@@ -128,7 +128,7 @@ const unbound = () => assert.fail('the unbound global fetch was used');
 describe("Feature: index.html loads the unit's scripts as deferred same-origin files", () => {
   it(
     'Scenario: Given index.html, when its scripts are read, then the profile script comes first ' +
-      'and the eleven page scripts keep their relative order',
+      'and the twelve page scripts keep their relative order',
     () => {
       const sources = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
         match => match[1],
@@ -142,6 +142,7 @@ describe("Feature: index.html loads the unit's scripts as deferred same-origin f
         '/operations.js',
         '/review-source.js',
         '/aws-parameters.js',
+        '/codex-login.js',
         '/scan-import.js',
         '/scanners.js',
         '/security-platform.js',
@@ -1206,6 +1207,290 @@ describe('Feature: the manual AWS sign-in link shows the verification URL', () =
         assert.equal(shown, Boolean(row.https), row.name);
         assert.equal(link.getAttribute('href'), row.https || null, row.name);
       }
+    },
+  );
+});
+
+// --- Codex sign-in
+
+const CODEX_URL = 'https://auth.openai.com/codex/device';
+const CODEX_WAITING = {
+  state: 'awaiting_sign_in',
+  message: 'Open the sign-in page…',
+  verificationUrl: CODEX_URL,
+  userCode: 'ABCD-EFGH',
+};
+
+function codexPage(ready, { route, timers, confirm = () => false, hash = '#settings' } = {}) {
+  const document = createDocument({ ids: IDS });
+  const { requests, fetch } = recorder(
+    route || router([['/api/codex/login', response({ state: 'idle', message: '' })]]),
+  );
+  const ended = [];
+  document.addEventListener('threatlint:codex-login', event => ended.push(event.detail.state));
+  const confirmations = [];
+  loadWithKernel('codex-login.js', {
+    document,
+    window: {
+      ThreatlintProfile: { ready, fetch },
+      confirm: message => {
+        confirmations.push(message);
+        return confirm(message);
+      },
+    },
+    fetch: unbound,
+    URL,
+    CustomEvent: DetailEvent,
+    location: { hash },
+    ...(timers ? timers.globals : fakeTimers()),
+  });
+  return {
+    document,
+    requests,
+    ended,
+    confirmations,
+    calls: () => requests.map(request => [request.method, request.url]),
+    node: id => document.getElementById(id),
+  };
+}
+
+/** Answers GET /api/codex/login with each view in turn, the last one repeating. */
+function codexViews(...views) {
+  return router([
+    [
+      '/api/codex/login',
+      request =>
+        request.method === 'GET' ? response(views.length > 1 ? views.shift() : views[0]) : null,
+    ],
+  ]);
+}
+
+describe('Feature: the Codex sign-in waits for the profile', () => {
+  it(
+    'Scenario: Given a profile whose readiness fails, when Settings is opened, ' +
+      'then the Codex sign-in never requests anything',
+    async () => {
+      const ready = deferred();
+      const page = codexPage(ready.promise);
+      ready.reject(new Error('identity unavailable'));
+      await settle(4);
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+      );
+      await settle(4);
+      assert.deepEqual(page.requests, []);
+    },
+  );
+});
+
+describe('Feature: a waiting Codex sign-in shows the checked address and code and polls', () => {
+  it(
+    'Scenario: Given a sign-in waiting for approval, when it renders, then the address is linked, ' +
+      'the code is text, and GET /api/codex/login is polled 1500 ms out',
+    async () => {
+      const timers = recordingTimers();
+      const page = codexPage(Promise.resolve(), { timers, route: codexViews(CODEX_WAITING) });
+      await settle(6);
+      assert.equal(page.node('codex-device').hidden, false);
+      assert.equal(page.node('codex-verification-url').getAttribute('href'), CODEX_URL);
+      assert.equal(page.node('codex-user-code').textContent, 'ABCD-EFGH');
+      assert.equal(page.node('codex-sign-in').disabled, true);
+      assert.equal(page.node('codex-sign-in-cancel').hidden, false);
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+      timers.fire();
+      await settle(4);
+      assert.deepEqual(page.calls(), [
+        ['GET', '/api/codex/login'],
+        ['GET', '/api/codex/login'],
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a waiting view whose address fails the kernel check, when it renders, ' +
+      'then the code block is hidden, the link has no href and no code is shown',
+    async () => {
+      for (const verificationUrl of [
+        'javascript:alert(1)',
+        'http://auth.openai.com/codex/device',
+      ]) {
+        const page = codexPage(Promise.resolve(), {
+          route: codexViews({ ...CODEX_WAITING, verificationUrl }),
+        });
+        await settle(6);
+        assert.equal(page.node('codex-device').hidden, true, verificationUrl);
+        assert.equal(page.node('codex-verification-url').hasAttribute('href'), false);
+        assert.equal(page.node('codex-user-code').textContent, '');
+      }
+    },
+  );
+
+  for (const [state, extra] of [
+    ['ready', { source: 'Codex login (ChatGPT)' }],
+    ['failed', { reason: 'denied' }],
+    ['cancelled', {}],
+  ])
+    it(
+      `Scenario: Given a waiting sign-in, when the next poll answers ${state}, then ` +
+        'threatlint:codex-login is dispatched once and polling stops',
+      async () => {
+        const timers = recordingTimers();
+        const page = codexPage(Promise.resolve(), {
+          timers,
+          route: codexViews(CODEX_WAITING, { state, message: `Codex ${state}.`, ...extra }),
+        });
+        await settle(6);
+        timers.fire();
+        await settle(6);
+        assert.deepEqual(page.ended, [state]);
+        assert.deepEqual(timers.list(), []);
+        assert.equal(page.node('codex-device').hidden, true);
+        assert.equal(page.node('codex-verification-url').hasAttribute('href'), false);
+        assert.equal(
+          page.node('codex-login-error').textContent,
+          state === 'failed' ? 'Codex failed.' : '',
+        );
+        page.document.dispatchEvent(
+          new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+        );
+        await settle(4);
+        assert.deepEqual(page.ended, [state]);
+      },
+    );
+
+  for (const [failure, reply] of [
+    [
+      'a gateway 502 with an HTML body',
+      () => ({ ok: false, status: 502, json: async () => JSON.parse('<html>') }),
+    ],
+    ['a dropped fetch', () => Promise.reject(new Error('Failed to fetch'))],
+  ])
+    it(
+      `Scenario: Given a waiting sign-in, when one poll fails with ${failure}, then polling ` +
+        'continues and the later ready answer dispatches threatlint:codex-login once',
+      async () => {
+        const timers = recordingTimers();
+        const views = [CODEX_WAITING, reply, { state: 'ready', message: 'Codex ready.' }];
+        const page = codexPage(Promise.resolve(), {
+          timers,
+          route: router([
+            [
+              '/api/codex/login',
+              () => {
+                const next = views.length > 1 ? views.shift() : views[0];
+                return typeof next === 'function' ? next() : response(next);
+              },
+            ],
+          ]),
+        });
+        await settle(6);
+        timers.fire();
+        await settle(6);
+        assert.notEqual(page.node('codex-login-error').textContent, '');
+        assert.deepEqual(timers.list(), ['timeout 1500']);
+        assert.deepEqual(page.ended, []);
+        timers.fire();
+        await settle(6);
+        assert.deepEqual(page.ended, ['ready']);
+        assert.deepEqual(timers.list(), []);
+        assert.equal(page.node('codex-login-status').textContent, 'Codex ready.');
+      },
+    );
+});
+
+describe('Feature: replacing a Codex login and cancelling a sign-in are explicit', () => {
+  const SIGNED_IN = {
+    error:
+      'Codex is already signed in. Signing in again signs out the current Codex login first. Continue?',
+    code: 'codex_signed_in',
+  };
+  const route = () =>
+    router([
+      [
+        '/api/codex/login',
+        request =>
+          request.method === 'GET'
+            ? response({ state: 'idle', message: '' })
+            : request.method === 'DELETE'
+              ? response({ state: 'cancelled', message: 'Codex sign-in cancelled.' })
+              : request.body.replace === true
+                ? response({ state: 'starting', message: 'Asking Codex for a sign-in code…' })
+                : response(SIGNED_IN, { status: 409 }),
+      ],
+    ]);
+
+  for (const accepted of [false, true])
+    it(
+      `Scenario: Given Codex is already signed in, when the confirmation is ${accepted ? 'accepted' : 'declined'}, ` +
+        `then ${accepted ? 'a start with replace is sent' : 'nothing more is sent'}`,
+      async () => {
+        const page = codexPage(Promise.resolve(), { route: route(), confirm: () => accepted });
+        await settle(4);
+        page.node('codex-sign-in').click();
+        await settle(8);
+        assert.deepEqual(page.confirmations, [SIGNED_IN.error]);
+        assert.deepEqual(
+          page.requests.filter(request => request.method === 'POST').map(request => request.body),
+          accepted ? [{}, { replace: true }] : [{}],
+        );
+        assert.equal(page.node('codex-sign-in').disabled, accepted);
+      },
+    );
+
+  it(
+    'Scenario: Given a waiting sign-in, when Cancel sign-in is pressed, then DELETE is sent, ' +
+      'threatlint:codex-login is dispatched once and polling stops',
+    async () => {
+      const timers = recordingTimers();
+      const page = codexPage(Promise.resolve(), {
+        timers,
+        route: router([
+          [
+            '/api/codex/login',
+            request =>
+              request.method === 'DELETE'
+                ? response({ state: 'cancelled', message: 'Codex sign-in cancelled.' })
+                : response(CODEX_WAITING),
+          ],
+        ]),
+      });
+      await settle(6);
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+      page.node('codex-sign-in-cancel').click();
+      await settle(6);
+      assert.deepEqual(page.calls().at(-1), ['DELETE', '/api/codex/login']);
+      assert.equal(page.node('codex-login-status').textContent, 'Codex sign-in cancelled.');
+      assert.deepEqual(page.ended, ['cancelled']);
+      assert.deepEqual(timers.list(), []);
+    },
+  );
+
+  it(
+    'Scenario: Given a waiting sign-in, when the Cancel request fails, then the error is shown ' +
+      'and polling resumes so the real state is picked up',
+    async () => {
+      const timers = recordingTimers();
+      const page = codexPage(Promise.resolve(), {
+        timers,
+        route: router([
+          [
+            '/api/codex/login',
+            request =>
+              request.method === 'DELETE'
+                ? response({ error: 'Your Workbench is unavailable' }, { status: 502 })
+                : response(CODEX_WAITING),
+          ],
+        ]),
+      });
+      await settle(6);
+      page.node('codex-sign-in-cancel').click();
+      await settle(6);
+      assert.equal(page.node('codex-login-error').textContent, 'Your Workbench is unavailable');
+      assert.deepEqual(timers.list(), ['timeout 1500']);
+      assert.deepEqual(page.ended, []);
+      timers.fire();
+      await settle(6);
+      assert.deepEqual(page.calls().at(-1), ['GET', '/api/codex/login']);
     },
   );
 });
