@@ -761,7 +761,8 @@ function holdsDeviceName(budget, folder) {
  * which never follows a link, and a link's target is read with readlink and decided on its text
  * (windowsReading) before anything opens it; a target in the namespace form of a drive path
  * (\\?\C:\x) names that drive path. More than WINDOWS_LINK_HOPS links count as such a target. A part
- * that cannot be looked at ends the walk, as it ends every later check.
+ * that is missing ends the walk, as it ends every later check; one the system opens for no Win32
+ * program counts as such a target (notOpenedBySystem).
  *
  * With a budget the walk counts what lies in the root and looks up nothing outside it (onRootPath):
  * a link in the root that leads out of it counts as such a target, so the word is refused before
@@ -785,6 +786,19 @@ function linkReachesShare(root, arg, budget = undefined) {
 }
 
 /**
+ * Whether a lookup failed because the system opens the name for no Win32 program: EACCES or EPERM.
+ * A reparse point no driver of the system reads answers Node's lstat, stat, realpath and open so
+ * (EACCES, measured with Node 24 for a symbolic link made from the Linux subsystem, tag
+ * 0xA000001D, for the tags 0x80000023 to 0x80000026 and 0x80000014, and for a tag of another
+ * vendor), while Git for Windows' MSYS2 programs read the subsystem's link themselves and follow
+ * it out of the root (cat Wlx, ls Wld, cat Wld/marker.txt). Node cannot read where such a name
+ * leads, so the share walk takes it for a link that leaves the root. A cloud placeholder, a
+ * junction, a symbolic link and an app execution alias answer lstat as before; a missing name and a
+ * file another program holds (EBUSY) end the walk as before.
+ */
+const notOpenedBySystem = error => error?.code === 'EACCES' || error?.code === 'EPERM';
+
+/**
  * linkReachesShare's walk of `names` from the folder `from`, after `passed` links.
  *
  * The system applies the '..' names of a link's target on the target's text, and so does this walk.
@@ -806,6 +820,9 @@ function linkReachesShare(root, arg, budget = undefined) {
  * and cat K with K -> Fe. A file or a folder there ends the walk as before. The walk cannot tell a
  * link to a folder, which no program opens so, from a link to a file without following it, so it
  * walks both. It is asked in every reading of a word the walk is given, also the one Win32 gives.
+ *
+ * A name the walk cannot look at because the system opens it for no Win32 program
+ * (notOpenedBySystem) counts as a link that leaves the root, with or without a budget.
  */
 function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
   let current = from;
@@ -835,15 +852,16 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     let stats;
     try {
       stats = fs.lstatSync(next);
-    } catch {
+    } catch (error) {
+      if (notOpenedBySystem(error)) return true;
       // The last name of the walk, missing: the name.exe a program opens for it (exeTwin).
       link = budget && !parts.length ? exeTwin(next) : undefined;
       if (!link) return false;
       lookUp(budget, 1, link);
       try {
         stats = fs.lstatSync(link);
-      } catch {
-        return false;
+      } catch (twinError) {
+        return notOpenedBySystem(twinError);
       }
       if (!stats.isSymbolicLink()) return false;
     }
