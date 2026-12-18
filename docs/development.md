@@ -1343,8 +1343,9 @@ but not off a name in a link's target, so the walk asks the trimmed name,
 finds nothing and looks no further, and `resolve()` then follows the link
 out of the folder: with `kd.` a folder, `kd.\L` a junction out of the
 folder and `Tk2 -> kd.\L\back\a.txt`, `Read Tk2` prints the file when
-`back` out there is a junction into the folder; otherwise it is refused, or
-for a name that is not there answers the system's error with the full path,
+`back` out there is a junction, or a folder link with an absolute target,
+into the folder; otherwise it is refused, or for a name that is not there or
+a link with a relative target answers the system's error with the full path,
 after lookups outside. All four are open.
 A reparse point that stands for another place and that Python cannot read as
 a link is followed by such a program and is a plain file to `os.lstat`: a WSL
