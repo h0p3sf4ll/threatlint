@@ -37,6 +37,8 @@ const ROOT_FILES = [
   'blog/sample-report/page-2.png',
   'blog/product-tour/index.html',
   'assets/blog/product-tour-map.svg',
+  'blog/ai-red-teaming-demystified/index.html',
+  'assets/blog/ai-red-teaming-one-channel.svg',
   'assets/blog/chain-medium-low-critical.svg',
   'assets/blog/chain-priority-matrix.svg',
   'assets/blog/chain-analyst-flow.svg',
