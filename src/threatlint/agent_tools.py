@@ -1760,7 +1760,7 @@ def _check_bash_command(args: list[str]) -> None:
         # GNU find -xtype tests, and -printf's %Y prints, the kind of what a link leads to, so
         # either tells the kind of a name outside the repository and whether it is there (finding
         # H8-2 of the eighth review). -type, %y, %l, -lname and -ls read the link itself.
-        for word, value in zip(args[1:], [*args[2:], ""], strict=True):
+        for word, value in itertools.zip_longest(args[1:], args[2:], fillvalue=""):
             if word == "-xtype" or (
                 word == "-printf" and _FIND_TARGET_KIND.search(value.replace("%%", ""))
             ):

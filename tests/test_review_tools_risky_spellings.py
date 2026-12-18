@@ -256,6 +256,8 @@ LINKS_OWN = [
     "ls -lt src",
     "ls -lS --sort=size src",
     "ls -- -lF",
+    # find with no word at all: the walk over its words has nothing to pair.
+    "find",
     "find . -type l",
     "find . -lname x",
     "find src -newer src/a.txt",
