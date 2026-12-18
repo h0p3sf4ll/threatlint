@@ -334,9 +334,15 @@ describe('Feature: publication verifier refuses unsafe bases and unexpected buil
       // The blog moved to another site: old posts, their files and the index redirect there, not to this base.
       for (const [from, to] of [
         ['/blog/', 'https://ameli0xaiconsulting.com/blog/'],
-        ['/blog/react2shell-fleet-scanning', 'https://ameli0xaiconsulting.com/blog/2shell-code-scanning/'],
+        [
+          '/blog/react2shell-fleet-scanning',
+          'https://ameli0xaiconsulting.com/blog/2shell-code-scanning/',
+        ],
         ['/blog/sample-report/index.html', 'https://ameli0xaiconsulting.com/blog/sample-report/'],
-        ['/blog/sample-report/page-1.png', 'https://ameli0xaiconsulting.com/blog/sample-report/page-1.png'],
+        [
+          '/blog/sample-report/page-1.png',
+          'https://ameli0xaiconsulting.com/blog/sample-report/page-1.png',
+        ],
       ]) {
         assert.equal(byResource.get(from).status, 301);
         assert.equal(byResource.get(from).destination.href, to);
