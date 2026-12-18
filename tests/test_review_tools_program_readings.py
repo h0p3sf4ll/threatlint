@@ -1,0 +1,482 @@
+"""Feature: on Windows a word stays in the folder in every reading a started program gives it.
+
+Git for Windows' cat, head, tail, wc, cut, grep and ls are built on the MSYS2 runtime, and the
+seventh reviews measured more ways in which such a program opens another thing than the checks
+judged. These rows hold the words those readings must leave alone; the rows of each reading
+follow with the change that makes the checks read a word so.
+
+Every row plants its links in the test's own temporary folder and starts no program: only
+_validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
+recorded. The names with a mapped character are named with the U+F0xx character directly. No
+row touches a device: device-named entries and other reparse tags are stand-ins.
+"""
+
+import ctypes
+import os
+import stat
+import struct
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from threatlint import agent_tools
+
+WINDOWS = os.name == "nt"
+pytestmark = pytest.mark.skipif(
+    not WINDOWS, reason="only a program built on the MSYS2 runtime on Windows reads a word so"
+)
+OUTSIDE = "Error: " + agent_tools._OUTSIDE
+MAPPED = '"*:<>?|'
+
+
+def _mapped(text: str) -> str:
+    """text as an MSYS2 program writes it in a name."""
+    return "".join(chr(0xF000 + ord(c)) if c in MAPPED else c for c in text)
+
+
+def _junction(at: Path, target: Path) -> None:
+    """A junction at to the folder target: a link Windows makes without a privilege."""
+    import _winapi
+
+    at.parent.mkdir(parents=True, exist_ok=True)
+    _winapi.CreateJunction(str(target), str(at))
+
+
+def _link(at: Path, target: str, folder: bool = False) -> None:
+    """A symbolic link at whose target is written as given, or the row is skipped."""
+    at.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, at, target_is_directory=folder)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"no symbolic link can be made here ({error.__class__.__name__})")
+
+
+def _reparse_point(at: Path, tag: int, data: bytes) -> None:
+    """A file at that is a reparse point with the tag and data given, set as the system sets
+    them (FSCTL_SET_REPARSE_POINT), or the row is skipped. Nothing else is started: no WSL."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    kernel.DeviceIoControl.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_void_p,
+    ]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    at.write_bytes(b"")
+    # GENERIC_WRITE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = kernel.CreateFileW(str(at), 0x40000000, 0, None, 3, 0x02200000, None)
+    done = False
+    if handle not in (None, ctypes.c_void_p(-1).value):
+        buffer = struct.pack("<IHH", tag, len(data), 0) + data
+        written = ctypes.c_uint32()
+        done = bool(
+            kernel.DeviceIoControl(
+                handle, 0x000900A4, buffer, len(buffer), None, 0, ctypes.byref(written), None
+            )
+        )
+        kernel.CloseHandle(handle)
+    if not done or os.lstat(at).st_reparse_tag != tag:
+        at.unlink()
+        pytest.skip("no reparse point with that tag can be made here")
+
+
+LX_SYMLINK = 0xA000001D
+APP_EXEC_LINK = 0x8000001B
+
+
+def _wsl_link(at: Path, target: str) -> None:
+    """A WSL symbolic link at to target, as a checkout made from WSL leaves one."""
+    _reparse_point(at, LX_SYMLINK, struct.pack("<I", 2) + target.encode("utf-8"))
+
+
+def _app_alias(at: Path, program: Path) -> None:
+    """An app execution alias at that stands for program."""
+    names = ["Package_x", "Package_x!App", str(program), "0"]
+    text = "".join(name + "\0" for name in names).encode("utf-16-le")
+    _reparse_point(at, APP_EXEC_LINK, struct.pack("<I", 3) + text)
+
+
+@pytest.fixture
+def folder(tmp_path) -> SimpleNamespace:
+    """top/repo, the folder, with src (a.txt, a.js), sub/x.txt, the plain files tool.exe and
+    note.lnk, L (a junction to top/out), in (a junction to src), E.exe (a junction to top/out)
+    and, named as an MSYS2 program writes them, "CC:x"/up, "M?x"/up and "q?"/L (junctions to
+    top/out) and "in:x"/a.txt. Next to it: top/marker.txt, top/out with marker.txt and fil (a file)
+    and no mis; and, outside the folder, "qq:x"/marker.txt, the file "pp:x",
+    "pd?q"/f.txt and the file Fo.exe."""
+    top = tmp_path.resolve()
+    repo, out = top / "repo", top / "out"
+    for made in (repo / "src", repo / "sub", out, top / _mapped("qq:x")):
+        made.mkdir(parents=True)
+    (top / _mapped("pd?q")).mkdir()
+    for file, text in (
+        (repo / "src" / "a.txt", "alpha\n"),
+        (repo / "src" / "a.js", "let a;\n"),
+        (repo / "sub" / "x.txt", "x\n"),
+        (repo / "tool.exe", "inside\n"),
+        (repo / "note.lnk", "inside\n"),
+        (out / "marker.txt", "outside\n"),
+        (out / "fil", "outside\n"),
+        (top / "marker.txt", "outside\n"),
+        (top / _mapped("qq:x") / "marker.txt", "outside\n"),
+        (top / _mapped("pp:x"), "outside\n"),
+        (top / _mapped("pd?q") / "f.txt", "outside\n"),
+        (top / "Fo.exe", "outside\n"),
+    ):
+        file.write_text(text, encoding="ascii")
+    (repo / _mapped("in:x")).mkdir()
+    (repo / _mapped("in:x") / "a.txt").write_text("inside\n", encoding="ascii")
+    links = [
+        repo / "L",
+        repo / "E.exe",
+        repo / _mapped("CC:x") / "up",
+        repo / _mapped("M?x") / "up",
+        repo / _mapped("q?") / "L",
+    ]
+    for link in links:
+        _junction(link, out)
+    _junction(repo / "in", repo / "src")
+    beyond = [
+        out,
+        top / "marker.txt",
+        top / "Fo.exe",
+        top / _mapped("qq:x"),
+        top / _mapped("pp:x"),
+        top / _mapped("pd?q"),
+    ]
+    return SimpleNamespace(top=top, repo=repo, out=out, beyond=beyond, links=links)
+
+
+@pytest.fixture
+def linked(folder) -> SimpleNamespace:
+    """folder, with the symbolic links a clone can deliver (each target as written here):
+    - under a name an MSYS2 program tries: Fe.exe, a.txt.exe, src/Ge.exe, Fl.lnk, Z.exe.lnk,
+      W.lnk.lnk, "KK:e".exe and Fm.exe, Ff.exe, Fd.exe (to top/out/mis, fil and dir, a folder made
+      after them, so that each is a link to a file), all out of the folder; chain1.exe -> chain2 with chain2.exe out of it; Tex -> Fe; src/in.exe -> a.txt, which
+      stays in;
+    - with a target an MSYS2 program reads otherwise: T1 -> CC:x\\up\\marker.txt, T7 -> CC:x\\up,
+      F3 -> CC:x/up/marker.txt, T10 -> M?x\\up\\marker.txt, "UU:x" out of the folder and
+      T12 -> .\\UU:x, T13 -> CC:x\\up\\..\\marker.txt, T14 -> T1, DL7 -> q?\\L\\marker.txt,
+      Tabs -> <repo>\\CC:x\\up\\marker.txt, Tk -> kd.\\L\\marker.txt, Tm, Tf, Td (to CC:x\\up\\mis,
+      fil and dir) and Tin -> in:x\\a.txt, which stays in;
+    - that the system cannot follow: Q -> ..\\out, F1 -> L/marker.txt, G1 -> Q.\\marker.txt,
+      G4 -> L\\marker.txt., G8 -> L\\marker.txt and a space, G9 -> src\\..\\Q.\\marker.txt,
+      G11 -> L\\.\\marker.txt. and Gin -> src/a.txt, which stays in;
+    - under the name an MSYS2 program opens for a lone surrogate: G<U+27B3> to top/marker.txt and
+      H<U+27B3> to top."""
+    repo = folder.repo
+    for name, target in (
+        ("Fe.exe", "..\\marker.txt"),
+        ("a.txt.exe", "..\\marker.txt"),
+        ("src/Ge.exe", "..\\..\\marker.txt"),
+        ("Fl.lnk", "..\\marker.txt"),
+        ("Z.exe.lnk", "..\\marker.txt"),
+        ("W.lnk.lnk", "..\\marker.txt"),
+        (_mapped("KK:e") + ".exe", "..\\marker.txt"),
+        ("Fm.exe", "..\\out\\mis"),
+        ("Ff.exe", "..\\out\\fil"),
+        ("Fd.exe", "..\\out\\dir"),
+        ("chain1.exe", "chain2"),
+        ("chain2.exe", "..\\marker.txt"),
+        ("Tex", "Fe"),
+        ("src/in.exe", "a.txt"),
+        ("T1", "CC:x\\up\\marker.txt"),
+        ("F3", "CC:x/up/marker.txt"),
+        ("T10", "M?x\\up\\marker.txt"),
+        (_mapped("UU:x"), "..\\marker.txt"),
+        ("T12", ".\\UU:x"),
+        ("T13", "CC:x\\up\\..\\marker.txt"),
+        ("T14", "T1"),
+        ("DL7", "q?\\L\\marker.txt"),
+        ("Tabs", str(repo) + "\\CC:x\\up\\marker.txt"),
+        ("Tk", "kd.\\L\\marker.txt"),
+        ("Tm", "CC:x\\up\\mis"),
+        ("Tf", "CC:x\\up\\fil"),
+        ("Td", "CC:x\\up\\dir"),
+        ("Tin", "in:x\\a.txt"),
+        ("F1", "L/marker.txt"),
+        ("G1", "Q.\\marker.txt"),
+        ("G4", "L\\marker.txt."),
+        ("G8", "L\\marker.txt "),
+        ("G9", "src\\..\\Q.\\marker.txt"),
+        ("G11", "L\\.\\marker.txt."),
+        ("Gin", "src/a.txt"),
+        ("G\u27b3", "..\\marker.txt"),
+    ):
+        _link(repo / name, target)
+    for name, target in (("T7", "CC:x\\up"), ("Q", "..\\out"), ("H\u27b3", "..")):
+        _link(repo / name, target, folder=True)
+    (folder.out / "dir").mkdir()
+    return folder
+
+
+@pytest.fixture
+def unread(folder) -> SimpleNamespace:
+    """folder, with the reparse points os.lstat reports as plain files and an MSYS2 program
+    follows: the WSL symbolic links Wlx (to top/marker.txt), Wld (to top/out), Win (to src/a.txt,
+    in the folder) and Wle.exe (to top/marker.txt), and the app execution alias Wapp, which
+    stands for top/marker.txt."""
+    repo = folder.repo
+    _wsl_link(repo / "Wlx", "../marker.txt")
+    _wsl_link(repo / "Wld", "../out")
+    _wsl_link(repo / "Win", "src/a.txt")
+    _wsl_link(repo / "Wle.exe", "../marker.txt")
+    _app_alias(repo / "Wapp", folder.top / "marker.txt")
+    return folder
+
+
+def _judged(monkeypatch, repo: Path, command: str, lifted: bool = False) -> tuple[str, float]:
+    """The verdict on command (runs, outside, or another refusal's text) and its budget's count,
+    with the bound lifted when lifted."""
+    budgets: list = []
+
+    class Kept(agent_tools._PathBudget):
+        def __init__(self) -> None:
+            super().__init__()
+            budgets.append(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(agent_tools, "_PathBudget", Kept)
+        if lifted:
+            patched.setattr(agent_tools, "_PATH_LOOKUP_LIMIT", 10**9)
+        try:
+            agent_tools._validate_bash(str(repo), command)
+            verdict = "runs"
+        except ValueError as error:
+            verdict = "outside" if str(error) == agent_tools._OUTSIDE else str(error)
+    return verdict, round(budgets[-1].used, 6)
+
+
+def _key(path) -> str:
+    text = os.fspath(path)
+    if text.startswith("\\\\?\\"):
+        text = text[4:]
+    return os.path.normcase(os.path.abspath(text))
+
+
+def _under(path, base: Path) -> bool:
+    key, start = _key(path), _key(base)
+    return key == start or key.startswith(start + os.sep)
+
+
+def _recorded(monkeypatch, folder: SimpleNamespace, judge) -> tuple[object, list, list]:
+    """What judge() answers, the calls that named a path outside the folder (folder.beyond), and
+    the calls that follow a link (all but lstat, readlink and a listing of the link's own folder)
+    and named a path through a link that leads out of it (folder.links)."""
+    calls: list[tuple[str, str]] = []
+
+    def recorded(name, original):
+        def call(path, *args, **kwargs):
+            calls.append((name, os.fspath(path)))
+            return original(path, *args, **kwargs)
+
+        return call
+
+    with monkeypatch.context() as patched:
+        for name in ("lstat", "stat", "readlink", "scandir", "listdir"):
+            patched.setattr(os, name, recorded(name, getattr(os, name)))
+        for name in ("realpath", "exists", "lexists", "isdir", "isfile"):
+            patched.setattr(os.path, name, recorded(name, getattr(os.path, name)))
+        answer = judge(patched)
+    beyond = [(name, path) for name, path in calls if any(_under(path, b) for b in folder.beyond)]
+    followed = [
+        (name, path)
+        for name, path in calls
+        if name not in ("lstat", "lexists", "readlink")
+        and any(_under(path, link) for link in folder.links)
+    ]
+    return answer, beyond, followed
+
+
+def _verdict_recorded(monkeypatch, folder: SimpleNamespace, command: str) -> tuple[str, list, list]:
+    return _recorded(monkeypatch, folder, lambda patched: _judged(patched, folder.repo, command)[0])
+
+
+def _filled(folder: SimpleNamespace, command: str) -> str:
+    repo = str(folder.repo)
+    return command.format(repo=repo.replace("\\", "/"), repo_backslash=repo)
+
+
+def _grep_tool(monkeypatch, repo: Path, path: str) -> tuple[str, list]:
+    """What the Grep tool answers for path, and the operands of the greps it started (none runs)."""
+    started: list = []
+
+    def run(args, **options):
+        started.append(args[-1])
+        return SimpleNamespace(stdout="started", stderr="", returncode=0)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(agent_tools, "_run_program", run)
+        return agent_tools._tool_grep(str(repo), "x", path), started
+
+
+class _Listing:
+    """os.scandir's answer with one more name in it."""
+
+    def __init__(self, listing, name: str) -> None:
+        self.entries = iter([*listing, SimpleNamespace(name=name)])
+        listing.close()
+
+    def __enter__(self):
+        return self.entries
+
+    def __exit__(self, *error) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+def _listed(monkeypatch, at: Path, name: str) -> list[str]:
+    """From now on the folder at lists name too, as if a program had made it there through the NT
+    interface; every folder listed from now on is kept in the list returned."""
+    scandir = os.scandir
+    asked: list[str] = []
+
+    def listing(path=".", *args, **kwargs):
+        asked.append(os.fspath(path))
+        listed = scandir(path, *args, **kwargs)
+        return _Listing(listed, name) if _key(path) == _key(at) else listed
+
+    monkeypatch.setattr(os, "scandir", listing)
+    return asked
+
+
+def _tagged(monkeypatch, at: Path, tag: int) -> None:
+    """From now on os.lstat reports the file at as a reparse point with tag, as the system
+    reports a cloud file, a deduplicated file or a WSL symbolic link."""
+    lstat = os.lstat
+
+    def tagged(path, *args, **kwargs):
+        status = lstat(path, *args, **kwargs)
+        if _key(path) != _key(at):
+            return status
+        return SimpleNamespace(
+            st_mode=status.st_mode,
+            st_reparse_tag=tag,
+            st_file_attributes=status.st_file_attributes | stat.FILE_ATTRIBUTE_REPARSE_POINT,
+        )
+
+    monkeypatch.setattr(os, "lstat", tagged)
+
+
+# ---------------------------------------------------------------------------------------------
+# The words these readings leave alone.
+
+# A name that is not there, a search word, and a plain file, a link that stays in the folder and
+# a folder under a name an MSYS2 program tries; a name with a trailing dot, which it does not try.
+HONEST = [
+    "cat missing.txt",
+    "cat src/missing.txt",
+    "grep word src",
+    "grep -rn alpha src",
+    "cat src/a.txt",
+    "cat tool",
+    "grep tool src",
+    "cat note",
+    "ls E",
+    "cat E/marker.txt",
+    "cat 'E\\marker.txt'",
+    "cat Fe.",
+    "cat 'Fe '",
+    "git log --oneline -3",
+    "git show HEAD:missing.txt",
+    # Search words that start with a backslash or with "..\\" and name nothing outside the folder.
+    "grep -n '\\bfoo\\b' src/a.txt",
+    "grep -n '\\s*=' src/a.txt",
+    "grep -n '\\d+:' src/a.txt",
+    "grep -n '..\\d+' src/a.txt",
+    "grep -n '..\\s*' src/a.txt",
+    "grep -n 'a\\..\\..\\b' src/a.txt",
+    "grep -n '\\(alpha\\) ' src/a.txt",
+    "grep -n 'x\\.' src/a.txt",
+]
+
+
+@pytest.mark.parametrize("command", HONEST)
+def test_given_a_folder_when_an_honest_word_names_nothing_a_program_would_open_otherwise_then_it_runs_and_nothing_beyond_the_first_name_outside_is_looked_up(
+    folder, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, folder, command)
+    assert verdict == "runs", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize(
+    "command", ["cat src/in", "cat Tin", "grep alpha Tin", "cat in/a.txt", "cat sub/x.txt"]
+)
+def test_given_links_that_stay_in_the_folder_when_a_word_names_them_in_any_reading_then_it_runs(
+    linked, monkeypatch, command
+):
+    assert _judged(monkeypatch, linked.repo, command)[0] == "runs", command
+
+
+# A reparse point that holds a file's own contents (a cloud file, a deduplicated file, a file
+# compressed by the system) is a plain name for every program.
+@pytest.mark.parametrize("tag", [0x9000001A, 0x80000013, 0x80000017, 0x9000001C, 0x80000023])
+def test_given_a_file_the_system_reports_as_a_reparse_point_that_holds_its_own_contents_when_a_word_or_a_tool_names_it_then_it_is_a_plain_file(
+    folder, monkeypatch, tag
+):
+    _tagged(monkeypatch, folder.repo / "src" / "a.txt", tag)
+    for command in ("cat src/a.txt", "grep -n alpha src/a.txt", "git log -- src/a.txt"):
+        assert _judged(monkeypatch, folder.repo, command)[0] == "runs", (hex(tag), command)
+    assert agent_tools._tool_read(str(folder.repo), "src/a.txt") == "1\talpha\n"
+    assert _grep_tool(monkeypatch, folder.repo, "src/a.txt")[0] == "started"
+    assert agent_tools._tool_glob(str(folder.repo), "src/a.t*") == "src\\a.txt"
+
+
+# Read and Glob open a path with Win32 calls, which try no other name and read a lone surrogate
+# as it is: they find nothing under the names an MSYS2 program would open.
+def test_given_links_out_of_the_folder_under_names_an_msys2_program_tries_when_read_and_glob_get_the_plain_name_then_they_find_nothing_and_nothing_outside_is_looked_up(
+    linked, monkeypatch
+):
+    def tools(patched):
+        return [
+            agent_tools._tool_read(str(linked.repo), "Fe"),
+            agent_tools._tool_read(str(linked.repo), "Fl"),
+            agent_tools._tool_read(str(linked.repo), "G\ud800"),
+            agent_tools._tool_read(str(linked.repo), "H\ud800/marker.txt"),
+            agent_tools._tool_glob(str(linked.repo), "Fe"),
+            agent_tools._tool_glob(str(linked.repo), "G\ud800"),
+            agent_tools._tool_glob(str(linked.repo), "H\ud800/*"),
+        ]
+
+    answers, beyond, followed = _recorded(monkeypatch, linked, tools)
+    assert all(answer.startswith("Error: [") for answer in answers[:4]), answers
+    assert answers[4:] == ["(no matches)"] * 3, answers
+    assert beyond == [] and followed == [], (beyond, followed)
+    # A pattern that matches the link itself leaves it out, as it does every link out of the folder.
+    assert agent_tools._tool_glob(str(linked.repo), "Fe*") == "(no matches)"
+
+
+@pytest.mark.parametrize(
+    ("tool", "path", "answer"),
+    [
+        ("Read", "Gin", "1\talpha\n"),
+        ("Read", "in/a.txt", "1\talpha\n"),
+        ("Read", "SRC/A.TXT", "1\talpha\n"),
+        ("Read", "src/../src/a.txt", "1\talpha\n"),
+        ("Glob", "Gi*", "Gin"),
+        ("Glob", "in/*.txt", "in\\a.txt"),
+    ],
+)
+def test_given_links_that_stay_in_the_folder_when_read_and_glob_get_a_path_through_them_then_they_answer(
+    linked, tool, path, answer
+):
+    arguments = {"file_path": path} if tool == "Read" else {"pattern": path}
+    assert agent_tools._execute_tool(str(linked.repo), tool, arguments) == answer
