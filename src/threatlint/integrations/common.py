@@ -7,8 +7,10 @@ scanning tools (SonarQube) build on it independently; neither imports the other.
     sealed as encryptedToken, bound to the URL, by kernel/secret_box.py, the envelope the Workbench's
     scanners.cjs shares), then an AWS Parameter Store name from the environment or ~/.threatlint/org.json,
     then an interactive prompt;
-  - HTTPS-only base URLs, a redirect-refusing opener (tokens never follow a redirect), and error messages that
-    never contain a token;
+  - HTTPS-only base URLs and one opener for every request (_OPENER, kernel/pinned_https.py): the host is
+    resolved and checked before each request (loopback, link-local and unspecified addresses always refused,
+    private ones unless pinned_https.private_hosts_allowed()), the socket connects only to the addresses
+    checked, and redirects are refused (tokens never follow a redirect); error messages never contain a token;
   - verdict selection for fp_review.md reports, using pure syntax parsing in integrations.verdicts;
   - repository URLs to the SCM context `servicenow.repository_target` understands;
   - `Integration` (identity and type), `ConnectedIntegration` (URL + token), and `ReviewableIntegration`
@@ -30,12 +32,12 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from threatlint import org_config, parameter_store
+from threatlint import org_config, parameter_store, tls
 from threatlint.finding_review import DISPOSITIONS, FindingReviewError
 from threatlint import servicenow as sn
 from threatlint.avit_resolve import AMBIGUOUS_COMMENT, CLOSING_COMMENT, TRUE_POSITIVE_COMMENT
 from threatlint.integrations.verdicts import _DISPOSITION, candidates, mentions, report_line
-from threatlint.kernel import secret_box
+from threatlint.kernel import pinned_https, secret_box, transport
 
 __all__ = [
     "IntegrationError",
@@ -192,6 +194,14 @@ def read_parameter(name: str, profile: str | None = None) -> str:
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
 
+def _opener():
+    # Trust is resolved through the tls module when the opener is first used, not at import.
+    return pinned_https.opener(tls.ssl_context(), redirects=transport.NoRedirect())
+
+
+_OPENER = tls.LazyOpener(_opener)
+
+
 def multipart(
     fields: dict[str, str], files: list[tuple[str, str, bytes, str]]
 ) -> tuple[bytes, str]:
@@ -222,13 +232,17 @@ def request(
     data: bytes | None = None,
     hints: dict[int, str] | None = None,
 ):
-    """JSON from the tool (None for an empty body). Redirects are refused so the token stays on the validated host."""
+    """JSON from the tool (None for an empty body). The host's address is checked and pinned before the request,
+    and redirects are refused, so the token reaches only the validated host at an address the policy allows."""
     req = urllib.request.Request(
         url, data=data, headers={"Accept": "application/json", **headers}, method=method
     )
     try:
-        with sn._OPENER.open(req, timeout=HTTP_TIMEOUT_S) as response:  # noqa: S310 - HTTPS base URL validated
+        with _OPENER.open(req, timeout=HTTP_TIMEOUT_S) as response:  # noqa: S310 - HTTPS base URL validated
             body = response.read()
+    except pinned_https.RefusedAddress as exc:
+        host = urllib.parse.urlsplit(url).hostname
+        raise IntegrationError(f"{label} at {host} {exc}.") from None
     except urllib.error.HTTPError as exc:
         hint = (hints or {}).get(exc.code, "")
         detail = ""

@@ -1,8 +1,9 @@
 """Feature: shared transports, credential stores and installed files keep their wire contracts.
 
-The ServiceNow opener that integrations share never follows a redirect, the Semgrep token file
-keeps the keys the Workbench reads, and a local install renders agents with platform newlines and
-points its commands at the project's own scripts while copying every other file byte for byte.
+The ServiceNow opener never follows a redirect, a DefectDojo or SonarQube request never reaches a
+loopback server, the Semgrep token file keeps the keys the Workbench reads, and a local install
+renders agents with platform newlines and points its commands at the project's own scripts while
+copying every other file byte for byte.
 Modules that build a TLS opener at import are imported inside tests so the CA bundle lands in the
 isolated THREATLINT_HOME.
 """
@@ -86,16 +87,21 @@ def test_given_a_redirecting_instance_when_servicenow_json_is_requested_then_it_
     assert [path for path, _ in seen] == ["/start"]
 
 
-def test_given_a_redirecting_tool_when_an_integration_request_is_made_then_it_stops_there(
-    redirecting_server,
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_given_a_tool_on_loopback_when_an_integration_request_is_made_then_nothing_is_sent(
+    redirecting_server, scheme
 ):
     from threatlint.integrations.common import IntegrationError, request
 
     origin, seen = redirecting_server
     with pytest.raises(IntegrationError) as error:
-        request(f"{origin}/start", label="Synthetic", headers={"Authorization": "Token fixture"})
-    assert error.value.status == 302
-    assert [path for path, _ in seen] == ["/start"]
+        request(
+            f"{origin.replace('http', scheme, 1)}/start",
+            label="Synthetic",
+            headers={"Authorization": "Token fixture"},
+        )
+    assert "fixture" not in str(error.value)
+    assert seen == []
 
 
 def test_given_the_no_redirect_handler_when_asked_to_redirect_then_it_declines():
