@@ -273,6 +273,14 @@ RECORDED = {
             "      github.event.pull_request.draft == false &&",
         ),
     ),
+    # Red team runs no gate, so a repo-wide APPSEC_GATE_MODE=fail must not enable its review.
+    ("Model review configuration job", "appsec-red-team.yml"): (
+        (
+            "          APPSEC_GATE_MODE: ${{ vars.APPSEC_GATE_MODE }}",
+            "          APPSEC_GATE_MODE: ''  # No gate here, so a repo-wide fail gate must not "
+            "enable this review.",
+        ),
+    ),
     # Chain findings offers only the openai provider, and only when it collected prior findings.
     ("OpenAI setup pair", "appsec-chain-findings.yml"): (
         (_OPENAI, "        if: env.PROVIDER == 'openai' && steps.collect.outputs.count != '0'"),

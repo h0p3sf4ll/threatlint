@@ -101,6 +101,9 @@ def test_automatic_workflows_gate_only_model_review_on_read_only_preflight(workf
     assert "needs.configuration.outputs.enabled == 'true'" in review
     if workflow in REPORT_ONLY:
         assert "Gate on severity threshold" not in review
+        # No gate, so a repo-wide APPSEC_GATE_MODE=fail must not force-enable this review.
+        assert "vars.APPSEC_GATE_MODE" not in configuration
+        assert "APPSEC_GATE_MODE: ''" in configuration
     else:
         assert "Gate on severity threshold" in review
         assert "GATE_MODE:" in review

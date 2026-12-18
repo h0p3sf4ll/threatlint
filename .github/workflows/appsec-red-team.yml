@@ -37,7 +37,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           APPSEC_ENABLED: ${{ vars.APPSEC_REVIEWS_ENABLED }}
           APPSEC_PROVIDER: ${{ vars.APPSEC_PROVIDER }}
-          APPSEC_GATE_MODE: ${{ vars.APPSEC_GATE_MODE }}
+          APPSEC_GATE_MODE: ''  # No gate here, so a repo-wide fail gate must not enable this review.
           HAS_ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
           HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
         run: python3 .github/scripts/appsec_configuration.py
@@ -147,7 +147,8 @@ jobs:
 
       # ─── No gate: report-only ─────────────────────────────────────────────
       # The report holds scenarios, not "[XX-NNN] —" finding headings, so gate_report.py would
-      # read no finding and pass every run. APPSEC_GATE_SEVERITY and APPSEC_GATE_MODE do not apply.
+      # read no finding and pass every run. APPSEC_GATE_SEVERITY and APPSEC_GATE_MODE do not apply:
+      # the configuration job blanks APPSEC_GATE_MODE, so a repo-wide fail gate cannot enable it.
 
       # ─── Create GitHub issues ─────────────────────────────────────────────
       - name: Create GitHub issues for findings

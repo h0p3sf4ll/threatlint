@@ -343,6 +343,8 @@ but does not hit this gate. A finding whose severity or confidence the gate cann
 hits the gate too ("severity unreadable"), unless the field it can read is below the threshold.
 A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`; any capital-letter ID prefix, such as threat-delta's `DELTA-001`) passes;
 inspect report completeness before making the check required.
+Red-team and attack-tree reports have no gateable finding headings, so `fail-on` has no effect for
+`appsec-red-team` and `appsec-attack-tree` on any CI system: their gate passes every run.
 
 After triaging representative PRs, set `gate-mode: fail` (GitHub) or `gateMode: fail`
 (Azure) and configure branch protection/build policy to require that job. Per-agent
