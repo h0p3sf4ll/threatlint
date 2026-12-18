@@ -25,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from helpers.fake_os import OsView
+from helpers.fake_os import OsView, assert_private_replace
 
 from threatlint import avit_headless, avit_resolve, avit_semgrep, cli, dast
 from threatlint import semgrep_engine as engine
@@ -248,9 +248,8 @@ def test_given_an_os_when_the_token_file_is_written_then_it_is_created_owner_onl
     sp.save_token(TOKEN)
 
     path = token_home / "semgrep.json"
-    assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
     # Windows has no owner-only mode bits, so the explicit chmod is POSIX-only.
-    assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+    assert_private_replace(view, path, chmods)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes do not exist on Windows")

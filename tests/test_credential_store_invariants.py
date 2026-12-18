@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import ssl
-import stat
 import sys
 import threading
 import types
@@ -26,7 +25,7 @@ from pathlib import Path
 import json
 
 import pytest
-from helpers.fake_os import OsView as _OsView
+from helpers.fake_os import OsView as _OsView, assert_private_replace
 from helpers.integrations import sealed_file
 
 from threatlint import ado_login, org_config, servicenow_credentials, setup_wizard
@@ -272,8 +271,7 @@ def test_given_an_os_when_the_setup_wizard_saves_servicenow_then_it_is_created_o
     monkeypatch.setattr(setup_wizard, "os", view)
     monkeypatch.setattr(secret_store, "os", view)  # the shared writer the wizard may use
     path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
-    assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
-    assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+    assert_private_replace(view, path, chmods)
 
 
 # ── Secrets at rest ───────────────────────────────────────────────────────────
