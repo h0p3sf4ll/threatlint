@@ -457,6 +457,47 @@ describe('Feature: on Windows the last name of a word is judged also with .lnk',
   );
 });
 
+describe('Feature: on Windows a name before the last is judged also with .lnk', () => {
+  it(
+    'Scenario: Given Xfl.lnk and Xm..lnk, symbolic links made as file links that lead to a ' +
+      'folder outside the folder, and Txf, a link to Xfl\\marker.txt, when Bash runs cat with ' +
+      "Xfl/marker.txt, 'Xfl\\marker.txt', src/../Xfl/marker.txt, ./Xfl/../out/marker.txt, " +
+      'Xm./marker.txt and Txf, ls Xfl/.. and grep -rn m Xfl/marker.txt, then each gets the ' +
+      'refusal of a link that escapes: an MSYS2 program follows name.lnk for a missing name in ' +
+      'every place of a path, not only the last',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const command of [
+        'cat Xfl/marker.txt',
+        "cat 'Xfl\\marker.txt'",
+        'cat src/../Xfl/marker.txt',
+        'cat ./Xfl/../out/marker.txt',
+        'cat Xm./marker.txt',
+        'cat Txf',
+        'ls Xfl/..',
+        'grep -rn m Xfl/marker.txt',
+      ])
+        assert.equal(await verdict(made.repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given Up.lnk in src, a link made as a file link to the folder itself (..), when ' +
+      'Bash runs cat src/Up/src/a.txt and cat src/Up/../marker.txt on Windows, then the first ' +
+      'runs and the second gets the refusal of a link that escapes: the walk follows the link ' +
+      "as the program does, so the '..' after it applies where the link leads, above the folder",
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!plant('..', path.join(made.repo, 'src', 'Up.lnk'), 'file')) return t.skip(NO_LINKS);
+      assert.equal(await verdict(made.repo, 'cat src/Up/src/a.txt'), 'runs');
+      assert.equal(await verdict(made.repo, 'cat src/Up/../marker.txt'), 'escapes');
+    },
+  );
+});
+
 describe('Feature: on Windows a word that leaves the folder to a name that is only there with .exe', () => {
   it(
     'Scenario: Given om.exe, a file beside the repository, and no name om there, when Bash runs ' +

@@ -588,25 +588,27 @@ function isCommandSafe(command) {
 }
 
 /**
- * The names a program built on the MSYS2 runtime tries when the last name of a path does not
- * exist, in the order it tries them: the name with .exe (not for a name that ends in .exe or .lnk
- * in any case), then the name with .lnk. Measured with Git for Windows 2.50.1 (cat, head, tail,
- * wc, cut, grep and its --file= and --exclude-from=, ls, sort, uniq, stat, file, find): the name
- * is kept as the program writes it, a dot or a space at its end included (Fx.txt opens
- * Fx.txt.exe, Fd. opens Fd..exe, Fv. opens Fv..lnk, 'Fw ' opens 'Fw .lnk', a mapped name its
- * mapped name with either), and found in any case; a name that ends in .exe or .lnk is tried with
- * .lnk alone (Z.exe opens Z.exe.lnk, W.lnk opens W.lnk.lnk, never X.exe.lnk for X); the same for
- * the last name of a link's target after the link is followed (K -> Fe opens Fe.exe, T -> Fl
- * opens Fl.lnk). name.exe is opened when it is a file or a link to one, never a folder. name.lnk
- * is opened only when it is a symbolic link made as a link to a file, whatever it leads to: a
- * file, or a folder, which ls then lists; a plain file named so is not opened, nor is a folder,
- * a junction or a symbolic link made as a link to a folder. (A shortcut file with the read-only
- * attribute is opened as a link too: no checkout sets that attribute, and the checks do not read
- * it.) .com, .bat and .cmd are not tried.
+ * The names a program built on the MSYS2 runtime tries when a name of a path does not exist, in
+ * the order it tries them: for the last name of the path, the name with .exe (not for a name that
+ * ends in .exe or .lnk in any case); for every name, the last or one before it, the name with
+ * .lnk. Measured with Git for Windows 2.50.1 (cat, head, tail, wc, cut, grep and its --file= and
+ * --exclude-from=, ls, sort, uniq, stat, file, find): the name is kept as the program writes it,
+ * a dot or a space at its end included (Fx.txt opens Fx.txt.exe, Fd. opens Fd..exe, Fv. opens
+ * Fv..lnk, 'Fw ' opens 'Fw .lnk', a mapped name its mapped name with either), and found in any
+ * case; a name that ends in .exe or .lnk is tried with .lnk alone (Z.exe opens Z.exe.lnk, W.lnk
+ * opens W.lnk.lnk, never X.exe.lnk for X); the same for the names of a link's target after the
+ * link is followed (K -> Fe opens Fe.exe, T -> Fl opens Fl.lnk). name.exe is opened when it is a
+ * file or a link to one, never a folder. name.lnk is opened only when it is a symbolic link made
+ * as a link to a file, whatever it leads to: a file, or a folder, which ls then lists and through
+ * which a longer path goes on (with Xfl.lnk such a link to a folder outside the root, cat
+ * Xfl/marker.txt prints a file there and ls Xfl/.. lists the folder above it). A plain file named
+ * so is not opened, nor is a folder, a junction or a symbolic link made as a link to a folder. (A
+ * shortcut file with the read-only attribute is opened as a link too: no checkout sets that
+ * attribute, and the checks do not read it.) .com, .bat and .cmd are not tried.
  */
-function triedNames(file) {
+function triedNames(file, last = true) {
   const lnk = `${file}.lnk`;
-  return /\.(?:exe|lnk)$/i.test(file) ? [lnk] : [`${file}.exe`, lnk];
+  return !last || /\.(?:exe|lnk)$/i.test(file) ? [lnk] : [`${file}.exe`, lnk];
 }
 
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a URL
@@ -828,11 +830,12 @@ const notOpenedBySystem = error => error?.code === 'EACCES' || error?.code === '
  * that ends above the root is refused as one that meets a name outside it. A drive-relative target
  * is refused there unwalked.
  *
- * With a budget, where the last name of the walk does not exist, the walk looks at the names an
- * MSYS2 program tries for it (triedNames: the name with .exe, then with .lnk): one more lookup
- * each, of a name in the root, and a link there is walked as the name's own, so Fe.exe ->
- * ..\marker.txt refuses cat Fe and cat K with K -> Fe, and Fl.lnk -> ..\marker.txt refuses cat
- * Fl. A file or a folder there is no link and is passed by. The walk cannot tell a link the
+ * With a budget, where a name of the walk does not exist, the walk looks at the names an MSYS2
+ * program tries for it (triedNames: for the last name the name with .exe, and for every name the
+ * name with .lnk): one more lookup each, of a name in the root, and a link there is walked as the
+ * name's own, the rest of the walk after it, so Fe.exe -> ..\marker.txt refuses cat Fe and cat K
+ * with K -> Fe, Fl.lnk -> ..\marker.txt refuses cat Fl, and Xfl.lnk -> ..\out refuses cat
+ * Xfl/marker.txt. A file or a folder there is no link and is passed by. The walk cannot tell a link the
  * program opens from one it does not (name.exe a link to a folder, name.lnk a junction or made as
  * a link to a folder) without following it, nor whether the program gets as far as name.lnk, so
  * it walks every link under a tried name. They are asked in every reading of a word the walk is
@@ -885,10 +888,11 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
       stats = fs.lstatSync(next);
     } catch (error) {
       if (notOpenedBySystem(error)) return true;
-      // The last name of the walk, missing: the names a program tries for it (triedNames), each
-      // walked as the name's own where it is a link.
-      if (!budget || parts.length) return false;
-      return triedNames(part).some(tried => {
+      // A missing name: the names a program tries for it (triedNames), each walked as the name's
+      // own where it is a link, with the rest of the walk after it.
+      if (!budget) return false;
+      const rest = [...parts];
+      return triedNames(part, !rest.length).some(tried => {
         const twin = path.join(current, tried);
         lookUp(budget, 1, twin);
         try {
@@ -896,7 +900,7 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
         } catch (twinError) {
           return notOpenedBySystem(twinError);
         }
-        return shareWalk(root, current, [tried], hops, budget, asTheNamesLead);
+        return shareWalk(root, current, [tried, ...rest], hops, budget, asTheNamesLead);
       });
     }
     if (!stats.isSymbolicLink()) {
