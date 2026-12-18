@@ -4,7 +4,7 @@
  * The Workbench's source-control connections handed to one CLI child: THREATLINT_SCM_CREDENTIALS in its
  * environment, never argv (src/threatlint/scm/handoff.py reads and pops it).
  *
- *   { "version": 1, "connections": [
+ *   { "version": 1, "allowPrivate": boolean, "connections": [
  *     { id, provider: 'azure-devops', organization, token, tokenType?: 'bearer', expiresAt? },
  *     { id, provider: 'github', apiBase, organization?, kind: 'pat' | 'installation', token, expiresAt? },
  *     { id, provider: 'bitbucket', organization, email?, token },
@@ -36,6 +36,7 @@ const { clearInstallationTokens } = require('./github-app.cjs');
 const { githubEndpoints } = require('./github-endpoints.cjs');
 const { serverBase } = require('./scm-providers/shared.cjs');
 const { redactor } = require('./redaction.cjs');
+const { privateHostsAllowed } = require('./pinned-https.cjs');
 
 const SCM_CREDENTIALS_ENV = 'THREATLINT_SCM_CREDENTIALS';
 const MAX_HANDOFF_CHARS = 30_000;
@@ -166,10 +167,14 @@ async function resolveHandoff(
   return { connections, skipped };
 }
 
-/** The child's environment for the resolved rows: {} for none; refused over MAX_HANDOFF_CHARS. */
-function handoffEnv(connections) {
+/**
+ * The child's environment for the resolved rows: {} for none; refused over MAX_HANDOFF_CHARS. allowPrivate is
+ * this process's private-network policy (privateHostsAllowed: false on a profile worker unless its operator
+ * allows them), so the CLI applies the same address check to a custom host before it sends a token there.
+ */
+function handoffEnv(connections, { allowPrivate = privateHostsAllowed() } = {}) {
   if (!connections?.length) return {};
-  const value = JSON.stringify({ version: 1, connections });
+  const value = JSON.stringify({ version: 1, allowPrivate, connections });
   if (value.length > MAX_HANDOFF_CHARS) throw new HttpError(TOO_LARGE, 413);
   return { [SCM_CREDENTIALS_ENV]: value };
 }

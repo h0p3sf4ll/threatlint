@@ -12,14 +12,24 @@ Microsoft Entra or GitHub App installation token the Workbench minted), never a 
 parse() is also the *-Shell fleet's reader (THREATLINT_XSHELL_CREDENTIALS, detect_xshell/fleet.py): one
 validation for both variables. A GitHub Enterprise id is read as github with its apiBase. Messages never
 hold a value. Tokens are never printed or logged.
+
+The Workbench's private-network policy travels with the rows ("allowPrivate", web/lib/pinned-https.cjs
+privateHostsAllowed): when the hand-off carries it, a row on a server a user typed (GitHub Enterprise
+Server, GitLab Self-Managed, Bitbucket Data Center) is used only after its host is resolved again: a
+loopback, link-local or unspecified answer is refused always, and any other non-public answer unless
+allowPrivate is true. So a hosted worker never sends an organization token to its own network, even when
+the name was repointed after Connect tested it. A GitLab row is chosen for the project's group: the row
+whose group is the project's or an ancestor of it, else an unscoped row, never another group's.
 """
 
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -49,6 +59,15 @@ EMAIL = re.compile(r"^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$")
 # CR, LF, NUL and the other controls: a header value must be one line.
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 INVALID = f"{ENV} is not valid; reopen the review set from the Workbench"
+PRIVATE_HOST = (
+    "A Workbench connection's server is on a private network this deployment does not allow"
+)
+RESERVED_HOST = (
+    "A Workbench connection's server resolves to a loopback, link-local or unspecified address"
+)
+UNRESOLVED_HOST = "A Workbench connection's server could not be resolved"
+# The hosts that are not typed by a user: their rows need no address check.
+_FIXED_HOSTS = {"github": ("api.github.com",), "gitlab": ("gitlab.com",)}
 
 
 class HandoffError(RuntimeError):
@@ -155,7 +174,11 @@ def parse(raw: str, *, env_name: str = ENV) -> tuple[Handed, ...]:
         items = data.get("connections", [])
     except (ValueError, AttributeError):
         raise HandoffError(f"{env_name} is not valid JSON") from None
-    if data.get("version", 1) != 1 or not isinstance(items, list):
+    if (
+        data.get("version", 1) != 1
+        or not isinstance(items, list)
+        or not isinstance(data.get("allowPrivate", False), bool)
+    ):
         raise HandoffError(f"{env_name} has an unsupported format")
     return tuple(_row(item, index) for index, item in enumerate(items))
 
@@ -163,19 +186,84 @@ def parse(raw: str, *, env_name: str = ENV) -> tuple[Handed, ...]:
 # None: no hand-off. A tuple (maybe empty): the rows handed to this process.
 _rows: tuple[Handed, ...] | None = None
 _invalid = False
+# None: the hand-off carries no policy, so no address is checked. A bool: its allowPrivate.
+_allow_private: bool | None = None
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+# The resolver a custom host's address check asks; a seam for tests.
+_resolve = socket.getaddrinfo
 
 
 def take(environ=os.environ) -> None:
     """Pop the variable from environ and keep its rows; a bad value fails closed on first use."""
-    global _rows, _invalid
+    global _rows, _invalid, _allow_private
     raw = environ.pop(ENV, None)
-    _rows, _invalid = None, False
+    _rows, _invalid, _allow_private = None, False, None
     if raw is None:
         return
     try:
         _rows = parse(raw)
+        _allow_private = json.loads(raw).get("allowPrivate")
     except HandoffError:
         _rows, _invalid = (), True
+
+
+def _embedded_v4(address: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 spelling carries: mapped, compatible, translated, NAT64, 6to4 or Teredo."""
+    if address.ipv4_mapped:
+        return address.ipv4_mapped
+    if address.sixtofour:
+        return address.sixtofour
+    if address.teredo:
+        return address.teredo[1]
+    value = int(address)
+    # ::a.b.c.d (compatible), ::ffff:0:a.b.c.d (translated), 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64).
+    if value >> 32 in (0, 0xFFFF0000, 0x0064FF9B << 64) or address in _NAT64_LOCAL:
+        return ipaddress.IPv4Address(value & 0xFFFFFFFF)
+    return None
+
+
+def _reserved(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Loopback, link-local and unspecified, in any spelling: never a source server."""
+    if address.version == 6:
+        embedded = _embedded_v4(address)
+        if embedded is not None and int(address) > 1:
+            return _reserved(embedded)
+        return address.is_loopback or address.is_unspecified or address.is_link_local
+    return address.is_loopback or address.is_link_local or int(address) >> 24 == 0
+
+
+def _custom(row: Handed) -> bool:
+    """Whether the row's server is one a user typed (GHES, GitLab Self-Managed, Bitbucket Data Center)."""
+    if row.provider == "bitbucket-server":
+        return True
+    if row.provider not in _FIXED_HOSTS:
+        return False
+    host = (urllib.parse.urlsplit(row.api_base).hostname or "").lower()
+    return host not in _FIXED_HOSTS[row.provider] and not (
+        row.provider == "github" and host.endswith(".ghe.com")
+    )
+
+
+def _checked(row: Handed | None) -> Handed | None:
+    """The row, once its custom host resolves only to addresses the handed policy allows."""
+    if row is None or _allow_private is None or not _custom(row):
+        return row
+    host = urllib.parse.urlsplit(row.api_base).hostname
+    try:
+        answers = _resolve(host, 443, type=socket.SOCK_STREAM) if host else []
+    except (OSError, UnicodeError):
+        answers = []
+    if not answers:
+        raise HandoffError(UNRESOLVED_HOST)
+    for answer in answers:
+        address = ipaddress.ip_address(str(answer[4][0]).split("%", 1)[0])
+        if _reserved(address):
+            raise HandoffError(RESERVED_HOST)
+        embedded = _embedded_v4(address) if address.version == 6 else None
+        public = address.is_global and (embedded is None or embedded.is_global)
+        if not _allow_private and not public:
+            raise HandoffError(PRIVATE_HOST)
+    return row
 
 
 def active() -> bool:
@@ -190,12 +278,20 @@ def connections() -> tuple[Handed, ...]:
     return tuple(row for row in _rows or () if row.expires_at is None or row.expires_at > now)
 
 
+def _covers(row_group: str, group: str) -> bool:
+    """Whether a GitLab connection scoped to row_group covers a project in group (itself or a subgroup)."""
+    row_group, group = row_group.strip("/").lower(), group.strip("/").lower()
+    return group == row_group or group.startswith(row_group + "/")
+
+
 def find(
-    provider: str, *, organization: str = "", base_url: str = "", normalize=None
+    provider: str, *, organization: str = "", base_url: str = "", normalize=None, group: str = ""
 ) -> Handed | None:
     """The handed row for an Azure DevOps organization or Bitbucket workspace (case-insensitive), or for a
     Bitbucket Data Center or GitLab instance: normalize(base) equal for both sides (the login module's own
-    rule; a base it refuses matches nothing), the unscoped row first. None when there is none."""
+    rule; a base it refuses matches nothing). On a GitLab instance the row of the project's group (the
+    deepest one covering it) wins, then the unscoped row; another group's row is never used. Without a
+    group, the unscoped row, else the only row. None when there is none; a custom host is checked first."""
     rows = [row for row in connections() if row.provider == provider]
     if provider in ("azure-devops", "bitbucket"):
         wanted = organization.lower()
@@ -210,7 +306,16 @@ def find(
             return False
 
     matching = [row for row in rows if same(row)]
-    return next((row for row in matching if not row.organization), next(iter(matching), None))
+    unscoped = next((row for row in matching if not row.organization), None)
+    if provider == "bitbucket-server":
+        return _checked(unscoped or next(iter(matching), None))
+    if group:
+        covering = [
+            row for row in matching if row.organization and _covers(row.organization, group)
+        ]
+        deepest = max(covering, key=lambda row: len(row.organization.strip("/")), default=None)
+        return _checked(deepest or unscoped)
+    return _checked(unscoped or (matching[0] if len(matching) == 1 else None))
 
 
 def _host(row: Handed) -> str:
@@ -230,7 +335,7 @@ def github(owner: str = "") -> Handed | None:
             "Workbench GitHub connections on more than one host could serve this repository; "
             "give each one its organization in Integrations"
         )
-    return next(iter(chosen), None)
+    return _checked(next(iter(chosen), None))
 
 
 def basic(pat: str) -> str:

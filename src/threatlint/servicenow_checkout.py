@@ -162,13 +162,26 @@ def run_tool(name: str, args: list[str], timeout: int = 60) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def git_credential(scm: str, organization: str = "", *, run_tool) -> tuple[str, str]:
-    """Resolve provider-scoped credentials without putting them into clone URLs."""
+def credential_scope(target: dict[str, str]) -> dict[str, str]:
+    """The keyword a target's credential read takes besides its organization: a GitLab project's group."""
+    return (
+        {"group": target["project"]}
+        if target.get("scm") == "gitlab" and target.get("project")
+        else {}
+    )
+
+
+def git_credential(
+    scm: str, organization: str = "", *, run_tool, group: str = ""
+) -> tuple[str, str]:
+    """Resolve provider-scoped credentials without putting them into clone URLs (GitLab: for the group)."""
     from threatlint.scm import registry  # noqa: PLC0415 - kept off the CLI start-up path
 
     spec = registry.for_checkout(scm)
     if spec is None:
         return "", ""  # Unknown or misspelled: no provider's credential is read for it.
+    if group and spec.id == "gitlab":
+        return spec.credential(organization, run_tool=run_tool, group=group)
     return spec.credential(organization, run_tool=run_tool)
 
 
@@ -346,7 +359,7 @@ def checkout_repository(
     env = {
         **tls.tool_env(),
         "GIT_LFS_SKIP_SMUDGE": "1",
-        **auth_env(target["scm"], target.get("organization", "")),
+        **auth_env(target["scm"], target.get("organization", ""), **credential_scope(target)),
     }
 
     def narrow_fallback(reason):

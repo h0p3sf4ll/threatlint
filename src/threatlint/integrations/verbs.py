@@ -223,7 +223,9 @@ def _checkout_commit(target: dict, directory: str, commit: str) -> bool:
     env = {
         **tool_env(),
         "GIT_LFS_SKIP_SMUDGE": "1",
-        **sn._git_auth_env(target["scm"], target.get("organization", "")),
+        **sn._git_auth_env(
+            target["scm"], target.get("organization", ""), **sn.credential_scope(target)
+        ),
     }
     run = lambda *argv: subprocess.run(
         [git, "-C", directory, *argv],

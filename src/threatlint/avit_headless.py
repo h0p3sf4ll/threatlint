@@ -94,7 +94,9 @@ def _checkout(item: dict, args, repo: Path) -> dict[str, str]:
             raise
         repo.mkdir()
         return {}
-    header, _source = sn.git_credential(target["scm"], target.get("organization", ""))
+    header, _source = sn.git_credential(
+        target["scm"], target.get("organization", ""), **sn.credential_scope(target)
+    )
     if not header:
         from .scm import registry  # noqa: PLC0415
         from .scm.spec import setup_instruction  # noqa: PLC0415

@@ -12,7 +12,7 @@ import os
 import pytest
 from helpers.scm_handoff import ado, github, handed
 
-from threatlint import ado_login, bitbucket_login, cli, gitlab_login, github_repository
+from threatlint import ado_login, bitbucket_login, cli, github_repository, gitlab_login, servicenow
 from threatlint.scm import handoff
 
 TOKEN = "synthetic-handoff-token-0123456789"
@@ -49,6 +49,10 @@ REFUSED = {
     "kind-not-text": (
         json.dumps({"connections": [github(TOKEN, kind=1)]}),
         "kind must be text",
+    ),
+    "policy-not-a-bool": (
+        json.dumps({"allowPrivate": "no", "connections": []}),
+        "unsupported format",
     ),
 }
 
@@ -216,6 +220,137 @@ def test_given_instance_rows_when_one_is_found_then_the_login_modules_rule_match
         normalize=bitbucket_login.normalize_base,
     )
     assert dc.token == "dc"
+
+
+def _gitlab(group: str, token: str, base: str = "https://gitlab.example.test") -> dict:
+    return {
+        "id": f"gl-{group or 'all'}",
+        "provider": "gitlab",
+        "apiBase": base,
+        **({"organization": group} if group else {}),
+        "token": token,
+    }
+
+
+# name: (handed rows, the project's group, the token chosen or None)
+GITLAB_GROUPS = {
+    "own-group": ([_gitlab("team-a", "a"), _gitlab("team-b", "b")], "team-b", "b"),
+    "group-in-any-case": ([_gitlab("team-a", "a"), _gitlab("Team-B", "b")], "team-b/sub", "b"),
+    "deepest-group-wins": ([_gitlab("team", "t"), _gitlab("team/web", "w")], "team/web/ui", "w"),
+    "unscoped-when-no-group-covers": (
+        [_gitlab("team-a", "a"), _gitlab("", "all")],
+        "team-b",
+        "all",
+    ),
+    "never-another-group": ([_gitlab("team-a", "a")], "team-b", None),
+    "not-a-name-prefix": ([_gitlab("team", "t")], "team-b", None),
+    "no-group-the-only-row": ([_gitlab("team-a", "a")], "", "a"),
+    "no-group-two-group-rows": ([_gitlab("team-a", "a"), _gitlab("team-b", "b")], "", None),
+}
+
+
+@pytest.mark.parametrize("name", sorted(GITLAB_GROUPS))
+def test_given_gitlab_rows_for_groups_when_a_project_reads_its_token_then_only_its_group_or_an_unscoped_row_answers(
+    monkeypatch, name
+):
+    rows, group, expected = GITLAB_GROUPS[name]
+    handed(monkeypatch, *rows)
+    token, _source = gitlab_login.load("https://gitlab.example.test", group=group)
+    assert (token or None) == expected
+
+
+def test_given_two_group_connections_when_a_project_of_the_second_is_checked_out_then_git_gets_its_group_token(
+    monkeypatch,
+):
+    handed(monkeypatch, _gitlab("team-a", "token-a"), _gitlab("team-b", "token-b"))
+    target = {
+        "scm": "gitlab",
+        "organization": "https://gitlab.example.test",
+        "project": "team-b/web",
+    }
+    header, source = servicenow.git_credential(
+        target["scm"], target["organization"], **servicenow.credential_scope(target)
+    )
+    assert (header, source) == (gitlab_login.authorization("token-b", git=True), handoff.SOURCE)
+
+
+def _answers(*addresses: str):
+    """A resolver that answers the given addresses for any name, as socket.getaddrinfo shapes them."""
+
+    def resolve(host, port, **_kwargs):
+        assert host and port == 443
+        return [(0, 0, 0, "", (address, port)) for address in addresses]
+
+    return resolve
+
+
+GHES = github(TOKEN, "https://ghes.example.test/api/v3", organization="acme")
+GITLAB_SELF = _gitlab("", TOKEN)
+DATA_CENTER = {
+    "id": "dc",
+    "provider": "bitbucket-server",
+    "apiBase": "https://bb.example.test",
+    "token": TOKEN,
+}
+
+
+def _read(row: dict):
+    """The hand-off's own pick for a row of each custom-host provider."""
+    if row["provider"] == "github":
+        return handoff.github("acme")
+    if row["provider"] == "gitlab":
+        return handoff.find("gitlab", base_url=row["apiBase"], normalize=gitlab_login.instance)
+    return handoff.find(
+        "bitbucket-server", base_url=row["apiBase"], normalize=bitbucket_login.normalize_base
+    )
+
+
+# name: (row, allowPrivate, resolved addresses, the fixed refusal or None for the row)
+HOST_POLICY = {
+    "ghes-public-hosted": (GHES, False, ("140.82.112.4",), None),
+    "ghes-private-hosted": (GHES, False, ("10.0.0.5",), handoff.PRIVATE_HOST),
+    "gitlab-private-allowed": (GITLAB_SELF, True, ("10.0.0.5",), None),
+    "gitlab-loopback-hosted": (GITLAB_SELF, False, ("127.0.0.1",), handoff.RESERVED_HOST),
+    "gitlab-loopback-allowed": (GITLAB_SELF, True, ("127.0.0.1",), handoff.RESERVED_HOST),
+    "gitlab-one-private-answer": (
+        GITLAB_SELF,
+        False,
+        ("140.82.112.4", "192.168.1.2"),
+        handoff.PRIVATE_HOST,
+    ),
+    "dc-metadata-mapped": (DATA_CENTER, True, ("::ffff:169.254.169.254",), handoff.RESERVED_HOST),
+    "dc-unresolved": (DATA_CENTER, True, (), handoff.UNRESOLVED_HOST),
+}
+
+
+@pytest.mark.parametrize("name", sorted(HOST_POLICY))
+def test_given_a_custom_host_row_and_the_handed_policy_when_it_is_picked_then_its_host_is_resolved_and_checked_first(
+    monkeypatch, name
+):
+    row, allow_private, addresses, refusal = HOST_POLICY[name]
+    monkeypatch.setattr(handoff, "_resolve", _answers(*addresses))
+    handed(monkeypatch, row, allow_private=allow_private)
+    if refusal:
+        with pytest.raises(handoff.HandoffError, match=refusal) as error:
+            _read(row)
+        assert TOKEN not in str(error.value)
+    else:
+        assert _read(row).token == TOKEN
+
+
+@pytest.mark.parametrize("allow_private", [None, False])
+def test_given_a_fixed_cloud_host_or_no_handed_policy_when_a_row_is_picked_then_nothing_is_resolved(
+    monkeypatch, allow_private
+):
+    monkeypatch.setattr(handoff, "_resolve", lambda *_a, **_k: pytest.fail("resolved"))
+    rows = [github(TOKEN, organization="acme"), _gitlab("", TOKEN, handoff.GITLAB_URL)]
+    if allow_private is None:
+        rows += [GHES | {"organization": "other"}]
+    handed(monkeypatch, *rows, allow_private=allow_private)
+    assert handoff.github("acme").token == TOKEN
+    assert gitlab_login.load()[0] == TOKEN
+    if allow_private is None:
+        assert handoff.github("other").token == TOKEN
 
 
 # ── Authoritative: no saved, environment or service-account fallback ─────────

@@ -71,12 +71,12 @@ def build_target(
     }
 
 
-def credential(organization: str = "", *, run_tool) -> tuple[str, str]:
+def credential(organization: str = "", *, run_tool, group: str = "") -> tuple[str, str]:
     """The token for the target's normalized instance base URL (saved, or THREATLINT_GITLAB_TOKEN for its own
-    instance)."""
+    instance); a Workbench hand-off picks the connection of the project's group."""
     from threatlint import gitlab_login  # noqa: PLC0415
 
-    token, source = gitlab_login.load(organization)
+    token, source = gitlab_login.load(organization, **({"group": group} if group else {}))
     return (gitlab_login.authorization(token, git=True), source) if token else ("", "")
 
 

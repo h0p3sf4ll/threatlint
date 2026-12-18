@@ -251,7 +251,9 @@ def test_given_a_credential_when_the_git_env_is_built_then_the_header_is_scoped_
 ):
     monkeypatch.setenv("THREATLINT_GITHUB_API_URL", GHES_API)
     calls = []
-    monkeypatch.setattr(sn, "git_credential", lambda *a: calls.append(a) or (HEADER, "synthetic"))
+    monkeypatch.setattr(
+        sn, "git_credential", lambda *a, **_: calls.append(a) or (HEADER, "synthetic")
+    )
     assert sn._git_auth_env(scm, organization) == {
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": f"http.{AUTH_HOSTS[scm, organization]}.extraHeader",
@@ -314,7 +316,7 @@ def test_given_a_workbench_hand_off_when_the_git_env_is_built_then_its_connectio
 def test_given_no_credential_when_the_git_env_is_built_then_it_is_empty_without_a_prompt_setting(
     scm, monkeypatch
 ):
-    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    monkeypatch.setattr(sn, "git_credential", lambda *a, **_: ("", ""))
     assert sn._git_auth_env(scm, "acme") == {}
 
 
@@ -339,7 +341,7 @@ def test_given_a_broken_github_host_when_the_git_env_is_built_then_the_error_is_
     def endpoints(*_):
         raise gh.GitHubAppError("host-broken")
 
-    monkeypatch.setattr(sn, "git_credential", lambda *a: (HEADER, "synthetic"))
+    monkeypatch.setattr(sn, "git_credential", lambda *a, **_: (HEADER, "synthetic"))
     monkeypatch.setattr(gh, "endpoints", endpoints)
     with pytest.raises(sn.ServiceNowError, match="^host-broken$") as raised:
         sn._git_auth_env("github", "acme")
@@ -700,7 +702,7 @@ def test_given_no_noninteractive_credential_when_checking_out_then_the_hint_name
     target, hint, note, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
-    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    monkeypatch.setattr(sn, "git_credential", lambda *a, **_: ("", ""))
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
     assert str(raised.value) == (
@@ -740,7 +742,7 @@ def test_given_the_server_the_operator_configured_when_checking_out_without_a_cr
 ):
     configure_server(target["scm"], way, monkeypatch)
     monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
-    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    monkeypatch.setattr(sn, "git_credential", lambda *a, **_: ("", ""))
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
     assert str(raised.value) == (
@@ -817,7 +819,7 @@ def test_given_a_malformed_bitbucket_url_when_a_data_center_target_has_no_creden
     # An invalid THREATLINT_BITBUCKET_URL configures no server: the set-up hint is the placeholder and the note.
     monkeypatch.setenv(bl.ENV_URL, MALFORMED_DC_URL)
     monkeypatch.setattr(sn, "repository_target", lambda _context: dict(DC_TARGET))
-    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    monkeypatch.setattr(sn, "git_credential", lambda *a, **_: ("", ""))
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
     assert str(raised.value) == (
@@ -913,7 +915,7 @@ def test_given_a_bitbucket_env_token_when_another_scm_has_no_credential_then_no_
     if url:
         monkeypatch.setenv(bl.ENV_URL, url)
     monkeypatch.setattr(sn, "repository_target", lambda _context: dict(target))
-    monkeypatch.setattr(sn, "git_credential", lambda *a: ("", ""))
+    monkeypatch.setattr(sn, "git_credential", lambda *a, **_: ("", ""))
     with pytest.raises(ResolveError) as raised:
         avit_headless._checkout({"context": {}}, types.SimpleNamespace(), tmp_path / "repo")
     assert str(raised.value) == (
@@ -1064,7 +1066,7 @@ def test_given_a_recorded_commit_when_it_is_fetched_then_the_fetch_carries_the_s
     (tmp_path / ".git").mkdir()
     marker = {"GIT_CONFIG_KEY_0": "marker"}
     asked = []
-    monkeypatch.setattr(sn, "_git_auth_env", lambda *a: asked.append(a) or marker)
+    monkeypatch.setattr(sn, "_git_auth_env", lambda *a, **_: asked.append(a) or marker)
     monkeypatch.setattr(shutil, "which", lambda name: f"/synthetic/{name}")
     runs = []
     monkeypatch.setattr(

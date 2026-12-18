@@ -232,6 +232,30 @@ describe('Feature: Saved rows become the hand-off', () => {
     assert.deepEqual(handoffEnv([]), {});
   });
 
+  for (const [policy, env, expected] of [
+    ['a local Workbench', {}, true],
+    ['a profile worker', { THREATLINT_PROFILE_WORKER: '1' }, false],
+    [
+      'a profile worker whose operator allows private hosts',
+      { THREATLINT_PROFILE_WORKER: '1', THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' },
+      true,
+    ],
+  ])
+    it(`Scenario: Given ${policy}, when the environment is built, then it carries allowPrivate ${expected} for the CLI's address check`, t => {
+      for (const name of ['THREATLINT_PROFILE_WORKER', 'THREATLINT_SCM_ALLOW_PRIVATE_HOSTS']) {
+        const before = process.env[name];
+        t.after(() =>
+          before === undefined ? delete process.env[name] : (process.env[name] = before),
+        );
+        if (env[name] === undefined) delete process.env[name];
+        else process.env[name] = env[name];
+      }
+      const built = handoffEnv([
+        { id: 'g1', provider: 'gitlab', apiBase: 'https://gl.example', token: TOKEN },
+      ]);
+      assert.equal(JSON.parse(built[SCM_CREDENTIALS_ENV]).allowPrivate, expected);
+    });
+
   it('Scenario: Given handed tokens, when a child prints one in any encoding, then the redactor removes it', () => {
     const { redact } = handoffFor([{ id: 'g1', provider: 'github', token: TOKEN }]);
     const basic = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
