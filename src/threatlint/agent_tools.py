@@ -22,6 +22,7 @@ from threatlint.kernel.program_search import (
 from threatlint.kernel.python_path import child_pythonpath
 from threatlint.kernel.windows_paths import (
     _WINDOWS_DRIVE,
+    _is_windows_device,
     _windows_drive_relative,
     _windows_refused,
 )
@@ -558,8 +559,12 @@ def _first_outside_exists(name: str) -> bool:
     """Whether the first name outside the root that a word meets on its own text exists, asked
     with one os.lstat, which follows no link, and counted as one lookup and the name's text,
     whatever it answers. Not found (ENOENT, ENOTDIR, and Windows' ERROR_INVALID_NAME, which Node
-    reads as ENOENT too) answers no; any other error counts as exists."""
+    reads as ENOENT too) answers no; any other error counts as exists. On Windows a name that is a
+    reserved device name is not asked: a lookup that ends in one can open the device, so it counts
+    as exists (_windows_device_last)."""
     _look_up(1, name)
+    if _WINDOWS and _windows_device_last(name):
+        return True
     try:
         os.lstat(name)
     except (FileNotFoundError, NotADirectoryError):
@@ -738,6 +743,32 @@ _WINDOWS_LINK_HOPS = 32
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 
 
+def _windows_device_last(path: str) -> bool:
+    """Whether the last name of a path is a reserved device name (CON, NUL, PRN, AUX, COMn, LPTn,
+    with an extension or trailing characters, as kernel/windows_paths.py reads them). Win32 opens
+    the device for such a lookup, whatever folder the name is in, so no check makes one: the text
+    rule (_windows_refused) refuses a word that ends in such a name, and the walks, which look up
+    every prefix of a word, stop looking before a prefix that does, as resolve() does
+    (_windows_resolved)."""
+    return _is_windows_device(re.split(r"[\\/]", path.rstrip("\\/"))[-1])
+
+
+def _windows_resolved(full: Path) -> Path:
+    """_resolved for a path a check judges on Windows, never asked beyond a reserved device name:
+    resolve() looks up every prefix of a path that does not exist (ntpath.realpath walks back name
+    by name), and the prefix that ends in a device name would open the device. So a path with such
+    a name among its names, the ".." of its text applied as resolve() applies them, is resolved up
+    to that name, and the device name and what follows it are kept as written, as resolve() keeps
+    the names after one that does not exist."""
+    text = ntpath.normpath(str(full))
+    prefix = "".join(ntpath.splitroot(text)[:2])
+    names = [name for name in re.split(r"[\\/]", text[len(prefix) :]) if name]
+    for index, name in enumerate(names):
+        if _is_windows_device(name):
+            return _resolved(Path(prefix + "\\".join(names[:index]))).joinpath(*names[index:])
+    return _resolved(full)
+
+
 def _windows_on_path(root: str, path: str) -> bool:
     """Whether path is root or a folder above it on root's own path, compared as the root check
     compares (in any case, either separator)."""
@@ -802,6 +833,10 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
                 continue
             if not _windows_within(real, candidate):
                 return True
+        if _windows_device_last(candidate):
+            # A reserved device name cannot be looked at: in a link's target it refuses the word,
+            # on the word's own text it ends the walk as a name that cannot be looked at does.
+            return bool(hops)
         try:
             status = os.lstat(candidate)
         except (OSError, ValueError):
@@ -909,6 +944,13 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
         if not looking:
             current = candidate
             continue
+        if _is_windows_device(part):
+            # A reserved device name cannot be looked at: in a link's target it refuses the word;
+            # on the word's own text it ends the lookups, as a name that cannot be looked at does.
+            if hops:
+                raise ValueError(_OUTSIDE)
+            current, looking = candidate, False
+            continue
         try:
             status = os.lstat(candidate)
         except (OSError, ValueError):
@@ -989,6 +1031,9 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     while parts:
         candidate = ntpath.join(current, parts.pop(0))
         _look_up(1, candidate)
+        if _windows_device_last(candidate):
+            # Met in a link's target (a path's own device names are refused on its text first).
+            return bool(hops)
         try:
             status = os.lstat(candidate)
         except (OSError, ValueError):
@@ -1065,7 +1110,7 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
     ):
         raise ValueError(_OUTSIDE)
     _count_resolve(repo_root, str(full))
-    candidate = _resolved(full)
+    candidate = _windows_resolved(full) if _WINDOWS else _resolved(full)
     if not candidate.is_relative_to(root):
         raise ValueError(_OUTSIDE)
     return candidate

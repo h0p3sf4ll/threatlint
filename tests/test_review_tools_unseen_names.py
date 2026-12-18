@@ -17,6 +17,8 @@ No row touches a device or needs long paths off: os and ntpath stand-ins record 
 
 import ntpath
 import os
+import re
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,10 +34,12 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def unseen(tmp_path) -> SimpleNamespace:
-    """top/repo, the folder, with src/a.txt and src/a.js; next to it top/out with marker.txt."""
+    """top/repo, the folder, with src/a.txt, src/a.js and the empty folder a; next to it top/out
+    with marker.txt."""
     top = tmp_path.resolve()
     repo, out = top / "repo", top / "out"
     (repo / "src").mkdir(parents=True)
+    (repo / "a").mkdir()
     out.mkdir()
     (repo / "src" / "a.txt").write_text("alpha\n", encoding="ascii")
     (repo / "src" / "a.js").write_text("let a;\n", encoding="ascii")
@@ -81,20 +85,125 @@ def _standing_in(monkeypatch, refused) -> list[tuple[str, str]]:
     return calls
 
 
+DEVICE = re.compile(r"(?:CON|NUL|PRN|AUX|COM[0-9]|LPT[0-9])(?:\.[^\\/]*)?[ .]*", re.IGNORECASE)
+
+
+def _through_a_device(text: str):
+    """The answer of the stand-ins for a path that holds a device name: never looked up, not found."""
+    if any(DEVICE.fullmatch(name) for name in re.split(r"[\\/]", text)):
+        return OSError(2, "a device name, not looked up", text, 3)
+    return None
+
+
+def _ends_in_a_device(calls: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The recorded calls whose last name is a device name: the ones Win32 opens the device for."""
+    return [
+        (name, text)
+        for name, text in calls
+        if DEVICE.fullmatch(re.split(r"[\\/]", text.rstrip("\\/"))[-1])
+    ]
+
+
 # Honest words that hold a device name in the middle and are no path: a pattern with a backslash
-# after it names nothing that exists. They run, and with the stand-ins nothing looks the device up.
+# after it names nothing that exists. They run, and nothing looks the device up.
 PATTERNS = [
     "grep 'con\\.log' src/a.txt",
     "grep -n 'nul\\b' src/a.txt",
     "grep 'aux\\sprn' src/a.txt",
+    "cat 'src\\nul\\x'",
 ]
 
 
 @pytest.mark.parametrize("command", PATTERNS)
-def test_given_a_pattern_with_a_device_name_before_a_backslash_when_validated_then_it_runs(
-    unseen, command
+def test_given_a_pattern_with_a_device_name_before_a_backslash_when_validated_then_it_runs_and_no_lookup_ends_in_the_device_name(
+    unseen, monkeypatch, command
 ):
+    calls = _standing_in(monkeypatch, _through_a_device)
     assert _verdict(unseen.repo, command) == "runs", command
+    assert _ends_in_a_device(calls) == [], command
+
+
+# A word judged as a path, an attached value, a part after a colon and a git blame file value with
+# a device name in the middle: no check looks at that name, the lookups end there as they do at a
+# name that does not exist, and the word is judged on its text (findings F-4 and SHOULD-1 of the
+# sixth reviews: the walks looked up the prefix that ends in the device name, and so did resolve()).
+THROUGH_A_DEVICE_NAME = [
+    ("cat src/COM1/../a.txt", "runs"),
+    ("cat src/CON/../a.txt", "runs"),
+    ("ls src/NUL/..", "runs"),
+    ("cat src/AUX/x/../../a.txt", "runs"),
+    ("cat src/LPT1.txt/../a.txt", "runs"),
+    ("cat con/../src/a.js", "runs"),
+    ("cat a/NUL/../src/a.js", "runs"),
+    ("cat ../repo/COM1/../src/a.txt", "runs"),
+    ("cat 'src\\COM1\\..\\a.txt'", "runs"),
+    ("grep -n a --file=src/COM1/../a.txt src/a.txt", "runs"),
+    ("grep -esrc/prn/../a.txt x src/a.js", "runs"),
+    ("grep --file=src/aux/../a.txt x src/a.js", "runs"),
+    ("git show HEAD:src/nul/../a.js", "runs"),
+    ("git log -- src/CON/../a.txt", "runs"),
+    ("git blame --contents src/COM1/../a.txt -- src/a.txt", "runs"),
+    ("cat src/nul/x", "runs"),
+    ("cat src/COM1/a.txt", "runs"),
+    ("cat missing/nul/x", "runs"),
+    ("git show HEAD:src/nul/x", "runs"),
+    ("git log -- src/con/a.txt", "runs"),
+    ("grep 'http://con.example.com/x' src/a.txt", "runs"),
+    ("grep 'https://example.com/aux/x' src/a.txt", "runs"),
+    ("cat src/NUL/../../../out/marker.txt", "outside"),
+    ("cat src/COM1/../../../out/../repo/src/a.txt", "outside"),
+    ("cat '..\\nul\\x'", "outside"),
+]
+
+
+@pytest.mark.parametrize(("command", "verdict"), THROUGH_A_DEVICE_NAME)
+def test_given_a_word_with_a_device_name_in_the_middle_when_validated_then_it_is_judged_on_its_text_and_no_lookup_ends_in_the_device_name(
+    unseen, monkeypatch, command, verdict
+):
+    calls = _standing_in(monkeypatch, _through_a_device)
+    assert _verdict(unseen.repo, command) == verdict, command
+    assert _ends_in_a_device(calls) == [], command
+
+
+@pytest.mark.parametrize("tool", ["Read", "Grep"])
+@pytest.mark.parametrize("path", ["src/nul/x", "missing/nul/x", "src/COM1/a.txt", "src/con.log/x"])
+def test_given_a_path_with_a_device_name_in_the_middle_when_read_or_grep_gets_it_then_no_lookup_ends_in_the_device_name(
+    unseen, monkeypatch, tool, path
+):
+    calls = _standing_in(monkeypatch, _through_a_device)
+    answered = SimpleNamespace(stdout="", stderr="", returncode=2)
+    monkeypatch.setattr(agent_tools, "_run_program", lambda *args, **options: answered)
+    arguments = {"file_path": path} if tool == "Read" else {"pattern": "x", "path": path}
+    agent_tools._execute_tool(str(unseen.repo), tool, arguments)
+    assert _ends_in_a_device(calls) == []
+
+
+@pytest.mark.parametrize("target", ["a\\NUL\\..\\src\\a.txt", "src\\CON\\..\\a.txt", "a\\COM1\\x"])
+@pytest.mark.parametrize(
+    "command", ["cat T", "cat T/x", "grep --file=T alpha src/a.txt", "git show HEAD:T"]
+)
+def test_given_a_link_whose_target_holds_a_device_name_in_the_middle_when_a_word_goes_through_it_then_it_gets_the_outside_refusal_and_no_lookup_ends_in_the_device_name(
+    unseen, monkeypatch, target, command
+):
+    # The link is a stand-in too: no link is made with a device name in its target.
+    planted = unseen.repo / "T"
+    planted.write_text("", encoding="ascii")
+    key = os.path.normcase(str(planted))
+    lstat, readlink = os.lstat, os.readlink
+
+    def planted_lstat(path, *args, **kwargs):
+        if os.path.normcase(os.fspath(path)) == key:
+            return SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_reparse_tag=0xA000000C)
+        return lstat(path, *args, **kwargs)
+
+    def planted_readlink(path, *args, **kwargs):
+        return target if os.path.normcase(os.fspath(path)) == key else readlink(path)
+
+    monkeypatch.setattr(os, "lstat", planted_lstat)
+    monkeypatch.setattr(os, "readlink", planted_readlink)
+    calls = _standing_in(monkeypatch, _through_a_device)
+    assert _verdict(unseen.repo, command) == "outside", (target, command)
+    assert _ends_in_a_device(calls) == [], (target, command)
 
 
 # An honest long word: a pattern longer than any name a Windows file system holds, and a missing
