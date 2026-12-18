@@ -661,6 +661,18 @@
     automaticServiceNow,
     loadFindings,
   });
+  const pullRequests = parts.createPullRequests({
+    $,
+    document,
+    confirm,
+    CustomEvent,
+    state,
+    node,
+    button,
+    can,
+    isClosed,
+    automaticServiceNow,
+  });
   const SETTINGS_CATEGORIES = Object.freeze(['general', 'integrations', 'access']);
   // The settings sections that open a category other than general. Every integration section,
   // and the aws and scanners pages the Integrations page replaced, opens integrations; a section
@@ -821,7 +833,9 @@
     );
     const list = $('management-findings');
     list.replaceChildren();
+    pullRequests.beginRender();
     if (!rows.length) {
+      pullRequests.refreshSelection();
       const empty = node('div', 'management-empty');
       empty.append(
         node(
@@ -849,6 +863,8 @@
     }
     for (const finding of rows) {
       const row = node('article', 'management-finding');
+      const pr = pullRequests.rowControls(finding);
+      if (pr) row.append(pr.checkbox);
       const info = node('div', 'management-finding-info');
       const title = node('h3');
       title.append(
@@ -897,8 +913,10 @@
         close.disabled = !can('manageFindings') || !connection || connection.enabled === false;
         row.append(close);
       }
+      if (pr) row.append(pr.open);
       list.append(row);
     }
+    pullRequests.refreshSelection();
   }
   async function syncFindings(buttonNode) {
     buttonNode.disabled = true;
@@ -1032,6 +1050,7 @@
     trackerConnections,
     openConnection,
     openTicket,
+    pullRequests,
     safeLink,
     syncFindings,
   };
@@ -1062,6 +1081,7 @@
     'createConnections',
     'createIntegrations',
     'createTicketDialogs',
+    'createPullRequests',
   ].filter(name => typeof parts[name] !== 'function');
   if (missing.length) {
     console.error(`Management did not start: ${missing.join(', ')} did not load.`);

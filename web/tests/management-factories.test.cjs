@@ -33,6 +33,7 @@ const HANDLE = [
   'trackerConnections',
   'openConnection',
   'openTicket',
+  'pullRequests',
   'safeLink',
   'syncFindings',
 ];
@@ -43,6 +44,7 @@ const PARTS = [
   'createConnections',
   'createIntegrations',
   'createManagement',
+  'createPullRequests',
   'createTicketDialogs',
 ];
 
@@ -166,7 +168,7 @@ describe('Feature: management.js registers createManagement and freezes its name
 });
 
 describe('Feature: createManagement builds the page without side effects', () => {
-  it('Scenario: Given a fake env, when createManagement is called, then no request is sent, the AVIT form is not cloned, and the handle exposes boot and the fourteen names the pull tests read', () => {
+  it('Scenario: Given a fake env, when createManagement is called, then no request is sent, the AVIT form is not cloned, and the handle exposes boot and the fifteen names the pull tests read', () => {
     const requests = [];
     const page = pageDocument();
     const window = { ThreatlintProfile: profileWith(requests) };
@@ -494,6 +496,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
     'management-connections.js': 'createConnections',
     'management-integrations.js': 'createIntegrations',
     'management-tickets.js': 'createTicketDialogs',
+    'management-pull-requests.js': 'createPullRequests',
   };
   const parts = managementScripts().filter(name => name !== 'management.js');
 
@@ -622,6 +625,7 @@ describe('Feature: a part whose factory throws while it is built', () => {
     'createTicketDialogs',
     'createConnections',
     'createIntegrations',
+    'createPullRequests',
   ]) {
     it(`Scenario: Given ${name} throws when built, when management.js runs with a ready profile, then nothing rejects, one console error carries the error, nothing is requested, no document listener is added, the AVIT form is not cloned, Refresh is not wired and the Management view shows the fixed sentence in place of its content`, async () => {
       const requests = [];
@@ -757,7 +761,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 4);
+    assert.equal(parts.length, 5);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 
@@ -831,6 +835,27 @@ describe('Feature: createIntegrations owns the Integrations rows and the connect
       'integrationConnected',
     ]);
     assert.deepEqual(calls, Array(2).fill('$'));
+    assert.deepEqual(listeners, []);
+  });
+});
+
+describe('Feature: createPullRequests owns Open pull request and the inbox selection bar', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its three bar controls to wire them, sends nothing, adds no document listener and returns what the page and the pull-request tests call', () => {
+    const { part, calls, listeners } = construct(
+      'createPullRequests',
+      { state: { connections: [] } },
+      ['$', 'confirm', 'node', 'button', 'can', 'isClosed', 'automaticServiceNow'],
+    );
+    assert.deepEqual(Object.keys(part), [
+      'scmConnected',
+      'eligible',
+      'rowControls',
+      'beginRender',
+      'refreshSelection',
+      'openPullRequests',
+      'selected',
+    ]);
+    assert.deepEqual(calls, Array(3).fill('$'));
     assert.deepEqual(listeners, []);
   });
 });

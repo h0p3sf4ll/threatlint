@@ -47,6 +47,7 @@
     <script src="/management-connections.js" defer></script>
     <script src="/management-integrations.js" defer></script>
     <script src="/management-tickets.js" defer></script>
+    <script src="/management-pull-requests.js" defer></script>
     <script src="/management.js" defer></script>
     <script src="/aws-sign-in.js" defer></script>
     <script src="/shared-library.js" defer></script>
@@ -3681,6 +3682,40 @@
             </div>
             <p class="field-note subtle" id="management-sync-status" aria-live="polite"></p>
             <p class="form-error" id="management-findings-error" role="alert"></p>
+            <div
+              id="management-pr-selection"
+              class="management-pull-selection"
+              aria-label="Open pull requests"
+              role="group"
+              hidden
+            >
+              <span class="small subtle" id="management-pr-selection-status" aria-live="polite"
+                >Select open AVITs to open pull requests for their proposed fixes.</span
+              >
+              <div class="management-actions">
+                <button
+                  id="management-pr-select-all"
+                  class="button secondary small-button"
+                  type="button"
+                >
+                  Select all AVITs</button
+                ><button
+                  id="management-pr-clear"
+                  class="button secondary small-button"
+                  type="button"
+                  disabled
+                >
+                  Clear selection</button
+                ><button
+                  id="management-pr-open"
+                  class="button primary small-button"
+                  type="button"
+                  disabled
+                >
+                  Open pull request
+                </button>
+              </div>
+            </div>
             <div id="management-findings" class="management-findings" aria-live="polite"></div>
           </section>
         </section>
