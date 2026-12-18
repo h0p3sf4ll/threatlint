@@ -371,6 +371,92 @@ describe('Feature: on Windows the last name of a word is judged also with .exe',
   );
 });
 
+describe('Feature: on Windows the last name of a word is judged also with .lnk', () => {
+  it(
+    'Scenario: Given Fl.lnk, a symbolic link out of the folder, and no name Fl, when Bash runs ' +
+      'each program that opens a word with Fl (as a word, as the value of grep --file= and -f, ' +
+      "after git log --, as the part after a colon of git show and as git blame's --contents " +
+      'file), then each gets the refusal of a link that escapes: an MSYS2 program opens ' +
+      'name.lnk for a missing name when it is a symbolic link',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const command of programsWith('Fl'))
+        assert.equal(await verdict(made.repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the links out of the folder Fl.lnk, src/Gl.lnk, Z.exe.lnk, W.lnk.lnk, ' +
+      "Fv..lnk, 'Fw .lnk', the mapped name of Um:x with .lnk and Xfl.lnk (to a folder), and the " +
+      'links Tl to Fl, Tzl to Z.exe and Tv to Fv., when Bash runs cat with ./Fl, FL, fl, ' +
+      "src/../Fl, the folder's full path and Fl, src/Gl, 'src\\Gl', Z.exe, W.lnk, Fv., 'Fw ', " +
+      'Um:x, Tl, Tzl and Tv, and ls with Xfl and XFL, then each gets the refusal of a link that ' +
+      'escapes: the program adds .lnk to the last name as it writes it, in any case, a dot or ' +
+      "a space at its end kept, also to a name that ends in .exe or .lnk and to a link's target",
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      const words = ['./Fl', 'FL', 'fl', 'src/../Fl', `${made.repo}\\Fl`, 'src/Gl', 'src\\Gl'];
+      for (const word of [...words, 'Z.exe', 'W.lnk', 'Fv.', 'Fw ', 'Um:x', 'Tl', 'Tzl', 'Tv'])
+        assert.equal(await verdict(made.repo, `cat '${word}'`), 'escapes', word);
+      for (const word of ['Xfl', 'XFL'])
+        assert.equal(await verdict(made.repo, `ls ${word}`), 'escapes', word);
+    },
+  );
+
+  it(
+    'Scenario: Given cat with a word whose last name is missing (missing.txt, src/none, and ' +
+      'Fl, where Fl.lnk leads out of the folder), when Bash checks each with every file-system ' +
+      'call recorded, then name.lnk is looked up with lstat, which follows no link, every call ' +
+      'is on a path in the folder or on the folder\u2019s own path, and nothing follows Fl.lnk',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const word of ['missing.txt', 'src/none', 'Fl']) {
+        const { tools } = loadToolsWithFakeExecFile();
+        const { calls } = await recorded(() =>
+          tools.executeTool('Bash', { command: `cat ${word}` }, made.repo),
+        );
+        const twin = path.join(made.repo, `${word}.lnk`).toLowerCase();
+        const onTwin = calls.filter(call => call.file.toLowerCase() === twin);
+        assert.ok(onTwin.length >= 1, `${word}: name.lnk is not looked up`);
+        if (word === 'Fl')
+          assert.deepEqual([...new Set(onTwin.map(call => call.name))].sort(), [
+            'lstatSync',
+            'readlinkSync',
+          ]);
+        assert.deepEqual(
+          calls.filter(call => !within(made.repo, call.file) && !within(call.file, made.repo)),
+          [],
+          word,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given FX.lnk, a link out of the folder to a name X that is missing, a file, a ' +
+      'folder or a link, when Bash checks cat FX, then the verdict is the refusal of a link ' +
+      'that escapes and the count is the same whatever X is',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      const seen = KINDS.map(kind => {
+        plant(`..\\out\\${kind}`, path.join(made.repo, `F${kind}.lnk`), 'file');
+        const { verdict: refusal, used } = judged(made.repo, [`F${kind}`]);
+        return { refusal, used };
+      });
+      assert.deepEqual([...new Set(seen.map(row => row.refusal))], ['escapes']);
+      assert.equal(new Set(seen.map(row => row.used.toFixed(6))).size, 1, JSON.stringify(seen));
+    },
+  );
+});
+
 describe('Feature: on Windows a word that leaves the folder to a name that is only there with .exe', () => {
   it(
     'Scenario: Given om.exe, a file beside the repository, and no name om there, when Bash runs ' +

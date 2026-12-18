@@ -72,7 +72,7 @@ function inside(root, candidate) {
  * colon that a check reads, and of a path it looks up, count one more, since reading every tail of
  * a long short-option cluster took seconds before any lookup. The honest commands of the review
  * corpus make at most 150, and at most 205 on Windows, where a walk that ends at a missing last
- * name asks that name with .exe too (exeTwin). A command that needs more is refused with the
+ * name asks that name with .exe and with .lnk too (triedNames). A command that needs more is refused with the
  * outside refusal before the lookup that would pass the bound, so no check is cut short and no
  * command runs unchecked. agent_tools.py _PATH_LOOKUP_LIMIT is the same.
  *
@@ -81,7 +81,7 @@ function inside(root, candidate) {
  * the first name outside the root of a word without '/' that leaves the root on its own text, with
  * one lstat, counted whatever it answers (looksLikePath), and nothing beyond it; where the word has
  * two readings (windowsReadings), that name in each; and where that name is the word's last and
- * is missing, the same name with .exe, which an MSYS2 program opens for it (exeTwin).
+ * is missing, the same name with .exe, which an MSYS2 program opens for it (triedNames).
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -588,15 +588,26 @@ function isCommandSafe(command) {
 }
 
 /**
- * The name a program built on the MSYS2 runtime opens when the last name of a path does not exist:
- * the name with .exe, or none for a name that ends in .exe or .lnk in any case. Measured with Git
- * for Windows 2.50.1 (cat, head, tail, wc, cut, grep and its --file=, sort, uniq, stat, file,
- * find): the name is kept as the program writes it (Fx.txt opens Fx.txt.exe, Fd. opens Fd..exe, a
- * mapped name its mapped name with .exe) and found in any case; only a file is opened so, or a
- * link to one, never a folder; only for the last name of a word, and of a link's target after the
- * link is followed (K -> Fe opens Fe.exe). .lnk, .com and .bat are not tried.
+ * The names a program built on the MSYS2 runtime tries when the last name of a path does not
+ * exist, in the order it tries them: the name with .exe (not for a name that ends in .exe or .lnk
+ * in any case), then the name with .lnk. Measured with Git for Windows 2.50.1 (cat, head, tail,
+ * wc, cut, grep and its --file= and --exclude-from=, ls, sort, uniq, stat, file, find): the name
+ * is kept as the program writes it, a dot or a space at its end included (Fx.txt opens
+ * Fx.txt.exe, Fd. opens Fd..exe, Fv. opens Fv..lnk, 'Fw ' opens 'Fw .lnk', a mapped name its
+ * mapped name with either), and found in any case; a name that ends in .exe or .lnk is tried with
+ * .lnk alone (Z.exe opens Z.exe.lnk, W.lnk opens W.lnk.lnk, never X.exe.lnk for X); the same for
+ * the last name of a link's target after the link is followed (K -> Fe opens Fe.exe, T -> Fl
+ * opens Fl.lnk). name.exe is opened when it is a file or a link to one, never a folder. name.lnk
+ * is opened only when it is a symbolic link made as a link to a file, whatever it leads to: a
+ * file, or a folder, which ls then lists; a plain file named so is not opened, nor is a folder,
+ * a junction or a symbolic link made as a link to a folder. (A shortcut file with the read-only
+ * attribute is opened as a link too: no checkout sets that attribute, and the checks do not read
+ * it.) .com, .bat and .cmd are not tried.
  */
-const exeTwin = file => (/\.(?:exe|lnk)$/i.test(file) ? undefined : `${file}.exe`);
+function triedNames(file) {
+  const lnk = `${file}.lnk`;
+  return /\.(?:exe|lnk)$/i.test(file) ? [lnk] : [`${file}.exe`, lnk];
+}
 
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a URL
 // passes the checks below whenever it stays inside the root. Its existence is not asked: it is a
@@ -620,8 +631,9 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined
     budget && process.platform === 'win32' ? firstOutsideName(repoPath, file) : undefined;
   if (outside === undefined) return exists(budget, file, repoPath);
   // Where that name is the word's last, an MSYS2 program opens it with .exe when it is missing
-  // (exeTwin): that name counts too, whatever is there, and is asked only then.
-  const twin = outside === file ? exeTwin(outside) : undefined;
+  // (triedNames): that name counts too, whatever is there, and is asked only then.
+  const twin =
+    outside === file ? triedNames(outside).find(name => /\.exe$/i.test(name)) : undefined;
   lookUp(budget, 1, outside);
   if (twin) lookUp(budget, 1, twin);
   // A reserved device name is never the last name of a lookup: it counts as there, unasked.
@@ -816,12 +828,15 @@ const notOpenedBySystem = error => error?.code === 'EACCES' || error?.code === '
  * that ends above the root is refused as one that meets a name outside it. A drive-relative target
  * is refused there unwalked.
  *
- * With a budget, where the last name of the walk does not exist, the walk looks at that name with
- * .exe instead (exeTwin), which an MSYS2 program opens for it: one more lookup, of a name in the
- * root, and a link there is followed as the name's own, so Fe.exe -> ..\marker.txt refuses cat Fe
- * and cat K with K -> Fe. A file or a folder there ends the walk as before. The walk cannot tell a
- * link to a folder, which no program opens so, from a link to a file without following it, so it
- * walks both. It is asked in every reading of a word the walk is given, also the one Win32 gives.
+ * With a budget, where the last name of the walk does not exist, the walk looks at the names an
+ * MSYS2 program tries for it (triedNames: the name with .exe, then with .lnk): one more lookup
+ * each, of a name in the root, and a link there is walked as the name's own, so Fe.exe ->
+ * ..\marker.txt refuses cat Fe and cat K with K -> Fe, and Fl.lnk -> ..\marker.txt refuses cat
+ * Fl. A file or a folder there is no link and is passed by. The walk cannot tell a link the
+ * program opens from one it does not (name.exe a link to a folder, name.lnk a junction or made as
+ * a link to a folder) without following it, nor whether the program gets as far as name.lnk, so
+ * it walks every link under a tried name. They are asked in every reading of a word the walk is
+ * given, also the one Win32 gives.
  *
  * A name the walk cannot look at because the system opens it for no Win32 program
  * (notOpenedBySystem) counts as a link that leaves the root, with or without a budget.
@@ -865,36 +880,38 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     // none is (holdsDeviceName). A folder that is not in the root is never listed: without a
     // budget the walk can stand in one (Read and Grep), and the path is refused there unlisted.
     if (isWindowsDevice(part)) return !inside(root, current) || holdsDeviceName(budget, current);
-    let link = next;
     let stats;
     try {
       stats = fs.lstatSync(next);
     } catch (error) {
       if (notOpenedBySystem(error)) return true;
-      // The last name of the walk, missing: the name.exe a program opens for it (exeTwin).
-      link = budget && !parts.length ? exeTwin(next) : undefined;
-      if (!link) return false;
-      lookUp(budget, 1, link);
-      try {
-        stats = fs.lstatSync(link);
-      } catch (twinError) {
-        return notOpenedBySystem(twinError);
-      }
-      if (!stats.isSymbolicLink()) return false;
+      // The last name of the walk, missing: the names a program tries for it (triedNames), each
+      // walked as the name's own where it is a link.
+      if (!budget || parts.length) return false;
+      return triedNames(part).some(tried => {
+        const twin = path.join(current, tried);
+        lookUp(budget, 1, twin);
+        try {
+          if (!fs.lstatSync(twin).isSymbolicLink()) return false;
+        } catch (twinError) {
+          return notOpenedBySystem(twinError);
+        }
+        return shareWalk(root, current, [tried], hops, budget, asTheNamesLead);
+      });
     }
     if (!stats.isSymbolicLink()) {
       current = next;
       continue;
     }
-    lookUp(budget, 1, link);
+    lookUp(budget, 1, next);
     let target;
     try {
-      target = fs.readlinkSync(link).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+      target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
     } catch {
       return false;
     }
     hops += 1;
-    leftByLink ||= inside(root, link);
+    leftByLink ||= inside(root, next);
     if (hops > WINDOWS_LINK_HOPS || windowsReading(current, target) === null) return true;
     const read = throughRootSpelling(budget, root, target);
     const drive = WINDOWS_DRIVE.test(read) ? read.slice(0, 2) : '';
