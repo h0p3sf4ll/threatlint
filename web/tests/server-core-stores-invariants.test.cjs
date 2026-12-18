@@ -15,12 +15,11 @@ const { createAccessControl } = require('../lib/rbac.cjs');
 const { createCompanies } = require('../lib/companies.cjs');
 const { createOrganizationService } = require('../lib/organization-service.cjs');
 const { profileEnvironment } = require('../lib/profile-workers.cjs');
-const { FIELDS } = require('../lib/aws-parameters.cjs');
 
 const ISSUER = 'https://tenant.auth0.test/';
 const COMPANY = { slug: 'acme-team', name: 'Acme', organizationId: 'org_Acme123' };
 const PROFILE_WORKERS = require.resolve('../lib/profile-workers.cjs');
-const AWS_PARAMETERS = require.resolve('../lib/aws-parameters.cjs');
+const AWS_LOGIN = require.resolve('../lib/aws-login.cjs');
 // A store's temporary file is "<store file>.<random UUID>.tmp".
 const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
@@ -451,16 +450,6 @@ describe('Feature: the worker token never appears in command arguments or saved 
 describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
   const PID = 424242;
 
-  function settings() {
-    const parameters = Object.fromEntries(FIELDS.map(field => [field.key, '']));
-    return {
-      profile: 'fixture',
-      region: 'us-east-2',
-      autoLoad: false,
-      parameters: { ...parameters, OPENAI_API_KEY: '/fixture/key' },
-    };
-  }
-
   /**
    * Starts a sign-in as if on `platform` and ends it with `end` ('cancel' or 'close'). The module's
    * own spawn and process.kill are recording fakes, so nothing real is started or signalled. By
@@ -497,18 +486,15 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
       if (taskkillFails) setImmediate(() => taskkill.emit('error', new Error('spawn ENOENT')));
       return taskkill;
     };
-    const { createAwsParameters } = loadWithChildProcess(AWS_PARAMETERS, { spawn });
-    const manager = createAwsParameters({
-      directory,
+    const { createAwsLogin } = loadWithChildProcess(AWS_LOGIN, { spawn });
+    const manager = createAwsLogin({
       env: { SystemRoot: 'C:\\Windows' },
       python: 'python-fixture',
       pythonPath: directory,
       cli: async () => ({ code: 1, stdout: '' }),
-      readParameters: async () => ({}),
       ...(standIn ? { spawnImpl: startSignIn } : {}),
     });
     t.after(() => manager.close());
-    manager.save(settings());
     const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
     const realKill = process.kill;
     Object.defineProperty(process, 'platform', { ...platformDescriptor, value: platform });
@@ -518,7 +504,7 @@ describe('Feature: cancelling AWS sign-in stops the whole process tree', () => {
       return true;
     };
     try {
-      manager.login({});
+      manager.login({ profile: 'fixture' });
       if (end === 'close') manager.close();
       else manager.cancel();
       // A failed taskkill reports its error on the next turn; wait for it while the fakes hold.

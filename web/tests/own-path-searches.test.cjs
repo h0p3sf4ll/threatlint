@@ -366,37 +366,23 @@ describe('Feature: python() names an interpreter the spawn starts without a PATH
   });
 
   it('Scenario: Given PATH with only a "." entry and a python beside the process, when AWS sign-in starts twice, then each start fails with the not-found error and none is left in progress', async t => {
-    const os = require('node:os');
-    const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-own-path-aws-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const { createAwsLogin } = require('../lib/aws-login.cjs');
     const starts = [];
-    const manager = createAwsParameters({
-      directory,
+    const manager = createAwsLogin({
       env: { ...process.env },
       cli: async () => ({ code: 0, stdout: '{}' }),
       spawnImpl: file => {
         starts.push(file);
         return closingChild();
       },
-      readParameters: async () => ({}),
     });
     t.after(() => manager.close());
-    manager.save({
-      profile: 'fixture',
-      region: 'us-east-2',
-      autoLoad: false,
-      parameters: {
-        ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
-        OPENAI_API_KEY: '/fixture/key',
-      },
-    });
     onlyBeside(t, WINDOWS ? 'python.exe' : 'python3');
     t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: '0\n' }));
     const errors = await withSearchPath('.', () =>
       [1, 2].map(() => {
         try {
-          manager.login();
+          manager.login({ profile: 'fixture' });
           return null;
         } catch (error) {
           return error;

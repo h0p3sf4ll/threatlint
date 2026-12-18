@@ -101,33 +101,18 @@ describe('Feature: the interpreter stub reaches each call-time reader', () => {
 
   it('Scenario: Given python() is replaced and no interpreter is configured, when AWS sign-in starts, then the replacement is the executable', async t => {
     t.mock.method(launcher, 'python', () => 'stub-python');
-    const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-seam-aws-'));
+    const { createAwsLogin } = require('../lib/aws-login.cjs');
     let spawned;
-    const manager = createAwsParameters({
-      directory,
+    const manager = createAwsLogin({
       env: {},
       cli: async () => ({ code: 0, stdout: '{}' }),
       spawnImpl: (executable, args) => {
         spawned = { executable, args };
         return fakeChild();
       },
-      readParameters: async () => ({}),
     });
-    t.after(() => {
-      manager.close();
-      fs.rmSync(directory, { recursive: true, force: true });
-    });
-    manager.save({
-      profile: 'fixture',
-      region: 'us-east-2',
-      autoLoad: false,
-      parameters: {
-        ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
-        OPENAI_API_KEY: '/fixture/key',
-      },
-    });
-    manager.login();
+    t.after(() => manager.close());
+    manager.login({ profile: 'fixture' });
     assert.equal(spawned.executable, 'stub-python');
     assert.deepEqual(spawned.args.slice(0, 4), [
       '-P',

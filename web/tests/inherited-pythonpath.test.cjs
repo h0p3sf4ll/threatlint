@@ -302,7 +302,7 @@ const NAMES_PYTHONPATH = Object.freeze({
   'web/lib/program-search.cjs': 'the rule: keeps only absolute entries in process.env at load',
   'web/lib/python-cli.cjs':
     "the Workbench's Python children: the package folder, then absolute entries",
-  'web/lib/aws-parameters.cjs': 'AWS sign-in child: childPythonPath',
+  'web/lib/aws-login.cjs': 'AWS sign-in child: childPythonPath',
   'web/lib/report-writer.cjs': 'PDF converter: absolutePythonPath',
   'web/lib/routes/sidekick.cjs': 'Sidekick CLI child: childPythonPath',
   'web/lib/runtime-sandbox.cjs': 'runtime sandbox bridge child: childPythonPath',

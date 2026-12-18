@@ -196,13 +196,11 @@ function createWorkbench(options = {}) {
     build: buildInfo(),
     integrations: options.integrations,
   });
-  const awsParameters = require('./lib/aws-parameters.cjs').registerAwsParameterRoutes(
+  // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs).
+  const awsLogin = require('./lib/aws-login.cjs').registerAwsLoginRoutes(
     app,
-    options.integrations?.awsParameters || {},
+    options.integrations?.awsLogin || {},
   );
-  server.once('listening', () => {
-    if (awsParameters.autoLoad()) void awsParameters.pull().catch(() => {});
-  });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
@@ -390,7 +388,7 @@ function createWorkbench(options = {}) {
   });
 
   async function close() {
-    awsParameters.close();
+    awsLogin.close();
     pipeline.abortAll();
     const avitClosing = avitRuns.close();
     unsubscribe();
