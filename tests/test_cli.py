@@ -37,7 +37,7 @@ EXPECTED_MODES = {
     "dependency-audit": "appsec-dependency-auditor",
     "api-security": "appsec-api-security-reviewer",
     "auth-review": "appsec-auth-reviewer",
-    "fp-review": "appsec-fp-reviewer",
+    "fp-review": "appsec-findings-reviewer",
     "compliance-check": "appsec-compliance-checker",
     "attack-tree": "appsec-attack-tree",
     "red-team": "appsec-red-team",
@@ -54,6 +54,7 @@ EXPECTED_MODES = {
     "detect-xshell": "appsec-xshell-detector",
     "chain-findings": "appsec-chain-analyst",
     "architecture-review": "appsec-architecture-reviewer",
+    "vulnerability-scan": "appsec-vulnerability-scanner",
 }
 
 

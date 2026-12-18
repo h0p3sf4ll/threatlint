@@ -4,7 +4,7 @@
  *
  * Three safety nets, all over the prompt the Workbench composes (AGENTS[id].systemPrompt):
  *
- * 1. A structural contract: each of the 25 agents names its finding-ID prefix, a Tier 1 heading,
+ * 1. A structural contract: each of the 26 agents names its finding-ID prefix, a Tier 1 heading,
  *    NOT RUN, a read-only clause, a zero-findings clause and the untrusted-evidence clause. What an
  *    agent lacks today is listed in EXCEPTIONS; nothing else may be missing.
  * 2. A requirement ledger (tests/fixtures/agent-ledger.json): every sentence of the composed prompt
@@ -268,7 +268,7 @@ const INITIALS = {
   'appsec-cicd-auditor': 'CI',
   'appsec-api-security-reviewer': 'AR',
   'appsec-auth-reviewer': 'AU',
-  'appsec-fp-reviewer': 'FR',
+  'appsec-findings-reviewer': 'FR',
   'appsec-compliance-checker': 'CC',
   'appsec-attack-tree': 'AT',
   'appsec-red-team': 'RT',
@@ -285,6 +285,7 @@ const INITIALS = {
   'appsec-chain-analyst': 'FC',
   'appsec-xshell-detector': 'TS',
   'appsec-architecture-reviewer': 'SA',
+  'appsec-vulnerability-scanner': 'VS',
 };
 const IDS = Object.keys(INITIALS);
 
@@ -345,7 +346,7 @@ const EXCEPTIONS = [
   ['zero-findings', 'appsec-cicd-auditor', ROLE_ONLY],
   ['zero-findings', 'appsec-api-security-reviewer', ROLE_ONLY],
   ['zero-findings', 'appsec-auth-reviewer', ROLE_ONLY],
-  ['zero-findings', 'appsec-fp-reviewer', ROLE_ONLY],
+  ['zero-findings', 'appsec-findings-reviewer', ROLE_ONLY],
   ['zero-findings', 'appsec-compliance-checker', ROLE_ONLY],
   ['zero-findings', 'appsec-attack-tree', ROLE_ONLY],
   ['zero-findings', 'appsec-red-team', ROLE_ONLY],
@@ -387,10 +388,10 @@ function layerText(id, layer) {
 
 describe('Feature: every agent carries the structural clauses of a ThreatLint report', () => {
   it(
-    'Scenario: Given the agent registry, when it is loaded, then it holds exactly the 25 agents ' +
+    'Scenario: Given the agent registry, when it is loaded, then it holds exactly the 26 agents ' +
       'and each has its own finding-ID initials',
     () => {
-      assert.equal(IDS.length, 25);
+      assert.equal(IDS.length, 26);
       assert.deepEqual(Object.keys(AGENTS).sort(), [...IDS].sort());
       const loaded = Object.fromEntries(IDS.map(id => [id, AGENTS[id].initials]));
       assert.deepEqual(loaded, INITIALS);
@@ -552,7 +553,7 @@ describe('Feature: no recorded requirement disappears from a composed agent prom
   });
 
   it(
-    'Scenario: Given the golden, when it is read, then it covers exactly the 25 agents under the ' +
+    'Scenario: Given the golden, when it is read, then it covers exactly the 26 agents under the ' +
       'rule and notes written in this file',
     { skip: REWRITTEN },
     () => {

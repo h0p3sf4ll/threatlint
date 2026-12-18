@@ -185,7 +185,7 @@ agents = [
     ("CI/CD Auditor", "Injection · Pinning · Perms", NAVY),
     ("API Security", "OWASP API Top 10 (2023)", NAVY),
     ("Auth Reviewer", "OAuth · JWT · RBAC · MFA", NAVY),
-    ("FP Reviewer", "Triage + Semgrep tuning", NAVY),
+    ("Findings Reviewer", "Triage + Semgrep tuning", NAVY),
     ("Compliance", "ASVS · PCI · HIPAA · SOC 2", AMBER),
     ("Attack Tree", "AND/OR · Bypass · Leaf rank", AMBER),
     ("Red Team", "5 ATT&CK kill chains + IoCs", AMBER),

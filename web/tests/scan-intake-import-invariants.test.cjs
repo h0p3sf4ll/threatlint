@@ -240,7 +240,7 @@ describe('Feature: model code excerpts in the report', () => {
       assert.match(markdown, /^\*\*Proposed fixed code\*\*: PROPOSED — NOT APPLIED$/m);
       assert.match(markdown, /^~ ~ ~ ~$/m);
       assert.doesNotMatch(markdown, /hunter2hunter2/);
-      const reread = parseReport(markdown, 'appsec-fp-reviewer').findings;
+      const reread = parseReport(markdown, 'appsec-findings-reviewer').findings;
       assert.deepEqual(
         reread.map(finding => finding.id),
         ['FR-001', 'FR-002'],

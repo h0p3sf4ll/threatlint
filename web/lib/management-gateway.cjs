@@ -87,6 +87,8 @@ function registerGatewayManagement(
     scopeDirectory,
     documents,
     integrations,
+    // Tenants share this process, so a self-hosted tracker on a private network needs the operator's opt-in.
+    allowPrivateHosts: false,
     actor: req => userForRequest(req).id,
     serviceNowSource: req =>
       workerCall(workers, userForRequest(req), '/internal/management/servicenow/source'),

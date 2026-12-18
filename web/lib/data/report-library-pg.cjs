@@ -14,6 +14,7 @@
 const crypto = require('node:crypto');
 const { HttpError } = require('../http.cjs');
 const model = require('./library-model.cjs');
+const { agentIdsMatching, canonicalAgentId } = require('../agents.cjs');
 
 /** Rows per multi-row INSERT of findings: 17 parameters each (plus 4 shared) stays far below PostgreSQL's 65535. */
 const FINDING_BATCH = 500;
@@ -89,7 +90,8 @@ function recordOf(row) {
     id: row.id,
     ownerId: row.owner_id,
     ownerName: row.owner_name,
-    agentId: row.agent_id,
+    // A row stored under a retired agent id reads as the current agent; the row is not rewritten.
+    agentId: canonicalAgentId(row.agent_id),
     label: row.label,
     title: row.title,
     sourceKind: row.source_kind,
@@ -153,7 +155,8 @@ function reportConditions(params, filters, viewerId) {
   const where = ['r.scope = $1', 'r.deleted_at IS NULL'];
   if (filters.mine) where.push(`r.owner_id = ${params.add(viewerId)}`);
   if (filters.source) where.push(`r.source_kind = ${params.add(filters.source)}`);
-  if (filters.agent) where.push(`r.agent_id = ${params.add(filters.agent)}`);
+  // Rows stored under a retired id of the agent match too.
+  if (filters.agent) where.push(`r.agent_id = ANY(${params.add(agentIdsMatching(filters.agent))})`);
   if (filters.q) {
     const q = params.add(filters.q);
     where.push(

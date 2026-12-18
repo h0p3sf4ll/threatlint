@@ -1198,4 +1198,9 @@ function createSourceManagers(options = {}) {
   });
 }
 
-module.exports = { createSourceManagers, SOURCE_MANAGER_CAPABILITIES };
+module.exports = {
+  createSourceManagers,
+  SOURCE_MANAGER_CAPABILITIES,
+  publicAddress,
+  reservedAddress,
+};

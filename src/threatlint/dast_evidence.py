@@ -181,7 +181,7 @@ def evidence_markdown(state: dict) -> str:
 
 
 def review_request(state: dict) -> str:
-    """The FP reviewer's input: what to decide, the exact report lines, the evidence, and where the source is."""
+    """The findings reviewer's input: what to decide, the exact report lines, the evidence, and where the source is."""
     finding = state["finding"]
     location = f"{finding['method']} {finding['path']}" + (
         f" ({finding['parameter']})" if finding.get("parameter") else ""

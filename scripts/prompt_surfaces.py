@@ -1051,7 +1051,7 @@ def _http_parts(provider: str, call: dict, inputs: dict[str, str]) -> Rendered:
 
 # ── The DAST review step (threatlint avit dast --step review), captured at the HTTP opener ──────
 
-DAST_AGENT = "appsec-fp-reviewer"
+DAST_AGENT = "appsec-findings-reviewer"
 DAST_AVIT = "AVIT0000000000001"
 # Each case is a review runner: the provider it resolves to and the module whose opener sends it.
 # "hostile" sends evidence that tries to break out of its framing (see _hostile_dast_state).

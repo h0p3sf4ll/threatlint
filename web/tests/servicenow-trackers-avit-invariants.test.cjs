@@ -775,14 +775,14 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
     fs.writeFileSync(mdPath, markdown);
     const report = {
       id: REPORT_ID,
-      agentId: 'appsec-fp-reviewer',
+      agentId: 'appsec-findings-reviewer',
       label: 'Fixture',
       mdPath,
       source: {},
     };
     const reports = {
       find: id => (id === REPORT_ID ? { report, session: {} } : null),
-      read: () => parseReport(markdown, 'appsec-fp-reviewer'),
+      read: () => parseReport(markdown, 'appsec-findings-reviewer'),
     };
     const { app, call } = fakeApp();
     registerTriageRoutes(app, { reports, integrations: {} });

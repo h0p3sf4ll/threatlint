@@ -221,7 +221,11 @@ test('scanner reviews share the bounded job lifecycle and preserve actual report
         send({
           type: 'scanner_item',
           stage: 'reported',
-          report: { id: 'report', sessionId: 'scanner-session', agentId: 'appsec-fp-reviewer' },
+          report: {
+            id: 'report',
+            sessionId: 'scanner-session',
+            agentId: 'appsec-findings-reviewer',
+          },
         });
         send({ type: 'scanner_batch_complete', cancelled: false });
       },

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ServiceNow for the Workbench: AVIT import for the FP reviewer, metrics, Insights counts and pages,
+ * ServiceNow for the Workbench: AVIT import for the findings reviewer, metrics, Insights counts and pages,
  * review attachment, resolve and close. Mirrors src/threatlint/servicenow.py so the CLI and
  * Workbench produce the same findings artifact. Credentials arrive per run from the UI (session
  * memory) or the local AWS CLI and are never stored.
@@ -12,7 +12,7 @@
  * - servicenow-records.cjs: AVIT numbers, field values, reference links, report file names
  * - servicenow-client.cjs: the HTTP request and the client-credentials token
  * - servicenow-credentials.cjs: instance URL, client ID and secret, Parameter Store references
- * - servicenow-avit-import.cjs: the findings artifact for the FP reviewer
+ * - servicenow-avit-import.cjs: the findings artifact for the findings reviewer
  * - servicenow-metrics.cjs: the scoped metrics sync
  * - servicenow-queries.cjs: aggregate counts, Issue Management pages, type-ahead values
  * - servicenow-attachments.cjs: report replacement and review-ticket attachment (no field changes)
@@ -33,7 +33,7 @@ const METRICS_CREATION_LAG_MS = 60_000;
 const AVIT_PATTERN = /^AVIT\d{7,15}$/;
 
 // Agents whose proposals are validated with Semgrep CLI.
-const SEMGREP_AGENTS = new Set(['appsec-fp-reviewer']);
+const SEMGREP_AGENTS = new Set(['appsec-findings-reviewer']);
 const SEMGREP_INSTALL =
   'Install Semgrep CLI before running the Finding Review agent: `python3 -m pip install semgrep` (or `brew install semgrep`), confirm with `semgrep --version`, then retry.';
 

@@ -102,8 +102,8 @@
       "sha256": "b10a8e460122a2fdc75b3706f7facf25210e042afb6b3a084382629ceb3caa5c"
     },
     "src/threatlint/data/commands/fp-review.md": {
-      "bytes": 4897,
-      "sha256": "6857065412741cddc0f73f85d36cec2a23ca2231c25a6043220eea76c92df6bf"
+      "bytes": 5256,
+      "sha256": "d1838744d58498eace077f296670c7d64395f7e04a561b95fc70e8ba4f55b1ce"
     },
     "src/threatlint/data/commands/iac-review-local.md": {
       "bytes": 1798,
@@ -134,8 +134,8 @@
       "sha256": "1065599f5ff25cff897df25987501f701622ec90bf8eed5ed08d05d6be2fec1c"
     },
     "src/threatlint/data/commands/runtime-review.md": {
-      "bytes": 1293,
-      "sha256": "257f38262576d1ada94583665b22a1e08e221ba5a35d2c39cfb102df1b1271ec"
+      "bytes": 1609,
+      "sha256": "d8f07ade9b8f3f54eb05fd6d138b007e85de5a1ec53be49938ba8978f6136734"
     },
     "src/threatlint/data/commands/secrets-scan-local.md": {
       "bytes": 1810,
@@ -193,9 +193,17 @@
       "bytes": 3291,
       "sha256": "fb39359681c4349c43e8d3ec1e26544e4755fb7e2f3bc53294de2a8e830e3f8a"
     },
+    "src/threatlint/data/commands/vulnerability-scan-local.md": {
+      "bytes": 1738,
+      "sha256": "fa5f6b81f77f29f0298ef3ce5576b6387f0fb9e97d4a0a456e57bd8052f692a2"
+    },
+    "src/threatlint/data/commands/vulnerability-scan.md": {
+      "bytes": 2373,
+      "sha256": "1201f9464e8d2f6d93d883239b82d14db7cba5cd4c8b286d621461a2966424ab"
+    },
     ".agents/skills/source-command-fp-review/SKILL.md": {
-      "bytes": 4940,
-      "sha256": "6673a0ee1cc1f0040fb95a4e6f8c64d69bc47344f9171649790992233bdb70e9"
+      "bytes": 5269,
+      "sha256": "dd32a3b2871b173c757b20871a4eb70d8be611fe65a0e55998e271ce6e0ae8b5"
     }
   }
 }

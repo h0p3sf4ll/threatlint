@@ -192,6 +192,8 @@ const RECORDED = {
     'stored in panels, whose only use sets hidden',
   'form#scanimport-form.settings-card.scanimport-form scan-import.js insertBefore':
     "inserts batchControls()' fieldset before div.settings-actions",
+  'div#finding-filters.finding-filters.hidden workbench-reports.js insertBefore':
+    'a flex container at every width (styles.css), so edge whitespace has no box',
 };
 
 function reason(item, record) {
@@ -244,6 +246,7 @@ describe('Feature: whitespace at the edge of a static container never renders be
       "form#scanimport-form.settings-card.scanimport-form (inside <input>) <- scan-import.js insertBefore: inserts batchControls()' fieldset before div.settings-actions",
       'nav.settings-nav (end <button>) <- unified-workflows.js append: a flex container at every width (styles.css), so edge whitespace has no box',
       'p#snow-access-note.field-note.small.subtle (end text "To triage ServiceNow application") <- app.js append: emptied first',
+      'div#finding-filters.finding-filters.hidden (start <select>, end <button>) <- workbench-reports.js insertBefore: a flex container at every width (styles.css), so edge whitespace has no box',
     ]);
     // scanner-run.js builds each DefectDojo and SonarQube set's view detached and finds its
     // cards through the view's own map, so it looks nothing up by a static id.
@@ -255,21 +258,23 @@ describe('Feature: whitespace at the edge of a static container never renders be
   });
 
   it('Scenario: Given the reasons recorded by hand when they are checked against the stylesheets and scripts then each still holds', () => {
-    // .settings-nav: every display it is given is flex or grid.
+    // .settings-nav and .finding-filters: every display each is given is flex or grid.
     const css = ['styles.css', 'platform.css', 'controls.css'].map(read).join('\n');
-    const displays = [];
-    for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      const selectors = match[1].split(',').map(selector => selector.trim());
-      if (!selectors.includes('.settings-nav')) continue;
-      for (const declaration of match[2].matchAll(/(?:^|;)\s*display\s*:\s*([^;]+)/g)) {
-        displays.push(declaration[1].trim());
+    for (const container of ['.settings-nav', '.finding-filters']) {
+      const displays = [];
+      for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selectors = match[1].split(',').map(selector => selector.trim());
+        if (!selectors.includes(container)) continue;
+        for (const declaration of match[2].matchAll(/(?:^|;)\s*display\s*:\s*([^;]+)/g)) {
+          displays.push(declaration[1].trim());
+        }
       }
+      assert.ok(displays.length > 0, container);
+      assert.ok(
+        displays.every(value => value === 'flex' || value === 'grid'),
+        `${container}: ${displays.join(', ')}`,
+      );
     }
-    assert.ok(displays.length > 0);
-    assert.ok(
-      displays.every(value => value === 'flex' || value === 'grid'),
-      displays.join(', '),
-    );
 
     // panels in unified-workflows.js: declared, filled, moved into #unified-triage, and hidden.
     const unified = read('unified-workflows.js');

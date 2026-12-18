@@ -135,4 +135,38 @@ describe('Feature: Tracker transport', () => {
     assert.deepEqual(result.data, [1]);
     assert.equal(result.headers.get('link'), '<https://x>; rel="next"');
   });
+
+  it('Scenario: Given a self-hosted tracker host that is or resolves to a loopback, link-local, unspecified or private address, when request runs, then it is refused before fetch; private passes only where the caller allows it', async () => {
+    const lookupOf = address => (_host, _options, callback) =>
+      callback(null, [{ address, family: address.includes(':') ? 6 : 4 }]);
+    const PRIVATE = { status: 400, message: transport.PRIVATE_HOST_MESSAGE };
+    // [url, the address a fake lookup answers (none for a literal), allowPrivate, refusal or null when sent]
+    const ROWS = [
+      ['https://127.0.0.1/api/v2/', null, true, { status: 502, message: GENERIC }],
+      ['https://[::1]/api/v2/', null, true, { status: 502, message: GENERIC }],
+      ['https://169.254.169.254/api/v2/', null, true, { status: 502, message: GENERIC }],
+      ['https://10.0.0.5/api/v2/', null, false, PRIVATE],
+      ['https://dojo.example.test/api/v2/', '10.0.0.5', false, PRIVATE],
+      ['https://dojo.example.test/api/v2/', 'fe80::1', true, { status: 502, message: GENERIC }],
+      ['https://dojo.example.test/api/v2/', '127.0.0.1', true, { status: 502, message: GENERIC }],
+      ['https://dojo.example.test/api/v2/', '10.0.0.5', true, null],
+      ['https://dojo.example.test/api/v2/', '8.8.8.8', false, null],
+    ];
+    for (const [url, address, allowPrivate, refusal] of ROWS) {
+      const { fetchImpl, calls } = recorder();
+      const work = transport.request(
+        prepared(url, () => true),
+        {},
+        fetchImpl,
+        {
+          selfHosted: true,
+          lookup: address ? lookupOf(address) : undefined,
+          allowPrivate,
+        },
+      );
+      if (refusal) await assert.rejects(work, refusal, `${url} ${address}`);
+      else assert.deepEqual(await work, { ok: true }, `${url} ${address}`);
+      assert.equal(calls.length, refusal ? 0 : 1, `${url} ${address}`);
+    }
+  });
 });

@@ -1,6 +1,7 @@
 'use strict';
 
 const { HttpError } = require('../http.cjs');
+const { canonicalAgentId } = require('../agents.cjs');
 const trackers = require('../issue-trackers.cjs');
 const {
   createManagementStore,
@@ -27,7 +28,12 @@ function originalReference(body) {
 function registerManagementRoutes(app, options = {}) {
   const stores = new Map(),
     integrations = options.integrations || {};
-  const adapter = { fetchImpl: integrations.fetchImpl };
+  // A self-hosted tracker on a private network is allowed in the local Workbench; a profile worker or the
+  // multi-tenant gateway (allowPrivateHosts: false) keeps the public-only rule unless its operator opts in.
+  const allowPrivateHosts =
+    process.env.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS === '1' ||
+    (options.allowPrivateHosts ?? !process.env.THREATLINT_PROFILE_WORKER);
+  const adapter = { fetchImpl: integrations.fetchImpl, allowPrivateHosts };
   const actor = req => (options.actor ? options.actor(req) : 'local');
   async function storeFor(req) {
     const directory = options.scopeDirectory
@@ -80,7 +86,7 @@ function registerManagementRoutes(app, options = {}) {
     const finding = matches[0];
     if (
       fp &&
-      (located.report.agentId !== 'appsec-fp-reviewer' ||
+      (canonicalAgentId(located.report.agentId) !== 'appsec-findings-reviewer' ||
         finding.disposition !== 'FALSE POSITIVE' ||
         finding.unverified ||
         !hasFpEvidence(finding.body))
@@ -439,7 +445,7 @@ function registerManagementRoutes(app, options = {}) {
         try {
           const issue = await trackers.createIssue(
             connection,
-            { title: finding.title, body },
+            { title: finding.title, body, severity: finding.severity },
             {
               ...adapter,
               onCreated: externalId => {
@@ -468,6 +474,12 @@ function registerManagementRoutes(app, options = {}) {
               'rejected',
             );
             store.save();
+            // A provider rate limit stays a 429, so a bulk push stops instead of posting into it.
+            if (error.upstreamStatus === 429)
+              throw new HttpError(
+                'Issue provider returned HTTP 429. Wait for its rate limit to reset before retrying.',
+                429,
+              );
             throw error;
           }
           operation.status = 'unknown';

@@ -235,8 +235,10 @@ def test_given_the_composite_action_when_claude_args_are_read_then_only_checked_
     resolve_at = text.index("id: resolve")
     claude_at = text.index("claude_args: |")
 
-    # Only the three inputs the resolve step validates reach Claude Code's command line.
-    assert set(re.findall(r"inputs\.([\w-]+)", claude_args)) == {"agent", "max-turns", "model"}
+    # Only values the resolve step validated reach Claude Code's command line: two inputs, and
+    # the agent id it resolved (a retired id mapped to the current one).
+    assert set(re.findall(r"inputs\.([\w-]+)", claude_args)) == {"max-turns", "model"}
+    assert set(re.findall(r"steps\.([\w.-]+)", claude_args)) == {"resolve.outputs.agent"}
     assert resolve_at < claude_at
     assert '--allowedTools "Read,Grep,Glob,Bash"' in claude_args
 
@@ -852,7 +854,7 @@ NEEDS_GIT = pytest.mark.skipif(
     BASH is None or GIT is None,
     reason="needs bash (Git Bash on Windows) and git to run the resolve step to the end",
 )
-FAKE_API = "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n"
+FAKE_API = "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n_AGENT_ALIASES = {}\n"
 # Ref names a caller may pass as base or head, each created in the throwaway repository.
 REF_NAMES = ("fix#12", "feat+x", "feature/" + chr(0xE9) + "t" + chr(0xE9))
 PEEL_MESSAGE = "fix\n\nscripts=pr-tools"
@@ -966,7 +968,7 @@ def _scripts_as_bash_sees_it(env):
 
 
 @NEEDS_GIT
-def test_given_a_pull_request_event_when_the_resolve_step_runs_then_it_writes_eight_outputs_in_order(
+def test_given_a_pull_request_event_when_the_resolve_step_runs_then_it_writes_nine_outputs_in_order(
     tmp_path, resolve_repo
 ):
     _, shas = resolve_repo
@@ -978,6 +980,7 @@ def test_given_a_pull_request_event_when_the_resolve_step_runs_then_it_writes_ei
     temp = env["RUNNER_TEMP"]
     assert written == (
         f"scripts={_scripts_as_bash_sees_it(env)}\n"
+        f"agent={AGENT}\n"
         "mode=pr-review\n"
         f"base={shas['c0']}\n"
         f"head={shas['c2']}\n"
@@ -1084,6 +1087,7 @@ def test_given_a_ref_name_or_revision_as_base_and_head_when_resolved_then_both_a
     outputs = _outputs(written)
     assert [name for name, _ in outputs] == [
         "scripts",
+        "agent",
         "mode",
         "base",
         "head",
@@ -1399,6 +1403,7 @@ def test_given_a_failing_to_sarif_when_the_runner_converts_then_it_warns_and_goe
 STUB_APPSEC_API = (
     "import os, sys\n"
     "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer'}\n"
+    "_AGENT_ALIASES = {}\n"
     "if __name__ == '__main__':\n"
     "    sys.exit(int(os.environ['STUB_EXIT']))\n"
 )

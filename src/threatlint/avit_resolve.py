@@ -1,7 +1,7 @@
 """Act on an FP review of AVITs: upload the report to ServiceNow, close false positives, and tune Semgrep.
 
 `threatlint avit resolve <AVIT> --report report.md --pdf report.pdf` reads the AVIT's disposition
-from the report the FP reviewer wrote and then:
+from the report the findings reviewer wrote and then:
   TRUE POSITIVE  -> attaches the PDF report (prefixed with the AVIT number) and adds the work note
                     "True positive, see attached report."; stays open.
   FALSE POSITIVE -> attaches the PDF report, closes the AVIT (state 3, substate 3) with the work note

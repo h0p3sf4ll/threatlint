@@ -386,7 +386,7 @@ categories = [
         CAT_PURPLE,
         [
             ("Compliance", "ASVS · PCI-DSS · HIPAA · SOC 2 · ISO 27001 · NIST · CIS"),
-            ("FP Reviewer", "Triage scanner findings · generate Semgrep tuning rules"),
+            ("Findings Reviewer", "Triage scanner findings · generate Semgrep tuning rules"),
             ("Threat Delta", "Compares prior report to current state: RESOLVED / REGRESSED / NEW"),
             ("Verify Fix", "Confirms a specific finding is REMEDIATED or STILL PRESENT"),
         ],

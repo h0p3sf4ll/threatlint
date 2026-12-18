@@ -95,7 +95,7 @@ test('Given the two review agents, when their kind is read, then each names its 
   assert.equal(onePager.reviewKind('appsec-threat-modeler'), 'threat-model');
   assert.equal(onePager.reviewKind('appsec-architecture-reviewer'), 'architecture-review');
   for (const agentId of [
-    'appsec-fp-reviewer',
+    'appsec-findings-reviewer',
     'appsec-code-reviewer',
     'constructor',
     '',

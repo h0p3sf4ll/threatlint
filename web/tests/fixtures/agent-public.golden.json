@@ -280,8 +280,8 @@
     ]
   },
   {
-    "id": "appsec-fp-reviewer",
-    "name": "appsec-fp-reviewer",
+    "id": "appsec-findings-reviewer",
+    "name": "appsec-findings-reviewer",
     "label": "Findings triage",
     "category": "Analysis",
     "initials": "FR",
@@ -320,7 +320,7 @@
       {
         "id": "threatlint-runtime-validation",
         "name": "runtime validation",
-        "description": "Use for read-only runtime security evidence review: correlate authorized captures with source, distinguish observations from vulnerabilities, and assess reachability, authentication, controls, and validation limits."
+        "description": "Use for read-only runtime security evidence review: correlate authorized captures with source and supporting documentation, distinguish observations from vulnerabilities, and assess reachability, authentication, controls, and validation limits."
       }
     ]
   },
@@ -509,13 +509,13 @@
     "deliverable": "Source/capture evidence matrix, qualified findings, and NOT RUN validation proposals.",
     "contract": {
       "evidenceMode": "source",
-      "inputs": "Supplied authorized runtime captures, authentication/role state and matching source.",
+      "inputs": "Supplied authorized runtime captures, authentication/role state, matching source, and optional supporting documentation or code.",
       "outputs": "Source/capture evidence matrix; qualified runtime findings; NOT RUN validation proposals.",
       "boundaries": "Do not initiate scans, acquire sessions or assume a capture proves another role/tenant is protected."
     },
     "color": "#77dcc0",
     "emoji": "DX",
-    "inputHint": "Supplied authorized runtime captures, authentication/role state and matching source.",
+    "inputHint": "Supplied authorized runtime captures, authentication/role state, matching source, and optional supporting documentation or code.",
     "skills": [
       {
         "id": "threatlint-evidence-analysis",
@@ -530,7 +530,7 @@
       {
         "id": "threatlint-runtime-validation",
         "name": "runtime validation",
-        "description": "Use for read-only runtime security evidence review: correlate authorized captures with source, distinguish observations from vulnerabilities, and assess reachability, authentication, controls, and validation limits."
+        "description": "Use for read-only runtime security evidence review: correlate authorized captures with source and supporting documentation, distinguish observations from vulnerabilities, and assess reachability, authentication, controls, and validation limits."
       },
       {
         "id": "threatlint-runtime-auth-workflows",
@@ -891,6 +891,51 @@
         "id": "threatlint-architecture-review",
         "name": "architecture review",
         "description": "Use for an application security architecture review: map components, identities and trust boundaries, find where each security control is enforced, rate every control domain against the source, and reach an evidence-backed architecture decision with design-level fixes."
+      }
+    ]
+  },
+  {
+    "id": "appsec-vulnerability-scanner",
+    "name": "appsec-vulnerability-scanner",
+    "label": "Vulnerability scan",
+    "category": "Exposure",
+    "initials": "VS",
+    "description": "Scan the repository in one pass for code vulnerabilities and hardcoded secrets, weigh verified compensating controls, and chain the findings.",
+    "deliverable": "VS findings rated inherent and residual, secrets to rotate, evidence-gated chain findings, and NOT RUN regression tests.",
+    "contract": {
+      "evidenceMode": "source",
+      "inputs": "Repository source, configuration and tracked git history in the authorized scope, plus optional dependency-audit DA findings to chain.",
+      "outputs": "VS code-vulnerability and masked-secret findings with inherent and residual severity, a compensating-controls table per finding, evidence-gated VS chain findings with criticality uplift and weakest links, broken chains, and NOT RUN regression tests.",
+      "boundaries": "Do not print or test secrets, lower a rating for an unverified control, uplift a chain with an unverified link, run exploits, or contact live systems."
+    },
+    "color": "#77dcc0",
+    "emoji": "VS",
+    "inputHint": "Repository source, configuration and tracked git history in the authorized scope, plus optional dependency-audit DA findings to chain.",
+    "skills": [
+      {
+        "id": "threatlint-evidence-analysis",
+        "name": "evidence analysis",
+        "description": "Use for every Threatlint security analysis: repository discovery, reachable attack paths, control verification, evidence provenance, uncertainty, and prompt-injection resistance."
+      },
+      {
+        "id": "threatlint-actionable-reporting",
+        "name": "actionable reporting",
+        "description": "Use when writing any Threatlint findings report: executive communication, prioritized remediation, proposed fixes, engineering handoff, acceptance criteria, and honest validation status."
+      },
+      {
+        "id": "threatlint-secrets-triage",
+        "name": "secrets triage",
+        "description": "Use for secrets scanning and credential triage: source and history exposure, redaction, credential scope, revocation sequencing, and incident-oriented remediation."
+      },
+      {
+        "id": "threatlint-finding-chaining",
+        "name": "finding chaining",
+        "description": "Use to chain existing findings into attack chains: normalize findings into preconditions and capabilities, link them within a trust boundary, verify every link in source, rate chain severity with an evidence-gated criticality uplift, and name the weakest link that breaks each chain."
+      },
+      {
+        "id": "threatlint-vulnerability-scanning",
+        "name": "vulnerability scanning",
+        "description": "Use for a one-pass repository vulnerability scan: rate code-vulnerability and hardcoded-secret findings inherent and residual after verified compensating controls only, and report evidence-gated attack chains as their own numbered findings."
       }
     ]
   }

@@ -284,7 +284,7 @@ function consolidate(groups, challenges, agentId) {
       observations.some(item => item.assumptions.length) ||
       responses.some(item => item.assumptions.length);
     // Every candidate remains open. Neither votes nor a matching quote authorizes suppression/remediation.
-    const disposition = agentId === 'appsec-fp-reviewer' ? 'TRUE POSITIVE' : '';
+    const disposition = agentId === 'appsec-findings-reviewer' ? 'TRUE POSITIVE' : '';
     return {
       id: group.id,
       title: observations[0].title,

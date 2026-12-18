@@ -199,10 +199,11 @@ const BLOCK_VALUES = {
   'appsec-code-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-compliance-checker': ['HIGH', 'PLAUSIBLE'],
   'appsec-dependency-auditor': ['HIGH', 'PLAUSIBLE'],
-  'appsec-fp-reviewer': ['HIGH', 'PLAUSIBLE'],
+  'appsec-findings-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-iac-reviewer': ['HIGH', 'PLAUSIBLE'],
   'appsec-secrets-scanner': ['HIGH', 'PLAUSIBLE'],
   'appsec-threat-modeler': ['HIGH', 'PLAUSIBLE'],
+  'appsec-vulnerability-scanner': ['HIGH', 'PLAUSIBLE'],
 };
 
 // The one-line templates name the fields in prose right after the heading.
@@ -303,11 +304,12 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     'appsec-cicd-auditor': [true, true],
     'appsec-code-reviewer': [true, true],
     'appsec-dependency-auditor': [true, true],
-    'appsec-fp-reviewer': [true, true],
+    'appsec-findings-reviewer': [true, true],
     'appsec-iac-reviewer': [true, true],
     'appsec-secrets-scanner': [true, true],
     'appsec-threat-delta': [true, true],
     'appsec-threat-modeler': [true, true],
+    'appsec-vulnerability-scanner': [true, true],
     'appsec-xshell-detector': [true, true],
     'appsec-compliance-checker': [true, true],
     'appsec-red-team': [false, true],
@@ -411,7 +413,7 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
       ends: ['Residual Risk'],
       swallowed: ['Dependency Inventory', 'Recommended Audit Commands'],
     },
-    'appsec-fp-reviewer': { ends: ['TIER 3 — ENGINEERING ACTION PLAN'], swallowed: [] },
+    'appsec-findings-reviewer': { ends: ['TIER 3 — ENGINEERING ACTION PLAN'], swallowed: [] },
     'appsec-iac-reviewer': {
       ends: ['Prioritized Remediation Roadmap', 'Residual Risk'],
       swallowed: [],
@@ -432,6 +434,10 @@ describe('Feature: the report shapes agents prescribe are the shapes the Workben
     },
     // The Finding Review layout: TIER 3 is a level-2 heading and its sections are bold labels.
     'appsec-threat-modeler': { ends: [], swallowed: [] },
+    'appsec-vulnerability-scanner': {
+      ends: ['Residual Risk and Coverage Gaps'],
+      swallowed: ['Chain Findings', 'Broken Chains', 'Compensating Controls Considered'],
+    },
   };
   it(
     'Scenario: Given the level-3 sections each role prescribes after its finding template, when ' +

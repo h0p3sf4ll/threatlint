@@ -744,7 +744,7 @@ describe('False positive review batch', () => {
           args =>
             args.repoPath === reviews[0].repoPath &&
             args.purpose === 'review' &&
-            args.agentId === 'appsec-fp-reviewer',
+            args.agentId === 'appsec-findings-reviewer',
         ),
       );
       assert.ok(

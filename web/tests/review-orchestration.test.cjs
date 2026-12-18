@@ -534,7 +534,7 @@ test('citation matching cannot upgrade confidence or suppress conflicting findin
     repoPath,
   );
   assert.equal(groups.length, 1);
-  const [finding] = consolidate(groups, [], 'appsec-fp-reviewer');
+  const [finding] = consolidate(groups, [], 'appsec-findings-reviewer');
   assert.equal(finding.confidence, 'THEORETICAL');
   assert.equal(finding.disposition, 'TRUE POSITIVE');
   assert.equal(finding.status, 'disputed');
@@ -610,7 +610,7 @@ test('model prose cannot manufacture host verdict fields or extra report finding
 });
 
 const avitRequest = () => ({
-  agentIds: ['appsec-fp-reviewer'],
+  agentIds: ['appsec-findings-reviewer'],
   avits: ['AVIT000000000010001'],
   servicenow: {
     instance: 'https://example.service-now.com',

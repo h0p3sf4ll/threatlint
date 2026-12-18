@@ -55,7 +55,7 @@ Reviewable integrations (findings management and scanning) implement these membe
 An **item** is a plain dict: `reference`, `id`, `title`, `severity`, `kind`, `web_url`, `fields`
 (flat, untrusted strings) and `context` (`scm_tool`, `organization`, `project`, `repository`, `branch`,
 `commit`, `file_path`, `line`, `rule`, `finding_source`). Fill `context` as fully as you can, because
-`checkout` and the FP reviewer depend on it.
+`checkout` and the findings reviewer depend on it.
 
 Use the shared helpers in `threatlint.integrations.common` instead of writing your own:
 `validate_base_url` (HTTPS only, no credentials in the URL), `request` (refuses redirects so tokens stay

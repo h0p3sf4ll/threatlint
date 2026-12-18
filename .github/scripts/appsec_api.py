@@ -70,6 +70,7 @@ _SPECIALIST_MODES = {
     "detect-xshell": "appsec-xshell-detector",
     "chain-findings": "appsec-chain-analyst",
     "architecture-review": "appsec-architecture-reviewer",
+    "vulnerability-scan": "appsec-vulnerability-scanner",
 }
 
 _MODE_TO_AGENT = {
@@ -86,9 +87,14 @@ _MODE_TO_AGENT = {
     "compliance-check": "appsec-compliance-checker",
     "threat-delta": "appsec-threat-delta",
     "verify-fix": "appsec-verify-fix",
-    "fp-review": "appsec-fp-reviewer",
+    "fp-review": "appsec-findings-reviewer",
     **_SPECIALIST_MODES,
 }
+
+# Retired agent ids and the id that replaced each, for callers that still pass an old id (the
+# composite action's agent input). Twin of threatlint.skills.AGENT_ALIASES, which this standalone
+# script cannot import; tests/test_mode_routing_agreement.py pins the two equal.
+_AGENT_ALIASES = {"appsec-fp-reviewer": "appsec-findings-reviewer"}
 
 
 def required_workflows(mode):

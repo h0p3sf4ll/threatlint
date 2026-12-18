@@ -661,6 +661,7 @@ describe('Feature: /api/config reports credentials and Semgrep from injected pro
     'modelPolicy',
     'semgrep',
     'semgrepAgents',
+    'agentAliases',
     'servicenow',
   ];
 

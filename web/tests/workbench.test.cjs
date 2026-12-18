@@ -190,7 +190,7 @@ describe('Pipeline integration without paid provider calls', () => {
     const events = await run(socket, {
       action: 'run_pipeline',
       sessionId: session.sessionId,
-      agentIds: ['appsec-fp-reviewer', 'appsec-verify-fix'],
+      agentIds: ['appsec-findings-reviewer', 'appsec-verify-fix'],
       provider: 'lmstudio',
       model: 'test-fixture',
       attachment: { name: 'scan.sarif', content: '{"runs":[]}' },
@@ -467,7 +467,7 @@ describe('ServiceNow AVIT triage and Semgrep prerequisite', () => {
     const events = await run(socket, {
       action: 'run_pipeline',
       sessionId: session.sessionId,
-      agentIds: ['appsec-fp-reviewer'],
+      agentIds: ['appsec-findings-reviewer'],
       provider: 'lmstudio',
       model: 'fixture',
       avits: ['AVIT000000000010001', 'avit000000000010002'],
@@ -500,7 +500,7 @@ describe('ServiceNow AVIT triage and Semgrep prerequisite', () => {
       /secret|snow-token/,
     );
   });
-  it('rejects AVITs without the FP reviewer, non-ServiceNow hosts, or missing credentials', async () => {
+  it('rejects AVITs without the findings reviewer, non-ServiceNow hosts, or missing credentials', async () => {
     const { body: session } = await api('/api/session/local', { repoPath: root });
     const socket = await connect();
     const base = {
@@ -518,7 +518,7 @@ describe('ServiceNow AVIT triage and Semgrep prerequisite', () => {
       (
         await run(socket, {
           ...base,
-          agentIds: ['appsec-fp-reviewer'],
+          agentIds: ['appsec-findings-reviewer'],
           servicenow: { ...servicenow, instance: 'https://attacker.example' },
         })
       )[0].message,
@@ -528,7 +528,7 @@ describe('ServiceNow AVIT triage and Semgrep prerequisite', () => {
       (
         await run(socket, {
           ...base,
-          agentIds: ['appsec-fp-reviewer'],
+          agentIds: ['appsec-findings-reviewer'],
           servicenow: { instance: servicenow.instance },
         })
       )[0].message,
@@ -538,7 +538,7 @@ describe('ServiceNow AVIT triage and Semgrep prerequisite', () => {
       (
         await run(socket, {
           ...base,
-          agentIds: ['appsec-fp-reviewer'],
+          agentIds: ['appsec-findings-reviewer'],
           avits: 'CVE-2024-1',
           servicenow,
         })
@@ -547,34 +547,37 @@ describe('ServiceNow AVIT triage and Semgrep prerequisite', () => {
     );
     socket.close();
   });
-  it('requires Semgrep for the FP reviewer before any model request', async () => {
-    semgrep = null;
-    try {
-      const { body: session } = await api('/api/session/local', { repoPath: root });
-      const before = observed.length;
-      const socket = await connect();
-      const events = await run(socket, {
-        action: 'run_pipeline',
-        sessionId: session.sessionId,
-        agentIds: ['appsec-fp-reviewer'],
-        provider: 'lmstudio',
-        model: 'fixture',
-        attachment: { name: 'scan.sarif', content: '{"runs":[]}' },
-      });
-      socket.close();
-      assert.equal(events[0].type, 'error');
-      assert.match(events[0].message, /pip install semgrep/);
-      assert.equal(observed.length, before);
-      const config = (await api('/api/config')).body;
-      assert.equal(config.semgrep, null);
-      assert.deepEqual(config.semgrepAgents, ['appsec-fp-reviewer']);
-      assert.equal(
-        config.servicenow.clientSecretParameter,
-        '',
-        'no organization default is built in',
-      );
-    } finally {
-      semgrep = '1.99.0';
-    }
-  });
+  // The retired id (a saved workflow, an older client) reaches the same gate as the current one.
+  for (const agentId of ['appsec-findings-reviewer', 'appsec-fp-reviewer'])
+    it(`requires Semgrep for the findings reviewer before any model request (${agentId})`, async () => {
+      semgrep = null;
+      try {
+        const { body: session } = await api('/api/session/local', { repoPath: root });
+        const before = observed.length;
+        const socket = await connect();
+        const events = await run(socket, {
+          action: 'run_pipeline',
+          sessionId: session.sessionId,
+          agentIds: [agentId],
+          provider: 'lmstudio',
+          model: 'fixture',
+          attachment: { name: 'scan.sarif', content: '{"runs":[]}' },
+        });
+        socket.close();
+        assert.equal(events[0].type, 'error');
+        assert.match(events[0].message, /pip install semgrep/);
+        assert.equal(observed.length, before);
+        const config = (await api('/api/config')).body;
+        assert.equal(config.semgrep, null);
+        assert.deepEqual(config.semgrepAgents, ['appsec-findings-reviewer']);
+        assert.deepEqual(config.agentAliases, { 'appsec-fp-reviewer': 'appsec-findings-reviewer' });
+        assert.equal(
+          config.servicenow.clientSecretParameter,
+          '',
+          'no organization default is built in',
+        );
+      } finally {
+        semgrep = '1.99.0';
+      }
+    });
 });

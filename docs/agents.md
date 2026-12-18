@@ -1,17 +1,17 @@
 ---
 title: Choose a specialist
-description: Choose from 25 security specialists by the question, source evidence, and outcome you need.
+description: Choose from 26 security specialists by the question, source evidence, and outcome you need.
 ---
 
 # Choose a specialist
 
 :::info At a glance
-- **What it's for:** Pick the right AI specialist (25 of them) for your question.
+- **What it's for:** Pick the right AI specialist (26 of them) for your question.
 - **Who it's for:** Anyone running a specialist review.
 - **Before you start:** A model provider.
 :::
 
-Choose the specialist that answers your question. The 25 roles use different review instructions and evidence; they are not 25 independently trained models. Start with one role, then add another when its input or decision is needed.
+Choose the specialist that answers your question. The 26 roles use different review instructions and evidence; they are not 26 independently trained models. Start with one role, then add another when its input or decision is needed.
 
 ## Choose by outcome
 
@@ -20,11 +20,12 @@ Choose the specialist that answers your question. The 25 roles use different rev
 | Understand a system or feature | [Threat modeler](#appsec-threat-modeler) |
 | Decide whether a design can be approved | [Architecture reviewer](#appsec-architecture-reviewer) |
 | Review a code change | [Code reviewer](#appsec-code-reviewer) |
-| Assess a scanner finding | [Finding triager](#appsec-fp-reviewer) |
+| Assess a scanner finding | [Finding triager](#appsec-findings-reviewer) |
 | Check a proposed repair | [Verify fix](#appsec-verify-fix) |
 | Plan regression coverage | [Security test planner](#appsec-security-test-planner) |
 | Compare earlier and current findings | [Threat delta](#appsec-threat-delta) |
 | Combine findings into higher-criticality attack chains | [Finding chain analyst](#appsec-chain-analyst) |
+| Scan a repository for code vulnerabilities and secrets, then chain them | [Vulnerability scanner](#appsec-vulnerability-scanner) |
 | Check \*-Shell exposures: \*-2Shell (React2Shell, Next.js, PHP2Shell, WP2Shell, Node2Shell) and \*-4Shell (Log4Shell, Spring4Shell, Text4Shell, Java4Shell) | [\*-Shell detector](#appsec-xshell-detector) |
 
 <a name="define-the-assignment-before-choosing-more-agents"></a>
@@ -127,6 +128,12 @@ Provide data flows, collection, storage, retention, logging, and recipient detai
 
 ## Dependencies, secrets, and delivery
 
+<a name="appsec-vulnerability-scanner"></a>
+
+### Vulnerability scanner {#appsec-vulnerability-scanner}
+
+Provide the repository, an optional scope, and optionally a dependency-audit report. Get one pass over code vulnerabilities (injection, authentication and authorization, SSRF, deserialization, path traversal, cryptographic misuse, unsafe configuration) and hardcoded secrets including git history, as VS findings rated twice: inherent (no controls) and residual (after compensating controls verified on the same path; a documented or assumed control changes nothing). Findings that combine are reported as their own VS chain findings with the component IDs, a per-link evidence table and the criticality uplift, which applies only when every link is CONFIRMED or PLAUSIBLE; a verified control on a link breaks the chain. Supplied `DA-NNN` dependency findings join chains under their own IDs; without them, dependency risk is out of scope. Run it with `threatlint run vulnerability-scan` or the `/vulnerability-scan` command.
+
 <a name="appsec-dependency-auditor"></a>
 
 ### Dependency auditor {#appsec-dependency-auditor}
@@ -159,11 +166,19 @@ Provide workflow triggers, token permissions, runner trust, artifacts, and deplo
 
 ## Findings and remediation
 
+<a name="appsec-findings-reviewer"></a>
 <a name="appsec-fp-reviewer"></a>
 
-### Finding triager {#appsec-fp-reviewer}
+### Finding triager {#appsec-findings-reviewer}
 
 Provide the original scanner findings, identifiers, rule provenance, matching source, and validation evidence. Get a Finding Review with dispositions, decision basis, proposed corrections, and applicable tuning proposals. A false-positive verdict alone does not suppress a rule or close a ticket.
+
+**Renamed from `appsec-fp-reviewer`.** The agent id is now `appsec-findings-reviewer`; the `/fp-review` command, the `FR-` finding prefix and the Finding Review report are unchanged. The old id is still accepted wherever it can arrive: a `run_pipeline` request and its dependencies, an MCP tool, a saved custom workflow, an old report link, the `agent` input of the GitHub Action (and so the reusable workflow's `agents` list), `TL_AGENT` of the CI runner (whose GitLab and Bitbucket comment steps still need the new id, see [CI templates](ci-templates.md)) and the `agent` parameter of the Azure Pipelines template, and reports, library rows, finding-intelligence records and dashboard filters saved before the rename. Nothing new is written with the old id, and saved reports are read as they are, never rewritten. A finding keeps its fingerprint, its finding-intelligence lineage and id across the rename, a report synced into finding intelligence before the rename is recognised when it is synced again, and a library report saved before the rename keeps its version, so it is not published to the gateway or team library again. In the team (Supabase) library, the agent filter lists reports published before the rename only once the library owner applies [migration 0003](../deploy/supabase/migrations/0003_threatlint_list_reports_agent_aliases.sql); until then it lists only reports published under the new id. `threatlint install` writes the new agent files but does not delete files installed under the old name, and `threatlint uninstall` no longer removes them; until you delete them, your assistant lists the agent twice. Remove them by hand:
+
+- Claude Code: `.claude/agents/appsec-fp-reviewer.md` in your home folder, or in the project for a `--local` install
+- Codex: the folder `.codex/skills/appsec-fp-reviewer/` in your home folder (or under `CODEX_HOME` when it is set), or in the project for `--local`
+- GitHub Copilot: `~/.copilot/agents/appsec-fp-reviewer.agent.md`, or `.github/agents/appsec-fp-reviewer.agent.md` in the project for `--local`
+- LM Studio: the folder `~/.lmstudio/agents/appsec-fp-reviewer/`
 
 <a name="appsec-verify-fix"></a>
 

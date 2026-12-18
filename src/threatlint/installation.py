@@ -39,7 +39,7 @@ def _fp_workflow(provider: str) -> str:
         "AVIT stays open; a false positive closes and receives scoped Semgrep triage and "
         "eligible rule tuning. Inspect each outcome because ServiceNow and Semgrep writes "
         "are separate. Use this headless CLI workflow without a browser or UI. "
-        "The read-only reviewer constraints of the fp-reviewer protocol apply inside the model run; "
+        "The read-only reviewer constraints of the findings-reviewer protocol apply inside the model run; "
         "the authorized host command performs tracker and scanner updates.\n\n"
         "For a report-only AVIT review, omit `--resolve-avits --yes`. Do not infer "
         "write-back authorization from an ordinary findings-file review.\n\n"
@@ -149,7 +149,7 @@ def _codex_agent_skill(source: Path) -> str:
     return (
         f"---\nname: {source.stem}\ndescription: {description}\n---\n\n"
         f"{_CODEX_MARKER}\n\n"
-        f"{_CODEX_FP_WORKFLOW if source.stem == 'appsec-fp-reviewer' else ''}"
+        f"{_CODEX_FP_WORKFLOW if source.stem == 'appsec-findings-reviewer' else ''}"
         "The required shared workflows are included below. References to other clients' "
         "skill directories in the canonical agent text do not need to exist for Codex.\n\n"
         f"{agent_prompt(source.stem, source)}\n"
@@ -256,7 +256,7 @@ def _cmd_install_copilot(args: argparse.Namespace) -> int:
             f"description: {description}\n"
             "tools: [read, search, execute]\nuser-invocable: true\n---\n\n"
         )
-        workflow = _COPILOT_FP_WORKFLOW if source.stem == "appsec-fp-reviewer" else ""
+        workflow = _COPILOT_FP_WORKFLOW if source.stem == "appsec-findings-reviewer" else ""
         (destination / f"{source.stem}.agent.md").write_text(
             header + workflow + body + contract_context(source.stem) + "\n", encoding="utf-8"
         )

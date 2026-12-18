@@ -945,7 +945,7 @@
   function openServiceNow(report) {
     if (state.posting || $('scanimport-snow-dialog').open) return;
     if (report) {
-      if (!report.id || report.agentId !== 'appsec-fp-reviewer') return;
+      if (!report.id || report.agentId !== 'appsec-findings-reviewer') return;
       state.snow = { reportId: report.id };
       $('scanimport-snow-summary').textContent = text(
         report.title || report.label || 'Finding Review',

@@ -89,7 +89,7 @@ const COMMAND_TO_AGENT = {
   'cicd-audit': 'appsec-cicd-auditor',
   'api-security-review': 'appsec-api-security-reviewer',
   'auth-review': 'appsec-auth-reviewer',
-  'fp-review': 'appsec-fp-reviewer',
+  'fp-review': 'appsec-findings-reviewer',
   'compliance-check': 'appsec-compliance-checker',
   'attack-tree': 'appsec-attack-tree',
   'red-team': 'appsec-red-team',
@@ -106,6 +106,7 @@ const COMMAND_TO_AGENT = {
   'detect-xshell': 'appsec-xshell-detector',
   'chain-findings': 'appsec-chain-analyst',
   'architecture-review': 'appsec-architecture-reviewer',
+  'vulnerability-scan': 'appsec-vulnerability-scanner',
 };
 
 // What only this runner has to be told. It stays last, after the prompt every runner shares.

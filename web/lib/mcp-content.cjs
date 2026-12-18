@@ -3,14 +3,15 @@
 const fs = require('node:fs');
 const { ResourceTemplate } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { completable } = require('@modelcontextprotocol/sdk/server/completable.js');
-const { AGENTS, SKILLS, publicAgent } = require('./agents.cjs');
+const { AGENTS, SKILLS, publicAgent, canonicalAgentId } = require('./agents.cjs');
 
 const RESOURCE_LIMIT = 2 * 1024 * 1024;
 const artifactCaches = new WeakMap();
 function registerContent({ server, tool, z, id, workspace, reportFor, reports, store }) {
   if (!artifactCaches.has(reports)) artifactCaches.set(reports, new Map());
   const artifacts = artifactCaches.get(reports);
-  const agentFor = agentId => {
+  const agentFor = requested => {
+    const agentId = canonicalAgentId(requested);
     if (!Object.hasOwn(AGENTS, agentId)) throw new Error('Unknown security specialist');
     return AGENTS[agentId];
   };
@@ -142,7 +143,8 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
     'Save a complete report written by the MCP client model. Marked as a client review; does not claim server-side execution or validation.',
     {
       sessionId: id,
-      agentId: z.enum(Object.keys(AGENTS)),
+      // A retired agent id is accepted and the report is saved under the current id.
+      agentId: z.preprocess(canonicalAgentId, z.enum(Object.keys(AGENTS))),
       markdown: z
         .string()
         .min(1)

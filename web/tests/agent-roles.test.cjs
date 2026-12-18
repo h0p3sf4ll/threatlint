@@ -54,7 +54,7 @@ const PREFIXED = [
   'appsec-cicd-auditor',
   'appsec-api-security-reviewer',
   'appsec-auth-reviewer',
-  'appsec-fp-reviewer',
+  'appsec-findings-reviewer',
   'appsec-runtime-reviewer',
   'appsec-business-logic-reviewer',
   'appsec-client-security-reviewer',
@@ -66,6 +66,7 @@ const PREFIXED = [
   'appsec-xshell-detector',
   'appsec-chain-analyst',
   'appsec-architecture-reviewer',
+  'appsec-vulnerability-scanner',
 ];
 const UNPREFIXED = [
   'appsec-compliance-checker',
@@ -143,7 +144,7 @@ describe('Feature: an agent monogram is the finding-ID prefix its prompt asks fo
 describe('Feature: a saved report carries the agent label', () => {
   it(
     'Scenario: Given every agent, when its report is saved, then the label is the agent label, ' +
-      'except Finding Review for the FP reviewer',
+      'except Finding Review for the findings reviewer',
     async t => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-roles-'));
       t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -156,7 +157,7 @@ describe('Feature: a saved report carries the agent label', () => {
       const sessionId = store.create(directory);
       for (const id of Object.keys(AGENTS)) {
         const report = await writer.save(id, '# Report\nNo material findings.\n', sessionId);
-        const expected = id === 'appsec-fp-reviewer' ? 'Finding Review' : AGENTS[id].label;
+        const expected = id === 'appsec-findings-reviewer' ? 'Finding Review' : AGENTS[id].label;
         assert.equal(report.label, expected, id);
       }
     },

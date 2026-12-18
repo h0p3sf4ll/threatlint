@@ -2,7 +2,7 @@
 
 /**
  * Acting on FP-review verdicts: close a ServiceNow AVIT as a false positive with the report attached,
- * then tune Semgrep so the same finding stays quiet. Both act only on findings the FP reviewer marked
+ * then tune Semgrep so the same finding stays quiet. Both act only on findings the findings reviewer marked
  * FALSE POSITIVE, and only after the user confirms in the UI. Credentials and tokens are used per
  * request and never stored.
  *
@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const { requireDocument } = require('../report-document.cjs');
 const { field } = require('../reports.cjs');
+const { canonicalAgentId } = require('../agents.cjs');
 const { handle, HttpError } = require('../http.cjs');
 const servicenow = require('../servicenow.cjs');
 const onePager = require('../one-pager.cjs');
@@ -30,7 +31,7 @@ const {
 // The Semgrep bridge loads with the first false-positive close that needs it, not with the Workbench.
 const fromWriteBack = onFirstUse(() => require('../scan-import/write-back.cjs'));
 
-const FP_REVIEWER = 'appsec-fp-reviewer';
+const FINDINGS_REVIEWER = 'appsec-findings-reviewer';
 const AVIT_TOKEN = /\bAVIT\d{7,15}\b/g;
 
 /** The AVIT a finding refers to, from its Original finding field, title, or body; exactly one is required. */
@@ -72,7 +73,7 @@ function registerTriageRoutes(
     const located = typeof reportId === 'string' ? reports.find(reportId) : null;
     if (!located) throw new HttpError('Report not found', 404);
     const { report } = located;
-    if (report.agentId !== FP_REVIEWER)
+    if (canonicalAgentId(report.agentId) !== FINDINGS_REVIEWER)
       throw new HttpError('Only Finding Review reports can close AVITs or tune Semgrep');
     const finding = reports.read(report).findings.find(item => item.id === findingId);
     if (!finding) throw new HttpError('Finding not found in this report', 404);
@@ -365,7 +366,7 @@ function registerTriageRoutes(
       const ticket = servicenow.parseReviewTicket(number);
       const located = typeof reportId === 'string' ? reports.find(reportId) : null;
       if (!located) throw new HttpError('Report not found', 404);
-      if (located.report.agentId !== FP_REVIEWER)
+      if (canonicalAgentId(located.report.agentId) !== FINDINGS_REVIEWER)
         throw new HttpError('Only Finding Review reports can be attached from this view');
       const credentials = servicenow.validateCredentials(connection);
       const action = await manualWrites.run([serviceNowRecord(credentials.instance, ticket)], () =>
