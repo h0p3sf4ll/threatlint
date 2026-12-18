@@ -981,7 +981,11 @@ a path operand that `HEAD` holds, and the system follows a link in a leading
 folder of it, so `git blame -- -d/secret.txt` with `-d` a link to a folder
 outside printed that outside file. A dash-leading git word without a
 separator (an option, or `git log -- -lnk`, whose last part git reads as a
-link) is not judged, and the command line judges no other option of git. A
+link) is not judged as a path, and the command line judges no other option of
+git. On Windows the share walk still walks such a word, in both runtimes, so
+`git log -- -lnk` with `-lnk` a link out of the folder is refused there at
+the folder's edge (the command line with its outside refusal, the Workbench
+with its refusal of a link that escapes). A
 git word that does not start with `-` is judged as every other word (it holds
 a slash, is `.` or `..`, or names something that exists), so one with
 backslashes and no slash that names nothing (`git log -- 'src\..\..\x'`) is
@@ -1122,7 +1126,17 @@ of a link that escapes, the command line with its outside refusal): `cat jx`,
 where jx is a link to a missing folder outside, and a word that leaves
 through a link and comes back (`cat jx/../repo/src/a.txt`) are refused too. A
 walk that reaches it on the word's own text counts that step and stops, and
-the checks on the text decide the word. On Windows no check looks up a name
+the checks on the text decide the word. The runtimes differ on Windows for a
+word that leaves the folder on its text and comes back through another name
+(`cat ../x/../repo/src/a.js`, `cat '..\x\..\repo\src\a.js'` and
+`git log -- ../x/../repo/src/a.js` in a folder named `repo`): the command
+line reads a word as Windows opens it, every `..` applied on the text first,
+so such a word reaches no outside name and runs there, as before; the
+Workbench walks the names as written and refuses it on every system with its
+refusal of a link that escapes; and on Linux and macOS, where the system
+applies a `..` where the names before it lead, the command line refuses it
+too, with its outside refusal. `cat ../repo/src/a.js`, which comes back
+through the folder's own name, runs in both. On Windows no check looks up a name
 beyond that first outside name either, before the program starts. A word that
 holds `/` is a path whatever exists, and is refused on its text. A word
 without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
@@ -1143,7 +1157,19 @@ resolved (on Linux and macOS only when it holds no `.` or `..` name, since
 there a `..` applies after the links before it, so `/x/link/../repo` can name
 another folder than `/x/repo`); its realpath; and in the Workbench on Windows
 its final path (`fs.realpathSync.native`, which the command line's
-`os.path.realpath` gives already). A link target that a counted walk reads
+`os.path.realpath` gives already). The command line takes one more, for a
+link's target only: the folder it runs in, when that folder names the tool's
+folder itself. `threatlint run` gives the tools a repository's realpath
+(`_review_root` in `src/threatlint/cli.py`), so the folder as the user named
+it is none of the spellings above, and a user who works in a folder opened
+through a junction has junctions in it, made by npm or pnpm, whose targets
+are spelled through that name. It is the process's working folder on Windows,
+which keeps it as it was set, its links unresolved, and the shell's `PWD` on
+Linux and macOS, where the process's own is the physical path, and only a
+`PWD` that is absolute and holds no `.` or `..` name. It counts only when its
+realpath is the folder's, and it comes from the process alone, never from a
+word; a word's own absolute path is not read through it. A link target that a
+counted walk reads
 and that is, by its text, one of them, or starts with one followed by a
 separator, is read as the realpath followed by the rest of the target, and
 the walk goes on from there, counting as before; in the Workbench the
@@ -1154,7 +1180,9 @@ never made normal first: a target whose rest holds `..`, a spelling followed
 by more letters (`repox`), a spelling written with a `..` in it and a target
 through another folder behind the same link are judged as before. The
 spellings look up the folder only and do not depend on the command, so they
-stay out of its count. The honest commands of the
+stay out of its count; the command line resolves its working folder at most
+once for a command, only for a target spelled through it by its text, and
+outside the count too. The honest commands of the
 review corpus count at most 150 (1,972 commands, both runtimes, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
