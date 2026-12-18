@@ -73,7 +73,7 @@ A session key takes precedence over configured API credentials. Common fallback 
 - Copilot: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`. The Workbench keeps the GitHub CLI token in memory for reviews and reads it again each time you press **Load models** for Copilot. After `gh auth switch`, `gh auth login` or `gh auth logout`, press **Load models** again so that later reviews use the account that is now active; a restart is not needed.
 - Bedrock: `AWS_BEARER_TOKEN_BEDROCK`, then `BEDROCK_API_KEY`, then those names in Claude settings.
 
-On Windows, `~` means `%USERPROFILE%`. To load session credentials through named AWS references, use [AWS Parameter Store](aws-parameters.md).
+On Windows, `~` means `%USERPROFILE%`.
 
 ## Amazon Bedrock
 

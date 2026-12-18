@@ -480,7 +480,7 @@ describe('Feature: saved connection tokens are never echoed', () => {
     page.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
     await until(() => page.requests.some(request => request.method === 'POST'));
     const save = page.requests.find(request => request.method === 'POST');
-    assert.equal(save.url, '/api/management/connections');
+    assert.equal(save.url, '/api/management/connections/connect');
     assert.equal(save.body.id, 'jira-1');
     assert.equal(Object.hasOwn(save.body, 'token'), false);
   });
@@ -554,7 +554,7 @@ describe('Feature: issue inbox and connection text stays text', () => {
     );
     await until(() => page.$('management-connections').querySelectorAll('strong').length > 0);
     const list = page.$('management-connections');
-    assert.equal(list.querySelectorAll('strong')[0].textContent, HOSTILE);
+    assert.equal(list.querySelector('article strong').textContent, HOSTILE);
     assert.equal(
       list.querySelector('.management-connection-scope').textContent,
       `https://acme.example/${HOSTILE}`,
@@ -700,7 +700,7 @@ describe('Feature: workspace labels read Windows and POSIX paths', () => {
 });
 
 // These pins back web/tests/ui-events.json: settings-section also arrives straight from
-// insights.js and unified-workflows.js, without the shell's section allowlist in front of it.
+// insights.js, without the shell's section allowlist in front of it.
 describe('Feature: management maps settings sections and opens tickets from events', () => {
   it(
     'Scenario: Given settings-section sent directly, when each section arrives, then it picks ' +
@@ -708,17 +708,18 @@ describe('Feature: management maps settings sections and opens tickets from even
     async () => {
       const page = management();
       await page.ready();
-      const categories = ['general', 'integrations', 'scanners', 'access', 'aws'];
+      const categories = ['general', 'integrations', 'access'];
       const panels = categories.map(category =>
         child(page.document, page.document.body, 'div', { 'data-settings-panel': category }),
       );
       const shown = () =>
         panels.filter(panel => !panel.hidden).map(panel => panel.dataset.settingsPanel);
       const cases = [
-        ['tracker-github', 'scanners'],
-        ['servicenow', 'scanners'],
+        ['tracker-github', 'integrations'],
+        ['servicenow', 'integrations'],
         ['github', 'integrations'],
-        ['aws', 'aws'],
+        ['aws', 'integrations'],
+        ['scanners', 'integrations'],
         ['access', 'access'],
         ['__proto__', 'general'],
         ['model', 'general'],

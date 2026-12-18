@@ -38,7 +38,13 @@ const HANDLE = [
 ];
 const ADMIN = { manageFindings: true, manageSettings: true, review: true };
 // What window.ThreatlintManagement holds once every Management script has run, sorted.
-const PARTS = ['createAccessPanel', 'createConnections', 'createManagement', 'createTicketDialogs'];
+const PARTS = [
+  'createAccessPanel',
+  'createConnections',
+  'createIntegrations',
+  'createManagement',
+  'createTicketDialogs',
+];
 
 class FormAwareElement extends FakeElement {
   get elements() {
@@ -178,6 +184,8 @@ describe('Feature: createManagement builds the page without side effects', () =>
       'threatlint:settings-section',
       'threatlint:context',
       'threatlint:ticket-create',
+      'threatlint:integration-status',
+      'threatlint:integration-connected',
     ]);
   });
 
@@ -484,6 +492,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
   const FACTORIES = {
     'management-access.js': 'createAccessPanel',
     'management-connections.js': 'createConnections',
+    'management-integrations.js': 'createIntegrations',
     'management-tickets.js': 'createTicketDialogs',
   };
   const parts = managementScripts().filter(name => name !== 'management.js');
@@ -608,7 +617,12 @@ function loadWithThrowing(name, failure, page) {
 }
 
 describe('Feature: a part whose factory throws while it is built', () => {
-  for (const name of ['createAccessPanel', 'createTicketDialogs', 'createConnections']) {
+  for (const name of [
+    'createAccessPanel',
+    'createTicketDialogs',
+    'createConnections',
+    'createIntegrations',
+  ]) {
     it(`Scenario: Given ${name} throws when built, when management.js runs with a ready profile, then nothing rejects, one console error carries the error, nothing is requested, no document listener is added, the AVIT form is not cloned, Refresh is not wired and the Management view shows the fixed sentence in place of its content`, async () => {
       const requests = [];
       const page = pageDocument();
@@ -743,7 +757,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 3);
+    assert.equal(parts.length, 4);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 
@@ -775,8 +789,8 @@ function construct(factory, values = {}, functions = []) {
   return { part, calls, listeners };
 }
 
-describe('Feature: createConnections owns the integrations list and the connection dialog', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its six controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
+describe('Feature: createConnections owns the saved connections and the connection dialog', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createConnections',
       { state: { connections: [], providers: [] }, fallbackProviders: [] },
@@ -793,10 +807,30 @@ describe('Feature: createConnections owns the integrations list and the connecti
         'providerFor',
         'automaticServiceNow',
         'fillTrackerFilters',
+        'renderConnections',
       ],
     );
-    assert.deepEqual(Object.keys(part), ['loadConnections', 'renderConnections', 'openConnection']);
-    assert.deepEqual(calls, Array(6).fill('$'));
+    assert.deepEqual(Object.keys(part), ['loadConnections', 'connectionCard', 'openConnection']);
+    assert.deepEqual(calls, Array(2).fill('$'));
+    assert.deepEqual(listeners, []);
+  });
+});
+
+describe('Feature: createIntegrations owns the Integrations rows and the connect sub-card', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two dialogs to wire them, sends no request, adds no document listener and returns the five functions the page calls', () => {
+    const { part, calls, listeners } = construct(
+      'createIntegrations',
+      { state: { connections: [], providers: [] }, profile: null },
+      ['$', 'node', 'toast', 'can', 'automaticServiceNow', 'openConnection', 'connectionCard'],
+    );
+    assert.deepEqual(Object.keys(part), [
+      'renderConnections',
+      'openIntegration',
+      'openSection',
+      'integrationStatus',
+      'integrationConnected',
+    ]);
+    assert.deepEqual(calls, Array(2).fill('$'));
     assert.deepEqual(listeners, []);
   });
 });

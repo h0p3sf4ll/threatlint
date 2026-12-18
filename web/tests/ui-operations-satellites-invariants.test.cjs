@@ -1,7 +1,7 @@
 'use strict';
 
 // Characterization tests for the scripts around the Sources and Runtime pages: review-source.js,
-// two-shell.js, aws-parameters.js, security-platform.js, scanners.js and scan-import.js, plus
+// two-shell.js, security-platform.js, scanners.js and scan-import.js, plus
 // the order index.html loads them in. Each runs the real web/public file against the fake DOM.
 
 const assert = require('node:assert/strict');
@@ -18,7 +18,6 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
-const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
 
@@ -126,7 +125,7 @@ const unbound = () => assert.fail('the unbound global fetch was used');
 describe("Feature: index.html loads the unit's scripts as deferred same-origin files", () => {
   it(
     'Scenario: Given index.html, when its scripts are read, then the profile script comes first ' +
-      'and the eleven page scripts keep their relative order',
+      'and the ten page scripts keep their relative order',
     () => {
       const sources = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
         match => match[1],
@@ -139,7 +138,6 @@ describe("Feature: index.html loads the unit's scripts as deferred same-origin f
         '/runtime-scan.js',
         '/operations.js',
         '/review-source.js',
-        '/aws-parameters.js',
         '/scan-import.js',
         '/scanners.js',
         '/security-platform.js',
@@ -1036,174 +1034,6 @@ describe('Feature: the *-Shell picker lists nothing once its last ticked source 
       await settle(4);
       assert.deepEqual(picker.listed(), ['alpha/one']);
       assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
-    },
-  );
-});
-
-// --- AWS parameters
-
-function awsPage(
-  ready,
-  hash,
-  { route, timers, settings = { available: false, state: 'idle' } } = {},
-) {
-  const document = createDocument({ ids: IDS });
-  const { requests, fetch } = recorder(
-    route || router([['/api/aws/settings', response(settings)]]),
-  );
-  const script = loadWithKernel('aws-parameters.js', {
-    document,
-    window: { ThreatlintProfile: { ready, fetch } },
-    fetch: unbound,
-    URL,
-    CustomEvent: DetailEvent,
-    location: { hash },
-    ...(timers ? timers.globals : fakeTimers()),
-  });
-  const view = () =>
-    document.dispatchEvent(new DetailEvent('threatlint:view', { detail: { view: 'settings' } }));
-  return { document, requests, script, view, node: id => document.getElementById(id) };
-}
-
-describe('Feature: AWS parameter loading waits for the profile', () => {
-  it(
-    'Scenario: Given a pending profile and the Settings view, when the profile becomes ready, ' +
-      'then the settings are read once through the profile-bound fetch',
-    async () => {
-      const ready = deferred();
-      const page = awsPage(ready.promise, '#settings');
-      page.view();
-      await settle(4);
-      assert.deepEqual(page.requests, [], 'nothing is requested before the profile is ready');
-      ready.resolve();
-      await settle(4);
-      assert.deepEqual(
-        page.requests.map(request => [request.method, request.url]),
-        [['GET', '/api/aws/settings']],
-      );
-      assert.equal(
-        page.node('aws-error').textContent,
-        'Use Threatlint Desktop for local AWS browser sign-in.',
-      );
-    },
-  );
-
-  it(
-    'Scenario: Given a profile whose readiness fails, when Settings is opened, ' +
-      'then the AWS section never requests anything',
-    async () => {
-      const ready = deferred();
-      const page = awsPage(ready.promise, '#settings');
-      ready.reject(new Error('identity unavailable'));
-      await settle(4);
-      page.view();
-      await settle(4);
-      assert.deepEqual(page.requests, []);
-    },
-  );
-});
-
-describe('Feature: AWS sign-in polls its state', () => {
-  it(
-    "Scenario: Defect, pinned as it is today: Given a parameter load, when the local 'loading' " +
-      'state is shown, then a GET /api/aws/login is scheduled 1500 ms out while the load POST ' +
-      'is still in flight',
-    async () => {
-      const timers = recordingTimers();
-      const load = deferred();
-      const settings = {
-        available: true,
-        cliAvailable: true,
-        state: 'idle',
-        settings: { profile: 'dev', region: 'eu-west-1', autoLoad: false, parameters: {} },
-        fields: [],
-      };
-      const page = awsPage(Promise.resolve(), '#settings', {
-        timers,
-        route: router([
-          ['/api/aws/settings', response(settings)],
-          ['/api/aws/parameters/load', () => load.promise],
-          ['/api/aws/login', response({ state: 'idle', message: '' })],
-        ]),
-      });
-      await settle(4);
-      assert.equal(page.node('aws-load').disabled, false);
-      page.node('aws-load').click();
-      await settle(4);
-      assert.deepEqual(
-        page.requests.map(request => [request.method, request.url]),
-        [
-          ['GET', '/api/aws/settings'],
-          ['PUT', '/api/aws/settings'],
-          ['POST', '/api/aws/parameters/load'],
-        ],
-      );
-      assert.deepEqual(timers.list(), ['timeout 1500']);
-      timers.fire();
-      await settle(2);
-      assert.deepEqual(page.requests.at(-1).url, '/api/aws/login');
-      assert.equal(page.requests.at(-1).method, 'GET');
-    },
-  );
-});
-
-describe('Feature: the manual AWS sign-in link shows the verification URL', () => {
-  async function signIn(verificationUrl) {
-    const settings = {
-      available: false,
-      state: 'idle',
-      ...(verificationUrl && { verificationUrl }),
-    };
-    const page = awsPage(Promise.resolve(), '#settings', { settings });
-    page.view();
-    await settle(6);
-    return {
-      shown: !page.node('aws-manual-sign-in').hidden,
-      link: page.node('aws-verification-url'),
-    };
-  }
-
-  it(
-    'Scenario: Given a status with an AWS device verification URL, when it renders, then the ' +
-      'manual sign-in shows and links that URL',
-    async () => {
-      const url = 'https://acme.awsapps.com/start/#/device?user_code=ABCD-EFGH';
-      const { shown, link } = await signIn(url);
-      assert.equal(shown, true);
-      assert.equal(link.getAttribute('href'), url);
-    },
-  );
-
-  it(
-    'Scenario: Given a status with no verification URL, when it renders, then the manual ' +
-      'sign-in is hidden and the link has no href',
-    async () => {
-      const { shown, link } = await signIn('');
-      assert.equal(shown, false);
-      assert.equal(link.hasAttribute('href'), false);
-    },
-  );
-
-  it(
-    'Scenario: Given a status whose verification URL is javascript:alert(1), when it renders, ' +
-      'then the manual sign-in is hidden and the link has no href',
-    async () => {
-      const { shown, link } = await signIn('javascript:alert(1)');
-      assert.equal(shown, false);
-      assert.equal(link.hasAttribute('href'), false);
-    },
-  );
-
-  it(
-    'Scenario: Given every row of the hostile-URL table as the verification URL, when it ' +
-      'renders, then the manual sign-in shows exactly for the rows the https column accepts, ' +
-      'linking that normalized href, and is hidden with no href otherwise',
-    async () => {
-      for (const row of rowsFor('https')) {
-        const { shown, link } = await signIn(row.value);
-        assert.equal(shown, Boolean(row.https), row.name);
-        assert.equal(link.getAttribute('href'), row.https || null, row.name);
-      }
     },
   );
 });

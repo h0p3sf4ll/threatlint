@@ -36,16 +36,16 @@ Metrics source when you need that evidence represented here. See [Reports and ex
 ## Connect defect trackers
 
 Open **Metrics → Connections** to see each supported tracker and its connection status.
-Set up ServiceNow under **Settings → Scanning & triage → ServiceNow**. **All AVITs** uses ServiceNow's Aggregate
+Set up ServiceNow under **Settings → Integrations → ServiceNow AVIT**. **All AVITs** uses ServiceNow's Aggregate
 API to count the full AVIT population your account can read, with filters applied by ServiceNow.
 This summary does not download individual records. It reflects the last completed refresh and
 only shows dimensions your ServiceNow account permits. For per-finding charts and CSV, choose
 an explicit list of AVIT numbers or a bounded ServiceNow filter and run the separate detailed
 sync. The AVIT table can contain millions of records, so a full detailed download is not
-supported. DefectDojo uses its **Settings → Scanning & triage → DefectDojo** connection for a detailed sync.
+supported. DefectDojo uses its **Settings → Integrations → DefectDojo** connection for a detailed sync.
 
 GitHub Issues, Jira, and Azure DevOps Boards also have detailed Metrics adapters. Configure their
-individual forms under **Settings → Scanning & triage**, or use **Configure in Settings** on the
+individual rows under **Settings → Integrations**, or use **Configure in Settings** on the
 tracker's Metrics card:
 
 | Metrics source | Credentials and scope |

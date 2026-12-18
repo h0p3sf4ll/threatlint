@@ -338,7 +338,7 @@ describe('Feature: every request resolves the profile transport when it is made'
     const requesting = scripts().filter(
       file => !Object.hasOwn(IDENTITY, file) && scan(read(file)).requests.length,
     );
-    assert.ok(requesting.length >= 17, `requesting scripts: ${requesting}`);
+    assert.ok(requesting.length >= 16, `requesting scripts: ${requesting}`);
     for (const file of Object.keys(CAPTURED_TRANSPORTS)) {
       assert.ok(
         scan(read(file)).requests.some(r => r.callee === CAPTURED_TRANSPORTS[file].callee),
@@ -639,11 +639,6 @@ const URL_SINKS = [
   ],
   ['app.js', "link.href = '#'", 'a fixed in-page fragment'],
   ['auth0-client.js', "script.src = '/vendor/auth0-spa-js.js'", 'a fixed same-origin script'],
-  [
-    'aws-parameters.js',
-    "$('aws-verification-url').href = verificationUrl",
-    "the kernel's checkedHttpsUrl",
-  ],
   ['finding-intelligence.js', 'link.href = url', BLOB],
   [
     'fpreview-run.js',
@@ -706,7 +701,6 @@ const URL_SINKS = [
   ],
   ['sources-page.js', 'link.href = href', "repository links: the kernel's checkedPlainHttpsUrl"],
   ['two-shell.js', 'link.href = url', BLOB],
-  ['unified-workflows.js', 'link.href = `#settings-tracker-${id}`', 'an in-page fragment'],
   ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
   [
     'web-profile.js',

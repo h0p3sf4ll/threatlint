@@ -1,39 +1,37 @@
 ---
-title: Load values from AWS Parameter Store
-description: Use an authorized AWS session to load named integration credentials without copying them into forms.
+title: Read secrets from AWS Parameter Store
+description: Name an AWS Parameter Store parameter as the source of an integration secret instead of typing the secret into a form.
 ---
 
 :::info At a glance
-- **What it's for:** Load integration credentials from AWS Parameter Store instead of typing them into forms.
+- **What it's for:** Connect an integration with a secret kept in AWS Parameter Store instead of typing it into a form.
 - **Who it's for:** Teams that keep secrets in AWS.
 - **Before you start:** An AWS account and a signed-in AWS CLI profile that can read the parameters.
 :::
 
-Threatlint Desktop can load the Parameter Store values you name into its current app session. It saves references rather than decrypted secrets. Teams can also use the CLI setup wizard to import shared configuration.
+Each secret in a connect sub-card of **Settings → Integrations** can come from AWS Parameter Store. Threatlint reads the parameter you name on your machine, tests the integration with it and saves the reference. The browser never receives the decrypted value. Teams can also use the CLI setup wizard to import shared configuration.
 
 ## Before you start
 
 You need:
 
 - [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), verified with `aws --version` in a new terminal.
-- An AWS IAM Identity Center sign-in or another authorized AWS CLI session.
+- An AWS IAM Identity Center sign-in or another authorized AWS CLI session, started with `aws sso login` before you connect.
 - The profile, parameter region, and exact parameter names or SSM ARNs supplied by your administrator.
 - `ssm:GetParameters` and the relevant `kms:Decrypt` permission for encrypted values.
 
 Threatlint reads named parameters with decryption. It does not enumerate or guess secrets across an AWS account. Store credential values as `SecureString` where appropriate.
 
-The desktop private-browser flow is unavailable in hosted web profiles. See [Profiles](profiles.md) for the difference between local and hosted configuration.
+Parameter Store is available in the desktop app and the local Workbench. Hosted web workspaces have no AWS session on their server, so they offer only typed secrets. See [Profiles](profiles.md) for the difference between local and hosted configuration.
 
-## Load values in Desktop
+## Use a parameter as a secret source
 
-1. Open **Settings → AWS Parameter Store**.
-2. Select an existing AWS profile and the region containing your parameters. If needed, expand **Set up a new SSO profile** and enter your access portal URL, Identity Center region, account ID, and permission set. An omitted Identity Center region is detected from the portal.
-3. Enter parameter names or SSM ARNs under **Parameter references**. Organization-configured references are filled in automatically.
-4. Choose **Save references**.
-5. Choose **Sign in privately & load**, select an installed browser, and complete SSO and MFA yourself.
-6. Wait for confirmation that the configured values loaded, then open the relevant integration or model settings.
+1. Open **Settings → Integrations** and choose **Connect** (or **Manage**) on the integration's row.
+2. Beside the secret field, change the source from **Enter the secret** to **AWS Parameter Store**.
+3. Enter the **Parameter name or SSM ARN**. **AWS CLI profile** and **Region** are optional; without them Threatlint uses your organization's configured profile and region.
+4. Choose **Connect**. Threatlint reads the parameter, tests the integration with it, and saves the connection only if the test passes. A failure shows under the form and saves nothing.
 
-Supported references include ServiceNow connection details, Semgrep token/deployment, an Azure DevOps PAT, GitHub App IDs/PEM key, model API keys, and DefectDojo/SonarQube tokens.
+The secret source is offered for the ServiceNow client secret, the Semgrep token, the DefectDojo and SonarQube tokens, the personal Azure DevOps PAT, and the token of each Jira, Azure Boards, GitHub Issues, GitHub, and Azure DevOps connection. The Azure DevOps service account always reads its PAT from Parameter Store.
 
 The flow uses AWS CLI [device-code authorization](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html). Chrome uses Incognito and Edge uses InPrivate. Safari uses **New Private Window** and may need macOS Automation and Accessibility permission. If that fails, choose Chrome/Edge or copy the offered link into a [Safari Private Window](https://support.apple.com/guide/mac-help/browse-the-web-mchlgtd_web01/mac). Threatlint does not fall back to a normal browser window.
 
@@ -95,6 +93,6 @@ The AWS profile is selected by explicit `--aws-profile`, then `awsProfile` / `TH
 
 ## Check the result
 
-Desktop reports how many configured values loaded without displaying them. CLI setup reports each integration's status. These checks establish credential access, not permission to send source to a model or to modify a tracker.
+A connected integration's row in **Settings → Integrations** says **Connected**; the secret is never displayed. CLI setup reports each integration's status. These checks establish credential access, not permission to send source to a model or to modify a tracker.
 
 **Next:** configure [Model providers](model-providers.md), [ServiceNow AVIT reviews](avit-integration.md), or your [GitHub App](github-app.md).

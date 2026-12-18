@@ -115,7 +115,7 @@ For a status-neutral note, use
 
 ## Workbench
 
-1. Save URL/token in **Settings → Scanning & triage → SonarQube**.
+1. Connect the URL and token in **Settings → Integrations → SonarQube / SonarCloud**.
 2. Open **Finding triage**, select **SonarQube** as the finding source, and enter keys or project/branch filters. Run and inspect each report
    in **Findings**.
 3. Select **Post to SonarQube…**, supply an optional HTTPS report location, and confirm.

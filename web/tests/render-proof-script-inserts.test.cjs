@@ -186,8 +186,6 @@ describe('Feature: the insertion analysis finds what scripts insert into static 
 // against the source below.
 // Keyed by container, file and method.
 const RECORDED = {
-  'nav.settings-nav unified-workflows.js append':
-    'a flex container at every width (styles.css), so edge whitespace has no box',
   'form#fpreview-form.settings-card.fpreview-form unified-workflows.js escapes (Property)':
     'stored in panels, whose only use sets hidden',
   'form#scanimport-form.settings-card.scanimport-form scan-import.js insertBefore':
@@ -254,7 +252,6 @@ describe('Feature: whitespace at the edge of a static container never renders be
       'p#twoshell-model.small.subtle (end text "Checking your model settings…") <- two-shell.js append: emptied first',
       'form#fpreview-form.settings-card.fpreview-form (start <label>, inside <textarea>) <- unified-workflows.js escapes (Property): stored in panels, whose only use sets hidden',
       "form#scanimport-form.settings-card.scanimport-form (inside <input>) <- scan-import.js insertBefore: inserts batchControls()' fieldset before div.settings-actions",
-      'nav.settings-nav (end <button>) <- unified-workflows.js append: a flex container at every width (styles.css), so edge whitespace has no box',
       'p#snow-access-note.field-note.small.subtle (end text "To triage ServiceNow application") <- app.js append: emptied first',
       'form#scanner-post-form (inside <label>) <- scanners.js escapes (ReturnStatement): card() names scanner-<tool>-<reference>, never a static id; scanners.js escapes (CallExpression): card() names scanner-<tool>-<reference>, never a static id',
       'div#scanner-post-reference-row (start <label>, inside <input>) <- scanners.js escapes (ReturnStatement): card() names scanner-<tool>-<reference>, never a static id; scanners.js escapes (CallExpression): card() names scanner-<tool>-<reference>, never a static id',

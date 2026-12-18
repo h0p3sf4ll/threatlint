@@ -500,24 +500,15 @@
       updateAggregateNote();
     }
   }
+  // Settings → Integrations, with the tracker's connect sub-card open.
   function openTrackerSettings(id) {
     const section = TRACKER_SETTINGS[id];
     document.dispatchEvent(
       new CustomEvent('threatlint:navigate', { detail: { view: 'settings' } }),
     );
-    document.dispatchEvent(
-      new CustomEvent('threatlint:settings-section', {
-        detail: {
-          section: section?.startsWith('tracker-')
-            ? 'servicenow'
-            : section === 'snow'
-              ? 'servicenow'
-              : section,
-        },
-      }),
-    );
+    document.dispatchEvent(new CustomEvent('threatlint:settings-section', { detail: { section } }));
     setTimeout(
-      () => document.getElementById(`settings-${section}`)?.scrollIntoView({ block: 'start' }),
+      () => document.getElementById('settings-integrations')?.scrollIntoView({ block: 'start' }),
       0,
     );
   }

@@ -805,7 +805,7 @@
     });
     $('scm-github-app-settings').addEventListener('click', () => {
       document.dispatchEvent(
-        new CustomEvent('threatlint:settings-open', { detail: { section: 'github' } }),
+        new CustomEvent('threatlint:settings-open', { detail: { section: 'github-app' } }),
       );
     });
     $('scm-provider').addEventListener('change', providerChanged);

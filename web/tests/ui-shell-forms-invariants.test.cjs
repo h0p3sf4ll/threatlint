@@ -46,15 +46,16 @@ async function openSettings(options = {}) {
 
 describe('Feature: the Azure DevOps form sends the mode the user chose and nothing else', () => {
   it(
-    'Scenario: Given the auth-mode select, when it toggles, then the fields, the save label ' +
-      'and the note follow, and the service-account mode clears a typed PAT',
+    'Scenario: Given the auth-mode select, when it toggles, then the fields and the note ' +
+      'follow, the button keeps its label, and the service-account mode clears a typed PAT',
     async () => {
       const f = await openSettings();
+      const label = f.node('ado-save').textContent;
       f.node('ado-auth-mode').value = 'personal';
       f.node('ado-auth-mode').dispatchEvent(new Event('change'));
       assert.equal(f.node('ado-service-account-fields').hidden, true);
       assert.equal(f.node('ado-personal-fields').hidden, false);
-      assert.equal(f.node('ado-save').textContent, 'Save Azure DevOps PAT');
+      assert.equal(f.node('ado-save').textContent, label);
       assert.equal(
         f.node('ado-save-note').textContent,
         'The PAT is checked against Azure DevOps before it is saved.',
@@ -64,7 +65,7 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
       f.node('ado-auth-mode').dispatchEvent(new Event('change'));
       assert.equal(f.node('ado-service-account-fields').hidden, false);
       assert.equal(f.node('ado-personal-fields').hidden, true);
-      assert.equal(f.node('ado-save').textContent, 'Save service-account settings');
+      assert.equal(f.node('ado-save').textContent, label);
       assert.equal(f.node('ado-pat').value, '');
     },
   );
@@ -74,6 +75,7 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
       'fields, then only the complete form is posted, with the organizations split',
     async () => {
       const f = await openSettings();
+      const connected = f.events('threatlint:integration-connected');
       f.node('ado-auth-mode').value = 'service-account';
       f.submit('ado-form');
       await f.flush();
@@ -82,7 +84,7 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
         'Enter the service-account parameter and its allowed Azure DevOps organizations.',
       );
       assert.deepEqual(posts(f, '/api/ado/service-account'), []);
-      f.node('ado-pat-parameter').value = ' /threatlint/ado-pat ';
+      f.node('ado-service-parameter').value = ' /threatlint/ado-pat ';
       f.node('ado-service-organizations').value = 'contoso, fabrikam;  adventure';
       f.node('ado-aws-profile').value = ' sso ';
       f.node('ado-aws-region').value = 'us-west-2';
@@ -105,10 +107,7 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
           ['GET', '/api/ado/settings', undefined],
         ],
       );
-      assert.equal(
-        f.toast(),
-        'Service account validated. Threatlint will read its PAT from AWS Parameter Store.',
-      );
+      assert.deepEqual(plain(connected), [{ integration: 'ado' }]);
     },
   );
 
@@ -123,13 +122,14 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
         }),
       });
       const f = await openSettings({ route, confirm: true });
+      const connected = f.events('threatlint:integration-connected');
       assert.equal(f.node('ado-auth-mode').value, 'personal');
       assert.deepEqual(texts(f.node('ado-organizations')), [
         'con toso · config · PAT ••••••••Remove',
       ]);
       assert.equal(
         f.node('ado-status').textContent,
-        '1 organization configured with legacy PATs. Select AWS Parameter Store to use the service account.',
+        '1 organization configured with legacy PATs. Select the service account to read its PAT from AWS Parameter Store.',
       );
       f.submit('ado-form');
       await f.flush();
@@ -145,7 +145,7 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
         { organization: 'fabrikam', pat: 'pat-value' },
       ]);
       assert.equal(f.node('ado-organization').value, '');
-      assert.equal(f.toast(), 'PAT for fabrikam validated and saved. It is never shown again.');
+      assert.deepEqual(plain(connected), [{ integration: 'ado' }]);
       buttonIn(f.node('ado-organizations'), 'Remove').click();
       await f.flush();
       assert.equal(f.confirmations.at(-1), 'Remove the saved PAT for con toso?');
@@ -169,7 +169,7 @@ describe('Feature: the Azure DevOps form sends the mode the user chose and nothi
       const f = await openSettings({ route });
       assert.equal(f.node('ado-auth-mode').value, 'service-account');
       assert.equal(f.node('ado-auth-mode').querySelector('option[value=personal]').disabled, true);
-      assert.equal(f.node('ado-pat-parameter').value, '/tl/ado');
+      assert.equal(f.node('ado-service-parameter').value, '/tl/ado');
       assert.equal(f.node('ado-service-organizations').value, 'contoso');
       assert.equal(f.node('ado-aws-profile').value, 'sso');
       assert.deepEqual(buttonsIn(f.node('ado-organizations'), 'Remove'), []);
@@ -217,10 +217,12 @@ describe('Feature: the GitHub App form posts only when the app is enabled', () =
 
   it(
     'Scenario: Given the GitHub App form, when it is saved disabled and then enabled, then only ' +
-      'the enabled save posts the four trimmed fields and the toast counts the repositories',
+      'the enabled save posts the four trimmed fields, the status counts the repositories and ' +
+      'the App is announced connected',
     async () => {
       const route = routeFrom({ 'POST /api/github/settings': json({ repositories: 1 }) });
       const f = await openSettings({ route });
+      const connected = f.events('threatlint:integration-connected');
       f.submit('github-form');
       await f.flush();
       assert.equal(f.toast(), 'GitHub App is not enabled.');
@@ -235,10 +237,11 @@ describe('Feature: the GitHub App form posts only when the app is enabled', () =
       assert.deepEqual(plain(posts(f, '/api/github/settings').map(item => item.body)), [
         { appId: '123', installationId: '456', privateKeyFile: '/keys/app.pem', apiUrl: '' },
       ]);
-      assert.equal(
-        f.toast(),
-        'GitHub App validated: 1 repository visible. Saved; the key is never copied.',
+      assert.match(
+        f.node('github-status').textContent,
+        / Validated: 1 repository visible; the key is never copied\.$/,
       );
+      assert.deepEqual(plain(connected), [{ integration: 'github-app' }]);
     },
   );
 });
@@ -263,6 +266,7 @@ describe('Feature: Settings fills the ServiceNow and Semgrep forms from what is 
         path: '/home/u/.threatlint/config.json',
       };
       const f = await bootShell({ route, snowSaved });
+      const statuses = f.events('threatlint:integration-status');
       const since = f.requests.length;
       f.emit('threatlint:navigate', { view: 'settings' });
       await f.flush();
@@ -272,15 +276,24 @@ describe('Feature: Settings fills the ServiceNow and Semgrep forms from what is 
       );
       assert.equal(f.node('snow-instance').value, 'https://acme.service-now.com');
       assert.equal(f.node('snow-client-id').value, 'client-1');
-      assert.equal(f.node('snow-client-secret').value, MASK);
+      assert.equal(f.node('snow-client-secret').value, '');
+      assert.equal(f.node('snow-client-secret').placeholder, MASK);
       assert.equal(
         f.node('snow-status').textContent,
         'Saved in /home/u/.threatlint/config.json. The secret is never shown and is sent only to your ServiceNow instance.',
       );
-      assert.equal(f.node('semgrep-token').value, MASK);
+      assert.equal(f.node('semgrep-token').value, '');
+      assert.equal(f.node('semgrep-token').placeholder, MASK);
       assert.equal(
         f.node('semgrep-status').textContent,
         'Saved in /home/u/.threatlint/semgrep.json · deployment acme. The token is never shown.',
+      );
+      assert.deepEqual(
+        plain(statuses).filter(item => ['servicenow', 'semgrep'].includes(item.integration)),
+        [
+          { integration: 'servicenow', connected: true },
+          { integration: 'semgrep', connected: true },
+        ],
       );
     },
   );
@@ -297,6 +310,7 @@ describe('Feature: Settings fills the ServiceNow and Semgrep forms from what is 
             : reply({ hasToken: true, path: '/p' })
           : undefined;
       const f = await openSettings({ route });
+      const connected = f.events('threatlint:integration-connected');
       f.node('semgrep-token').value = ' sg-token ';
       const since = f.requests.length;
       f.submit('semgrep-form');
@@ -308,58 +322,71 @@ describe('Feature: Settings fills the ServiceNow and Semgrep forms from what is 
           ['GET', '/api/semgrep/settings', undefined],
         ],
       );
-      assert.equal(f.toast(), 'Semgrep token validated and saved. It is never shown again.');
+      assert.deepEqual(plain(connected), [{ integration: 'semgrep' }]);
       refuse = true;
       f.node('semgrep-token').value = 'bad';
       f.submit('semgrep-form');
       await f.flush();
       assert.equal(f.node('semgrep-error').textContent, 'Token rejected');
+      assert.equal(connected.length, 1);
     },
   );
 
   it(
-    'Scenario: Given Parameter Store names in the config, when the ServiceNow values are read, ' +
-      'then the button locks while the profile is posted, the fields fill and the status says ' +
-      'so; a failure shows its message and unlocks the button',
+    'Scenario: Given AWS Parameter Store chosen as the secret source, when ServiceNow, Semgrep ' +
+      'and a personal Azure DevOps PAT connect, then each post names the parameter, profile and ' +
+      'region and carries no secret value; a blank parameter posts nothing',
     async () => {
-      const pending = deferred();
-      let fail = false;
-      const route = request =>
-        request.url === '/api/servicenow/parameter-store'
-          ? fail
-            ? reply({ error: 'AWS session expired' }, { status: 403 })
-            : pending.promise
-          : undefined;
-      const config = {
-        servicenow: { clientIdParameter: '/tl/id', clientSecretParameter: '/tl/secret' },
+      const f = await openSettings();
+      const reference = (id, parameter) => {
+        f.node(`${id}-source`).value = 'parameter';
+        f.node(id).value = 'typed-but-hidden';
+        f.node(`${id}-parameter`).value = ` ${parameter} `;
+        f.node(`${id}-profile`).value = ' sso ';
+        f.node(`${id}-region`).value = '';
       };
-      const f = await openSettings({ route, config });
-      assert.equal(f.node('snow-read-parameters').disabled, false);
-      f.node('snow-aws-profile').value = ' sso ';
-      f.node('snow-read-parameters').click();
+      reference('snow-client-secret', '');
+      f.node('snow-instance').value = 'https://acme.service-now.com';
+      f.node('snow-client-id').value = 'client-1';
+      f.submit('servicenow-form');
       await f.flush();
-      assert.equal(f.node('snow-read-parameters').disabled, true);
       assert.equal(
-        f.node('snow-status').textContent,
-        'Reading Parameter Store with your AWS CLI session…',
+        f.node('servicenow-error').textContent,
+        'Enter the AWS Parameter Store parameter name or ARN of the secret.',
       );
-      assert.deepEqual(plain(posts(f, '/api/servicenow/parameter-store').map(item => item.body)), [
-        { profile: 'sso' },
-      ]);
-      pending.resolve(reply({ clientId: 'id-from-store', clientSecret: 'secret-from-store' }));
+      assert.deepEqual(posts(f, '/api/servicenow/settings'), []);
+      reference('snow-client-secret', '/tl/snow/secret');
+      f.submit('servicenow-form');
+      reference('semgrep-token', '/tl/semgrep');
+      f.submit('semgrep-form');
+      f.node('ado-auth-mode').value = 'personal';
+      f.node('ado-organization').value = 'contoso';
+      reference('ado-pat', 'arn:aws:ssm:us-west-2:111122223333:parameter/tl/ado');
+      f.submit('ado-form');
       await f.flush();
-      assert.equal(f.node('snow-client-id').value, 'id-from-store');
-      assert.equal(f.node('snow-client-secret').value, 'secret-from-store');
-      assert.equal(
-        f.node('snow-status').textContent,
-        'Loaded from Parameter Store. Click Save ServiceNow settings to keep them.',
+      const sso = parameter => ({ parameter, profile: 'sso' });
+      assert.deepEqual(
+        plain(
+          [
+            ...posts(f, '/api/servicenow/settings'),
+            ...posts(f, '/api/semgrep/settings'),
+            ...posts(f, '/api/ado/settings'),
+          ].map(item => item.body),
+        ),
+        [
+          {
+            instance: 'https://acme.service-now.com',
+            clientId: 'client-1',
+            clientSecretParameter: sso('/tl/snow/secret'),
+          },
+          { tokenParameter: sso('/tl/semgrep') },
+          {
+            organization: 'contoso',
+            patParameter: sso('arn:aws:ssm:us-west-2:111122223333:parameter/tl/ado'),
+          },
+        ],
       );
-      assert.equal(f.node('snow-read-parameters').disabled, false);
-      fail = true;
-      f.node('snow-read-parameters').click();
-      await f.flush();
-      assert.equal(f.node('snow-status').textContent, 'AWS session expired');
-      assert.equal(f.node('snow-read-parameters').disabled, false);
+      assert.equal(JSON.stringify(f.requests).includes('typed-but-hidden'), false);
     },
   );
 });
@@ -461,7 +488,6 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
       const f = await openFpReport(report, { answers });
       buttonIn(f.node('report-findings'), 'Close FP & tune Semgrep…').click();
       f.node('fp-semgrep-deployment').value = ' acme-dep ';
-      f.node('snow-aws-profile').value = 'sso';
       f.node('fp-semgrep-find').click();
       await f.flush();
       assert.deepEqual(plain(posts(f, '/api/semgrep/false-positive/matches').map(i => i.body)), [
@@ -475,7 +501,6 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
             line: '12',
             deployment: 'acme-dep',
           },
-          profile: 'sso',
         },
       ]);
       assert.deepEqual(texts(f.node('fp-semgrep-matches')), [

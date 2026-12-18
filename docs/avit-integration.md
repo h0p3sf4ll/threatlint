@@ -125,7 +125,7 @@ Setup checks for ServiceNow OAuth credentials, an Azure DevOps PAT, a Semgrep
 API token, and the local Semgrep executable. Model review and ServiceNow write-back
 can proceed when Semgrep is unavailable. Cloud triage requires the API token.
 Validating new rule proposals also requires the local engine.
-In the app, service credentials are under **Settings → Scanning & triage**.
+In the app, service credentials are under **Settings → Integrations**: choose **Connect** on the **ServiceNow AVIT** row.
 
 | Need | Configure / verify |
 | --- | --- |
@@ -587,7 +587,7 @@ Azure DevOps PR publishing requires the service-account PAT referenced by the ex
 `adoPatParameter`, access to the repository's organization in `adoOrganizations`,
 and ADO permissions to create branches, contribute code, and create pull
 requests. It never falls back to a personal PAT. Configure this source through
-**Settings → Scanning & triage → Azure DevOps → AWS Parameter Store**, or `threatlint ado
+**Settings → Integrations → Azure DevOps service account**, or `threatlint ado
 service-account`; the shared secret is fetched at runtime and not saved locally.
 
 GitHub PR publishing uses the existing GitHub authentication settings. A configured

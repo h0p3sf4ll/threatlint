@@ -26,7 +26,9 @@
       item.disabled = !can('manageSettings');
     for (const item of document.querySelectorAll('[data-management-write]'))
       item.disabled = !can('manageFindings');
-    for (const form of document.querySelectorAll('.settings-sections > form')) {
+    for (const form of document.querySelectorAll(
+      '.settings-sections > form, #integration-connect-body > form',
+    )) {
       const allowed = form.id === 'settings-form' ? can('review') : can('manageSettings');
       form.inert = !allowed;
       form.classList.toggle('management-readonly', !allowed);

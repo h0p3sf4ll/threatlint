@@ -11,16 +11,16 @@ description: Pull issues from ServiceNow, Azure DevOps, Jira, and GitHub, then t
 - **Before you start:** An access token for each system, with the permissions listed in the table.
 :::
 
-Use **Settings → Integrations** to save named source and tracker connections. You can keep multiple connections for different projects, repositories, or credentials and choose an enabled default for each kind. Company administrators manage these connections; analysts can use them to manage issues, and viewers can read the inbox.
+**Settings → Integrations** lists every integration by group (issue trackers, source control, vulnerability and ticket sources, findings management, scanning and code analysis), each row with its status and a **Connect** or **Manage** button. Use it to save named source and tracker connections. You can keep multiple connections for different projects, repositories, or credentials and choose an enabled default for each kind. Company administrators manage these connections; analysts can use them to manage issues, and viewers can read the inbox.
 
 On the web, company connections and tracked ticket records are shared within the company, subject to your role. Personal users have their own scope. Repository checkouts and review reports remain in each user's profile. Desktop connections use the local Workbench scope.
 
 ## Configure providers
 
-1. Open **Settings → Integrations** and add a named connection.
-2. Select the provider and enter its destination and credentials.
-3. Set the enabled and default choices, then save the connection.
-4. Choose **Test** on its saved card to check access. For a source connection, choose **Use in Connect source** to activate it for your profile.
+1. Open **Settings → Integrations** and choose **Connect** on the provider's row. A connected provider shows **Manage**, which lists its saved connections and offers **Connect another**.
+2. Enter the connection's destination and token. The token can be typed or read from [AWS Parameter Store](aws-parameters.md).
+3. Set the enabled and default choices, then choose **Connect**. Threatlint tests the connection first and saves it only if the test passes; a failure stays in the dialog and saves nothing.
+4. Choose **Test** on a saved card to check access again. For a source connection, choose **Use in Connect source** to activate it for your profile.
 
 | Provider | Required settings and access |
 | --- | --- |
@@ -95,7 +95,7 @@ A ticket closed externally is not automatically reclassified as a false positive
 
 ## Review findings and report progress
 
-Named connections and the issue inbox are separate from the credentials used by **Finding triage** and **Metrics**. Configure the relevant source under **Settings → Scanning & triage** before using those views. Pulling issues does not automatically add them to Metrics or publish reports.
+Named connections and the issue inbox are separate from the credentials used by **Finding triage** and **Metrics**. Connect the relevant source on its row under **Settings → Integrations** before using those views. Pulling issues does not automatically add them to Metrics or publish reports.
 
 - [Finding triage](workbench.md#triaging-a-scan-report) reviews ticket evidence or an uploaded scan report with the selected model and source context.
 - [DefectDojo](integrations/defectdojo.md) and [SonarQube](integrations/sonarqube.md) have dedicated review and confirmed posting workflows.

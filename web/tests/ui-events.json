@@ -168,18 +168,6 @@
         "ui-shell-pages-invariants.test.cjs"
       ]
     },
-    "threatlint:credentials-loaded": {
-      "kind": "notice",
-      "summary": "AWS Parameter Store loading finished. The shell forgets the session credentials those variables replace and reloads its config and the saved ServiceNow settings.",
-      "dispatchers": ["aws-parameters.js"],
-      "listeners": ["app.js"],
-      "detail": {
-        "keys": "The names of the environment variables that were loaded, for example OPENAI_API_KEY. Names only, never values."
-      },
-      "bubbles": false,
-      "note": "The dispatch side is not pinned.",
-      "pinnedBy": ["ui-shell-invariants.test.cjs"]
-    },
     "threatlint:design-inputs": {
       "kind": "notice",
       "summary": "The design inputs changed (an upload started, finished or was removed). The shell re-evaluates its run controls and republishes context.",
@@ -188,6 +176,50 @@
       "detail": null,
       "bubbles": false,
       "pinnedBy": ["design-inputs-ui.test.cjs"]
+    },
+    "threatlint:integration-connected": {
+      "kind": "notice",
+      "summary": "An integration connected from its connect sub-card in Settings → Integrations: the server tested and saved it. The Integrations page closes the sub-card, marks the row Connected (a saved-connection provider also shows its connections) and shows a toast naming the integration.",
+      "dispatchers": ["management-connections.js", "scanners.js", "workbench-integration-settings.js"],
+      "listeners": ["management.js"],
+      "detail": {
+        "integration": "The integration id of the row, for example servicenow, semgrep, defectdojo or jira."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "an integration outside the page's catalogue is ignored: no row changes, nothing closes and no toast shows",
+          "pinnedBy": {
+            "file": "ui-management-integrations-invariants.test.cjs",
+            "scenario": "Given an integration outside the catalogue"
+          }
+        }
+      ],
+      "pinnedBy": ["ui-management-integrations-invariants.test.cjs"]
+    },
+    "threatlint:integration-status": {
+      "kind": "state",
+      "summary": "A script that owns a single-configuration integration form (ServiceNow, Semgrep, the Azure DevOps service account, the GitHub App, DefectDojo, SonarQube) loaded its saved settings. The Integrations page shows the row as Connected or Not connected.",
+      "dispatchers": ["scanners.js", "workbench-integration-settings.js"],
+      "listeners": ["management.js"],
+      "detail": {
+        "connected": "true when the integration has a saved configuration.",
+        "integration": "The integration id of the row."
+      },
+      "bubbles": false,
+      "repeats": "Once per load of the saved settings, for example each time Settings opens.",
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "an integration outside the page's catalogue, or a saved-connection provider, is ignored",
+          "pinnedBy": {
+            "file": "ui-management-integrations-invariants.test.cjs",
+            "scenario": "Given a status for an unknown integration"
+          }
+        }
+      ],
+      "pinnedBy": ["ui-management-integrations-invariants.test.cjs"]
     },
     "threatlint:intelligence-updated": {
       "kind": "notice",
@@ -202,7 +234,7 @@
     "threatlint:navigate": {
       "kind": "command",
       "summary": "Asks the shell to show a view. The sonarreview and dojoreview aliases also dispatch triage-source before the view event.",
-      "dispatchers": ["insights.js", "management.js", "runtime-scan.js", "scanners.js", "unified-workflows.js"],
+      "dispatchers": ["insights.js", "management.js", "runtime-scan.js", "unified-workflows.js"],
       "listeners": ["app.js"],
       "detail": {
         "view": "A view name from the shell's title table."
@@ -367,7 +399,7 @@
     "threatlint:settings-open": {
       "kind": "command",
       "summary": "Asks the shell to open Settings at a section. The shell then announces the section with settings-section.",
-      "dispatchers": ["management-connections.js", "management.js", "review-source.js", "sources-page.js", "two-shell.js"],
+      "dispatchers": ["management.js", "review-source.js", "scanners.js", "sources-page.js", "two-shell.js", "unified-workflows.js"],
       "listeners": ["app.js"],
       "detail": {
         "section": "A settings section name."
@@ -387,11 +419,11 @@
     },
     "threatlint:settings-section": {
       "kind": "command",
-      "summary": "Picks the Settings category in management.js. The shell dispatches it with the raw, unmapped section it opened; insights.js and unified-workflows.js dispatch it directly, without the shell's section list in front.",
-      "dispatchers": ["app.js", "insights.js", "unified-workflows.js"],
+      "summary": "Picks the Settings category in management.js, and opens the connect sub-card of a section that names one integration (management-integrations.js). The shell dispatches it with the raw, unmapped section it opened; insights.js dispatches it directly, without the shell's section list in front.",
+      "dispatchers": ["app.js", "insights.js"],
       "listeners": ["management.js"],
       "detail": {
-        "section": "A settings section name, for example integrations or tracker-github."
+        "section": "A settings section name, for example integrations, servicenow or tracker-github."
       },
       "bubbles": false,
       "listenerChecks": [
@@ -477,7 +509,6 @@
       "dispatchers": ["app.js"],
       "listeners": [
         "app.js",
-        "aws-parameters.js",
         "chat.js",
         "finding-intelligence.js",
         "insights.js",
@@ -486,8 +517,7 @@
         "scanners.js",
         "security-platform.js",
         "sidekick.js",
-        "two-shell.js",
-        "unified-workflows.js"
+        "two-shell.js"
       ],
       "detail": {
         "view": "The view name that is now showing."

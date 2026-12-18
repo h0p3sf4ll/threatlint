@@ -53,10 +53,6 @@ describe('Feature: ticket triage sends the session key only through the profile 
       panel.dataset.scannerTool = tool;
       document.body.append(panel);
     }
-    const nav = document.createElement('nav');
-    nav.className = 'settings-nav';
-    // Tracker settings cards are inserted next to the Sonar form, so it needs a parent.
-    document.body.append(nav, document.getElementById('sonar-form'));
     const route = request =>
       request.url === '/api/issue-trackers/jira/triage' ? response({ id: 'job-1' }) : undefined;
     const { requests, profile } = profileFetch(route);

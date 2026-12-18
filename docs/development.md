@@ -1151,7 +1151,7 @@ group 4, immediately before `/app.js`:
 
 | Module | Owns | Receives from the shell | Gives back |
 | --- | --- | --- | --- |
-| `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms | `$`, `state`, `request`, `toast`, `button`, `cachePreferences` | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings` |
+| `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms of the Integrations connect sub-card, and their `threatlint:integration-status` and `threatlint:integration-connected` events | `$`, `state`, `request`, `toast`, `button`, `cachePreferences` | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings` |
 | `workbench-false-positives.js` | Scanner tuning and the false-positive action dialog | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady` | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions` |
 | `workbench-reports.js` | The report library, the reader and its findings and handoffs | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `formatTime`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FP_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `renderReports`, `openReportUrl`, `wireReportReader` |
 
@@ -1215,12 +1215,14 @@ and messages.
 
 ## The Management page and its parts
 
-index.html loads three parts just before `/management.js`:
+index.html loads four parts just before `/management.js`:
 `management-access.js` (roles, members and the page gating),
-`management-connections.js` (the integrations list and the connection
-dialog) and `management-tickets.js` (the ticket and import dialogs). Each
-assigns one factory on `window.ThreatlintManagement` (`createAccessPanel`,
-`createConnections`, `createTicketDialogs`) and names no browser global but
+`management-connections.js` (the saved connections and the connection
+dialog), `management-integrations.js` (the grouped Integrations rows, the
+connect sub-card and the Secret source controls) and `management-tickets.js`
+(the ticket and import dialogs). Each assigns one factory on
+`window.ThreatlintManagement` (`createAccessPanel`, `createConnections`,
+`createIntegrations`, `createTicketDialogs`) and names no browser global but
 `window` (the ESLint override for `web/public/management-*.js`):
 `management.js` passes it, by name, every page global and helper it uses.
 

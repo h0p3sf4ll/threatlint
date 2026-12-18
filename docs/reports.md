@@ -23,10 +23,10 @@ Model reviews use the provider chosen under **Settings → Model provider**. Rea
 | --- | --- | --- |
 | Local source, GitHub, or Azure DevOps repository | **Review code** for a specialist review | Open a folder or connect the repository and branch through **Connect source**; use **Settings → Integrations** for saved source accounts |
 | A findings file used as review context | **Review code → Attach findings** | One SARIF, JSON, Markdown, or text file, up to 5 MiB; run the selected specialist pipeline to produce a report |
-| ServiceNow AVITs, SCTASKs, or ISSTs | **Finding triage → ServiceNow** | **Settings → Scanning & triage → ServiceNow AVIT triage**, plus the required setup shown on the review form; see [ServiceNow AVITs](avit-integration.md) |
-| DefectDojo findings | **Finding triage → DefectDojo**, by finding ID or filter | **Settings → Scanning & triage → DefectDojo**; see [DefectDojo](integrations/defectdojo.md) |
-| SonarQube issues or security hotspots | **Finding triage → SonarQube**, by key or filter | **Settings → Scanning & triage → SonarQube**; see [SonarQube](integrations/sonarqube.md) |
-| Jira, Azure DevOps Boards, or GitHub Issues tickets | Select the system under **Finding triage**, enter ticket IDs, and choose **Triage tickets** | Its dedicated **Settings → Scanning & triage → Jira / Azure DevOps Boards / GitHub Issues** connection; optionally supply the matching workspace or source link |
+| ServiceNow AVITs, SCTASKs, or ISSTs | **Finding triage → ServiceNow** | **Settings → Integrations → ServiceNow AVIT**, plus the required setup shown on the review form; see [ServiceNow AVITs](avit-integration.md) |
+| DefectDojo findings | **Finding triage → DefectDojo**, by finding ID or filter | **Settings → Integrations → DefectDojo**; see [DefectDojo](integrations/defectdojo.md) |
+| SonarQube issues or security hotspots | **Finding triage → SonarQube**, by key or filter | **Settings → Integrations → SonarQube / SonarCloud**; see [SonarQube](integrations/sonarqube.md) |
+| Jira, Azure DevOps Boards, or GitHub Issues tickets | Select the system under **Finding triage**, enter ticket IDs, and choose **Triage tickets** | Its tracker connection, opened from **Connect … in Settings → Integrations** on the triage form; optionally supply the matching workspace or source link |
 | An exported scanner report | **Finding triage → Scan report upload** | One supported file from the table below; choose **Triage findings** or **Import without review** |
 | An issue inbox from several systems | **Issue management → Pull issues** | Named Jira, Azure Boards, and GitHub Issues connections under **Settings → Integrations**; ServiceNow uses its existing ServiceNow Settings automatically |
 | Baseline, Semgrep, or Trivy source-scan results | **Review code → Run scanners** | An open workspace and the selected installed engines; see [Scan source code](security-scanner.md) |
