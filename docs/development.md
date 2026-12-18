@@ -1159,8 +1159,8 @@ passes a link whose own target holds one: the system applies a `..` in a
 link's target on the text, and an MSYS2 program follows the target name by
 name, so a link to `a\b\c\shallow\..\marker.txt`, with shallow a link to
 the folder itself, is a file in the folder to the system and one in the
-folder above to `cat` (the Workbench on Windows reads a target on the text
-alone and still runs a word that names such a link: a difference left). Any
+folder above to `cat` (the Workbench's share walk reads such a target in
+both readings too, `shareWalk`, below). Any
 other word is walked once, as before, with the same count. The values judged
 in both readings are the ones the checks take for words a program may open:
 a word that starts with no `-`; the value of `--name=value`, for every
@@ -1208,7 +1208,37 @@ reach none of those names, and are not changed. A search word keeps running:
 `grep 'foo/.*bar' src` and `grep 'done.' src` name nothing that exists in
 that reading. (A pattern that starts with a letter and a colon, `a:hover`,
 is a drive-relative word and refused as before, and so is one that is a
-device name with an extension, `con.execute`: neither is new.) Two kinds of
+device name with an extension, `con.execute`: neither is new.) On Windows
+the Workbench's Bash checks judge every word, attached value and git colon
+part in each reading it has: as Win32 reads it, and, where that is another
+path, as a program built on the MSYS2 runtime opens it (each of
+`" * : < > ? |` and U+0001 to U+001F written as U+F000 plus its code, a
+trailing dot or space kept, no stream; `windowsReadings`, `msysReading` in
+`web/lib/windows-paths.cjs`). A word without `/` is a path when the name
+either reading opens exists. In that reading a drive counts only with a
+separator after its colon, so `a:z` is one name there. The two runtimes
+differ on a name with a dot or space at its end: Node's own calls look a name
+up exactly as it is written, so the Workbench lists no folder, walks the kept
+name with the walks it has and judges the word by where it leads, where the
+command line refuses every word that goes through such a name that exists.
+So `cat td./f.txt`, with `td.` a plain folder in the folder, runs in the
+Workbench and is refused by the command line. A link's target is walked in
+both readings as well (`shareWalk`): when the target holds a `..` or a
+character MSYS2 maps, its names are followed one by one from the link's
+folder (from its own drive root when the target is absolute), every step
+counted, and a walk that meets a name outside the folder or ends above it
+refuses the word with the Workbench's refusal of a link that escapes. Nothing
+outside the folder is looked up. Here the runtimes differ the other way: the
+command line walks a target name by name only when it holds a `..`, and does
+not write a target's names as an MSYS2 program does, so a word through a link
+whose target is written with a mapped character (`T -> CC:x\up\marker.txt`)
+is refused by the Workbench and not yet judged in that reading by the command
+line: a difference left. The Workbench's Read and Grep tools open what
+`realpath` resolved with Node's own calls (Grep hands those files to
+`git grep --no-index`, and git reads a path the Win32 way), Glob lists the
+folder itself and matches its pattern on the text, and none of the three
+starts an MSYS2 program on the word, so they need no second reading; the
+command line's Grep tool starts grep, hence its walk above. Two kinds of
 path no lookup can see. A lookup whose last name is a reserved device name
 (`CON`, `NUL`, `COM1`, with an extension or not) opens the device whatever
 folder it is in, so no walk and no resolve makes one: the walks stop looking
@@ -1223,7 +1253,21 @@ folder above was looked at, so long paths work), a name Win32 rejects, or a
 last name longer than the 255 characters a file system holds. Where long
 paths are on, nothing changes; where they are off, a word that makes a path
 of 260 characters or more is refused, a file that deep and a search word of
-that length included. On Windows no check looks up a name beyond the first
+that length included. The Workbench differs on both. No Workbench walk looks
+up a path that ends in a reserved device name either, but its share walk
+lists the folder the name would be in instead (`holdsDeviceName`, one lookup):
+with no device name listed it ends there as at a missing name; with one
+listed the path is refused, with the refusal of a link that escapes. So the
+command line never lists a folder for a device name and judges the rest of
+the word on its text, and the Workbench refuses a word only when such a name
+is really there; a link's target is read by the same rule in the Workbench (a
+target whose last name is a device name is refused on its text), where the
+command line refuses every target that holds one. The Workbench's Read and
+Grep tools refuse a path with a device name anywhere below the folder on its
+text. Paths longer than 260 characters need nothing special in the
+Workbench: Node opens them itself, and a link at the end of one is refused
+like any other; the command line's rule for a lookup it could not see has no
+twin there. On Windows no check looks up a name beyond the first
 name outside the folder either, before the program starts. A word that
 holds `/` is a path whatever exists, and is refused on its text. A word
 without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
