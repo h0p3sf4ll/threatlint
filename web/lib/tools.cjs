@@ -79,7 +79,8 @@ function inside(root, candidate) {
  * up a name outside the root (onRootPath). Outside it the checks look up one name only, on Windows:
  * the first name outside the root of a word without '/' that leaves the root on its own text, with
  * one lstat, counted whatever it answers (looksLikePath), and nothing beyond it; where the word has
- * two readings (windowsReadings), that name in each.
+ * two readings (windowsReadings), that name in each; and where that name is the word's last and
+ * is missing, the same name with .exe, which an MSYS2 program opens for it (exeTwin).
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -585,6 +586,17 @@ function isCommandSafe(command) {
   return !!parseReadCommand(command);
 }
 
+/**
+ * The name a program built on the MSYS2 runtime opens when the last name of a path does not exist:
+ * the name with .exe, or none for a name that ends in .exe or .lnk in any case. Measured with Git
+ * for Windows 2.50.1 (cat, head, tail, wc, cut, grep and its --file=, sort, uniq, stat, file,
+ * find): the name is kept as the program writes it (Fx.txt opens Fx.txt.exe, Fd. opens Fd..exe, a
+ * mapped name its mapped name with .exe) and found in any case; only a file is opened so, or a
+ * link to one, never a folder; only for the last name of a word, and of a link's target after the
+ * link is followed (K -> Fe opens Fe.exe). .lnk, .com and .bat are not tried.
+ */
+const exeTwin = file => (/\.(?:exe|lnk)$/i.test(file) ? undefined : `${file}.exe`);
+
 // A word holding '/' is checked whatever else it holds ('[' and '://' included): a pattern or a URL
 // passes the checks below whenever it stays inside the root. Its existence is not asked: it is a
 // path whatever exists, and the checks below walk it. On Windows the shape is also read from the
@@ -595,7 +607,10 @@ function isCommandSafe(command) {
 // counts as there. Nothing beyond that name is looked up, and the text checks refuse such a path.
 // On Windows the question is asked of each reading of the word (windowsReadings), so a word
 // without '/' that names nothing as Win32 reads it ('UU:x', a stream of a file UU) is a path when
-// the name an MSYS2 program opens for it exists.
+// the name an MSYS2 program opens for it exists. Where the first name outside the root is the
+// word's last name, the program opens it with .exe when it is missing ('src\..\..\om' opens
+// om.exe), so that name is asked too, with one more lstat, and counts one more lookup whether or
+// not it is asked: the count stays the same whatever lies outside.
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
   if (shape.test(arg) || shape.test(walk) || arg.includes('/')) return true;
@@ -603,15 +618,22 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined
   const outside =
     budget && process.platform === 'win32' ? firstOutsideName(repoPath, file) : undefined;
   if (outside === undefined) return exists(budget, file, repoPath);
+  // Where that name is the word's last, an MSYS2 program opens it with .exe when it is missing
+  // (exeTwin): that name counts too, whatever is there, and is asked only then.
+  const twin = outside === file ? exeTwin(outside) : undefined;
   lookUp(budget, 1, outside);
+  if (twin) lookUp(budget, 1, twin);
   // A reserved device name is never the last name of a lookup: it counts as there, unasked.
   if (isWindowsDevice(path.basename(outside))) return true;
-  try {
-    fs.lstatSync(outside);
-    return true;
-  } catch (error) {
-    return error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR';
-  }
+  return [outside, twin].some(name => {
+    if (!name) return false;
+    try {
+      fs.lstatSync(name);
+      return true;
+    } catch (error) {
+      return error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR';
+    }
+  });
 }
 
 /**
@@ -761,17 +783,6 @@ function linkReachesShare(root, arg, budget = undefined) {
   }
   return shareWalk(root, current, parts, 0, budget, false);
 }
-
-/**
- * The name a program built on the MSYS2 runtime opens when the last name of a path does not exist:
- * the name with .exe, or none for a name that ends in .exe or .lnk in any case. Measured with Git
- * for Windows 2.50.1 (cat, head, tail, wc, cut, grep and its --file=, sort, uniq, stat, file,
- * find): the name is kept as the program writes it (Fx.txt opens Fx.txt.exe, Fd. opens Fd..exe, a
- * mapped name its mapped name with .exe) and found in any case; only a file is opened so, or a
- * link to one, never a folder; only for the last name of a word, and of a link's target after the
- * link is followed (K -> Fe opens Fe.exe). .lnk, .com and .bat are not tried.
- */
-const exeTwin = file => (/\.(?:exe|lnk)$/i.test(file) ? undefined : `${file}.exe`);
 
 /**
  * linkReachesShare's walk of `names` from the folder `from`, after `passed` links.

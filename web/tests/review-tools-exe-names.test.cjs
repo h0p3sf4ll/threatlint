@@ -274,3 +274,55 @@ describe('Feature: on Windows the last name of a word is judged also with .exe',
     },
   );
 });
+
+describe('Feature: on Windows a word that leaves the folder to a name that is only there with .exe', () => {
+  it(
+    'Scenario: Given om.exe, a file beside the repository, and no name om there, when Bash runs ' +
+      "cat 'src\\..\\..\\om', cat 'src\\..\\..\\OM', head -n 1 'src\\..\\..\\om' and grep -n " +
+      "--file='src\\..\\..\\om' src/a.txt, then each gets the outside refusal: the first name " +
+      'outside the folder is the last name of the word, which the program opens with .exe; and ' +
+      "cat 'src\\..\\..\\nope' and cat 'src\\..\\..\\om\\x' run, since neither name is there",
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = exeFixture(t);
+      for (const command of [
+        "cat 'src\\..\\..\\om'",
+        "cat 'src\\..\\..\\OM'",
+        "head -n 1 'src\\..\\..\\om'",
+        "grep -n --file='src\\..\\..\\om' src/a.txt",
+      ])
+        assert.equal(await verdict(repo, command), 'outside', command);
+      for (const command of ["cat 'src\\..\\..\\nope'", "cat 'src\\..\\..\\om\\x'"])
+        assert.equal(await verdict(repo, command), 'runs', command);
+    },
+  );
+
+  it(
+    "Scenario: Given the words 'src\\..\\..\\om' (om.exe is there), 'src\\..\\..\\no' (nothing " +
+      "is) and 'src\\..\\..\\o1' (a file o1 is), when Bash checks cat with each with every " +
+      'file-system call recorded, then the count is the same for all three, and the only calls ' +
+      'outside the folder and off its own path are one lstat of the name and at most one lstat ' +
+      'of the name with .exe',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, top } = exeFixture(t);
+      fs.writeFileSync(path.join(top, 'o1'), 'o\n');
+      const counts = [];
+      for (const name of ['om', 'no', 'o1']) {
+        const word = `src\\..\\..\\${name}`;
+        counts.push(judged(repo, [word]).used);
+        const { tools } = loadToolsWithFakeExecFile();
+        const { calls } = await recorded(() =>
+          tools.executeTool('Bash', { command: `cat '${word}'` }, repo),
+        );
+        const outside = calls
+          .filter(call => !within(repo, call.file) && !within(call.file, repo))
+          .map(call => `${call.name} ${path.relative(top, call.file)}`);
+        const expected = [`lstatSync ${name}`];
+        if (name !== 'o1') expected.push(`lstatSync ${name}.exe`);
+        assert.deepEqual(outside, expected, word);
+      }
+      assert.equal(new Set(counts.map(count => count.toFixed(6))).size, 1, String(counts));
+    },
+  );
+});
