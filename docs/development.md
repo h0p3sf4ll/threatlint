@@ -1567,8 +1567,8 @@ every name a folder lists whether it is a folder, which follows a link, and
 lists below it: below a link that leaves the folder as well, and for a link
 to a share the question alone would have been a lookup there. The command
 line gives the walk listings without a link that leaves the folder
-(`_glob_keeps`; the standard library's glob loaded a second time, with the
-listing and the lookup of a name filtered, the walk itself unchanged), so
+(`_glob_keeps`; the standard library's walk, its functions made again over
+a filtered listing and lookup, and the process's own glob left as it is), so
 Glob lists nothing below such a link and prints no path through one. A link
 to a folder above the repository no longer sends the walk round: Glob `**`
 in a folder with one such link took 19.6 s and 256 listings, and takes 3

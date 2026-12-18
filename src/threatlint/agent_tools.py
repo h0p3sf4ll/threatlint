@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextvars
-import importlib.util
+import glob as _glob_library
 import itertools
 import ntpath
 import os
@@ -12,6 +12,7 @@ import shlex
 import stat
 import subprocess
 import threading
+import types
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -2784,17 +2785,22 @@ class _GlobOs:
         return _GlobListing(os.fspath(folder))
 
 
-def _glob_walk() -> Any:
-    """The standard library's glob, loaded a second time for Glob alone and given _GlobOs for its
-    os: its walk is unchanged, and what it lists and asks is filtered (_glob_keeps). The process's
-    own glob module is left as it is."""
-    spec = importlib.util.find_spec("glob")
-    if spec is None or spec.loader is None:  # pragma: no cover - the standard library is there
-        raise ImportError("glob")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.os = _GlobOs()
-    return module
+def _glob_walk() -> types.SimpleNamespace:
+    """The standard library's glob for Glob alone: each function of the glob module, made again
+    from its own code over a copy of the module's names in which os is _GlobOs. The walk is the
+    library's, unchanged; what it lists and asks is filtered (_glob_keeps); and the process's own
+    glob module is left as it is. No module is loaded for it."""
+    library = vars(_glob_library)
+    names = dict(library)
+    names.update(os=_GlobOs())
+    for name, function in library.items():
+        if isinstance(function, types.FunctionType) and function.__globals__ is library:
+            again = types.FunctionType(
+                function.__code__, names, function.__name__, function.__defaults__
+            )
+            again.__kwdefaults__ = function.__kwdefaults__
+            names.update({name: again})
+    return types.SimpleNamespace(glob=names["glob"])
 
 
 _glob_module = _glob_walk()
