@@ -36,7 +36,7 @@ Metrics source when you need that evidence represented here. See [Reports and ex
 ## Connect defect trackers
 
 Open **Metrics → Connections** to see each supported tracker and its connection status.
-Set up ServiceNow under **Settings → Integrations → ServiceNow AVIT**. **All AVITs** uses ServiceNow's Aggregate
+Set up ServiceNow under **Settings → Integrations → ServiceNow AVR**. **All AVITs** uses ServiceNow's Aggregate
 API to count the full AVIT population your account can read, with filters applied by ServiceNow.
 This summary does not download individual records. It reflects the last completed refresh and
 only shows dimensions your ServiceNow account permits. For per-finding charts and CSV, choose
