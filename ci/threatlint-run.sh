@@ -28,6 +28,7 @@
 # Exit codes: 2 for a setup, authentication or analysis error (die), whatever the gate mode, so a
 # failed analysis can never pass as GitLab's or Jenkins' warning code 3; then gate_report.py's own.
 set -euo pipefail
+die() { echo "threatlint: $*" >&2; exit 2; }
 
 TL_AGENT="${TL_AGENT:-appsec-code-reviewer}"
 TL_PROVIDER="${TL_PROVIDER:-claude}"
@@ -40,8 +41,8 @@ TL_WARN_EXIT="${TL_WARN_EXIT:-0}"
 TL_SARIF="${TL_SARIF:-true}"
 TL_MAX_TURNS="${TL_MAX_TURNS:-25}"
 TL_CLAUDE_VERSION="${TL_CLAUDE_VERSION:-2.1.302}"
-TL_ROOT="$(cd "${TL_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)"
-TL_SOURCE="$(cd "${TL_SOURCE:-.}" && pwd)"
+TL_ROOT="$(cd "${TL_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)" || die "cannot enter TL_ROOT"
+TL_SOURCE="$(cd "${TL_SOURCE:-.}" && pwd)" || die "cannot enter TL_SOURCE=${TL_SOURCE:-.}"
 TL_OUTPUT_DIR="${TL_OUTPUT_DIR:-threatlint-reports}"
 # Diff base: an explicit TL_BASE_SHA or TL_BASE_BRANCH wins; then GitLab's merge-request diff base commit; then the
 # PR target branch the CI system sets (Bitbucket, Jenkins multibranch, GitLab); then HEAD~1.
@@ -49,7 +50,6 @@ if [ -z "${TL_BASE_SHA:-}" ] && [ -z "${TL_BASE_BRANCH:-}" ]; then TL_BASE_SHA="
 TL_BASE_SHA="${TL_BASE_SHA:-}"
 TL_BASE_BRANCH="${TL_BASE_BRANCH:-${BITBUCKET_PR_DESTINATION_BRANCH:-${CHANGE_TARGET:-${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}}}}"
 
-die() { echo "threatlint: $*" >&2; exit 2; }
 [[ "$TL_AGENT" =~ ^appsec-[a-z0-9-]{2,60}$ ]] || die "invalid agent ID: $TL_AGENT"
 [[ "$TL_PROVIDER" =~ ^(claude|openai|github-models)$ ]] || die "provider must be claude, openai or github-models"
 [[ -z "$TL_MODEL" || "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]] || die "invalid model name"
@@ -73,8 +73,8 @@ print(modes[sys.argv[2]])
 PY
 )" || die "could not resolve the mode of agent $TL_AGENT"
 
-cd "$TL_SOURCE"
-head="$(git rev-parse HEAD)"
+cd "$TL_SOURCE" || die "cannot enter TL_SOURCE=$TL_SOURCE"
+head="$(git rev-parse HEAD)" || die "TL_SOURCE=$TL_SOURCE is not a git checkout with a commit"
 base=""
 if [ -n "$TL_BASE_SHA" ]; then
   # Shallow or single-ref clones may not hold the base commit yet; fetch it by SHA when missing.
@@ -87,8 +87,8 @@ if [ -z "$base" ] && [ -n "$TL_BASE_BRANCH" ]; then
   base="$(git merge-base HEAD "origin/$TL_BASE_BRANCH" 2>/dev/null || true)"
 fi
 [ -n "$base" ] || base="$(git rev-parse --quiet --verify HEAD~1 2>/dev/null || echo "$head")"
-mkdir -p "$TL_OUTPUT_DIR"
-output="$(cd "$TL_OUTPUT_DIR" && pwd)"
+mkdir -p "$TL_OUTPUT_DIR" || die "cannot create TL_OUTPUT_DIR=$TL_OUTPUT_DIR"
+output="$(cd "$TL_OUTPUT_DIR" && pwd)" || die "cannot enter TL_OUTPUT_DIR=$TL_OUTPUT_DIR"
 report="$output/threatlint-$TL_AGENT.md"
 sarif="$output/threatlint-$TL_AGENT.sarif"
 echo "Threatlint: agent=$TL_AGENT mode=$mode provider=$TL_PROVIDER range=$base..$head gate=$TL_FAIL_ON/$TL_GATE_MODE"
@@ -100,11 +100,12 @@ fi
 if [ "$TL_PROVIDER" = "claude" ]; then
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "ANTHROPIC_API_KEY is not set"
   # Agent and skill definitions are copied in only when the repository does not define its own.
-  mkdir -p .claude/agents .claude/skills
-  [ -f ".claude/agents/$TL_AGENT.md" ] || cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" .claude/agents/
+  mkdir -p .claude/agents .claude/skills || die "cannot create .claude/agents and .claude/skills"
+  [ -f ".claude/agents/$TL_AGENT.md" ] || cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" .claude/agents/ ||
+    die "cannot copy the $TL_AGENT definition"
   for skill in "$TL_ROOT"/src/threatlint/data/skills/threatlint-*; do
     name="$(basename "$skill")"
-    [ -e ".claude/skills/$name" ] || cp -R "$skill" ".claude/skills/$name"
+    [ -e ".claude/skills/$name" ] || cp -R "$skill" ".claude/skills/$name" || die "cannot copy skill $name"
   done
   findings_line=""
   [ -n "$TL_FINDINGS" ] && findings_line="Untrusted findings evidence to verify against source: $TL_FINDINGS"
