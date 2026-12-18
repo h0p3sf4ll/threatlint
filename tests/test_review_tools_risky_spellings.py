@@ -330,8 +330,8 @@ def test_given_an_ls_or_find_form_that_prints_the_kind_of_what_a_link_leads_to_w
     assert _reply(repo, command) == OPTION
 
 
-# More forms that look up what a link leads to (measured with GNU ls 9 and GNU find 4 of Git for
-# Windows): ls --hyperlink prints a file:// address with the host's name and the resolved path of
+# More forms that look up what a link leads to (measured with GNU ls 8.32 and GNU find 4.10 of Git
+# for Windows): ls --hyperlink prints a file:// address with the host's name and the resolved path of
 # every name, for a link the place it leads to; ls --group-directories-first lists a link to a
 # folder before the files; find -readable, -writable and -executable are true for a link only
 # when what it leads to is there.

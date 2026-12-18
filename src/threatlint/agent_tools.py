@@ -980,12 +980,18 @@ def _msys_name(name: str) -> str:
 # before it gives up, measured with Git for Windows' cat, head, tail, wc, cut, grep and ls: ".exe"
 # (cat Fe opens Fe.exe, cat a.txt opens a.txt.exe), unless the name ends in ".exe" or ".lnk"
 # already, and ".lnk" (cat Fl opens Fl.lnk, cat Fe.exe opens Fe.exe.lnk), in any case of the
-# letters and ".exe" first. Only for a last name, of a word or of a link's target, and added to
-# the name as written, a trailing dot or space kept (cat Fd. opens Fd..exe, cat Fv. opens
-# Fv..lnk, cat 'Fw ' opens "Fw .lnk"); never ".lnk" after an added ".exe" (cat Fz does not open
-# Fz.exe.lnk). A folder under such a name is not opened (ls E with a junction E.exe fails), and a
-# ".lnk" name only when it is a link (a plain file there is opened only as a Windows shortcut
-# with the read-only attribute, which no clone sets).
+# letters and ".exe" first. Each is added to the name as written, a trailing dot or space kept
+# (cat Fd. opens Fd..exe, cat Fv. opens Fv..lnk, cat 'Fw ' opens "Fw .lnk"); never ".lnk" after
+# an added ".exe" (cat Fz does not open Fz.exe.lnk). A folder under such a name is not opened
+# (ls E with a junction E.exe fails), and a ".lnk" name only when it is a link (a plain file
+# there is opened only as a Windows shortcut with the read-only attribute, which no clone sets).
+# ".exe" is opened only for a last name, of a word or of a link's target. ".lnk" is opened for a
+# name before the last too, where the link leads to a folder (cat Xfl/marker.txt reads through
+# Xfl.lnk). The checks here try both for a last name only, and ".lnk" before the last only for a
+# first name outside the root that ends in a dot or a space (_windows_outside_as_opened); for
+# any other name before the last, in a word, a link's target, an attached value or the Grep
+# tool's path, ".lnk" is not tried and such a path is read outside the root: open, and named so
+# in docs/development.md. The Workbench tries it at every name (triedNames).
 _MSYS_TRIED = (".exe", ".lnk")
 
 
@@ -1700,10 +1706,11 @@ def _ls_tells_of_targets(args: list[str]) -> bool:
     that it reads through a link: with both, ls looks up what each link it lists leads to and
     prints "/" after the target of one that leads to a folder, "*" for a program and nothing for
     one that leads nowhere, so the line tells the kind of a name outside the repository and
-    whether it is there (finding H8-2 of the eighth review; measured with GNU ls 9 of Git for
+    whether it is there (finding H8-2 of the eighth review; measured with GNU ls 8.32 of Git for
     Windows: ls -lF, -lgF, -nF, -oF, ls -l --classify, --file-type and
-    --indicator-style=file-type or classify, --format=long or verbose and --full-time for the
-    long format, each long option under any abbreviation). Either alone asks no target: ls -l
+    --indicator-style=file-type or classify, --format=long or verbose, --full-time and
+    --numeric-uid-gid, the long spelling of -n, for the long format, each long option under any
+    abbreviation, as the Workbench's lsMarksLinkTargets). Either alone asks no target: ls -l
     prints the link's own text, ls -F prints "@", and -p and --indicator-style=slash print
     nothing for a link. The words before a "--" are read as GNU ls reads them: in a cluster the
     letters up to one that takes the rest as its value (-I, -w, -T), and the value of --format
