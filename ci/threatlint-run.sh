@@ -115,7 +115,13 @@ if [ "$TL_PROVIDER" = "claude" ]; then
     "Produce the complete professional report required by your role and skills, including a finding" \
     "summary table and per-finding Severity and Confidence fields. Proposed fixes are advisory; do not" \
     "modify repository files and do not claim proposed tests were run. Return only the final Markdown report.")"
-  npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_MAX_TURNS" \
+  # Claude Code is installed into an empty temporary folder and run from there, never through npx in the checkout: npx would
+  # run a claude the checkout's node_modules holds, or fetch one from a registry its .npmrc names, with the key set. npm
+  # installs without the key. The EXIT trap removes the folder; keep it this branch's only EXIT trap.
+  claude_dir="$(mktemp -d)"; trap 'rm -rf "$claude_dir"' EXIT
+  (cd "$claude_dir" && unset ANTHROPIC_API_KEY && npm install --prefix "$claude_dir" --no-save --no-package-lock --no-audit --no-fund \
+    --loglevel=error "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION")
+  "$claude_dir/node_modules/.bin/claude" -p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_MAX_TURNS" \
     --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report"
 else
   # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor PYTHONPATH can stand in for pip

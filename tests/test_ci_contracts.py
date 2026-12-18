@@ -1744,8 +1744,8 @@ MUTATIONS = [
     (
         "azure-steps",
         "secrets",
-        "npx --yes",
-        'echo "$ANTHROPIC_API_KEY"; npx --yes',
+        '"$claude_dir/node_modules/.bin/claude"',
+        'echo "$ANTHROPIC_API_KEY"; "$claude_dir/node_modules/.bin/claude"',
         ["$ANTHROPIC_API_KEY"],
     ),
     (

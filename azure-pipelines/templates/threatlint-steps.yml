@@ -144,8 +144,14 @@ steps:
         args=(-p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_TURNS" --allowedTools "Read,Grep,Glob,Bash" --output-format text)
         # Threatlint model policy: scanning runs default to claude-opus-5-5; the model parameter overrides it.
         args+=(--model "${TL_MODEL:-claude-opus-5-5}")
+        # Claude Code is installed into an empty temporary folder and run from there, never through npx in the checkout:
+        # npx would run a claude the checkout's node_modules holds, or fetch one from a registry its .npmrc names, with the
+        # key set. npm installs without the key. The EXIT trap removes the folder; keep it the only EXIT trap.
+        claude_dir="$(mktemp -d)"; trap 'rm -rf "$claude_dir"' EXIT
+        (cd "$claude_dir" && unset ANTHROPIC_API_KEY && npm install --prefix "$claude_dir" --no-save --no-package-lock --no-audit --no-fund \
+          --loglevel=error "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION")
         cd "$TL_SOURCE"
-        npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" "${args[@]}" > "$TL_REPORT"
+        "$claude_dir/node_modules/.bin/claude" "${args[@]}" > "$TL_REPORT"
         echo "Report written: $(wc -c < "$TL_REPORT") bytes"
       displayName: 'Threatlint: run ${{ parameters.agent }} (Claude)'
       target:

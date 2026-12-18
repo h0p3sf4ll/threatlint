@@ -186,7 +186,7 @@ resource alias is not `threatlint`, set `threatlintRepository`.
 | `commentOnPr` | `true` | Creates an Azure Repos PR thread with the executive summary. Skipped for non-PR builds and GitHub-hosted repos. |
 | `pythonVersion` | `3.12` | `UsePythonVersion@0` spec. |
 | `maxTurns` | `25` | Claude turn budget. |
-| `claudeCodeVersion` | `2.1.302` | Exact `@anthropic-ai/claude-code` version run through `npx`. |
+| `claudeCodeVersion` | `2.1.302` | Exact `@anthropic-ai/claude-code` version. npm installs it, without the key, into an empty temporary folder outside the checkout, and the step runs that copy: never `npx` in the checkout, whose `node_modules` or `.npmrc` could supply another `claude`. |
 | `anthropicApiKey` / `openaiApiKey` | `''` | Provider credentials — pass secret variables, never literals. The legacy `githubToken` input does not restore GitHub Models. |
 | `pool`, `timeoutInMinutes`, `dependsOn` (job only) | `ubuntu-latest`, `30`, `[]` | Job placement. |
 | `threatlintRepository` (job only) | `threatlint` | Repository resource alias to check out. |
@@ -236,7 +236,7 @@ pipeline {
 }
 ```
 
-The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
+The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. The shared script installs the pinned Claude Code with npm into an empty temporary folder outside the workspace and runs that copy, so a `node_modules` or `.npmrc` the pull request commits cannot replace it. The workspace still holds the pull request's code while the key is bound, and Claude Code reads the checkout's `.claude/` folder (an agent file of the same name is kept, and project settings can add hooks), so do not bind the credential for pull requests from forks or other untrusted authors, even when the Jenkinsfile comes from the trusted target branch. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
 
 ## GitLab CI/CD
 
@@ -268,7 +268,7 @@ A raw URL at a commit SHA can't change after you review it. To keep the template
 | `comment` | `true` | Create or update one merge-request note when `THREATLINT_GITLAB_TOKEN` is set |
 | `rules` | merge-request pipelines | When the job runs, as a list of `rules:` entries |
 | `model`, `target` | empty | Model override; scope (never instructions) |
-| `stage`, `image`, `timeout` | `test`, `python:3.12`, `60 minutes` | Placement. The job has `needs: []`, so it starts at once. For Claude, Node.js is installed with `apt-get` when the image has no `npx` |
+| `stage`, `image`, `timeout` | `test`, `python:3.12`, `60 minutes` | Placement. The job has `needs: []`, so it starts at once. For Claude, Node.js and npm are installed with `apt-get` when the image has no `npm` |
 | `job-name` | `threatlint` | Include the template again with another `job-name` and `agent` to run a second agent |
 | `threatlint-repository` | `https://github.com/h0p3sf4ll/threatlint.git` | Where Threatlint is fetched from |
 

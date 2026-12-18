@@ -53,7 +53,7 @@ spec:
       description: Stage for the job. It starts immediately (needs is empty) whatever the stage order.
       default: test
     image:
-      description: Image with git and python3. Node.js is installed with apt-get for claude when npx is missing.
+      description: Image with git and python3. Node.js and npm are installed with apt-get for claude when npm is missing.
       default: python:3.12
     job-name:
       description: Job name. Include the template again with another job-name to run a second agent.
@@ -103,7 +103,7 @@ spec:
     - rm -rf .threatlint && git init -q .threatlint
     - git -C .threatlint fetch -q --depth 1 "$THREATLINT_REPOSITORY" "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
     - |
-      if [ "$TL_PROVIDER" = claude ] && ! command -v npx > /dev/null 2>&1; then
+      if [ "$TL_PROVIDER" = claude ] && ! command -v npm > /dev/null 2>&1; then
         apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null   # Claude Code needs Node.js
       fi
     - bash .threatlint/ci/threatlint-run.sh

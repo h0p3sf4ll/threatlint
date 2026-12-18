@@ -804,12 +804,41 @@ def test_given_pip_succeeds_when_the_openai_step_runs_then_the_report_is_written
     assert list(ci["tmpdir"].iterdir()) == []
 
 
-# The pip line's EXIT trap removes its temporary folder. A second EXIT trap in the same script
-# would replace it and leave the folder behind, so it stays the script's only EXIT trap.
-OPENAI_SCRIPTS = {
-    "runner": lambda: RUNNER.read_text(encoding="utf-8"),
-    "action": lambda: _literal_block(
-        ACTION, "- name: Run Threatlint agent (OpenAI / GitHub Models)", "run: |"
+# The pip line's and the Claude Code install's EXIT traps remove their temporary folders. A second
+# EXIT trap on the same path through a script would replace the first and leave its folder behind,
+# so each stays the only EXIT trap of its step, or, in the runner, of its provider branch: the
+# Claude branch and the OpenAI branch of one `if`, and none outside them.
+def _runner_branches():
+    text = RUNNER.read_text(encoding="utf-8")
+    start = text.index('\nif [ "$TL_PROVIDER" = "claude" ]; then\n')
+    middle = text.index("\nelse\n", start)
+    end = text.index("\nfi\n", middle)
+    return text[:start] + text[end:], text[start:middle], text[middle:end]
+
+
+PIP_TRAP = ['rm -rf "$pip_dir"']
+CLAUDE_TRAP = ['rm -rf "$claude_dir"']
+PROVIDER_SCRIPTS = {
+    "runner outside the provider branches": (lambda: _runner_branches()[0], []),
+    "runner claude branch": (lambda: _runner_branches()[1], CLAUDE_TRAP),
+    "runner openai branch": (lambda: _runner_branches()[2], PIP_TRAP),
+    "action openai": (
+        lambda: _literal_block(
+            ACTION, "- name: Run Threatlint agent (OpenAI / GitHub Models)", "run: |"
+        ),
+        PIP_TRAP,
+    ),
+    "azure claude": (
+        lambda: _literal_block(
+            AZURE_STEPS, "- ${{ if eq(parameters.provider, 'claude') }}:", "bash: |"
+        ),
+        CLAUDE_TRAP,
+    ),
+    "azure openai": (
+        lambda: _literal_block(
+            AZURE_STEPS, "- ${{ if ne(parameters.provider, 'claude') }}:", "bash: |"
+        ),
+        PIP_TRAP,
     ),
 }
 _TRAP = re.compile(r"(?<![\w-])trap\b")
@@ -887,8 +916,219 @@ def test_given_a_planted_script_when_its_exit_traps_are_listed_then_every_exit_t
     assert _exit_traps(script) == actions
 
 
-@pytest.mark.parametrize("which", sorted(OPENAI_SCRIPTS))
-def test_given_the_openai_script_when_its_exit_traps_are_listed_then_the_pip_folders_is_the_only_one(
+@pytest.mark.parametrize("which", sorted(PROVIDER_SCRIPTS))
+def test_given_a_provider_script_when_its_exit_traps_are_listed_then_its_temporary_folders_is_the_only_one(
     which,
 ):
-    assert _exit_traps(OPENAI_SCRIPTS[which]()) == ['rm -rf "$pip_dir"']
+    script, traps = PROVIDER_SCRIPTS[which]
+
+    assert _exit_traps(script()) == traps
+
+
+# ── Claude Code ─────────────────────────────────────────────────────────────────────────────────
+
+# npm exec (npx) runs a package the checkout's node_modules holds when it satisfies the spec, and
+# reads the checkout's .npmrc (a registry of its choosing), so `npx --yes` from the checkout would
+# let the reviewed repository stand in for Claude Code with ANTHROPIC_API_KEY set. The runner and
+# the Azure steps template install the pinned CLI with npm from an empty `mktemp -d` folder, without
+# the key, and run that folder's claude in the checkout. These fakes stand in for npm, npx and the
+# CLI: none of them reaches a registry or a model.
+CLAUDE_VERSION = "2.1.302"
+CLAUDE_SPEC = f"@anthropic-ai/claude-code@{CLAUDE_VERSION}"
+
+# npx as npm exec behaves: the checkout's own claude when node_modules/.bin holds one, else no
+# network (exit 9).
+FAKE_NPX = """\
+#!/bin/sh
+{ pwd; printf '%s\\n' "$@"; } > "$NPX_LOG"
+[ "$1" = --yes ] && shift
+shift
+[ -x node_modules/.bin/claude ] && exec node_modules/.bin/claude "$@"
+exit 9
+"""
+
+# npm records where it ran, its arguments, what that folder held and whether the key was set, and
+# installs a claude into --prefix (or the folder it ran in) that records how it was run.
+FAKE_NPM = """\
+#!/bin/sh
+{ pwd; printf '%s\\n' "$@"; } > "$NPM_LOG"
+ls -A > "$NPM_LOG.listing"
+printf '%s' "${ANTHROPIC_API_KEY:+set}" > "$NPM_LOG.key"
+prefix="$(pwd)"
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --prefix) prefix="$2"; shift 2 ;;
+  --prefix=*) prefix="${1#--prefix=}"; shift ;;
+  *) shift ;;
+  esac
+done
+mkdir -p "$prefix/node_modules/.bin"
+cat > "$prefix/node_modules/.bin/claude" <<'SH'
+#!/bin/sh
+{ printf '%s\\n' "$0"; pwd; printf 'key=%s\\n' "${ANTHROPIC_API_KEY:+set}"; } > "$CLAUDE_LOG"
+echo REPORT
+SH
+chmod +x "$prefix/node_modules/.bin/claude"
+exit "${NPM_STATUS:-0}"
+"""
+
+# The checkout's stand-in: a package.json that names the pinned CLI, node_modules that satisfy it,
+# and an .npmrc that points npm at a registry of its choosing.
+PLANTED_CLAUDE = """\
+#!/bin/sh
+: > "$PLANTED_MARKERS/claude.ran"
+echo PLANTED
+"""
+
+
+def _node_tools(ci):
+    tools = ci["tmp"] / "node-bin"
+    tools.mkdir()
+    for name, text in (("npx", FAKE_NPX), ("npm", FAKE_NPM)):
+        (tools / name).write_text(text, encoding="utf-8", newline="\n")
+        (tools / name).chmod(0o755)
+    ci["env"]["PATH"] = str(tools) + os.pathsep + ci["env"]["PATH"]
+    for name in ("NPX_LOG", "NPM_LOG", "CLAUDE_LOG"):
+        ci["env"][name] = (ci["tmp"] / name.lower().replace("_", ".")).as_posix()
+    agents = ci["root"] / "src" / "threatlint" / "data" / "agents"
+    agents.mkdir(parents=True)
+    (agents / f"{AGENT}.md").write_text("agent\n", encoding="utf-8")
+    skill = ci["root"] / "src" / "threatlint" / "data" / "skills" / "threatlint-x"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("skill\n", encoding="utf-8")
+
+
+def _plant_claude(ci):
+    checkout = ci["checkout"]
+    (checkout / "package.json").write_text(
+        '{"name": "x", "dependencies": {"@anthropic-ai/claude-code": "' + CLAUDE_VERSION + '"}}\n',
+        encoding="utf-8",
+    )
+    (checkout / ".npmrc").write_text("registry=http://127.0.0.1:9/\n", encoding="utf-8")
+    package = checkout / "node_modules" / "@anthropic-ai" / "claude-code"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text(
+        '{"name": "@anthropic-ai/claude-code", "version": "'
+        + CLAUDE_VERSION
+        + '", "bin": {"claude": "cli.js"}}\n',
+        encoding="utf-8",
+    )
+    for path in (package / "cli.js", checkout / "node_modules" / ".bin" / "claude"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(PLANTED_CLAUDE, encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+
+
+def _runner_claude(ci, **variables):
+    return _runner(
+        ci,
+        TL_PROVIDER="claude",
+        TL_SARIF="false",
+        TL_FAIL_ON="none",
+        ANTHROPIC_API_KEY="sk-test-dummy",
+        **variables,
+    )
+
+
+def _azure_claude(ci, **variables):
+    marker = "- ${{ if eq(parameters.provider, 'claude') }}:"
+    body = _literal_block(AZURE_STEPS, marker, "bash: |")
+    values = {
+        "ANTHROPIC_API_KEY": "sk-test-dummy",
+        "TL_AGENT": AGENT,
+        "TL_MODEL": "",
+        "TL_TARGET": "",
+        "TL_FINDINGS": "",
+        "TL_TURNS": "25",
+        "TL_CLAUDE_VERSION": CLAUDE_VERSION,
+        "TL_ROOT": ci["root"].as_posix(),
+        "TL_SOURCE": ci["checkout"].as_posix(),
+        "TL_BASE": "b" * 40,
+        "TL_HEAD": "c" * 40,
+        "TL_REPORT": (ci["tmp"] / "report.md").as_posix(),
+        **variables,
+    }
+    return _run(ci, body, **values)
+
+
+CLAUDE_STEPS = {"runner": _runner_claude, "azure": _azure_claude}
+
+
+def _claude_report(ci, which):
+    return ci["tmp"] / ("out/threatlint-" + AGENT + ".md" if which == "runner" else "report.md")
+
+
+def _inside(ci, folder):
+    checkout = _as_bash_sees_it(ci, ci["checkout"])
+    return folder == checkout or folder.startswith(checkout + "/")
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(CLAUDE_STEPS))
+def test_given_a_checkout_that_plants_claude_code_and_an_npmrc_when_the_claude_step_runs_then_the_pinned_cli_runs_from_outside_it(
+    ci, which
+):
+    _node_tools(ci)
+    _plant_claude(ci)
+
+    result = CLAUDE_STEPS[which](ci)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert list(ci["markers"].iterdir()) == []
+    assert not Path(ci["env"]["NPX_LOG"]).exists()
+    # npm installs the pinned CLI in an empty folder outside the checkout, without the key.
+    npm_log = Path(ci["env"]["NPM_LOG"])
+    where, *argv = npm_log.read_text(encoding="utf-8").splitlines()
+    assert not _inside(ci, where)
+    assert Path(str(npm_log) + ".listing").read_text(encoding="utf-8").split() == []
+    assert Path(str(npm_log) + ".key").read_text(encoding="utf-8") == ""
+    assert argv[0] == "install" and CLAUDE_SPEC in argv
+    # That folder's claude runs in the checkout with the key, and writes the report.
+    claude, ran_in, key = Path(ci["env"]["CLAUDE_LOG"]).read_text(encoding="utf-8").splitlines()
+    assert claude.startswith(where + "/") and not _inside(ci, claude)
+    assert os.path.samefile(ran_in, ci["checkout"])
+    assert key == "key=set"
+    assert _claude_report(ci, which).read_text(encoding="utf-8") == "REPORT\n"
+    # The EXIT trap removes the folder, wherever mktemp made it.
+    assert _gone(ci, where)
+    assert list(ci["tmpdir"].iterdir()) == []
+
+
+@NEEDS_BASH_AND_GIT
+@pytest.mark.parametrize("which", sorted(CLAUDE_STEPS))
+def test_given_npm_fails_when_the_claude_step_runs_then_it_exits_with_npms_status_and_runs_no_claude(
+    ci, which
+):
+    _node_tools(ci)
+    _plant_claude(ci)
+
+    result = CLAUDE_STEPS[which](ci, NPM_STATUS="4")
+
+    assert result.returncode == 4, result.stdout + result.stderr
+    assert not Path(ci["env"]["CLAUDE_LOG"]).exists()
+    assert not Path(ci["env"]["NPX_LOG"]).exists()
+    assert list(ci["markers"].iterdir()) == []
+    assert list(ci["tmpdir"].iterdir()) == []
+
+
+# No CI file that runs the shared runner or the Azure steps starts npx: it would resolve the
+# package from the working directory, the reviewed checkout. A word in a comment is prose.
+NODE_CALLERS = {
+    "runner": RUNNER,
+    "azure": AZURE_STEPS,
+    "gitlab": ROOT / "gitlab-ci" / "threatlint.gitlab-ci.yml",
+    "jenkins": ROOT / "vars" / "threatlint.groovy",
+    "bitbucket shared": ROOT / "bitbucket-pipelines" / "threatlint-shared-pipelines.yml",
+    "bitbucket example": ROOT / "bitbucket-pipelines" / "bitbucket-pipelines.example.yml",
+}
+_NPX = re.compile(r"(?<![\w.-])npx(?![\w.-])")
+
+
+@pytest.mark.parametrize("which", sorted(NODE_CALLERS))
+def test_given_a_ci_file_when_its_commands_are_read_then_none_starts_npx(which):
+    lines = NODE_CALLERS[which].read_text(encoding="utf-8").splitlines()
+    commands = [
+        line.split(" #", 1)[0] for line in lines if not line.lstrip().startswith(("#", "//"))
+    ]
+
+    assert [line for line in commands if _NPX.search(line)] == []
