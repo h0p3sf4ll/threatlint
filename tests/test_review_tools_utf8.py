@@ -285,15 +285,21 @@ def test_given_the_tools_temporary_folder_below_a_name_holding_a_non_ascii_lette
 
 
 @needs_git
-@posix_only
-@pytest.mark.parametrize(("command", "expected"), GIT_PRINTS_ITS_DIRECTORY)
-def test_given_the_tools_temporary_folder_below_a_name_holding_byte_81_when_bash_runs_git_that_prints_it_on_posix_then_the_reply_names_it_dot_git(
-    tmp_path, monkeypatch, command, expected
+@pytest.mark.parametrize("command", [command for command, _ in GIT_PRINTS_ITS_DIRECTORY])
+def test_given_the_tools_temporary_folder_below_a_name_that_is_not_utf8_when_bash_runs_git_that_prints_it_then_the_reply_is_the_outside_refusal(
+    tmp_path, monkeypatch, command
 ):
+    # The builder writes the tool's own git directory with a configuration that names it, as UTF-8
+    # (git_shadow.config_text), which a name that is not UTF-8 cannot be written in: nothing is
+    # built and the reply is the refusal of a folder the builder cannot serve, with
+    # no error escaping the tool and no part of the temporary folder in the reply. The name is a
+    # POSIX one holding byte 0x81 (Linux; APFS takes only UTF-8 names), and on Windows one holding
+    # a lone surrogate, which NTFS takes.
     root = _committed(tmp_path, monkeypatch)
-    parent = tmp_path / os.fsdecode(b"tmp-\x81")
+    parent = tmp_path / ("tmp-\udc81" if WINDOWS else os.fsdecode(b"tmp-\x81"))
     try:
         parent.mkdir()
     except OSError as error:
         pytest.skip(f"this file system refuses a name that is not UTF-8 ({error.strerror})")
-    assert _git_reply_with_the_tools_folder_below(root, parent, monkeypatch, command) == expected
+    reply = _git_reply_with_the_tools_folder_below(root, parent, monkeypatch, command)
+    assert reply == "Error: " + agent_tools._OUTSIDE

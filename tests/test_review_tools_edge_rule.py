@@ -378,11 +378,24 @@ def test_given_a_root_given_with_a_dotdot_after_a_link_on_linux_and_macos_when_a
             patched.setattr(os.path, name, recorded(name, getattr(os.path, name)))
         for command in THROUGH_IN[:1] if WINDOWS else THROUGH_IN:
             assert _judged(monkeypatch, Path(given), command)[0] == "outside", command
-    looked = [(name, path) for name, path in calls if _under(path, decoy)]
+
+    def opened(path: str) -> str:
+        """The place the system opens for a recorded path. Linux and macOS apply the '..' of the
+        root as given after following top/x/link, so there a path spelled through the root as
+        given (the root's own resolve(), a bare word looked up from it) is top/repo and never the
+        decoy its text normalises to; Windows applies it on the text, as _under reads a path."""
+        if not WINDOWS and (path == given or path.startswith(given + os.sep)):
+            return str(top / "repo") + path[len(given) :]
+        return path
+
+    looked = [(name, path) for name, path in calls if _under(opened(path), decoy)]
+    # Reading the link itself follows nothing; any call on a name below it does.
+    link = _key(top / "repo" / "in")
     followed = [
         (name, path)
         for name, path in calls
-        if name not in ("lstat", "lexists", "readlink") and _under(path, top / "repo" / "in")
+        if _under(opened(path), top / "repo" / "in")
+        and not (name in ("lstat", "lexists", "readlink") and _key(opened(path)) == link)
     ]
     assert looked == [] and followed == [], (looked, followed)
 
