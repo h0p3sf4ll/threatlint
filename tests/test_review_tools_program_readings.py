@@ -17,7 +17,8 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
   name there that ends in a dot or a space is asked of its folder's listing
   (_windows_outside_lists), so that an everyday search word such as '\\bimport ' runs;
 - Read, Grep and Glob judge the path the system will really open for a link it cannot follow
-  (_windows_settled);
+  (_windows_settled), and look up nothing beyond a link of the folder that leaves it
+  (_windows_link_reaches_share);
 - a lone surrogate, which such a program reads as another character, is refused in a word of
   Bash and in the Grep tool's path;
 - a reserved device name before the last name of a word is asked of its folder's listing
@@ -1247,6 +1248,68 @@ def test_given_links_the_system_cannot_follow_when_glob_lists_their_folder_then_
 ):
     assert agent_tools._tool_glob(str(linked.repo), "G*").split("\n") == ["Gin"]
     assert agent_tools._tool_glob(str(linked.repo), "F1") == OUTSIDE
+
+
+# Nothing is looked up beyond a link of the folder that leaves it (finding S8-2 of the eighth
+# correctness review): before, Read and Grep answered for a path through such a link exactly when
+# the name out there was a link back into the folder, which told what lies outside it. L is a
+# junction to top/out, where back is a junction to src; Lb -> ..\\out\\back.
+@pytest.mark.parametrize(
+    ("tool", "path"),
+    [
+        ("Read", "L/back/a.txt"),
+        ("Read", "L\\back\\a.txt"),
+        ("Read", "src/../L/back/a.txt"),
+        ("Read", "{repo}/L/back/a.txt"),
+        ("Grep", "L/back"),
+        ("Grep", "L/back/a.txt"),
+        ("Glob", "L/back/*"),
+        ("Glob", "L/back/a.txt"),
+        ("Read", "Lb/a.txt"),
+        ("Grep", "Lb"),
+        ("Glob", "Lb/*.txt"),
+        # Through a link that stays in the folder first.
+        ("Read", "in/../L/back/a.txt"),
+        ("Read", "Lin/back/a.txt"),
+    ],
+)
+def test_given_a_link_out_of_the_folder_to_where_a_link_leads_back_into_it_when_read_grep_or_glob_gets_a_path_through_both_then_it_gets_the_outside_refusal_and_nothing_beyond_the_first_link_is_looked_up(
+    folder, monkeypatch, tool, path
+):
+    _junction(folder.out / "back", folder.repo / "src")
+    if path.startswith("Lb"):
+        _link(folder.repo / "Lb", "..\\out\\back", folder=True)
+    if path.startswith("Lin"):
+        _link(folder.repo / "Lin", "L", folder=True)
+
+    def asked(patched):
+        if tool == "Grep":
+            return _grep_tool(patched, folder.repo, _filled(folder, path))
+        arguments = {"file_path" if tool == "Read" else "pattern": _filled(folder, path)}
+        return agent_tools._execute_tool(str(folder.repo), tool, arguments), []
+
+    links = [*folder.links, folder.repo / "Lb", folder.repo / "Lin"]
+    recorded = SimpleNamespace(beyond=folder.beyond, links=links)
+    (answer, started), beyond, followed = _recorded(monkeypatch, recorded, asked)
+    assert (answer, started) == (OUTSIDE, []), (tool, path)
+    assert beyond == [] and followed == [], (tool, path, beyond, followed)
+
+
+def test_given_a_link_of_the_folder_whose_target_is_spelled_through_the_folder_the_command_line_runs_in_when_read_gets_a_path_through_it_then_it_reads_the_file(
+    folder, monkeypatch
+):
+    # The folder as the user named it (a junction to top), which npm and pnpm spell their
+    # junctions through: such a target is read on the root, as in Bash's walks.
+    named = folder.top.parent / (folder.top.name + "-named")
+    _junction(named, folder.top)
+    _link(folder.repo / "pkg", str(named / "repo" / "src"), folder=True)
+    monkeypatch.chdir(named / "repo")
+    monkeypatch.delenv("PWD", raising=False)
+    try:
+        assert agent_tools._tool_read(str(folder.repo), "pkg/a.txt") == "1\talpha\n"
+    finally:
+        monkeypatch.undo()
+        os.rmdir(named)
 
 
 # ---------------------------------------------------------------------------------------------

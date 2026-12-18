@@ -657,6 +657,85 @@ def test_given_real_names_with_a_trailing_dot_when_a_word_names_the_plain_twin_o
     assert _judged(monkeypatch, kept.repo, command)[0] == "runs", command
 
 
+# Read, Grep and Glob look a path up with Win32 calls, which leave a name before the last that
+# ends in a space or in two dots in the text: the lookups that go on below it follow a link
+# under it, and the one that ends in it is trimmed, so no check saw the link, and resolve() ran
+# through it. Such a name is asked of its folder's listing, and one that is there refuses the
+# path (the eighth review).
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space of a name")
+@pytest.mark.parametrize(
+    ("tool", "path"),
+    [
+        ("Read", "src/ks /marker.txt"),
+        ("Read", "src/kd2../marker.txt"),
+        ("Read", "src/.../marker.txt"),
+        ("Read", "src/.. ./marker.txt"),
+        ("Grep", "src/ks /marker.txt"),
+        ("Glob", "src/ks /*"),
+    ],
+)
+def test_given_a_folder_that_lists_a_name_that_ends_in_a_space_or_in_two_dots_on_windows_when_read_grep_or_glob_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_nothing_is_looked_up_below_it(
+    opened, monkeypatch, tool, path
+):
+    listed = path.split("/")[1]
+    _listed(monkeypatch, opened.repo / "src", ".. " if listed == ".. ." else listed)
+    calls: list[str] = []
+
+    def recorded(original):
+        def call(looked, *args, **kwargs):
+            calls.append(os.fspath(looked))
+            return original(looked, *args, **kwargs)
+
+        return call
+
+    for name in ("lstat", "stat", "readlink"):
+        monkeypatch.setattr(os, name, recorded(getattr(os, name)))
+    for name in ("realpath", "exists", "lexists", "isdir", "isfile"):
+        monkeypatch.setattr(os.path, name, recorded(getattr(os.path, name)))
+    if tool == "Grep":
+        answer = _grep_tool(monkeypatch, opened.repo, path)
+    else:
+        arguments = {"file_path" if tool == "Read" else "pattern": path}
+        answer = (agent_tools._execute_tool(str(opened.repo), tool, arguments), [])
+    assert answer == (OUTSIDE, []), (tool, path)
+    below = [looked for looked in calls if "marker.txt" in looked or looked.endswith("*")]
+    assert below == [], (tool, path, below)
+
+
+@pytest.mark.parametrize(
+    ("tool", "path"),
+    [
+        ("Read", "kn/ks /marker.txt"),
+        ("Read", "kn/.../marker.txt"),
+        ("Read", "kn/kd2../marker.txt"),
+        ("Read", "nm/.. /marker.txt"),
+        ("Grep", "kn/ks /marker.txt"),
+        ("Glob", "kn/ks /*"),
+        ("Glob", "kn/.../*"),
+        # One that stays in the folder is refused too: nothing here can look at it.
+        ("Read", "kn/in../a.txt"),
+    ],
+)
+def test_given_a_link_under_a_real_name_that_ends_in_a_space_or_in_two_dots_when_read_grep_or_glob_gets_a_path_through_it_then_it_gets_the_outside_refusal(
+    kept, monkeypatch, tool, path
+):
+    if tool == "Grep":
+        answer = _grep_tool(monkeypatch, kept.repo, path)
+    else:
+        arguments = {"file_path" if tool == "Read" else "pattern": path}
+        answer = (agent_tools._execute_tool(str(kept.repo), tool, arguments), [])
+    assert answer == (OUTSIDE, []), (tool, path)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space of a name")
+@pytest.mark.parametrize("path", ["src/zz /a.txt", "src/zz../a.txt", "src./a.txt", "src/a.txt. "])
+def test_given_a_folder_that_holds_no_name_that_ends_in_a_space_or_in_two_dots_on_windows_when_read_gets_a_path_with_one_then_it_answers_as_before(
+    opened, path
+):
+    answer = agent_tools._tool_read(str(opened.repo), path)
+    assert answer == "1\talpha\n" if "zz" not in path else answer.startswith("Error: [WinError")
+
+
 # The Grep tool starts a grep with the path it resolved, and an MSYS2 grep opens that path in its
 # own names. Read and Glob open theirs with Win32 calls (the row above).
 def _grep_tool(monkeypatch, repo: Path, path: str) -> tuple[str, list]:

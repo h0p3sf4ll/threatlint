@@ -1098,6 +1098,18 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
 _NAMES_PER_LOOKUP = 64
 
 
+def _windows_kept_before_last(name: str) -> str:
+    """The name Win32 looks up for name where it is not the last name of a path, when that name
+    still ends in a dot or a space, else "": Win32 takes one trailing dot off a name before the
+    last and leaves the rest in the text ("ks ", "kd2..", "..." and ".. " stay; ".. ." becomes
+    ".. "), so a lookup that goes on below such a name finds what is there, while one that ends
+    in it is trimmed and answers for another name."""
+    if name in (".", ".."):
+        return ""
+    kept = name[:-1] if name.endswith(".") and not name.endswith("..") else name
+    return kept if kept.endswith((".", " ")) else ""
+
+
 def _windows_lists(folder: str, name: str) -> bool:
     """Whether folder, a folder inside the root that a walk has reached, holds exactly name, a
     name that ends in a dot or a space. Win32 trims such a name, so no ordinary call can look it
@@ -1483,7 +1495,22 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     or as the checks use it, is walked at the folder's edge (_windows_counted_walk), and one that
     leaves the root on its own text only to its first name outside the root, which is never looked
     up there (_windows_names_to_outside): _exists asks that name alone, and _repository_path refuses
-    such a path on its text."""
+    such a path on its text.
+
+    Without a budget (a path given to Read, Grep or Glob, or a name Glob's walk meets) the walk
+    follows a path that is written outside the root, since that may be the root under another
+    spelling (through a junction to it), and looks at each name on it. A link that lies in the
+    root is another matter, as in the Workbench's shareWalk: once the walk has followed one, the
+    first name it meets outside the root, and off the root's own path, counts as such a target,
+    unasked, so nothing is looked up beyond a link of the root that leaves it, and resolve() never
+    runs through one. Before, the walk and resolve() went on beyond it, and Read printed a file
+    exactly when the name out there was a link back into the root (Read Lb/a.txt with Lb ->
+    ..\\out\\back): an answer that told what lies outside. A target spelled through another
+    spelling of the root is read on the root (_on_the_root), as in Bash's walks. A name before the
+    last that Win32 leaves with a trailing dot or space (_windows_kept_before_last) cannot be
+    looked at by a lookup that ends in it, which is trimmed: it is asked of its folder's listing
+    (_windows_lists), and one that is there counts as such a target, since a link under it would
+    be followed unseen; outside the root, where no folder is listed, such a name always does."""
     root = ntpath.normpath(repo_root)
     if _COMMAND_BUDGET.get() is not None:
         if _windows_within(root, full):
@@ -1500,10 +1527,19 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     )
     current = root if within else "".join(ntpath.splitroot(full)[:2])
     hops = 0
+    # Whether the walk has followed a link that lies in the root.
+    left_by_link = False
     parts = [part for part in re.split(r"[\\/]", full[len(current) :]) if part]
     while parts:
-        candidate = ntpath.join(current, parts.pop(0))
+        part = parts.pop(0)
+        candidate = ntpath.join(current, part)
         _look_up(1, candidate)
+        if (
+            left_by_link
+            and not _windows_in_either_root(repo_root, candidate)
+            and not _windows_on_either_path(repo_root, candidate)
+        ):
+            return True
         if _windows_device_last(candidate):
             # In a link's target it refuses the path. On the path's own text (only a last name
             # that is one is refused on the text first) its folder, when it is inside the root, is
@@ -1511,6 +1547,9 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
             # (_windows_holds_device): Read would open a file below such a name, which resolve()
             # is never asked beyond (_windows_resolved).
             return bool(hops) or (within and _windows_holds_device(current))
+        if parts and _windows_kept_before_last(part):
+            inside = (within and not hops) or _windows_in_either_root(repo_root, current)
+            return not inside or _windows_lists(current, _windows_kept_before_last(part))
         try:
             status = os.lstat(candidate)
         except (OSError, ValueError):
@@ -1531,7 +1570,8 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
         hops += 1
         if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
             return True
-        resolved = ntpath.normpath(ntpath.join(current, target))
+        left_by_link = left_by_link or _windows_in_either_root(repo_root, candidate)
+        resolved = ntpath.normpath(ntpath.join(current, _on_the_root(repo_root, target, True)))
         current = "".join(ntpath.splitroot(resolved)[:2])
         parts = [part for part in re.split(r"[\\/]", resolved[len(current) :]) if part] + parts
     return False
