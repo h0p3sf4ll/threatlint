@@ -8,13 +8,18 @@
  * mode 0600, shared with `threatlint dojo|sonar login`), URL validation, reference parsing, the token check, and the
  * write-back used when an imported scan report is posted (attach/note/status for DefectDojo, comment/transition for
  * SonarQube). Tokens are never returned to the page and every request refuses redirects.
+ *
+ * Secrets at rest (secret-box.cjs): the token is saved sealed as encryptedToken, bound to the URL, under
+ * the secrets.key the CLI shares; a file an older build saved in plaintext is read, and sealSaved (run at
+ * Workbench start) seals it once. readConfig(id, { secret: false }) and publicConfig never decrypt.
  */
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError } = require('./http.cjs');
+const secrets = require('./secret-box.cjs');
+const { sealPlaintext } = require('./threatlint-config.cjs');
 const { CLOSING_COMMENT, TRUE_POSITIVE_COMMENT } = require('./servicenow.cjs');
 
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
@@ -63,25 +68,46 @@ function tool(id) {
 
 // ── Connection ──────────────────────────────────────────────────────────────
 
-function home() {
-  return process.env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint');
-}
 function configPath(id) {
-  return path.join(home(), tool(id).file);
+  return path.join(secrets.threatlintHome(), tool(id).file);
 }
 
-function readConfig(id) {
+/** The saved file as an object ({} when missing or not one); no decryption. */
+function savedRecord(id) {
   try {
     const value = JSON.parse(fs.readFileSync(configPath(id), 'utf8'));
-    return { url: String(value.url || ''), token: String(value.token || '') };
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   } catch {
-    return { url: '', token: '' };
+    return {};
   }
 }
+
+/** How a token is sealed: the store is the file's name (defectdojo, sonarqube), bound to its URL. */
+function tokenSecret(id, record) {
+  return {
+    box: secrets.homeSecretBox(),
+    store: tool(id).name,
+    context: [['url', typeof record.url === 'string' ? record.url : undefined]],
+  };
+}
+
+/** The saved URL and token; with { secret: false } the token is '' (never decrypted). */
+function readConfig(id, { secret = true } = {}) {
+  const value = savedRecord(id);
+  return {
+    url: String(value.url || ''),
+    token: secret ? secrets.readSecret(value, 'token', tokenSecret(id, value)) : '',
+  };
+}
+/** Saves { url, token } owner-only with the token sealed. */
 function writeConfig(id, values) {
   const file = configPath(id);
+  const { token, ...rest } = values;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileAtomic(file, `${JSON.stringify(values, null, 2)}\n`);
+  writeFileAtomic(
+    file,
+    `${JSON.stringify(token ? secrets.sealInto(rest, 'token', token, tokenSecret(id, rest)) : rest, null, 2)}\n`,
+  );
 }
 function clearConfig(id) {
   try {
@@ -91,17 +117,25 @@ function clearConfig(id) {
     return false;
   }
 }
-/** What the settings page may see: never the token itself. */
+/** Seals a file an older build saved with the token in plaintext; true when it was rewritten. */
+function sealSaved(id) {
+  return sealPlaintext(configPath(id), 'token', values => writeConfig(id, values));
+}
+/** What the settings page may see: never the token itself, and no decryption. */
 function publicConfig(id) {
-  const { url, token } = readConfig(id);
+  const saved = savedRecord(id);
+  const { url } = readConfig(id, { secret: false });
   const spec = tool(id);
+  const hasSaved = [saved.token, saved[secrets.sealedField('token')]].some(
+    value => typeof value === 'string' && value,
+  );
   return {
     tool: spec.id,
     kind: spec.kind,
     label: spec.label,
     url: url || process.env[spec.urlEnv] || '',
-    hasToken: !!token || !!process.env[spec.tokenEnv],
-    tokenSource: token ? 'saved' : process.env[spec.tokenEnv] ? 'environment' : null,
+    hasToken: hasSaved || !!process.env[spec.tokenEnv],
+    tokenSource: hasSaved ? 'saved' : process.env[spec.tokenEnv] ? 'environment' : null,
     path: configPath(id),
   };
 }
@@ -437,6 +471,7 @@ module.exports = {
   readConfig,
   writeConfig,
   clearConfig,
+  sealSaved,
   publicConfig,
   validateBaseUrl,
   connection,

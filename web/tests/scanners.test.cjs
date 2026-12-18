@@ -449,7 +449,9 @@ describe('Scanner Workbench routes', () => {
     );
     const file = path.join(process.env.THREATLINT_HOME, 'sonarqube.json');
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).token, 'squ_valid_token_123');
+    // Sealed at rest (secrets-at-rest.test.cjs covers the envelope); never the plaintext.
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /squ_valid/);
+    assert.equal(scanners.readConfig('sonar').token, 'squ_valid_token_123');
     assert.equal(
       (
         await api('/api/scanners/dojo/settings', {
@@ -465,6 +467,20 @@ describe('Scanner Workbench routes', () => {
       true,
     );
     assert.equal((await api('/api/scanners/other/settings')).status, 400);
+  });
+
+  it('Scenario: Given a saved DefectDojo token, when only the URL is changed, then it is refused with 400 and the saved token is never sent to the new URL', async () => {
+    const file = path.join(process.env.THREATLINT_HOME, 'defectdojo.json');
+    await api('/api/scanners/dojo/settings', { url: DOJO, token: 'dojo-token-0123456789' });
+    const before = fs.readFileSync(file, 'utf8');
+    const sent = calls.length;
+    const moved = await api('/api/scanners/dojo/settings', { url: 'https://other.example.test' });
+    assert.equal(moved.status, 400);
+    assert.deepEqual(moved.body, {
+      error: 'Enter the DefectDojo API token again to change the URL',
+    });
+    assert.equal(calls.length, sent, 'no request carried the saved token');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
   });
 
   it('reviews findings from a filter, saves each report, and posts nothing until confirmed', async () => {

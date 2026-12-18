@@ -17,7 +17,8 @@
  *
  * Documents are named by their root-relative POSIX path ('identities.json',
  * 'management/organizations/<sha256>/access.json'). A path outside the root is refused. Encryption key
- * files (integration-management.key) and the gateway lock are never documents: they stay on disk.
+ * files (secrets.key, and an integration-management.key not yet retired) and the gateway lock are never
+ * documents: they stay on disk, so the database holds only ciphertext.
  */
 const fs = require('node:fs');
 const path = require('node:path');
