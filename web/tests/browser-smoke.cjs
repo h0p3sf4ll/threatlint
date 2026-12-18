@@ -697,12 +697,17 @@ async function scannerFlows(page) {
   await page.locator('#settings-form button[type=submit]').click();
   await page.locator('#settings-button').click();
   await page.locator('.settings-nav [data-settings-category=general]').click();
-  await page.locator('.settings-nav [data-settings-category=scanners]').click();
-  await page.locator('#dojo-form').scrollIntoViewIfNeeded();
+  await page.locator('.settings-nav [data-settings-category=integrations]').click();
+  await page.locator('[data-integration=defectdojo] .integration-row-actions button').click();
   await page.locator('#dojo-url').fill('https://dojo.example.test');
   await page.locator('#dojo-token').fill('synthetic-dojo-token-0000');
   await page.locator('#dojo-form button[type=submit]').click();
-  await page.locator('#dojo-status', { hasText: 'Configured' }).waitFor();
+  // A connected integration closes its sub-card and its row says so.
+  await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
+  await page
+    .locator('[data-integration=defectdojo] .integration-status', { hasText: 'Connected' })
+    .waitFor();
+  assert.match(await page.locator('#dojo-status').textContent(), /Configured/);
   assert.deepEqual(calls.settings[0], {
     tool: 'dojo',
     url: 'https://dojo.example.test',
@@ -713,11 +718,14 @@ async function scannerFlows(page) {
     false,
     'the token is masked after saving',
   );
+  await page.locator('[data-integration=sonarqube] .integration-row-actions button').click();
   assert.equal(
     await page.locator('#sonar-form').isVisible(),
     true,
-    'SonarQube has its own settings section',
+    'SonarQube has its own connect sub-card',
   );
+  assert.equal(await page.locator('#dojo-form').isVisible(), false);
+  await page.locator('#integration-connect-dialog .close-dialog').click();
 
   // The runner socket is stubbed in the page: the review emits a reported finding, then the post is confirmed.
   await page.locator('[data-view="fpreview"]').click();
@@ -832,7 +840,7 @@ async function githubSettings(page) {
   await page.locator('#settings-button').click();
   await page.locator('.settings-nav [data-settings-category=general]').click();
   await page.locator('.settings-nav [data-settings-category=integrations]').click();
-  await page.locator('#github-form').scrollIntoViewIfNeeded();
+  await page.locator('[data-integration=github-app] .integration-row-actions button').click();
   assert.equal(
     await page.locator('#github-app-fields').isVisible(),
     false,
@@ -843,7 +851,8 @@ async function githubSettings(page) {
   await page.locator('#github-installation-id').fill('2000002');
   await page.locator('#github-private-key-file').fill('/tmp/synthetic-app.pem');
   await page.locator('#github-form button[type=submit]').click();
-  await page.locator('#github-status', { hasText: 'GitHub App in use' }).waitFor();
+  await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
+  assert.match(await page.locator('#github-status').textContent(), /GitHub App in use/);
   assert.deepEqual(posted[0], {
     appId: '1000001',
     installationId: '2000002',
@@ -1433,12 +1442,14 @@ async function fpReviewRun(page) {
     );
     assert.equal(await page.locator('#cloud-consent').count(), 0);
     await page.locator('#settings-button').click();
-    await page.locator('.settings-nav [data-settings-category="scanners"]').click();
+    await page.locator('.settings-nav [data-settings-category="integrations"]').click();
+    await page.locator('[data-integration=servicenow] .integration-row-actions button').click();
     assert.equal(
       await page.locator('#servicenow-form').isVisible(),
       true,
-      'ServiceNow is its own settings section',
+      'ServiceNow has its own connect sub-card',
     );
+    await page.locator('#integration-connect-dialog .close-dialog').click();
     await page.locator('.settings-nav [data-settings-category="general"]').click();
     await scanImport(page);
     if (process.env.THREATLINT_BROWSER_SCENARIO === 'scan-import') {

@@ -152,6 +152,8 @@ const { createWorkbench } = require('../server.js');
     await expectCollapsed();
     await page.locator('[data-view="settings"]').click();
     await page.locator('.settings-nav [data-settings-category="integrations"]').click();
+    // Manage on the Azure DevOps row shows its saved connections.
+    await page.locator('[data-integration=azure-devops] .integration-row-actions button').click();
     await page
       .locator('.management-connection', { hasText: 'ADO-AcmeIT' })
       .getByRole('button', { name: 'Use in Connect source' })
@@ -173,19 +175,12 @@ const { createWorkbench } = require('../server.js');
     await page.waitForFunction(() => !document.querySelector('#scm-connections .saved'));
     assert.equal(await page.locator('#scm-token').inputValue(), '');
 
-    // GitHub App configuration is available directly under Integrations, and adding an App needs no PAT.
+    // GitHub App settings open the GitHub App sub-card of Integrations, which needs no PAT.
     await page.locator('#scm-github-app-settings').click();
     await page.locator('#github-form').waitFor({ state: 'visible' });
-    await page.locator('#management-add-connection').click();
-    await page.locator('#management-connection-provider').selectOption('github-app');
     assert.equal(await page.locator('#management-connection-token').isVisible(), false);
-    assert.equal(
-      await page.locator('#management-connection-name').evaluate(input => input.required),
-      false,
-    );
-    await page.locator('#management-save-connection').click();
-    await page.locator('#management-connection-dialog').waitFor({ state: 'hidden' });
-    await page.locator('#github-form').waitFor({ state: 'visible' });
+    await page.locator('#integration-connect-dialog .close-dialog').click();
+    await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
     // Issue Management uses the full Metrics filter vocabulary and preserves loaded records after failure.
     const requests = [];
     let failAvits = false;

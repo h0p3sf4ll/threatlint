@@ -69,18 +69,26 @@ const { createWorkbench } = require('../server.js');
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    // Azure DevOps credentials live in Settings → Scanning & triage.
-    const openAdoSettings = () =>
-      page.locator('.settings-nav [data-settings-category=scanners]').click();
+    // Azure DevOps credentials live in the service-account sub-card of Settings → Integrations.
+    const openAdoSettings = async () => {
+      await page.locator('.settings-nav [data-settings-category=integrations]').click();
+      await page.locator('[data-integration=ado] .integration-row-actions button').click();
+    };
     await page.goto(`http://127.0.0.1:${wb.server.address().port}/#settings`);
     await openAdoSettings();
     await page.locator('#ado-auth-mode').selectOption('service-account');
-    await page.locator('#ado-pat-parameter').fill(shared.parameter);
+    await page.locator('#ado-service-parameter').fill(shared.parameter);
     await page.locator('#ado-service-organizations').fill('Contoso, Fabrikam');
     await page.locator('#ado-aws-profile').fill(shared.profile);
     await page.locator('#ado-aws-region').fill(shared.region);
     assert.equal(await page.locator('#ado-pat').isVisible(), false);
     await page.locator('#ado-save').click();
+    // A connected integration closes its sub-card and its row says so.
+    await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
+    await page
+      .locator('[data-integration=ado] .integration-status', { hasText: 'Connected' })
+      .waitFor();
+    await openAdoSettings();
     await page.locator('#ado-status', { hasText: 'personal PATs are not used' }).waitFor();
     assert.equal(await page.locator('#ado-error').innerText(), '');
     assert.equal(await page.locator('#ado-pat').inputValue(), '');
@@ -110,7 +118,7 @@ const { createWorkbench } = require('../server.js');
     await page.reload();
     await openAdoSettings();
     await page.locator('#ado-status', { hasText: 'personal PATs are not used' }).waitFor();
-    assert.equal(await page.locator('#ado-pat-parameter').inputValue(), shared.parameter);
+    assert.equal(await page.locator('#ado-service-parameter').inputValue(), shared.parameter);
     assert.equal(await page.locator('#ado-pat').isVisible(), false);
     assert.deepEqual(errors, []);
     console.log(

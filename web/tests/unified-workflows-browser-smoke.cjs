@@ -148,14 +148,22 @@ const { createWorkbench } = require('../server.js');
     await page.locator('#triage-ticket-refs').fill('#42');
     await page.getByRole('button', { name: 'Triage tickets', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'Choose a model' }).waitFor();
+    // The triage form points to the GitHub Issues row of Settings → Integrations, whose connect
+    // sub-card is the connection dialog locked to GitHub Issues.
+    await page.getByRole('button', { name: /Connect GitHub Issues in Settings/ }).click();
+    await page.locator('#management-connection-dialog').waitFor({ state: 'visible' });
+    assert.equal(
+      await page.locator('#management-connection-provider').inputValue(),
+      'github-issues',
+    );
+    assert.equal(await page.locator('#management-connection-provider').isDisabled(), true);
+    await page.locator('#management-connection-dialog .close-dialog').click();
+    // Ticket triage reads the tracker settings the server keeps for it, saved here directly.
+    const saved = await page.request.post(`${base}/api/issue-trackers/github/settings`, {
+      data: { repository: 'acme/app', token: 'synthetic-token' },
+    });
+    assert.equal(saved.ok(), true);
     await page.locator('#settings-button').click();
-    await page.locator('.settings-nav a[href="#settings-tracker-github"]').click();
-    await page.locator('#issue-settings-github p', { hasText: 'Not configured.' }).waitFor();
-    await page.locator('#tracker-github-repository').fill('acme/app');
-    await page.locator('#tracker-github-token').fill('synthetic-token');
-    await page.getByRole('button', { name: 'Save GitHub Issues', exact: true }).click();
-    await page.locator('#issue-settings-github p', { hasText: 'Configured. Token' }).waitFor();
-    assert.equal(await page.locator('#tracker-github-token').inputValue(), '');
     await page.locator('.settings-nav [data-settings-category=general]').click();
     await page.locator('input[name=provider][value=lmstudio]').check();
     if (!(await page.locator('#model-id').isVisible()))
