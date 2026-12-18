@@ -244,3 +244,67 @@ describe('Feature: Read and Grep refuse a link whose target the system cannot fo
     },
   );
 });
+
+describe('Feature: on Windows Read and Grep look up nothing beyond a link that leaves the folder', () => {
+  it(
+    'Scenario: Given in the folder L, a junction to a folder outside it, Lf and Lm, file links ' +
+      'to a file and to a missing name there, and Lb, a junction to a junction outside the ' +
+      'folder that leads back into it, when the Read and Grep tools are given L/marker.txt, Lf, ' +
+      'Lm and Lb/a.txt on Windows, then each refuses with its own sentence, the same whatever ' +
+      'lies outside, and no call is made on a name outside the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, out } = scratch(t, 'dotted-targets');
+      plant(out, path.join(repo, 'L'));
+      plant(path.join(repo, 'src'), path.join(out, 'back'));
+      plant(path.join(out, 'back'), path.join(repo, 'Lb'));
+      const files =
+        plant('..\\out\\fil', path.join(repo, 'Lf'), 'file') &&
+        plant('..\\out\\mis', path.join(repo, 'Lm'), 'file');
+      for (const word of ['L/marker.txt', 'Lb/a.txt', ...(files ? ['Lf', 'Lm'] : [])]) {
+        const rows = [
+          [
+            'Read',
+            { file_path: word },
+            'Error: file not found or access outside the repository denied',
+          ],
+          ['Grep', { pattern: 'a', path: word }, 'Error: search path is outside the repository'],
+        ];
+        for (const [tool, input, sentence] of rows) {
+          const { tools } = loadToolsWithFakeExecFile();
+          const { result, calls } = await recorded(() => tools.executeTool(tool, input, repo));
+          assert.equal(result, sentence, `${tool} ${word}`);
+          assert.deepEqual(
+            calls
+              .filter(call => !within(repo, call.file) && !within(call.file, repo))
+              .map(call => `${call.name} ${path.relative(repo, call.file)}`),
+            [],
+            `${tool} ${word}`,
+          );
+        }
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given in the folder the junction in to its src, and beside the folder alias, a ' +
+      'junction to it, when the Read tool is given in/a.txt and the full path of src/a.txt ' +
+      'written through alias, then it prints the file both times as before: a link that stays ' +
+      'in the folder is followed, and a path written through another spelling of the folder is ' +
+      'still resolved',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, top } = scratch(t, 'dotted-targets');
+      plant(path.join(repo, 'src'), path.join(repo, 'in'));
+      plant(repo, path.join(top, 'alias'));
+      for (const word of ['in/a.txt', path.join(top, 'alias', 'src', 'a.txt')]) {
+        const { tools } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Read', { file_path: word }, repo),
+          '1\talpha\n2\t',
+          word,
+        );
+      }
+    },
+  );
+});

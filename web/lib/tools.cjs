@@ -824,10 +824,20 @@ const notOpenedBySystem = error => error?.code === 'EACCES' || error?.code === '
  *
  * A name the walk cannot look at because the system opens it for no Win32 program
  * (notOpenedBySystem) counts as a link that leaves the root, with or without a budget.
+ *
+ * Without a budget (the path given to Read or Grep) the walk follows a path that is written
+ * outside the root, since that may be the root under another spelling (through a junction to it),
+ * and looks at each name on it before realpath could follow a link there to a share. A link that
+ * lies in the root is another matter: once the walk has followed one, the first name outside the
+ * root refuses the path, unasked, as with a budget. Before, the walk and realpath went on beyond
+ * it, and Read printed a file exactly when the name out there was a link back into the root: an
+ * answer that told what lies outside.
  */
 function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
   let current = from;
   let parts = names;
+  // Whether the walk followed a link that lies in the root.
+  let leftByLink = false;
   for (let hops = passed; parts.length;) {
     const part = parts.shift();
     if (part === '' || part === '.') continue;
@@ -845,6 +855,10 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     // The first name outside the root: reached through a link, the word is refused; on the word's
     // own text, the walk ends there.
     if (budget && !inside(root, next)) return hops > 0;
+    // Without a budget (Read, Grep) the walk goes on along a path written outside the root, which
+    // may be another spelling of it, but not beyond a link of the root's own: its first name
+    // outside the root refuses the path there, unasked.
+    if (leftByLink && !inside(root, next) && !onRootPath(root, next)) return true;
     // A reserved device name is never the last name of a lookup: the folder is listed instead, and
     // the path is refused when a device name is there, and ends here, as at a missing name, when
     // none is (holdsDeviceName). A folder that is not in the root is never listed: without a
@@ -879,6 +893,7 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
       return false;
     }
     hops += 1;
+    leftByLink ||= inside(root, link);
     if (hops > WINDOWS_LINK_HOPS || windowsReading(current, target) === null) return true;
     const read = throughRootSpelling(budget, root, target);
     const drive = WINDOWS_DRIVE.test(read) ? read.slice(0, 2) : '';
