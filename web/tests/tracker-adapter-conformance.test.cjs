@@ -26,10 +26,28 @@ const FAMILY_SAMPLES = {
   atlassian: 'https://example.atlassian.net/rest/api/3/myself',
   github: 'https://api.github.com/user',
   azure: 'https://dev.azure.com/example/_apis/projects',
+  gitlab: 'https://gitlab.com/api/v4/user',
+  bitbucket: 'https://api.bitbucket.org/2.0/user',
   defectdojo: 'https://defectdojo.example.test/api/v2/findings/',
 };
-/** The self-hosted connection every other family's policy is asked with (only DefectDojo's reads it). */
+/**
+ * The connections every other family's policy is asked with: none, as a cloud row is, and the self-hosted
+ * DefectDojo one, so a policy that reads its row is asked about another family's server too.
+ */
 const DOJO_CONNECTION = Object.freeze({ baseUrl: 'https://defectdojo.example.test' });
+const FOREIGN_CONNECTIONS = Object.freeze([undefined, DOJO_CONNECTION]);
+/** Minted credentials stand in for Microsoft Entra and the GitHub App: nothing signs in. */
+const AUTH = Object.freeze({
+  mintEntra: async row => ({ token: `entra-for-${row.username}` }),
+  mintInstallation: async row => ({ token: `installation-for-${row.appId}` }),
+});
+/** A context on the recording fetch; a custom host is looked up first, here a public address. */
+const context = (adapter, connection, fetchImpl) =>
+  contextFor(adapter, connection, {
+    fetchImpl,
+    auth: AUTH,
+    lookup: async () => [{ address: '140.82.112.4', family: 4 }],
+  });
 const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
 const CONTROL = String.fromCharCode(7);
 
@@ -292,11 +310,8 @@ function assertOwnRequests(adapter, fixture, calls) {
     const url = new URL(call.url);
     assert.equal(adapter.hosts.allows(url, fixture.connection), true, call.url);
     for (const other of otherFamilies(adapter))
-      assert.equal(
-        other.hosts.allows(url, DOJO_CONNECTION),
-        false,
-        `${other.id} accepts ${call.url}`,
-      );
+      for (const connection of FOREIGN_CONNECTIONS)
+        assert.equal(other.hosts.allows(url, connection), false, `${other.id} accepts ${call.url}`);
     assert.equal(call.options.headers.Authorization, fixture.authorization, call.url);
     assert.equal(call.options.redirect, 'error');
   }
@@ -340,7 +355,7 @@ describe('Feature: Every adapter with operations has a conformance fixture', () 
         .filter(adapter => !adapter.operations.includes('getIssue'))
         .map(adapter => adapter.id)
         .sort(),
-      Object.keys(PROBE_FIXTURES).sort(),
+      [...new Set(Object.entries(PROBE_FIXTURES).map(([name, item]) => item.id || name))].sort(),
     );
   });
 });
@@ -366,7 +381,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
 
     it('Scenario: Given the fixture connection, when the probe runs through its context, then one GET reaches its own host with its own Authorization and extra headers', async () => {
       const { fetchImpl, calls } = recorder(() => json({}));
-      await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
+      await context(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
       assert.deepEqual(
         calls.map(call => call.url),
         [fixture.probeUrl],
@@ -374,7 +389,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
       assertOwnRequests(adapter, fixture, calls);
       for (const [name, value] of Object.entries(fixture.extraHeaders))
         assert.equal(calls[0].options.headers[name], value);
-      assert.equal(adapter.authorization(connection), fixture.authorization);
+      assert.equal(await adapter.authorization(connection, AUTH), fixture.authorization);
     });
 
     it('Scenario: Given every request the adapter builds for a ticket, when the URLs are checked, then each is inside its own host policy and outside every other family', () => {
@@ -386,7 +401,8 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
       for (const url of urls) {
         assert.equal(adapter.hosts.allows(new URL(url), connection), true, url);
         for (const other of otherFamilies(adapter))
-          assert.equal(other.hosts.allows(new URL(url), DOJO_CONNECTION), false, url);
+          for (const foreign of FOREIGN_CONNECTIONS)
+            assert.equal(other.hosts.allows(new URL(url), foreign), false, url);
       }
       for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
         assert.equal(
@@ -461,7 +477,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
         const next = pages.shift();
         return typeof next === 'function' ? next() : json(next);
       });
-      const ctx = contextFor(adapter, connection, fetchImpl);
+      const ctx = context(adapter, connection, fetchImpl);
       const first = await adapter.pullPage(ctx, connection, {
         selected: fixture.selected,
         position: fixture.firstPosition,
@@ -485,7 +501,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
           : json(fixture.outOfScopePage),
       );
       await assert.rejects(
-        adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
+        adapter.pullPage(context(adapter, connection, fetchImpl), connection, {
           selected: fixture.selected,
           position: fixture.firstPosition,
         }),
@@ -497,7 +513,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
       const { fetchImpl, calls } = recorder(fixture.closeAnswer);
       const before = adapter.normalize(connection, fixture.row(fixture.goodId));
       await adapter.close(
-        contextFor(adapter, connection, fetchImpl),
+        context(adapter, connection, fetchImpl),
         connection,
         fixture.goodId,
         'Review evidence',
@@ -537,7 +553,7 @@ const PULL_ONLY_FIXTURES = {
     refusals: {
       getIssue: 'Use Pull issues to refresh ServiceNow AVIT records',
       testConnection: 'Check the current profile’s ServiceNow connection in Settings',
-      createIssue: 'ServiceNow AVIT is a read-only issue source; use the dedicated AVIT workflow',
+      createIssue: 'ServiceNow AVR is a read-only issue source; use the dedicated AVIT workflow',
       closeIssue: 'Use the dedicated AVIT review workflow to update ServiceNow',
     },
     row: avitRow,
@@ -571,24 +587,21 @@ for (const [id, fixture] of Object.entries(PULL_ONLY_FIXTURES)) {
 
     it('Scenario: Given the adapter, when its host policy is asked about any family sample, then it allows nothing through the tracker transport', () => {
       for (const sample of [...Object.values(FAMILY_SAMPLES), INSTANCE + '/api/now/table'])
-        assert.equal(adapter.hosts.allows(new URL(sample), DOJO_CONNECTION), false, sample);
+        for (const foreign of FOREIGN_CONNECTIONS)
+          assert.equal(adapter.hosts.allows(new URL(sample), foreign), false, sample);
     });
 
     it('Scenario: Given a page source, when pullPage runs, then the rows are normalized, the cursor is kept and no request goes through the tracker transport', async () => {
       const { fetchImpl, calls } = recorder(() => json({}));
       const seen = [];
-      const result = await adapter.pullPage(
-        contextFor(adapter, connection, fetchImpl),
-        connection,
-        {
-          filters: {},
-          position: null,
-          serviceNowPage: async (selected, input) => {
-            seen.push(input.offset);
-            return { items: [fixture.row()], nextOffset: 100 };
-          },
+      const result = await adapter.pullPage(context(adapter, connection, fetchImpl), connection, {
+        filters: {},
+        position: null,
+        serviceNowPage: async (selected, input) => {
+          seen.push(input.offset);
+          return { items: [fixture.row()], nextOffset: 100 };
         },
-      );
+      });
       assert.deepEqual(seen, [0]);
       assert.equal(result.issues.length, 1);
       assert.equal(result.issues[0].externalId, fixture.goodId);
@@ -597,7 +610,7 @@ for (const [id, fixture] of Object.entries(PULL_ONLY_FIXTURES)) {
     });
 
     it('Scenario: Given no page source, a bad cursor or an invalid page, when pullPage runs, then each is refused', async () => {
-      const ctx = contextFor(adapter, connection, async () => json({}));
+      const ctx = context(adapter, connection, async () => json({}));
       const run = options =>
         adapter.pullPage(ctx, connection, { filters: {}, position: null, ...options });
       await assert.rejects(run({}), { status: 503 });
@@ -652,6 +665,65 @@ const PROBE_FIXTURES = {
     probeUrl: 'https://api.github.com/user',
     storedRefusals: [],
   },
+  'github-enterprise-cloud': {
+    connection: {
+      id: 'c-ghec',
+      provider: 'github-enterprise-cloud',
+      kind: 'scm',
+      name: 'GHE.com source',
+      baseUrl: 'https://api.example.ghe.com',
+      organization: 'example',
+      token: 'ghec-token',
+    },
+    authorization: 'Bearer ghec-token',
+    extraHeaders: { 'X-GitHub-Api-Version': '2022-11-28' },
+    probeUrl: 'https://api.example.ghe.com/user',
+    storedRefusals: [
+      { baseUrl: 'https://example.ghe.com' },
+      { baseUrl: 'https://api.evil.example' },
+    ],
+    saveRefusals: [[{ baseUrl: 'https://evil.example' }, /GHE\.com address/]],
+  },
+  'github-enterprise-server': {
+    connection: {
+      id: 'c-ghes',
+      provider: 'github-enterprise-server',
+      kind: 'scm',
+      name: 'Server source',
+      baseUrl: 'https://git.example.com/api/v3',
+      organization: '',
+      token: 'ghes-token',
+    },
+    authorization: 'Bearer ghes-token',
+    extraHeaders: { 'X-GitHub-Api-Version': '2022-11-28' },
+    probeUrl: 'https://git.example.com/api/v3/user',
+    storedRefusals: [
+      { baseUrl: 'http://git.example.com/api/v3' },
+      { baseUrl: 'https://git.example.com:8443/api/v3' },
+      { baseUrl: undefined },
+    ],
+    saveRefusals: [
+      [{ baseUrl: 'http://git.example.com' }, /GitHub Enterprise Server address/],
+      [{ baseUrl: 'https://api.github.com' }, /GitHub Enterprise Server address/],
+    ],
+  },
+  'github-app': {
+    connection: {
+      id: 'c-app',
+      provider: 'github-app',
+      kind: 'scm',
+      name: 'App source',
+      appId: '12345',
+      installationId: '678',
+      baseUrl: '',
+      privateKey: 'never sent',
+    },
+    authorization: 'Bearer installation-for-12345',
+    extraHeaders: { 'X-GitHub-Api-Version': '2022-11-28' },
+    probeUrl: 'https://api.github.com/installation/repositories?per_page=1',
+    storedRefusals: [{ appId: 'app id' }, { installationId: '0' }, { appId: undefined }],
+    saveRefusals: [],
+  },
   'azure-devops': {
     connection: {
       id: 'c-azure-scm',
@@ -659,20 +731,110 @@ const PROBE_FIXTURES = {
       kind: 'scm',
       name: 'Azure source',
       organization: 'example',
+      signIn: 'pat',
       token: 'azure-scm-token',
     },
     authorization: basic(':azure-scm-token'),
     extraHeaders: {},
     probeUrl: 'https://dev.azure.com/example/_apis/projects?$top=1&api-version=7.1',
-    storedRefusals: [{ organization: 'evil.example' }, { organization: undefined }],
+    storedRefusals: [
+      { organization: 'evil.example' },
+      { organization: undefined },
+      { signIn: 'device-code' },
+    ],
+    saveRefusals: [],
+  },
+  'azure-devops (Microsoft Entra)': {
+    id: 'azure-devops',
+    connection: {
+      id: 'c-azure-entra',
+      provider: 'azure-devops',
+      kind: 'scm',
+      name: 'Azure source (Entra)',
+      organization: 'example',
+      signIn: 'entra-password',
+      username: 'svc@example.com',
+      tenantId: 'example.com',
+      clientId: '00000000-0000-4000-8000-000000000001',
+      password: 'never sent',
+    },
+    authorization: 'Bearer entra-for-svc@example.com',
+    extraHeaders: {},
+    probeUrl: 'https://dev.azure.com/example/_apis/projects?$top=1&api-version=7.1',
+    storedRefusals: [],
+    saveRefusals: [],
+  },
+  gitlab: {
+    connection: {
+      id: 'c-gitlab',
+      provider: 'gitlab',
+      kind: 'scm',
+      name: 'GitLab source',
+      baseUrl: '',
+      organization: 'group/sub',
+      token: 'gitlab-token',
+    },
+    authorization: 'Bearer gitlab-token',
+    extraHeaders: {},
+    probeUrl: 'https://gitlab.com/api/v4/groups/group%2Fsub',
+    storedRefusals: [{ baseUrl: 'http://gitlab.example.com' }, { organization: '../x' }],
+    saveRefusals: [[{ baseUrl: 'https://gitlab.com:8443' }, /GitLab|address/]],
+  },
+  'gitlab (Self-Managed)': {
+    id: 'gitlab',
+    connection: {
+      id: 'c-gitlab-server',
+      provider: 'gitlab',
+      kind: 'scm',
+      name: 'GitLab server',
+      baseUrl: 'https://gitlab.example.com',
+      organization: '',
+      token: 'gitlab-server-token',
+    },
+    authorization: 'Bearer gitlab-server-token',
+    extraHeaders: {},
+    probeUrl: 'https://gitlab.example.com/api/v4/user',
+    storedRefusals: [],
+    saveRefusals: [],
+  },
+  bitbucket: {
+    connection: {
+      id: 'c-bitbucket',
+      provider: 'bitbucket',
+      kind: 'scm',
+      name: 'Bitbucket source',
+      organization: 'workspace',
+      email: 'dev@example.com',
+      token: 'bitbucket-token',
+    },
+    authorization: basic('dev@example.com:bitbucket-token'),
+    extraHeaders: {},
+    probeUrl: 'https://api.bitbucket.org/2.0/repositories/workspace?pagelen=1',
+    storedRefusals: [{ organization: 'work/space' }, { organization: undefined }],
+    saveRefusals: [],
+  },
+  'bitbucket-server': {
+    connection: {
+      id: 'c-bitbucket-server',
+      provider: 'bitbucket-server',
+      kind: 'scm',
+      name: 'Bitbucket Data Center',
+      baseUrl: 'https://bitbucket.example.com',
+      token: 'bitbucket-server-token',
+    },
+    authorization: 'Bearer bitbucket-server-token',
+    extraHeaders: {},
+    probeUrl: 'https://bitbucket.example.com/rest/api/1.0/repos?limit=1',
+    storedRefusals: [{ baseUrl: 'http://bitbucket.example.com' }, { baseUrl: undefined }],
+    saveRefusals: [[{ baseUrl: 'not a url' }, /address|URL/]],
   },
 };
 
-for (const [id, fixture] of Object.entries(PROBE_FIXTURES)) {
-  const adapter = registry.ADAPTERS[id];
+for (const [name, fixture] of Object.entries(PROBE_FIXTURES)) {
+  const adapter = registry.ADAPTERS[fixture.id || name];
   const connection = fixture.connection;
 
-  describe(`Feature: Source-control probe conformance for ${id}`, () => {
+  describe(`Feature: Source-control probe conformance for ${name}`, () => {
     it('Scenario: Given the probe entry, when a ticket operation is asked for, then it is refused with Choose a supported issue source and only testConnection is listed', () => {
       assert.deepEqual([...adapter.operations], ['testConnection']);
       for (const operation of [
@@ -693,7 +855,7 @@ for (const [id, fixture] of Object.entries(PROBE_FIXTURES)) {
     it('Scenario: Given the fixture connection, when the probe runs through its context, then one GET reaches its own host with its own Authorization and extra headers', async () => {
       const { fetchImpl, calls } = recorder(() => json({}));
       const probe = registry.adapterFor(connection, 'testConnection');
-      await contextFor(probe, connection, fetchImpl).request(probe.probeSuffix(connection));
+      await context(probe, connection, fetchImpl).request(probe.probeSuffix(connection));
       assert.deepEqual(
         calls.map(call => call.url),
         [fixture.probeUrl],
@@ -713,34 +875,128 @@ for (const [id, fixture] of Object.entries(PROBE_FIXTURES)) {
     it('Scenario: Given a stored row changed outside the scope rules, when checkStored runs, then each change is refused with 400', () => {
       assertStoredRefusals(adapter, connection, fixture);
     });
+
+    it('Scenario: Given save input outside the scope and host rules, when validate runs, then it is refused with the save message', () => {
+      for (const [change, message] of fixture.saveRefusals || [])
+        assert.throws(
+          () => adapter.validate({ ...connection, ...change }),
+          error =>
+            error instanceof HttpError && error.status === 400 && message.test(error.message),
+          JSON.stringify(change),
+        );
+    });
   });
 }
 
+describe('Feature: Each field pattern refuses what its provider does not accept', () => {
+  const { validateConnection } = require('../lib/issue-trackers.cjs');
+  const base = (provider, fields) => ({
+    provider,
+    kind: 'scm',
+    name: 'Pattern sample',
+    ...fields,
+  });
+  for (const [label, input, message] of [
+    [
+      'a GitHub organization filter with an underscore',
+      base('github', { organization: 'bad_org', token: 't'.repeat(20) }),
+      /organization slug/,
+    ],
+    [
+      'an Azure DevOps organization URL',
+      base('azure-devops', { organization: 'https://dev.azure.com/x', token: 't'.repeat(20) }),
+      /organization/,
+    ],
+    [
+      'a Bitbucket workspace with a slash',
+      base('bitbucket', { organization: 'a/b', token: 't'.repeat(20) }),
+      /workspace/,
+    ],
+    [
+      'a Bitbucket email without a domain',
+      base('bitbucket', { organization: 'ws', email: 'dev', token: 't'.repeat(20) }),
+      /email/,
+    ],
+    [
+      'a GitLab group with a dot segment',
+      base('gitlab', { organization: 'a/../b', token: 't'.repeat(20) }),
+      /GitLab group/,
+    ],
+    [
+      'an Entra tenant that is neither a GUID nor a domain',
+      base('azure-devops', {
+        organization: 'example',
+        signIn: 'entra-password',
+        username: 'svc@example.com',
+        tenantId: 'not a tenant',
+        clientId: '00000000-0000-4000-8000-000000000001',
+        password: 'secret',
+      }),
+      /tenant/,
+    ],
+    [
+      'an Entra client ID that is not a GUID',
+      base('azure-devops', {
+        organization: 'example',
+        signIn: 'entra-password',
+        username: 'svc@example.com',
+        tenantId: 'organizations',
+        clientId: 'app',
+        password: 'secret',
+      }),
+      /client ID|application/i,
+    ],
+    [
+      'a GitHub App ID with a space',
+      base('github-app', { appId: '1 2', installationId: '5', privateKey: 'pem' }),
+      /App ID/,
+    ],
+    [
+      'a GitHub App installation ID with a leading zero',
+      base('github-app', { appId: '12', installationId: '05', privateKey: 'pem' }),
+      /installation ID/,
+    ],
+  ])
+    it(`Scenario: Given ${label}, when it is validated, then it is refused with its pattern message`, () => {
+      assert.throws(
+        () => validateConnection(input),
+        error => error instanceof HttpError && error.status === 400 && message.test(error.message),
+      );
+    });
+});
+
 describe('Feature: No credential crosses to another family', () => {
   it('Scenario: Given one connection of every probe-capable adapter in one test, when each probe runs, then each Authorization reaches only hosts of its own credential family', async () => {
-    const fixtures = { ...TICKET_FIXTURES, ...PROBE_FIXTURES };
+    const fixtures = Object.entries({ ...TICKET_FIXTURES, ...PROBE_FIXTURES }).map(
+      ([name, fixture]) => ({ ...fixture, id: fixture.id || name }),
+    );
     const { fetchImpl, calls } = recorder(() => json({}));
-    for (const [id, fixture] of Object.entries(fixtures)) {
+    for (const fixture of fixtures) {
       const adapter = registry.adapterFor(fixture.connection, 'testConnection');
-      assert.equal(adapter.id, id);
-      await contextFor(adapter, fixture.connection, fetchImpl).request(
+      assert.equal(adapter.id, fixture.id);
+      await context(adapter, fixture.connection, fetchImpl).request(
         adapter.probeSuffix(fixture.connection),
       );
     }
-    assert.equal(calls.length, Object.keys(fixtures).length);
+    assert.equal(calls.length, fixtures.length);
     for (const call of calls) {
       const url = new URL(call.url);
-      const owners = Object.entries(fixtures).filter(
-        ([, fixture]) => fixture.authorization === call.options.headers.Authorization,
+      const owners = fixtures.filter(
+        fixture => fixture.authorization === call.options.headers.Authorization,
       );
       assert.equal(owners.length, 1, call.url);
-      const owner = registry.ADAPTERS[owners[0][0]];
-      for (const adapter of Object.values(registry.ADAPTERS))
-        assert.equal(
-          adapter.hosts.allows(url, DOJO_CONNECTION),
-          adapter.hosts.family === owner.hosts.family,
-          `${adapter.id} on ${call.url} carrying ${owner.id}'s credential`,
-        );
+      const owner = registry.ADAPTERS[owners[0].id];
+      assert.equal(owner.hosts.allows(url, owners[0].connection), true, call.url);
+      for (const other of fixtures) {
+        const adapter = registry.ADAPTERS[other.id];
+        if (adapter.hosts.family === owner.hosts.family) continue;
+        for (const connection of [undefined, other.connection])
+          assert.equal(
+            adapter.hosts.allows(url, connection),
+            false,
+            `${other.id} on ${call.url} carrying ${owner.id}'s credential`,
+          );
+      }
     }
   });
 });

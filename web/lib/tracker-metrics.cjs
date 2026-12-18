@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SOURCE_META = Object.freeze({
-  'servicenow-avit': { label: 'ServiceNow AVIT', kind: 'defect-tracker' },
+  'servicenow-avit': { label: 'ServiceNow AVR', kind: 'defect-tracker' },
   github: { label: 'GitHub Issues', kind: 'defect-tracker' },
   jira: { label: 'Jira', kind: 'defect-tracker' },
   'azure-devops': { label: 'Azure DevOps Boards', kind: 'defect-tracker' },
@@ -130,7 +130,7 @@ function avitMetricsItems(rows, syncedAt = Date.now()) {
       field(fields, 'repository') ||
       field(fields, 'application_release') ||
       field(fields, 'cmdb_ci') ||
-      'ServiceNow AVIT',
+      'ServiceNow AVR',
     rule:
       field(fields, 'rule') ||
       field(fields, 'scanner') ||

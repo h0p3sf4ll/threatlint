@@ -6,14 +6,15 @@
  * may go only under the saved HTTPS base URL's /api/v2/ (its origin, port included, and an optional plain
  * context path), with no userinfo, and nothing is allowed without a saved connection. A base URL on
  * another tracker family's cloud host (or that host with a trailing dot) is refused, so families never
- * overlap. Its host is self-hosted, so the transport also checks the addresses it resolves to; a loopback,
- * link-local or unspecified IP-literal host is refused here already. New findings are filed into
+ * overlap. Its host is one a user typed (hosts.custom), so the transport also checks the addresses it
+ * resolves to and pins the request to them (../pinned-https.cjs); a loopback, link-local or unspecified
+ * IP-literal host is refused here already. New findings are filed into
  * the saved test with the API v2 token ('Authorization: Token <t>'); every finding read back must belong
  * to that test. Finding ids are published as DOJO-<n>, the reference form scanners.cjs parses.
  */
 const { isIP } = require('node:net');
 const { HttpError } = require('../http.cjs');
-const { reservedAddress } = require('../scm.cjs');
+const { reservedAddress } = require('../pinned-https.cjs');
 const { PAGE_SIZE, text, ticketRow, frozen } = require('./shared.cjs');
 
 const FINDING_ID = /^(?:DOJO-)?([1-9][0-9]{0,11})$/i;
@@ -37,7 +38,7 @@ const SEVERITY = Object.freeze({
 /**
  * An IP-literal host that is never a DefectDojo server: loopback, link-local or unspecified. Private
  * addresses, and every address a name resolves to, are checked by the transport (./transport.cjs), where
- * the deployment decides whether private networks are allowed.
+ * privateHostsAllowed decides whether private networks are allowed.
  */
 function reservedLiteral(hostname) {
   const address = hostname.replace(/^\[|\]$/g, '');
@@ -107,7 +108,7 @@ const defectDojoAdapter = {
     ],
   },
   scopeFields: ['baseUrl', 'test'],
-  hosts: { family: 'defectdojo', allows, selfHosted: true },
+  hosts: { family: 'defectdojo', allows, custom: () => true },
   operations: [
     'testConnection',
     'getIssue',

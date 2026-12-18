@@ -223,7 +223,7 @@ def _publish(provider, tmp_path, monkeypatch, pushes, verdict=VERDICT):
         monkeypatch.setattr(bb.bitbucket_login, "load", lambda *a, **k: (TOKEN, EMAIL, "test"))
         monkeypatch.setattr(bb, "_request", _bitbucket_routes(head, pushes, requests))
     else:
-        monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+        monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
         monkeypatch.setattr(gm, "_request", _gitlab_routes(head, pushes, requests))
     result = module.publish(AVIT, verdict, repo, canonical, PATCH, head, changes, tree, AVIT)
     return result, requests, head, tree
@@ -392,7 +392,7 @@ def test_given_a_patch_holding_the_publishing_token_when_publishing_then_nothing
     if provider == "bitbucket":
         monkeypatch.setattr(bb.bitbucket_login, "load", lambda *a, **k: (TOKEN, "", "test"))
     else:
-        monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+        monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
     monkeypatch.setattr(module, "_request", lambda *a, **k: pytest.fail("no API call"))
     with pytest.raises(ResolveError) as error:
         module.publish(AVIT, VERDICT, repo, canonical, patch, head, changes, tree, AVIT)
@@ -407,8 +407,8 @@ def test_given_a_patch_holding_the_github_token_when_publishing_then_nothing_is_
     repo, head = _reviewed_repo(tmp_path, canonical["clone_url"])
     patch, changes, tree = _with_token_in_patch(repo, head)
     endpoints = {"api_url": "https://api.github.com", "web_url": "https://github.com"}
-    monkeypatch.setattr(github_repository, "endpoints", lambda: endpoints)
-    monkeypatch.setattr(github_repository, "token", lambda: (TOKEN, "test"))
+    monkeypatch.setattr(github_repository, "endpoints", lambda *_: endpoints)
+    monkeypatch.setattr(github_repository, "token", lambda *_: (TOKEN, "test"))
     monkeypatch.setattr(gh, "_request", lambda *a, **k: pytest.fail("no API call"))
     with pytest.raises(ResolveError, match="^The proposed fix contains the GitHub credential$"):
         gh.publish(AVIT, VERDICT, repo, canonical, patch, head, changes, tree, AVIT)
@@ -592,7 +592,7 @@ def test_given_a_patch_holding_the_service_account_pat_when_publishing_then_no_r
     monkeypatch.setattr(pr, "_request", lambda *a, **k: pytest.fail("no network"))
     patch = ADO_PATCH.replace("+import ast\n", f"+import ast  # {ADO_PAT}\n")
     with pytest.raises(
-        ResolveError, match="^The proposed fix contains the service-account credential$"
+        ResolveError, match="^The proposed fix contains the Azure DevOps credential$"
     ):
         pr.create_fix_pr(AVIT_ADO, _confirmed_report(patch), str(ado_checkout), ADO_TARGET)
 
@@ -731,8 +731,8 @@ def test_given_raw_report_text_when_a_github_pr_is_opened_then_title_and_body_us
     changes, tree = pr._prepare(repo, PATCH, head)
     created = []
     endpoints = {"api_url": "https://api.github.com", "web_url": "https://github.com"}
-    monkeypatch.setattr(github_repository, "endpoints", lambda: endpoints)
-    monkeypatch.setattr(github_repository, "token", lambda: (TOKEN, "test"))
+    monkeypatch.setattr(github_repository, "endpoints", lambda *_: endpoints)
+    monkeypatch.setattr(github_repository, "token", lambda *_: (TOKEN, "test"))
     monkeypatch.setattr(gh, "_request", _github_routes(head, tree, created))
     verdict = {"disposition": "TRUE POSITIVE", "title": title}
     with pytest.raises(_Created):

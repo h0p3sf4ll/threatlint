@@ -817,7 +817,11 @@ describe('Feature: Workbench test harness keeps to a private home', () => {
     async t => {
       const outside = process.env.THREATLINT_HOME;
       const scrubbed = Object.fromEntries(SERVICENOW.map(name => [name, undefined]));
-      const harness = await startWorkbench(t, { env: scrubbed });
+      const harness = await startWorkbench(t, {
+        env: scrubbed,
+        // A save first gets an OAuth token from the instance.
+        integrations: { fetchImpl: async () => Response.json({ access_token: 'fixture-token' }) },
+      });
       const file = path.join(harness.home, 'servicenow.json');
 
       const before = await harness.api('/api/servicenow/settings');
@@ -863,12 +867,16 @@ describe('Feature: Workbench test harness keeps to a private home', () => {
       t.after(() => context.finish());
 
       const harness = await startWorkbench(context);
-      const { body } = await harness.api('/api/github/settings');
+      const { body } = await harness.api('/api/scm/connections');
       const during = Object.keys(app).filter(name => Object.hasOwn(process.env, name));
+      const configFile = require('../lib/github-app.cjs').configPath();
       await context.finish();
 
-      assert.deepEqual([body.configured, body.fromEnvironment], [false, false]);
-      assert.equal(body.path, path.join(harness.home, 'github-app.json'));
+      assert.deepEqual(
+        body.filter(item => item.source === 'GitHub App'),
+        [],
+      );
+      assert.equal(configFile, path.join(harness.home, 'github-app.json'));
       assert.deepEqual(during, []);
       for (const [name, value] of Object.entries(app)) assert.equal(process.env[name], value);
     },

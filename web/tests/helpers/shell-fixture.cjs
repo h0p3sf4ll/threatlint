@@ -211,18 +211,14 @@ function addPageMarkup(document) {
   const submit = document.createElement('button');
   submit.type = 'submit';
   document.getElementById('settings-form').append(submit);
-  const personal = document.createElement('option');
-  personal.value = 'personal';
-  document.getElementById('ado-auth-mode').append(personal);
   document.getElementById('api-key-label').append(document.createTextNode('API key '));
   addSelectorBoundControls(document);
 }
 
 /**
  * A few of each control app.js binds by a selector loop rather than by id, shaped as index.html
- * has them: two nav items ([data-view]), a view card ([data-go-view]), the close buttons of two
- * dialogs (.close-dialog) and a Settings section link (.settings-nav a; index.html has none
- * statically, unified-workflows.js appends them). With record, each appears in f.listeners() as
+ * has them: two nav items ([data-view]), a view card ([data-go-view]) and the close buttons of
+ * two dialogs (.close-dialog). With record, each appears in f.listeners() as
  * e.g. "button.icon-button.close-dialog:0 click".
  */
 function addSelectorBoundControls(document) {
@@ -244,12 +240,6 @@ function addSelectorBoundControls(document) {
     close.type = 'button';
     document.getElementById(id).append(close);
   }
-  const settingsNav = document.createElement('nav');
-  settingsNav.className = 'settings-nav';
-  const link = document.createElement('a');
-  link.setAttribute('href', '#settings-tracker-fixture');
-  settingsNav.append(link);
-  document.body.append(settingsNav);
 }
 
 /**

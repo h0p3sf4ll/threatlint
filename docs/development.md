@@ -145,21 +145,21 @@ Split by responsibility—not by an arbitrary line-count target.
 - Preserve public imports, serialized formats, and tested integration seams.
 - Prefer a direct unit test over a forwarding layer added only to shrink a file.
 
-| Boundary | Where it lives |
-| --- | --- |
-| CLI composition | `src/threatlint/cli.py` |
-| Read-only inspection tools | `agent_tools.py` |
-| Model transport/tool-use loop | `agent_runner.py` |
-| Mode, provider, and prompt configuration | `run_context.py` |
-| Model provider rows (labels, key variables, hosts, protocols) | `model_providers.py` |
-| Source-control adapters (SCM Tool aliases, targets, credentials, Git header hosts, hints) | `scm/` (listed in `scm/registry.py`) |
-| Scanner engine registry (`security-scanner --engine`) | `ENGINES` in `security_scanner/engines.py` |
-| Model-driven code scan (prompt, quote checks, pass agreement, merge, SARIF) | `code_scan.py` (the provider is resolved in `cli._cmd_code_scan`) |
-| Report naming/export | `report_output.py` |
-| Bundle installation/removal | `installation.py` |
-| Terminal presentation | `terminal.py` |
-| Guard models/rules/scanning/output/CLI | `guard/` |
-| Queue models/storage/lifecycle/execution/CLI | `avit_orchestrator/` |
+| Boundary                                                                                  | Where it lives                                                    |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| CLI composition                                                                           | `src/threatlint/cli.py`                                           |
+| Read-only inspection tools                                                                | `agent_tools.py`                                                  |
+| Model transport/tool-use loop                                                             | `agent_runner.py`                                                 |
+| Mode, provider, and prompt configuration                                                  | `run_context.py`                                                  |
+| Model provider rows (labels, key variables, hosts, protocols)                             | `model_providers.py`                                              |
+| Source-control adapters (SCM Tool aliases, targets, credentials, Git header hosts, hints) | `scm/` (listed in `scm/registry.py`)                              |
+| Scanner engine registry (`security-scanner --engine`)                                     | `ENGINES` in `security_scanner/engines.py`                        |
+| Model-driven code scan (prompt, quote checks, pass agreement, merge, SARIF)               | `code_scan.py` (the provider is resolved in `cli._cmd_code_scan`) |
+| Report naming/export                                                                      | `report_output.py`                                                |
+| Bundle installation/removal                                                               | `installation.py`                                                 |
+| Terminal presentation                                                                     | `terminal.py`                                                     |
+| Guard models/rules/scanning/output/CLI                                                    | `guard/`                                                          |
+| Queue models/storage/lifecycle/execution/CLI                                              | `avit_orchestrator/`                                              |
 
 Paths after the first row are relative to `src/threatlint/`.
 
@@ -202,12 +202,12 @@ the rule, the edge as `file:line`, and the allowlist entry to change.
 loads, lazy when it sits inside a function (a default parameter included).
 A JSON require is data, not an edge. The test reads files, not git.
 
-| Workbench layer | Files (relative to `web/`) | May require |
-| --- | --- | --- |
-| Entry | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs` | anything |
-| Transport | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs` | domain modules, Express, ws, zod, the MCP SDK, Auth0 |
-| Domain | every other file under `lib/`, including new ones | domain modules and other packages, but no transport package and no route module |
-| Kernel leaf | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/program-search.cjs`, `lib/prompt-cache.cjs` | Node built-ins only |
+| Workbench layer | Files (relative to `web/`)                                                                                                                | May require                                                                     |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Entry           | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs`                                           | anything                                                                        |
+| Transport       | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs`         | domain modules, Express, ws, zod, the MCP SDK, Auth0                            |
+| Domain          | every other file under `lib/`, including new ones                                                                                         | domain modules and other packages, but no transport package and no route module |
+| Kernel leaf     | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/program-search.cjs`, `lib/prompt-cache.cjs` | Node built-ins only                                                             |
 
 Strict rules, with no exceptions:
 
@@ -237,11 +237,11 @@ are edges; an edge to the module's own ancestor package is skipped. An
 import inside a function is lazy, and one under `if TYPE_CHECKING:` is no
 edge. The test reads files as UTF-8, not git.
 
-| Python layer | Modules (relative to `src/threatlint/`) | May import |
-| --- | --- | --- |
-| CLI | `cli.py`, `__main__.py`, and every `cli.py` or `*_cli.py`, except the model runners `codex_cli.py` and `copilot_cli.py` | anything; only `__main__.py` imports `threatlint.cli` |
-| Domain | every other module, including new ones | domain and kernel modules and the standard library, but no CLI module; an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` |
-| Kernel leaf | `kernel/*`, `tls.py` | nothing from threatlint, not even lazily; the standard library, and an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` (`kernel/secret_store` loads `keyring`) |
+| Python layer | Modules (relative to `src/threatlint/`)                                                                                 | May import                                                                                                                                                                                                                                                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI          | `cli.py`, `__main__.py`, and every `cli.py` or `*_cli.py`, except the model runners `codex_cli.py` and `copilot_cli.py` | anything; only `__main__.py` imports `threatlint.cli`                                                                                                                                                                                                                                                       |
+| Domain       | every other module, including new ones                                                                                  | domain and kernel modules and the standard library, but no CLI module; an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY`                                                                                                                                           |
+| Kernel leaf  | `kernel/*`, `tls.py`                                                                                                    | nothing from threatlint, not even lazily; the standard library, and an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` (`kernel/secret_store` loads `keyring`), or a runtime dependency listed in `RUNTIME_DEPENDENCIES` (`kernel/secret_box` loads `cryptography`) |
 
 Strict rules, with no exceptions:
 
@@ -264,7 +264,7 @@ Strict rules, with no exceptions:
   (`_plugins` calls `.load()` on the `threatlint.integrations` entry
   points, once); no other function reaches entry points. That means
   importing `importlib.metadata` in any form (`from importlib import
-  metadata` included), its `importlib_metadata` backport or
+metadata` included), its `importlib_metadata` backport or
   `pkg_resources`, naming anything reached through them, or naming
   `entry_points`.
 - No third-party module loads at import. The standard library is
@@ -286,6 +286,11 @@ Ratcheted rules, each with an allowlist in the test:
   `guard` and `avit_orchestrator`, which re-export their own `.cli`.
 - `OPTIONAL_THIRD_PARTY`: a third-party import is lazy and listed (PyYAML
   in `abap_scanner`, `keyring` in `kernel/secret_store`).
+- `RUNTIME_DEPENDENCIES`: the packages `pyproject.toml` installs, each
+  imported lazily where it is used and listed. Today there is one:
+  `cryptography` in `kernel/secret_box`, which seals saved secrets and loads
+  only when a secret is read or written. The package names must equal
+  `[project].dependencies`.
 
 A new Python module is domain by default. A kernel leaf lives under
 `kernel/`; a module named `cli` or `*_cli` that is no CLI module is added to
@@ -755,7 +760,7 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   (`src/threatlint/kernel/file_owner.py`). Node has no call for either: the
   Workbench reads its SID with `whoami /user /fo csv /nh`, started by its
   absolute path under `SystemRoot`, and each list with `icacls <folder>
-  /save <private folder>\access-list-<random> /L`; a list saved into a
+/save <private folder>\access-list-<random> /L`; a list saved into a
   folder another account may write could be rewritten before it is read,
   so the Workbench makes and checks the private folder on every Windows
   machine, TEMP private or not, and reads TEMP's list into it. On the
@@ -828,7 +833,7 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   replaced are the folder as `GIT_DIR` names it (the Workbench builds its
   base from the native real path, the spelling git prints), with either
   separator, relative to the reviewed folder (`git rev-parse
-  --shared-index-path`; git takes its working folder's final path, so the
+--shared-index-path`; git takes its working folder's final path, so the
   Workbench also spells it from the folder's native real path, since
   `fs.realpathSync` keeps an 8.3 short name such as GitHub's Windows runner's
   `C:\Users\RUNNER~1`), C-quoted as git quotes a path with a non-ASCII byte,
@@ -1755,14 +1760,14 @@ Set `THREATLINT_SCREENSHOTS=docs/media` to refresh the documented screenshots. I
 pixels before committing. [Validation evidence](platform-validation.md) distinguishes unit,
 browser, live-provider and native-desktop coverage.
 
-| Area | Source |
-| --- | --- |
-| Python CLI and integrations | [src/threatlint/](../src/threatlint/) |
-| Canonical agents, skills, commands | [package data](../src/threatlint/data/) |
-| Desktop/browser server and UI | [web/](../web/) |
-| VS Code extension | [ide/vscode/](../ide/vscode/) |
-| Teams bot | [teams-app/](../teams-app/) |
-| GitHub/Azure integrations | [.github/](../.github/) · [azure-pipelines/](../azure-pipelines/) |
+| Area                               | Source                                                            |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| Python CLI and integrations        | [src/threatlint/](../src/threatlint/)                             |
+| Canonical agents, skills, commands | [package data](../src/threatlint/data/)                           |
+| Desktop/browser server and UI      | [web/](../web/)                                                   |
+| VS Code extension                  | [ide/vscode/](../ide/vscode/)                                     |
+| Teams bot                          | [teams-app/](../teams-app/)                                       |
+| GitHub/Azure integrations          | [.github/](../.github/) · [azure-pipelines/](../azure-pipelines/) |
 
 Edit agent customizations deliberately: update their canonical definitions and
 skill registration together, then regenerate the client mirrors with
@@ -2068,13 +2073,13 @@ every review-set message to workbench-review-sets.js), and the listeners for
 other views' events. Five slices live in their own scripts, which index.html
 loads in group 4, immediately before `/app.js`:
 
-| Module | Owns | Receives from the shell | Gives back |
-| --- | --- | --- | --- |
-| `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms | `$`, `state`, `request`, `toast`, `button`, `cachePreferences` | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings` |
-| `workbench-false-positives.js` | Scanner tuning and the false-positive action dialog | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady` | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions` |
-| `workbench-reports.js` | The Findings page (findings across all reports, the Report library), the reader and its findings and handoffs, and the run view's list of this run's reports | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FINDINGS_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `refreshLibrary`, `openReportUrl`, `openRequestedReport`, `showFindings`, `wireReportReader`, `renderRunResults` |
-| `workbench-review-sets.js` | Finding triage's review sets: the list and its rows (ServiceNow, DefectDojo, SonarQube and report sets), the selection and the pane, each ServiceNow set's run view (`fpreview-run.js`) and each DefectDojo or SonarQube set's (`scanner-run.js`) with their stored logs, the nav count and the status line | `$`, `state`, `profile`, `request`, `toast`, `showView` | `beginReviewSet`, `handleReviewSetEvent`, `restoreReviewSets`, `wireReviewSets` |
-| `workbench-custom-workflows.js` | The custom-workflow builder card and dialog, and the saved workflows' cards (profile storage key `threatlint.custom-workflows.v1`; delete is soft) | `$`, `state`, `button`, `toast`, `preferencesStorage`, `choosePipeline`, `setTargets`, `renderPresets`, `MAX_TARGETS` | `customWorkflowCards`, `wireCustomWorkflows` |
+| Module                              | Owns                                                                                                                                                                                                                                                                                                        | Receives from the shell                                                                                                                                                                                                                     | Gives back                                                                                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms of the Integrations connect sub-card, and their `threatlint:integration-status` and `threatlint:integration-connected` events                                                                                                                    | `$`, `state`, `request`, `toast`, `button`, `cachePreferences`                                                                                                                                                                              | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings`                                              |
+| `workbench-false-positives.js`      | Scanner tuning and the false-positive action dialog                                                                                                                                                                                                                                                         | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady`                                                                                                                                                                             | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions`                                                        |
+| `workbench-reports.js`              | The Findings page (findings across all reports, the Report library), the reader and its findings and handoffs, and the run view's list of this run's reports                                                                                                                                                | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FINDINGS_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `refreshLibrary`, `openReportUrl`, `openRequestedReport`, `showFindings`, `wireReportReader`, `renderRunResults` |
+| `workbench-review-sets.js`          | Finding triage's review sets: the list and its rows (ServiceNow, DefectDojo, SonarQube and report sets), the selection and the pane, each ServiceNow set's run view (`fpreview-run.js`) and each DefectDojo or SonarQube set's (`scanner-run.js`) with their stored logs, the nav count and the status line | `$`, `state`, `profile`, `request`, `toast`, `showView`                                                                                                                                                                                     | `beginReviewSet`, `handleReviewSetEvent`, `restoreReviewSets`, `wireReviewSets`                                                    |
+| `workbench-custom-workflows.js`     | The custom-workflow builder card and dialog, and the saved workflows' cards (profile storage key `threatlint.custom-workflows.v1`; delete is soft)                                                                                                                                                          | `$`, `state`, `button`, `toast`, `preferencesStorage`, `choosePipeline`, `setTargets`, `renderPresets`, `MAX_TARGETS`                                                                                                                       | `customWorkflowCards`, `wireCustomWorkflows`                                                                                       |
 
 - A module is one IIFE in app.js's own shape:
   `(createX => { window.ThreatlintWorkbenchX = Object.freeze({ createX }); })(function createX(env, shell) { ... })`.
@@ -2138,14 +2143,16 @@ and messages.
 
 ## The Management page and its parts
 
-index.html loads four parts just before `/management.js`:
+index.html loads five parts just before `/management.js`:
 `management-access.js` (roles, members and the page gating),
-`management-connections.js` (the integrations list and the connection
-dialog), `management-tickets.js` (the ticket and import dialogs) and
-`management-pull-requests.js` (Open pull request on Issue inbox AVITs and
-its selection bar). Each assigns one factory on
-`window.ThreatlintManagement` (`createAccessPanel`, `createConnections`,
-`createTicketDialogs`, `createPullRequests`) and names no browser global but
+`management-connections.js` (the saved connections and the connection
+dialog), `management-integrations.js` (the grouped Integrations rows, the
+connect sub-card and the Secret source controls), `management-tickets.js`
+(the ticket and import dialogs) and `management-pull-requests.js` (Open pull
+request on Issue inbox AVITs and its selection bar). Each assigns one factory
+on `window.ThreatlintManagement` (`createAccessPanel`, `createConnections`,
+`createIntegrations`, `createTicketDialogs`, `createPullRequests`) and names
+no browser global but
 `window` (the ESLint override for `web/public/management-*.js`):
 `management.js` passes it, by name, every page global and helper it uses.
 
@@ -2292,13 +2299,13 @@ your machine to check a change: at page load they start the real Semgrep CLI.
 
 Which proof a change needs:
 
-| Change | Proof |
-| --- | --- |
-| JavaScript reformatted | `npm --prefix web run format:proof` |
-| CSS or HTML reformatted, or Prettier upgraded | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out; for a stylesheet, also the static half below (the same rules as the base) |
-| A script split or moved | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` (in Git Bash, prefix the command with `MSYS_NO_PATHCONV=1`, or the `+/path` value is rewritten to a Windows path and refused) |
+| Change                                                              | Proof                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| JavaScript reformatted                                              | `npm --prefix web run format:proof`                                                                                                                                                                                                                                                                                                                                                                                                        |
+| CSS or HTML reformatted, or Prettier upgraded                       | `render:proof --base <commit>` must report `SAME`, and the commit names any element not laid out; for a stylesheet, also the static half below (the same rules as the base)                                                                                                                                                                                                                                                                |
+| A script split or moved                                             | the fake-DOM suites, then `render:proof --allow-assets "+/new.js"` (in Git Bash, prefix the command with `MSYS_NO_PATHCONV=1`, or the `+/path` value is rewritten to a Windows path and refused)                                                                                                                                                                                                                                           |
 | A stylesheet rule removed, or a value replaced by a custom property | both halves: the static half below (no producer for a removed selector, or the tokens expanding back to the base), and `render:proof --base <commit>` reporting `SAME`, for a token with some page rendering each changed rule's state; a custom property added to or dropped from the sheets is named with `--allow-custom-properties "+--new,---old"`, because custom properties inherit and so appear in every element's computed style |
-| A `[behaviour]` commit | quote the differences `render:proof` reports (every one, up to 20 per section and page) |
+| A `[behaviour]` commit                                              | quote the differences `render:proof` reports (every one, up to 20 per section and page)                                                                                                                                                                                                                                                                                                                                                    |
 
 `render:proof` alone proves only the states it renders. It compares the
 computed styles of its listed elements on its pages, so a rule whose only user
@@ -2384,9 +2391,10 @@ render, and a watchdog ends the run 120 seconds past it whatever the page or
 the browser is doing (a page script that loops forever, a browser that never
 answers at start); Ctrl+C, SIGTERM and SIGHUP end it the same way. Either
 ends the browser through its own handle, names the page it was on and exits
+
 1. One `render:check` takes two to three minutes on a Windows
-laptop, and a `render:proof` at the default widths about six minutes; both
-start only `chrome-headless-shell`.
+   laptop, and a `render:proof` at the default widths about six minutes; both
+   start only `chrome-headless-shell`.
 
 `index.html`, `login.html` and the stylesheets are shared files. Re-read the
 file from disk immediately before you edit it, change only your own lines,
@@ -2416,8 +2424,8 @@ Start with the reader's problem and desired outcome. Show one concrete next step
 what success looks like, and the limits that could change the decision.
 Put long reference tables behind a focused guide, not before the first useful action.
 
-Editorial influences: Simon Sinek's *Start With Why* for purpose before features,
-and Chip and Dan Heath's *Made to Stick* for simple, concrete, credible, memorable
+Editorial influences: Simon Sinek's _Start With Why_ for purpose before features,
+and Chip and Dan Heath's _Made to Stick_ for simple, concrete, credible, memorable
 explanations. Use original examples and prose; neither book endorses this project.
 Do not trade accuracy for a better-sounding promise.
 

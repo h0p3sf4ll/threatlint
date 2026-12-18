@@ -356,7 +356,7 @@ def publish(
     avit_label: str,
 ) -> dict:
     instance = canonical["organization"]
-    token, _source = gitlab_login.load(instance)
+    token, _source = gitlab_login.load(instance, group=canonical["project"])
     if not token:
         setup = setup_instruction(
             gitlab_scm.SPEC,

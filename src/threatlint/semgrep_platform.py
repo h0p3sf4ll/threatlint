@@ -4,7 +4,8 @@
   threatlint semgrep status | logout
 
 Token resolution: SEMGREP_APP_TOKEN, then the saved token (OS credential store via `keyring`, else
-~/.threatlint/semgrep.json, owner-only; shared with the Workbench), then the native Semgrep
+~/.threatlint/semgrep.json, owner-only, sealed as encryptedToken bound to the deployment
+(kernel/secret_box.py); shared with the Workbench), then the native Semgrep
 login in ~/.semgrep/settings.yml (or SEMGREP_SETTINGS_FILE), then AWS Parameter Store
 the Parameter Store name in THREATLINT_SEMGREP_TOKEN_PARAMETER (or ~/.threatlint/org.json) with the user's AWS CLI profile.
 
@@ -61,11 +62,12 @@ from threatlint.semgrep_rule_text import (
     tuned_rule_from_report,
 )
 from threatlint import tls
-from threatlint.kernel import record_lock, secret_store, transport
+from threatlint.kernel import record_lock, secret_box, secret_store, transport
 from threatlint.tls import ssl_context as ssl_context, tool_env
 
 API = os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/")
 KEYRING_SERVICE = "threatlint-semgrep"
+STORE = "semgrep"
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{20,200}")
 
 
@@ -98,13 +100,22 @@ def _read_store() -> dict:
         return {}
 
 
+def _sealing(record: dict) -> dict:
+    deployment = record.get("deployment")
+    return {
+        "store": STORE,
+        "context": [("deployment", deployment if isinstance(deployment, str) else None)],
+        "directory": store_path().parent,
+    }
+
+
 def save_token(token: str, deployment: str = "") -> str:
     keyring = _keyring()
     record = {"deployment": deployment, "storage": "keyring" if keyring else "file"}
     if keyring:
         keyring.set_password(KEYRING_SERVICE, "token", token)
     else:
-        record["token"] = token
+        record = secret_box.seal_into(record, "token", token, **_sealing(record))
     path = store_path()
     secret_store.write_private_json(path, record)
     return "the OS credential store" if keyring else str(path)
@@ -116,7 +127,25 @@ def saved_token() -> tuple[str, str]:
         keyring = _keyring()
         value = keyring.get_password(KEYRING_SERVICE, "token") if keyring else None
         return (value, "OS credential store") if value else ("", "")
-    return (record.get("token", ""), str(store_path())) if record.get("token") else ("", "")
+    try:
+        token = secret_box.read_secret(record, "token", **_sealing(record))
+    except secret_box.SecretBoxError as exc:
+        raise SemgrepError(str(exc)) from None
+    return (token, str(store_path())) if token else ("", "")
+
+
+def seal_saved() -> int:
+    """Seal a plaintext token an older build saved in semgrep.json; the number sealed (0 or 1)."""
+    record = _read_store()
+    if not isinstance(record, dict) or "token" not in record:
+        return 0
+    plain = record.pop("token")
+    sealed = int(isinstance(plain, str) and bool(plain))
+    # A plaintext copy beside a sealed one is dropped; read_secret prefers the sealed one.
+    if sealed and secret_box.sealed_field("token") not in record:
+        record = secret_box.seal_into(record, "token", plain, **_sealing(record))
+    secret_store.write_private_json(store_path(), record)
+    return sealed
 
 
 def token_parameter() -> str:

@@ -25,7 +25,7 @@
  *   { configured, configError?, project, state: off|signed_out|code_sent|signed_in|not_member,
  *     email, user: { id, name, email } | null, consent?: { needed, existing }, active,
  *     bannerDismissed, lastSync?: { at, published, unchanged, refused, failed }, notice?,
- *     unshared?, protection: safeStorage|file }
+ *     unshared?, protection: safeStorage|sealed|file }   (file: a legacy session before its first load)
  *
  * unshared is set while active: how many reports saved on this computer before the member chose
  * "share only new reports" are never published (Settings offers to share them too).

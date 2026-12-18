@@ -11,8 +11,11 @@ access token used without one. App passwords were removed by Atlassian in July 2
 Bitbucket Data Center takes an HTTP access token (Repository read; write for fix PRs), always sent as Bearer.
 
 A token is validated before it is saved, one per workspace or server. It is kept in the OS credential store when
-the optional `keyring` package is installed, otherwise in ~/.threatlint/bitbucket.json readable only by the
-current user. THREATLINT_BITBUCKET_TOKEN (with THREATLINT_BITBUCKET_EMAIL for an API token) takes precedence,
+the optional `keyring` package is installed, otherwise sealed (encryptedToken) in $THREATLINT_HOME/bitbucket.json
+(~/.threatlint by default) readable only by the current user; a file an older build left in ~/.threatlint is read
+until `threatlint setup --seal-secrets` or the next save moves it. While the Workbench hands this process its
+connections (scm/handoff.py) they are the only source: no saved or environment token is read.
+THREATLINT_BITBUCKET_TOKEN (with THREATLINT_BITBUCKET_EMAIL for an API token) takes precedence,
 for CI runs, for the one target it belongs to: the Data Center server THREATLINT_BITBUCKET_URL names, or
 Bitbucket Cloud when that variable is not set. It is never sent to a server an AVIT names, which is untrusted.
 """
@@ -32,9 +35,11 @@ import urllib.request
 from pathlib import Path
 
 from threatlint import tls
-from threatlint.kernel import secret_store, transport
+from threatlint.kernel import keyed_store, secret_box, secret_store, transport
+from threatlint.scm import handoff
 
 KEYRING_SERVICE = "threatlint-bitbucket"
+STORE = "bitbucket"
 CLOUD_API = "https://api.bitbucket.org"
 ENV_TOKEN, ENV_EMAIL = "THREATLINT_BITBUCKET_TOKEN", "THREATLINT_BITBUCKET_EMAIL"
 ENV_URL = "THREATLINT_BITBUCKET_URL"  # Data Center base URL for AVITs that name only project and repository
@@ -54,7 +59,7 @@ class BitbucketLoginError(ValueError):
 
 
 def store_path() -> Path:
-    return Path.home() / ".threatlint" / "bitbucket.json"
+    return Path(os.environ.get("THREATLINT_HOME") or Path.home() / ".threatlint") / "bitbucket.json"
 
 
 def normalize_base(value: str) -> str:
@@ -171,15 +176,68 @@ def _keyring():
 
 def _read_store() -> dict[str, dict]:
     try:
-        data = json.loads(store_path().read_text(encoding="utf-8"))
+        data = json.loads(keyed_store.source(store_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     records = data.get("targets") if isinstance(data, dict) else None
     return {key: value for key, value in (records or {}).items() if isinstance(value, dict)}
 
 
-def _write_store(records: dict[str, dict]) -> None:
-    secret_store.write_private_json(store_path(), {"version": 1, "targets": records})
+def _sealing(key: str, record: dict, directory: Path) -> dict:
+    return {
+        "store": STORE,
+        "record_key": key,
+        "context": [
+            (name, record.get(name)) for name in ("provider", "workspace", "baseUrl", "email")
+        ],
+        "directory": directory,
+    }
+
+
+def _seal(key: str, record: dict, plain: str) -> dict:
+    return secret_box.seal_into(
+        record, "token", plain, **_sealing(key, record, store_path().parent)
+    )
+
+
+def _reopened(directory: Path, key: str, record: dict) -> str | None:
+    """The token of a record sealed in directory, or None when it does not open there."""
+    try:
+        return secret_box.read_secret(record, "token", **_sealing(key, record, directory)) or None
+    except secret_box.SecretBoxError:
+        return None
+
+
+def _write(sealed: dict[str, dict]) -> dict:
+    payload = {"version": 1, "targets": sealed}
+    secret_store.write_private_json(store_path(), payload)
+    return payload
+
+
+def _write_store(records: dict[str, dict], *, whole: bool = False) -> int:
+    """Writers always seal, into store_path(), moving an older build's copy (keyed_store.save); the
+    number sealed."""
+    return keyed_store.save(
+        store_path(),
+        records,
+        "token",
+        secret_box.sealed_field("token"),
+        seal=_seal,
+        reopen=_reopened,
+        write=_write,
+        whole=whole,
+    )
+
+
+def seal_saved() -> int:
+    """Seal the plaintext tokens an older build saved, moving its ~/.threatlint file here; the number sealed.
+
+    A ~/.threatlint record that does not open with that directory's key stops the move: nothing is written."""
+    records = _read_store()
+    moved = keyed_store.source(store_path()) != store_path()
+    if not moved and not keyed_store.has_plaintext(records, "token"):
+        return 0
+    return _write_store(records, whole=True)
 
 
 def save(
@@ -202,13 +260,14 @@ def save(
     return "the OS credential store" if keyring else str(store_path())
 
 
-def _secret(record: dict) -> str:
+def _secret(record: dict, key: str) -> str:
     if record.get("storage") == "keyring":
         keyring = _keyring()
         return (
             keyring.get_password(KEYRING_SERVICE, record.get("keyring_user", "")) if keyring else ""
         ) or ""
-    return str(record.get("token") or "")
+    directory = keyed_store.source(store_path()).parent
+    return secret_box.read_secret(record, "token", **_sealing(key, record, directory))
 
 
 def targets() -> list[dict]:
@@ -293,7 +352,16 @@ def load(provider: str, *, workspace: str = "", base_url: str = "") -> tuple[str
     """(token, email, source) for a workspace or server; ('', '', '') when none is configured.
 
     THREATLINT_BITBUCKET_TOKEN applies only to its own target (see _environment_target); every other
-    workspace or server uses the token saved for it."""
+    workspace or server uses the token saved for it. With a Workbench hand-off only its connection is used."""
+    if handoff.active():
+        row = (
+            handoff.find("bitbucket", organization=workspace)
+            if provider == "bitbucket"
+            else handoff.find("bitbucket-server", base_url=base_url, normalize=normalize_base)
+            if provider == "bitbucket-server"
+            else None
+        )
+        return (row.token, row.email, handoff.SOURCE) if row else ("", "", "")
     if _environment_applies(provider, base_url):
         return (
             os.environ[ENV_TOKEN],
@@ -301,10 +369,11 @@ def load(provider: str, *, workspace: str = "", base_url: str = "") -> tuple[str
             ENV_TOKEN,
         )
     try:
-        record = _read_store().get(_key(provider, workspace, base_url))
+        key = _key(provider, workspace, base_url)
     except BitbucketLoginError:
         return "", "", ""
-    token = _secret(record) if record else ""
+    record = _read_store().get(key)
+    token = _secret(record, key) if record else ""
     return (
         (
             token,
@@ -317,14 +386,24 @@ def load(provider: str, *, workspace: str = "", base_url: str = "") -> tuple[str
 
 
 def server_base() -> str:
-    """The Data Center server an AVIT means when it names only project and repository."""
-    if os.environ.get(ENV_URL):
+    """The Data Center server an AVIT means when it names only project and repository: with a Workbench
+    hand-off, its one Data Center connection."""
+    if handoff.active():
+        servers = list(
+            dict.fromkeys(
+                normalize_base(row.api_base)
+                for row in handoff.connections()
+                if row.provider == "bitbucket-server"
+            )
+        )
+    elif os.environ.get(ENV_URL):
         return normalize_base(os.environ[ENV_URL])
-    servers = [
-        record["baseUrl"]
-        for record in _read_store().values()
-        if record.get("provider") == "bitbucket-server" and record.get("baseUrl")
-    ]
+    else:
+        servers = [
+            record["baseUrl"]
+            for record in _read_store().values()
+            if record.get("provider") == "bitbucket-server" and record.get("baseUrl")
+        ]
     if len(servers) != 1:
         raise BitbucketLoginError(
             "Set THREATLINT_BITBUCKET_URL, or save exactly one Bitbucket Data Center server with "
@@ -349,7 +428,7 @@ def logout(*, workspace: str = "", base_url: str = "") -> bool:
             except Exception:  # noqa: BLE001 - already gone
                 pass
     remaining = {key: value for key, value in records.items() if key not in chosen}
-    if remaining:
+    if remaining or keyed_store.source(store_path()) != store_path():
         _write_store(remaining)
     else:
         store_path().unlink(missing_ok=True)
@@ -469,6 +548,6 @@ def cmd_bitbucket(args) -> int:
             removed = logout(workspace=args.workspace.strip(), base_url=args.base_url)
             print("✓ Saved token removed" if removed else "No saved token")
         return 0
-    except (BitbucketLoginError, OSError) as exc:
+    except (BitbucketLoginError, OSError, secret_box.SecretBoxError, handoff.HandoffError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

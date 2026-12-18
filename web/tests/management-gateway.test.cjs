@@ -19,6 +19,9 @@ const COMPANY = { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123'
 async function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-management-gateway-'));
   const seen = [];
+  const waiting = [];
+  /** Resolves with the next body the worker receives at url. */
+  const nextAt = url => new Promise(resolve => waiting.push({ url, resolve }));
   const worker = http.createServer((req, res) => {
     assert.equal(req.headers['x-threatlint-worker'], 'private-worker-transport');
     assert.equal(req.headers.cookie, undefined);
@@ -28,6 +31,9 @@ async function fixture(t) {
     });
     req.on('end', () => {
       seen.push({ url: req.url, body: body ? JSON.parse(body) : null });
+      for (const waiter of waiting.splice(0))
+        if (waiter.url === req.url) waiter.resolve(seen.at(-1).body);
+        else waiting.push(waiter);
       res.setHeader('Content-Type', 'application/json');
       if (req.url === `/internal/management/report/${REPORT}`)
         return res.end(
@@ -65,6 +71,14 @@ async function fixture(t) {
       res.writeHead(404);
       res.end('{}');
     });
+  });
+  // A worker WebSocket stays open until the test ends, as the page's does.
+  const sockets = [];
+  worker.on('upgrade', (_req, socket) => {
+    sockets.push(socket);
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
+    );
   });
   await new Promise(resolve => worker.listen(0, '127.0.0.1', resolve));
   let released = 0;
@@ -117,6 +131,7 @@ async function fixture(t) {
   });
   await new Promise(resolve => web.server.listen(port, '127.0.0.1', resolve));
   t.after(async () => {
+    for (const socket of sockets) socket.destroy();
     await web.close();
     worker.closeAllConnections();
     await new Promise(resolve => worker.close(resolve));
@@ -151,7 +166,43 @@ async function fixture(t) {
       json: {},
     });
   }
-  return { web, call, signIn, seen, upstream, workers, acquired, released: () => released };
+  /** Opens the page's WebSocket for a signed-in cookie; resolves with the open client socket. */
+  function openSocket(cookie) {
+    return new Promise((resolve, reject) => {
+      const request = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/',
+        headers: {
+          Cookie: cookie,
+          Origin: origin,
+          Connection: 'Upgrade',
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Key': Buffer.from('fixture-ws-key16').toString('base64'),
+          'Sec-WebSocket-Version': '13',
+        },
+      });
+      request.once('upgrade', (_response, socket) => {
+        t.after(() => socket.destroy());
+        resolve(socket);
+      });
+      request.once('response', response => reject(new Error(`upgrade ${response.statusCode}`)));
+      request.once('error', reject);
+      request.end();
+    });
+  }
+  return {
+    web,
+    call,
+    signIn,
+    seen,
+    nextAt,
+    openSocket,
+    upstream,
+    workers,
+    acquired,
+    released: () => released,
+  };
 }
 
 it('shares named connections and finding records within a verified organization, keeping other companies separate', async t => {
@@ -242,6 +293,7 @@ it('checks profile pinning before shared routes and activates source credentials
   });
   assert.ok(activated.status < 300, JSON.stringify(activated.body));
   assert.deepEqual(f.seen[0].body, {
+    connectionId: id,
     provider: 'github',
     token: 'fixture-source-token',
     organization: 'acme',
@@ -268,6 +320,170 @@ it('releases the runtime lease on a private report miss', async t => {
     { status: 404 },
   );
   assert.equal(f.released(), 1);
+});
+
+it('Scenario: Given an organization tracker connection on the gateway, when a member opens Metrics or triages tickets, then the member worker is handed the chosen tracker row first, other companies get none, and no browser sees the token', async t => {
+  const f = await fixture(t);
+  const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+  const analyst = await f.signIn('analyst');
+  const outsider = await f.signIn('outsider', 'org_Beta456', 'administrator');
+  const jira = {
+    name: 'Security Jira',
+    kind: 'tracker',
+    provider: 'jira',
+    baseUrl: 'https://acme.atlassian.net',
+    username: 'security@example.test',
+    project: 'SEC',
+    triageQuery: 'project = SEC AND labels = security',
+    token: 'fixture-gateway-jira-token',
+    isDefault: true,
+  };
+  const saved = await f.call('/api/management/connections', {
+    method: 'POST',
+    cookie: admin.cookie,
+    json: jira,
+  });
+  assert.ok(saved.status < 300, JSON.stringify(saved.body));
+  // A management route reads the registry itself: nothing is handed to a worker.
+  await f.call('/api/management/connections', { cookie: analyst.cookie });
+  assert.deepEqual(f.seen, []);
+  const metrics = await f.call('/api/trackers', { cookie: analyst.cookie });
+  assert.doesNotMatch(JSON.stringify(metrics.body), /fixture-gateway-jira-token/);
+  assert.deepEqual(
+    f.seen.map(entry => entry.url),
+    ['/internal/management/trackers', '/api/trackers'],
+  );
+  assert.deepEqual(f.seen[0].body, {
+    connections: [
+      {
+        id: saved.body.connection.id,
+        provider: 'jira',
+        token: 'fixture-gateway-jira-token',
+        baseUrl: 'https://acme.atlassian.net',
+        username: 'security@example.test',
+        project: 'SEC',
+        triageQuery: 'project = SEC AND labels = security',
+        kind: 'tracker',
+        enabled: true,
+        isDefault: true,
+      },
+    ],
+    choices: [
+      { id: saved.body.connection.id, provider: 'jira', name: 'Security Jira', isDefault: true },
+    ],
+  });
+  f.seen.length = 0;
+  await f.call('/api/issue-trackers/jira/triage', {
+    method: 'POST',
+    cookie: outsider.cookie,
+    json: { references: 'SEC-7' },
+  });
+  assert.deepEqual(f.seen[0], {
+    url: '/internal/management/trackers',
+    body: { connections: [], choices: [] },
+  });
+  assert.equal(f.seen[1].url, '/api/issue-trackers/jira/triage');
+  assert.deepEqual(f.seen[1].body, { references: 'SEC-7' });
+});
+
+const SOURCE = Object.freeze({
+  name: 'Engineering source',
+  kind: 'scm',
+  provider: 'github',
+  organization: 'acme',
+});
+
+describe('Feature: The member worker is handed the organization source-control connections for CLI runs', () => {
+  it(
+    'Scenario: Given a saved source connection, when a member starts Sidekick work or polls it, then ' +
+      'only the start hands the worker the resolved row, without a password or private key',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const analyst = await f.signIn('analyst');
+      const saved = await f.call('/api/management/connections', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: {
+          name: 'Engineering source',
+          kind: 'scm',
+          provider: 'github',
+          organization: 'acme',
+          token: 'fixture-source-token',
+        },
+      });
+      assert.ok(saved.status < 300, JSON.stringify(saved.body));
+      await f.call('/api/sidekick/jobs', { method: 'POST', cookie: analyst.cookie, json: {} });
+      assert.deepEqual(f.seen[0], {
+        url: '/internal/management/scm',
+        body: {
+          connections: [
+            {
+              id: saved.body.connection.id,
+              provider: 'github',
+              apiBase: 'https://api.github.com',
+              organization: 'acme',
+              kind: 'pat',
+              token: 'fixture-source-token',
+            },
+          ],
+        },
+      });
+      assert.equal(f.seen[1].url, '/api/sidekick/jobs');
+      f.seen.length = 0;
+      await f.call('/api/sidekick/jobs/fixture-job', { cookie: analyst.cookie });
+      assert.deepEqual(
+        f.seen.map(entry => entry.url),
+        ['/api/sidekick/jobs/fixture-job'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a saved source connection and a viewer, when the viewer reads Sidekick, then the ' +
+      'worker is handed an empty list and no organization credential',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const viewer = await f.signIn('viewer', COMPANY.auth0OrganizationId, 'viewer');
+      await f.call('/api/management/connections', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...SOURCE, token: 'fixture-source-token' },
+      });
+      f.seen.length = 0;
+      await f.call('/api/sidekick/owner?repository=app&project=p&organization=acme', {
+        cookie: viewer.cookie,
+      });
+      assert.deepEqual(f.seen[0], { url: '/internal/management/scm', body: { connections: [] } });
+      assert.equal(JSON.stringify(f.seen).includes('fixture-source-token'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given a member with an open WebSocket, when an administrator deletes the source ' +
+      'connection, then the open socket’s worker is handed the list without it at once',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const analyst = await f.signIn('analyst');
+      const saved = await f.call('/api/management/connections', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...SOURCE, token: 'fixture-source-token' },
+      });
+      const handed = f.nextAt('/internal/management/scm');
+      await f.openSocket(analyst.cookie);
+      assert.equal((await handed).connections.length, 1);
+      const rehanded = f.nextAt('/internal/management/scm');
+      const deleted = await f.call(`/api/management/connections/${saved.body.connection.id}`, {
+        method: 'DELETE',
+        cookie: admin.cookie,
+      });
+      assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+      assert.deepEqual(await rehanded, { connections: [] });
+    },
+  );
 });
 
 it('pulls shared issues only for authorized members and pins profile selectors before any provider or worker read', async t => {
@@ -377,13 +593,13 @@ it('discovers and pulls ServiceNow only through the requesting member’s leased
   );
 });
 
-describe('Feature: A managed source reaches the member runtime as provider, token and organization only', () => {
+describe('Feature: A managed source reaches the member runtime as its activation input only', () => {
   const GATEWAY = path.join(__dirname, '..', 'lib', 'management-gateway.cjs');
   const ROUTES = path.join(__dirname, '..', 'lib', 'routes', 'management.cjs');
 
   it(
-    'Scenario: Given a stored source connection with further fields, when the gateway activates it, ' +
-      'then the worker receives exactly provider, token and organization',
+    'Scenario: Given an activation input with further fields, when the gateway activates it, ' +
+      'then the worker receives only the activation fields, never a password or private key',
     async t => {
       const bodies = [];
       const worker = http.createServer((req, res) => {
@@ -420,28 +636,106 @@ describe('Feature: A managed source reaches the member runtime as provider, toke
       const extra = {
         baseUrl: 'https://git.corp.example',
         apiBase: 'https://git.corp.example/api',
-        email: 'dev@example.test',
         kind: 'scm',
         name: 'Engineering source',
+        password: 'fixture-entra-password',
+        privateKey: 'fixture-app-private-key',
       };
       await options.activateSource(
         {},
-        { provider: 'gitlab', token: 'fixture-source-token', organization: 'acme', ...extra },
+        {
+          connectionId: 'row-1',
+          provider: 'gitlab',
+          token: 'fixture-source-token',
+          organization: 'acme',
+          ...extra,
+        },
       );
       await options.activateSource(
         {},
-        { provider: 'github', token: 'fixture-other-token', ...extra },
+        {
+          connectionId: 'row-2',
+          provider: 'azure-devops',
+          token: 'fixture-minted-token',
+          tokenType: 'bearer',
+          expiresAt: 1_900_000_000_000,
+          organization: 'acme',
+          ...extra,
+        },
       );
       assert.deepEqual(bodies, [
         {
           url: '/internal/management/source',
-          body: { provider: 'gitlab', token: 'fixture-source-token', organization: 'acme' },
+          body: {
+            connectionId: 'row-1',
+            provider: 'gitlab',
+            token: 'fixture-source-token',
+            organization: 'acme',
+            baseUrl: 'https://git.corp.example',
+          },
         },
         {
           url: '/internal/management/source',
-          body: { provider: 'github', token: 'fixture-other-token' },
+          body: {
+            connectionId: 'row-2',
+            provider: 'azure-devops',
+            token: 'fixture-minted-token',
+            tokenType: 'bearer',
+            expiresAt: 1_900_000_000_000,
+            organization: 'acme',
+            baseUrl: 'https://git.corp.example',
+          },
         },
       ]);
+      assert.doesNotMatch(JSON.stringify(bodies), /fixture-entra-password|fixture-app-private-key/);
+    },
+  );
+});
+
+describe('Feature: Connect on the gateway tests a shared connection before the organization saves it', () => {
+  it(
+    'Scenario: Given an administrator, an analyst and a Parameter Store reference, when each asks ' +
+      'the gateway to Connect, then only the administrator saves, after the probe, and the ' +
+      'reference is refused because the gateway has no AWS session',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const analyst = await f.signIn('analyst');
+      const settings = {
+        name: 'Application issues',
+        kind: 'tracker',
+        provider: 'github-issues',
+        repository: 'acme/app',
+      };
+      const refused = await f.call('/api/management/connections/connect', {
+        method: 'POST',
+        cookie: analyst.cookie,
+        json: { ...settings, token: 'fixture-token-only' },
+      });
+      assert.equal(refused.status, 403);
+      const hosted = await f.call('/api/management/connections/connect', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...settings, tokenParameter: { parameter: '/acme/github-token' } },
+      });
+      assert.equal(hosted.status, 400);
+      assert.equal(
+        hosted.body.error,
+        'AWS Parameter Store is available in the desktop app. Enter the secret instead.',
+      );
+      assert.equal(f.upstream.length, 0);
+      const connected = await f.call('/api/management/connections/connect', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...settings, token: 'fixture-token-only' },
+      });
+      assert.equal(connected.status, 200, JSON.stringify(connected.body));
+      assert.equal(f.upstream.length, 1);
+      assert.equal(new URL(f.upstream[0].url).origin, 'https://api.github.com');
+      assert.equal(f.upstream[0].options.redirect, 'error');
+      assert.equal(JSON.stringify(connected.body).includes('fixture-token-only'), false);
+      const list = await f.call('/api/management/connections', { cookie: analyst.cookie });
+      assert.equal(list.body.connections.length, 1);
     },
   );
 });

@@ -9,6 +9,7 @@ const {
   loadCatalog,
   validateCatalog,
   sourceProviderIds,
+  workbenchSourceProviderIds,
   modelProviderIds,
 } = require('./helpers/integration-catalog.cjs');
 
@@ -47,9 +48,14 @@ describe('Feature: The integration catalog is one reference file in the Python p
       'version',
       'about',
       'sourceProviders',
+      'workbenchSourceProviders',
       'modelProviders',
     ]);
     assert.deepEqual(sourceProviderIds(catalog), SOURCE_IDS);
+    assert.deepEqual(workbenchSourceProviderIds(catalog), [
+      'github-enterprise-cloud',
+      'github-enterprise-server',
+    ]);
     assert.deepEqual(modelProviderIds(catalog), MODEL_IDS);
   });
 
@@ -60,7 +66,13 @@ describe('Feature: The integration catalog is one reference file in the Python p
     assert.throws(() => sourceProviderIds(catalog, 'unknownFlag'), /Unknown source provider flag/);
   });
 
-  it('Scenario: Given the shipped catalog, when each source provider is read, then it has exactly the documented fields', () => {
+  it('Scenario: Given the shipped catalog, when each source provider is read, then it has exactly the documented fields, and a Workbench-only one has no CLI flags', () => {
+    for (const provider of loadCatalog().workbenchSourceProviders)
+      assert.deepEqual(
+        Object.keys(provider),
+        ['id', 'label', 'shortLabel', 'apiOrigin', 'gitOrigin', 'tokenPermissions'],
+        provider.id,
+      );
     for (const provider of loadCatalog().sourceProviders)
       assert.deepEqual(
         Object.keys(provider),
@@ -147,6 +159,17 @@ describe('Feature: A malformed catalog is refused with a named reason', () => {
       'an unexpected field',
       value => (value.sourceProviders[0].extra = true),
       /github has unexpected fields: extra/,
+    ],
+    [
+      'a Workbench-only provider that repeats a source id',
+      value =>
+        value.workbenchSourceProviders.push({ ...value.workbenchSourceProviders[0], id: 'github' }),
+      /duplicate id github/,
+    ],
+    [
+      'a Workbench-only provider with a CLI flag',
+      value => (value.workbenchSourceProviders[0].xshellFleet = true),
+      /github-enterprise-cloud has unexpected fields: xshellFleet/,
     ],
     [
       'a missing token permission',

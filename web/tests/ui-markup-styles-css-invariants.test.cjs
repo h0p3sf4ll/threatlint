@@ -228,8 +228,6 @@ describe('Feature: one cascade layer, with utilities and late rules left unlayer
       ['styles.css', false, '.review-source-status', 'margin'],
       ['styles.css', false, '.design-input-limited', 'border-color'],
       ['styles.css', false, '.settings-sections>[hidden]', 'display'],
-      ['styles.css', false, '.management-connection-filters label', 'margin'],
-      ['styles.css', false, '.management-connection-filters label', 'font-size'],
       ['login.css', false, '.login-page [hidden]', 'display'],
       ['controls.css', false, '[hidden]', 'display'],
     ]);
@@ -796,7 +794,6 @@ describe('Feature: stylesheets load nothing the Content-Security-Policy would bl
 describe('Feature: selectors only scripts can match are still styled', () => {
   // [selector that must keep a rule, script, the source that builds the matching element]
   const SCRIPT_BUILT = [
-    ['.settings-nav a', 'unified-workflows.js', "querySelector('.settings-nav').append(link)"],
     ['.fp-status-ok', 'workbench-false-positives.js', 'fp-status-${tone}'],
     ['.fp-status-warn', 'workbench-false-positives.js', 'fp-status-${tone}'],
     ['.scanimport-pill-done', 'scan-import.js', 'scanimport-pill-${status}'],

@@ -1007,12 +1007,17 @@ describe('Feature: Public source-manager contracts stay byte-identical', () => {
   }
 
   it(
-    'Scenario: Given GitHub and Azure DevOps connections, when the host asks for a credential, ' +
-      'then only the collector fields are handed over',
+    'Scenario: Given GitHub, Azure DevOps PAT and Entra connections, when the host asks for a ' +
+      'credential, then only the collector fields are handed over, an Entra one with its token type',
     async t => {
       const s = sandbox(t);
       const github = await s.connect();
       const azure = await s.connect({ provider: 'azure-devops', organization: 'Contoso' });
+      const entra = await s.connect({
+        provider: 'azure-devops',
+        organization: 'Contoso',
+        tokenType: 'bearer',
+      });
       assert.deepEqual(
         { ...s.managers.credential(github.id) },
         {
@@ -1032,6 +1037,7 @@ describe('Feature: Public source-manager contracts stay byte-identical', () => {
           organization: 'contoso',
         },
       );
+      assert.equal(s.managers.credential(entra.id).tokenType, 'bearer');
       assert.ok(Object.isFrozen(s.managers.credential(github.id)));
       s.managers.disconnect(github.id);
       assert.throws(() => s.managers.credential(github.id), { code: 'SCM_CONNECTION_NOT_FOUND' });

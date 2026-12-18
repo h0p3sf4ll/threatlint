@@ -12,9 +12,14 @@
  *     session: { protection, email, userId, refreshToken, accessToken, expiresAt, member } | null }
  *
  * - protection 'safeStorage': the two token fields hold base64 ciphertext of the secretBox Electron
- *   passes in; 'file': they are plain (npm start). A file that says safeStorage is never rewritten in a
- *   weaker form: without a secretBox, or when decryption fails, the sign-in is unreadable, the state is
- *   signed_out with a notice, and the ciphertext stays until a new sign-in or a sign-out replaces it.
+ *   passes in. 'sealed' (no secretBox, as under npm start): the tokens are encryptedRefreshToken and
+ *   encryptedAccessToken instead, sealed (secret-box.cjs, store 'shared-library', record the user id,
+ *   bound to the project) under the secrets.key of the storage folder, which it shares with the
+ *   integrations registry there. 'file': plain tokens an older build saved; they are read once and
+ *   stored again sealed (or under the secretBox). A file that says safeStorage or sealed is never
+ *   rewritten in a weaker form: without its key, or when decryption fails, the sign-in is unreadable,
+ *   the state is signed_out with a notice, and the ciphertext stays until a new sign-in or a sign-out
+ *   replaces it.
  * - member is the last membership answer: { name, email }, false (not a member) or null (unknown).
  * - A refresh token is single use (Supabase revokes the whole session when one is reused), so one
  *   refresh runs at a time (every caller joins it) and the rotated pair is saved before the new access
@@ -40,8 +45,12 @@ const { writeFileAtomic } = require('../atomic-file.cjs');
 const { HttpError } = require('../http.cjs');
 const { line } = require('../data/library-model.cjs');
 const { SupabaseError } = require('./client.cjs');
+const secrets = require('../secret-box.cjs');
 
 const FILE = 'shared-library.json';
+/** The other file in the storage folder that may hold values sealed under its secrets.key. */
+const REGISTRY_FILE = 'integration-management.json';
+const STORE = 'shared-library';
 const VERSION = 1;
 /** An access token is refreshed when it expires within this long. */
 const REFRESH_MARGIN_MS = 60_000;
@@ -124,8 +133,8 @@ const objectOf = value =>
 /**
  * The member's session with the library's project. config is sharedLibraryConfig()'s { url, key,
  * host }; client a createSupabaseClient for it; secretBox Electron's { encrypt(text) -> base64,
- * decrypt(base64) -> text }, or null. The file is read when the session is created; load() decrypts
- * its tokens (every async method waits for it).
+ * decrypt(base64) -> text }, or null (tokens are then sealed under storageDir's secrets.key). The file
+ * is read when the session is created; load() decrypts its tokens (every async method waits for it).
  */
 function createSharedSession({
   config,
@@ -148,6 +157,12 @@ function createSharedSession({
       : null;
   const file = path.join(storageDir, FILE);
   const listeners = new Set();
+  // The folder's key is created by the first seal only when nothing sealed is there: the registry's
+  // file, or a session of ours still readable (an unreadable one is being replaced).
+  const sealedBox = secrets.createSecretBox(storageDir, {
+    hasSealedData: () =>
+      (saved.session?.protection === 'sealed' && !unreadable) || registryHasSealedData(),
+  });
 
   /** What the file holds, minus the session; session is its stored record (tokens as stored). */
   const saved = {
@@ -199,21 +214,60 @@ function createSharedSession({
       tokens = { refreshToken: session.refreshToken, accessToken: session.accessToken };
   }
 
+  function registryHasSealedData() {
+    try {
+      return fs
+        .readFileSync(path.join(storageDir, REGISTRY_FILE), 'utf8')
+        .includes(`"${secrets.PREFIX}`);
+    } catch {
+      return false;
+    }
+  }
+
+  const sealing = userId => ({
+    box: sealedBox,
+    store: STORE,
+    recordKey: userId,
+    context: [['project', config.host]],
+  });
+
+  /** The plain tokens of a 'sealed' record; throws the fixed secret-box message when they cannot be opened. */
+  function openSealed(session) {
+    return {
+      refreshToken: secrets.readSecret(session, 'refreshToken', sealing(session.userId)),
+      accessToken: secrets.readSecret(session, 'accessToken', sealing(session.userId)),
+    };
+  }
+
+  /** The two sealed token fields of plain (an empty access token is left out). */
+  function sealTokens(plain) {
+    const options = sealing(plain.userId);
+    const record = secrets.sealInto({}, 'refreshToken', plain.refreshToken, options);
+    return plain.accessToken
+      ? secrets.sealInto(record, 'accessToken', plain.accessToken, options)
+      : record;
+  }
+
   /** A stored session record with the fields it needs, or null. */
   function storedSession(value) {
     const session = objectOf(value);
     if (!session) return null;
-    if (!['safeStorage', 'file'].includes(session.protection)) return null;
+    if (!['safeStorage', 'sealed', 'file'].includes(session.protection)) return null;
     if (typeof session.userId !== 'string' || !UUID.test(session.userId)) return null;
-    if (typeof session.refreshToken !== 'string' || !session.refreshToken) return null;
-    if (typeof session.accessToken !== 'string') return null;
+    const sealed = session.protection === 'sealed';
+    const [refreshField, accessField] = sealed
+      ? ['encryptedRefreshToken', 'encryptedAccessToken']
+      : ['refreshToken', 'accessToken'];
+    if (typeof session[refreshField] !== 'string' || !session[refreshField]) return null;
+    if (typeof session[accessField] !== 'string' && !(sealed && session[accessField] === undefined))
+      return null;
     const member = objectOf(session.member);
     return {
       protection: session.protection,
       email: line(session.email, 320),
       userId: session.userId.toLowerCase(),
-      refreshToken: session.refreshToken,
-      accessToken: session.accessToken,
+      [refreshField]: session[refreshField],
+      ...(session[accessField] === undefined ? {} : { [accessField]: session[accessField] }),
       expiresAt: Number.isSafeInteger(session.expiresAt) ? session.expiresAt : 0,
       member:
         session.member === false
@@ -261,11 +315,37 @@ function createSharedSession({
     throw new TypeError('The secret box answered no text');
   }
 
+  /** The stored session cannot be read here: signed out with a notice, the ciphertext kept. */
+  function cannotDecrypt() {
+    unreadable = true;
+    notice = NOTICES.unreadable;
+    log('Shared library: the saved sign-in could not be decrypted; sign in again.');
+    emit();
+  }
+
+  /** Stores the session again in the current protection (a rotated key, or legacy plain tokens). */
+  function storeAgain(session) {
+    return storeSession({ ...session, ...tokens }, session).catch(() =>
+      log('Shared library: the saved sign-in could not be encrypted again.'),
+    );
+  }
+
   /** Decrypts the stored tokens once. Idempotent; every async method awaits it. */
   function load() {
     loading ||= (async () => {
       const session = saved.session;
-      if (!session || tokens || unreadable || session.protection !== 'safeStorage') return;
+      if (!session || unreadable) return;
+      // Plain tokens an older build saved: stored again sealed (or under the secretBox), once.
+      if (session.protection === 'file') return storeAgain(session);
+      if (tokens) return;
+      if (session.protection === 'sealed') {
+        try {
+          tokens = openSealed(session);
+        } catch {
+          cannotDecrypt();
+        }
+        return;
+      }
       let refresh, access;
       try {
         refresh = await opened(session.refreshToken);
@@ -273,20 +353,13 @@ function createSharedSession({
           ? await opened(session.accessToken)
           : { text: '', reEncrypt: false };
       } catch {
-        if (saved.session !== session) return;
-        unreadable = true;
-        notice = NOTICES.unreadable;
-        log('Shared library: the saved sign-in could not be decrypted; sign in again.');
-        emit();
+        if (saved.session === session) cannotDecrypt();
         return;
       }
       if (saved.session !== session) return;
       tokens = { refreshToken: refresh.text, accessToken: access.text };
       // The box's key has rotated: store the tokens again under the new one.
-      if (refresh.reEncrypt || access.reEncrypt)
-        await storeSession({ ...session, ...tokens }, session).catch(() =>
-          log('Shared library: the saved sign-in could not be encrypted again.'),
-        );
+      if (refresh.reEncrypt || access.reEncrypt) await storeAgain(session);
     })();
     return loading;
   }
@@ -300,17 +373,20 @@ function createSharedSession({
    * none: it replaces whatever is there.
    */
   async function storeSession(plain, expected) {
-    const protection = box ? 'safeStorage' : 'file';
     const record = {
-      protection,
+      protection: box ? 'safeStorage' : 'sealed',
       email: plain.email,
       userId: plain.userId,
-      refreshToken: box ? await box.encrypt(plain.refreshToken) : plain.refreshToken,
-      accessToken: box ? await box.encrypt(plain.accessToken) : plain.accessToken,
+      ...(box
+        ? {
+            refreshToken: await box.encrypt(plain.refreshToken),
+            accessToken: await box.encrypt(plain.accessToken),
+          }
+        : sealTokens(plain)),
       expiresAt: plain.expiresAt,
       member: plain.member ?? null,
     };
-    if (typeof record.refreshToken !== 'string' || typeof record.accessToken !== 'string')
+    if (box && (typeof record.refreshToken !== 'string' || typeof record.accessToken !== 'string'))
       throw new TypeError('The secret box answered no ciphertext');
     if (expected !== undefined && saved.session !== expected) throw signedOutError();
     saved.session = record;
@@ -369,7 +445,7 @@ function createSharedSession({
       active: current === 'signed_in' && Boolean(user) && answered,
       bannerDismissed: saved.bannerDismissed,
       ...(said ? { notice: said } : {}),
-      protection: saved.session?.protection || (box ? 'safeStorage' : 'file'),
+      protection: saved.session?.protection || (box ? 'safeStorage' : 'sealed'),
     };
   }
 

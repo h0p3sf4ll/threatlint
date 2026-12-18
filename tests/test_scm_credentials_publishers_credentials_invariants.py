@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import types
+from pathlib import Path
 
 import pytest
 
@@ -121,23 +122,17 @@ def test_given_a_saved_target_when_status_json_is_fed_back_to_token_then_the_sam
 @pytest.mark.parametrize(
     "module,save,name",
     [
+        (ado_login, lambda: ado_login.save("contoso", ADO_PAT), "ado.json"),
         (gl, lambda: gl.save(GITLAB_TOKEN, base_url="https://gitlab.corp.example"), "gitlab.json"),
         (bl, lambda: bl.save("bitbucket", BITBUCKET_TOKEN, workspace="acme"), "bitbucket.json"),
     ],
 )
-def test_given_a_profile_home_when_a_token_is_saved_then_the_store_lives_inside_that_profile(
-    module, save, name, isolated_stores
+def test_given_threatlint_home_when_a_token_is_saved_then_the_store_lives_there(
+    module, save, name, tmp_path
 ):
-    expected = isolated_stores / ".threatlint" / name
+    expected = tmp_path / "threatlint-home" / name
     assert module.store_path() == expected
     assert save() == str(expected)
-    assert expected.is_file()
-
-
-def test_given_threatlint_home_when_an_ado_pat_is_saved_then_the_store_lives_there(tmp_path):
-    expected = tmp_path / "threatlint-home" / "ado.json"
-    assert ado_login.store_path() == expected
-    assert ado_login.save("contoso", ADO_PAT) == str(expected)
     assert expected.is_file()
 
 
@@ -176,7 +171,10 @@ def test_given_posix_when_a_store_is_written_then_it_is_made_owner_only(module, 
     _os_view(module, monkeypatch, "posix", chmods)
     save()
     path = module.store_path()
-    assert [(os.fspath(target), mode) for target, mode in chmods] == [(os.fspath(path), 0o600)]
+    # The shared writer chmods its temporary file beside path before moving it into place.
+    [(temporary, mode)] = chmods
+    assert mode == 0o600 and Path(temporary).parent == path.parent
+    assert Path(temporary).name.startswith(f"{path.name}.") and not Path(temporary).exists()
 
 
 APP_ID, INSTALLATION_ID = "1000001", "2000002"

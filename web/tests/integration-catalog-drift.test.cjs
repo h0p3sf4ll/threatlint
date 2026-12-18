@@ -29,6 +29,7 @@ const { EFFORT_LEVELS } = require('../lib/effort.cjs');
 const {
   loadCatalog,
   sourceProviderIds,
+  workbenchSourceProviderIds,
   modelProviderIds,
   sourceProvider,
 } = require('./helpers/integration-catalog.cjs');
@@ -84,11 +85,16 @@ function entries(body, relative, what) {
 }
 
 describe('Feature: Workbench source provider copies match the integration catalog', () => {
-  it('Scenario: Given SOURCE_MANAGER_CAPABILITIES, when compared with the catalog, then the providers match in order with equal origins and token permissions', () => {
+  it('Scenario: Given SOURCE_MANAGER_CAPABILITIES, when compared with the catalog, then the source and then the Workbench-only providers match in order with equal origins and token permissions', () => {
     const providers = SOURCE_MANAGER_CAPABILITIES.providers;
-    assert.deepEqual(Object.keys(providers), sourceProviderIds(catalog));
+    assert.deepEqual(Object.keys(providers), [
+      ...sourceProviderIds(catalog),
+      ...workbenchSourceProviderIds(catalog),
+    ]);
     for (const [id, capability] of Object.entries(providers)) {
-      const expected = sourceProvider(catalog, id);
+      const expected =
+        sourceProvider(catalog, id) ||
+        catalog.workbenchSourceProviders.find(provider => provider.id === id);
       assert.equal(capability.apiOrigin, expected.apiOrigin, `${id}.apiOrigin`);
       assert.equal(capability.gitOrigin, expected.gitOrigin, `${id}.gitOrigin`);
       assert.equal(

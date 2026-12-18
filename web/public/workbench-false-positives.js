@@ -217,7 +217,6 @@
           reportId: state.report.id,
           findingId: action.finding.id,
           target: fpTarget(),
-          profile: $('snow-aws-profile').value.trim() || undefined,
         }),
       });
       action.matches = result.matches;
@@ -276,7 +275,6 @@
           findingId: action.finding.id,
           target: { ...fpTarget(), deployment: action.deployment },
           issueIds,
-          profile: $('snow-aws-profile').value.trim() || undefined,
         }),
       });
       fpStatus(

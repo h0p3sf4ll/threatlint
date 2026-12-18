@@ -32,133 +32,6 @@
     parent.append(label, input);
     return input;
   }
-  function settings(id, label) {
-    const form = node('form');
-    form.className = 'settings-card';
-    form.id = `issue-settings-${id}`;
-    form.dataset.settingsPanel = 'scanners';
-    form.hidden = true;
-    const anchor = node('span');
-    anchor.id = `settings-tracker-${id}`;
-    anchor.className = 'settings-anchor';
-    form.append(anchor, node('h2', label));
-    const fields = {};
-    if (id === 'github')
-      fields.repository = field(
-        form,
-        `tracker-${id}-repository`,
-        'Repository',
-        'text',
-        'owner/repository',
-      );
-    if (id === 'jira') {
-      fields.url = field(
-        form,
-        'tracker-jira-url',
-        'Jira Cloud URL',
-        'url',
-        'https://team.atlassian.net',
-      );
-      fields.email = field(form, 'tracker-jira-email', 'Account email', 'email');
-      fields.query = field(
-        form,
-        'tracker-jira-query',
-        'Security findings JQL',
-        'text',
-        'project = SEC',
-      );
-    }
-    if (id === 'azure-devops') {
-      fields.organization = field(form, 'tracker-ado-organization', 'Organization');
-      fields.project = field(form, 'tracker-ado-project', 'Project');
-    }
-    const token = field(
-      form,
-      `tracker-${id}-token`,
-      'API token (leave blank to retain saved token)',
-      'password',
-    );
-    const permissions =
-      id === 'github'
-        ? 'Issues: read and Metadata: read on the selected repository.'
-        : id === 'jira'
-          ? 'Read issues in the selected projects; use a Jira Cloud API token for this account.'
-          : 'Work Items: Read (vso.work) on the selected project.';
-    form.append(
-      node(
-        'p',
-        `Used for Finding triage and Metrics. ${permissions} Saved locally with restricted file permissions.`,
-      ),
-    );
-    const status = node('p');
-    status.setAttribute('aria-live', 'polite');
-    const save = node('button', `Save ${label}`);
-    save.type = 'submit';
-    save.className = 'button primary';
-    const remove = node('button', 'Disconnect');
-    remove.type = 'button';
-    remove.className = 'button secondary';
-    form.append(status, save, remove);
-    let loadVersion = 0;
-    form.addEventListener('input', () => {
-      loadVersion++;
-    });
-    async function load() {
-      const version = ++loadVersion;
-      try {
-        const config = await api(`/api/issue-trackers/${id}/settings`);
-        if (version !== loadVersion) return;
-        for (const [key, input] of Object.entries(fields)) input.value = config[key] || '';
-        status.textContent = config.hasToken
-          ? 'Configured. Token is never returned to the page.'
-          : 'Not configured.';
-      } catch (error) {
-        status.textContent = error.message;
-      }
-    }
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      loadVersion++;
-      save.disabled = true;
-      status.textContent = 'Checking connection…';
-      try {
-        await api(`/api/issue-trackers/${id}/settings`, {
-          ...Object.fromEntries(
-            Object.entries(fields).map(([key, input]) => [key, input.value.trim()]),
-          ),
-          ...(token.value ? { token: token.value } : {}),
-        });
-        await load();
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        token.value = '';
-        save.disabled = false;
-      }
-    });
-    remove.addEventListener('click', async () => {
-      try {
-        await api(`/api/issue-trackers/${id}/settings`, null, 'DELETE');
-        await load();
-      } catch (error) {
-        status.textContent = error.message;
-      }
-    });
-    $('sonar-form').parentNode.append(form);
-    const link = node('a', label);
-    link.href = `#settings-tracker-${id}`;
-    link.addEventListener('click', event => {
-      event.preventDefault();
-      document.dispatchEvent(
-        new CustomEvent('threatlint:settings-section', { detail: { section: `tracker-${id}` } }),
-      );
-      anchor.scrollIntoView({ block: 'start' });
-    });
-    document.querySelector('.settings-nav').append(link);
-    document.addEventListener('threatlint:view', event => {
-      if (event.detail.view === 'settings') void load();
-    });
-  }
   async function wire() {
     try {
       await window.ThreatlintProfile?.ready;
@@ -238,6 +111,18 @@
         'Tickets are untrusted evidence. Add the matching source revision for stronger verdicts. Scanner tuning requires a proven false positive and an exact scanner target.',
       ),
     );
+    // Tracker connections live in Settings → Integrations; this opens the chosen tracker's row.
+    const connect = node('button');
+    connect.type = 'button';
+    connect.className = 'text-button';
+    connect.addEventListener('click', () =>
+      document.dispatchEvent(
+        new CustomEvent('threatlint:settings-open', {
+          detail: { section: `tracker-${selector.value}` },
+        }),
+      ),
+    );
+    form.append(connect);
     const start = node('button', 'Triage tickets');
     start.className = 'button primary';
     start.type = 'submit';
@@ -256,6 +141,8 @@
       for (const [id, panel] of Object.entries(panels)) panel.hidden = id !== value;
       form.hidden = !Object.hasOwn(trackers, value);
       upload.hidden = value !== 'report';
+      if (Object.hasOwn(trackers, value))
+        connect.textContent = `Connect ${trackers[value]} in Settings → Integrations`;
       refs.placeholder =
         value === 'github'
           ? '#123, #124 (configured repository)'
@@ -295,7 +182,6 @@
         start.disabled = false;
       }
     });
-    for (const [id, name] of Object.entries(trackers)) settings(id, name);
     choose();
     document.addEventListener('threatlint:context', event => {
       context = event.detail;

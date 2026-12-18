@@ -12,6 +12,10 @@
  * and run in the Workbench's update lane.
  * The checkout is deleted as soon as the report is written.
  *
+ * Source control: only `<tool> checkout` gets the Workbench's hand-off (integrations.scmCredentials(),
+ * scm-handoff.cjs), resolved once per run or post; fetch and resolve never do, and every event's detail is
+ * redacted of its tokens.
+ *
  * A run is a DefectDojo or SonarQube review set (scanner-runs.cjs) or an MCP scanner job (mcp-reviews.cjs). Every run
  * takes the Workbench's review slots and record claims, shared with ServiceNow sets (avit-batch.cjs): reviews in
  * progress stay within the slots, and a finding another running set or job holds is reviewed once, then shown in
@@ -27,6 +31,7 @@ const { runModel, providerRequest, buildUserMessage } = require('./pipeline.cjs'
 const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
 const { runCli } = require('./python-cli.cjs');
+const { NO_HANDOFF } = require('./scm-handoff.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
 const {
   mapBounded,
@@ -180,6 +185,7 @@ function createScannerBatch({
   updateLane = createUpdateLane(),
 }) {
   const cli = integrations.threatlintCli || runCli;
+  const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
   const manualWrites = createManualWrites({ claims, lane: updateLane });
 
   /** The session that holds scanner-review reports (the checkouts themselves are deleted). */
@@ -202,7 +208,11 @@ function createScannerBatch({
     return id;
   }
 
-  async function reviewOne(toolId, reference, { settings, message, signal, send, profile }) {
+  async function reviewOne(
+    toolId,
+    reference,
+    { settings, message, signal, send, profile, scm = NO_HANDOFF },
+  ) {
     const spec = scanners.tool(toolId);
     const step = (stage, detail = '', extra = {}) =>
       send({ type: 'scanner_item', tool: toolId, reference, stage, detail, ...extra });
@@ -218,6 +228,7 @@ function createScannerBatch({
       if (fetched.code !== 0) return step('error', errorOf(fetched), { done: true });
       step('checkout', 'Cloning the repository and branch the finding names');
       const checkout = await cli([toolId, 'checkout', reference, ...profile, '--dir', repo], {
+        env: scm.env,
         signal,
       });
       const noRepository =
@@ -391,9 +402,14 @@ function createScannerBatch({
     const { signal } = controller;
     // The last final event of each finding: what its claim settles with, and proof that none is left without one.
     const finals = new Map();
+    let scm = NO_HANDOFF;
     // Every event carries the time it happened, as ServiceNow set events do.
     const send = event => {
-      const stamped = { at: new Date().toISOString(), ...event };
+      const stamped = {
+        at: new Date().toISOString(),
+        ...event,
+        ...(typeof event.detail === 'string' ? { detail: scm.redact(event.detail) } : {}),
+      };
       rawSend(stamped);
       if (stamped.type === 'scanner_item' && stamped.done) finals.set(stamped.reference, stamped);
     };
@@ -425,6 +441,7 @@ function createScannerBatch({
     // Only now does a search say how many findings there are; plan() budgeted explicit references alone.
     if (filter.length && !signal.aborted)
       execution = budgeted(execution, all.length, true, spec.label);
+    scm = await scmCredentials();
     send({ type: 'scanner_batch_start', tool: toolId, references: all, execution });
     const key = reference => scannerClaimKey(toolId, url, reference);
     const stopped = stoppedBy(signal);
@@ -448,7 +465,7 @@ function createScannerBatch({
             // the tool and may come from this run's own model or AWS profile: a waiting set reviews it itself.
             retryable: ending => ending.stage === 'error',
             review: () =>
-              reviewOne(toolId, reference, { settings, message, signal, send, profile }),
+              reviewOne(toolId, reference, { settings, message, signal, send, profile, scm }),
           }),
         { concurrency: execution.maxConcurrency, signal },
       );
@@ -521,10 +538,13 @@ function createScannerBatch({
         ) {
           work = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tuning-'));
           const repo = path.join(work, 'repo');
-          const checkout = await cli(['dojo', 'checkout', reference, '--dir', repo], {});
+          const scm = await scmCredentials();
+          const checkout = await cli(['dojo', 'checkout', reference, '--dir', repo], {
+            env: scm.env,
+          });
           if (checkout.code !== 0)
             throw new HttpError(
-              `Semgrep tuning needs the exact finding checkout: ${errorOf(checkout)}`,
+              `Semgrep tuning needs the exact finding checkout: ${scm.redact(errorOf(checkout))}`,
               502,
             );
           args.push('--checkout', repo);

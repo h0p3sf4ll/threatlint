@@ -138,7 +138,7 @@ repository. DefectDojo and Semgrep outcomes are separate; inspect both.
 
 ## Workbench
 
-1. Save URL/token in **Settings → Scanning & triage → DefectDojo**.
+1. Connect the URL and token in **Settings → Integrations → DefectDojo**.
 2. Open **Finding triage**, select **DefectDojo** as the finding source, enter IDs or a scoped filter, optionally name the set, and run.
    The review is a [review set](../workbench.md#run-review-sets-side-by-side): it keeps running if you leave or reload the page,
    and other sets can run beside it. Reports appear in **Findings**; the review itself posts no external changes.

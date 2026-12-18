@@ -55,7 +55,14 @@
           label: 'False-positive close transition ID',
           placeholder: 'e.g. 31',
         },
+        {
+          name: 'triageQuery',
+          label: 'Security findings JQL',
+          placeholder: 'project = SEC AND labels = security',
+          maxLength: 1000,
+        },
       ],
+      secrets: [{ name: 'token', label: 'API token', format: 'token' }],
     },
     {
       id: 'azure-boards',
@@ -67,6 +74,7 @@
         { name: 'issueType', label: 'Work item type', required: true, placeholder: 'Bug' },
         { name: 'closeState', label: 'False-positive closed state', placeholder: 'Closed' },
       ],
+      secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
     },
     {
       id: 'github-issues',
@@ -85,13 +93,202 @@
       id: 'github',
       label: 'GitHub',
       kind: 'scm',
-      fields: [{ name: 'organization', label: 'Organization (optional)' }],
+      fields: [{ name: 'organization', label: 'Organization filter (optional)', pattern: 'slug' }],
+      secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+    },
+    {
+      id: 'github-enterprise-cloud',
+      label: 'GitHub Enterprise Cloud',
+      kind: 'scm',
+      fields: [
+        {
+          name: 'baseUrl',
+          label: 'Data residency URL (optional)',
+          type: 'url',
+          placeholder: 'https://your-subdomain.ghe.com',
+          note: 'Leave it empty for GitHub Enterprise Cloud on github.com.',
+        },
+        { name: 'organization', label: 'Organization filter (optional)', pattern: 'githubOwner' },
+      ],
+      secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+    },
+    {
+      id: 'github-enterprise-server',
+      label: 'GitHub Enterprise Server',
+      kind: 'scm',
+      fields: [
+        {
+          name: 'baseUrl',
+          label: 'Server URL',
+          type: 'url',
+          required: true,
+          placeholder: 'https://github.example.com',
+          note: 'The https:// address of your server; its API is at /api/v3.',
+        },
+        { name: 'organization', label: 'Organization filter (optional)', pattern: 'githubOwner' },
+      ],
+      secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+    },
+    {
+      id: 'github-app',
+      label: 'GitHub App',
+      kind: 'scm',
+      fields: [
+        { name: 'appId', label: 'App ID', required: true, pattern: 'appId', maxLength: 64 },
+        {
+          name: 'installationId',
+          label: 'Installation ID',
+          required: true,
+          pattern: 'digits',
+          maxLength: 20,
+        },
+        {
+          name: 'baseUrl',
+          label: 'GitHub API URL (optional)',
+          type: 'url',
+          placeholder: 'https://api.github.com',
+          note: 'Leave it empty for github.com. For GitHub Enterprise use https://api.your-subdomain.ghe.com or https://github.example.com/api/v3.',
+        },
+      ],
+      secrets: [{ name: 'privateKey', label: 'Private key (.pem)', format: 'pem' }],
+      authNote:
+        'Install the App with Metadata and Contents read; add Pull requests and Issues write only for PR comments and issues.',
     },
     {
       id: 'azure-devops',
       label: 'Azure DevOps',
       kind: 'scm',
-      fields: [{ name: 'organization', label: 'Organization', required: true }],
+      fields: [
+        {
+          name: 'organization',
+          label: 'Organization',
+          required: true,
+          pattern: 'slug',
+          placeholder: 'your-organization',
+        },
+        {
+          name: 'signIn',
+          label: 'Sign-in type',
+          type: 'select',
+          required: true,
+          default: 'pat',
+          options: [
+            { value: 'pat', label: 'Personal access token' },
+            { value: 'entra-password', label: 'Username and password (Microsoft Entra ID)' },
+          ],
+        },
+        {
+          name: 'username',
+          label: 'Username',
+          type: 'email',
+          required: true,
+          pattern: 'email',
+          placeholder: 'name@example.com',
+          showWhen: { field: 'signIn', equals: 'entra-password' },
+        },
+        {
+          name: 'tenantId',
+          label: 'Directory (tenant) ID',
+          required: true,
+          pattern: 'tenant',
+          placeholder: '00000000-0000-0000-0000-000000000000',
+          showWhen: { field: 'signIn', equals: 'entra-password' },
+        },
+        {
+          name: 'clientId',
+          label: 'Application (client) ID',
+          required: true,
+          pattern: 'guid',
+          placeholder: '00000000-0000-0000-0000-000000000000',
+          showWhen: { field: 'signIn', equals: 'entra-password' },
+          note: 'A public client app registration in your tenant with Azure DevOps delegated access and public client flows allowed.',
+        },
+      ],
+      secrets: [
+        {
+          name: 'token',
+          label: 'Personal access token',
+          format: 'token',
+          showWhen: { field: 'signIn', equals: 'pat' },
+        },
+        {
+          name: 'password',
+          label: 'Password',
+          format: 'password',
+          showWhen: { field: 'signIn', equals: 'entra-password' },
+          warning:
+            'Password sign-in does not work for accounts that require multi-factor authentication or a federated sign-in, and Conditional Access can block it. Use a personal access token for those accounts.',
+        },
+      ],
+      authNote:
+        'Add one connection per organization. Use an identity with Code read; pull requests need Code read & write.',
+    },
+    {
+      id: 'gitlab',
+      label: 'GitLab',
+      kind: 'scm',
+      fields: [
+        {
+          name: 'baseUrl',
+          label: 'GitLab URL (optional)',
+          type: 'url',
+          placeholder: 'https://gitlab.com',
+          note: 'Leave it empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at.',
+        },
+        {
+          name: 'organization',
+          label: 'Group (optional)',
+          pattern: 'gitlabGroup',
+          placeholder: 'group/subgroup',
+          maxLength: 255,
+        },
+      ],
+      secrets: [
+        {
+          name: 'token',
+          label: 'Personal, group or project access token',
+          format: 'token',
+          note: 'It needs read_api and read_repository.',
+        },
+      ],
+    },
+    {
+      id: 'bitbucket',
+      label: 'Bitbucket Cloud',
+      kind: 'scm',
+      fields: [
+        {
+          name: 'organization',
+          label: 'Workspace',
+          required: true,
+          pattern: 'bitbucketWorkspace',
+          placeholder: 'your-workspace',
+          maxLength: 63,
+        },
+        {
+          name: 'email',
+          label: 'Atlassian account email (optional)',
+          type: 'email',
+          pattern: 'email',
+          note: 'Enter it for an API token; leave it empty for a workspace, project or repository access token.',
+        },
+      ],
+      secrets: [{ name: 'token', label: 'API token or access token', format: 'token' }],
+    },
+    {
+      id: 'bitbucket-server',
+      label: 'Bitbucket Data Center',
+      kind: 'scm',
+      fields: [
+        {
+          name: 'baseUrl',
+          label: 'Server URL',
+          type: 'url',
+          required: true,
+          placeholder: 'https://bitbucket.example.com',
+        },
+      ],
+      secrets: [{ name: 'token', label: 'HTTP access token', format: 'token' }],
     },
     {
       id: 'defectdojo',
@@ -405,7 +602,7 @@
         node(
           'p',
           'subtle',
-          'No issue sources are available. Add Jira, Azure Boards, or GitHub Issues in Integrations, or configure ServiceNow in Settings.',
+          'No issue sources are available. Connect Jira, Azure Boards, GitHub Issues or ServiceNow AVR in Settings → Integrations.',
         ),
       );
       return;
@@ -424,7 +621,7 @@
           'span',
           'small subtle',
           automaticServiceNow(source)
-            ? 'ServiceNow AVITs · uses ServiceNow Settings'
+            ? 'ServiceNow AVR · AVITs · uses ServiceNow Settings'
             : providerFor(source.provider)?.label || source.provider,
         ),
       );
@@ -584,7 +781,7 @@
       requests.some(request => automaticServiceNow(issueSource(request.connectionId)))
     ) {
       $('management-pull-error').textContent =
-        'Wait for the ServiceNow AVIT load to finish before pulling these sources.';
+        'Wait for the ServiceNow AVR load to finish before pulling these sources.';
       return;
     }
     issuePull.busy = true;
@@ -696,31 +893,41 @@
     isClosed,
     automaticServiceNow,
   });
-  const SETTINGS_CATEGORIES = Object.freeze([
-    'general',
-    'integrations',
-    'scanners',
-    'access',
-    'aws',
-  ]);
-  // The settings sections that open a category other than general. Any other section that
-  // starts with tracker- opens scanners (unified-workflows.js dispatches tracker-<id>). A Map
-  // compares without coercion, so a section that is not a string never matches a key.
-  const SECTION_CATEGORIES = new Map([
-    ['aws', 'aws'],
-    ['integrations', 'integrations'],
-    ['github', 'integrations'],
-    ['access', 'access'],
-    ['servicenow', 'scanners'],
-    ['semgrep', 'scanners'],
-    ['ado', 'scanners'],
-    ['defectdojo', 'scanners'],
-    ['sonarqube', 'scanners'],
-  ]);
+  const SETTINGS_CATEGORIES = Object.freeze(['general', 'integrations', 'access']);
+  // The settings sections that open a category other than general. Every integration section,
+  // and the aws and scanners pages the Integrations page replaced, opens integrations; a section
+  // that names one integration also opens its connect sub-card (see management-integrations.js).
+  // A Map compares without coercion, so a section that is not a string never matches a key.
+  const SECTION_CATEGORIES = new Map(
+    [
+      'integrations',
+      'aws',
+      'scanners',
+      'servicenow',
+      'semgrep',
+      'ado',
+      'github',
+      'github-app',
+      'github-enterprise-cloud',
+      'github-enterprise-server',
+      'gitlab',
+      'bitbucket',
+      'defectdojo',
+      'sonarqube',
+      'jira',
+      'azure-boards',
+      'github-issues',
+      'azure-devops',
+    ]
+      .map(section => [section, 'integrations'])
+      .concat([['access', 'access']]),
+  );
   function settingsCategoryFor(section) {
     if (SECTION_CATEGORIES.has(section)) return SECTION_CATEGORIES.get(section);
-    return section?.startsWith('tracker-') ? 'scanners' : 'general';
+    return section?.startsWith('tracker-') ? 'integrations' : 'general';
   }
+  // The latest load of the saved connections, which a section that names a provider waits for.
+  let connectionsLoading = Promise.resolve();
   function chooseCategory(category) {
     if (!SETTINGS_CATEGORIES.includes(category)) category = 'general';
     state.category = category;
@@ -730,10 +937,35 @@
       item.classList.toggle('active', item.dataset.settingsCategory === category);
       item.setAttribute('aria-pressed', String(item.dataset.settingsCategory === category));
     }
-    if (category === 'integrations') void loadConnections();
+    if (category === 'integrations') {
+      connectionsLoading = loadConnections();
+      void connectionsLoading.then(loadImports);
+    }
     if (category === 'access') void loadAccess();
   }
-  const { loadConnections, renderConnections, openConnection } = parts.createConnections({
+  const {
+    renderConnections,
+    openSection,
+    integrationStatus,
+    integrationConnected,
+    wireSecretSource,
+    loadImports,
+  } = parts.createIntegrations({
+    $,
+    document,
+    profile,
+    state,
+    api,
+    node,
+    toast,
+    can,
+    automaticServiceNow,
+    openConnection: (...args) => openConnection(...args),
+    connectionCard: connection => connectionCard(connection),
+    connectionsLoaded: () => connectionsLoading,
+    reloadConnections: () => loadConnections(),
+  });
+  const { loadConnections, connectionCard, openConnection } = parts.createConnections({
     $,
     document,
     confirm,
@@ -750,6 +982,8 @@
     automaticServiceNow,
     fallbackProviders,
     fillTrackerFilters,
+    renderConnections,
+    wireSecretSource,
   });
   function fillTrackerFilters() {
     const select = $('management-tracker-filter');
@@ -1015,6 +1249,7 @@
   });
   document.addEventListener('threatlint:settings-section', event => {
     chooseCategory(settingsCategoryFor(event.detail.section));
+    void openSection(event.detail.section);
   });
   document.addEventListener('threatlint:context', event => {
     state.contextSession = event.detail.session?.id || null;
@@ -1027,6 +1262,12 @@
     await loadConnections();
     await openTicket('push', event.detail);
   });
+  document.addEventListener('threatlint:integration-status', event =>
+    integrationStatus(event.detail),
+  );
+  document.addEventListener('threatlint:integration-connected', event =>
+    integrationConnected(event.detail),
+  );
   async function boot() {
     initializeAvits();
     await loadAccess();
@@ -1081,6 +1322,7 @@
   const missing = [
     'createAccessPanel',
     'createConnections',
+    'createIntegrations',
     'createTicketDialogs',
     'createPullRequests',
   ].filter(name => typeof parts[name] !== 'function');

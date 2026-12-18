@@ -79,10 +79,10 @@ describe('Feature: report markdown is sanitised and its links are judged', () =>
       assert.deepEqual(plain(calls.sanitize[0].config), SANITIZE_CONFIG);
       assert.equal(calls.sanitize[0].html, '<p># Report</p>');
       const anchors = Object.fromEntries(
-        f
-          .node('report-markdown')
-          .querySelectorAll('a')
-          .map(anchor => [anchor.textContent, anchor]),
+        [...f.node('report-markdown').querySelectorAll('a')].map(anchor => [
+          anchor.textContent,
+          anchor,
+        ]),
       );
       assert.equal(anchors.https.getAttribute('href'), 'https://docs.example.test/fix');
       assert.equal(anchors.https.target, '_blank');
@@ -129,7 +129,7 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
     f.emit('threatlint:settings-open', { section: 'servicenow' });
     await f.flush();
     const note = f.node('snow-access-note');
-    const links = note.querySelectorAll('a');
+    const links = [...note.querySelectorAll('a')];
     return { f, note, links: Object.fromEntries(links.map(link => [link.textContent, link])) };
   }
   const INTRO =
@@ -139,15 +139,16 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
   it(
     'Scenario: Given both parameters and an https single sign-on URL, when Settings opens, ' +
       'then the note names the region, links single sign-on and Parameter Store in a new window ' +
-      'without a referrer, and the read button is enabled',
+      'without a referrer, and names the Parameter Store secret source',
     async () => {
       const ssoUrl = 'https://acme.awsapps.com/start';
-      const { f, note, links } = await accessNote({ ...PARAMETERS, ssoUrl });
+      const { note, links } = await accessNote({ ...PARAMETERS, ssoUrl });
       assert.equal(
         note.textContent,
         `${INTRO} They are stored in AWS Parameter Store (us-west-2): sign in through single ` +
           'sign-on and request access if you do not have it, then copy /team/snow/client-id and ' +
-          '/team/snow/client-secret from Parameter Store, or read them with your signed-in AWS CLI.',
+          '/team/snow/client-secret from Parameter Store, or choose AWS Parameter Store as the ' +
+          'secret source.',
       );
       assert.deepEqual(Object.keys(links), ['single sign-on', 'Parameter Store']);
       assert.equal(links['single sign-on'].getAttribute('href'), ssoUrl);
@@ -157,10 +158,9 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
         assert.equal(link.rel, 'noopener noreferrer');
       }
       assert.deepEqual(
-        note.querySelectorAll('code').map(code => code.textContent),
+        [...note.querySelectorAll('code')].map(code => code.textContent),
         ['/team/snow/client-id', '/team/snow/client-secret'],
       );
-      assert.equal(f.node('snow-read-parameters').disabled, false);
     },
   );
 
@@ -176,12 +176,11 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
 
   it(
     'Scenario: Given no parameters, when Settings opens, then the note is the introduction ' +
-      'alone, with no link, and the read button is disabled',
+      'alone, with no link',
     async () => {
-      const { f, note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
+      const { note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
       assert.equal(note.textContent, INTRO);
       assert.deepEqual(Object.keys(links), []);
-      assert.equal(f.node('snow-read-parameters').disabled, true);
     },
   );
 
@@ -197,7 +196,7 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
       });
       assert.deepEqual(Object.keys(links), []);
       assert.match(note.textContent, /sign in through single sign-on and request access/);
-      assert.match(note.textContent, /from Parameter Store, or read them/);
+      assert.match(note.textContent, /from Parameter Store, or choose AWS Parameter Store/);
     },
   );
 
@@ -532,8 +531,9 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
   );
 
   it(
-    'Scenario: Given the mask in the secret field, when saved, then the mask is never sent ' +
-      'and it counts as a secret only when one is already saved',
+    'Scenario: Given a saved secret shown only as the mask placeholder and a blank secret ' +
+      'field, when saved, then no secret is sent and it counts as a secret only when one is ' +
+      'already saved',
     async () => {
       const saved = await bootShell({
         snowSaved: {
@@ -542,12 +542,16 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
           hasSecret: true,
         },
       });
-      await saveWith(saved, 'https://acme.service-now.com', { secret: MASK });
+      saved.emit('threatlint:navigate', { view: 'settings' });
+      await saved.flush();
+      assert.equal(saved.node('snow-client-secret').value, '');
+      assert.equal(saved.node('snow-client-secret').placeholder, MASK);
+      await saveWith(saved, 'https://acme.service-now.com', { secret: '  ' });
       const [kept] = posts(saved, '/api/servicenow/settings');
       assert.equal(Object.hasOwn(kept.body, 'clientSecret'), false);
       assert.doesNotMatch(JSON.stringify(kept.body), /\u2022/);
       const unsaved = await bootShell();
-      await saveWith(unsaved, 'https://acme.service-now.com', { secret: MASK });
+      await saveWith(unsaved, 'https://acme.service-now.com', { secret: '' });
       assert.equal(
         unsaved.node('servicenow-error').textContent,
         'ServiceNow needs the instance URL, client ID, and client secret together.',
@@ -557,11 +561,11 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
   );
 
   it(
-    'Scenario: Given the mask or nothing in the Semgrep token field, when saved, ' +
+    'Scenario: Given nothing in the Semgrep token field, when saved, ' +
       'then no token is posted, while a typed token is',
     async () => {
       const f = await bootShell();
-      for (const token of [MASK, '', '   ']) {
+      for (const token of ['', '   ']) {
         f.node('semgrep-token').value = token;
         f.submit('semgrep-form');
         await f.flush();
@@ -701,16 +705,29 @@ describe('Feature: the hash router and settings sections accept only their own n
 
   it(
     'Scenario: Given settings sections, when settings-open arrives, then an unknown section ' +
-      'scrolls to the model card while its raw name is still announced',
+      'scrolls to the model card while its raw name is still announced, and every integration ' +
+      'section, the aws and scanners pages included, scrolls to Integrations',
     async () => {
       const f = await bootShell();
       const announced = f.events('threatlint:settings-section');
       f.emit('threatlint:settings-open', { section: '__proto__' });
       assert.equal(f.node('settings-model').scrolled, true);
       assert.equal(f.node('settings-__proto__').scrolled, undefined);
-      f.emit('threatlint:settings-open', { section: 'servicenow' });
-      assert.equal(f.node('settings-servicenow').scrolled, true);
-      assert.deepEqual(plain(announced), [{ section: '__proto__' }, { section: 'servicenow' }]);
+      assert.equal(f.node('settings-integrations').scrolled, undefined);
+      const sections = ['servicenow', 'aws', 'scanners', 'tracker-jira', 'defectdojo'];
+      for (const section of sections) {
+        f.node('settings-integrations').scrolled = undefined;
+        f.emit('threatlint:settings-open', { section });
+        assert.equal(f.node('settings-integrations').scrolled, true, section);
+        assert.equal(f.node(`settings-${section}`).scrolled, undefined, section);
+      }
+      f.emit('threatlint:settings-open', { section: 'access' });
+      assert.equal(f.node('settings-access').scrolled, true);
+      assert.deepEqual(plain(announced), [
+        { section: '__proto__' },
+        ...sections.map(section => ({ section })),
+        { section: 'access' },
+      ]);
     },
   );
 
@@ -757,7 +774,7 @@ describe('Feature: session keys reach the shared context but no global and no st
 
   // Picks a provider as the radio group does: only that radio checked, then its change event.
   async function chooseProvider(f, provider) {
-    const radios = f.document.querySelectorAll('input[name=provider]');
+    const radios = [...f.document.querySelectorAll('input[name=provider]')];
     for (const radio of radios) radio.checked = radio.value === provider;
     radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
     await f.flush();
@@ -1000,7 +1017,7 @@ describe("Feature: the Settings model form follows the server's model-provider r
   };
 
   async function chooseProvider(f, provider) {
-    const radios = f.document.querySelectorAll('input[name=provider]');
+    const radios = [...f.document.querySelectorAll('input[name=provider]')];
     for (const radio of radios) radio.checked = radio.value === provider;
     radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
     await f.flush();
@@ -1115,7 +1132,9 @@ describe("Feature: the Settings model form follows the server's model-provider r
         assert.equal(cached.provider, expected, saved);
         f.emit('threatlint:navigate', { view: 'settings' });
         await f.flush();
-        const checked = f.document.querySelectorAll('input[name=provider]').filter(r => r.checked);
+        const checked = [...f.document.querySelectorAll('input[name=provider]')].filter(
+          r => r.checked,
+        );
         assert.deepEqual(
           checked.map(radio => radio.value),
           [expected],
@@ -1448,29 +1467,6 @@ describe('Feature: destructive actions wait for the user to confirm', () => {
         assert.equal(f.confirmations.length, 1);
         const deletes = f.requests.filter(item => item.method === 'DELETE').map(item => item.url);
         assert.deepEqual(deletes, confirm ? ['/api/library/reports/r1'] : []);
-      }
-    },
-  );
-
-  it(
-    'Scenario: Given saved GitHub App and Azure DevOps PAT settings, when removal is declined ' +
-      'and then accepted, then each DELETE is sent only after its confirmation',
-    async () => {
-      const route = request =>
-        request.url === '/api/ado/settings' && request.method === 'GET'
-          ? reply({ organizations: [{ name: 'contoso', source: 'config' }], hasPat: true })
-          : undefined;
-      for (const confirm of [false, true]) {
-        const f = await bootShell({ route, confirm });
-        f.emit('threatlint:navigate', { view: 'settings' });
-        await f.flush();
-        f.node('github-remove').click();
-        buttonIn(f.node('ado-organizations'), 'Remove').click();
-        await f.flush();
-        assert.equal(f.confirmations.length, 2);
-        const deletes = f.requests.filter(item => item.method === 'DELETE').map(item => item.url);
-        const removed = ['/api/github/settings', '/api/ado/settings/contoso'];
-        assert.deepEqual(deletes, confirm ? removed : []);
       }
     },
   );
@@ -1817,27 +1813,6 @@ describe('Feature: the shell acts on handoffs from other views', () => {
   );
 
   it(
-    'Scenario: Given loaded credentials, when credentials-loaded arrives, then the config and ' +
-      'the saved ServiceNow settings are requested again',
-    async () => {
-      const f = await bootShell();
-      const since = f.requests.length;
-      f.emit('threatlint:credentials-loaded', { keys: ['OPENAI_API_KEY'] });
-      await f.flush();
-      assert.deepEqual(
-        f
-          .after(since)
-          .slice(0, 2)
-          .map(item => [item.method, item.url]),
-        [
-          ['GET', '/api/config'],
-          ['GET', '/api/servicenow/settings'],
-        ],
-      );
-    },
-  );
-
-  it(
     'Scenario: Given the web build, when choose-repository arrives as a document event, ' +
       'then the repository dialog opens',
     async () => {
@@ -1983,7 +1958,7 @@ describe('Feature: classes built from server values come from fixed lists', () =
       const f = await bootShell({ route });
       f.emit('threatlint:open-report', { previewUrl: '/api/report/r3/json' });
       await f.flush();
-      const badges = f.node('report-findings').querySelectorAll('.severity-badge');
+      const badges = [...f.node('report-findings').querySelectorAll('.severity-badge')];
       const classes = Object.fromEntries(badges.map(badge => [badge.textContent, badge.className]));
       assert.deepEqual(classes, BADGES);
     },
@@ -2014,13 +1989,13 @@ describe('Feature: classes built from server values come from fixed lists', () =
       const f = await bootShell();
       const socket = f.sockets[0];
       socket.open();
-      const started = f.node('pipeline-list').querySelectorAll('li');
+      const started = [...f.node('pipeline-list').querySelectorAll('li')];
       assert.ok(started.length > 0, 'the default pipeline is listed');
       for (const item of started) {
         socket.receive({ type: 'agent_start', agentId: item.dataset.agentId, label: 'Agent' });
       }
       socket.receive({ type: 'pipeline_complete', status });
-      const items = f.node('pipeline-list').querySelectorAll('li');
+      const items = [...f.node('pipeline-list').querySelectorAll('li')];
       assert.equal(items.length, started.length);
       for (const item of items) assert.equal(item.className, expected);
       assert.equal(f.node('activity-badge').textContent, LABELS[status]);

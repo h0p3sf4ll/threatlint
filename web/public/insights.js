@@ -500,24 +500,15 @@
       updateAggregateNote();
     }
   }
+  // Settings → Integrations, with the tracker's connect sub-card open.
   function openTrackerSettings(id) {
     const section = TRACKER_SETTINGS[id];
     document.dispatchEvent(
       new CustomEvent('threatlint:navigate', { detail: { view: 'settings' } }),
     );
-    document.dispatchEvent(
-      new CustomEvent('threatlint:settings-section', {
-        detail: {
-          section: section?.startsWith('tracker-')
-            ? 'servicenow'
-            : section === 'snow'
-              ? 'servicenow'
-              : section,
-        },
-      }),
-    );
+    document.dispatchEvent(new CustomEvent('threatlint:settings-section', { detail: { section } }));
     setTimeout(
-      () => document.getElementById(`settings-${section}`)?.scrollIntoView({ block: 'start' }),
+      () => document.getElementById('settings-integrations')?.scrollIntoView({ block: 'start' }),
       0,
     );
   }
@@ -613,7 +604,7 @@
         const scope = el('div', 'metrics-avit-scope');
         const type = el('select');
         type.id = 'metrics-avit-scope-type';
-        type.setAttribute('aria-label', 'ServiceNow AVIT sync scope');
+        type.setAttribute('aria-label', 'ServiceNow AVR sync scope');
         for (const [value, label] of [
           ['avits', 'AVIT numbers'],
           ['query', 'Encoded query from a saved filter'],
@@ -628,7 +619,7 @@
         entry.rows = 2;
         entry.maxLength = 16000;
         entry.spellcheck = false;
-        entry.setAttribute('aria-label', 'ServiceNow AVIT sync scope value');
+        entry.setAttribute('aria-label', 'ServiceNow AVR sync scope value');
         const note = el('p', 'small subtle');
         const update = () => {
           const isNumbers = type.value === 'avits';

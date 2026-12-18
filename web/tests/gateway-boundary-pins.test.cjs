@@ -745,7 +745,8 @@ describe('Feature: WebSocket upgrades outside the allowed URL are refused before
       Origin: gateway.origin,
     });
     assert.equal(allowed.status, 101);
-    assert.deepEqual(gateway.seen.acquired, [own]);
+    // The upgrade's own lease, then the source-control hand-off (management.handScm) before it is proxied.
+    assert.deepEqual(gateway.seen.acquired, [own, own]);
   });
 });
 

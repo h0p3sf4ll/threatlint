@@ -7,8 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from helpers.scm_handoff import ado, handed
+
 from threatlint import ado_login, avit_cli, avit_pr as pr
 from threatlint.avit_report import ResolveError
+from threatlint.scm import handoff
 
 AVIT = "AVIT000000000000001"
 TARGET = {
@@ -97,9 +100,10 @@ class FakeAdo:
         self.pushes = []
         self.no_access = set()
         self.pushers = {}  # commit -> pushedBy; None makes commit lookups return the fix-commit shape
+        self.authorization = handoff.basic(PAT)  # the header every request must carry
 
-    def __call__(self, base, pat, path="", *, params=None, body=None, method=None):
-        assert pat == PAT
+    def __call__(self, base, authorization, path="", *, params=None, body=None, method=None):
+        assert authorization == self.authorization
         if base == "https://vssps.dev.azure.com/contoso/_apis/identities":
             assert params["searchFilter"] == "General" and body is None
             return {"value": self.identities.get(params["filterValue"], [])}
@@ -453,6 +457,48 @@ def test_filters_are_rejected_without_executing_them(checkout, api, tmp_path):
     with pytest.raises(ResolveError, match="content filters"):
         pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
     assert not marker.exists() and api.calls == []
+
+
+@pytest.mark.parametrize(
+    ("row", "header"),
+    [
+        (ado("Contoso", PAT), handoff.basic(PAT)),
+        (ado("contoso", PAT, tokenType="bearer"), f"Bearer {PAT}"),
+    ],
+    ids=["pat", "entra"],
+)
+def test_given_a_workbench_connection_for_the_organization_when_a_pr_is_opened_then_every_request_carries_its_header(
+    checkout, api, monkeypatch, row, header
+):
+    handed(monkeypatch, row)
+    monkeypatch.setattr(
+        ado_login,
+        "service_account_pat",
+        lambda *_: pytest.fail("No service account with a hand-off"),
+    )
+    api.authorization = header
+    result = pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
+    assert result["status"] == "created" and api.calls
+
+
+def test_given_a_workbench_hand_off_without_the_organization_when_a_pr_is_opened_then_nothing_is_sent(
+    checkout, api, monkeypatch
+):
+    handed(monkeypatch, ado("fabrikam", PAT))
+    with pytest.raises(
+        ResolveError, match="No Workbench connection for Azure DevOps organization contoso"
+    ):
+        pr.create_fix_pr(AVIT, confirmed_report(), str(checkout), TARGET)
+    assert api.calls == []
+
+
+def test_given_a_fix_that_contains_the_credential_when_a_pr_is_opened_then_it_is_refused_before_any_request(
+    checkout, api
+):
+    leaking = PATCH.replace("ast.literal_eval(value)\n", f"ast.literal_eval(value)  # {PAT}\n")
+    with pytest.raises(ResolveError, match="contains the Azure DevOps credential"):
+        pr.create_fix_pr(AVIT, confirmed_report(leaking), str(checkout), TARGET)
+    assert api.calls == []
 
 
 def test_moved_target_is_not_published(checkout, api):

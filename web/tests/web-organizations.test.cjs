@@ -48,6 +48,7 @@ async function fixture(
       directory,
       origin,
       mode: 'process',
+      workerSealCli: false,
       companies: [],
       auth0: provider.configuration,
       auth0Fetch: async (input, init) => {

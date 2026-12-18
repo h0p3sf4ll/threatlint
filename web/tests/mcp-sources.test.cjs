@@ -33,8 +33,18 @@ function fixture() {
     connections = [],
     calls = [],
     routes = new Map();
-  let shared = false,
-    nextId = 0;
+  // One enabled Azure DevOps connection in Integrations, as the local registry yields it (decrypted).
+  const row = {
+    id: '00000000-0000-4000-8000-000000000001',
+    provider: 'azure-devops',
+    kind: 'scm',
+    name: 'Azure DevOps · Contoso',
+    organization: 'Contoso',
+    signIn: 'pat',
+    enabled: true,
+    token: 'personal-secret',
+  };
+  let nextId = 0;
   const summary = item => ({
     id: item.id,
     provider: item.provider,
@@ -85,17 +95,9 @@ function fixture() {
     store,
     scm,
     integrations: {
+      managedSources: () => [row],
       threatlintCli: async args => {
-        if (args[1] === 'status')
-          return {
-            code: 0,
-            stdout: JSON.stringify({
-              organizations: [{ name: 'Contoso' }],
-              serviceAccount: { parameter: shared ? '/shared/pat' : '' },
-            }),
-          };
-        if (args[1] === 'token')
-          return { code: 0, stdout: shared ? 'shared-secret' : 'personal-secret' };
+        if (args[1] === 'status') return { code: 1, stdout: '' };
         throw new Error('Unexpected CLI request');
       },
     },
@@ -106,8 +108,8 @@ function fixture() {
     connections,
     calls,
     routes,
-    useShared: () => {
-      shared = true;
+    editToken: token => {
+      row.token = token;
     },
   };
 }
@@ -195,7 +197,7 @@ it('MCP refreshes saved credentials and rejects stale connection selections befo
   const f = fixture(),
     { call } = await clientFor(t, f.sources);
   const previous = value(await call('list_sources'))[0].id;
-  f.useShared();
+  f.editToken('edited-secret');
   const stale = await call('list_repositories', { connectionId: previous });
   assert.equal(stale.isError, true);
   assert.match(stale.content[0].text, /credentials were refreshed/i);
@@ -205,20 +207,10 @@ it('MCP refreshes saved credentials and rejects stale connection selections befo
   );
   const current = value(await call('list_sources'))[0];
   assert.notEqual(current.id, previous);
-  assert.equal(current.source, 'AWS Parameter Store (service account)');
   value(await call('list_repositories', { connectionId: current.id }));
-  assert.equal(f.connections[0].token, 'shared-secret');
-  assert.equal(
-    (
-      await call('connect_source', {
-        provider: 'azure-devops',
-        organization: 'Contoso',
-        token: 'manual-secret',
-        confirm: true,
-      })
-    ).isError,
-    true,
-    'manual credentials cannot replace the configured service-account source',
+  assert.deepEqual(
+    f.connections.map(item => item.token),
+    ['edited-secret'],
   );
 });
 

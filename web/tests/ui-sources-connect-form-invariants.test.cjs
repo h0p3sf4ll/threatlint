@@ -17,9 +17,12 @@ const {
 const { router } = require('./helpers/ui-router.cjs');
 const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
 const { loadOperations } = require('./helpers/operations-scripts.cjs');
+const { loadCatalog, workbenchSourceProviderIds } = require('./helpers/integration-catalog.cjs');
 
 const IDS = idsFromIndexHtml();
 const PROVIDERS = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
+// GitHub Enterprise sessions start from a saved Integrations connection; the Connect source form never offers them.
+const WORKBENCH_ONLY = workbenchSourceProviderIds(loadCatalog());
 const TOKEN = 'synthetic-token';
 
 const ADO_ORGANIZATION = {
@@ -571,14 +574,16 @@ describe('Feature: connection rows and reconnect prefill per SCM provider', () =
       ]);
 
   it(
-    'Scenario: Given a live connection for each provider and an unknown one, when they are ' +
-      'listed, then each row carries its mark and name and the unknown id shows AZ and Source',
+    'Scenario: Given a live connection for each provider, a GitHub Enterprise one and an unknown ' +
+      'one, when they are listed, then each row carries its mark and name, GitHub Enterprise ' +
+      'the GitHub mark and its label, and the unknown id shows AZ and Source',
     async () => {
       const page = listed(
-        [...PROVIDERS, 'foo'].map((provider, index) => ({
+        [...PROVIDERS, ...WORKBENCH_ONLY, 'foo'].map((provider, index) => ({
           id: `c${index}`,
           provider,
           account: 'acme',
+          ...(WORKBENCH_ONLY.includes(provider) ? { label: 'GitHub Enterprise · acme' } : {}),
         })),
       );
       await settle(10);
@@ -588,6 +593,7 @@ describe('Feature: connection rows and reconnect prefill per SCM provider', () =
         ['scm-provider-mark bitbucket', 'BB', 'Bitbucket Cloud'],
         ['scm-provider-mark bitbucket', 'BD', 'Bitbucket Data Center'],
         ['scm-provider-mark gitlab', 'GL', 'GitLab'],
+        ...WORKBENCH_ONLY.map(() => ['scm-provider-mark', 'GH', 'GitHub Enterprise · acme']),
         ['scm-provider-mark azure', 'AZ', 'Source'],
       ]);
     },
@@ -690,7 +696,10 @@ describe("Feature: the connect form matches the server's source-provider capabil
       "the suite covers exactly the server's providers in the same order (the #scm-provider " +
       'options are compared with the catalogue in integration-catalog-drift)',
     () => {
-      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), PROVIDERS);
+      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), [
+        ...PROVIDERS,
+        ...WORKBENCH_ONLY,
+      ]);
     },
   );
 
@@ -720,7 +729,9 @@ describe("Feature: the connect form matches the server's source-provider capabil
     },
   };
 
-  for (const [id, capability] of Object.entries(SOURCE_MANAGER_CAPABILITIES.providers)) {
+  for (const [id, capability] of Object.entries(SOURCE_MANAGER_CAPABILITIES.providers).filter(
+    ([id]) => PROVIDERS.includes(id),
+  )) {
     it(
       `Scenario: Given the ${id} capabilities, when ${id} is chosen, then the form shows and ` +
         'enables exactly the flagged fields and requires the required ones',

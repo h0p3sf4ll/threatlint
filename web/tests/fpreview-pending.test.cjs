@@ -110,8 +110,8 @@ function panel({ instance = INSTANCE, answer = true } = {}) {
     focusFallback: () => fallback.focus(),
   });
   const run = window.ThreatlintFpRun.create(results, { getServiceNowInstance: () => instance });
-  const items = () => root.querySelectorAll('.fp-pending-item');
-  const buttons = node => node.querySelectorAll('button');
+  const items = () => [...root.querySelectorAll('.fp-pending-item')];
+  const buttons = node => [...node.querySelectorAll('button')];
   const control = (node, action) => buttons(node).find(b => b.dataset.action === action);
   const status = () => root.querySelector('.fp-pending-status');
   return {
@@ -181,7 +181,7 @@ describe('Feature: the kept reviews panel lists what the Workbench keeps', () =>
       );
       assert.equal(first.querySelector('.fp-pending-instance'), null);
       assert.deepEqual(
-        first.querySelectorAll('time').map(node => node.dateTime),
+        [...first.querySelectorAll('time')].map(node => node.dateTime),
         [KEPT.createdAt, KEPT.expiresAt],
       );
       assert.equal(
@@ -737,14 +737,13 @@ async function workbench({ configured = true } = {}) {
   const app = f.workbench.createWorkbench(f.context);
   app.start();
   await f.flush();
-  f.node('snow-aws-profile').value = ' fixture-profile ';
   const socket = f.sockets[0];
   socket.open();
   await f.flush();
   const root = f.node('fpreview-pending');
-  const items = () => root.querySelectorAll('.fp-pending-item');
+  const items = () => [...root.querySelectorAll('.fp-pending-item')];
   const control = (item, action) =>
-    item.querySelectorAll('button').find(b => b.dataset.action === action);
+    [...item.querySelectorAll('button')].find(b => b.dataset.action === action);
   const actions = () => socket.sent.map(message => message.action);
   const asks = () => actions().filter(action => action === 'avit_writeback_list').length;
   const receive = event => socket.receive(event);
@@ -816,7 +815,7 @@ describe('Feature: the Workbench asks for, retries and reports kept reviews', ()
 
   it(
     'Scenario: Given kept reviews, when Retry update is pressed, then the retry carries the ' +
-      'same AWS profile and ServiceNow values a review set sends, the other kept reviews wait ' +
+      'same ServiceNow values a review set sends, the other kept reviews wait ' +
       'for it, and a review set can start beside it',
     async () => {
       const f = await workbench();
@@ -825,8 +824,7 @@ describe('Feature: the Workbench asks for, retries and reports kept reviews', ()
       const retry = f.socket.sent.at(-1);
       assert.equal(retry.action, 'retry_avit_writeback');
       assert.equal(retry.id, KEPT.id);
-      assert.equal(retry.awsProfile, 'fixture-profile');
-      assert.deepEqual(Object.keys(retry).sort(), ['action', 'awsProfile', 'id', 'servicenow']);
+      assert.deepEqual(Object.keys(retry).sort(), ['action', 'id', 'servicenow']);
       assert.equal(f.control(f.items()[1], 'retry').disabled, true);
       f.node('fpreview-avits').value = 'AVIT0000003';
       f.submit('fpreview-form');
@@ -834,7 +832,6 @@ describe('Feature: the Workbench asks for, retries and reports kept reviews', ()
       const run = f.socket.sent.find(message => message.action === 'run_avit_batch');
       assert.ok(run, 'the set starts while the retry runs');
       assert.equal(f.app.state.fpPending.retrying, KEPT.id);
-      assert.equal(retry.awsProfile, run.awsProfile);
       assert.deepEqual(retry.servicenow, run.servicenow);
     },
   );

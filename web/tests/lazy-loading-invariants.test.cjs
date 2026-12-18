@@ -122,7 +122,6 @@ const EXPORTS = {
     ['validateCredentials', 'function'],
     ['attachReview', 'function'],
     ['readParameters', 'function'],
-    ['readParameterStore', 'function'],
     ['fetchAvits', 'function'],
     ['resolveAvit', 'function'],
     ['avitsMarkdown', 'function'],

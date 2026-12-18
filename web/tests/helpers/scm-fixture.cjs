@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * A synthetic world of the five source providers for black-box source-manager tests.
+ * A synthetic world of the source providers for black-box source-manager tests.
  *
  * world(t, options) returns a source manager built with createSourceManagers over a fake fetch, DNS lookup, Git
  * and repository directory, plus the requests, Git runs and lookups it saw. Nothing reaches the network or the
@@ -24,6 +24,14 @@ const PUBLIC = '140.82.112.4';
 const FOREIGN = 'https://evil.example';
 const SERVER = 'https://bb.corp.example/bitbucket';
 const SELF_MANAGED = 'https://git.corp.example:8443/gitlab';
+const GHE_CLOUD = 'https://api.sample.ghe.com';
+const GHE_SERVER = 'https://github.corp.example/api/v3';
+/** Each GitHub API host of this world and the path its API sits under. */
+const GITHUB_APIS = Object.freeze({
+  'api.github.com': '',
+  'api.sample.ghe.com': '',
+  'github.corp.example': '/api/v3',
+});
 
 /**
  * One entry per way a user can connect; `expect` is written from the providers' documentation, not the code.
@@ -65,6 +73,44 @@ const SETUPS = Object.freeze([
       fullName: 'octocat/svc',
       webUrl: 'https://github.com/octocat/svc',
       cloneUrl: 'https://github.com/octocat/svc.git',
+    },
+  },
+  {
+    name: 'github-enterprise-cloud',
+    input: { provider: 'github-enterprise-cloud', token: TOKEN, baseUrl: GHE_CLOUD },
+    expect: {
+      label: 'GitHub Enterprise · sample.ghe.com · octocat',
+      account: 'octocat',
+      host: 'sample.ghe.com',
+      apiOrigin: 'https://api.sample.ghe.com',
+      gitOrigin: 'https://sample.ghe.com',
+      apiAuthorization: `Bearer ${TOKEN}`,
+      gitUser: 'x-access-token',
+      listPath: '/user/repos',
+      branchPaging: 'direct',
+      fullName: 'octocat/svc',
+      webUrl: 'https://sample.ghe.com/octocat/svc',
+      cloneUrl: 'https://sample.ghe.com/octocat/svc.git',
+    },
+  },
+  {
+    name: 'github-enterprise-server',
+    input: { provider: 'github-enterprise-server', token: TOKEN, baseUrl: GHE_SERVER },
+    expect: {
+      label: 'GitHub Enterprise · github.corp.example · octocat',
+      account: 'octocat',
+      host: 'github.corp.example',
+      apiOrigin: 'https://github.corp.example',
+      apiScope: '/api/v3/',
+      gitOrigin: 'https://github.corp.example',
+      apiAuthorization: `Bearer ${TOKEN}`,
+      gitUser: 'x-access-token',
+      listPath: '/api/v3/user/repos',
+      branchPaging: 'direct',
+      customHost: true,
+      fullName: 'octocat/svc',
+      webUrl: 'https://github.corp.example/octocat/svc',
+      cloneUrl: 'https://github.corp.example/octocat/svc.git',
     },
   },
   {
@@ -241,10 +287,14 @@ const gitlabProjects = [
 
 /** The provider's answer to a GET, or undefined when this world has none. */
 function respond(url, options = {}) {
-  const pathname = url.pathname;
   const query = url.searchParams;
   const page = Number(query.get('page') || 1);
-  if (url.host === 'api.github.com') {
+  const githubBase = Object.hasOwn(GITHUB_APIS, url.host) ? GITHUB_APIS[url.host] : undefined;
+  const pathname =
+    githubBase && url.pathname.startsWith(`${githubBase}/`)
+      ? url.pathname.slice(githubBase.length)
+      : url.pathname;
+  if (githubBase !== undefined) {
     if (pathname === '/user')
       return options.installation
         ? json({ message: 'Resource not accessible by integration' }, {}, 403)
@@ -451,6 +501,8 @@ module.exports = {
   FOREIGN,
   SERVER,
   SELF_MANAGED,
+  GHE_CLOUD,
+  GHE_SERVER,
   SETUPS,
   json,
   respond,

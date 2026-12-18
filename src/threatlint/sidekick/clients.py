@@ -97,15 +97,16 @@ def _http(
 class Ado:
     def __init__(self, organization: str):
         try:
-            pat, _source = ado_login.load(organization)
+            auth, _source, _secret = ado_login.authorization(organization)
         except ado_login.AdoLoginError as exc:
             raise SidekickError(str(exc)) from exc
-        if not pat:
+        if not auth:
             raise SidekickError(
-                f"No Azure DevOps PAT for {organization}. Run `threatlint ado login --organization {organization}`."
+                f"No Azure DevOps connection for {organization}. Connect it in Workbench → Settings → "
+                f"Integrations → Azure DevOps, or run `threatlint ado login --organization {organization}`."
             )
         self.organization = organization
-        self._auth = "Basic " + base64.b64encode(f":{pat}".encode()).decode()
+        self._auth = auth
 
     def _get(self, path: str, **query) -> tuple[dict, dict]:
         query["api-version"] = ADO_API
@@ -187,7 +188,7 @@ class ServiceNow:
 
     @classmethod
     def from_config(cls, profile: str | None = None) -> "ServiceNow":
-        instance = sn.saved_config().get("instance") or ""
+        instance = sn.saved_config(secret=False).get("instance") or ""
         if not instance:
             raise SidekickError("No ServiceNow instance is configured. Run `threatlint setup`.")
         client_id, client_secret = sn.resolve_credentials(profile)

@@ -15,7 +15,14 @@ for (const name of [
   'THREATLINT_GITHUB_API_URL',
 ])
   delete process.env[name];
-const { createGitHubApp, appJwt, configPath } = require('../lib/github-app.cjs');
+const {
+  createGitHubApp,
+  appJwt,
+  configPath,
+  installationFor,
+  installationAccountFor,
+  clearInstallationTokens,
+} = require('../lib/github-app.cjs');
 const { createWorkbench } = require('../server.js');
 
 const APP_ID = '1000001',
@@ -34,10 +41,16 @@ const CONFIG = {
 };
 const decode = part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 
-function fakeGitHub({ expiresAt = '2099-01-01T00:00:00Z', tokens = [TOKEN] } = {}) {
+function fakeGitHub({
+  expiresAt = '2099-01-01T00:00:00Z',
+  tokens = [TOKEN],
+  account = 'example-org',
+} = {}) {
   const calls = [];
   const fetch = async (url, init) => {
     calls.push({ url, init });
+    if (url.endsWith(`/app/installations/${INSTALLATION_ID}`))
+      return { ok: true, status: 200, json: async () => ({ account: { login: account } }) };
     if (url.endsWith('/access_tokens'))
       return {
         ok: true,
@@ -139,7 +152,7 @@ describe('GitHub App JWT and tokens', () => {
     });
     await assert.rejects(
       app.installationToken({ ...CONFIG, apiUrl: 'http://api.github.com' }),
-      /https/,
+      /HTTPS API URL/,
     );
     await assert.rejects(
       app.installationToken(CONFIG),
@@ -151,7 +164,125 @@ describe('GitHub App JWT and tokens', () => {
   });
 });
 
-describe('Workbench GitHub App settings and Sources', () => {
+describe('Feature: GitHub App API URLs follow the GitHub host rule and custom hosts are pinned', () => {
+  const ENDPOINTS = JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, '..', '..', 'tests', 'fixtures', 'github-endpoints.json'),
+      'utf8',
+    ),
+  );
+  const ROW = { appId: APP_ID, installationId: INSTALLATION_ID, baseUrl: '', privateKey: PEM };
+
+  it('Scenario: Given every refused API URL of the shared fixture, when a token is minted, then it is refused before any request', async () => {
+    const github = fakeGitHub();
+    const app = createGitHubApp({ fetch: github.fetch });
+    // Saved values are trimmed and a blank one means github.com, so those cases do not apply here.
+    const refused = ENDPOINTS.cases.filter(
+      item => item.expected === null && item.input && item.input === item.input.trim(),
+    );
+    for (const { input } of refused)
+      await assert.rejects(
+        app.installationToken({ ...CONFIG, apiUrl: input }),
+        /Configure a valid GitHub HTTPS API URL/,
+        input,
+      );
+    assert.deepEqual(github.calls, []);
+  });
+
+  it('Scenario: Given a saved connection whose PEM is a string, when its token is minted twice and then cleared, then it signs without a key file, caches, and mints again', async () => {
+    const github = fakeGitHub({ tokens: [`ghs_one${'a'.repeat(30)}`, `ghs_two${'b'.repeat(30)}`] });
+    const first = await installationFor(ROW, { fetchImpl: github.fetch });
+    assert.equal(first.token, `ghs_one${'a'.repeat(30)}`);
+    assert.equal((await installationFor(ROW, { fetchImpl: github.fetch })).token, first.token);
+    assert.equal(github.calls.length, 1);
+    const [, payload, signature] = github.calls[0].init.headers.Authorization.slice(7).split('.');
+    const [header] = github.calls[0].init.headers.Authorization.slice(7).split('.');
+    assert.equal(decode(payload).iss, APP_ID);
+    assert.ok(
+      crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(`${header}.${payload}`),
+        publicKey,
+        Buffer.from(signature, 'base64url'),
+      ),
+    );
+    clearInstallationTokens(ROW);
+    assert.equal(
+      (await installationFor(ROW, { fetchImpl: github.fetch })).token,
+      `ghs_two${'b'.repeat(30)}`,
+    );
+    await assert.rejects(
+      installationFor({ ...ROW, privateKey: '' }, { fetchImpl: github.fetch }),
+      /private key/,
+    );
+  });
+
+  for (const [login, expected] of [
+    ['second-org', 'second-org'],
+    ['https://evil.example/', ''],
+  ])
+    it(`Scenario: Given an installation on account ${JSON.stringify(login)}, when its account is asked twice and then cleared, then ${JSON.stringify(expected)} is answered from one request per mint`, async () => {
+      const github = fakeGitHub({ account: login });
+      const row = { ...ROW, installationId: INSTALLATION_ID };
+      assert.equal(await installationAccountFor(row, { fetchImpl: github.fetch }), expected);
+      assert.equal(await installationAccountFor(row, { fetchImpl: github.fetch }), expected);
+      assert.equal(github.calls.length, 1);
+      assert.match(github.calls[0].init.headers.Authorization, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+      clearInstallationTokens(row);
+      await installationAccountFor(row, { fetchImpl: github.fetch });
+      assert.equal(github.calls.length, 2);
+    });
+
+  for (const [address, allowPrivate, outcome] of [
+    ['140.82.112.4', false, 'allowed'],
+    ['10.0.0.5', true, 'allowed'],
+    ['10.0.0.5', false, 'private'],
+    ['127.0.0.1', true, 'refused'],
+    ['169.254.169.254', true, 'refused'],
+  ])
+    it(`Scenario: Given a GitHub Enterprise Server App resolving to ${address} with private networks ${allowPrivate ? 'allowed' : 'refused'}, when a token is minted, then it is ${outcome}`, async () => {
+      const github = fakeGitHub();
+      const lookups = [];
+      const lookup = async host => {
+        lookups.push({ host, fetched: github.calls.length });
+        return [{ address, family: 4 }];
+      };
+      const app = createGitHubApp({ fetch: github.fetch, lookup, allowPrivate });
+      const minting = app.installationToken({
+        ...CONFIG,
+        apiUrl: 'https://github.example.com/api/v3',
+      });
+      if (outcome === 'allowed') {
+        assert.equal((await minting).token, TOKEN);
+        assert.equal(
+          github.calls[0].url.startsWith('https://github.example.com/api/v3/app/'),
+          true,
+        );
+      } else {
+        await assert.rejects(minting, error =>
+          outcome === 'private'
+            ? error.status === 400 && /private network/.test(error.message)
+            : error.status === 502,
+        );
+        assert.deepEqual(github.calls, []);
+      }
+      assert.deepEqual(lookups, [{ host: 'github.example.com', fetched: 0 }]);
+    });
+
+  it('Scenario: Given a github.com or GHE.com App, when a token is minted, then no name is looked up', async () => {
+    for (const apiUrl of ['https://api.github.com', 'https://api.sample.ghe.com']) {
+      const github = fakeGitHub();
+      const lookup = async () => assert.fail('looked up a fixed GitHub host');
+      await createGitHubApp({ fetch: github.fetch, lookup }).installationToken({
+        ...CONFIG,
+        apiUrl,
+      });
+      assert.equal(new URL(github.calls[0].url).origin, apiUrl);
+    }
+  });
+});
+
+describe('Workbench Sources with the GitHub App the CLI saved', () => {
   let checkoutAttempts = 0,
     rejectedCheckouts = 0;
   const checkoutDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-checkout-fixture-'));
@@ -159,11 +290,10 @@ describe('Workbench GitHub App settings and Sources', () => {
   const github = fakeGitHub();
   const connected = [];
   before(async () => {
-    const threatlintCli = async args => {
-      if (args.join(' ') === 'ado status --json')
-        return { code: 0, stdout: 'No Azure DevOps PAT configured.\n', stderr: '' };
-      throw new Error(`unexpected ${args.join(' ')}`);
-    };
+    // `threatlint github login` saved the App: only the key path is in the file.
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify(CONFIG), { mode: 0o600 });
+    const threatlintCli = async args => ({ code: 1, stdout: '', stderr: `unexpected ${args[0]}` });
     const scm = {
       list: () =>
         connected
@@ -230,52 +360,6 @@ describe('Workbench GitHub App settings and Sources', () => {
     assert.ok(!/eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(text), 'no JWT in a response');
   };
 
-  it('starts unconfigured', async () => {
-    const { status, text } = await call('GET', '/api/github/settings');
-    assert.equal(status, 200);
-    assert.equal(JSON.parse(text).configured, false);
-  });
-
-  it('rejects a missing key file and an http API URL', async () => {
-    assert.equal(
-      (
-        await call('POST', '/api/github/settings', {
-          appId: APP_ID,
-          installationId: INSTALLATION_ID,
-          privateKeyFile: path.join(keyDir, 'missing.pem'),
-        })
-      ).status,
-      400,
-    );
-    assert.equal(
-      (await call('POST', '/api/github/settings', { ...CONFIG, apiUrl: 'http://api.github.com' }))
-        .status,
-      400,
-    );
-    assert.ok(!fs.existsSync(configPath()));
-  });
-
-  it('validates by minting a token, saves only the key path (0600), and never returns the key or token', async () => {
-    const saved = await call('POST', '/api/github/settings', CONFIG);
-    assert.equal(saved.status, 200, saved.text);
-    const body = JSON.parse(saved.text);
-    assert.equal(body.configured, true);
-    assert.equal(body.repositories, 3);
-    assertNoSecrets(saved.text);
-    const file = fs.readFileSync(configPath(), 'utf8');
-    assert.deepEqual(JSON.parse(file), CONFIG);
-    assert.ok(!file.includes('PRIVATE KEY'));
-    if (process.platform !== 'win32') assert.equal(fs.statSync(configPath()).mode & 0o777, 0o600);
-    assert.ok(
-      github.calls.some(
-        entry =>
-          entry.url.endsWith('/installation/repositories?per_page=1') &&
-          entry.init.headers.Authorization === `Bearer ${TOKEN}`,
-      ),
-    );
-    assertNoSecrets((await call('GET', '/api/github/settings')).text);
-  });
-
   it('connects Sources → GitHub with an installation token that never reaches the browser', async () => {
     const first = await call('GET', '/api/scm/connections');
     const second = await call('GET', '/api/scm/connections');
@@ -285,6 +369,7 @@ describe('Workbench GitHub App settings and Sources', () => {
       'connected once while the token is fresh',
     );
     assert.equal(connected[0].provider, 'github');
+    assert.equal(connected[0].tokenType, 'installation');
     assert.equal(connected[0].token, TOKEN);
     const [item] = JSON.parse(second.text);
     assert.equal(item.label, 'GitHub App · example-org');
@@ -339,7 +424,7 @@ describe('Workbench GitHub App settings and Sources', () => {
       github.calls.filter(item => item.url.endsWith('/access_tokens')).length,
       before + 1,
     );
-    assert.equal(JSON.parse((await call('GET', '/api/github/settings')).text).configured, true);
+    assert.ok(fs.existsSync(configPath()), 'reconnect keeps the saved App');
     assertNoSecrets(result.text);
     assert.equal(
       (await call('POST', '/api/scm/reconnect', { provider: 'azure-devops' })).status,
@@ -347,11 +432,13 @@ describe('Workbench GitHub App settings and Sources', () => {
     );
   });
 
-  it('removes the settings and the App connection', async () => {
-    const removed = await call('DELETE', '/api/github/settings');
-    assert.equal(JSON.parse(removed.text).configured, false);
-    assert.ok(!fs.existsSync(configPath()));
-    assert.ok(fs.existsSync(KEY_FILE), 'the key file is left in place');
+  it('Scenario: Given the CLI removed its App, when sources are listed, then the App connection is closed and the Workbench has no settings route for it', async () => {
+    fs.rmSync(configPath());
+    const listed = await call('GET', '/api/scm/connections');
+    assert.equal(listed.status, 200, listed.text);
     assert.equal(connected.filter(item => !item.closed).length, 0);
+    assert.ok(fs.existsSync(KEY_FILE), 'the key file is left in place');
+    for (const method of ['GET', 'POST', 'DELETE'])
+      assert.equal((await call(method, '/api/github/settings')).status, 404);
   });
 });

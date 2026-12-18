@@ -20,7 +20,7 @@ const { loadManagementPage } = require('./helpers/management.cjs');
 const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
 const ANALYST = { review: true, manageFindings: true, manageSettings: false };
 const VIEWER = { review: false, manageFindings: false, manageSettings: false };
-const CATEGORIES = ['general', 'integrations', 'scanners', 'access', 'aws'];
+const CATEGORIES = ['general', 'integrations', 'access'];
 const CREATED_BY_SCRIPT = ['management-source-role-notice', 'management-role-notice'];
 
 async function until(predicate, turns = 60) {
@@ -127,7 +127,13 @@ function page({
     child(document, document.body, 'section', { 'data-settings-panel': category });
   }
   child(document, document.body, 'button', { 'data-settings-category': 'billing' }, 'Billing');
-  for (const name of ['toast', 'navigate', 'settings-open', 'source-activated']) {
+  for (const name of [
+    'toast',
+    'navigate',
+    'settings-open',
+    'source-activated',
+    'integration-connected',
+  ]) {
     addListener(`threatlint:${name}`, event => events.push({ name, detail: plain(event.detail) }));
   }
   let ready;
@@ -165,9 +171,10 @@ function page({
     location: { replace: target => replaced.push(target) },
     FormData: class {
       constructor(form) {
-        this.entries = form
-          .querySelectorAll('input, select')
-          .map(input => [input.name, input.value]);
+        this.entries = [...form.querySelectorAll('input, select')].map(input => [
+          input.name,
+          input.value,
+        ]);
       }
 
       [Symbol.iterator]() {
@@ -185,16 +192,13 @@ function page({
   });
   const $ = id => document.getElementById(id);
   const panels = () =>
-    document
-      .querySelectorAll('[data-settings-panel]')
+    [...document.querySelectorAll('[data-settings-panel]')]
       .filter(panel => !panel.hidden)
       .map(panel => panel.dataset.settingsPanel);
   const since = count => requests.slice(count).map(request => request.url);
   const dispatch = (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail }));
   const buttons = (id, label) =>
-    $(id)
-      .querySelectorAll('button')
-      .filter(item => item.textContent === label);
+    [...$(id).querySelectorAll('button')].filter(item => item.textContent === label);
   return {
     document,
     $,
@@ -236,18 +240,25 @@ const connection = (id, kind = 'tracker', extra = {}) => ({
 });
 
 describe('Feature: settings sections pick one Settings category', () => {
+  const connections = ['/api/management/connections'];
+  // The aws and scanners pages, and every section of an integration they or the tracker cards
+  // held, now open Integrations.
   const cases = [
-    ['aws', 'aws', []],
-    ['integrations', 'integrations', ['/api/management/connections']],
-    ['github', 'integrations', ['/api/management/connections']],
+    ['aws', 'integrations', connections],
+    ['scanners', 'integrations', connections],
+    ['integrations', 'integrations', connections],
+    ['github', 'integrations', connections],
+    ['github-app', 'integrations', connections],
     ['access', 'access', ['/api/access']],
-    ['servicenow', 'scanners', []],
-    ['semgrep', 'scanners', []],
-    ['ado', 'scanners', []],
-    ['defectdojo', 'scanners', []],
-    ['sonarqube', 'scanners', []],
-    ['tracker-jira', 'scanners', []],
-    ['tracker-anything', 'scanners', []],
+    ['servicenow', 'integrations', connections],
+    ['semgrep', 'integrations', connections],
+    ['ado', 'integrations', connections],
+    ['defectdojo', 'integrations', connections],
+    ['sonarqube', 'integrations', connections],
+    ['jira', 'integrations', connections],
+    ['azure-devops', 'integrations', connections],
+    ['tracker-jira', 'integrations', connections],
+    ['tracker-anything', 'integrations', connections],
     ['model', 'general', []],
     [undefined, 'general', []],
     [null, 'general', []],
@@ -267,7 +278,7 @@ describe('Feature: settings sections pick one Settings category', () => {
         await settle(5);
         const label = String(section);
         assert.deepEqual(f.panels(), [category], label);
-        const items = f.nav.querySelectorAll('[data-settings-category]');
+        const items = [...f.nav.querySelectorAll('[data-settings-category]')];
         assert.deepEqual(
           items.filter(item => item.classList.contains('active')).map(item => item.textContent),
           [category],
@@ -293,8 +304,8 @@ describe('Feature: settings sections pick one Settings category', () => {
       const f = page();
       await f.ready();
       assert.deepEqual(f.panels(), ['general'], 'the boot shows general');
-      f.nav.querySelectorAll('[data-settings-category="scanners"]')[0].click();
-      assert.deepEqual(f.panels(), ['scanners']);
+      f.nav.querySelectorAll('[data-settings-category="integrations"]')[0].click();
+      assert.deepEqual(f.panels(), ['integrations']);
       f.document.querySelectorAll('[data-settings-category="billing"]')[0].click();
       assert.deepEqual(f.panels(), ['general']);
       const before = f.requests.length;
@@ -310,12 +321,12 @@ describe('Feature: settings sections pick one Settings category', () => {
     async () => {
       const f = page();
       await f.ready();
-      f.dispatch('threatlint:settings-section', { section: 'aws' });
+      f.dispatch('threatlint:settings-section', { section: 'access' });
       const [listener] = f.listeners.get('threatlint:settings-section');
-      for (const section of [42, {}, ['aws']]) {
+      for (const section of [42, {}, ['access']]) {
         // The script runs in its own realm, so its TypeError is matched by name.
         assert.throws(() => listener({ detail: { section } }), { name: 'TypeError' });
-        assert.deepEqual(f.panels(), ['aws']);
+        assert.deepEqual(f.panels(), ['access']);
       }
     },
   );
@@ -361,14 +372,12 @@ describe('Feature: the document events drive Management and Settings', () => {
       const cards = () => f.$('management-connections').querySelectorAll('article').length;
       const titles = () => f.$('management-findings').querySelectorAll('h3').length;
       await until(() => cards() === 2 && titles() === 2);
-      f.$('management-connection-kind').value = 'scm';
       f.$('management-search').value = 'beta';
       await settle(5);
-      assert.equal(cards(), 2, 'nothing renders again before access answers');
-      assert.equal(titles(), 2);
+      assert.equal(titles(), 2, 'nothing renders again before access answers');
       held.resolve();
-      await until(() => cards() === 1);
-      assert.equal(titles(), 1);
+      await until(() => titles() === 1);
+      assert.equal(cards(), 2);
       assert.match(f.$('management-findings').textContent, /BETA · beta issue/);
     },
   );
@@ -379,13 +388,14 @@ describe('Feature: the document events drive Management and Settings', () => {
     async () => {
       const f = page();
       await f.ready();
-      f.nav.querySelectorAll('[data-settings-category="aws"]')[0].click();
+      f.nav.querySelectorAll('[data-settings-category="integrations"]')[0].click();
+      await settle(5);
       for (const panel of f.document.querySelectorAll('[data-settings-panel]'))
         panel.hidden = false;
       let before = f.requests.length;
       f.dispatch('threatlint:view', { view: 'settings' });
-      assert.deepEqual(f.panels(), ['aws']);
-      assert.deepEqual(f.since(before), ['/api/access']);
+      assert.deepEqual(f.panels(), ['integrations']);
+      assert.deepEqual(f.since(before), ['/api/management/connections', '/api/access']);
       await settle(5);
       before = f.requests.length;
       f.dispatch('threatlint:view', { view: 'workbench' });
@@ -600,9 +610,9 @@ describe('Feature: access shapes the Sources entry, the role notices and the pul
         f.dispatch('threatlint:view', { view: 'settings' });
         await settle(5);
         for (const id of ['management-source-role-notice', 'management-role-notice']) {
-          const copies = f.document
-            .querySelectorAll('.management-role-notice')
-            .filter(item => item.id === id);
+          const copies = [...f.document.querySelectorAll('.management-role-notice')].filter(
+            item => item.id === id,
+          );
           assert.equal(copies.length, 1, id);
         }
       },
@@ -649,7 +659,7 @@ describe('Feature: organization members are listed, changed, removed and invited
     members,
     roles: ROLES,
   });
-  const rows = f => f.$('management-members').querySelectorAll('.management-member');
+  const rows = f => [...f.$('management-members').querySelectorAll('.management-member')];
   const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
 
   it(
@@ -686,7 +696,7 @@ describe('Feature: organization members are listed, changed, removed and invited
       assert.equal(f.$('management-members').children[0].textContent, 'Organization members (2)');
       const [active, blocked] = rows(f);
       assert.deepEqual(
-        active.querySelectorAll('button').map(item => item.textContent),
+        [...active.querySelectorAll('button')].map(item => item.textContent),
         ['Save role', 'Remove access'],
       );
       assert.equal(active.querySelector('select').getAttribute('aria-label'), 'Role for Bob');
@@ -696,7 +706,7 @@ describe('Feature: organization members are listed, changed, removed and invited
         ROLES,
       );
       assert.deepEqual(
-        blocked.querySelectorAll('button').map(item => item.textContent),
+        [...blocked.querySelectorAll('button')].map(item => item.textContent),
         ['Restore access'],
       );
       assert.match(blocked.textContent, /Access removed\. Restore access explicitly/);
@@ -807,16 +817,18 @@ describe('Feature: organization members are listed, changed, removed and invited
   const path = (item, action = '') => `${LIST}/${item.id}${action}`;
   function inviteForm(f) {
     const form = f.$('management-members').querySelector('.management-invite-member');
-    const [email] = form.querySelectorAll('input');
-    const [role] = form.querySelectorAll('select');
-    const [send] = form.querySelectorAll('button');
+    const [email] = [...form.querySelectorAll('input')];
+    const [role] = [...form.querySelectorAll('select')];
+    const [send] = [...form.querySelectorAll('button')];
     return { form, email, role, send };
   }
-  const pendingRows = f => f.$('management-members').querySelectorAll('.management-invitation');
+  const pendingRows = f => [
+    ...f.$('management-members').querySelectorAll('.management-invitation'),
+  ];
   const pendingNote = f =>
     f.$('management-members').querySelector('.management-invitations').querySelectorAll('p')[0];
-  const labels = row => row.querySelectorAll('button').map(item => item.textContent);
-  const lines = row => row.querySelectorAll('span').map(item => item.textContent);
+  const labels = row => [...row.querySelectorAll('button')].map(item => item.textContent);
+  const lines = row => [...row.querySelectorAll('span')].map(item => item.textContent);
 
   it(
     'Scenario: Given an administrator of a company, when access loads, then the invite form ' +
@@ -1207,7 +1219,7 @@ describe('Feature: organization members are listed, changed, removed and invited
   );
 });
 
-describe('Feature: saved connections are activated, tested, filtered, added and saved', () => {
+describe('Feature: Integrations rows connect, and saved connections are activated, tested and edited', () => {
   const tracker = connection('jira-1', 'tracker', { baseUrl: 'https://jira.example' });
   const scm = connection('gh-1', 'scm');
   const disabled = connection('gh-2', 'scm', { enabled: false });
@@ -1227,14 +1239,11 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
     f.dispatch('threatlint:settings-section', { section: 'integrations' });
     await until(() => f.$('management-connections').children.length > 0);
     const card = id =>
-      f
-        .$('management-connections')
-        .querySelectorAll('article')
-        .find(item => item.querySelector('strong').textContent === `${id} name`);
+      [...f.$('management-connections').querySelectorAll('article')].find(
+        item => item.querySelector('strong').textContent === `${id} name`,
+      );
     const action = (id, label) =>
-      card(id)
-        .querySelectorAll('button')
-        .find(item => item.textContent === label);
+      [...card(id).querySelectorAll('button')].find(item => item.textContent === label);
     return { f, card, action };
   }
 
@@ -1329,141 +1338,135 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
   );
 
   it(
-    'Scenario: Given the kind filter and the refresh button, when the kind changes or refresh ' +
-      'is clicked, then the list renders again for that kind or the connections reload; no ' +
-      'connection shows the empty state',
+    'Scenario: Given saved connections, when the Integrations render, then each group lists its ' +
+      'rows, a provider with enabled connections says Connected (counting only the enabled ' +
+      'ones) and offers Manage, which shows and hides all its connections, and one without ' +
+      'offers Connect',
     async () => {
       const { f } = await integrations();
-      f.$('management-connection-kind').value = 'scm';
-      f.$('management-connection-kind').dispatchEvent(new Event('change'));
+      const groups = [...f.$('management-connections').querySelectorAll('section')];
       assert.deepEqual(
-        f
-          .$('management-connections')
-          .querySelectorAll('strong')
-          .map(item => item.textContent),
-        ['gh-1 name', 'gh-2 name'],
-      );
-      const before = f.requests.length;
-      f.$('management-refresh-connections').click();
-      assert.deepEqual(f.since(before), ['/api/management/connections']);
-      await settle(5);
-      const empty = await integrations({ connections: [] });
-      assert.match(
-        empty.f.$('management-connections').textContent,
-        /^Connect the tools your teams use\./,
-      );
-    },
-  );
-
-  it(
-    'Scenario: Given a new connection, when the dialog opens, then GitHub App is offered under ' +
-      'Source control with the fallback providers; editing a saved one offers no GitHub App',
-    async () => {
-      const { f, action } = await integrations();
-      f.$('management-add-connection').click();
-      assert.equal(f.$('management-connection-dialog').open, true);
-      assert.equal(f.$('management-connection-title').textContent, 'Add a connection');
-      const groups = f.$('management-connection-provider').children;
-      assert.deepEqual(
-        groups.map(group => [group.label, group.children.map(item => item.value)]),
+        groups.map(group => [
+          group.querySelector('h3').textContent,
+          [...group.querySelectorAll('li')].map(item => item.dataset.integration),
+        ]),
         [
-          ['Issue trackers', ['jira', 'azure-boards', 'github-issues', 'defectdojo']],
-          ['Source control', ['github-app', 'github', 'azure-devops']],
+          [
+            'Issue trackers',
+            [
+              'azure-boards',
+              'jira',
+              'github-issues',
+              'defectdojo',
+              'defectdojo-tracker',
+              'servicenow',
+            ],
+          ],
+          [
+            'Source control',
+            [
+              'github',
+              'github-enterprise-cloud',
+              'github-enterprise-server',
+              'github-app',
+              'azure-devops',
+              'gitlab',
+              'bitbucket',
+            ],
+          ],
+          ['Scanning and code analysis', ['sonarqube', 'semgrep']],
         ],
       );
-      assert.equal(f.$('management-connection-provider').value, 'jira');
-      assert.equal(f.$('management-connection-token').required, true);
-      action('jira-1', 'Edit').click();
-      const values = f
-        .$('management-connection-provider')
-        .children.flatMap(group => group.children.map(item => item.value));
-      assert.equal(values.includes('github-app'), false);
-      assert.equal(f.$('management-connection-provider').disabled, true);
-    },
-  );
-
-  async function githubApp(routes) {
-    const { f } = await integrations({}, routes);
-    f.$('management-add-connection').click();
-    f.$('management-connection-provider').value = 'github-app';
-    f.$('management-connection-provider').dispatchEvent(new Event('change'));
-    return f;
-  }
-
-  it(
-    'Scenario: Given GitHub App chosen and the App not configured, when saved, then the dialog ' +
-      'closes and Settings opens at github without a reconnect',
-    async () => {
-      const f = await githubApp({ '/api/github/settings': () => response({ configured: false }) });
-      assert.equal(f.$('management-connection-name-row').hidden, true);
-      assert.equal(f.$('management-connection-token-row').hidden, true);
-      assert.equal(f.$('management-save-connection').textContent, 'Use or configure GitHub App');
-      const before = f.requests.length;
-      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
-      await until(() => f.events.length === 1);
-      assert.deepEqual(f.since(before), ['/api/github/settings']);
-      assert.deepEqual(f.events, [{ name: 'settings-open', detail: { section: 'github' } }]);
-      assert.equal(f.$('management-connection-dialog').open, false);
-    },
-  );
-
-  it(
-    'Scenario: Given GitHub App chosen and configured, when saved, then it reconnects, shows ' +
-      'Sources and announces the App connection; without a connected App it opens Settings',
-    async () => {
-      const app = [
-        { source: 'GitHub App', connected: false, id: 'stale' },
-        { source: 'GitHub App', id: 'app-1' },
+      const row = id =>
+        [...f.$('management-connections').querySelectorAll('li')].find(
+          item => item.dataset.integration === id,
+        );
+      const state = id => [
+        row(id).querySelector('.integration-status').textContent,
+        row(id).querySelector('.integration-row-actions button').textContent,
       ];
-      const f = await githubApp({
-        '/api/github/settings': () => response({ configured: true }),
-        '/api/scm/reconnect': () => response(app),
-      });
-      const before = f.requests.length;
-      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
-      await until(() => toasts(f).length === 1);
-      assert.deepEqual(plain(f.requests.slice(before)), [
-        { url: '/api/github/settings', method: 'GET' },
-        { url: '/api/scm/reconnect', method: 'POST', body: { provider: 'github' } },
-      ]);
-      assert.deepEqual(f.events, [
-        { name: 'navigate', detail: { view: 'sources' } },
-        { name: 'source-activated', detail: { connectionId: 'app-1' } },
-        {
-          name: 'toast',
-          detail: { message: 'Connected using the saved GitHub App.', error: false },
-        },
-      ]);
-      const none = await githubApp({
-        '/api/github/settings': () => response({ configured: true }),
-        '/api/scm/reconnect': () => response([{ source: 'GitHub App', connected: false }]),
-      });
-      none.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
-      await until(() => none.events.length === 1);
-      assert.deepEqual(none.events, [{ name: 'settings-open', detail: { section: 'github' } }]);
+      assert.deepEqual(state('jira'), ['Connected', 'Manage']);
+      // gh-2 is disabled: it is listed under the row but not counted.
+      assert.deepEqual(state('github'), ['Connected', 'Manage']);
+      assert.deepEqual(state('azure-boards'), ['Not connected', 'Connect']);
+      assert.deepEqual(state('servicenow'), ['Not connected', 'Connect']);
+      const details = row('github').querySelector('.integration-connections');
+      assert.equal(details.hidden, true);
+      assert.deepEqual(
+        [...details.querySelectorAll('strong')].map(item => item.textContent),
+        ['gh-1 name', 'gh-2 name'],
+      );
+      const manage = row('github').querySelector('.integration-row-actions button');
+      manage.click();
+      assert.equal(details.hidden, false);
+      assert.equal(manage.getAttribute('aria-expanded'), 'true');
+      manage.click();
+      assert.equal(details.hidden, true);
+      assert.equal(manage.getAttribute('aria-expanded'), 'false');
+      assert.equal(row('azure-boards').querySelector('.integration-connections'), null);
     },
   );
 
   it(
-    'Scenario: Given a new Jira connection, when saved, then the post carries the trimmed ' +
-      'fields and token, the dialog closes, connections reload and a success toast is sent; a ' +
-      'refused save shows its message',
+    'Scenario: Given the Jira row, when Connect is clicked, then the connection dialog opens ' +
+      'for Jira alone with its provider locked, named after it and requiring a token; Edit keeps ' +
+      'the saved provider locked',
+    async () => {
+      const { f, action } = await integrations({ connections: [scm] });
+      const connect = [...f.$('management-connections').querySelectorAll('li')]
+        .find(item => item.dataset.integration === 'jira')
+        .querySelector('.integration-row-actions button');
+      assert.equal(connect.textContent, 'Connect');
+      assert.equal(connect.getAttribute('aria-label'), 'Connect Jira');
+      connect.click();
+      assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-connection-title').textContent, 'Connect Jira Cloud');
+      assert.equal(f.$('management-save-connection').textContent, 'Connect');
+      const select = f.$('management-connection-provider');
+      assert.deepEqual(
+        select.children.map(group => [group.label, group.children.map(item => item.value)]),
+        [['Issue trackers', ['jira']]],
+      );
+      assert.equal(select.value, 'jira');
+      assert.equal(select.disabled, true);
+      assert.equal(f.$('management-connection-name').value, 'Jira Cloud');
+      assert.equal(f.$('management-connection-token').required, true);
+      action('gh-1', 'Edit').click();
+      assert.equal(f.$('management-connection-title').textContent, 'Edit gh-1 name');
+      assert.equal(f.$('management-save-connection').textContent, 'Save and reconnect');
+      assert.deepEqual(
+        select.children.map(group => [group.label, group.children.map(item => item.value)]),
+        [['Source control', ['github']]],
+      );
+      assert.equal(select.disabled, true);
+      assert.equal(f.$('management-connection-name').value, 'gh-1 name');
+    },
+  );
+
+  it(
+    'Scenario: Given a new Jira connection, when Connect is clicked, then the connect post ' +
+      'carries the trimmed fields and token, the dialog closes, the Jira row is connected and ' +
+      'shows the saved connection, and the toast names Jira; a refused connect keeps the dialog ' +
+      'open with the message and changes nothing',
     async () => {
       let refuse = false;
+      const saved = connection('jira-new', 'tracker', { name: 'Team Jira' });
       const { f } = await integrations(
-        {},
+        { connections: [] },
         {
-          '/api/management/connections': ({ init }) => {
-            if (init.method !== 'POST') return response({ connections: [tracker] });
-            return refuse
-              ? response({ error: 'Name taken.' }, { status: 409 })
-              : response({ ok: true });
-          },
+          '/api/management/connections/connect': () =>
+            refuse
+              ? response({ error: 'Azure Boards refused the token.' }, { status: 403 })
+              : response({ connection: saved, connections: [saved] }),
         },
       );
-      f.$('management-add-connection').click();
+      const row = id =>
+        [...f.$('management-connections').querySelectorAll('li')].find(
+          item => item.dataset.integration === id,
+        );
+      row('jira').querySelector('.integration-row-actions button').click();
       f.$('management-connection-name').value = '  Team Jira ';
-      const fields = f.$('management-connection-fields').querySelectorAll('input');
+      const fields = [...f.$('management-connection-fields').querySelectorAll('input')];
       assert.deepEqual(
         fields.map(input => [input.name, input.type, input.required]),
         [
@@ -1472,6 +1475,7 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
           ['project', 'text', true],
           ['issueType', 'text', true],
           ['closeTransitionId', 'text', false],
+          ['triageQuery', 'text', false],
         ],
       );
       for (const input of fields) input.value = ` ${input.name}-value `;
@@ -1479,34 +1483,54 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
       const before = f.requests.length;
       f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
       await until(() => toasts(f).length === 1);
-      assert.deepEqual(plain(f.requests[before]), {
-        url: '/api/management/connections',
-        method: 'POST',
-        body: {
-          name: 'Team Jira',
-          provider: 'jira',
-          kind: 'tracker',
-          enabled: true,
-          isDefault: false,
-          baseUrl: 'baseUrl-value',
-          username: 'username-value',
-          project: 'project-value',
-          issueType: 'issueType-value',
-          closeTransitionId: 'closeTransitionId-value',
-          token: 'secret-token',
+      assert.deepEqual(plain(f.requests.slice(before)), [
+        {
+          url: '/api/management/connections/connect',
+          method: 'POST',
+          body: {
+            name: 'Team Jira',
+            provider: 'jira',
+            kind: 'tracker',
+            enabled: true,
+            isDefault: false,
+            baseUrl: 'baseUrl-value',
+            username: 'username-value',
+            project: 'project-value',
+            issueType: 'issueType-value',
+            closeTransitionId: 'closeTransitionId-value',
+            triageQuery: 'triageQuery-value',
+            token: 'secret-token',
+          },
         },
-      });
-      assert.deepEqual(f.since(before + 1), ['/api/management/connections']);
+      ]);
       assert.equal(f.$('management-connection-dialog').open, false);
       assert.equal(f.$('management-connection-token').value, '');
-      assert.deepEqual(toasts(f), [{ message: 'Connection saved.', error: false }]);
+      assert.deepEqual(
+        f.events.filter(event => event.name === 'integration-connected'),
+        [{ name: 'integration-connected', detail: { integration: 'jira', connection: true } }],
+      );
+      assert.deepEqual(toasts(f), [{ message: 'Jira connected.', error: false }]);
+      assert.equal(row('jira').querySelector('.integration-status').textContent, 'Connected');
+      assert.equal(row('jira').querySelector('.integration-connections').hidden, false);
+      assert.equal(row('jira').querySelector('article strong').textContent, 'Team Jira');
+
       refuse = true;
-      f.$('management-add-connection').click();
+      row('azure-boards').querySelector('.integration-row-actions button').click();
+      f.$('management-connection-token').value = 'typed';
       f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
-      await until(() => f.$('management-connection-error').textContent === 'Name taken.');
+      await until(
+        () => f.$('management-connection-error').textContent === 'Azure Boards refused the token.',
+      );
       assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-connection-token').value, 'typed');
       assert.equal(f.$('management-save-connection').disabled, false);
       assert.equal(toasts(f).length, 1);
+      assert.deepEqual(
+        [...f.$('management-connections').querySelectorAll('li')]
+          .filter(item => item.querySelector('.integration-status').textContent !== 'Not connected')
+          .map(item => item.dataset.integration),
+        ['jira'],
+      );
     },
   );
 
@@ -1527,12 +1551,21 @@ describe('Feature: saved connections are activated, tested, filtered, added and 
   );
 
   it(
-    'Scenario: Given an analyst, when Add connection is clicked or the form is submitted, then ' +
-      'no dialog opens and nothing is posted',
+    'Scenario: Given an analyst, when a Connect button is clicked or the form is submitted, ' +
+      'then the buttons are disabled, no dialog opens and nothing is posted',
     async () => {
       const { f } = await integrations({ access: { role: 'analyst', permissions: ANALYST } });
-      f.$('management-add-connection').click();
+      const connect = [
+        ...f.$('management-connections').querySelectorAll('.integration-row-actions button'),
+      ];
+      assert.equal(connect.length, 14);
+      assert.equal(
+        connect.every(item => item.disabled),
+        true,
+      );
+      for (const item of connect) item.click();
       assert.equal(f.$('management-connection-dialog').open, undefined);
+      assert.equal(f.$('integration-connect-dialog').open, undefined);
       // A provider is chosen, so only the permission check stands between the submit and a post.
       f.$('management-connection-provider').value = 'jira';
       const before = f.requests.length;
@@ -1856,7 +1889,7 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
     const form = f.$('management-avit-form');
     const field = name => form.elements.namedItem(name);
     const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
-    const rows = () => f.$('management-avits').querySelectorAll('article');
+    const rows = () => [...f.$('management-avits').querySelectorAll('article')];
     const posts = () => f.requests.filter(request => request.url === ITEMS);
     return { f, form, field, submit, rows, posts };
   }
@@ -1998,7 +2031,7 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
       a.submit();
       assert.equal(a.f.$('management-avit-status').textContent, 'Loading AVITs from ServiceNow…');
       assert.equal(
-        a.form.querySelectorAll('input, select').every(input => input.disabled),
+        [...a.form.querySelectorAll('input, select')].every(input => input.disabled),
         true,
       );
       assert.equal(a.form.querySelector('[type="submit"]').disabled, true);
@@ -2014,7 +2047,7 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
       assert.equal(a.f.$('management-avit-status').textContent, 'AVIT refresh failed.');
       assert.equal(a.rows().length, 1);
       assert.equal(
-        a.form.querySelectorAll('input, select').some(input => input.disabled),
+        [...a.form.querySelectorAll('input, select')].some(input => input.disabled),
         false,
       );
       assert.equal(a.form.querySelector('[type="submit"]').disabled, false);
@@ -2329,10 +2362,9 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
     await f.ready();
     await until(() => f.$('management-count-total').textContent === String(list.length));
     const ids = () =>
-      f
-        .$('management-findings')
-        .querySelectorAll('h3')
-        .map(title => title.textContent.split(' · ')[0]);
+      [...f.$('management-findings').querySelectorAll('h3')].map(
+        title => title.textContent.split(' · ')[0],
+      );
     const filter = (id, value, event) => {
       f.$(id).value = value;
       f.$(id).dispatchEvent(new Event(event));
@@ -2349,7 +2381,7 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
       assert.equal(f.$('management-count-open').textContent, '3');
       assert.equal(f.$('management-count-fp').textContent, '1');
       assert.deepEqual(ids(), ['OPEN-1', 'DONE-2', 'FP-3', 'RES-4', 'OFF-5', 'SNOW-6']);
-      const rows = f.$('management-findings').querySelectorAll('article');
+      const rows = [...f.$('management-findings').querySelectorAll('article')];
       assert.equal(
         rows[0].querySelector('p').textContent,
         'Team Jira · Jira Cloud · F-9 · Created by Threatlint',
@@ -2408,10 +2440,9 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
         finding(`SEV-${index}`, { severity }),
       );
       const { f } = await inbox(list);
-      const badges = f
-        .$('management-findings')
-        .querySelectorAll('article')
-        .map(row => row.querySelector('.management-severity'));
+      const badges = [...f.$('management-findings').querySelectorAll('article')].map(row =>
+        row.querySelector('.management-severity'),
+      );
       assert.deepEqual(
         badges.map(badge => [badge.textContent, badge.className]),
         SEVERITY_BADGES,

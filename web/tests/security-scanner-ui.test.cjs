@@ -169,19 +169,16 @@ test('unsupported local writer shows a useful manual diff without an Apply butto
   await settle();
   app.nodes.get('security-scan-form').dispatchEvent(new Event('submit', { cancelable: true }));
   await settle();
-  app.nodes
-    .get('security-findings')
-    .querySelectorAll('button')
+  [...app.nodes.get('security-findings').querySelectorAll('button')]
     .find(button => button.textContent === 'Review suggested change')
     .dispatchEvent(new Event('click'));
   await settle();
   assert.match(app.nodes.get('security-findings').textContent, /DEBUG = False/);
   assert.match(app.nodes.get('security-findings').textContent, /apply the reviewed diff manually/);
   assert.equal(
-    app.nodes
-      .get('security-findings')
-      .querySelectorAll('button')
-      .some(button => button.textContent.includes('Apply this change')),
+    [...app.nodes.get('security-findings').querySelectorAll('button')].some(button =>
+      button.textContent.includes('Apply this change'),
+    ),
     false,
   );
 });

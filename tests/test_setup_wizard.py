@@ -52,6 +52,9 @@ def test_check_lists_every_missing_credential_with_its_fix(monkeypatch, tmp_path
         and "threatlint ado login" in out
         and "threatlint semgrep login" in out
     )
+    # Each fix names the integration's row on the Workbench's one Integrations page.
+    for row in ("ServiceNow AVR", "Azure DevOps", "Semgrep AppSec Platform"):
+        assert f"Workbench → Settings → Integrations → {row}" in out
 
 
 def test_check_passes_and_never_prints_values(monkeypatch, tmp_path, capsys):

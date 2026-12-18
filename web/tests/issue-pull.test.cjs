@@ -388,7 +388,7 @@ test('ServiceNow automatically uses profile settings, stores a tokenless v2 desc
   const connectionId = first.body.findings[0].connectionId,
     filename = path.join(f.directory, 'integration-management.json');
   const saved = JSON.parse(fs.readFileSync(filename));
-  assert.equal(saved.version, 2);
+  assert.equal(saved.version, 3);
   assert.equal(saved.connections[0].credentialSource, 'servicenow-settings');
   assert.equal(Object.hasOwn(saved.connections[0], 'encryptedToken'), false);
   assert.equal(Object.hasOwn(saved.connections[0], 'token'), false);
@@ -423,27 +423,26 @@ test('ServiceNow automatically uses profile settings, stores a tokenless v2 desc
   assert.equal((await f.call('/findings')).body.findings.length, 2);
 });
 
-test('registry keeps ordinary encrypted connections v1 and rejects invalid or incompatible ServiceNow descriptors without rewriting', t => {
+test('registry saves version 3, previews ServiceNow without writing, and rejects invalid or incompatible ServiceNow descriptors without rewriting', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-pull-version-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const store = createManagementStore(directory);
   store.upsert(github);
   store.save();
   const file = path.join(directory, 'integration-management.json');
-  assert.equal(JSON.parse(fs.readFileSync(file)).version, 1);
+  assert.equal(JSON.parse(fs.readFileSync(file)).version, 3);
   assert.equal(fs.readFileSync(file, 'utf8').includes(github.token), false);
   const restored = createManagementStore(directory);
   assert.equal(restored.connection(restored.listConnections()[0].id).token, github.token);
   const preview = restored.serviceNowConnection('https://qa.service-now.com', { create: false });
-  assert.equal(restored.state.version, 1);
   assert.equal(restored.state.connections.length, 1);
   restored.serviceNowConnection(preview.instance);
   restored.save();
   const valid = JSON.parse(fs.readFileSync(file));
-  assert.equal(valid.version, 2);
+  assert.equal(valid.version, 3);
   for (const value of [
     { ...valid, version: 1 },
-    { ...valid, version: 3 },
+    { ...valid, version: 4 },
     {
       ...valid,
       connections: valid.connections.map(item =>
@@ -572,6 +571,12 @@ test('the actual desktop server pulls ServiceNow using its existing isolated Set
       ).status,
       200,
     );
+    // Saving the settings first proved the credentials with one token request.
+    assert.deepEqual(
+      requests.map(row => [row.method, new URL(row.url).pathname]),
+      [['POST', '/oauth_token.do']],
+    );
+    requests.length = 0;
     const sources = await call('/api/management/issue-sources');
     assert.equal(sources.status, 200);
     assert.equal(sources.body.sources[0].available, true);

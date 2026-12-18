@@ -206,7 +206,7 @@
     return state.orgs.length
       ? null
       : note(
-          'No Azure DevOps organizations are configured. Add "adoOrganizations": ["org-a", "org-b"] to ~/.threatlint/org.json, or set THREATLINT_ADO_ORGANIZATIONS, and save a PAT for each in Settings → Azure DevOps.',
+          'No Azure DevOps organizations are configured. Add "adoOrganizations": ["org-a", "org-b"] to ~/.threatlint/org.json, or set THREATLINT_ADO_ORGANIZATIONS, and connect each organization in Settings → Integrations → Azure DevOps.',
           true,
         );
   }

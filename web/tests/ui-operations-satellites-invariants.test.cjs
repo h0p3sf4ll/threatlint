@@ -1,15 +1,17 @@
 'use strict';
 
 // Characterization tests for the scripts around the Sources and Runtime pages: review-source.js,
-// two-shell.js, aws-parameters.js, codex-login.js, security-platform.js, scanners.js (with scanner-run.js, the
-// view of a DefectDojo or SonarQube review set) and scan-import.js, plus the order index.html
-// loads them in. Each runs the real web/public file against the fake DOM.
+// two-shell.js, codex-login.js, security-platform.js, scanners.js (with scanner-run.js, the view
+// of a DefectDojo or SonarQube review set) and scan-import.js, plus the order index.html loads them
+// and aws-sign-in.js in (aws-sign-in-ui.test.cjs covers its behaviour). Each runs the real
+// web/public file against the fake DOM.
 
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
 const {
   DetailEvent,
   FakeElement,
+  FakeNodeList,
   createDocument,
   createStorage,
   idsFromIndexHtml,
@@ -21,7 +23,6 @@ const {
   settle,
 } = require('./helpers/dom.cjs');
 const { router } = require('./helpers/ui-router.cjs');
-const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
 
@@ -132,7 +133,7 @@ describe("Feature: index.html loads the unit's scripts as deferred same-origin f
         '/runtime-scan.js',
         '/operations.js',
         '/review-source.js',
-        '/aws-parameters.js',
+        '/aws-sign-in.js',
         '/codex-login.js',
         '/scan-import.js',
         '/scanners.js',
@@ -218,8 +219,8 @@ async function openPicker(route) {
   document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
   root.querySelector('.review-source-toggle').click();
   await settle(4);
-  const [repositoryList, branchList] = root.querySelectorAll('.review-source-list');
-  const labels = list => list.querySelectorAll('strong').map(label => label.textContent);
+  const [repositoryList, branchList] = [...root.querySelectorAll('.review-source-list')];
+  const labels = list => [...list.querySelectorAll('strong')].map(label => label.textContent);
   const choose = label => {
     const row = repositoryList.children.find(
       item => item.querySelector('strong').textContent === label,
@@ -308,9 +309,9 @@ describe('Feature: the in-page repository picker keeps only the latest answer', 
       ]);
       picker.choose('api');
       await settle(2);
-      const more = picker.root
-        .querySelectorAll('button')
-        .find(item => item.textContent === 'Load more repositories');
+      const more = [...picker.root.querySelectorAll('button')].find(
+        item => item.textContent === 'Load more repositories',
+      );
       assert.equal(more.hidden, false);
       more.click();
       await settle(4);
@@ -332,7 +333,10 @@ function twoShellPage({ route, profile, sources, timers } = {}) {
   document.querySelectorAll = selector => {
     const suffix = ':not(:disabled)';
     if (!selector.endsWith(suffix)) return query(selector);
-    return query(selector.slice(0, -suffix.length)).filter(element => !element.disabled);
+    const enabled = [...query(selector.slice(0, -suffix.length))].filter(
+      element => !element.disabled,
+    );
+    return new FakeNodeList(enabled);
   };
   const radios = {};
   for (const [name, values] of [
@@ -458,7 +462,7 @@ describe('Feature: the *-Shell fleet scan', () => {
       const page = fleetPage();
       page.open();
       await settle(6);
-      const inputs = page.node('twoshell-sources').querySelectorAll('input');
+      const inputs = [...page.node('twoshell-sources').querySelectorAll('input')];
       assert.deepEqual(
         inputs.map(input => [input.value, input.disabled]),
         [
@@ -467,10 +471,9 @@ describe('Feature: the *-Shell fleet scan', () => {
           ['', true],
         ],
       );
-      const labels = page
-        .node('twoshell-sources')
-        .querySelectorAll('strong')
-        .map(item => item.textContent);
+      const labels = [...page.node('twoshell-sources').querySelectorAll('strong')].map(
+        item => item.textContent,
+      );
       assert.deepEqual(labels, ['Work GitHub', 'dc', 'Old GitLab']);
     },
   );
@@ -825,10 +828,9 @@ async function xshellPicker(extra) {
     page.node('twoshell-picker-source').dispatchEvent(new Event('change'));
   };
   const listed = () =>
-    page
-      .node('twoshell-repositories')
-      .querySelectorAll('strong')
-      .map(item => item.textContent);
+    [...page.node('twoshell-repositories').querySelectorAll('strong')].map(
+      item => item.textContent,
+    );
   const asked = () =>
     page.requests
       .filter(request => request.url.includes('/repositories?'))
@@ -945,9 +947,9 @@ describe("Feature: the *-Shell picker's repository pages", () => {
 
 /** Unticks the *-Shell source `id` in the source list, as a click on its box does. */
 function untickSource(page, id) {
-  const box = page.document
-    .querySelectorAll('#twoshell-sources input[type=checkbox]')
-    .find(input => input.value === id);
+  const box = [...page.document.querySelectorAll('#twoshell-sources input[type=checkbox]')].find(
+    input => input.value === id,
+  );
   box.checked = false;
   box.dispatchEvent(new Event('change'));
 }
@@ -1030,174 +1032,6 @@ describe('Feature: the *-Shell picker lists nothing once its last ticked source 
       await settle(4);
       assert.deepEqual(picker.listed(), ['alpha/one']);
       assert.deepEqual(picker.asked(), ['c-a/repositories?page=1']);
-    },
-  );
-});
-
-// --- AWS parameters
-
-function awsPage(
-  ready,
-  hash,
-  { route, timers, settings = { available: false, state: 'idle' } } = {},
-) {
-  const document = createDocument({ ids: IDS });
-  const { requests, fetch } = recorder(
-    route || router([['/api/aws/settings', response(settings)]]),
-  );
-  const script = loadWithKernel('aws-parameters.js', {
-    document,
-    window: { ThreatlintProfile: { ready, fetch } },
-    fetch: unbound,
-    URL,
-    CustomEvent: DetailEvent,
-    location: { hash },
-    ...(timers ? timers.globals : fakeTimers()),
-  });
-  const view = () =>
-    document.dispatchEvent(new DetailEvent('threatlint:view', { detail: { view: 'settings' } }));
-  return { document, requests, script, view, node: id => document.getElementById(id) };
-}
-
-describe('Feature: AWS parameter loading waits for the profile', () => {
-  it(
-    'Scenario: Given a pending profile and the Settings view, when the profile becomes ready, ' +
-      'then the settings are read once through the profile-bound fetch',
-    async () => {
-      const ready = deferred();
-      const page = awsPage(ready.promise, '#settings');
-      page.view();
-      await settle(4);
-      assert.deepEqual(page.requests, [], 'nothing is requested before the profile is ready');
-      ready.resolve();
-      await settle(4);
-      assert.deepEqual(
-        page.requests.map(request => [request.method, request.url]),
-        [['GET', '/api/aws/settings']],
-      );
-      assert.equal(
-        page.node('aws-error').textContent,
-        'Use Threatlint Desktop for local AWS browser sign-in.',
-      );
-    },
-  );
-
-  it(
-    'Scenario: Given a profile whose readiness fails, when Settings is opened, ' +
-      'then the AWS section never requests anything',
-    async () => {
-      const ready = deferred();
-      const page = awsPage(ready.promise, '#settings');
-      ready.reject(new Error('identity unavailable'));
-      await settle(4);
-      page.view();
-      await settle(4);
-      assert.deepEqual(page.requests, []);
-    },
-  );
-});
-
-describe('Feature: AWS sign-in polls its state', () => {
-  it(
-    "Scenario: Defect, pinned as it is today: Given a parameter load, when the local 'loading' " +
-      'state is shown, then a GET /api/aws/login is scheduled 1500 ms out while the load POST ' +
-      'is still in flight',
-    async () => {
-      const timers = recordingTimers();
-      const load = deferred();
-      const settings = {
-        available: true,
-        cliAvailable: true,
-        state: 'idle',
-        settings: { profile: 'dev', region: 'eu-west-1', autoLoad: false, parameters: {} },
-        fields: [],
-      };
-      const page = awsPage(Promise.resolve(), '#settings', {
-        timers,
-        route: router([
-          ['/api/aws/settings', response(settings)],
-          ['/api/aws/parameters/load', () => load.promise],
-          ['/api/aws/login', response({ state: 'idle', message: '' })],
-        ]),
-      });
-      await settle(4);
-      assert.equal(page.node('aws-load').disabled, false);
-      page.node('aws-load').click();
-      await settle(4);
-      assert.deepEqual(
-        page.requests.map(request => [request.method, request.url]),
-        [
-          ['GET', '/api/aws/settings'],
-          ['PUT', '/api/aws/settings'],
-          ['POST', '/api/aws/parameters/load'],
-        ],
-      );
-      assert.deepEqual(timers.list(), ['timeout 1500']);
-      timers.fire();
-      await settle(2);
-      assert.deepEqual(page.requests.at(-1).url, '/api/aws/login');
-      assert.equal(page.requests.at(-1).method, 'GET');
-    },
-  );
-});
-
-describe('Feature: the manual AWS sign-in link shows the verification URL', () => {
-  async function signIn(verificationUrl) {
-    const settings = {
-      available: false,
-      state: 'idle',
-      ...(verificationUrl && { verificationUrl }),
-    };
-    const page = awsPage(Promise.resolve(), '#settings', { settings });
-    page.view();
-    await settle(6);
-    return {
-      shown: !page.node('aws-manual-sign-in').hidden,
-      link: page.node('aws-verification-url'),
-    };
-  }
-
-  it(
-    'Scenario: Given a status with an AWS device verification URL, when it renders, then the ' +
-      'manual sign-in shows and links that URL',
-    async () => {
-      const url = 'https://acme.awsapps.com/start/#/device?user_code=ABCD-EFGH';
-      const { shown, link } = await signIn(url);
-      assert.equal(shown, true);
-      assert.equal(link.getAttribute('href'), url);
-    },
-  );
-
-  it(
-    'Scenario: Given a status with no verification URL, when it renders, then the manual ' +
-      'sign-in is hidden and the link has no href',
-    async () => {
-      const { shown, link } = await signIn('');
-      assert.equal(shown, false);
-      assert.equal(link.hasAttribute('href'), false);
-    },
-  );
-
-  it(
-    'Scenario: Given a status whose verification URL is javascript:alert(1), when it renders, ' +
-      'then the manual sign-in is hidden and the link has no href',
-    async () => {
-      const { shown, link } = await signIn('javascript:alert(1)');
-      assert.equal(shown, false);
-      assert.equal(link.hasAttribute('href'), false);
-    },
-  );
-
-  it(
-    'Scenario: Given every row of the hostile-URL table as the verification URL, when it ' +
-      'renders, then the manual sign-in shows exactly for the rows the https column accepts, ' +
-      'linking that normalized href, and is hidden with no href otherwise',
-    async () => {
-      for (const row of rowsFor('https')) {
-        const { shown, link } = await signIn(row.value);
-        assert.equal(shown, Boolean(row.https), row.name);
-        assert.equal(link.getAttribute('href'), row.https || null, row.name);
-      }
     },
   );
 });
@@ -2377,20 +2211,18 @@ describe('Feature: scan-import jobs are labelled by their source', () => {
     return page;
   };
   const viewButton = (page, title) =>
-    page
-      .node('scanimport-history')
-      .querySelectorAll('button')
-      .find(item => item.getAttribute('aria-label') === `View import ${title}`);
+    [...page.node('scanimport-history').querySelectorAll('button')].find(
+      item => item.getAttribute('aria-label') === `View import ${title}`,
+    );
 
   it(
     'Scenario: Given imports from generic and codesonar, when the history and each job are ' +
       'shown, then they read the catalogue labels "Scanner PDF" and "CodeSonar"',
     async () => {
       const page = await labelsPage();
-      const meta = page
-        .node('scanimport-history')
-        .querySelectorAll('p')
-        .map(item => item.textContent.split(' · ')[0]);
+      const meta = [...page.node('scanimport-history').querySelectorAll('p')].map(
+        item => item.textContent.split(' · ')[0],
+      );
       assert.deepEqual(meta, ['Scanner PDF', 'CodeSonar']);
       const eyebrows = [];
       for (const job of jobs) {
@@ -3099,12 +2931,7 @@ describe('Feature: the upload of a finished import to its ServiceNow record is s
       await settle(8);
       const rows = page.node('scanimport-history').children;
       assert.deepEqual(
-        rows.map(row =>
-          row
-            .querySelectorAll('p')
-            .map(line => line.textContent)
-            .slice(1),
-        ),
+        rows.map(row => [...row.querySelectorAll('p')].map(line => line.textContent).slice(1)),
         [
           [`Uploaded to ${RECORD}.`],
           ['Not uploaded to SCTASK0012345. View the result for the reason and to retry.'],

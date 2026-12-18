@@ -13,9 +13,14 @@ saved for its own organization, falling back to an `az login` token for an organ
 
 The PAT is validated against the organization before it is saved. It is kept in the OS credential
 store when the optional `keyring` package is installed (macOS Keychain, Windows Credential Manager,
-Secret Service on Linux), otherwise in ~/.threatlint/ado.json (%USERPROFILE%\\.threatlint\\ado.json on
-Windows) readable only by the current user. Without a configured service account, THREATLINT_ADO_PAT,
-AZURE_DEVOPS_EXT_PAT, and SYSTEM_ACCESSTOKEN take precedence over saved personal PATs.
+Secret Service on Linux), otherwise sealed (kernel/secret_box.py, encryptedPat) in ~/.threatlint/ado.json
+(%USERPROFILE%\\.threatlint\\ado.json on Windows) readable only by the current user. A plaintext PAT an older
+build saved is still read and is sealed by the next write or `threatlint setup --seal-secrets`. Without a
+configured service account, THREATLINT_ADO_PAT, AZURE_DEVOPS_EXT_PAT, and SYSTEM_ACCESSTOKEN take precedence
+over saved personal PATs.
+
+authorization() is the one place an Azure DevOps Authorization header is built. A Workbench run hands this
+process its connections (scm/handoff.py); while it does, only the handed row for an organization is used.
 """
 
 from __future__ import annotations
@@ -28,7 +33,8 @@ import urllib.error
 from pathlib import Path
 
 from threatlint import org_config, parameter_store
-from threatlint.kernel import secret_store, transport
+from threatlint.kernel import keyed_store, secret_box, secret_store, transport
+from threatlint.scm import handoff
 from threatlint.ado_payloads import (
     AdoLoginError,
     _ORG,
@@ -40,6 +46,7 @@ from threatlint.ado_payloads import (
 
 ENV_NAMES = ("THREATLINT_ADO_PAT", "AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN")
 KEYRING_SERVICE = "threatlint-azure-devops"
+STORE = "ado"
 SERVICE_ACCOUNT_SOURCE = "AWS Parameter Store (service account)"
 PAT_HELP = (
     "Create a PAT at https://dev.azure.com/<organization>/_usersSettings/tokens with scope Code: Read "
@@ -96,9 +103,40 @@ def _read_store() -> dict[str, dict]:
     return store_records(data)
 
 
+def _sealing(key: str, record: dict) -> dict:
+    organization = record.get("organization")
+    return {
+        "store": STORE,
+        "record_key": key,
+        "context": [("organization", organization if isinstance(organization, str) else None)],
+        "directory": store_path().parent,
+    }
+
+
+def _seal_records(records: dict[str, dict]) -> tuple[dict[str, dict], int]:
+    return keyed_store.seal_records(
+        records,
+        "pat",
+        secret_box.sealed_field("pat"),
+        lambda key, record, plain: secret_box.seal_into(
+            record, "pat", plain, **_sealing(key, record)
+        ),
+    )
+
+
 def _write_store(records: dict[str, dict]) -> None:
-    # Owner-only permissions; on Windows the user profile ACL already limits access.
-    secret_store.write_private_json(store_path(), store_payload(records))
+    """Writers always seal; owner-only permissions (on Windows the user profile ACL already limits access)."""
+    secret_store.write_private_json(store_path(), store_payload(_seal_records(records)[0]))
+
+
+def seal_saved() -> int:
+    """Seal the plaintext PATs an older build saved in ado.json; the number sealed."""
+    records = _read_store()
+    if not keyed_store.has_plaintext(records, "pat"):
+        return 0
+    sealed, count = _seal_records(records)
+    secret_store.write_private_json(store_path(), store_payload(sealed))
+    return count
 
 
 def save(organization: str, pat: str) -> str:
@@ -117,7 +155,15 @@ def save(organization: str, pat: str) -> str:
     return "the OS credential store" if keyring else str(store_path())
 
 
-def _secret(record: dict) -> tuple[str, str]:
+def _has_secret(record: dict) -> bool:
+    """A PAT is saved for the record: in the keyring, sealed or in plaintext (never decrypts)."""
+    return record.get("storage") == "keyring" or any(
+        isinstance(record.get(name), str) and record.get(name)
+        for name in (secret_box.sealed_field("pat"), "pat")
+    )
+
+
+def _secret(record: dict, key: str = "") -> tuple[str, str]:
     if record.get("storage") == "keyring":
         keyring = _keyring()
         pat = (
@@ -126,11 +172,27 @@ def _secret(record: dict) -> tuple[str, str]:
             else None
         )
         return (pat, "OS credential store") if pat else ("", "")
-    return (record.get("pat", ""), str(store_path())) if record.get("pat") else ("", "")
+    try:
+        pat = secret_box.read_secret(record, "pat", **_sealing(key, record))
+    except secret_box.SecretBoxError as exc:
+        raise AdoLoginError(str(exc)) from None
+    return (pat, str(store_path())) if pat else ("", "")
+
+
+def _handed_organizations() -> list[str]:
+    try:
+        rows = handoff.connections()
+    except handoff.HandoffError as exc:
+        raise AdoLoginError(str(exc)) from None
+    return [row.organization for row in rows if row.provider == "azure-devops"]
 
 
 def organizations() -> list[str]:
-    """Organizations served by the configured credential source; never resolves a secret."""
+    """Organizations served by the configured credential source; never resolves a secret.
+
+    With a Workbench hand-off, the organizations it handed this process."""
+    if handoff.active():
+        return _handed_organizations()
     shared = service_account_config()
     if shared["parameter"]:
         return shared["organizations"]
@@ -229,7 +291,7 @@ def public_status() -> dict:
             "OS credential store"
             if record.get("storage") == "keyring"
             else str(store_path())
-            if record.get("pat")
+            if _has_secret(record)
             else ""
         )
         if source:
@@ -280,9 +342,33 @@ def load(organization: str = "", profile: str | None = None) -> tuple[str, str]:
             return os.environ[name], name
     records = _read_store()
     if organization:
-        record = records.get(organization.lower())
-        return _secret(record) if record else ("", "")
-    return next((found for found in map(_secret, records.values()) if found[0]), ("", ""))
+        key = organization.lower()
+        return _secret(records[key], key) if key in records else ("", "")
+    return next(
+        (found for found in (_secret(record, key) for key, record in records.items()) if found[0]),
+        ("", ""),
+    )
+
+
+def authorization(
+    organization: str, profile: str | None = None, *, write: bool = False
+) -> tuple[str, str, str]:
+    """(Authorization header, source, secret) for one organization; ('', '', '') when none is configured.
+
+    The one place an Azure DevOps header is built. With a Workbench hand-off only its row for the
+    organization is used: Basic for a PAT, Bearer for a Microsoft Entra access token. Without one, write
+    (a fix PR) uses only the Parameter Store service account, never a personal PAT; a read uses load().
+    The secret is returned so a caller can refuse content that contains it."""
+    if handoff.active():
+        try:
+            row = handoff.find("azure-devops", organization=organization)
+        except handoff.HandoffError as exc:
+            raise AdoLoginError(str(exc)) from None
+        return (handoff.ado_authorization(row), handoff.SOURCE, row.token) if row else ("", "", "")
+    pat, source = (
+        service_account_pat(organization, profile) if write else load(organization, profile)
+    )
+    return (handoff.basic(pat), source, pat) if pat else ("", "", "")
 
 
 def logout(organization: str = "") -> bool:
@@ -371,9 +457,10 @@ def add_ado_parser(sub) -> None:
         default=None,
         help="AWS region containing the parameter (or configured awsRegion)",
     )
-    # The Workbench reads a saved PAT over a pipe to open its source connection; not for interactive use.
+    # The Workbench's one-time import reads a saved PAT over a pipe; not for interactive use.
     token = actions.add_parser(
-        "token", help="Print a saved PAT to a pipe (for the Workbench; refuses a terminal)"
+        "token",
+        help="Print a saved PAT to a pipe (for the Workbench's one-time import; refuses a terminal)",
     )
     token.add_argument("--organization", required=True)
     token.add_argument("--aws-profile", default=None)

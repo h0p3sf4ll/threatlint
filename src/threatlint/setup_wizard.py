@@ -3,11 +3,15 @@
 Steps 2-4 are required for `/fp-review <AVIT>` and the Workbench batch; each is skipped when it is already
 configured, and can be re-run on its own. `threatlint setup --check` reports what is missing without prompting.
   1. AWS IAM Identity Center sign-in in a private browser window   (threatlint aws login)
-  2. ServiceNow instance URL and OAuth client, saved for the CLI and Workbench (~/.threatlint/servicenow.json)
+  2. ServiceNow AVR instance URL and OAuth client, saved for the CLI and Workbench ($THREATLINT_HOME/servicenow.json)
   3. Azure DevOps service account from Parameter Store, or local PAT (threatlint ado service-account)
   4. Semgrep API token                                               (threatlint semgrep login)
   5. GitHub App, optional, for GitHub clones, PR comments, and issues (threatlint github login)
-Secrets are typed with hidden input or read from Parameter Store; they are never echoed.
+Secrets are typed with hidden input or read from Parameter Store; they are never echoed. Saved secrets are
+sealed with the secrets key in $THREATLINT_HOME (~/.threatlint by default). `threatlint setup --seal-secrets`
+seals the plaintext secrets an older build saved, without prompting (setup runs it first), and moves the
+GitLab and Bitbucket files an older build kept in ~/.threatlint; with --json it prints only the file names
+and how many secrets each had sealed.
 """
 
 from __future__ import annotations
@@ -21,13 +25,17 @@ from pathlib import Path
 
 from threatlint import (
     ado_login,
+    bitbucket_login,
     github_app,
+    gitlab_login,
     org_config,
     parameter_store,
     semgrep_platform,
     servicenow,
+    servicenow_credentials,
 )
-from threatlint.kernel import secret_store
+from threatlint.integrations import common
+from threatlint.kernel import secret_box, secret_store
 
 
 class SetupError(RuntimeError):
@@ -39,15 +47,55 @@ def _yes(question: str) -> bool:
 
 
 def _save_servicenow(instance: str, client_id: str, client_secret: str) -> Path:
+    """servicenow.json as the Workbench writes it: the instance and client ID, then encryptedClientSecret."""
     path = (
         Path(os.environ.get("THREATLINT_HOME") or Path.home() / ".threatlint") / "servicenow.json"
     )
-    secret_store.write_private_json(
-        path,
-        {"instance": instance, "clientId": client_id, "clientSecret": client_secret},
-        indent=2,
+    context = [("instance", instance), ("clientId", client_id)]
+    record = secret_box.seal_into(
+        dict(context),
+        "clientSecret",
+        client_secret,
+        store=servicenow_credentials.STORE,
+        context=context,
+        directory=path.parent,
     )
+    secret_store.write_private_json(path, record, indent=2)
     return path
+
+
+# The files a seal pass covers, each with its own seal_saved(); tracker-*.json are the Workbench's to seal.
+SEAL_PASSES = (
+    ("servicenow.json", servicenow_credentials.seal_saved),
+    ("semgrep.json", semgrep_platform.seal_saved),
+    ("defectdojo.json", lambda: common.seal_saved("defectdojo.json")),
+    ("sonarqube.json", lambda: common.seal_saved("sonarqube.json")),
+    ("ado.json", ado_login.seal_saved),
+    ("gitlab.json", gitlab_login.seal_saved),
+    ("bitbucket.json", bitbucket_login.seal_saved),
+)
+
+
+def seal_secrets() -> list[dict[str, object]]:
+    """Seal every plaintext secret an older build saved; [{"file": name, "sealed": n}], names only."""
+    return [{"file": name, "sealed": seal()} for name, seal in SEAL_PASSES]
+
+
+def cmd_seal_secrets(args) -> int:
+    try:
+        results = seal_secrets()
+    except (secret_box.SecretBoxError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps(results))
+        return 0
+    sealed = [item for item in results if item["sealed"]]
+    for item in sealed:
+        print(f"✓ Sealed {item['sealed']} saved secret(s) in {item['file']}")
+    if not sealed:
+        print("✓ No plaintext secrets to seal")
+    return 0
 
 
 def step_aws(profile: str) -> bool:
@@ -111,7 +159,7 @@ def _snow_instance(saved: dict[str, str]) -> str:
 
 
 def step_servicenow(profile: str) -> None:
-    saved = servicenow.saved_config()
+    saved = servicenow.saved_config(secret=False)
     instance = _snow_instance(saved)
     env_id = os.environ.get(servicenow.CLIENT_ID_ENV, "").strip()
     env_secret = os.environ.get(servicenow.CLIENT_SECRET_ENV, "").strip()
@@ -122,7 +170,7 @@ def step_servicenow(profile: str) -> None:
     if (
         instance == saved.get("instance")
         and saved.get("clientId")
-        and saved.get("clientSecret")
+        and servicenow_credentials.has_saved_secret()
         and not env_id
     ):
         print(f"✓ ServiceNow: {saved['instance']} (saved)")
@@ -220,21 +268,23 @@ def optional_check() -> list[tuple[str, str, str]]:
         (
             "GitHub credential",
             github_app.source(),
-            "threatlint github login  (or Workbench → Settings → GitHub)",
+            "threatlint github login  (or Workbench → Settings → Integrations → GitHub App)",
         )
     ]
 
 
 def check(profile: str | None = None) -> list[tuple[str, str, str]]:
     """(name, where it comes from or '', the command that fixes it) for each required credential. Never prints a value."""
-    saved = servicenow.saved_config()
+    saved = servicenow.saved_config(secret=False)
     snow = (
         "THREATLINT_SNOW_CLIENT_ID / THREATLINT_SNOW_CLIENT_SECRET"
         if _snow_instance(saved)
         and os.environ.get("THREATLINT_SNOW_CLIENT_ID")
         and os.environ.get("THREATLINT_SNOW_CLIENT_SECRET")
         else "~/.threatlint/servicenow.json"
-        if saved.get("instance") and saved.get("clientId") and saved.get("clientSecret")
+        if saved.get("instance")
+        and saved.get("clientId")
+        and servicenow_credentials.has_saved_secret()
         else ""
     )
     if not snow and _snow_instance(saved) and all(servicenow.client_parameters()):
@@ -264,19 +314,19 @@ def check(profile: str | None = None) -> list[tuple[str, str, str]]:
         (
             "ServiceNow OAuth client",
             snow,
-            "threatlint setup  (or Workbench → Settings → ServiceNow)",
+            "threatlint setup  (or Workbench → Settings → Integrations → ServiceNow AVR)",
         ),
         (
             "Azure DevOps PAT",
             ado,
-            "threatlint setup  (or Workbench → Settings → Azure DevOps)"
+            "threatlint setup  (or Workbench → Settings → Integrations → Azure DevOps)"
             if shared["parameter"]
-            else "threatlint ado login --organization <org>  (or Workbench → Settings → Azure DevOps)",
+            else "threatlint ado login --organization <org>  (or Workbench → Settings → Integrations → Azure DevOps)",
         ),
         (
             "Semgrep API token",
             semgrep,
-            "threatlint semgrep login  (or Workbench → Settings → Semgrep)",
+            "threatlint semgrep login  (or Workbench → Settings → Integrations → Semgrep AppSec Platform)",
         ),
     ]
 
@@ -330,7 +380,16 @@ def add_setup_parser(sub) -> None:
         action="store_true",
         help="Report which required credentials are missing, without prompting",
     )
-    p.add_argument("--json", action="store_true", help="With --check, print the result as JSON")
+    p.add_argument(
+        "--seal-secrets",
+        action="store_true",
+        help="Seal the plaintext secrets an older build saved, without prompting",
+    )
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help="With --check or --seal-secrets, print the result as JSON",
+    )
 
 
 def cmd_setup(args) -> int:
@@ -344,10 +403,14 @@ def cmd_setup(args) -> int:
     except parameter_store.ParameterStoreError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    if getattr(args, "seal_secrets", False):
+        return cmd_seal_secrets(args)
     if getattr(args, "check", False):
         return cmd_check(args)
     if not sys.stdin.isatty():
         print("ERROR: `threatlint setup` is interactive; run it in a terminal", file=sys.stderr)
+        return 1
+    if cmd_seal_secrets(types.SimpleNamespace(json=False)):
         return 1
     from threatlint import aws_login  # noqa: PLC0415
 

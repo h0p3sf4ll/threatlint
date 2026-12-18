@@ -1,8 +1,9 @@
 """Feature: threatlint.kernel.secret_store writes owner-only JSON and finds an optional keyring.
 
-Specification for the two pieces every credential store shares: write_private_json, which creates or
-truncates the file with mode 0600 (and chmods it on POSIX, where an existing file keeps its old mode),
-writing text with the platform's newline; and optional_keyring, which honours the store's own kill
+Specification for the two pieces every credential store shares: write_private_json, which writes an
+exclusive 0600 temporary file beside the target (chmodded on POSIX against the umask), fsyncs it and
+moves it into place, so an interrupted write leaves the old file whole, writing text with the
+platform's newline; and optional_keyring, which honours the store's own kill
 switch and treats any keyring failure as "no keyring". Fake os views and fake keyrings only.
 """
 
@@ -16,7 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from helpers.fake_os import OsView
+from helpers.fake_os import OsView, assert_private_replace
 
 from threatlint.kernel import secret_store
 
@@ -24,15 +25,15 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 @pytest.mark.parametrize(("name", "chmods"), [("posix", 1), ("nt", 0)])
-def test_given_an_os_when_json_is_written_then_the_file_is_opened_owner_only_and_chmodded_on_posix(
+def test_given_an_os_when_json_is_written_then_an_owner_only_temporary_file_replaces_it(
     monkeypatch, tmp_path, name, chmods
 ):
     view = OsView(name)
     monkeypatch.setattr(secret_store, "os", view)
     path = tmp_path / "store.json"
     secret_store.write_private_json(path, {"a": 1})
-    assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
-    assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+    assert_private_replace(view, path, chmods)
+    assert path.read_bytes() == b'{"a": 1}'
 
 
 def test_given_missing_parents_when_json_is_written_then_they_are_created(tmp_path):
@@ -60,11 +61,22 @@ def test_given_an_indent_when_written_then_lines_end_with_the_platform_newline_a
     assert path.read_bytes() == expected.encode("utf-8")
 
 
-def test_given_a_longer_existing_file_when_written_then_it_is_truncated_in_place(tmp_path):
+def test_given_a_longer_existing_file_when_written_then_it_is_replaced_whole(tmp_path):
     path = tmp_path / "store.json"
     path.write_bytes(b'{"old": "' + b"x" * 200 + b'"}')
     secret_store.write_private_json(path, {"new": 1})
     assert path.read_bytes() == b'{"new": 1}'
+
+
+def test_given_a_write_that_fails_midway_when_json_is_written_then_the_old_file_is_whole(tmp_path):
+    """A writer stopped mid-write (here json.dump raising after part of the text) leaves the old file and
+    no temporary file."""
+    path = tmp_path / "store.json"
+    path.write_bytes(b'{"pats": "kept"}')
+    with pytest.raises(TypeError):
+        secret_store.write_private_json(path, {"a": "written first", "b": object()})
+    assert path.read_bytes() == b'{"pats": "kept"}'
+    assert [item.name for item in tmp_path.iterdir()] == ["store.json"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes do not exist on Windows")

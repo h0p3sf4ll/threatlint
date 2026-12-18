@@ -190,13 +190,15 @@ def test_given_an_existing_config_when_a_save_fails_then_it_is_intact_and_no_tem
     monkeypatch, tmp_path, failure, error
 ):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
-    path = base.save_config("defectdojo.json", {"url": DOJO, "token": "old-token"})
+    base.save_config("defectdojo.json", {"url": DOJO, "token": "old-token"})
     assert (tmp_path / "defectdojo.json").read_text(encoding="utf-8").endswith("}\n")
+    before = (tmp_path / "defectdojo.json").read_bytes()
     failure(monkeypatch)
     with pytest.raises(error):
         base.save_config("defectdojo.json", {"url": DOJO, "token": "new-token"})
-    assert json.loads(open(path, encoding="utf-8").read())["token"] == "old-token"
-    assert sorted(os.listdir(tmp_path)) == ["defectdojo.json"]
+    assert (tmp_path / "defectdojo.json").read_bytes() == before
+    assert base.saved_config("defectdojo.json")["token"] == "old-token"
+    assert sorted(os.listdir(tmp_path)) == ["defectdojo.json", "secrets.key"]
 
 
 def test_given_a_saved_config_when_written_then_no_temporary_file_is_left_beside_it(
@@ -205,7 +207,7 @@ def test_given_a_saved_config_when_written_then_no_temporary_file_is_left_beside
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "home"))
     base.save_config("sonarqube.json", {"url": SONAR, "token": "a"})
     base.save_config("sonarqube.json", {"url": SONAR, "token": "b"})
-    assert sorted(os.listdir(tmp_path / "home")) == ["sonarqube.json"]
+    assert sorted(os.listdir(tmp_path / "home")) == ["secrets.key", "sonarqube.json"]
     assert base.saved_config("sonarqube.json") == {"url": SONAR, "token": "b"}
 
 
@@ -371,8 +373,8 @@ def test_given_a_400_character_token_then_a_second_line_when_logging_in_then_onl
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{token}\nsecond-line\n"))
     args = cli.build_parser().parse_args(["dojo", "login", "--url", DOJO, "--token-stdin"])
     assert verbs.cmd_integration(args) == 0
-    saved = json.loads((tmp_path / "defectdojo.json").read_text(encoding="utf-8"))
-    assert saved == {"url": DOJO, "token": token}
+    assert token not in (tmp_path / "defectdojo.json").read_text(encoding="utf-8")
+    assert base.saved_config("defectdojo.json") == {"url": DOJO, "token": token}
     output = capsys.readouterr()
     assert token not in output.out and token not in output.err
 

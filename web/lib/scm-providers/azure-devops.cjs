@@ -5,8 +5,12 @@
  * written above the ADAPTERS table in ../scm.cjs. The organization-wide repository list has no server paging, so
  * connect takes one bounded snapshot under the 'api' budget; when that is too large or too slow, the adapter walks
  * project pages instead (state under connection.paging, the 'inventory' budget, exempt from the page cap). Git and
- * the API use Basic ':<token>'.
+ * the API use Basic ':<token>' for a PAT, and Bearer for a Microsoft Entra access token (tokenType 'bearer'), the
+ * only kind whose credential can be refreshed in place.
  */
+/** Basic ':<PAT>', or Bearer for a Microsoft Entra access token. */
+const azureAuthorization = connection =>
+  connection.tokenType === 'bearer' ? bearer(connection) : basicAuthorization('', connection.token);
 
 const {
   PAGE_SIZE,
@@ -19,6 +23,7 @@ const {
   arrayBody,
   header,
   basicAuthorization,
+  bearer,
   slugOrganization,
   fixedEndpoint,
 } = require('./shared.cjs');
@@ -55,8 +60,8 @@ const azureAdapter = {
   apiScope: connection => `/${encode(connection.organization)}/`,
   accept: 'application/json',
   extraHeaders: Object.freeze({}),
-  apiAuthorization: connection => basicAuthorization('', connection.token),
-  gitAuthorization: connection => basicAuthorization('', connection.token),
+  apiAuthorization: azureAuthorization,
+  gitAuthorization: azureAuthorization,
   normalize: azureRepository,
   async connect(ctx, connection) {
     // ADO Repositories - List has no $top/$skip pagination. Bound the entire
@@ -181,7 +186,20 @@ const azureAdapter = {
     );
     return arrayBody(data, 'value').find(ref => ref?.name === `refs/heads/${branch}`)?.objectId;
   },
-  collectorFields: () => ({}),
+  // An Entra session's token is sent as Bearer, a PAT as Basic: the fleet collector needs to know which.
+  collectorFields: connection => (connection.tokenType === 'bearer' ? { tokenType: 'bearer' } : {}),
+  tokenTypes: Object.freeze(['bearer']),
+  refresh: Object.freeze({
+    canRefresh: connection => connection.tokenType === 'bearer',
+    async probe(ctx, connection) {
+      const { data } = await ctx.request(
+        connection,
+        `/${encode(connection.organization)}/_apis/projects`,
+        { 'api-version': '7.1', '$top': 1 },
+      );
+      arrayBody(data, 'value');
+    },
+  }),
   inventoryBudget: true,
 };
 

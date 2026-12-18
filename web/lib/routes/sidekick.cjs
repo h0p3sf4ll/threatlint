@@ -10,6 +10,10 @@
  * Workbench's update lane, one at a time with every set's updates, and an AVIT closure or reversal is refused while a
  * set holds an AVIT it could reach. Closing selected AVITs names them by number, so only those count; closing every
  * match of a query, or reversing a closure (by record ID), could reach any AVIT on the configured instance.
+ *
+ * Every Sidekick child gets the Workbench's source-control hand-off (integrations.scmCredentials(),
+ * scm-handoff.cjs) in its environment, resolved for that run, and its error and log lines are redacted of
+ * the handed tokens. An injected integrations.sidekickCli receives it as a fourth argument, { env }.
  */
 
 const crypto = require('node:crypto');
@@ -17,6 +21,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { handle, HttpError } = require('../http.cjs');
+const { NO_HANDOFF } = require('../scm-handoff.cjs');
 const servicenow = require('../servicenow.cjs');
 const {
   createManualWrites,
@@ -44,12 +49,27 @@ function registerSidekickRoutes(
   { integrations = {}, manualWrites = createManualWrites() } = {},
 ) {
   const pythonCli = require('../python-cli.cjs');
-  const run = integrations.sidekickCli || ((args, input) => cli(args, input));
+  const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
+  /** Run a Sidekick command with this run's hand-off; its error and log lines are redacted of the tokens. */
+  async function run(args, input, onLine) {
+    const scm = await scmCredentials();
+    const redacting = onLine
+      ? (event, child) =>
+          onLine(
+            event?.type === 'log' ? { ...event, message: scm.redact(event.message) } : event,
+            child,
+          )
+      : undefined;
+    const result = integrations.sidekickCli
+      ? await integrations.sidekickCli(args, input, redacting, { env: scm.env })
+      : await cli(args, input, redacting, scm.env);
+    return { ...result, error: scm.redact(result.error || '') };
+  }
   const jobs = new Map();
   let runningJobs = 0;
 
   /** Run `threatlint sidekick <args>`; resolve {code, json, error}. */
-  function cli(args, input, onLine) {
+  function cli(args, input, onLine, scmEnv = {}) {
     const pythonpath = pythonCli.childPythonPath(process.env.PYTHONPATH);
     return new Promise((resolve, reject) => {
       const child = spawn(
@@ -61,7 +81,7 @@ function registerSidekickRoutes(
           ...args,
         ]),
         {
-          env: { ...process.env, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8' },
+          env: { ...process.env, ...scmEnv, PYTHONPATH: pythonpath, PYTHONIOENCODING: 'utf-8' },
           windowsHide: true,
         },
       );
@@ -157,10 +177,7 @@ function registerSidekickRoutes(
       }
     };
     const jobArgs = [...args, '--cancel-file', cancelFile];
-    const execute = () =>
-      integrations.sidekickCli
-        ? integrations.sidekickCli(jobArgs, input, onLine)
-        : cli(jobArgs, input, onLine);
+    const execute = () => run(jobArgs, input, onLine);
     runningJobs++;
     Promise.resolve()
       .then(() => {

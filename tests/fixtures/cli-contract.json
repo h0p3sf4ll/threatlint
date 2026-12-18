@@ -667,7 +667,7 @@
      "description": null,
      "epilog": null,
      "exclusive": [],
-     "summary": "Print a saved PAT to a pipe (for the Workbench; refuses a terminal)"
+     "summary": "Print a saved PAT to a pipe (for the Workbench's one-time import; refuses a terminal)"
     }
    },
    "defaults": {},
@@ -7058,11 +7058,26 @@
     {
      "choices": null,
      "default": false,
+     "dest": "seal_secrets",
+     "flags": [
+      "--seal-secrets"
+     ],
+     "help": "Seal the plaintext secrets an older build saved, without prompting",
+     "hidden": false,
+     "kind": "StoreTrueAction",
+     "metavar": null,
+     "nargs": 0,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": false,
      "dest": "json",
      "flags": [
       "--json"
      ],
-     "help": "With --check, print the result as JSON",
+     "help": "With --check or --seal-secrets, print the result as JSON",
      "hidden": false,
      "kind": "StoreTrueAction",
      "metavar": null,

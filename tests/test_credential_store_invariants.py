@@ -1,9 +1,12 @@
-"""Feature: the five credential stores keep their bytes, logout contracts and keyring rules.
+"""Feature: the credential stores keep their bytes, logout contracts and keyring rules, and seal secrets at rest.
 
 Characterisation pins for ado.json, gitlab.json, bitbucket.json, semgrep.json and the ServiceNow file
 the setup wizard writes: the exact bytes and key order on each platform, how logout answers and what
 it rewrites, what a failing keyring does, which keyring user each store reads, and which kill switch
 each store obeys. The login validators' redirect handling is pinned too, against loopback servers.
+The sealed stores (kernel/secret_box.py) share one table: a saved secret is only in encrypted<Field>,
+a plaintext file an older build wrote still reads and seal_saved() seals it, and a sealed value fails
+closed without its key or in another file.
 Every scenario uses a private home, a fake keyring (or none) and no network.
 """
 
@@ -11,22 +14,28 @@ from __future__ import annotations
 
 import os
 import ssl
-import stat
 import sys
 import threading
+import types
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import pytest
-from helpers.fake_os import OsView as _OsView
+import json
 
-from threatlint import ado_login, org_config, setup_wizard
+import pytest
+from helpers.fake_os import OsView as _OsView, assert_private_replace
+from helpers.integrations import sealed_file
+
+from threatlint import ado_login, org_config, servicenow_credentials, setup_wizard
 from threatlint import bitbucket_login as bl
 from threatlint import gitlab_login as gl
 from threatlint import semgrep_platform as sp
-from threatlint.kernel import secret_store, transport
+from threatlint.integrations import common
+from threatlint.integrations.findings_management import defectdojo
+from threatlint.integrations.scanning import sonarqube
+from threatlint.kernel import keyed_store, secret_box, secret_store, transport
 from threatlint.sidekick import clients
 
 PAT = "synthetic-ado-pat-0123456789"
@@ -76,6 +85,8 @@ def homes(tmp_path, monkeypatch):
         "THREATLINT_NO_KEYRING",
         "THREATLINT_PROFILE_WORKER",
         "SEMGREP_APP_TOKEN",
+        "THREATLINT_DOJO_TOKEN",
+        "THREATLINT_SONAR_TOKEN",
         *ado_login.ENV_NAMES,
         *org_config.ENV.values(),
         gl.ENV_TOKEN,
@@ -101,15 +112,18 @@ def _text(path: Path) -> str:
 # ── Golden bytes ──────────────────────────────────────────────────────────────
 
 
-def test_given_no_keyring_when_an_ado_pat_is_saved_then_the_file_keeps_legacy_fields_first():
+def _envelopes(path: Path, field: str, section: str) -> dict[str, str]:
+    """Each record's sealed field, so a golden can name the bytes it cannot predict."""
+    records = json.loads(_text(path))[section]
+    return {key: record.get(secret_box.sealed_field(field), "") for key, record in records.items()}
+
+
+def test_given_no_keyring_when_an_ado_pat_is_saved_then_the_file_holds_only_the_sealed_record():
     assert ado_login.save("Contoso", PAT) == str(ado_login.store_path())
-    record = '{"organization": "Contoso", "storage": "file", "pat": "' + PAT + '"}'
+    sealed = _envelopes(ado_login.store_path(), "pat", "organizations")
     assert _text(ado_login.store_path()) == (
-        '{"organization": "Contoso", "storage": "file", "pat": "'
-        + PAT
-        + '", "organizations": {"contoso": '
-        + record
-        + "}}"
+        '{"version": 2, "organizations": {"contoso": {"organization": "Contoso", "storage": "file", '
+        '"encryptedPat": "' + sealed["contoso"] + '"}}}'
     )
 
 
@@ -120,7 +134,7 @@ def test_given_a_keyring_when_an_ado_pat_is_saved_then_the_file_names_only_the_k
     assert ado_login.save("Contoso", PAT) == "the OS credential store"
     assert keyring.passwords == {(ado_login.KEYRING_SERVICE, "pat:contoso"): PAT}
     assert _text(ado_login.store_path()) == (
-        '{"organization": "Contoso", "storage": "keyring", "organizations": {"contoso": '
+        '{"version": 2, "organizations": {"contoso": '
         '{"organization": "Contoso", "storage": "keyring", "keyring_user": "pat:contoso"}}}'
     )
 
@@ -129,41 +143,32 @@ def test_given_two_organizations_when_the_first_is_saved_again_then_it_keeps_its
     ado_login.save("Contoso", PAT)
     ado_login.save("Fabrikam", "second-" + PAT)
     ado_login.save("CONTOSO", "third-" + PAT)
-    first = '{"organization": "CONTOSO", "storage": "file", "pat": "third-' + PAT + '"}'
-    second = '{"organization": "Fabrikam", "storage": "file", "pat": "second-' + PAT + '"}'
+    sealed = _envelopes(ado_login.store_path(), "pat", "organizations")
     assert _text(ado_login.store_path()) == (
-        '{"organization": "CONTOSO", "storage": "file", "pat": "third-'
-        + PAT
-        + '", "organizations": {"contoso": '
-        + first
-        + ', "fabrikam": '
-        + second
-        + "}}"
+        '{"version": 2, "organizations": {"contoso": {"organization": "CONTOSO", "storage": "file", '
+        '"encryptedPat": "' + sealed["contoso"] + '"}, "fabrikam": {"organization": "Fabrikam", '
+        '"storage": "file", "encryptedPat": "' + sealed["fabrikam"] + '"}}}'
     )
+    assert ado_login.load("contoso")[0] == "third-" + PAT
 
 
-def test_given_a_legacy_single_pat_file_when_another_organization_is_saved_then_both_are_kept():
+def test_given_a_legacy_single_pat_file_when_another_organization_is_saved_then_both_are_kept_sealed():
     path = ado_login.store_path()
     path.parent.mkdir(parents=True)
     path.write_text(
         '{"organization": "Contoso", "storage": "file", "pat": "' + PAT + '"}', encoding="utf-8"
     )
+    assert ado_login.load("contoso")[0] == PAT
     ado_login.save("Fabrikam", "second-" + PAT)
-    legacy = (
-        '{"organization": "Contoso", "storage": "file", "pat": "'
-        + PAT
-        + '", "keyring_user": "pat"}'
-    )
-    second = '{"organization": "Fabrikam", "storage": "file", "pat": "second-' + PAT + '"}'
+    sealed = _envelopes(path, "pat", "organizations")
     assert _text(path) == (
-        '{"organization": "Contoso", "storage": "file", "pat": "'
-        + PAT
-        + '", "organizations": {"contoso": '
-        + legacy
-        + ', "fabrikam": '
-        + second
-        + "}}"
+        '{"version": 2, "organizations": {"contoso": {"organization": "Contoso", "storage": "file", '
+        '"keyring_user": "pat", "encryptedPat": "' + sealed["contoso"] + '"}, "fabrikam": '
+        '{"organization": "Fabrikam", "storage": "file", "encryptedPat": "'
+        + sealed["fabrikam"]
+        + '"}}}'
     )
+    assert ado_login.load("contoso")[0] == PAT
 
 
 def test_given_an_ado_store_on_disk_when_a_record_makes_the_payload_fail_then_the_file_keeps_its_bytes():
@@ -171,17 +176,19 @@ def test_given_an_ado_store_on_disk_when_a_record_makes_the_payload_fail_then_th
     ado_login.save("Contoso", PAT)
     path = ado_login.store_path()
     before = path.read_bytes()
-    with pytest.raises(AttributeError):
+    with pytest.raises(TypeError):
         ado_login._write_store({"contoso": ["not", "a", "record"]})
     assert path.read_bytes() == before
 
 
 def test_given_no_keyring_when_a_gitlab_token_is_saved_then_the_file_has_version_and_targets():
     assert gl.save(TOKEN, base_url=GITLAB_BASE + "/", username="dev") == str(gl.store_path())
+    assert gl.store_path() == _home() / "gitlab.json"
+    sealed = _envelopes(gl.store_path(), "token", "targets")
     assert _text(gl.store_path()) == (
         '{"version": 1, "targets": {"https://gitlab.corp.example": {"provider": "gitlab", '
         '"baseUrl": "https://gitlab.corp.example", "username": "dev", "storage": "file", '
-        '"token": "' + TOKEN + '"}}}'
+        '"encryptedToken": "' + sealed[GITLAB_BASE] + '"}}}'
     )
 
 
@@ -201,15 +208,18 @@ def test_given_a_keyring_when_a_gitlab_token_is_saved_then_the_file_names_only_t
 def test_given_cloud_and_data_center_tokens_when_saved_then_bitbucket_json_keeps_both_in_order():
     bl.save("bitbucket", TOKEN, workspace="Acme", email="dev@example.com")
     bl.save("bitbucket-server", "dc-" + TOKEN, base_url="https://Bitbucket.Example.test/ctx/")
+    assert bl.store_path() == _home() / "bitbucket.json"
+    sealed = _envelopes(bl.store_path(), "token", "targets")
     assert _text(bl.store_path()) == (
         '{"version": 1, "targets": {"bitbucket.org/acme": {"provider": "bitbucket", '
-        '"workspace": "Acme", "email": "dev@example.com", "storage": "file", "token": "'
-        + TOKEN
+        '"workspace": "Acme", "email": "dev@example.com", "storage": "file", "encryptedToken": "'
+        + sealed["bitbucket.org/acme"]
         + '"}, "https://bitbucket.example.test/ctx": {"provider": "bitbucket-server", '
-        '"baseUrl": "https://bitbucket.example.test/ctx", "storage": "file", "token": "dc-'
-        + TOKEN
+        '"baseUrl": "https://bitbucket.example.test/ctx", "storage": "file", "encryptedToken": "'
+        + sealed[BITBUCKET_DC]
         + '"}}}'
     )
+    assert bl.load("bitbucket-server", base_url=BITBUCKET_DC)[0] == "dc-" + TOKEN
 
 
 def test_given_a_keyring_when_a_bitbucket_token_is_saved_then_the_file_names_only_the_keyring_user(
@@ -228,8 +238,9 @@ def test_given_file_or_keyring_storage_when_a_semgrep_token_is_saved_then_the_re
     monkeypatch,
 ):
     assert sp.save_token(TOKEN, "example_org") == str(sp.store_path())
+    envelope = json.loads(_text(sp.store_path()))["encryptedToken"]
     assert _text(sp.store_path()) == (
-        '{"deployment": "example_org", "storage": "file", "token": "' + TOKEN + '"}'
+        '{"deployment": "example_org", "storage": "file", "encryptedToken": "' + envelope + '"}'
     )
     keyring = _use_keyring(monkeypatch, FakeKeyring())
     assert sp.save_token(TOKEN) == "the OS credential store"
@@ -242,10 +253,12 @@ def test_given_the_setup_wizard_when_it_saves_servicenow_then_lines_follow_the_p
 ):
     path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
     assert path == tmp_path / "threatlint-home" / "servicenow.json"
+    envelope = json.loads(_text(path))["encryptedClientSecret"]
     text = (
         '{\n  "instance": "https://acme.service-now.com",\n  "clientId": "client",\n'
-        '  "clientSecret": "' + TOKEN + '"\n}'
+        '  "encryptedClientSecret": "' + envelope + '"\n}'
     )
+    assert servicenow_credentials.saved_config()["clientSecret"] == TOKEN
     # Text mode with default newline translation: CRLF on Windows, LF elsewhere, no final newline.
     assert path.read_bytes() == text.replace("\n", os.linesep).encode("utf-8")
 
@@ -258,8 +271,301 @@ def test_given_an_os_when_the_setup_wizard_saves_servicenow_then_it_is_created_o
     monkeypatch.setattr(setup_wizard, "os", view)
     monkeypatch.setattr(secret_store, "os", view)  # the shared writer the wizard may use
     path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
-    assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
-    assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+    assert_private_replace(view, path, chmods)
+
+
+# ── Secrets at rest ───────────────────────────────────────────────────────────
+
+DOJO = "https://dojo.example.test"
+SONAR = "https://sonar.example.test"
+SNOW = (("instance", "https://example.service-now.com"), ("clientId", "client-1"))
+
+
+def _home() -> Path:
+    return Path(os.environ["THREATLINT_HOME"])
+
+
+def _scanner(integration, url: str):
+    filename = integration.config_file
+    return (
+        lambda: common.save_config(filename, {"url": url, "token": TOKEN}),
+        lambda: integration.token(interactive=False),
+        lambda: common.seal_saved(filename),
+        lambda: _home() / filename,
+        "token",
+        {"url": url},
+    )
+
+
+# name: (save, read, seal_saved, path, secret field, the record beside the secret)
+SEALED_STORES = {
+    "semgrep": (
+        lambda: sp.save_token(TOKEN, "example_org"),
+        lambda: sp.saved_token()[0],
+        sp.seal_saved,
+        sp.store_path,
+        "token",
+        {"deployment": "example_org", "storage": "file"},
+    ),
+    "defectdojo": _scanner(defectdojo.INTEGRATION, DOJO),
+    "sonarqube": _scanner(sonarqube.INTEGRATION, SONAR),
+    # Python only reads it: the Workbench writes it (sealed_file stands in for that writer).
+    "servicenow": (
+        lambda: sealed_file(_home() / "servicenow.json", "servicenow", "clientSecret", TOKEN, SNOW),
+        lambda: servicenow_credentials.saved_config().get("clientSecret", ""),
+        servicenow_credentials.seal_saved,
+        lambda: _home() / "servicenow.json",
+        "clientSecret",
+        dict(SNOW),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SEALED_STORES))
+def test_given_a_sealed_store_when_its_secret_is_saved_then_only_the_sealed_field_holds_it(name):
+    save, read, _seal, path, field, record = SEALED_STORES[name]
+    save()
+    assert TOKEN not in _text(path())
+    assert list(json.loads(_text(path()))) == [*record, secret_box.sealed_field(field)]
+    assert read() == TOKEN
+
+
+@pytest.mark.parametrize("name", sorted(SEALED_STORES))
+def test_given_a_plaintext_file_from_an_older_build_when_read_then_sealed_then_only_the_pass_writes(
+    name,
+):
+    _save, read, seal, path, field, record = SEALED_STORES[name]
+    path().parent.mkdir(parents=True, exist_ok=True)
+    path().write_text(json.dumps({**record, field: TOKEN}), encoding="utf-8")
+    before = path().read_bytes()
+    assert read() == TOKEN
+    assert path().read_bytes() == before
+    assert not (path().parent / "secrets.key").exists()
+    assert seal() == 1
+    assert TOKEN not in _text(path())
+    assert read() == TOKEN
+    assert seal() == 0
+
+
+@pytest.mark.parametrize("name", sorted(SEALED_STORES))
+def test_given_a_sealed_store_when_its_key_is_lost_or_its_envelope_moved_then_the_read_fails_closed(
+    name,
+):
+    save, read, _seal, path, field, record = SEALED_STORES[name]
+    other = sorted(SEALED_STORES)[(sorted(SEALED_STORES).index(name) + 1) % len(SEALED_STORES)]
+    *_, other_path, other_field, other_record = SEALED_STORES[other]
+    save()
+    envelope = json.loads(_text(path()))[secret_box.sealed_field(field)]
+    other_path().write_text(
+        json.dumps({**other_record, secret_box.sealed_field(other_field): envelope}),
+        encoding="utf-8",
+    )
+    # Each store answers the fixed sentence (a SecretBoxError, or its own error carrying it).
+    with pytest.raises(RuntimeError, match="could not be decrypted"):
+        SEALED_STORES[other][1]()
+    (path().parent / "secrets.key").unlink()
+    with pytest.raises(RuntimeError, match=r"secrets key \(secrets.key\) is missing"):
+        read()
+
+
+# Keyed files: name -> (module, read, section, key, the plaintext record an older build saved there).
+# gitlab.json and bitbucket.json lived in ~/.threatlint whatever THREATLINT_HOME said; ado.json did not.
+KEYED_STORES = {
+    "ado": (
+        ado_login,
+        lambda: ado_login.load("contoso")[0],
+        "organizations",
+        "contoso",
+        {"organization": "Contoso", "storage": "file", "pat": TOKEN},
+    ),
+    "gitlab": (
+        gl,
+        lambda: gl.load(GITLAB_BASE)[0],
+        "targets",
+        GITLAB_BASE,
+        {
+            "provider": "gitlab",
+            "baseUrl": GITLAB_BASE,
+            "username": "dev",
+            "storage": "file",
+            "token": TOKEN,
+        },
+    ),
+    "bitbucket": (
+        bl,
+        lambda: bl.load("bitbucket", workspace="acme")[0],
+        "targets",
+        "bitbucket.org/acme",
+        {
+            "provider": "bitbucket",
+            "workspace": "acme",
+            "email": "dev@example.com",
+            "storage": "file",
+            "token": TOKEN,
+        },
+    ),
+}
+
+
+def _older_file(name: str) -> Path:
+    module, _read, section, key, record = KEYED_STORES[name]
+    path = module.store_path() if module is ado_login else keyed_store.legacy(module.store_path())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, section: {key: record}}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("name", sorted(KEYED_STORES))
+def test_given_a_keyed_plaintext_file_from_an_older_build_when_sealed_then_it_moves_home_and_only_the_pass_writes(
+    name,
+):
+    module, read, section, key, record = KEYED_STORES[name]
+    older = _older_file(name)
+    before = older.read_bytes()
+    assert read() == TOKEN
+    assert older.read_bytes() == before and not (_home() / "secrets.key").exists()
+    assert module.seal_saved() == 1
+    assert module.store_path() == _home() / older.name and module.store_path().exists()
+    assert older == module.store_path() or not older.exists()
+    assert TOKEN not in _text(module.store_path())
+    saved = json.loads(_text(module.store_path()))[section][key]
+    secret = "pat" if module is ado_login else "token"
+    assert list(saved) == [
+        *(name for name in record if name != secret),
+        secret_box.sealed_field(secret),
+    ]
+    assert read() == TOKEN
+    assert module.seal_saved() == 0
+
+
+# The keyed files ~/.threatlint shares with THREATLINT_HOME: name -> (save the record KEYED_STORES reads,
+# save another target, read that one).
+MOVED_STORES = {
+    "gitlab": (
+        lambda: gl.save(TOKEN, base_url=GITLAB_BASE, username="dev"),
+        lambda: gl.save("synthetic-second-token", base_url="https://gitlab.other.example"),
+        lambda: gl.load("https://gitlab.other.example")[0],
+    ),
+    "bitbucket": (
+        lambda: bl.save("bitbucket", TOKEN, workspace="acme", email="dev@example.com"),
+        lambda: bl.save("bitbucket", "synthetic-second-token", workspace="beta"),
+        lambda: bl.load("bitbucket", workspace="beta")[0],
+    ),
+}
+
+
+def _save_in_default_home(name: str, monkeypatch) -> Path:
+    """The record saved by this build while THREATLINT_HOME was unset: sealed under ~/.threatlint's key."""
+    module, *_ = KEYED_STORES[name]
+    custom = os.environ["THREATLINT_HOME"]
+    default = keyed_store.legacy(module.store_path())
+    monkeypatch.setenv("THREATLINT_HOME", str(default.parent))
+    MOVED_STORES[name][0]()
+    monkeypatch.setenv("THREATLINT_HOME", custom)
+    assert TOKEN not in _text(default) and (default.parent / "secrets.key").exists()
+    return default
+
+
+@pytest.mark.parametrize("name", sorted(MOVED_STORES))
+def test_given_a_file_sealed_in_the_default_home_when_a_custom_home_seals_and_saves_then_both_homes_keep_the_token(
+    name, monkeypatch
+):
+    """Given a token this build sealed in ~/.threatlint, when THREATLINT_HOME points elsewhere and the seal
+    pass, a save and a logout run there, then the token is sealed again under the new home's key, new
+    saves seal, and the ~/.threatlint file is never deleted."""
+    module, read, section, key, _record = KEYED_STORES[name]
+    save, save_other, read_other = MOVED_STORES[name]
+    default = _save_in_default_home(name, monkeypatch)
+    before = default.read_bytes()
+    assert read() == TOKEN  # opened with ~/.threatlint's key while the new file is missing
+    assert module.seal_saved() == 1
+    assert default.read_bytes() == before
+    envelope = json.loads(_text(module.store_path()))[section][key]["encryptedToken"]
+    assert envelope not in before.decode("utf-8") and (_home() / "secrets.key").exists()
+    assert read() == TOKEN
+    save_other()
+    assert read_other() == "synthetic-second-token" and read() == TOKEN
+    module.logout()
+    assert not module.store_path().exists() and default.read_bytes() == before
+    monkeypatch.setenv("THREATLINT_HOME", str(default.parent))
+    assert read() == TOKEN
+
+
+@pytest.mark.parametrize("name", sorted(MOVED_STORES))
+def test_given_a_default_home_record_that_no_longer_opens_when_a_custom_home_seals_or_saves_then_it_is_never_copied_or_deleted(
+    name, monkeypatch
+):
+    """Given a ~/.threatlint record whose key is lost, when the seal pass runs under another home, then it
+    refuses the move and writes nothing; when a save runs, then the new file holds only what opens, it
+    seals under a key of its own, and the ~/.threatlint file stays."""
+    module, read, section, key, _record = KEYED_STORES[name]
+    _save, save_other, read_other = MOVED_STORES[name]
+    default = _save_in_default_home(name, monkeypatch)
+    (default.parent / "secrets.key").unlink()
+    before = default.read_bytes()
+    assert module.seal_saved() == 0
+    assert not module.store_path().exists() and default.read_bytes() == before
+    save_other()
+    assert read_other() == "synthetic-second-token"
+    assert key not in json.loads(_text(module.store_path()))[section]
+    assert default.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("name", "bound"), [("ado", "organization"), ("gitlab", "username"), ("bitbucket", "email")]
+)
+def test_given_a_sealed_keyed_record_when_its_context_changes_or_its_key_is_lost_then_the_read_fails_closed(
+    name, bound
+):
+    module, read, section, key, _record = KEYED_STORES[name]
+    _older_file(name)
+    module.seal_saved()
+    path = module.store_path()
+    sealed = path.read_bytes()
+    data = json.loads(sealed)
+    data[section][key][bound] = "other@example.com"  # the envelope is bound to the record's context
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="could not be decrypted"):
+        read()
+    path.write_bytes(sealed)
+    (_home() / "secrets.key").unlink()
+    with pytest.raises(RuntimeError, match=r"secrets key \(secrets.key\) is missing"):
+        read()
+
+
+def test_given_plaintext_files_from_an_older_build_when_setup_seals_them_as_json_then_it_names_files_and_counts_only(
+    capsys,
+):
+    for name in sorted(SEALED_STORES):
+        _save, _read, _seal, path, field, record = SEALED_STORES[name]
+        path().parent.mkdir(parents=True, exist_ok=True)
+        path().write_text(json.dumps({**record, field: TOKEN}), encoding="utf-8")
+    for name in sorted(KEYED_STORES):
+        _older_file(name)
+    args = types.SimpleNamespace(
+        seal_secrets=True,
+        json=True,
+        check=False,
+        aws_profile="appsec",
+        org_parameter="",
+        aws_region=None,
+    )
+    assert setup_wizard.cmd_setup(args) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out) == [
+        {"file": name, "sealed": 1} for name, _seal in setup_wizard.SEAL_PASSES
+    ]
+    assert TOKEN not in out and str(_home()) not in out
+    assert setup_wizard.cmd_setup(args) == 0
+    assert {item["sealed"] for item in json.loads(capsys.readouterr().out)} == {0}
+
+
+def test_given_a_sealed_servicenow_file_without_its_key_when_instance_only_callers_read_then_no_decryption_runs():
+    save, *_ = SEALED_STORES["servicenow"]
+    save()
+    (_home() / "secrets.key").unlink()
+    assert servicenow_credentials.saved_config(secret=False) == dict(SNOW)
+    assert servicenow_credentials.has_saved_secret() is True
 
 
 # ── Logout ────────────────────────────────────────────────────────────────────

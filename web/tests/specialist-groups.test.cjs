@@ -53,7 +53,7 @@ async function render(agents) {
     Event,
   });
   await settle(4);
-  const cards = document.querySelectorAll('[data-agent-id]').map(card => card.dataset.agentId);
+  const cards = [...document.querySelectorAll('[data-agent-id]')].map(card => card.dataset.agentId);
   const text = VIEWS.map(id => textOf(document.getElementById(id))).join('\n');
   return { cards, text, fetched };
 }

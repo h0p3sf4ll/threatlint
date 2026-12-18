@@ -89,54 +89,86 @@
     start: tool => `${tool}review-start`,
     status: tool => `${tool}review-connection`,
   };
+  // Settings → Integrations, with this tool's connect sub-card open.
   function goSettings(tool) {
     document.dispatchEvent(
-      new CustomEvent('threatlint:navigate', { detail: { view: 'settings' } }),
-    );
-    setTimeout(
-      () =>
-        $(`settings-${TOOLS[tool].settings}`)?.scrollIntoView({
-          behavior: 'instant',
-          block: 'start',
-        }),
-      0,
+      new CustomEvent('threatlint:settings-open', { detail: { section: TOOLS[tool].settings } }),
     );
   }
 
   // ── Settings ─────────────────────────────────────────────────────────────
+  // The forms are shown in the connect sub-card of Settings → Integrations
+  // (management-integrations.js), which threatlint:integration-status and
+  // threatlint:integration-connected keep in step. A saved token shows as this placeholder, never as
+  // a value; a blank token keeps it.
   const MASK = '••••••••••••';
   async function loadSettings(tool) {
     try {
       const saved = await api(`/api/scanners/${tool}/settings`);
       state.saved[tool] = saved;
       $(`${tool}-url`).value = saved.url || '';
-      $(`${tool}-token`).value = saved.hasToken ? MASK : '';
+      $(`${tool}-token`).value = '';
+      $(`${tool}-token`).placeholder = saved.hasToken ? MASK : '';
       $(`${tool}-status`).textContent = saved.hasToken
         ? `Configured (${saved.tokenSource === 'environment' ? 'token from the environment' : `saved in ${saved.path}`}). The token is never shown again.`
         : 'Not configured.';
+      document.dispatchEvent(
+        new CustomEvent('threatlint:integration-status', {
+          detail: { integration: TOOLS[tool].settings, connected: !!(saved.url && saved.hasToken) },
+        }),
+      );
     } catch (error) {
       $(`${tool}-status`).textContent = `Settings are unavailable: ${error.message}`;
     }
     renderConnection(tool);
   }
+  /**
+   * The token, or the AWS Parameter Store reference chosen in its Secret source control
+   * (index.html: <tool>-token-source, -parameter, -profile and -region); empty when a blank token
+   * keeps the saved one. The page never reads the value a reference names: the server resolves it.
+   */
+  function tokenFor(tool) {
+    const id = `${tool}-token`;
+    if ($(`${id}-source`).value !== 'parameter') {
+      const token = $(id).value.trim();
+      return token ? { token } : {};
+    }
+    const reference = { parameter: $(`${id}-parameter`).value.trim() };
+    if (!reference.parameter)
+      throw new Error('Enter the AWS Parameter Store parameter name or ARN of the token.');
+    for (const name of ['profile', 'region']) {
+      const value = $(`${id}-${name}`).value.trim();
+      if (value) reference[name] = value;
+    }
+    return { tokenParameter: reference };
+  }
   async function saveSettings(event, tool) {
     event.preventDefault();
     $(`${tool}-error`).textContent = '';
-    const typed = $(`${tool}-token`).value.trim();
-    const body = {
-      url: $(`${tool}-url`).value.trim(),
-      ...(typed && typed !== MASK ? { token: typed } : {}),
-    };
+    let token;
+    try {
+      token = tokenFor(tool);
+    } catch (error) {
+      $(`${tool}-error`).textContent = error.message;
+      return;
+    }
+    const body = { url: $(`${tool}-url`).value.trim(), ...token };
     const submit = event.target.querySelector('button[type=submit]');
     submit.disabled = true;
     $(`${tool}-status`).textContent =
-      body.url || body.token
+      body.url || body.token || body.tokenParameter
         ? `Checking the token with ${TOOLS[tool].label}…`
         : 'Removing the saved connection…';
     try {
       await api(`/api/scanners/${tool}/settings`, { method: 'POST', body: JSON.stringify(body) });
       await loadSettings(tool);
-      toast(`${TOOLS[tool].label} settings saved.`);
+      if (body.url) {
+        document.dispatchEvent(
+          new CustomEvent('threatlint:integration-connected', {
+            detail: { integration: TOOLS[tool].settings },
+          }),
+        );
+      } else toast(`${TOOLS[tool].label} settings removed.`);
     } catch (error) {
       $(`${tool}-error`).textContent = error.message;
       $(`${tool}-status`).textContent = '';

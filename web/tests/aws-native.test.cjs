@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createAwsParameters } = require('../lib/aws-parameters.cjs');
+const { createAwsLogin, SETUP_PARAMETER_KEYS } = require('../lib/aws-login.cjs');
 const aws = require('../lib/aws-sso.cjs');
 const { parseSetupCode } = require('../lib/org-config.cjs');
 
@@ -28,11 +28,15 @@ function fixture(t, sso) {
   process.env.THREATLINT_HOME = directory;
   const env = {};
   const opened = [];
-  const manager = createAwsParameters({
-    directory,
+  const cliReads = [];
+  const manager = createAwsLogin({
     env,
     sso,
     openUrl: url => opened.push(url),
+    readParameters: async (names, options) => {
+      cliReads.push([names, options]);
+      return { [names[0]]: 'cli-synthetic' };
+    },
   });
   t.after(() => {
     manager.close();
@@ -43,7 +47,7 @@ function fixture(t, sso) {
     else process.env.THREATLINT_HOME = home;
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  return { env, manager, opened, directory };
+  return { env, manager, opened, cliReads, directory };
 }
 
 const until = async fn => {
@@ -85,26 +89,44 @@ function fakeSso(overrides = {}) {
   };
 }
 
-test("one click signs in, opens the browser and loads the folder's values", async t => {
+test('one click signs in, opens the browser, and a connect reference reads with that session', async t => {
   const sso = fakeSso();
   const f = fixture(t, sso);
-  const status = await f.manager.status();
+  const status = await f.manager.profiles();
   assert.equal(status.managed, true);
+  assert.equal(status.signedIn, false);
   assert.equal(status.cliAvailable, true);
   await f.manager.login({});
   const view = await until(() => f.manager.view());
   assert.equal(view.state, 'ready');
-  assert.deepEqual(view.loadedKeys, ['OPENAI_API_KEY']);
-  assert.equal(f.env.OPENAI_API_KEY, 'sk-synthetic');
-  assert.equal(f.env.THREATLINT_AWS_PROFILE, undefined);
+  assert.equal(view.signedIn, true);
   assert.deepEqual(f.opened, ['https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD-EFGH']);
-  assert.equal(JSON.stringify(view).includes('sk-synthetic'), false);
+  const values = await f.manager.readParameters(['/threatlint/OPENAI_API_KEY'], {});
+  assert.deepEqual(values, { '/threatlint/OPENAI_API_KEY': 'sk-synthetic' });
+  assert.deepEqual(sso.calls.at(-1), ['read', ['/threatlint/OPENAI_API_KEY'], 'us-west-2', 'k']);
+  // Nothing is loaded into the environment, and no view carries a secret.
+  assert.deepEqual(f.env, {});
+  assert.equal(JSON.stringify(f.manager.view()).includes('sk-synthetic'), false);
+  assert.deepEqual(f.cliReads, []);
 });
 
-test('loading without signing in asks for sign-in and never reads', async t => {
+test('reading without signing in asks for sign-in and never reads', async t => {
   const sso = fakeSso();
   const f = fixture(t, sso);
-  await assert.rejects(() => f.manager.pull(), /Sign in/);
+  await assert.rejects(
+    () => f.manager.readParameters(['/threatlint/OPENAI_API_KEY'], {}),
+    /Sign in/,
+  );
+  assert.equal(sso.calls.length, 0);
+  assert.deepEqual(f.cliReads, []);
+});
+
+test('a reference that names its own AWS profile reads with the AWS CLI', async t => {
+  const sso = fakeSso();
+  const f = fixture(t, sso);
+  const values = await f.manager.readParameters(['/team/token'], { profile: 'fixture' });
+  assert.deepEqual(values, { '/team/token': 'cli-synthetic' });
+  assert.deepEqual(f.cliReads, [[['/team/token'], { profile: 'fixture' }]]);
   assert.equal(sso.calls.length, 0);
 });
 
@@ -147,7 +169,7 @@ test('setup code saves only validated, secret-free settings', async t => {
       parameters: { OPENAI_API_KEY: '/team/openai' },
     }),
   ).toString('base64url');
-  const saved = parseSetupCode('threatlint://setup?c=' + code, ['OPENAI_API_KEY']);
+  const saved = parseSetupCode('threatlint://setup?c=' + code, SETUP_PARAMETER_KEYS);
   assert.equal(saved.parameters.OPENAI_API_KEY, '/team/openai');
   for (const bad of [
     { awsStartUrl: 'http://x.awsapps.com/start', awsSsoRegion: 'us-east-1' },

@@ -52,7 +52,17 @@ const {
 const { createScannerBatch } = require('./lib/scanner-batch.cjs');
 const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
-const { createSavedSourceActivator } = require('./lib/saved-sources.cjs');
+const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sources.cjs');
+const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
+const {
+  scmHandoff,
+  handoffFor,
+  heldRows,
+  acceptHandoff,
+  NO_HANDOFF,
+} = require('./lib/scm-handoff.cjs');
+const { privateHostsAllowed } = require('./lib/pinned-https.cjs');
+const { sealSecretsAtStart } = require('./lib/seal-at-start.cjs');
 const { createSecurityScanner } = require('./lib/security-scanner.cjs');
 const { registerSecurityScannerRoutes } = require('./lib/routes/security-scanner.cjs');
 const {
@@ -90,7 +100,8 @@ function buildInfo() {
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
  * claims and updateLane (test seams: the record claims and update lane every set and every manual write share),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
- * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O).
+ * integrations ({ semgrepVersion, fetchImpl, readParameters, semgrepToken, threatlintCli, convertToPdf } for external I/O;
+ * scmCredentials replaces the source-control hand-off of CLI runs, managedSources the saved source rows).
  */
 function createWorkbench(options = {}) {
   // OS certificate store and the user's PATH, so gateways behind TLS inspection and CLIs like `gh` work from the Dock.
@@ -185,11 +196,34 @@ function createWorkbench(options = {}) {
     });
   }
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
+  // The Integrations registry (routes/management.cjs), registered below; read only when a request runs.
+  let management = null;
+  // The source-control hand-off of each CLI run that reaches a repository (scm-handoff.cjs): a local
+  // Workbench resolves its own Integrations rows for every run, minting Entra and GitHub App tokens in this
+  // process; a hosted profile worker uses the rows the gateway resolved and posted for the request (POST
+  // /internal/management/scm, below), held in memory only, replaced on every post and used only while
+  // fresh (heldRows: no expired token, nothing older than HELD_MS).
+  let hostedScm = { rows: [], at: 0 };
+  const scmCredentials =
+    options.integrations?.scmCredentials ||
+    (async () => {
+      if (process.env.THREATLINT_PROFILE_WORKER === '1') return handoffFor(heldRows(hostedScm));
+      if (!management) return NO_HANDOFF;
+      const network = {
+        fetchImpl: options.integrations?.fetchImpl,
+        lookup: options.integrations?.lookup,
+        allowPrivate: privateHostsAllowed(),
+      };
+      return scmHandoff((await management.storeFor({})).liveConnections(), {
+        resolve: row => activationInput(row, activationAuth(network)),
+      });
+    });
+  const runIntegrations = { ...options.integrations, scmCredentials };
   const scannerBatch = createScannerBatch({
     store,
     reports,
     override: options.runProvider,
-    integrations: options.integrations,
+    integrations: runIntegrations,
     reviewSlots,
     claims,
     updateLane,
@@ -198,7 +232,7 @@ function createWorkbench(options = {}) {
     store,
     reports,
     override: options.runProvider,
-    integrations: options.integrations,
+    integrations: runIntegrations,
     reviewSlots,
     claims,
     updateLane,
@@ -251,18 +285,21 @@ function createWorkbench(options = {}) {
   );
   app.use(express.static(path.join(__dirname, 'public')));
 
+  // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs). A
+  // company sign-in's session reads them; otherwise the AWS CLI profile does.
+  const awsLogin = require('./lib/aws-login.cjs').registerAwsLoginRoutes(
+    app,
+    options.integrations?.awsLogin || {},
+  );
+  const secretIntegrations = {
+    ...options.integrations,
+    readParameters: options.integrations?.readParameters || awsLogin.readParameters,
+  };
   registerWorkspaceRoutes(app, {
     store,
     reports,
     build: buildInfo(),
-    integrations: options.integrations,
-  });
-  const awsParameters = require('./lib/aws-parameters.cjs').registerAwsParameterRoutes(
-    app,
-    options.integrations?.awsParameters || {},
-  );
-  server.once('listening', () => {
-    if (awsParameters.autoLoad()) void awsParameters.pull().catch(() => {});
+    integrations: secretIntegrations,
   });
   // A sign-in signs Codex out, so it waits for every review, review set and agent job in this
   // worker, not only a Codex child running now. Read at request time: some are registered below.
@@ -277,8 +314,34 @@ function createWorkbench(options = {}) {
   });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
-  const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
+  // The local Integrations rows the source routes connect from, or null while they are unknown: the registry
+  // loads on its first request, and a profile worker's rows stay with the gateway. Only an array lets the
+  // source routes disconnect the session of a row that is gone.
+  const managedSources = () => {
+    if (process.env.THREATLINT_PROFILE_WORKER === '1' || !management) return null;
+    void management.storeFor({}).catch(() => {});
+    return management.stores.get(store.directory || 'memory')?.liveConnections() || null;
+  };
+  const sources = registerSourceRoutes(app, {
+    store,
+    scm,
+    activateSavedSource,
+    integrations: { managedSources, ...options.integrations },
+  });
   registerRuntimeRoutes(app, { runtime, history });
+  // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
+  // registered below). A hosted profile worker cannot read its organization's registry, which the
+  // gateway keeps: before each request that may need a tracker, the gateway hands the worker the rows
+  // triage and Metrics use (POST /internal/management/trackers, below), held in memory only. A legacy
+  // tracker-<id>.json is still read when there is no row.
+  let hostedTrackers = [],
+    hostedTrackerChoices = [];
+  const trackerConnections = async () =>
+    process.env.THREATLINT_PROFILE_WORKER === '1'
+      ? hostedTrackers
+      : !management
+        ? []
+        : (await management.storeFor({})).state.connections;
   registerInsightRoutes(app, {
     store,
     history,
@@ -287,6 +350,7 @@ function createWorkbench(options = {}) {
     trackerMetrics,
     avitAggregate,
     integrations: options.integrations,
+    trackerConnections,
   });
   registerTriageRoutes(app, {
     reports,
@@ -295,16 +359,20 @@ function createWorkbench(options = {}) {
     manualWrites,
   });
   const sidekick = registerSidekickRoutes(app, {
-    integrations: options.integrations,
+    integrations: runIntegrations,
     manualWrites,
   });
   registerScanImportRoutes(app, { scanImports });
   issueTrackers.registerIssueTrackerRoutes(app, {
     scanImports,
     integrations: options.integrations,
+    connections: trackerConnections,
+    ...(process.env.THREATLINT_PROFILE_WORKER === '1'
+      ? { choices: async () => hostedTrackerChoices }
+      : {}),
   });
   registerDesignInputRoutes(app, { designInputs });
-  registerScannerRoutes(app, { scannerBatch, scannerRuns, integrations: options.integrations });
+  registerScannerRoutes(app, { scannerBatch, scannerRuns, integrations: secretIntegrations });
   registerSecurityScannerRoutes(app, { securityScanner });
   const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({
     sources,
@@ -336,6 +404,7 @@ function createWorkbench(options = {}) {
     avitRuns,
     twoShellFleet,
     integrations: options.integrations,
+    trackerConnections,
   };
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
@@ -356,11 +425,11 @@ function createWorkbench(options = {}) {
       local: true,
     }),
   );
-  registerManagementRoutes(app, {
+  management = registerManagementRoutes(app, {
     directory: store.directory,
     reports,
-    integrations: options.integrations,
-    activateSource: (_req, connection) => activateSavedSource(connection),
+    integrations: secretIntegrations,
+    activateSource: (_req, input, activation) => activateSavedSource(input, activation),
   });
 
   // Only the gateway can call these endpoints, using the private worker transport credential.
@@ -380,18 +449,37 @@ function createWorkbench(options = {}) {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
       return res.status(404).json({ error: 'Not found' });
     try {
-      res.json(
-        await activateSavedSource({
-          provider: req.body?.provider,
-          token: req.body?.token,
-          organization: req.body?.organization,
-        }),
-      );
+      // The gateway's activation input (management-gateway.cjs): only the activation fields are read.
+      res.json(await activateSavedSource(pickActivation(req.body || {})));
     } catch {
       res.status(502).json({
         error: 'Source connection could not be activated. Check its credentials and permissions.',
       });
     }
+  });
+  // The gateway's organization trackers for ticket triage and Metrics, replaced on every hand-off (an
+  // empty list clears them). Never returned, written to disk or logged.
+  app.post('/internal/management/trackers', (req, res) => {
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
+    const rows = req.body?.connections;
+    if (!Array.isArray(rows) || rows.length > 10)
+      return res.status(400).json({ error: 'Invalid tracker connections' });
+    hostedTrackers = issueTrackers.handoffRows(rows);
+    hostedTrackerChoices = issueTrackers.acceptChoices(req.body?.choices);
+    res.json({ ok: true, count: hostedTrackers.length });
+  });
+  // The gateway's source-control connections for this profile's CLI runs, already resolved (a minted token,
+  // never a password or private key), replaced on every hand-off (an empty list clears them). Never
+  // returned, written to disk or logged.
+  app.post('/internal/management/scm', (req, res) => {
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
+    const rows = req.body?.connections;
+    if (!Array.isArray(rows) || rows.length > 64)
+      return res.status(400).json({ error: 'Invalid source-control connections' });
+    hostedScm = { rows: acceptHandoff({ connections: rows }), at: Date.now() };
+    res.json({ ok: true, count: hostedScm.rows.length });
   });
   app.get('/internal/management/servicenow/source', (_req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
@@ -478,7 +566,7 @@ function createWorkbench(options = {}) {
   });
 
   async function close() {
-    awsParameters.close();
+    awsLogin.close();
     codexLogin.close();
     pipeline.abortAll();
     // Every set of every kind, and a kept review's ServiceNow update retry (avit-runs.cjs).
@@ -523,11 +611,16 @@ function createWorkbench(options = {}) {
 const workbench = createWorkbench();
 if (require.main === module) {
   const port = Number(process.env.PORT || DEFAULT_PORT);
-  workbench.server.listen(port, '127.0.0.1', () =>
+  workbench.server.listen(port, '127.0.0.1', () => {
     console.log(
       `Threatlint Workbench: http://127.0.0.1:${workbench.server.address().port}\nReports and saved integrations remain local. Model keys are session-only.`,
-    ),
-  );
+    );
+    // The one sealing pass of a start (seal-at-start.cjs): secrets an older build saved in plaintext are
+    // sealed, the CLI's own files by `threatlint setup --seal-secrets` in the background. The process that
+    // starts the Workbench runs it after listen, never createWorkbench, so a Workbench a test builds starts
+    // no CLI. Never fatal.
+    void sealSecretsAtStart().cli;
+  });
   process.once('SIGINT', () => workbench.close().then(() => process.exit(0)));
   process.once('SIGTERM', () => workbench.close().then(() => process.exit(0)));
 }

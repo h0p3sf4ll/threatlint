@@ -31,6 +31,9 @@ READ = {
 # The Workbench's own fields: account labels the connection and kind tells a GitHub user token from an
 # installation. The collector ignores both.
 IGNORED = ("account", "kind")
+# GitHub Enterprise sessions are the GitHub adapter on their own API base: the collector reads them as github
+# (web/lib/two-shell-fleet.cjs sends them so, and scm/handoff.py reads either spelling).
+READ_AS = {"github-enterprise-cloud": "github", "github-enterprise-server": "github"}
 # The API base a credential without apiBase gets (reviewed literals; Bitbucket Data Center and GitLab always send one).
 DEFAULT_API = {
     "github": "https://api.github.com",
@@ -61,7 +64,9 @@ def test_given_the_workbench_fixture_when_read_then_every_field_is_read_by_the_c
 
 
 def test_given_the_workbench_fixture_when_read_then_it_covers_every_provider_the_collector_accepts():
-    assert {entry["provider"] for entry in ENTRIES.values()} == set(fleet.PROVIDERS)
+    assert {READ_AS.get(entry["provider"], entry["provider"]) for entry in ENTRIES.values()} == set(
+        fleet.PROVIDERS
+    )
 
 
 @pytest.mark.parametrize("name", list(ENTRIES))
@@ -73,7 +78,7 @@ def test_given_a_workbench_credential_when_the_collector_loads_it_then_the_conne
     organization = entry.get("organization", "")
     default = DEFAULT_API.get(entry["provider"], "").format(organization=organization)
     assert connection.id == f"workbench-{name}"
-    assert connection.provider == entry["provider"]
+    assert connection.provider == READ_AS.get(entry["provider"], entry["provider"])
     assert connection.token == TOKEN
     assert connection.organization == organization
     assert connection.api_base == (entry.get("apiBase") or default)
@@ -95,6 +100,6 @@ def test_given_every_workbench_credential_at_once_when_loaded_then_each_keeps_it
         f"workbench-{name}" for name in ENTRIES
     ]
     for connection, entry in zip(connections, ENTRIES.values()):
-        assert connection.provider == entry["provider"]
+        assert connection.provider == READ_AS.get(entry["provider"], entry["provider"])
         assert connection.organization == entry.get("organization", "")
         assert connection.email == entry.get("email", "")

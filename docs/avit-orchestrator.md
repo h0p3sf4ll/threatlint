@@ -8,13 +8,13 @@ description: "Manage an AVIT queue, run bounded batches, and recover safely from
 :::info At a glance
 - **What it's for:** Run large ServiceNow AVIT queues in safe, resumable batches.
 - **Who it's for:** Teams processing many AVITs.
-- **Before you start:** A working ServiceNow AVIT setup.
+- **Before you start:** A working ServiceNow AVR setup.
 :::
 
 Batch reviews need a reliable answer to “what ran, what failed, and what is safe to
 retry?” The orchestrator records that local queue state and limits concurrent work.
 **It does not fetch, review, or close ServiceNow AVITs.** Your Python handlers perform
-those operations; see [AVIT triage integration](avit-integration.md).
+those operations; see [ServiceNow AVR triage integration](avit-integration.md).
 
 ## Quick Start
 
@@ -206,5 +206,5 @@ is claimed.
 
 ## See Also
 
-- [AVIT integration](avit-integration.md) — credentials, review, and external writes
+- [ServiceNow AVR integration](avit-integration.md) — credentials, review, and external writes
 - [Threatlint overview](../README.md) — installation and other workflows

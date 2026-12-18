@@ -9,7 +9,6 @@ const path = require('node:path');
 const { writeServiceNow, writeSemgrep } = require('../lib/threatlint-config.cjs');
 const { writeConfig } = require('../lib/scanners.cjs');
 const { createGitHubApp } = require('../lib/github-app.cjs');
-const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
 const { createTempCleanup } = require('../lib/temp-cleanup.cjs');
 const {
   TEMPORARY_SUFFIX,
@@ -94,8 +93,10 @@ async function fakeGitHub(url) {
 /**
  * Each credential writer that names its temporary file after the process id, as
  * { name, strict, file, newline, write(n), marker(n) }: write(n) saves the nth value through the
- * writer's public API, and marker(n) is text only that save puts in the file. A strict writer set
- * a file mode before Phase 3, so it still fails when the volume refuses chmod; the others save.
+ * writer's public API, and marker(n) is text only that save puts in the file (a field saved beside
+ * the credential: the credential itself is sealed, secrets-at-rest.test.cjs). A strict writer set
+ * a file mode before Phase 3, so it still fails when the volume refuses chmod. Every writer left is
+ * strict: the one that saved anyway (aws-parameters.json) was removed with the Parameter Store page.
  */
 function pidWriters(t) {
   const root = directory(t);
@@ -104,22 +105,6 @@ function pidWriters(t) {
   const keyFile = path.join(root, 'app.pem');
   fs.writeFileSync(keyFile, PEM, { mode: 0o600 });
   const app = createGitHubApp({ fetch: fakeGitHub });
-  const awsDirectory = path.join(root, 'aws');
-  const aws = createAwsParameters({
-    directory: awsDirectory,
-    env: {},
-    cli: async () => ({ code: 0, stdout: JSON.stringify({ cliAvailable: false, profiles: [] }) }),
-  });
-  t.after(() => aws.close());
-  const awsSettings = n => ({
-    profile: 'fixture',
-    region: 'us-east-2',
-    autoLoad: false,
-    parameters: {
-      ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
-      OPENAI_API_KEY: `/fixture/key-${n}`,
-    },
-  });
   return [
     {
       name: 'servicenow',
@@ -129,26 +114,27 @@ function pidWriters(t) {
       write: async n =>
         writeServiceNow({
           instance: 'https://dev.service-now.com',
-          clientId: 'client-id',
+          clientId: `client-id-${n}`,
           clientSecret: `snow-secret-${n}`,
         }),
-      marker: n => `snow-secret-${n}`,
+      marker: n => `client-id-${n}`,
     },
     {
       name: 'semgrep',
       strict: true,
       file: path.join(home, 'semgrep.json'),
       newline: true,
-      write: async n => writeSemgrep({ token: `semgrep-token-${n}`, deployment: 'example' }),
-      marker: n => `semgrep-token-${n}`,
+      write: async n => writeSemgrep({ token: `semgrep-token-${n}`, deployment: `example-${n}` }),
+      marker: n => `example-${n}`,
     },
     {
       name: 'scanners',
       strict: true,
       file: path.join(home, 'defectdojo.json'),
       newline: true,
-      write: async n => writeConfig('dojo', { url: 'https://dojo.test', token: `dojo-token-${n}` }),
-      marker: n => `dojo-token-${n}`,
+      write: async n =>
+        writeConfig('dojo', { url: `https://dojo-${n}.test`, token: `dojo-token-${n}` }),
+      marker: n => `dojo-${n}.test`,
     },
     {
       name: 'github-app',
@@ -163,14 +149,6 @@ function pidWriters(t) {
           apiUrl: 'https://api.github.com',
         }),
       marker: n => String(1000000 + n),
-    },
-    {
-      name: 'aws-parameters',
-      strict: false,
-      file: path.join(awsDirectory, 'aws-parameters.json'),
-      newline: false,
-      write: async n => aws.save(awsSettings(n)),
-      marker: n => `/fixture/key-${n}`,
     },
   ];
 }
@@ -272,18 +250,6 @@ describe('Feature: credential writers that name temporary files after the proces
       assert.ok(before.includes(writer.marker(1)), writer.name);
       assert.deepEqual(temporaries(writer.file), [], writer.name);
     }
-  });
-
-  it('Scenario: Given the AWS parameters writer already saved on a POSIX platform when the volume refuses chmod then the save succeeds, the file holds the new value and no temporary file remains', async t => {
-    const [writer] = pidWriters(t).filter(item => !item.strict);
-    assert.equal(writer.name, 'aws-parameters');
-    await writer.write(1);
-    const calls = await withChmod(t, writer.file, chmodFailure, () =>
-      onPlatform('linux', () => writer.write(2)),
-    );
-    assertTemporaryChmod(calls, writer.file, writer.name);
-    assert.ok(fs.readFileSync(writer.file, 'utf8').includes(writer.marker(2)));
-    assert.deepEqual(temporaries(writer.file), []);
   });
 
   it('Scenario: Given each writer already saved when chmod fails with EIO then the error surfaces, the saved file keeps the old credential and no temporary file remains', async t => {

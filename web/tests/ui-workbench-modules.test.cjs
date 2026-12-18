@@ -97,8 +97,6 @@ const MODULES = [
     factory: 'createIntegrationSettings',
     returns: [
       'fillServiceNowForm',
-      'loadAdoSettings',
-      'loadGithubSettings',
       'loadSavedServiceNow',
       'loadSemgrepSettings',
       'servicenowReady',
@@ -108,12 +106,6 @@ const MODULES = [
     wired: [
       ['servicenow-form', 'submit'],
       ['semgrep-form', 'submit'],
-      ['ado-form', 'submit'],
-      ['ado-auth-mode', 'change'],
-      ['github-form', 'submit'],
-      ['github-remove', 'click'],
-      ['github-use-app', 'change'],
-      ['snow-read-parameters', 'click'],
     ],
   },
   {

@@ -31,6 +31,8 @@ async function startWorker(home, token) {
     env: {
       ...profileEnvironment(home),
       THREATLINT_WORKER_STDIN: '1',
+      // The real entry, but no Python CLI: the sealing pass itself is pinned in secrets-at-rest tests.
+      THREATLINT_WORKER_SEAL_CLI: '0',
       TEMP: os.tmpdir(),
       TMP: os.tmpdir(),
       TMPDIR: os.tmpdir(),
@@ -128,6 +130,7 @@ it('boots a profile from stdin, gates its port, and restores durable state with 
   );
   await first.stop();
   assert.equal(first.output().includes(firstToken), false);
+  assert.doesNotMatch(first.output(), /Secrets at rest/);
   const secondToken = crypto.randomBytes(32).toString('hex'),
     second = await startWorker(root, secondToken);
   workers.push(second);

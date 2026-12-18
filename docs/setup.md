@@ -103,7 +103,7 @@ Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/thre
 
 ### 3. Sign in with your company
 
-If your team keeps its keys in AWS, open Threatlint and choose **Sign in** on the banner. Paste the setup code from your administrator if asked, approve the sign-in in your browser, and your keys load. You do not need the AWS CLI. See [Company sign-in](aws-parameters.md#company-sign-in-easiest).
+If your team keeps its keys in AWS, open Threatlint and choose **Sign in** on the banner. Paste the setup code from your administrator if asked, and approve the sign-in in your browser. Each connect sub-card in **Settings → Integrations** can then read its secret from AWS Parameter Store. You do not need the AWS CLI. See [Company sign-in](aws-parameters.md#company-sign-in-easiest).
 
 ### 4. Install Python 3 for PDF reports (optional)
 

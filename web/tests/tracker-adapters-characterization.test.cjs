@@ -75,15 +75,22 @@ const SERVICENOW = Object.freeze({
 const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
 const URL_MESSAGE = 'Use the HTTPS DefectDojo URL, e.g. https://defectdojo.example.test';
 const connectionFor = provider => trackers.validateConnection(RAW[provider]);
+/**
+ * DefectDojo is a server a user typed, so the transport looks its host up before any request, also behind an
+ * injected fetch; this lookup answers a public address, so nothing here reaches DNS. A fixed provider host
+ * never uses it.
+ */
+const lookup = async () => [{ address: '140.82.112.4', family: 4 }];
 
 const GOLDEN_PROVIDERS = [
   {
     id: 'servicenow-avit',
-    label: 'ServiceNow AVIT',
+    label: 'ServiceNow AVR',
     kind: 'tracker',
     credentialSource: 'servicenow-settings',
     pullOnly: true,
     fields: [],
+    secrets: [],
   },
   {
     id: 'jira',
@@ -105,7 +112,14 @@ const GOLDEN_PROVIDERS = [
         label: 'False-positive close transition ID',
         placeholder: 'Workflow transition to a Done status',
       },
+      {
+        name: 'triageQuery',
+        label: 'Security findings JQL',
+        placeholder: 'project = SEC AND labels = security',
+        maxLength: 1000,
+      },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
   {
     id: 'azure-boards',
@@ -117,26 +131,230 @@ const GOLDEN_PROVIDERS = [
       { name: 'issueType', label: 'Work item type', required: true, placeholder: 'Bug' },
       { name: 'closeState', label: 'Closed state', placeholder: 'Closed' },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
   {
     id: 'github-issues',
     label: 'GitHub Issues',
     kind: 'tracker',
     fields: [
-      { name: 'repository', label: 'Repository', required: true, placeholder: 'owner/repository' },
+      {
+        name: 'repository',
+        label: 'Repository',
+        required: true,
+        placeholder: 'owner/repository',
+      },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
   {
     id: 'github',
     label: 'GitHub',
     kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization filter (optional)' }],
+    fields: [{ name: 'organization', label: 'Organization filter (optional)', pattern: 'slug' }],
+    secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+  },
+  {
+    id: 'github-enterprise-cloud',
+    label: 'GitHub Enterprise Cloud',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Data residency URL (optional)',
+        type: 'url',
+        placeholder: 'https://your-subdomain.ghe.com',
+        note: 'Leave it empty for GitHub Enterprise Cloud on github.com.',
+      },
+      {
+        name: 'organization',
+        label: 'Organization filter (optional)',
+        pattern: 'githubOwner',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+  },
+  {
+    id: 'github-enterprise-server',
+    label: 'GitHub Enterprise Server',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Server URL',
+        type: 'url',
+        required: true,
+        placeholder: 'https://github.example.com',
+        note: 'The https:// address of your server; its API is at /api/v3.',
+      },
+      {
+        name: 'organization',
+        label: 'Organization filter (optional)',
+        pattern: 'githubOwner',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
+  },
+  {
+    id: 'github-app',
+    label: 'GitHub App',
+    kind: 'scm',
+    fields: [
+      { name: 'appId', label: 'App ID', required: true, pattern: 'appId', maxLength: 64 },
+      {
+        name: 'installationId',
+        label: 'Installation ID',
+        required: true,
+        pattern: 'digits',
+        maxLength: 20,
+      },
+      {
+        name: 'baseUrl',
+        label: 'GitHub API URL (optional)',
+        type: 'url',
+        placeholder: 'https://api.github.com',
+        note: 'Leave it empty for github.com. For GitHub Enterprise use https://api.your-subdomain.ghe.com or https://github.example.com/api/v3.',
+      },
+    ],
+    secrets: [{ name: 'privateKey', label: 'Private key (.pem)', format: 'pem' }],
+    authNote:
+      'Install the App with Metadata and Contents read; add Pull requests and Issues write only for PR comments and issues.',
   },
   {
     id: 'azure-devops',
     label: 'Azure DevOps',
     kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization slug', required: true }],
+    fields: [
+      {
+        name: 'organization',
+        label: 'Organization',
+        required: true,
+        pattern: 'slug',
+        placeholder: 'your-organization',
+      },
+      {
+        name: 'signIn',
+        label: 'Sign-in type',
+        type: 'select',
+        required: true,
+        default: 'pat',
+        options: [
+          { value: 'pat', label: 'Personal access token' },
+          { value: 'entra-password', label: 'Username and password (Microsoft Entra ID)' },
+        ],
+      },
+      {
+        name: 'username',
+        label: 'Username',
+        type: 'email',
+        required: true,
+        pattern: 'email',
+        placeholder: 'name@example.com',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+      },
+      {
+        name: 'tenantId',
+        label: 'Directory (tenant) ID',
+        required: true,
+        pattern: 'tenant',
+        placeholder: '00000000-0000-0000-0000-000000000000',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+      },
+      {
+        name: 'clientId',
+        label: 'Application (client) ID',
+        required: true,
+        pattern: 'guid',
+        placeholder: '00000000-0000-0000-0000-000000000000',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+        note: 'A public client app registration in your tenant with Azure DevOps delegated access and public client flows allowed.',
+      },
+    ],
+    secrets: [
+      {
+        name: 'token',
+        label: 'Personal access token',
+        format: 'token',
+        showWhen: { field: 'signIn', equals: 'pat' },
+      },
+      {
+        name: 'password',
+        label: 'Password',
+        format: 'password',
+        showWhen: { field: 'signIn', equals: 'entra-password' },
+        warning:
+          'Password sign-in does not work for accounts that require multi-factor authentication or a federated sign-in, and Conditional Access can block it. Use a personal access token for those accounts.',
+      },
+    ],
+    authNote:
+      'Add one connection per organization. Use an identity with Code read; pull requests need Code read & write.',
+  },
+  {
+    id: 'gitlab',
+    label: 'GitLab',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'GitLab URL (optional)',
+        type: 'url',
+        placeholder: 'https://gitlab.com',
+        note: 'Leave it empty for gitlab.com. For GitLab Self-Managed or Dedicated, the https:// address you open GitLab at.',
+      },
+      {
+        name: 'organization',
+        label: 'Group (optional)',
+        pattern: 'gitlabGroup',
+        placeholder: 'group/subgroup',
+        maxLength: 255,
+      },
+    ],
+    secrets: [
+      {
+        name: 'token',
+        label: 'Personal, group or project access token',
+        format: 'token',
+        note: 'It needs read_api and read_repository.',
+      },
+    ],
+  },
+  {
+    id: 'bitbucket',
+    label: 'Bitbucket Cloud',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'organization',
+        label: 'Workspace',
+        required: true,
+        pattern: 'bitbucketWorkspace',
+        placeholder: 'your-workspace',
+        maxLength: 63,
+      },
+      {
+        name: 'email',
+        label: 'Atlassian account email (optional)',
+        type: 'email',
+        pattern: 'email',
+        note: 'Enter it for an API token; leave it empty for a workspace, project or repository access token.',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'API token or access token', format: 'token' }],
+  },
+  {
+    id: 'bitbucket-server',
+    label: 'Bitbucket Data Center',
+    kind: 'scm',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'Server URL',
+        type: 'url',
+        required: true,
+        placeholder: 'https://bitbucket.example.com',
+      },
+    ],
+    secrets: [{ name: 'token', label: 'HTTP access token', format: 'token' }],
   },
   {
     id: 'defectdojo',
@@ -152,6 +370,7 @@ const GOLDEN_PROVIDERS = [
       },
       { name: 'test', label: 'Test ID', required: true, placeholder: 'Test new findings go into' },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
 ];
 
@@ -163,7 +382,7 @@ async function routes(t) {
   const management = registerManagementRoutes(app, {
     directory,
     serviceNowSource: async () => ({ available: false }),
-    integrations: { fetchImpl: provider.fetchImpl },
+    integrations: { fetchImpl: provider.fetchImpl, lookup },
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -203,7 +422,7 @@ describe('Feature: Published tracker provider list', () => {
 });
 
 describe('Feature: Tracker connection validation order and defaults', () => {
-  it('Scenario: Given a connection with a bad token and a bad organization slug, when it is validated, then the token error comes first', () => {
+  it('Scenario: Given a connection with a bad token and a bad organization slug, when it is validated, then the field error comes first and the token error once the fields pass', () => {
     assert.throws(
       () =>
         trackers.validateConnection({
@@ -211,12 +430,11 @@ describe('Feature: Tracker connection validation order and defaults', () => {
           token: 'has space',
           organization: 'https://evil.test',
         }),
-      { message: 'Enter an API token without whitespace' },
+      { message: 'Use an organization slug, not a URL' },
     );
     assert.throws(
-      () =>
-        trackers.validateConnection({ ...RAW['azure-boards'], organization: 'https://evil.test' }),
-      { message: 'Use an organization slug, not a URL' },
+      () => trackers.validateConnection({ ...RAW['azure-boards'], token: 'has space' }),
+      { message: 'Enter an API token without whitespace' },
     );
   });
 
@@ -356,9 +574,12 @@ describe('Feature: Probe request shape per provider', () => {
   for (const [provider, shape] of Object.entries(expected)) {
     it(`Scenario: Given a ${provider} connection, when testConnection runs, then one GET goes to its probe URL with exactly the pinned headers and no Content-Type`, async () => {
       const { fetchImpl, calls } = recorder(() => Response.json({}));
-      assert.deepEqual(await trackers.testConnection(connectionFor(provider), { fetchImpl }), {
-        ok: true,
-      });
+      assert.deepEqual(
+        await trackers.testConnection(connectionFor(provider), { fetchImpl, lookup }),
+        {
+          ok: true,
+        },
+      );
       assert.equal(calls.length, 1);
       const [{ url, options }] = calls;
       assert.equal(url, shape.url);
@@ -370,9 +591,9 @@ describe('Feature: Probe request shape per provider', () => {
     });
   }
 
-  it('Scenario: Given the ServiceNow AVIT source, when testConnection runs, then it is refused with 409 before any request', async () => {
+  it('Scenario: Given the ServiceNow AVR source, when testConnection runs, then it is refused with 409 before any request', async () => {
     const { fetchImpl, calls } = recorder();
-    await assert.rejects(trackers.testConnection(SERVICENOW, { fetchImpl }), {
+    await assert.rejects(trackers.testConnection(SERVICENOW, { fetchImpl, lookup }), {
       status: 409,
       message: 'Check the current profile’s ServiceNow connection in Settings',
     });
@@ -398,7 +619,7 @@ describe('Feature: Ticket read URL per provider', () => {
   for (const [provider, id, url] of cases) {
     it(`Scenario: Given a ${provider} connection, when getIssue runs, then it reads ${url}`, async () => {
       const { fetchImpl, calls } = recorder();
-      await assert.rejects(trackers.getIssue(connectionFor(provider), id, { fetchImpl }), {
+      await assert.rejects(trackers.getIssue(connectionFor(provider), id, { fetchImpl, lookup }), {
         status: 502,
       });
       assert.deepEqual(
@@ -436,7 +657,7 @@ describe('Feature: Closure proof reference per provider', () => {
 });
 
 describe('Feature: Pull filters per provider', () => {
-  it('Scenario: Given the ServiceNow AVIT source, when pullFilters runs with an issue type, then only the state is returned', () => {
+  it('Scenario: Given the ServiceNow AVR source, when pullFilters runs with an issue type, then only the state is returned', () => {
     assert.deepEqual(trackers.pullFilters(SERVICENOW, {}), { state: 'all' });
     assert.deepEqual(trackers.pullFilters(SERVICENOW, { state: 'open', issueType: 'Bug' }), {
       state: 'open',
@@ -516,7 +737,7 @@ describe('Feature: Create reads the new id and records it before readback', () =
         const issue = await trackers.createIssue(
           connectionFor(provider),
           { title: 'A finding', body: 'Evidence', severity: severity.toLowerCase() },
-          { fetchImpl, onCreated: id => events.push('created:' + id) },
+          { fetchImpl, lookup, onCreated: id => events.push('created:' + id) },
         );
         assert.deepEqual(events, [
           ...(fixture.before || []),
@@ -539,7 +760,11 @@ describe('Feature: Create reads the new id and records it before readback', () =
     ]) {
       const { fetchImpl, calls } = recorder(answer);
       await assert.rejects(
-        trackers.createIssue(connectionFor('defectdojo'), { title: 'T', body: 'B' }, { fetchImpl }),
+        trackers.createIssue(
+          connectionFor('defectdojo'),
+          { title: 'T', body: 'B' },
+          { fetchImpl, lookup },
+        ),
         error => error.safeToRetry === true,
       );
       assert.deepEqual(
@@ -555,7 +780,10 @@ describe('Feature: Per-provider identity and scope checks as they are today', ()
     const { fetchImpl } = recorder(() =>
       Response.json({ number: 7, title: 'A finding', state: 'open', body: '' }),
     );
-    const issue = await trackers.getIssue(connectionFor('github-issues'), '7', { fetchImpl });
+    const issue = await trackers.getIssue(connectionFor('github-issues'), '7', {
+      fetchImpl,
+      lookup,
+    });
     assert.equal(issue.externalId, '7');
   });
 
@@ -570,13 +798,13 @@ describe('Feature: Per-provider identity and scope checks as they are today', ()
         },
       }),
     );
-    const issue = await trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl });
+    const issue = await trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl, lookup });
     assert.equal(issue.issueType, 'Epic');
   });
 
   it('Scenario: Defect, pinned as it is today: Given a Jira answer with a key from another project, when getIssue runs, then it is refused with 400, not 502', async () => {
     const { fetchImpl } = recorder(() => Response.json({ key: 'OTHER-4', fields: {} }));
-    await assert.rejects(trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl }), {
+    await assert.rejects(trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl, lookup }), {
       status: 400,
       message: 'Use Jira issue keys in this connection’s project',
     });
@@ -622,7 +850,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     it(`Scenario: Given a ${label} provider carrying a token, when any tracker operation runs, then it is refused with 400 and the spy fetch is never called`, async () => {
       const { fetchImpl, calls } = recorder();
       for (const [name, run] of Object.entries(operations))
-        await assert.rejects(run(connection, { fetchImpl }), REFUSED, name);
+        await assert.rejects(run(connection, { fetchImpl, lookup }), REFUSED, name);
       assert.equal(calls.length, 0);
     });
 
@@ -633,7 +861,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       for (const [name, run] of Object.entries(operations)) {
         if (name === 'testConnection') continue;
         await assert.rejects(
-          run(connection, { fetchImpl }),
+          run(connection, { fetchImpl, lookup }),
           name === 'reviewReference'
             ? REFUSED
             : { status: 400, message: 'Choose a supported issue source' },
@@ -649,7 +877,10 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     const { fetchImpl, calls } = recorder();
     for (const organization of ['https://evil.example', 'not a slug', undefined])
       await assert.rejects(
-        trackers.getIssue({ ...connectionFor('azure-devops'), organization }, '5', { fetchImpl }),
+        trackers.getIssue({ ...connectionFor('azure-devops'), organization }, '5', {
+          fetchImpl,
+          lookup,
+        }),
         { status: 400, message: 'Choose a supported issue source' },
         String(organization),
       );
@@ -657,7 +888,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     await assert.rejects(
       trackers.testConnection(
         { ...connectionFor('azure-devops'), organization: 'https://evil.example' },
-        { fetchImpl },
+        { fetchImpl, lookup },
       ),
       { status: 400, message: 'Use an organization slug, not a URL' },
     );
@@ -667,7 +898,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
   it('Scenario: Given a jira connection whose kind is scm, when testConnection runs, then it is refused before its Basic credential is sent', async () => {
     const { fetchImpl, calls } = recorder(() => Response.json({}));
     await assert.rejects(
-      trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl }),
+      trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl, lookup }),
       REFUSED,
     );
     assert.equal(calls.length, 0);
@@ -676,7 +907,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
   it('Scenario: Given a saved row whose provider is not a string, when testConnection runs, then no request is made and the caller gets 400 instead of the generic 502', async () => {
     const { fetchImpl, calls } = recorder();
     await assert.rejects(
-      trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl }),
+      trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl, lookup }),
       REFUSED,
     );
     assert.equal(calls.length, 0);
@@ -695,10 +926,10 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       status: 400,
       message: 'Use a Jira Cloud site origin such as https://company.atlassian.net',
     };
-    await assert.rejects(trackers.testConnection(connection, { fetchImpl }), refused);
-    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl }), refused);
+    await assert.rejects(trackers.testConnection(connection, { fetchImpl, lookup }), refused);
+    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl, lookup }), refused);
     await assert.rejects(
-      trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl }),
+      trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl, lookup }),
       refused,
     );
     assert.equal(calls.length, 0);
@@ -735,13 +966,15 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     it(`Scenario: Given a stored ${provider} row changed to ${JSON.stringify(change)}, when it is used, then the save-time rule refuses it before any request`, async () => {
       const { fetchImpl, calls } = recorder(() => Response.json({}));
       const connection = { ...connectionFor(provider), ...change };
-      await assert.rejects(trackers.testConnection(connection, { fetchImpl }), {
+      await assert.rejects(trackers.testConnection(connection, { fetchImpl, lookup }), {
         status: 400,
         message,
       });
       if (provider !== 'azure-devops') {
-        await assert.rejects(trackers.getIssue(connection, '5', { fetchImpl }), { status: 400 });
-        await assert.rejects(trackers.pullIssues(connection, { fetchImpl }), {
+        await assert.rejects(trackers.getIssue(connection, '5', { fetchImpl, lookup }), {
+          status: 400,
+        });
+        await assert.rejects(trackers.pullIssues(connection, { fetchImpl, lookup }), {
           status: 400,
           message,
         });
@@ -796,6 +1029,8 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       'enabled',
       'isDefault',
       'hasToken',
+      'hasPassword',
+      'hasPrivateKey',
       'updatedAt',
     ]);
     assert.equal(listed.body.connections[0].provider, 'gitlab-issues');

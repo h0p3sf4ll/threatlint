@@ -700,6 +700,7 @@ describe('Feature: the unit scripts load deferred, same-origin and in dependency
   const parts = [
     'management-access.js',
     'management-connections.js',
+    'management-integrations.js',
     'management-tickets.js',
     'management-pull-requests.js',
   ];

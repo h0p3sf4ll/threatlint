@@ -1,4 +1,5 @@
-"""GitHub (github.com, GitHub Enterprise Cloud and Server): the one host the trusted configuration names."""
+"""GitHub (github.com, GitHub Enterprise Cloud and Server): the host the Workbench connection or trusted
+configuration names."""
 
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ def build_target(
     from threatlint.github_repository import GitHubAppError, endpoints  # noqa: PLC0415
 
     try:
-        origin = endpoints()["web_url"]
+        origin = endpoints(owner)["web_url"]
     except GitHubAppError as exc:
         raise error_type(str(exc)) from None
     return {
@@ -46,10 +47,11 @@ def build_target(
 
 
 def credential(organization: str = "", *, run_tool) -> tuple[str, str]:
-    """The GitHub App, host-specific environment or gh token for the configured host; the organization is unused."""
+    """The Workbench connection for the owner, else the GitHub App, host-specific environment or gh token for
+    the configured host."""
     from threatlint.github_repository import token as github_token  # noqa: PLC0415
 
-    token, source = github_token()
+    token, source = github_token(organization)
     return (
         ("Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode(), source)
         if token
@@ -61,7 +63,7 @@ def git_host(organization: str = "") -> str:
     """The configured web origin; raises GitHubAppError when the configuration is invalid."""
     from threatlint.github_repository import endpoints  # noqa: PLC0415
 
-    return endpoints()["web_url"] + "/"
+    return endpoints(organization)["web_url"] + "/"
 
 
 def login_hint(organization: str = "") -> str:

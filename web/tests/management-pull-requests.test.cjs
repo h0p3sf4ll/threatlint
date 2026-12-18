@@ -13,7 +13,7 @@ const { bootShell } = require('./helpers/shell-fixture.cjs');
 const INSTANCE = 'https://acme.service-now.com';
 const SNOW = {
   id: 'servicenow-avit',
-  name: 'ServiceNow AVIT',
+  name: 'ServiceNow AVR',
   kind: 'tracker',
   provider: 'servicenow-avit',
   credentialSource: 'servicenow-settings',
@@ -93,13 +93,11 @@ async function inbox({
   await app.loadFindings();
   const handoffs = [];
   document.addEventListener('threatlint:open-fix-prs', event => handoffs.push(event.detail));
-  const rows = () => node('management-findings').querySelectorAll('.management-finding');
+  const rows = () => [...node('management-findings').querySelectorAll('.management-finding')];
   const rowFor = id => rows().find(row => row.textContent.includes(id));
   const checkbox = id => rowFor(id).querySelector('.management-pr-select');
   const openButton = id =>
-    rowFor(id)
-      .querySelectorAll('button')
-      .find(b => b.textContent === 'Open pull request');
+    [...rowFor(id).querySelectorAll('button')].find(b => b.textContent === 'Open pull request');
   return { app, node, handoffs, confirmations, rowFor, checkbox, openButton };
 }
 

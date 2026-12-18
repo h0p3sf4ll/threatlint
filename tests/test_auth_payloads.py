@@ -63,14 +63,14 @@ def test_ado_legacy_and_multi_org_store_round_trip_without_mutation():
     records["other"] = {"organization": "Other", "storage": "file", "pat": "p" * 52}
     before = copy.deepcopy(records)
     payload = ado_payloads.store_payload(records)
-    assert payload["organization"] == "Synthetic" and "pat" not in payload
+    assert payload == {"version": 2, "organizations": records}
     assert ado_payloads.store_records(payload) == records == before
     assert legacy == {"organization": "Synthetic", "storage": "keyring"}
     assert ado_payloads.store_records({"organizations": {**records, "bad": []}}) == records
 
 
 def test_ado_empty_store_payload_retains_new_schema():
-    assert ado_payloads.store_payload({}) == {"organizations": {}}
+    assert ado_payloads.store_payload({}) == {"version": 2, "organizations": {}}
 
 
 def test_aws_profiles_preserve_unrelated_sections_and_raw_percent_values(tmp_path):

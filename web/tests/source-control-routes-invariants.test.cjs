@@ -29,7 +29,6 @@ const LIVE = {
 const BITBUCKET_SERVER = 'https://bb.corp.example:7990/bb';
 // Each saved token makes the fake source manager fail with one error code.
 const FAILING_TOKENS = {
-  ['r'.repeat(40)]: 'SCM_AUTHORIZATION_FAILED',
   ['s'.repeat(40)]: 'SCM_TIMEOUT',
   ['l'.repeat(40)]: 'SCM_LIMIT',
   ['p'.repeat(40)]: 'SCM_PRIVATE_HOST',
@@ -39,23 +38,11 @@ const FAILING_TOKENS = {
 const ok = stdout => ({ code: 0, stdout, stderr: '' });
 const missing = () => ({ code: 1, stdout: '', stderr: 'ERROR: no saved token' });
 
-function savedCli(commands, { adoStatus } = {}) {
+// Azure DevOps comes from Integrations rows now (scm-saved.test.cjs), never from `threatlint ado`.
+function savedCli(commands) {
   return async args => {
     const command = args.join(' ');
     commands.push(command);
-    if (command === 'ado status --json') {
-      return (
-        adoStatus ||
-        ok(
-          JSON.stringify({
-            organizations: [{ name: 'Unreadable' }, { name: 'Rejected' }, { name: 'Slow' }],
-            serviceAccount: {},
-          }),
-        )
-      );
-    }
-    if (command === 'ado token --organization Rejected') return ok('r'.repeat(40));
-    if (command === 'ado token --organization Slow') return ok('s'.repeat(40));
     if (command === 'bitbucket status --json') {
       return ok(
         JSON.stringify({
@@ -78,6 +65,7 @@ function savedCli(commands, { adoStatus } = {}) {
         }),
       );
     }
+    if (command === 'gitlab token --base-url https://gl.corp.example') return ok('s'.repeat(40));
     if (command === 'gitlab token --base-url https://gl2.corp.example') return ok('u'.repeat(40));
     return missing();
   };
@@ -122,23 +110,14 @@ async function savedSourcesWorkbench(t, options = {}) {
 
 describe('Feature: Saved sources that cannot connect stay visible with fixed reasons', () => {
   it(
-    'Scenario: Given saved ADO, Bitbucket, GitLab and GitHub App credentials that all fail, ' +
-      'when listing connections, then each appears as a fixed degraded row',
+    'Scenario: Given saved Bitbucket, GitLab and GitHub App credentials that all fail, ' +
+      'when listing connections, then each appears as a fixed degraded row and the ADO CLI is never asked',
     async t => {
-      const { harness, connects } = await savedSourcesWorkbench(t);
+      const { harness, connects, commands } = await savedSourcesWorkbench(t);
       const response = await fetch(`${harness.base}/api/scm/connections`);
       const text = await response.text();
       assert.equal(response.status, 200);
       const degraded = (account, fields) => ({ account, connected: false, ...fields });
-      const ado = (account, reason) =>
-        degraded(account, {
-          id: `saved:azure-devops:${account}`,
-          provider: 'azure-devops',
-          label: `Azure DevOps · ${account}`,
-          host: 'dev.azure.com',
-          source: 'Saved PAT',
-          reason,
-        });
       const token = (provider, account, label, host, reason) =>
         degraded(account, {
           id: `saved:${provider}:${account}`,
@@ -151,9 +130,6 @@ describe('Feature: Saved sources that cannot connect stay visible with fixed rea
       const privateReason = 'server is on a private network this deployment does not allow';
       assert.deepEqual(JSON.parse(text), [
         { ...LIVE, connected: true },
-        ado('unreadable', 'saved PAT could not be read'),
-        ado('rejected', 'credential rejected or expired'),
-        ado('slow', 'provider timed out'),
         token('bitbucket', 'acme', 'Bitbucket · acme', 'bitbucket.org', 'connection limit reached'),
         token(
           'bitbucket-server',
@@ -167,7 +143,7 @@ describe('Feature: Saved sources that cannot connect stay visible with fixed rea
           'gl.corp.example',
           'GitLab · gl.corp.example',
           'gl.corp.example',
-          'saved token could not be read',
+          'provider timed out',
         ),
         token(
           'gitlab',
@@ -191,12 +167,15 @@ describe('Feature: Saved sources that cannot connect stay visible with fixed rea
       assert.deepEqual(
         connects.map(({ token: _token, ...input }) => input),
         [
-          { provider: 'azure-devops', organization: 'Rejected' },
-          { provider: 'azure-devops', organization: 'Slow' },
           { provider: 'bitbucket', organization: 'Acme', email: 'dev@example.test' },
           { provider: 'bitbucket-server', baseUrl: BITBUCKET_SERVER },
+          { provider: 'gitlab', baseUrl: 'https://gl.corp.example' },
           { provider: 'gitlab', baseUrl: 'https://gl2.corp.example' },
         ],
+      );
+      assert.equal(
+        commands.some(command => command.startsWith('ado ')),
+        false,
       );
     },
   );
@@ -211,44 +190,13 @@ describe('Feature: Saved sources that cannot connect stay visible with fixed rea
       const tokenReads = () => commands.filter(command => / token /.test(command)).length;
       await harness.api('/api/scm/connections');
       const first = tokenReads();
-      assert.equal(first, 7);
+      assert.equal(first, 4);
       now += 59_999;
       await harness.api('/api/scm/connections');
       assert.equal(tokenReads(), first);
       now += 2;
       await harness.api('/api/scm/connections');
       assert.equal(tokenReads(), first * 2);
-    },
-  );
-
-  it(
-    'Scenario: Given the ADO status command fails, when listing connections, then the whole ' +
-      'list fails with 503 although a GitHub session is live',
-    async t => {
-      const adoStatus = { code: 1, stdout: '', stderr: 'Traceback: secret detail' };
-      const { harness, commands } = await savedSourcesWorkbench(t, { adoStatus });
-      const response = await harness.api('/api/scm/connections');
-      assert.equal(response.status, 503);
-      const error = 'Azure DevOps credential settings could not be read.';
-      assert.deepEqual(response.body, { error });
-      assert.equal(
-        commands.some(command => command.startsWith('bitbucket')),
-        false,
-      );
-    },
-  );
-
-  it(
-    'Scenario: Given the ADO status command fails, when connecting Azure DevOps by hand, ' +
-      'then 503 is returned and the source manager is never called',
-    async t => {
-      const adoStatus = { code: 1, stdout: '', stderr: '' };
-      const { harness, connects } = await savedSourcesWorkbench(t, { adoStatus });
-      const input = { provider: 'azure-devops', organization: 'contoso', token: 'q'.repeat(52) };
-      const response = await harness.api('/api/scm/connections', input);
-      assert.equal(response.status, 503);
-      assert.equal(response.body.error, 'Azure DevOps credential settings could not be read.');
-      assert.deepEqual(connects, []);
     },
   );
 
@@ -347,7 +295,12 @@ describe('Feature: MCP source tools are a published contract', () => {
       const { shapes } = registered();
       const providers = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
       assert.deepEqual(shapes.get('connect_source').provider.options, providers);
-      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), providers);
+      // GitHub Enterprise sessions start from a saved Integrations connection, never from connect_source.
+      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), [
+        ...providers,
+        'github-enterprise-cloud',
+        'github-enterprise-server',
+      ]);
       const mutating = [
         'connect_source',
         'reconnect_source',

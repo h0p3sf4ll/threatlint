@@ -188,7 +188,7 @@ async function startWorkbench() {
     storageDir: process.env.THREATLINT_STATE_DIR,
     // The company sign-in page opens in a private window of the default browser; never a normal one.
     integrations: {
-      awsParameters: {
+      awsLogin: {
         openUrl: url => require('../lib/private-browser.cjs').createPrivateBrowser().open(url),
       },
       ...(secretBox ? { sharedLibrary: { secretBox } } : {}),
@@ -198,6 +198,8 @@ async function startWorkbench() {
     workbench.server.once('error', reject);
     workbench.server.listen(0, '127.0.0.1', resolve);
   });
+  // The start's sealing pass (seal-at-start.cjs), after listen; the CLI part runs in the background.
+  void require('../lib/seal-at-start.cjs').sealSecretsAtStart().cli;
   origin = `http://127.0.0.1:${workbench.server.address().port}`;
 }
 
@@ -211,13 +213,10 @@ async function applySetupLink(link) {
     return;
   }
   const { parseSetupCode } = require('../lib/org-config.cjs');
-  const { FIELDS } = require('../lib/aws-parameters.cjs');
+  const { SETUP_PARAMETER_KEYS } = require('../lib/aws-login.cjs');
   let settings;
   try {
-    settings = parseSetupCode(
-      link,
-      FIELDS.map(field => field.key),
-    );
+    settings = parseSetupCode(link, SETUP_PARAMETER_KEYS);
   } catch (error) {
     dialog.showErrorBox('Threatlint setup link', error.message);
     return;

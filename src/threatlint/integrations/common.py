@@ -3,8 +3,10 @@
 Nothing here is specific to one tool or one integration type. Findings-management platforms (DefectDojo) and
 scanning tools (SonarQube) build on it independently; neither imports the other. This module owns:
 
-  - connection settings: environment variables first, then ~/.threatlint/<tool>.json (mode 0600), then an
-    AWS Parameter Store name from the environment or ~/.threatlint/org.json, then an interactive prompt;
+  - connection settings: environment variables first, then ~/.threatlint/<tool>.json (mode 0600; the token
+    sealed as encryptedToken, bound to the URL, by kernel/secret_box.py, the envelope the Workbench's
+    scanners.cjs shares), then an AWS Parameter Store name from the environment or ~/.threatlint/org.json,
+    then an interactive prompt;
   - HTTPS-only base URLs, a redirect-refusing opener (tokens never follow a redirect), and error messages that
     never contain a token;
   - verdict selection for fp_review.md reports, using pure syntax parsing in integrations.verdicts;
@@ -26,12 +28,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 from threatlint import org_config, parameter_store
 from threatlint.finding_review import DISPOSITIONS, FindingReviewError
 from threatlint import servicenow as sn
 from threatlint.avit_resolve import AMBIGUOUS_COMMENT, CLOSING_COMMENT, TRUE_POSITIVE_COMMENT
 from threatlint.integrations.verdicts import _DISPOSITION, candidates, mentions, report_line
+from threatlint.kernel import secret_box
 
 __all__ = [
     "IntegrationError",
@@ -94,21 +98,54 @@ def validate_base_url(value: str, label: str) -> str:
     return f"https://{host}" + (f":{url.port}" if url.port and url.port != 443 else "") + path
 
 
-def saved_config(filename: str) -> dict[str, str]:
+def _saved(filename: str) -> dict | None:
     try:
         with open(os.path.join(home(), filename), encoding="utf-8") as handle:
             value = json.load(handle)
     except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _sealing(filename: str, record: dict) -> dict:
+    """The token's store is the file's name (defectdojo, sonarqube), bound to the saved URL."""
+    url = record.get("url")
+    return {
+        "store": filename.removesuffix(".json"),
+        "context": [("url", url if isinstance(url, str) else None)],
+        "directory": Path(home()),
+    }
+
+
+_TOKEN_FIELDS = ("token", secret_box.sealed_field("token"))
+
+
+def saved_config(filename: str, *, secret: bool = True) -> dict[str, str]:
+    """The saved settings as text, with the token decrypted; encryptedToken itself is never returned.
+
+    With secret=False the token is never decrypted and is left out, so a token that no longer opens
+    does not stop a caller that needs only the URL, or a login that replaces it.
+    """
+    value = _saved(filename)
+    if value is None:
         return {}
-    return (
-        {key: str(item or "") for key, item in value.items() if isinstance(item, (str, int))}
-        if isinstance(value, dict)
-        else {}
-    )
+    config = {
+        key: str(item or "")
+        for key, item in value.items()
+        if isinstance(item, (str, int)) and key not in _TOKEN_FIELDS
+    }
+    if not secret:
+        return config
+    token = secret_box.read_secret(value, "token", **_sealing(filename, value))
+    return {**config, "token": token} if token else config
 
 
 def save_config(filename: str, values: dict[str, str]) -> str:
-    """Write ~/.threatlint/<filename> readable only by the current user; returns the path."""
+    """Write ~/.threatlint/<filename> readable only by the current user, the token sealed; returns the path."""
+    token = values.get("token")
+    values = {key: item for key, item in values.items() if key != "token"}
+    if token:
+        values = secret_box.seal_into(values, "token", token, **_sealing(filename, values))
     directory = home()
     os.makedirs(directory, mode=0o700, exist_ok=True)
     path = os.path.join(directory, filename)
@@ -128,6 +165,20 @@ def save_config(filename: str, values: dict[str, str]) -> str:
     if os.name != "nt":
         os.chmod(path, 0o600)
     return path
+
+
+def seal_saved(filename: str) -> int:
+    """Seal a plaintext token an older build saved in <filename>; the number sealed (0 or 1)."""
+    value = _saved(filename)
+    if value is None or "token" not in value:
+        return 0
+    plain = value["token"]
+    sealed = int(isinstance(plain, str) and bool(plain))
+    # A plaintext copy beside a sealed one is dropped; read_secret prefers the sealed one.
+    if not sealed or secret_box.sealed_field("token") in value:
+        value = {key: item for key, item in value.items() if key != "token"}
+    save_config(filename, value)
+    return sealed
 
 
 def read_parameter(name: str, profile: str | None = None) -> str:
@@ -352,13 +403,18 @@ class ConnectedIntegration(Integration):
         return validate_base_url(value, self.label)
 
     def default_url(self) -> str:
-        return os.environ.get(self.url_env, "") or saved_config(self.config_file).get("url", "")
+        return os.environ.get(self.url_env, "") or saved_config(self.config_file, secret=False).get(
+            "url", ""
+        )
 
     def token(self, profile: str | None = None, *, interactive: bool = True) -> str:
         """The API token: environment, saved config, Parameter Store, then a prompt (never stored by this call)."""
         if os.environ.get(self.token_env):
             return os.environ[self.token_env].strip()
-        saved = saved_config(self.config_file).get("token", "")
+        try:
+            saved = saved_config(self.config_file).get("token", "")
+        except secret_box.SecretBoxError as exc:
+            raise IntegrationError(str(exc)) from None
         if saved:
             return saved
         from threatlint.org_config import ENV, value  # noqa: PLC0415

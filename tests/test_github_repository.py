@@ -3,8 +3,10 @@
 import base64
 import json
 import types
+from pathlib import Path
 
 import pytest
+from helpers.scm_handoff import github, handed
 
 from threatlint import github_app, github_repository as gh, servicenow as sn
 
@@ -238,3 +240,58 @@ def test_configuration_errors_are_servicenow_errors(monkeypatch):
         sn.git_credential("github")
     with pytest.raises(sn.ServiceNowError):
         sn._git_auth_env("github")
+
+
+ENDPOINT_CASES = json.loads(
+    (Path(__file__).parent / "fixtures" / "github-endpoints.json").read_text(encoding="utf-8")
+)["cases"]
+
+
+@pytest.mark.parametrize("case", ENDPOINT_CASES, ids=lambda case: case["input"][:60])
+def test_given_the_shared_endpoint_fixture_when_python_parses_each_url_then_it_agrees_with_node(
+    case,
+):
+    # github-endpoints.json is read by web/lib/github-endpoints.cjs too; webForm inputs are Node-only sugar.
+    expected = case["expected"]
+    if expected is None or case.get("webForm"):
+        with pytest.raises(gh.GitHubAppError):
+            gh._endpoints(case["input"])
+        return
+    assert gh._endpoints(case["input"]) == {
+        "api_url": expected["apiUrl"],
+        "web_url": expected["webUrl"],
+        "hostname": expected["hostname"],
+    }
+
+
+HOSTS = {
+    "github.com": ("https://api.github.com", "https://github.com"),
+    "ghe.com": ("https://api.acme.ghe.com", "https://acme.ghe.com"),
+    "ghes": ("https://git.example.test/api/v3", "https://git.example.test"),
+}
+
+
+@pytest.mark.parametrize("host", sorted(HOSTS))
+def test_given_a_workbench_hand_off_when_an_owner_is_resolved_then_its_connection_names_host_and_token(
+    tmp_path, monkeypatch, host
+):
+    api, web = HOSTS[host]
+    # The CLI's own settings would point elsewhere; while a hand-off is active they are ignored.
+    saved_app(tmp_path, monkeypatch, "https://api.other.ghe.com")
+    monkeypatch.setenv("GH_TOKEN", "personal-token")
+    monkeypatch.setattr(github_app, "installation_token", lambda _c: pytest.fail("no App"))
+    monkeypatch.setattr(gh, "_gh_cli_token", lambda _h: pytest.fail("no gh"))
+    handed(monkeypatch, github("workbench-token", api, organization="acme"))
+    assert gh.endpoints("ACME")["web_url"] == web
+    assert gh.token("acme") == ("workbench-token", "Workbench connection")
+    with pytest.raises(gh.GitHubAppError, match="No Workbench connection for GitHub owner other"):
+        gh.token("other")
+
+
+def test_given_unscoped_workbench_connections_on_two_hosts_when_an_owner_is_resolved_then_it_is_refused(
+    monkeypatch,
+):
+    handed(monkeypatch, github("one-token"), github("two-token", HOSTS["ghes"][0]))
+    with pytest.raises(gh.GitHubAppError, match="more than one host") as error:
+        gh.token("acme")
+    assert "one-token" not in str(error.value) and "two-token" not in str(error.value)

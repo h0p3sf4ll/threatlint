@@ -183,10 +183,9 @@ it('loads available saved sources, offers only relevant type overrides, and keep
   assert.equal(f.node('management-pull-start').disabled, false);
   assert.equal(f.node('management-pull-snow-note').hidden, true);
   assert.equal(
-    f
-      .node('management-pull-sources')
-      .querySelectorAll('input')
-      .some(input => input.type === 'password'),
+    [...f.node('management-pull-sources').querySelectorAll('input')].some(
+      input => input.type === 'password',
+    ),
     false,
   );
 });
@@ -464,7 +463,7 @@ it('filters saved ServiceNow issues by persisted instance rather than the tempor
   });
   await f.app.loadIssueSources();
   const connection = tracker('servicenow-avit-instance', 'servicenow-avit', {
-    name: 'ServiceNow AVIT — example.service-now.com',
+    name: 'ServiceNow AVR — example.service-now.com',
     pullOnly: true,
   });
   f.app.state.connections = [tracker('github'), connection];

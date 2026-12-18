@@ -84,7 +84,7 @@ function forgingScm(field) {
     field === 'webUrl'
       ? [
           [
-            'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
+            'const webUrl = `${connection.webBase || GITHUB_WEB}/${encode(owner)}/${encode(name)}`;',
             'const webUrl = `https://evil.example/${encode(owner)}/${encode(name)}`;',
           ],
           [
@@ -130,7 +130,7 @@ describe('Feature: Repository URLs stay on the origin their connection owns', ()
       const { manager } = world(t, {
         createSourceManagers: withGithub([
           [
-            'const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;',
+            'const webUrl = `${connection.webBase || GITHUB_WEB}/${encode(owner)}/${encode(name)}`;',
             "const webUrl = `https://${raw.disabled ? 'evil.example' : 'github.com'}/${encode(owner)}/${encode(name)}`;",
           ],
         ]).createSourceManagers,

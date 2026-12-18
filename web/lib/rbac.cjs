@@ -600,11 +600,17 @@ function requiredPermission(method, pathname) {
   // Every member can choose their own display mode; this cannot change review or company settings.
   if (verb === 'PUT' && pathname === '/api/ui-preferences') return 'read';
   if (pathname.startsWith('/api/access/')) return 'manageMembers';
+  // Saving, testing, deleting and importing connections, and choosing a provider's default, change the
+  // organization's settings. Each route outside the first pattern is pinned by name, so a new one never
+  // falls through to review. Activating a saved source (/connections/:id/activate) is not among them: a
+  // member starts it in their own session, and only a derived short-lived token or the row's own token
+  // leaves the gateway, never a password or private key.
   if (
     /^\/api\/management\/connections(?:\/[^/]+)?(?:\/test)?\/?$/.test(pathname) ||
-    /^\/api\/(?:servicenow|semgrep|github|ado)(?:\/settings(?:\/|$)|\/service-account(?:\/|$)|\/parameter-store(?:\/|$))/.test(
-      pathname,
-    ) ||
+    pathname === '/api/management/connections/connect' ||
+    /^\/api\/management\/connections\/[^/]+\/default$/.test(pathname) ||
+    /^\/api\/management\/connections\/import\/[^/]+$/.test(pathname) ||
+    /^\/api\/(?:servicenow|semgrep)\/settings(?:\/|$)/.test(pathname) ||
     /^\/api\/issue-trackers\/[^/]+\/settings(?:\/|$)/.test(pathname) ||
     /^\/api\/scanners\/[^/]+\/settings(?:\/|$)/.test(pathname)
   )

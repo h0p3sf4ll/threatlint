@@ -20,8 +20,14 @@ _GITHUB_ENV = (
 
 @pytest.fixture(autouse=True)
 def _isolated_threatlint_home(monkeypatch, tmp_path_factory):
-    """A private THREATLINT_HOME (tests that need their own set it again), no GitHub App env, and an empty token cache."""
+    """A private THREATLINT_HOME (tests that need their own set it again), a private folder for the files older
+    builds kept in ~/.threatlint (read, and copied by keyed_store), no GitHub App env, and an empty
+    token cache."""
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path_factory.mktemp("threatlint-home")))
+    from threatlint.kernel import keyed_store
+
+    older = tmp_path_factory.mktemp("older-build-home") / ".threatlint"
+    monkeypatch.setattr(keyed_store, "legacy", lambda path: older / path.name)
     for name in _GITHUB_ENV:
         monkeypatch.delenv(name, raising=False)
     from threatlint import github_app

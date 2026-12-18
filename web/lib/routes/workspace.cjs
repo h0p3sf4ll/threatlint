@@ -14,14 +14,45 @@ const servicenow = require('../servicenow.cjs');
 const catalog = require('../model-catalog.cjs');
 const threatlintConfig = require('../threatlint-config.cjs');
 const { modelPolicy } = require('../model-policy.cjs');
-const { publicAdoStatus } = require('../ado-settings.cjs');
 const { createWorkspaces } = require('../workspaces.cjs');
+const { secretFromBody } = require('../secret-source.cjs');
 
 const EXAMPLES = path.join(__dirname, '../../examples');
 const expandHome = value => value.replace(/^~(?=\/|$)/, os.homedir());
 
 function registerWorkspaceRoutes(app, { store, reports, build, integrations = {} }) {
   const credentialSources = integrations.credentialSources || catalog.credentialSources;
+  // A hosted profile worker refuses Parameter Store references (secret-source.cjs).
+  const secrets = { readParameters: integrations.readParameters };
+  /** A client-credentials token from the instance, or a fixed error: no upstream text is echoed. */
+  async function serviceNowAccepts(credentials) {
+    try {
+      await require('../servicenow-client.cjs').accessToken(
+        credentials,
+        integrations.fetchImpl || fetch,
+      );
+    } catch (error) {
+      throw [400, 401, 403].includes(error.upstreamStatus) ||
+        /did not issue an access token/.test(error.message)
+        ? new HttpError(
+            'ServiceNow did not accept the client ID and secret. Check them and that the OAuth client allows the client-credentials grant.',
+          )
+        : new HttpError(
+            'ServiceNow could not be reached. Check the instance URL and try again.',
+            502,
+          );
+    }
+  }
+  /** Whether a body instance is the one an environment ServiceNow secret was provided for. */
+  function environmentInstanceMatches(instance) {
+    const pinned = process.env.THREATLINT_SNOW_INSTANCE || '';
+    if (!pinned) return true;
+    try {
+      return servicenow.validateInstanceUrl(pinned) === instance;
+    } catch {
+      return false;
+    }
+  }
   const { sessions } = store;
   const workspaces = createWorkspaces({ store, integrations });
   const sessionFor = id =>
@@ -60,32 +91,40 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
     '/api/semgrep/engine',
     handle(() => (integrations.semgrepEngineStatus || require('../semgrep-engine.cjs').status)()),
   );
-  // Uses the local user's own AWS CLI session (from SSO); values return only to this loopback UI and are not stored.
-  app.post(
-    '/api/servicenow/parameter-store',
-    handle(req =>
-      (integrations.readParameterStore || servicenow.readParameterStore)({
-        profile: req.body?.profile || undefined,
-      }),
-    ),
-  );
   // Saved ServiceNow connection (shared with the CLI). GET never returns the secret.
   app.get(
     '/api/servicenow/settings',
     handle(() => threatlintConfig.publicServiceNow()),
   );
+  // The client secret is typed or read from one Parameter Store reference (clientSecretParameter), and
+  // the credentials get an OAuth token from the validated instance before anything is written.
   app.post(
     '/api/servicenow/settings',
-    handle(req => {
+    handle(async req => {
       const body = req.body || {};
-      const saved = threatlintConfig.readServiceNow();
+      // Only the file's own secret is kept: a secret from the environment is used, never written.
+      // The saved secret is opened only when it is kept or when it decides a refusal.
+      const saved = threatlintConfig.readServiceNow({ environment: false, secret: false });
+      const savedSecret = () =>
+        threatlintConfig.readServiceNow({ environment: false }).clientSecret;
       const instance = body.instance ? servicenow.validateInstanceUrl(body.instance) : '';
       const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
-      // An omitted secret keeps the saved one, so the masked field can be left untouched.
+      const sent = await secretFromBody(body, 'clientSecret', secrets);
+      // An omitted secret keeps the saved one, so the masked field can be left untouched, but only for
+      // the instance it was saved for: a new instance needs the secret again, so a saved secret is never
+      // sent somewhere new. A secret from the environment belongs to THREATLINT_SNOW_INSTANCE: it is
+      // tested only against that instance (or any, when no instance is pinned).
+      const typed = sent === null ? '' : sent.trim();
+      const sameInstance = !!instance && instance === saved.instance;
+      const environmentSecret =
+        !!process.env.THREATLINT_SNOW_CLIENT_SECRET && environmentInstanceMatches(instance);
+      if (!typed && !environmentSecret && instance && !sameInstance && savedSecret())
+        throw new HttpError(
+          'Enter the client secret again, or choose its Parameter Store reference, to connect to a new instance.',
+        );
+      const kept = !typed && sameInstance ? savedSecret() : '';
       const clientSecret =
-        typeof body.clientSecret === 'string' && body.clientSecret.trim()
-          ? body.clientSecret.trim()
-          : saved.clientSecret;
+        typed || (environmentSecret ? threatlintConfig.readServiceNow().clientSecret : kept);
       if (clientId.length > 500 || clientSecret.length > 2000)
         throw new HttpError('ServiceNow client ID or secret is too long');
       if ((clientId || clientSecret) && !(instance && clientId && clientSecret))
@@ -96,7 +135,12 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         threatlintConfig.clearServiceNow();
         return threatlintConfig.publicServiceNow();
       }
-      threatlintConfig.writeServiceNow({ instance, clientId, clientSecret });
+      await serviceNowAccepts({ instance, clientId, clientSecret });
+      threatlintConfig.writeServiceNow({
+        instance,
+        clientId,
+        clientSecret: typed || kept,
+      });
       return threatlintConfig.publicServiceNow();
     }),
   );
@@ -122,8 +166,9 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   app.post(
     '/api/semgrep/settings',
     handle(async req => {
-      const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-      const current = threatlintConfig.readSemgrep();
+      // The token is typed or read from one Parameter Store reference (tokenParameter).
+      const token = ((await secretFromBody(req.body, 'token', secrets)) || '').trim();
+      const current = threatlintConfig.readSemgrep({ secret: false });
       if (!token) return threatlintConfig.publicSemgrep();
       if (!/^[A-Za-z0-9._~+/=-]{20,200}$/.test(token))
         throw new HttpError('That does not look like a Semgrep API token');
@@ -135,11 +180,8 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
           redirect: 'error',
           signal: AbortSignal.timeout(15_000),
         });
-      } catch (error) {
-        throw new HttpError(
-          `Semgrep could not be reached: ${error.cause?.message || error.message}`,
-          502,
-        );
+      } catch {
+        throw new HttpError('Semgrep could not be reached. Check the network and try again.', 502);
       }
       if (!response.ok)
         throw new HttpError(`Semgrep rejected the token (HTTP ${response.status})`, 400);
@@ -149,106 +191,6 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         deployment: deployments.length === 1 ? deployments[0].slug : current.deployment,
       });
       return threatlintConfig.publicSemgrep();
-    }),
-  );
-  // Azure DevOps credential-source metadata, shared with the CLI. PATs are never returned.
-  const cli = (...args) =>
-    (integrations.threatlintCli || require('../python-cli.cjs').runCli)(...args);
-  const adoStatus = async () => {
-    const result = await cli(['ado', 'status', '--json']);
-    if (result.code !== 0)
-      throw new HttpError('Azure DevOps credential settings could not be read.', 503);
-    return publicAdoStatus(result.stdout);
-  };
-  app.delete(
-    '/api/ado/settings/:organization',
-    handle(async req => {
-      const organization = String(req.params.organization || '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(organization))
-        throw new HttpError('Invalid Azure DevOps organization');
-      await cli(['ado', 'logout', '--organization', organization]);
-      return adoStatus();
-    }),
-  );
-  app.get('/api/ado/settings', handle(adoStatus));
-  app.post(
-    '/api/ado/service-account',
-    handle(async req => {
-      const body = req.body || {};
-      const parameter = typeof body.parameter === 'string' ? body.parameter.trim() : '';
-      const organizations = Array.isArray(body.organizations)
-        ? [...new Set(body.organizations)]
-        : [];
-      const profile = typeof body.profile === 'string' ? body.profile.trim() : '';
-      const region = typeof body.region === 'string' ? body.region.trim() : '';
-      if (
-        !parameter ||
-        parameter.length > 2048 ||
-        !/^(?:[A-Za-z0-9_./][A-Za-z0-9_./-]*|arn:aws(?:-[a-z]+)*:ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9_./-]+)$/.test(
-          parameter,
-        )
-      )
-        throw new HttpError(
-          'Enter the AWS Parameter Store name or ARN for the service-account PAT.',
-        );
-      if (
-        !organizations.length ||
-        organizations.length > 100 ||
-        organizations.some(
-          name => typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(name),
-        )
-      )
-        throw new HttpError('Enter one or more Azure DevOps organization names, not URLs.');
-      if (profile && !/^[\w.@+][\w.@+-]{0,127}$/.test(profile))
-        throw new HttpError('Enter a valid AWS profile name.');
-      if (region && !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/.test(region))
-        throw new HttpError('Enter a valid AWS region.');
-      const args = [
-        'ado',
-        'service-account',
-        '--parameter',
-        parameter,
-        ...organizations.flatMap(name => ['--organization', name]),
-        ...(profile ? ['--aws-profile', profile] : []),
-        ...(region ? ['--region', region] : []),
-      ];
-      const result = await cli(args);
-      if (result.code !== 0)
-        throw new HttpError(
-          (
-            result.stderr.trim().split(/\r?\n/).pop() || 'Service-account configuration failed.'
-          ).replace(/^ERROR:\s*/, ''),
-          400,
-        );
-      return adoStatus();
-    }),
-  );
-  app.post(
-    '/api/ado/settings',
-    handle(async req => {
-      if ((await adoStatus()).serviceAccount.parameter)
-        throw new HttpError(
-          'AWS Parameter Store is the configured Azure DevOps credential source. Update the service-account settings instead of saving a personal PAT.',
-        );
-      const organization =
-        typeof req.body?.organization === 'string' ? req.body.organization.trim() : '';
-      const pat = typeof req.body?.pat === 'string' ? req.body.pat.trim() : '';
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(organization))
-        throw new HttpError('Enter the Azure DevOps organization name (e.g. contoso), not a URL');
-      if (!/^[A-Za-z0-9._~+/=-]{20,200}$/.test(pat))
-        throw new HttpError('That does not look like an Azure DevOps PAT');
-      const result = await cli(['ado', 'login', '--organization', organization, '--pat-stdin'], {
-        input: pat,
-      });
-      if (result.code !== 0)
-        throw new HttpError(
-          (result.stderr.trim().split(/\r?\n/).pop() || 'Azure DevOps rejected the PAT').replace(
-            /^ERROR:\s*/,
-            '',
-          ),
-          400,
-        );
-      return adoStatus();
     }),
   );
   // Required credentials for AVIT review, by source only (`threatlint setup --check`).

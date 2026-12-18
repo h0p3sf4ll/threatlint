@@ -507,8 +507,20 @@ def test_dojo_fetch_cli_writes_the_findings_artifact(monkeypatch, tmp_path):
     assert "## DOJO-123" in output.read_text(encoding="utf-8")
 
 
-def test_dojo_login_validates_then_saves_owner_only(monkeypatch, tmp_path):
+@pytest.mark.parametrize("saved", [None, "undecryptable"])
+def test_dojo_login_validates_then_saves_owner_only(monkeypatch, tmp_path, saved):
+    """Given no saved token, or one that no longer opens (its URL edited on disk), when login runs, then
+    the new token replaces it and the saved URL is read without decrypting."""
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
+    if saved:
+        path = base.save_config("defectdojo.json", {"url": DOJO, "token": "old-token"})
+        record = json.loads((tmp_path / "defectdojo.json").read_text(encoding="utf-8"))
+        record["url"] = "https://dojo-old.example.test"
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        with pytest.raises(IntegrationError, match="could not be decrypted"):
+            defectdojo.INTEGRATION.token(interactive=False)
+        assert defectdojo.INTEGRATION.default_url() == "https://dojo-old.example.test"
     fake = Fake({("GET", "/api/v2/findings/"): {"count": 0, "results": []}})
     monkeypatch.setattr(defectdojo, "request", fake)
     monkeypatch.setattr("sys.stdin", io.StringIO("new-token\n"))
@@ -516,10 +528,8 @@ def test_dojo_login_validates_then_saves_owner_only(monkeypatch, tmp_path):
         ["dojo", "login", "--url", f"{DOJO}/api/v2/", "--token-stdin"]
     )
     assert run(args) == 0
-    assert json.loads((tmp_path / "defectdojo.json").read_text()) == {
-        "url": DOJO,
-        "token": "new-token",
-    }
+    assert "new-token" not in (tmp_path / "defectdojo.json").read_text()
+    assert base.saved_config("defectdojo.json") == {"url": DOJO, "token": "new-token"}
     assert fake.calls[0]["headers"]["Authorization"] == "Token new-token"
 
 

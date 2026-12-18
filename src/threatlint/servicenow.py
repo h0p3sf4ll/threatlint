@@ -26,7 +26,7 @@ import urllib.request
 
 from threatlint import servicenow_checkout, servicenow_cli, servicenow_markdown, servicenow_records
 from threatlint import org_config, servicenow_credentials, tls
-from threatlint.kernel import record_lock, transport
+from threatlint.kernel import record_lock, secret_box, transport
 from threatlint.servicenow_credentials import client_parameters, saved_config
 from threatlint.servicenow_checkout import _ADO_NAME, _ADO_ORG, _BRANCH, _GH_NAME
 from threatlint.servicenow_checkout import run_tool as _run_tool
@@ -589,23 +589,30 @@ def repository_target(context: dict[str, str]) -> dict[str, str]:
     return servicenow_checkout.repository_target(context, error_type=ServiceNowError)
 
 
-def git_credential(scm: str, organization: str = "") -> tuple[str, str]:
+credential_scope = servicenow_checkout.credential_scope
+
+
+def git_credential(scm: str, organization: str = "", group: str = "") -> tuple[str, str]:
     """(Authorization header value, source) for one clone; ('', '') means fall back to git's own credential helper.
 
     Azure DevOps uses the PAT saved for the clone's organization; an organization with none uses the `az login`
     token (which spans every organization the user can reach) when one is available."""
     from threatlint.ado_login import AdoLoginError  # noqa: PLC0415
     from threatlint.github_repository import GitHubAppError  # noqa: PLC0415
+    from threatlint.scm.handoff import HandoffError  # noqa: PLC0415
 
     try:
-        return servicenow_checkout.git_credential(scm, organization, run_tool=_run_tool)
-    except (AdoLoginError, GitHubAppError) as exc:
+        return servicenow_checkout.git_credential(
+            scm, organization, run_tool=_run_tool, group=group
+        )
+    except (AdoLoginError, GitHubAppError, HandoffError, secret_box.SecretBoxError) as exc:
         raise ServiceNowError(str(exc)) from exc
 
 
-def _git_auth_env(scm: str, organization: str = "") -> dict[str, str]:
+def _git_auth_env(scm: str, organization: str = "", group: str = "") -> dict[str, str]:
     """Credentials as GIT_CONFIG_* variables, kept out of argv and .git/config."""
-    header, _source = git_credential(scm, organization)  # The credential is read before the host.
+    scope = {"group": group} if group else {}
+    header, _source = git_credential(scm, organization, **scope)  # Read before the host.
     if not header:
         return {}
     from threatlint.github_repository import GitHubAppError  # noqa: PLC0415
@@ -676,7 +683,10 @@ def resolve_credentials(profile: str | None = None) -> tuple[str, str]:
     )
     if client_id and client_secret:
         return client_id, client_secret
-    saved = saved_config()
+    try:
+        saved = saved_config()
+    except secret_box.SecretBoxError as exc:
+        raise ServiceNowError(str(exc)) from None
     if saved.get("clientId") and saved.get("clientSecret"):
         return saved["clientId"], saved["clientSecret"]
     return read_parameter_store(profile)

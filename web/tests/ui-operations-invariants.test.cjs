@@ -269,10 +269,9 @@ function sourcesPage(table = [], live = LIVE) {
 }
 
 const repositoryNames = page =>
-  page
-    .node('scm-repositories')
-    .querySelectorAll('.scm-repository-select strong')
-    .map(item => item.textContent);
+  [...page.node('scm-repositories').querySelectorAll('.scm-repository-select strong')].map(
+    item => item.textContent,
+  );
 const branchNames = page => page.node('scm-branch').children.map(option => option.value);
 
 async function openCheckout(page) {
@@ -2211,13 +2210,13 @@ describe('Feature: the Sources page lists its connections when it is first shown
 
   it(
     'Scenario: Given the Sources page, when GitHub App settings is chosen, then settings-open ' +
-      'asks for the github section',
+      'asks for the github-app section, whose connect sub-card is in Settings → Integrations',
     () => {
       const page = operationsPage();
       page.node('scm-github-app-settings').click();
       assert.deepEqual(
         named(page, 'settings-open').map(([, detail]) => plain(detail)),
-        [{ section: 'github' }],
+        [{ section: 'github-app' }],
       );
     },
   );
@@ -2314,11 +2313,11 @@ const RENDER_SCAN = {
   coverage: { pathsTested: 2, untested_paths: ['/x'], skipped: null },
 };
 
-const texts = nodes => nodes.map(node => node.textContent);
+const texts = nodes => [...nodes].map(node => node.textContent);
 /** The stage sections as [heading, [[card class, label]...] or the empty-stage text]. */
 function stages(page) {
   return page.node('runtime-graph-stages').children.map(section => {
-    const cards = section.querySelectorAll('.runtime-node');
+    const cards = [...section.querySelectorAll('.runtime-node')];
     return [
       section.querySelector('h3').textContent,
       cards.length
@@ -2336,9 +2335,10 @@ function inspector(page) {
     pill: detail.querySelector('.operations-pill').textContent,
     evidence: texts(detail.querySelectorAll('pre')),
     labels: texts(detail.querySelectorAll('.runtime-node-link-label')),
-    chain: detail
-      .querySelectorAll('.runtime-chain-path li')
-      .map(li => [li.className, li.textContent]),
+    chain: [...detail.querySelectorAll('.runtime-chain-path li')].map(li => [
+      li.className,
+      li.textContent,
+    ]),
     links: texts(detail.querySelectorAll('.runtime-node-links li')),
   };
 }
@@ -2352,10 +2352,9 @@ describe('Feature: a finished scan renders runner evidence as text', () => {
     return page;
   }
   const cardOf = (page, id) =>
-    page
-      .node('runtime-graph-stages')
-      .querySelectorAll('.runtime-node')
-      .find(card => card.dataset.runtimeNodeId === id);
+    [...page.node('runtime-graph-stages').querySelectorAll('.runtime-node')].find(
+      card => card.dataset.runtimeNodeId === id,
+    );
 
   it(
     'Scenario: Given a finished scan with nodes in every stage, edges, events, findings, ' +
@@ -2437,7 +2436,7 @@ describe('Feature: a finished scan renders runner evidence as text', () => {
           .children.map(card => [
             card.querySelector('h3').textContent,
             card.querySelector('.runtime-finding-severity').textContent,
-            card.querySelectorAll('p').map(p => p.textContent),
+            [...card.querySelectorAll('p')].map(p => p.textContent),
           ]),
         [
           [
@@ -2483,13 +2482,10 @@ describe('Feature: a finished scan renders runner evidence as text', () => {
           'authorization.',
       );
       assert.deepEqual(
-        page
-          .node('runtime-coverage')
-          .querySelectorAll('.runtime-coverage-pair')
-          .map(pair => [
-            pair.querySelector('dt').textContent,
-            pair.querySelector('dd').textContent,
-          ]),
+        [...page.node('runtime-coverage').querySelectorAll('.runtime-coverage-pair')].map(pair => [
+          pair.querySelector('dt').textContent,
+          pair.querySelector('dd').textContent,
+        ]),
         [
           ['paths Tested', '2'],
           ['untested paths', '[\n  "/x"\n]'],
@@ -2497,7 +2493,7 @@ describe('Feature: a finished scan renders runner evidence as text', () => {
         ],
       );
       for (const id of ['runtime-graph-stages', 'runtime-node-detail', 'runtime-findings']) {
-        const markup = page.node(id).querySelectorAll('img, script');
+        const markup = [...page.node(id).querySelectorAll('img, script')];
         assert.deepEqual(
           markup.map(node => node.localName),
           [],

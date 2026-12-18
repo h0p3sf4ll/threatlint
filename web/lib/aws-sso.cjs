@@ -6,7 +6,7 @@
  * This replaces the AWS CLI and Python round trip for the common case: one browser approval
  * (OIDC device authorization), short-lived role credentials, then SSM GetParameters. Nothing is
  * written to ~/.aws and nothing is persisted: the access token and role credentials live in this
- * process only. The AWS CLI path in aws-parameters.cjs stays available for existing profiles.
+ * process only. The AWS CLI path in parameter-store.cjs stays available for existing profiles.
  */
 
 const { HttpError } = require('./http.cjs');

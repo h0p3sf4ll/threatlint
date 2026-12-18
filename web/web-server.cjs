@@ -232,6 +232,8 @@ function createWebApp(options = {}) {
           : {}),
         // An idle worker's new reports reach the shared library before it stops.
         beforeRetire: (user, worker) => librarySync?.beforeRetire(user, worker),
+        // A test's gateway passes workerSealCli: false, so its process workers start no Python.
+        ...(options.workerSealCli === false ? { sealCli: false } : {}),
       });
   } catch (error) {
     release();
@@ -287,6 +289,7 @@ function createWebApp(options = {}) {
     mayPublish,
     forgetMemberships,
     trackTunnel,
+    liveTunnels,
     expireTunnels,
     stopSweep,
     closeTunnels,
@@ -406,12 +409,32 @@ function createWebApp(options = {}) {
     secure,
   });
   // Organization management routes share their own verified tenant scope, before personal-worker proxying.
-  registerGatewayManagement(app, {
+  const gatewayManagement = registerGatewayManagement(app, {
     scopeDirectory: req => access.scopeDirectory(req.threatlintSession.user),
     userForRequest: req => req.threatlintSession.user,
     workers,
     integrations: options.integrations || {},
     documents,
+    // Source-control credentials reach only a worker whose member may start the runs that use them.
+    mayUseScm: req => access.permissionsFor(req.threatlintSession.user).permissions.review === true,
+    // A changed connection reaches every open socket of the scope at once, not at its next refresh.
+    scmChanged: req => {
+      let scope;
+      try {
+        scope = access.scopeDirectory(req.threatlintSession.user);
+      } catch {
+        return;
+      }
+      for (const socketReq of liveTunnels()) {
+        const user = socketReq.threatlintSession?.user;
+        try {
+          if (user && access.scopeDirectory(user) === scope)
+            void gatewayManagement.handScm(socketReq);
+        } catch {
+          /* A member whose scope cannot be read keeps the sweep's verdict. */
+        }
+      }
+    },
   });
   // The company-shared report library, served by the gateway; the worker's own library is never reached.
   registerLibraryRoutes(app, { library, sync: librarySync, access });
@@ -423,6 +446,9 @@ function createWebApp(options = {}) {
     allowed,
     origin,
     securityHeaders: { ...securityHeaders, ...transportSecurity },
+    // Review and scanner sets started from the page arrive over the WebSocket, which skips the
+    // management middleware: the worker is handed the organization's source-control connections first.
+    beforeUpgrade: req => gatewayManagement.handScm(req),
   });
   app.use(forward);
   app.use((error, _req, res, _next) => {

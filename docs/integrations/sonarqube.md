@@ -115,7 +115,7 @@ For a status-neutral note, use
 
 ## Workbench
 
-1. Save URL/token in **Settings → Scanning & triage → SonarQube**.
+1. Connect the URL and token in **Settings → Integrations → SonarQube / SonarCloud**.
 2. Open **Finding triage**, select **SonarQube** as the finding source, enter keys or project/branch filters, optionally name the set, and run.
    The review is a [review set](../workbench.md#run-review-sets-side-by-side): it keeps running if you leave or reload the page,
    and other sets can run beside it. Inspect each report in **Findings**; the review itself posts nothing to SonarQube.

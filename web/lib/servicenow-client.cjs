@@ -15,7 +15,7 @@
 const { HttpError } = require('./http.cjs');
 
 const HTTP_TIMEOUT_MS = 30_000;
-const SETTINGS = 'Settings → Scanning & triage → ServiceNow';
+const SETTINGS = 'Settings → Integrations → ServiceNow AVR';
 
 /**
  * Whether this runs in a web profile worker. There the Threatlint server, not the member's computer,

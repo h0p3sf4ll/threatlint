@@ -175,10 +175,11 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/review-source.js',
         '/management-access.js',
         '/management-connections.js',
+        '/management-integrations.js',
         '/management-tickets.js',
         '/management-pull-requests.js',
         '/management.js',
-        '/aws-parameters.js',
+        '/aws-sign-in.js',
         '/codex-login.js',
         '/shared-library.js',
         '/scan-import.js',
@@ -238,11 +239,10 @@ const CREDENTIAL_FIELDS = [
   ['ensemble third provider key', 'third', 'off', 'memory only'],
   ['scm-token', null, 'off', 'session memory only'],
   ['api-key', null, 'off', 'session only'],
-  ['snow-client-secret', null, 'new-password', 'Shown masked.'],
-  ['semgrep-token', null, 'new-password', 'Shown masked.'],
-  ['ado-pat', null, 'new-password', 'Shown masked.'],
-  ['dojo-token', null, 'new-password', 'Shown masked.'],
-  ['sonar-token', null, 'new-password', 'Shown masked.'],
+  ['snow-client-secret', null, 'new-password', 'Leave it blank to keep the saved secret'],
+  ['semgrep-token', null, 'new-password', 'Leave it blank to keep the saved token'],
+  ['dojo-token', null, 'new-password', 'Leave it blank to keep the saved token'],
+  ['sonar-token', null, 'new-password', 'Leave it blank to keep the saved token'],
   ['management-connection-token', null, 'new-password', 'never returned to this page'],
 ];
 
@@ -272,7 +272,7 @@ function credentialWording(input) {
 }
 
 describe('Feature: credential fields are masked and say how long they are kept', () => {
-  it('Scenario: Given index.html when password inputs are listed then they are exactly ten', () => {
+  it('Scenario: Given index.html when password inputs are listed then they are exactly nine', () => {
     const passwords = INDEX.elements.filter(element => attr(element, 'type') === 'password');
     const expected = CREDENTIAL_FIELDS.map(credentialElement);
     assert.equal(passwords.length, expected.length);
@@ -363,13 +363,6 @@ describe('Feature: risky options ship off and consent ships unchecked', () => {
 });
 
 describe('Feature: links that open a new tab cannot reach back into the Workbench', () => {
-  it('Scenario: Given the AWS sign-in link when read then it is noopener noreferrer', () => {
-    const link = INDEX.byId('aws-verification-url');
-    assert.equal(attr(link, 'target'), '_blank');
-    assert.deepEqual(attr(link, 'rel').split(/\s+/).sort(), ['noopener', 'noreferrer']);
-    assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
-  });
-
   it('Scenario: Given the Codex sign-in link when read then it is noopener noreferrer with no static href', () => {
     const link = INDEX.byId('codex-verification-url');
     assert.equal(attr(link, 'target'), '_blank');
@@ -380,11 +373,7 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
   it('Scenario: Given every new-tab link when read then each one is same-origin media', () => {
     const blank = INDEX.elements.filter(element => attr(element, 'target') === '_blank');
     const hrefs = blank
-      .filter(
-        link =>
-          link !== INDEX.byId('aws-verification-url') &&
-          link !== INDEX.byId('codex-verification-url'),
-      )
+      .filter(link => link !== INDEX.byId('codex-verification-url'))
       .map(link => attr(link, 'href'));
     assert.deepEqual(hrefs, [
       '/media/platform/security-scanner.png',

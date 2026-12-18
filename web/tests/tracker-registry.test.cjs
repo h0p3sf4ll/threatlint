@@ -2,8 +2,8 @@
 
 /*
  * The Issue-management tracker registry (web/lib/trackers/registry.cjs): one literal entry per adapter,
- * the published PROVIDERS list derived from it, lookups that fail closed, and the static host policies
- * and scope fields each adapter declares.
+ * the published PROVIDERS list derived from it, lookups that fail closed, the descriptor rules every
+ * entry passes, and the host policies, scope fields and secret bindings each adapter declares.
  */
 
 const { describe, it } = require('node:test');
@@ -13,7 +13,8 @@ const trackers = require('../lib/issue-trackers.cjs');
 const {
   DESTINATION_FIELDS,
   CURSOR_SCOPE_FIELDS,
-  TOKEN_BINDING_FIELDS,
+  SECRET_BINDING,
+  SECRET_COLUMNS,
 } = require('../lib/integration-management.cjs');
 
 const IDS = [
@@ -22,21 +23,31 @@ const IDS = [
   'azure-boards',
   'github-issues',
   'github',
+  'github-enterprise-cloud',
+  'github-enterprise-server',
+  'github-app',
   'azure-devops',
+  'gitlab',
+  'bitbucket',
+  'bitbucket-server',
   'defectdojo',
 ];
 const REFUSED = { status: 400, message: 'Choose a supported connection type and provider' };
 /**
- * One URL each credential family really calls; each family's policy must refuse the others'. Every policy
- * is asked with the self-hosted DefectDojo connection, the only one whose policy reads it.
+ * One URL each credential family really calls; each family's policy must refuse the others'. The
+ * DefectDojo policy is asked with its saved connection (it allows nothing without one); every other
+ * policy is asked without one, as a cloud row is.
  */
 const FAMILY_SAMPLES = {
   atlassian: 'https://example.atlassian.net/rest/api/3/myself',
   github: 'https://api.github.com/user',
   azure: 'https://dev.azure.com/example/_apis/projects',
+  gitlab: 'https://gitlab.com/api/v4/user',
+  bitbucket: 'https://api.bitbucket.org/2.0/user',
   defectdojo: 'https://defectdojo.example.test/api/v2/findings/',
 };
 const DOJO = Object.freeze({ baseUrl: 'https://defectdojo.example.test' });
+const sampleConnection = id => (id === 'defectdojo' ? DOJO : undefined);
 const OUTSIDE_EVERY_POLICY = [
   'https://evil.example/',
   'http://example.atlassian.net/rest',
@@ -63,7 +74,7 @@ function frozenDeep(value, seen = new Set()) {
 }
 
 describe('Feature: Tracker registry', () => {
-  it('Scenario: Given the registry, when its ids are listed, then they are exactly the seven adapters in published order and PROVIDERS is derived from them', () => {
+  it('Scenario: Given the registry, when its ids are listed, then they are exactly the thirteen adapters in published order and PROVIDERS is derived from them', () => {
     assert.deepEqual(
       Object.keys(registry.ADAPTERS),
       IDS,
@@ -134,21 +145,66 @@ describe('Feature: Tracker registry', () => {
 
   it('Scenario: Given isPullOnly and descriptorFor, when asked for known, unknown and prototype ids, then they answer without throwing', () => {
     assert.equal(registry.isPullOnly('servicenow-avit'), true);
-    for (const id of [
-      'jira',
-      'azure-boards',
-      'github-issues',
-      'github',
-      'azure-devops',
-      'defectdojo',
-    ])
-      assert.equal(registry.isPullOnly(id), false, id);
+    for (const id of IDS.slice(1)) assert.equal(registry.isPullOnly(id), false, id);
     for (const id of ['unknown', '__proto__', 'constructor', 7, undefined]) {
       assert.equal(registry.isPullOnly(id), false, String(id));
       assert.equal(registry.descriptorFor(id), undefined, String(id));
     }
     assert.equal(registry.descriptorFor('jira'), registry.ADAPTERS.jira.descriptor);
   });
+
+  const base = { id: 'sample', kind: 'scm', label: 'Sample', fields: [] };
+  const select = {
+    name: 'signIn',
+    label: 'Sign-in type',
+    type: 'select',
+    default: 'pat',
+    options: [{ value: 'pat', label: 'PAT' }],
+  };
+  for (const [name, descriptor, reason] of [
+    [
+      'a select default outside its options',
+      { fields: [{ ...select, default: 'other' }] },
+      /default outside its options/,
+    ],
+    ['a select without options', { fields: [{ ...select, options: [] }] }, /1-10 unique options/],
+    [
+      'repeated select options',
+      { fields: [{ ...select, options: [select.options[0], select.options[0]] }] },
+      /1-10 unique options/,
+    ],
+    [
+      'a showWhen naming a later select',
+      {
+        fields: [
+          { name: 'username', label: 'User', showWhen: { field: 'signIn', equals: 'pat' } },
+          select,
+        ],
+      },
+      /unknown select value/,
+    ],
+    [
+      'a showWhen naming a value the select lacks',
+      {
+        fields: [select],
+        secrets: [{ name: 'token', showWhen: { field: 'signIn', equals: 'x' } }],
+      },
+      /unknown select value/,
+    ],
+    ['a secret without a column', { secrets: [{ name: 'apiKey' }] }, /has no column/],
+    [
+      'a field named like a secret',
+      { fields: [{ name: 'password', label: 'Password' }] },
+      /collides/,
+    ],
+    ['a field named like a row key', { fields: [{ name: 'id', label: 'Id' }] }, /collides/],
+  ])
+    it(`Scenario: Given a descriptor with ${name}, when it is registered, then it is refused`, () => {
+      assert.throws(
+        () => registry.registered({ id: 'sample', descriptor: { ...base, ...descriptor } }),
+        reason,
+      );
+    });
 });
 
 describe('Feature: Scope fields stay inside the literal lists', () => {
@@ -171,23 +227,27 @@ describe('Feature: Scope fields stay inside the literal lists', () => {
     }
   });
 
-  it('Scenario: Given every adapter whose rows hold a saved token, when its scopeFields are compared, then each is bound into the saved token and the list is literal', () => {
-    assert.deepEqual(TOKEN_BINDING_FIELDS, [
-      'baseUrl',
-      'project',
-      'repository',
-      'organization',
-      'test',
-    ]);
-    assert.equal(Object.isFrozen(TOKEN_BINDING_FIELDS), true);
+  it('Scenario: Given every adapter whose rows hold saved secrets, when its scopeFields are compared, then each is bound into every secret it may hold, and the lists are literal', () => {
+    assert.deepEqual(SECRET_COLUMNS, {
+      token: 'encryptedToken',
+      password: 'encryptedPassword',
+      privateKey: 'encryptedPrivateKey',
+    });
+    assert.deepEqual(SECRET_BINDING, {
+      token: ['baseUrl', 'project', 'repository', 'organization', 'signIn', 'email', 'test'],
+      password: ['baseUrl', 'organization', 'signIn', 'username', 'tenantId', 'clientId'],
+      privateKey: ['baseUrl', 'appId'],
+    });
+    assert.equal(frozenDeep(SECRET_BINDING), true);
     for (const id of IDS) {
       const adapter = registry.ADAPTERS[id];
       if (adapter.descriptor.credentialSource) continue;
-      for (const field of adapter.scopeFields)
-        assert.ok(
-          TOKEN_BINDING_FIELDS.includes(field),
-          `${id}.${field}: add it to TOKEN_BINDING_FIELDS in web/lib/integration-management.cjs`,
-        );
+      for (const { name } of adapter.descriptor.secrets)
+        for (const field of adapter.scopeFields)
+          assert.ok(
+            SECRET_BINDING[name].includes(field),
+            `${id}.${field}: add it to SECRET_BINDING.${name} in web/lib/integration-management.cjs`,
+          );
     }
   });
 });
@@ -200,7 +260,7 @@ describe('Feature: Static host policy per credential family', () => {
       assert.equal(typeof hosts.allows, 'function', id);
       for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
         assert.equal(
-          hosts.allows(new URL(sample), DOJO),
+          hosts.allows(new URL(sample), sampleConnection(id)),
           family === hosts.family,
           `${id} (${hosts.family}) on ${family}`,
         );
@@ -216,18 +276,46 @@ describe('Feature: Static host policy per credential family', () => {
         servicenow: ['servicenow-avit'],
         atlassian: ['jira'],
         azure: ['azure-boards', 'azure-devops'],
-        github: ['github-issues', 'github'],
+        github: ['github-issues', 'github', 'github-enterprise-cloud', 'github-app'],
+        custom: ['github-enterprise-server', 'bitbucket-server'],
+        gitlab: ['gitlab'],
+        bitbucket: ['bitbucket'],
         defectdojo: ['defectdojo'],
       },
       'A new tracker adds itself to its family in this map',
     );
   });
 
+  for (const [id, connection, own] of [
+    [
+      'github-enterprise-server',
+      { baseUrl: 'https://git.example.com' },
+      'https://git.example.com/api/v3/user',
+    ],
+    [
+      'bitbucket-server',
+      { baseUrl: 'https://bitbucket.example.com' },
+      'https://bitbucket.example.com/rest/api/1.0/repos',
+    ],
+  ])
+    it(`Scenario: Given the ${id} policy, when it is checked without and with its connection, then it allows nothing without one and only its own server with one`, () => {
+      const { hosts } = registry.ADAPTERS[id];
+      for (const sample of [...Object.values(FAMILY_SAMPLES), own])
+        assert.equal(
+          hosts.allows(new URL(sample)),
+          false,
+          `${id} without a connection on ${sample}`,
+        );
+      assert.equal(hosts.allows(new URL(own), connection), true);
+      for (const sample of Object.values(FAMILY_SAMPLES))
+        assert.equal(hosts.allows(new URL(sample), connection), false, `${id} on ${sample}`);
+    });
+
   it('Scenario: Given every host policy, when a URL with plain HTTP, a port, userinfo or a look-alike host is checked, then it is refused', () => {
     for (const id of IDS)
       for (const url of OUTSIDE_EVERY_POLICY)
         assert.equal(
-          registry.ADAPTERS[id].hosts.allows(new URL(url), DOJO),
+          registry.ADAPTERS[id].hosts.allows(new URL(url), sampleConnection(id)),
           false,
           `${id} on ${url}`,
         );

@@ -143,7 +143,9 @@ def test_given_a_profile_worker_when_a_semgrep_token_is_saved_then_the_file_has_
     sp, store = profile_worker
     assert sp.save_token("t" * 40, "example-deployment") == str(store)
     saved = json.loads(store.read_text(encoding="utf-8"))
-    assert saved == {"deployment": "example-deployment", "storage": "file", "token": "t" * 40}
+    assert list(saved) == ["deployment", "storage", "encryptedToken"]
+    assert saved["deployment"] == "example-deployment" and saved["storage"] == "file"
+    assert sp.saved_token() == ("t" * 40, str(store))
 
 
 def test_given_a_workbench_written_semgrep_file_when_the_cli_reads_it_then_the_token_is_used(

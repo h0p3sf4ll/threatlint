@@ -85,7 +85,7 @@ A session key takes precedence over configured API credentials. Common fallback 
 - Claude Code: only a token entered in Settings (from `claude setup-token`). Without one, the Claude Code CLI uses its own sign-in, or `CLAUDE_CODE_OAUTH_TOKEN` if that is set where the Workbench runs. The token stays in memory for the session and is passed to the CLI as `CLAUDE_CODE_OAUTH_TOKEN`.
 - Codex: only the Codex CLI's own login. In the web version, press **Sign in to Codex** in Settings; the login is saved by Codex in your profile volume, not in the browser.
 
-On Windows, `~` means `%USERPROFILE%`. To load session credentials through named AWS references, use [AWS Parameter Store](aws-parameters.md).
+On Windows, `~` means `%USERPROFILE%`.
 
 ## Amazon Bedrock
 

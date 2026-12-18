@@ -139,11 +139,12 @@ async function page({ history = [], replies = {}, globals = {} } = {}) {
       requests.filter(request => request.url === `/api/scan-import/${id}` && !request.method)
         .length,
     status: () => node('scanimport-status').textContent,
-    stop: () => document.body.querySelectorAll('button').find(item => item.textContent === 'Stop'),
+    stop: () =>
+      [...document.body.querySelectorAll('button')].find(item => item.textContent === 'Stop'),
     historyRow: title =>
-      node('scanimport-history')
-        .querySelectorAll('li')
-        .find(row => row.querySelector('h3')?.textContent === title),
+      [...node('scanimport-history').querySelectorAll('li')].find(
+        row => row.querySelector('h3')?.textContent === title,
+      ),
   };
 }
 
@@ -277,10 +278,9 @@ describe('Feature: live updates draw the followed import and polling is the fall
     assert.equal(view.node('scanimport-job-title').textContent, 'job-1.json');
 
     view.live(job('job-3', 'queued'));
-    const titles = view
-      .node('scanimport-history')
-      .querySelectorAll('h3')
-      .map(title => title.textContent);
+    const titles = [...view.node('scanimport-history').querySelectorAll('h3')].map(
+      title => title.textContent,
+    );
     assert.deepEqual(titles, ['job-3.json', 'job-1.json', 'job-2.json']);
   });
 
@@ -436,9 +436,7 @@ describe('Feature: threatlint:scan-import-follow opens one import', () => {
       history: [job('job-1', 'triaging'), job('job-2', 'triaging', { createdAt: 1 })],
     });
     const highlighted = () =>
-      view
-        .node('scanimport-history')
-        .querySelectorAll('li')
+      [...view.node('scanimport-history').querySelectorAll('li')]
         .filter(row => row.classList.contains('selected'))
         .map(row => row.querySelector('h3').textContent);
     view.follow(job('job-1', 'triaging'));

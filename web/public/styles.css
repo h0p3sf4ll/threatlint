@@ -5442,9 +5442,6 @@
   }
 }
 
-.snow-aws-row {
-  margin-top: 14px;
-}
 .avit-section {
   margin-top: 14px;
 }
@@ -5572,23 +5569,6 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.settings-nav a {
-  color: var(--muted);
-  text-decoration: none;
-  font-size: 13px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  border-left: 2px solid transparent;
-}
-.settings-nav a:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.settings-nav a.active {
-  color: var(--text);
-  border-left-color: var(--accent);
-  background: #1b2c22;
 }
 .settings-sections {
   display: flex;
@@ -6388,21 +6368,6 @@
 .setup-checklist a {
   color: var(--accent);
 }
-.ado-organizations {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 8px 0 4px;
-}
-.ado-org-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ado-org-row button {
-  margin-left: auto;
-}
 .sctask-card {
   border-left: 3px solid var(--accent);
 }
@@ -6940,25 +6905,111 @@
   color: #b7cfbc;
   margin: 18px 0;
 }
-.management-connection-filters {
+/* Settings → Integrations: one list per group of integrations, a row per integration with its
+   status and Connect or Manage, and a provider's saved connections under its row. */
+.integration-groups {
+  display: grid;
+  gap: 26px;
+}
+.integration-group h3 {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+.integration-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+.integration-row + .integration-row {
+  border-top: 1px solid var(--border);
+}
+.integration-row-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 17px;
+}
+.integration-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.integration-row-info strong {
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.integration-row-info p {
+  margin: 4px 0 0;
+  line-height: 1.5;
+}
+.integration-row-actions {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 20px 0;
+  flex-shrink: 0;
 }
-.management-connection-filters label {
-  margin: 0 !important;
-  font-size: 14px !important;
+.integration-row-actions > .button {
+  min-width: 92px;
 }
-.management-connection-filters select {
-  max-width: 210px;
-}
-.management-connection-filters > .button {
-  margin-left: auto;
-}
-.management-connections {
+.integration-connections {
   display: grid;
+  gap: 10px;
+  padding: 0 17px 17px;
+}
+.integration-connections .management-connection {
+  background: #151e1b;
+}
+.integration-connect-another {
+  justify-self: start;
+}
+/* The connect sub-card shows one integration's form; a secret input can name an AWS Parameter
+   Store parameter instead of its value. */
+.integration-form > .field-note:first-child {
+  margin-top: 0;
+}
+.secret-field-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
   gap: 12px;
+}
+.management-dialog .secret-field-heading .secret-source-select {
+  width: auto;
+  max-width: 210px;
+  font-size: 12px;
+  padding: 5px 8px;
+  margin-bottom: 4px;
+}
+.secret-reference {
+  margin-top: 4px;
+  padding: 2px 14px 14px;
+  border: 1px solid #34543e;
+  border-radius: 8px;
+  background: #14251b;
+}
+.secret-reference-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+/* A PEM private key spans several lines, so it is typed into a textarea, masked where the browser
+   supports it (Firefox shows the text); it is never pre-filled and is cleared on close. */
+.secret-textarea {
+  font-family: var(--mono);
+  -webkit-text-security: disc;
+  resize: vertical;
+}
+.field-note.field-warning {
+  color: var(--amber);
 }
 .management-connection {
   border: 1px solid var(--border);
@@ -7357,17 +7408,21 @@
   .management-connection-heading {
     flex-wrap: wrap;
   }
+  .integration-row-summary {
+    flex-wrap: wrap;
+  }
+  .integration-row-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .secret-reference-grid {
+    grid-template-columns: 1fr;
+  }
   .management-actions {
     width: 100%;
   }
   .management-actions > .button {
     flex: 1;
-  }
-  .management-connection-filters {
-    flex-wrap: wrap;
-  }
-  .management-connection-filters > .button {
-    margin-left: 0;
   }
   .management-dialog .dialog-footer {
     flex-direction: column;
@@ -7376,12 +7431,6 @@
   .management-dialog .dialog-footer > .button {
     width: 100%;
   }
-}
-
-#aws-parameters-form .settings-actions {
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 10px;
 }
 
 .management-invite-member,

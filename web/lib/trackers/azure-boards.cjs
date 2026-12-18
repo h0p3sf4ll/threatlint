@@ -60,7 +60,7 @@ const azureBoardsAdapter = {
     'reviewReference',
   ],
   // Re-checks only the organization, although scopeFields lists the project too: the project is bound into a
-  // token saved by this build (TOKEN_BINDING_FIELDS in ../integration-management.cjs), so an on-disk edit of it
+  // token saved by this build (SECRET_BINDING in ../integration-management.cjs), so an on-disk edit of it
   // makes that token unreadable and the load fails (a ciphertext saved before binding still decrypts for any row
   // until the owner decides on a one-way key migration); requests encode the project with segment() or quote it
   // with wiqlString().

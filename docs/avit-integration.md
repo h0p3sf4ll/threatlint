@@ -1,9 +1,9 @@
 ---
-title: "ServiceNow AVIT workflows"
+title: "ServiceNow AVR (AVIT) workflows"
 description: "Fetch, review, and resolve ServiceNow AVIT findings with recorded evidence and explicit write actions."
 ---
 
-# AVIT triage integration: from finding to recorded decision
+# ServiceNow AVR triage integration: from finding to recorded decision
 
 :::info At a glance
 - **What it's for:** Review ServiceNow AVIT vulnerability records with evidence and write the outcome back after you confirm.
@@ -138,7 +138,7 @@ Setup checks for ServiceNow OAuth credentials, an Azure DevOps PAT, a Semgrep
 API token, and the local Semgrep executable. Model review and ServiceNow write-back
 can proceed when Semgrep is unavailable. Cloud triage requires the API token.
 Validating new rule proposals also requires the local engine.
-In the app, service credentials are under **Settings → Scanning & triage**.
+In the app, service credentials are under **Settings → Integrations**: choose **Connect** on the **ServiceNow AVR** row, and connect each Azure DevOps organization on the **Azure DevOps** row.
 
 | Need | Configure / verify |
 | --- | --- |
@@ -202,7 +202,9 @@ Organization defaults are optional. Environment variables override
 Unset parameter names disable that Parameter Store lookup; configure credentials
 through setup, login commands, or Workbench Settings instead. ServiceNow settings
 use `~/.threatlint/servicenow.json`; Azure DevOps and Semgrep use the OS credential
-store when available, with owner-only JSON fallbacks. `THREATLINT_HOME` relocates
+store when available, with owner-only JSON fallbacks. A secret saved in these files is
+encrypted with the key in `secrets.key` beside them (see
+[Secrets at rest](workbench.md#secrets-at-rest)). `THREATLINT_HOME` relocates
 this configuration. On Windows, `~` means `%USERPROFILE%`.
 
 Behind a TLS-inspecting proxy, Threatlint can build
@@ -821,12 +823,15 @@ Static source evidence can confirm a vulnerability without executing an exploit.
 Application tests are not run by this publishing step; the PR states that CI and
 engineering validation remain due.
 
-Azure DevOps PR publishing requires the service-account PAT referenced by the existing
-`adoPatParameter`, access to the repository's organization in `adoOrganizations`,
-and ADO permissions to create branches, contribute code, and create pull
-requests. It never falls back to a personal PAT. Configure this source through
-**Settings → Scanning & triage → Azure DevOps → AWS Parameter Store**, or `threatlint ado
-service-account`; the shared secret is fetched at runtime and not saved locally.
+Azure DevOps PR publishing needs an identity with permission to create branches,
+contribute code, and create pull requests in the repository's organization. In the
+Workbench, it uses the Azure DevOps connection saved for that organization in
+**Settings → Integrations → Azure DevOps** (a PAT, or a username and password signed
+in through Microsoft Entra ID; choose it with **Sign-in type**). The standalone CLI uses
+the service-account PAT referenced by the existing `adoPatParameter`, for an
+organization in `adoOrganizations`; configure it with `threatlint ado
+service-account`. The shared secret is fetched at runtime and not saved locally, and
+the CLI never falls back to a personal PAT.
 
 GitHub PR publishing uses the existing GitHub authentication settings. A configured
 GitHub App takes priority and never falls back to a personal credential if token

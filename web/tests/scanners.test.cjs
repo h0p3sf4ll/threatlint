@@ -449,7 +449,9 @@ describe('Scanner Workbench routes', () => {
     );
     const file = path.join(process.env.THREATLINT_HOME, 'sonarqube.json');
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).token, 'squ_valid_token_123');
+    // Sealed at rest (secrets-at-rest.test.cjs covers the envelope); never the plaintext.
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /squ_valid/);
+    assert.equal(scanners.readConfig('sonar').token, 'squ_valid_token_123');
     assert.equal(
       (
         await api('/api/scanners/dojo/settings', {
@@ -465,6 +467,20 @@ describe('Scanner Workbench routes', () => {
       true,
     );
     assert.equal((await api('/api/scanners/other/settings')).status, 400);
+  });
+
+  it('Scenario: Given a saved DefectDojo token, when only the URL is changed, then it is refused with 400 and the saved token is never sent to the new URL', async () => {
+    const file = path.join(process.env.THREATLINT_HOME, 'defectdojo.json');
+    await api('/api/scanners/dojo/settings', { url: DOJO, token: 'dojo-token-0123456789' });
+    const before = fs.readFileSync(file, 'utf8');
+    const sent = calls.length;
+    const moved = await api('/api/scanners/dojo/settings', { url: 'https://other.example.test' });
+    assert.equal(moved.status, 400);
+    assert.deepEqual(moved.body, {
+      error: 'Enter the DefectDojo API token again to change the URL',
+    });
+    assert.equal(calls.length, sent, 'no request carried the saved token');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
   });
 
   it('reviews findings from a filter, saves each report, and posts nothing until confirmed', async () => {
@@ -684,5 +700,54 @@ describe('Scanner Workbench routes', () => {
     );
     assert.ok(calls.length > 0);
     assert.ok(calls.every(call => call.host === 'sonar.example.test'));
+  });
+});
+
+describe('Feature: a DefectDojo or SonarQube token can come from one Parameter Store reference', () => {
+  it('Scenario: Given tokenParameter, when the settings are saved, then the server reads it, validates it as a typed token and saves it without returning it; an unreachable server answers a fixed 502', async t => {
+    const TOKEN = 'squ_parameter_token_123';
+    const seen = [];
+    let reachable = true;
+    const wb = createWorkbench({
+      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-scanner-parameter-')),
+      integrations: {
+        readParameters: async names => ({ [names[0]]: TOKEN }),
+        fetchImpl: async (url, options) => {
+          seen.push({ url: String(url), auth: options.headers.Authorization });
+          if (!reachable) throw new Error('fixture-private-network-detail');
+          return reply({ valid: true });
+        },
+      },
+    });
+    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
+    t.after(() => wb.close());
+    const post = async body => {
+      const response = await fetch(
+        `http://127.0.0.1:${wb.server.address().port}/api/scanners/sonar/settings`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      return { status: response.status, text: await response.text() };
+    };
+    const saved = await post({ url: SONAR, tokenParameter: { parameter: '/team/sonar-token' } });
+    assert.equal(saved.status, 200, saved.text);
+    assert.deepEqual(seen, [
+      {
+        url: `${SONAR}/api/authentication/validate`,
+        auth: `Basic ${Buffer.from(`${TOKEN}:`).toString('base64')}`,
+      },
+    ]);
+    assert.equal(saved.text.includes(TOKEN), false);
+    assert.equal(scanners.readConfig('sonar').token, TOKEN);
+    reachable = false;
+    const unreachable = await post({ url: SONAR, token: 'squ_other_token_456' });
+    assert.equal(unreachable.status, 502);
+    assert.deepEqual(JSON.parse(unreachable.text), {
+      error: 'SonarQube could not be reached. Check the URL and try again.',
+    });
+    assert.equal(scanners.readConfig('sonar').token, TOKEN);
   });
 });

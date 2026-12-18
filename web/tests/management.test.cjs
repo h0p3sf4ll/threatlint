@@ -133,7 +133,14 @@ test('connection registry permits multiple provider instances, encrypts tokens, 
   assert.match(saved, /encryptedToken/);
   const restored = createManagementStore(directory);
   assert.equal(restored.connection(first.id).token, 'private-token');
-  restored.upsert({ ...github, id: second.id, token: '', enabled: false, isDefault: true });
+  restored.upsert({
+    ...github,
+    id: second.id,
+    repository: 'example/another',
+    token: '',
+    enabled: false,
+    isDefault: true,
+  });
   assert.equal(restored.connection(second.id, { enabled: false }).token, 'private-token');
   assert.equal(restored.listConnections()[1].isDefault, false);
   assert.throws(() => restored.connection(second.id), /Enable/);
@@ -154,7 +161,7 @@ test('provider validation rejects secret exfiltration origins, invalid project s
   assert.throws(() => trackers.validateConnection({ ...jira, project: 'SEC.*' }));
   assert.throws(() => trackers.validateConnection({ ...azure, organization: 'https://evil.test' }));
   assert.throws(() => trackers.validateConnection({ ...github, repository: '../escape' }));
-  assert.throws(() => trackers.validateConnection({ ...github, kind: 'scm', provider: 'gitlab' }));
+  assert.throws(() => trackers.validateConnection({ ...github, kind: 'scm', provider: 'gitea' }));
   assert.throws(() => trackers.validateConnection({ ...github, token: 'secret\nheader' }));
 });
 
@@ -290,7 +297,12 @@ test('DefectDojo closes a false positive in its saved test with a note, then the
       false_p: closed,
     });
   };
-  const after = await trackers.closeIssue(connection, 'DOJO-12', 'Review evidence', { fetchImpl });
+  // DefectDojo is a server a user typed: its host is looked up first, here answered with a public address.
+  const lookup = async () => [{ address: '140.82.112.4', family: 4 }];
+  const after = await trackers.closeIssue(connection, 'DOJO-12', 'Review evidence', {
+    fetchImpl,
+    lookup,
+  });
   assert.equal(after.state, 'False positive');
   assert.deepEqual(
     requests.map(item => [item.method, item.url, item.body]),

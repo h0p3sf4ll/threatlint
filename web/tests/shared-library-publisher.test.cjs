@@ -16,7 +16,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { startWorkbench, offlineIntegrations } = require('./helpers/workbench.cjs');
-const { fakeSupabase, ALICE, CODE, PROJECT_ENV } = require('./helpers/supabase-fake.cjs');
+const {
+  fakeSupabase,
+  sealedSessionTokens,
+  ALICE,
+  CODE,
+  PROJECT_ENV,
+} = require('./helpers/supabase-fake.cjs');
 const { createSharedLibrary } = require('../lib/shared-library/index.cjs');
 const { unsharedNotice } = require('../lib/shared-library/switch.cjs');
 
@@ -510,9 +516,10 @@ describe('Feature: the shared library’s own wiring', () => {
     assert.equal(closed, false, 'close waits for the refresh in flight');
     held[0].release();
     await closing;
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.notEqual(saved.session.refreshToken, tokens.refresh_token, 'the rotated token is saved');
-    assert.equal(project.refreshTokens.has(saved.session.refreshToken), true);
+    // The legacy plain pair was stored again sealed at load; the rotated one is sealed too.
+    const { refreshToken } = sealedSessionTokens(file, host);
+    assert.notEqual(refreshToken, tokens.refresh_token, 'the rotated token is saved');
+    assert.equal(project.refreshTokens.has(refreshToken), true);
     fs.rmSync(storageDir, { recursive: true, force: true });
     await starting;
     await delay(200);
@@ -577,9 +584,10 @@ describe('Feature: closing waits for a refresh a read started', () => {
     assert.equal(closed, false, 'close waits for the refresh in flight');
     held[0].release();
     await closing;
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.notEqual(saved.session.refreshToken, tokens.refresh_token, 'the rotated token is saved');
-    assert.equal(project.refreshTokens.has(saved.session.refreshToken), true);
+    // The legacy plain pair was stored again sealed at load; the rotated one is sealed too.
+    const { refreshToken } = sealedSessionTokens(file, host);
+    assert.notEqual(refreshToken, tokens.refresh_token, 'the rotated token is saved');
+    assert.equal(project.refreshTokens.has(refreshToken), true);
     await download;
   });
 });

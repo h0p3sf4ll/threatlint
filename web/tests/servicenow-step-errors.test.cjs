@@ -48,7 +48,7 @@ const SCTASK = 'SCTASK0012345';
 const AVIT = 'AVIT0042599';
 const AVIT_TABLE = 'sn_vul_app_vulnerable_item';
 const SYS_ID = 'a'.repeat(32);
-const SETTINGS = 'Settings → Scanning & triage → ServiceNow';
+const SETTINGS = 'Settings → Integrations → ServiceNow AVR';
 
 const review = (() => {
   const directory = fs.mkdtempSync(path.join(SANDBOX, 'review-'));
@@ -553,7 +553,7 @@ describe('Feature: a missing ServiceNow connection names the record and says Ser
     const error = refusal(undefined, { record: 'ISST0012345' });
     assert.equal(
       error.message,
-      'Could not upload the report to ISST0012345: ServiceNow is not connected for this profile. No client ID and secret are saved. Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access, then retry.',
+      'Could not upload the report to ISST0012345: ServiceNow is not connected for this profile. No client ID and secret are saved. Add the ServiceNow client ID and secret in Settings → Integrations → ServiceNow AVR. The secret can come from AWS Parameter Store; sign in through SSO to request access, then retry.',
     );
     assert.deepEqual(fieldsOf(error), {
       status: 400,
@@ -611,7 +611,7 @@ describe('Feature: a missing ServiceNow connection names the record and says Ser
     const error = refusal({});
     assert.equal(
       error.message,
-      'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.',
+      'Add the ServiceNow client ID and secret in Settings → Integrations → ServiceNow AVR. The secret can come from AWS Parameter Store; sign in through SSO to request access.',
     );
     assert.equal(error.step, undefined);
   });

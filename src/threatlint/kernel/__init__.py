@@ -1,1 +1,2 @@
-"""Standard-library building blocks shared across Threatlint; they import nothing from threatlint."""
+"""Building blocks shared across Threatlint: the standard library, plus a listed third-party package loaded
+lazily; they import nothing from threatlint."""

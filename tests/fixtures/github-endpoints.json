@@ -1,0 +1,255 @@
+{
+  "about": "GitHub API URL cases for web/lib/github-endpoints.cjs githubEndpoints and Python github_repository._endpoints. expected null means both refuse the input. webForm marks the web address Node accepts as input sugar and stores as expected.apiUrl; Python refuses it. An address literal passes this rule; the DNS pin (web/lib/pinned-https.cjs) refuses loopback, link-local and unspecified addresses when a request is made.",
+  "cases": [
+    {
+      "input": "https://api.github.com",
+      "expected": {
+        "kind": "github",
+        "apiUrl": "https://api.github.com",
+        "webUrl": "https://github.com",
+        "hostname": "github.com"
+      }
+    },
+    {
+      "input": "https://api.github.com/",
+      "expected": {
+        "kind": "github",
+        "apiUrl": "https://api.github.com",
+        "webUrl": "https://github.com",
+        "hostname": "github.com"
+      }
+    },
+    {
+      "input": "HTTPS://API.GITHUB.COM",
+      "expected": {
+        "kind": "github",
+        "apiUrl": "https://api.github.com",
+        "webUrl": "https://github.com",
+        "hostname": "github.com"
+      }
+    },
+    {
+      "input": "https://api.github.com:443",
+      "expected": {
+        "kind": "github",
+        "apiUrl": "https://api.github.com",
+        "webUrl": "https://github.com",
+        "hostname": "github.com"
+      }
+    },
+    {
+      "input": "https://api.sample.ghe.com",
+      "expected": {
+        "kind": "ghe",
+        "apiUrl": "https://api.sample.ghe.com",
+        "webUrl": "https://sample.ghe.com",
+        "hostname": "sample.ghe.com"
+      }
+    },
+    {
+      "input": "https://api.sample.ghe.com/",
+      "expected": {
+        "kind": "ghe",
+        "apiUrl": "https://api.sample.ghe.com",
+        "webUrl": "https://sample.ghe.com",
+        "hostname": "sample.ghe.com"
+      }
+    },
+    {
+      "input": "https://github.example.com/api/v3",
+      "expected": {
+        "kind": "ghes",
+        "apiUrl": "https://github.example.com/api/v3",
+        "webUrl": "https://github.example.com",
+        "hostname": "github.example.com"
+      }
+    },
+    {
+      "input": "https://github.example.com/api/v3/",
+      "expected": {
+        "kind": "ghes",
+        "apiUrl": "https://github.example.com/api/v3",
+        "webUrl": "https://github.example.com",
+        "hostname": "github.example.com"
+      }
+    },
+    {
+      "input": "https://GitHub.Example.com:443/api/v3",
+      "expected": {
+        "kind": "ghes",
+        "apiUrl": "https://github.example.com/api/v3",
+        "webUrl": "https://github.example.com",
+        "hostname": "github.example.com"
+      }
+    },
+    {
+      "input": "https://sample.ghe.com",
+      "expected": {
+        "kind": "ghe",
+        "apiUrl": "https://api.sample.ghe.com",
+        "webUrl": "https://sample.ghe.com",
+        "hostname": "sample.ghe.com"
+      },
+      "webForm": true
+    },
+    {
+      "input": "https://sample.ghe.com/",
+      "expected": {
+        "kind": "ghe",
+        "apiUrl": "https://api.sample.ghe.com",
+        "webUrl": "https://sample.ghe.com",
+        "hostname": "sample.ghe.com"
+      },
+      "webForm": true
+    },
+    {
+      "input": "https://github.example.com",
+      "expected": {
+        "kind": "ghes",
+        "apiUrl": "https://github.example.com/api/v3",
+        "webUrl": "https://github.example.com",
+        "hostname": "github.example.com"
+      },
+      "webForm": true
+    },
+    {
+      "input": "https://github.example.com/",
+      "expected": {
+        "kind": "ghes",
+        "apiUrl": "https://github.example.com/api/v3",
+        "webUrl": "https://github.example.com",
+        "hostname": "github.example.com"
+      },
+      "webForm": true
+    },
+    {
+      "input": "http://api.github.com",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com/user",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com:8443",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com:0443",
+      "expected": null
+    },
+    {
+      "input": "https://user@api.github.com",
+      "expected": null
+    },
+    {
+      "input": "https://user:pass@github.example.com/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com?x=1",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com#top",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com/?",
+      "expected": null
+    },
+    {
+      "input": "https://github.com",
+      "expected": null
+    },
+    {
+      "input": "https://github.com/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://api.sample.ghe.com/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://sample.ghe.com/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://a.b.ghe.com",
+      "expected": null
+    },
+    {
+      "input": "https://github.example.com/api/v4",
+      "expected": null
+    },
+    {
+      "input": "https://github.example.com/api/v3/../v3",
+      "expected": null
+    },
+    {
+      "input": "https://github.example.com/API/V3",
+      "expected": null
+    },
+    {
+      "input": "https://github.example.com:8443/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://127.0.0.1/api/v3",
+      "expected": {
+        "kind": "ghes",
+        "apiUrl": "https://127.0.0.1/api/v3",
+        "webUrl": "https://127.0.0.1",
+        "hostname": "127.0.0.1"
+      }
+    },
+    {
+      "input": "https://[::1]/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://github.example.com./api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://-github.example.com/api/v3",
+      "expected": null
+    },
+    {
+      "input": "https://github_example.com/api/v3",
+      "expected": null
+    },
+    {
+      "input": " https://api.github.com",
+      "expected": null
+    },
+    {
+      "input": "https://api.github.com\n",
+      "expected": null
+    },
+    {
+      "input": "https:api.github.com",
+      "expected": null
+    },
+    {
+      "input": "https:\\\\api.github.com",
+      "expected": null
+    },
+    {
+      "input": "https:///api/v3",
+      "expected": null
+    },
+    {
+      "input": "ftp://api.github.com",
+      "expected": null
+    },
+    {
+      "input": "",
+      "expected": null
+    },
+    {
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com/api/v3",
+      "expected": null
+    }
+  ]
+}

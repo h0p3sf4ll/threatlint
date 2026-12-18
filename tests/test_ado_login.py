@@ -1,5 +1,6 @@
 """threatlint ado login: PAT validation, storage, and precedence for AVIT checkouts."""
 
+import base64
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import types
 import urllib.error
 
 import pytest
+from helpers.scm_handoff import ado, handed
 
 from threatlint import ado_login, cli, org_config, parameter_store, servicenow
 
@@ -186,14 +188,48 @@ def test_the_single_pat_file_from_earlier_versions_still_loads(monkeypatch):
     assert ado_login.load("contoso")[0] == PAT and ado_login.load("fabrikam")[0] == "f" * 52
 
 
-def test_the_store_stays_readable_by_older_single_pat_versions(monkeypatch):
-    ado_login.save("contoso", PAT)
-    ado_login.save("fabrikam", "f" * 52)
-    data = __import__("json").loads(ado_login.store_path().read_text(encoding="utf-8"))
-    assert data["organization"] == "contoso" and data["pat"] == PAT, (
-        "old readers still find a PAT at the top level"
+SERVICE, HANDED, ENTRA = "s" * 52, "h" * 52, "e" * 40
+
+
+def _basic(pat: str) -> str:
+    return "Basic " + base64.b64encode(f":{pat}".encode()).decode()
+
+
+# name: (hand-off rows or None, write, (header, source, secret)); the saved PAT is PAT for contoso.
+AUTHORIZATIONS = {
+    "saved-read": (None, False, (_basic(PAT), "store", PAT)),
+    "service-account-write": (None, True, (_basic(SERVICE), "ssm", SERVICE)),
+    "handed-pat": (
+        [ado("CONTOSO", HANDED)],
+        False,
+        (_basic(HANDED), "Workbench connection", HANDED),
+    ),
+    "handed-entra-write": (
+        [ado("contoso", ENTRA, tokenType="bearer")],
+        True,
+        (f"Bearer {ENTRA}", "Workbench connection", ENTRA),
+    ),
+    # A hand-off is authoritative: another organization's row never falls back to a saved PAT.
+    "handed-other": ([ado("fabrikam", HANDED)], False, ("", "", "")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(AUTHORIZATIONS))
+def test_given_each_source_when_an_authorization_is_built_then_header_source_and_secret_match(
+    monkeypatch, name
+):
+    rows, write, expected = AUTHORIZATIONS[name]
+    monkeypatch.setattr(
+        ado_login,
+        "load",
+        lambda org, profile=None: (PAT, "store") if org == "contoso" else ("", ""),
     )
-    assert set(data["organizations"]) == {"contoso", "fabrikam"}
+    monkeypatch.setattr(
+        ado_login, "service_account_pat", lambda org, profile=None: (SERVICE, "ssm")
+    )
+    if rows is not None:
+        handed(monkeypatch, *rows)
+    assert ado_login.authorization("contoso", write=write) == expected
 
 
 def test_token_prints_a_saved_pat_only_to_a_pipe(monkeypatch, capsys):

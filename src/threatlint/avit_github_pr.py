@@ -174,8 +174,8 @@ def _reviewers(
 def publish(avit, verdict, repo, canonical, patch, head, changes, tree, avit_label):
     """Create only a new proposal branch; reuse matching proposals without updating refs."""
     try:
-        endpoints = github_repository.endpoints()
-        token, _source = github_repository.token()
+        endpoints = github_repository.endpoints(canonical["organization"])
+        token, _source = github_repository.token(canonical["organization"])
     except GitHubAppError as exc:
         raise ResolveError(str(exc)) from None
     if not token:

@@ -38,7 +38,11 @@ Bitbucket Cloud app passwords stopped working in July 2026 and aren't supported.
    - **Data Center:** enter the server's `https://` address, including any context path such as `https://git.example.com/bitbucket`.
 3. Paste the token and choose **Connect source**.
 
-Session connections live in memory only. To connect automatically after a restart, save the token with the CLI below. The Workbench then connects every saved workspace and server whenever it lists sources. A saved source that can't connect stays in the list, marked with the reason.
+Session connections live in memory only. To connect automatically after a restart, save a connection in **Settings → Integrations** or save the token with the CLI below. The Workbench then connects every saved workspace and server whenever it lists sources. A saved source that can't connect stays in the list, marked with the reason.
+
+### Save a connection in Settings → Integrations
+
+Choose **Connect** (or **Add connection**) on the **Bitbucket** row, then choose the **Hosting**: **Bitbucket Cloud** asks for the workspace, an optional Atlassian account email and the token; **Bitbucket Data Center** asks for the server's `https://` address and an HTTP access token. Threatlint tests the connection before it saves it and encrypts the token. Add one connection per workspace or server, and use **Set default** on a card to choose the default for its hosting. **Use in Connect source** on a card activates it for your profile.
 
 ### Private Data Center servers
 
@@ -60,7 +64,7 @@ threatlint bitbucket status          # saved workspaces and servers; never print
 threatlint bitbucket logout --workspace acme
 ```
 
-Each token is validated before it's saved, and one token is kept per workspace or server. Tokens go to the OS credential store when `keyring` is installed, otherwise to `~/.threatlint/bitbucket.json`, which only you can read. In CI, `THREATLINT_BITBUCKET_TOKEN` (with `THREATLINT_BITBUCKET_EMAIL` for a Cloud API token) takes precedence for the one target it belongs to: the Data Center server `THREATLINT_BITBUCKET_URL` names, or Bitbucket Cloud when `THREATLINT_BITBUCKET_URL` isn't set. It is never sent to a server that an AVIT names, because AVIT text is untrusted, and every other workspace or server uses its saved token. To use the environment token with your own Data Center server, set `THREATLINT_BITBUCKET_URL` to that server's base URL. When the token is withheld, the error names the variable and the `threatlint bitbucket login` command. For Bitbucket Cloud the command names the workspace; for Data Center it carries the server's URL only when you configured that server, and a placeholder otherwise. The error also names the repository the AVIT gave, so check that it is yours before you save a token for it, and set `THREATLINT_BITBUCKET_URL` only to a server you control.
+Each token is validated before it's saved, and one token is kept per workspace or server. Tokens go to the OS credential store when `keyring` is installed, otherwise to `bitbucket.json` in `THREATLINT_HOME` (default `~/.threatlint`), which only you can read, with the token encrypted (see [Secrets at rest](workbench.md#secrets-at-rest)). In CI, `THREATLINT_BITBUCKET_TOKEN` (with `THREATLINT_BITBUCKET_EMAIL` for a Cloud API token) takes precedence for the one target it belongs to: the Data Center server `THREATLINT_BITBUCKET_URL` names, or Bitbucket Cloud when `THREATLINT_BITBUCKET_URL` isn't set. It is never sent to a server that an AVIT names, because AVIT text is untrusted, and every other workspace or server uses its saved token. To use the environment token with your own Data Center server, set `THREATLINT_BITBUCKET_URL` to that server's base URL. When the token is withheld, the error names the variable and the `threatlint bitbucket login` command. For Bitbucket Cloud the command names the workspace; for Data Center it carries the server's URL only when you configured that server, and a placeholder otherwise. The error also names the repository the AVIT gave, so check that it is yours before you save a token for it, and set `THREATLINT_BITBUCKET_URL` only to a server you control.
 
 ## \*-Shell scans
 

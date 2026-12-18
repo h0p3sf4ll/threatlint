@@ -290,7 +290,7 @@ engineering handoff without overstating what was verified.
 | Start warn-first reviews in GitHub or Azure Pipelines | [CI templates](docs/ci-templates.md) |
 | Configure this repository's GitHub workflows | [GitHub Actions](docs/github-actions.md) |
 | Connect a GitHub App | [GitHub authentication](docs/github-app.md) |
-| Triage ServiceNow findings and resolve results | [AVIT integration](docs/avit-integration.md) |
+| Triage ServiceNow findings and resolve results | [ServiceNow AVR integration](docs/avit-integration.md) |
 | Manage queues and validate a handler with a canary | [AVIT orchestrator](docs/avit-orchestrator.md) |
 | Bring portfolio data into a vReport | [Sidekick](docs/sidekick.md) |
 | Review findings from a findings platform or scanning tool | [Integrations](docs/integrations/README.md): [DefectDojo](docs/integrations/defectdojo.md) (findings management) · [SonarQube](docs/integrations/sonarqube.md) (scanning) |

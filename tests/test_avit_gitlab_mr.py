@@ -143,7 +143,7 @@ def test_gitlab_com_pushes_one_deterministic_commit_and_opens_a_reviewed_merge_r
     monkeypatch.setattr(
         gm.gitlab_login,
         "load",
-        lambda base: (TOKEN, "test") if base == "https://gitlab.com" else ("", ""),
+        lambda base, **_: (TOKEN, "test") if base == "https://gitlab.com" else ("", ""),
     )
     api, base = "https://gitlab.com/api/v4", "https://gitlab.com/api/v4/projects/11"
     expected = _expected(repo, CLOUD, head, tree)
@@ -230,7 +230,7 @@ def test_gitlab_com_pushes_one_deterministic_commit_and_opens_a_reviewed_merge_r
 def test_gitlab_refuses_a_moved_target_branch(tmp_path, monkeypatch, pushes):
     repo, head = _repo(tmp_path, CLOUD["clone_url"])
     changes, tree = avit_pr._prepare(repo, PATCH, head)
-    monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+    monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
     _api(
         monkeypatch,
         {
@@ -250,7 +250,7 @@ def test_gitlab_refuses_a_moved_target_branch(tmp_path, monkeypatch, pushes):
 
 
 def test_gitlab_refuses_a_project_it_cannot_identify(tmp_path, monkeypatch, pushes):
-    monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+    monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
     _api(
         monkeypatch,
         {
@@ -269,7 +269,7 @@ def test_self_managed_retries_without_a_rejected_reviewer(tmp_path, monkeypatch,
     repo, head = _repo(tmp_path, MANAGED["clone_url"], branch="develop")
     changes, tree = avit_pr._prepare(repo, PATCH, head)
     monkeypatch.setattr(
-        gm.gitlab_login, "load", lambda base: (TOKEN, "test") if base == SELF else ("", "")
+        gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test") if base == SELF else ("", "")
     )
     api, base = f"{SELF}/api/v4", f"{SELF}/api/v4/projects/5"
     expected = _expected(repo, MANAGED, head, tree)
@@ -322,7 +322,7 @@ def test_self_managed_retries_without_a_rejected_reviewer(tmp_path, monkeypatch,
 def test_an_open_merge_request_for_the_same_branches_is_reused(tmp_path, monkeypatch, pushes):
     repo, head = _repo(tmp_path, CLOUD["clone_url"])
     changes, tree = avit_pr._prepare(repo, PATCH, head)
-    monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+    monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
     base = "https://gitlab.com/api/v4/projects/11"
     expected = _expected(repo, CLOUD, head, tree)
 
@@ -382,7 +382,7 @@ def test_an_open_merge_request_for_the_same_branches_is_reused(tmp_path, monkeyp
 def test_a_different_existing_fix_branch_is_never_overwritten(tmp_path, monkeypatch, pushes):
     repo, head = _repo(tmp_path, CLOUD["clone_url"])
     changes, tree = avit_pr._prepare(repo, PATCH, head)
-    monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+    monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
     base = "https://gitlab.com/api/v4/projects/11"
     _api(
         monkeypatch,
@@ -419,7 +419,7 @@ def test_a_missing_gitlab_token_names_the_login_command(tmp_path, monkeypatch, c
     monkeypatch.setenv("THREATLINT_NO_KEYRING", "1")
     monkeypatch.delenv(gm.gitlab_login.ENV_TOKEN, raising=False)
     monkeypatch.setenv(gm.gitlab_login.ENV_URL, SELF)
-    monkeypatch.setattr(gm.gitlab_login, "load", lambda base: ("", ""))
+    monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: ("", ""))
     with pytest.raises(ResolveError, match="write_repository") as error:
         gm.publish(AVIT, VERDICT, tmp_path, canonical, PATCH, "a" * 40, [], "", AVIT)
     assert hint in str(error.value)

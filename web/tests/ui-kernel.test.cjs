@@ -94,7 +94,9 @@ function page({ markdown, allowInnerHTML = false } = {}) {
 }
 
 const anchorsOf = container =>
-  Object.fromEntries(container.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]));
+  Object.fromEntries(
+    [...container.querySelectorAll('a')].map(anchor => [anchor.textContent, anchor]),
+  );
 
 describe('Feature: the kernel is one frozen namespace and nothing else', () => {
   it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, toast, the two Markdown entry points and the two URL checks, and no other global appears', () => {

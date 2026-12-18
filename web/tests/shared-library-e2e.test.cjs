@@ -247,7 +247,7 @@ describe(
       assert.deepEqual(verified.body.user, { id: ALICE.id, name: 'Alice', email: ALICE.email });
       assert.deepEqual(verified.body.consent, { needed: true, existing: 1 });
       assert.equal(verified.body.active, false);
-      assert.equal(verified.body.protection, 'file');
+      assert.equal(verified.body.protection, 'sealed');
       assert.equal(JSON.stringify(verified.body).includes('sb-'), false, 'no token in the status');
       // A code is used once.
       const reused = await alice.api('/api/shared-library/verify', {

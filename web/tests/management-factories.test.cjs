@@ -42,6 +42,7 @@ const ADMIN = { manageFindings: true, manageSettings: true, review: true };
 const PARTS = [
   'createAccessPanel',
   'createConnections',
+  'createIntegrations',
   'createManagement',
   'createPullRequests',
   'createTicketDialogs',
@@ -186,6 +187,8 @@ describe('Feature: createManagement builds the page without side effects', () =>
       'threatlint:context',
       'threatlint:ticket-create',
       'threatlint:ticket-push',
+      'threatlint:integration-status',
+      'threatlint:integration-connected',
     ]);
   });
 
@@ -492,6 +495,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
   const FACTORIES = {
     'management-access.js': 'createAccessPanel',
     'management-connections.js': 'createConnections',
+    'management-integrations.js': 'createIntegrations',
     'management-tickets.js': 'createTicketDialogs',
     'management-pull-requests.js': 'createPullRequests',
   };
@@ -621,6 +625,7 @@ describe('Feature: a part whose factory throws while it is built', () => {
     'createAccessPanel',
     'createTicketDialogs',
     'createConnections',
+    'createIntegrations',
     'createPullRequests',
   ]) {
     it(`Scenario: Given ${name} throws when built, when management.js runs with a ready profile, then nothing rejects, one console error carries the error, nothing is requested, no document listener is added, the AVIT form is not cloned, Refresh is not wired and the Management view shows the fixed sentence in place of its content`, async () => {
@@ -757,7 +762,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 4);
+    assert.equal(parts.length, 5);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 
@@ -789,8 +794,8 @@ function construct(factory, values = {}, functions = []) {
   return { part, calls, listeners };
 }
 
-describe('Feature: createConnections owns the integrations list and the connection dialog', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its six controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
+describe('Feature: createConnections owns the saved connections and the connection dialog', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its three controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createConnections',
       { state: { connections: [], providers: [] }, fallbackProviders: [] },
@@ -807,10 +812,44 @@ describe('Feature: createConnections owns the integrations list and the connecti
         'providerFor',
         'automaticServiceNow',
         'fillTrackerFilters',
+        'renderConnections',
+        'wireSecretSource',
       ],
     );
-    assert.deepEqual(Object.keys(part), ['loadConnections', 'renderConnections', 'openConnection']);
-    assert.deepEqual(calls, Array(6).fill('$'));
+    assert.deepEqual(Object.keys(part), ['loadConnections', 'connectionCard', 'openConnection']);
+    assert.deepEqual(calls, Array(3).fill('$'));
+    assert.deepEqual(listeners, []);
+  });
+});
+
+describe('Feature: createIntegrations owns the Integrations rows and the connect sub-card', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two dialogs to wire them, sends no request, adds no document listener and returns the seven functions the page calls', () => {
+    const { part, calls, listeners } = construct(
+      'createIntegrations',
+      { state: { connections: [], providers: [] }, profile: null },
+      [
+        '$',
+        'api',
+        'node',
+        'toast',
+        'can',
+        'automaticServiceNow',
+        'openConnection',
+        'connectionCard',
+        'connectionsLoaded',
+        'reloadConnections',
+      ],
+    );
+    assert.deepEqual(Object.keys(part), [
+      'renderConnections',
+      'openIntegration',
+      'openSection',
+      'integrationStatus',
+      'integrationConnected',
+      'wireSecretSource',
+      'loadImports',
+    ]);
+    assert.deepEqual(calls, Array(2).fill('$'));
     assert.deepEqual(listeners, []);
   });
 });

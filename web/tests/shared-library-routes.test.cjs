@@ -102,7 +102,7 @@ describe('Feature: a member signs in with an email code', () => {
       user: null,
       active: false,
       bannerDismissed: false,
-      protection: 'file',
+      protection: 'sealed',
     });
     assert.deepEqual(project.calls, []);
   });

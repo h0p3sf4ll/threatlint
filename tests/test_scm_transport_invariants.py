@@ -119,8 +119,8 @@ PROVIDERS = {
     "ado": (
         ado_pr,
         _call_ado,
-        "Azure DevOps PR operation failed (HTTP {status}); check service-account Code write and PR permissions",
-        "Azure DevOps PR operation failed; check connectivity and service-account access",
+        "Azure DevOps PR operation failed (HTTP {status}); check the Azure DevOps connection's Code write and PR permissions",
+        "Azure DevOps PR operation failed; check connectivity and the Azure DevOps connection's access",
         "Azure DevOps returned an oversized response",
         "Azure DevOps returned an unreadable PR response",
         False,
@@ -356,10 +356,11 @@ def test_given_an_ado_request_when_it_is_sent_then_it_carries_basic_auth_api_ver
     monkeypatch,
 ):
     opener, _ = _install(monkeypatch, ado_pr, [b'{"value": []}'])
-    ado_pr._request(ADO_URL, TOKEN, "/refs", params={"filter": "heads/main"})
-    ado_pr._request(ADO_URL, TOKEN, "/refs", body={"a": 1}, method="PATCH")
-    (get, get_timeout), (patch, patch_timeout) = opener.requests
+    # The header comes from ado_login.authorization(); _request sends it verbatim.
     basic = "Basic " + base64.b64encode(f":{TOKEN}".encode()).decode()
+    ado_pr._request(ADO_URL, basic, "/refs", params={"filter": "heads/main"})
+    ado_pr._request(ADO_URL, basic, "/refs", body={"a": 1}, method="PATCH")
+    (get, get_timeout), (patch, patch_timeout) = opener.requests
     assert get.full_url == ADO_URL + "/refs?api-version=7.1&filter=heads%2Fmain"
     assert get.get_method() == "GET" and get.data is None
     assert patch.full_url == ADO_URL + "/refs?api-version=7.1"
