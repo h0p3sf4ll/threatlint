@@ -6906,6 +6906,10 @@
   gap: 18px;
   padding: 15px 17px;
 }
+.integration-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .integration-row-info strong {
   font-size: 15px;
   font-weight: 500;
