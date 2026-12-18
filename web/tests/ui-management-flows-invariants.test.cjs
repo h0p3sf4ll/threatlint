@@ -1059,6 +1059,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
           ['project', 'text', true],
           ['issueType', 'text', false],
           ['closeTransitionId', 'text', false],
+          ['triageQuery', 'text', false],
         ],
       );
       for (const input of fields) input.value = ` ${input.name}-value `;
@@ -1081,6 +1082,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
             project: 'project-value',
             issueType: 'issueType-value',
             closeTransitionId: 'closeTransitionId-value',
+            triageQuery: 'triageQuery-value',
             token: 'secret-token',
           },
         },
