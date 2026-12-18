@@ -17,11 +17,20 @@ const {
 
 // Read as bytes: the goldens are compared in full, never by pattern.
 const GOLDEN = JSON.parse(fs.readFileSync(GOLDEN_FILE).toString('utf8'));
+const EXTRACT_GOLDEN = JSON.parse(
+  fs
+    .readFileSync(
+      require('node:path').join(__dirname, 'fixtures', 'scan-import', 'extract-goldens.json'),
+    )
+    .toString('utf8'),
+);
 
 describe('Feature: every scan-report source renders exactly as recorded', () => {
-  it('Scenario: Given the goldens, when they are listed, then there is exactly one per supported source:format pair', () => {
+  it('Scenario: Given the render and extract goldens, when they are listed, then each has exactly one per supported source:format pair', () => {
     // PAIRS itself is pinned to the parsers by scan-source-catalog.test.cjs (one fixture per parser), so no count.
     assert.deepEqual(Object.keys(GOLDEN.pairs), PAIRS.map(pairKey));
+    // The extract goldens are compared field by field in scan-source-extract-golden.test.cjs.
+    assert.deepEqual(Object.keys(EXTRACT_GOLDEN.pairs), PAIRS.map(pairKey));
   });
 
   for (const pair of PAIRS) {

@@ -8,6 +8,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from test_dast import _response  # one copy of the response builder
 
 from threatlint import dast
 from threatlint.dast_evidence import evidence_markdown, review_request
@@ -31,15 +32,6 @@ def _finding(kind, method="GET", query="q=1&x=2", parameter="q", **extra):
         "vulnerability": "",
         "scanned_origin": "https://scanned.invalid",
         **extra,
-    }
-
-
-def _response(identifier, status=200, body="", ctype="text/html", headers=()):
-    return {
-        "id": identifier,
-        "status": status,
-        "headers": [["Content-Type", ctype], *headers],
-        "body": body,
     }
 
 

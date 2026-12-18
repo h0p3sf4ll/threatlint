@@ -433,8 +433,17 @@ async function transcript(t, item) {
   return { ...recorded, summary, repo, checkout, credential, golden, root };
 }
 
+/** The settings a git start passes through GIT_CONFIG_COUNT, as a Map of key to value. */
+function gitConfig(env) {
+  const entries = new Map();
+  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index++)
+    entries.set(env[`GIT_CONFIG_KEY_${index}`], env[`GIT_CONFIG_VALUE_${index}`]);
+  return entries;
+}
+
 module.exports = {
   describeAuthorization,
+  gitConfig,
   transcript,
   TOKEN,
   EMAIL,

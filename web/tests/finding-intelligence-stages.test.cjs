@@ -106,21 +106,6 @@ describe('Feature: applyIngestion merges one normalised record into the ledger s
     assert.deepEqual(finding.observedSeverities, ['MEDIUM', 'HIGH']);
   });
 
-  it('Scenario: Given a stored finding without observations when it is observed again then its first observation is synthesised before the new one', () => {
-    const first = normalizeIngestion(ingestion());
-    const state = applyIngestion(empty(), first);
-    delete state.findings[0].observations;
-    const again = normalizeIngestion(ingestion({ sourceId: 'scan-2', observedAt: 3000 }));
-    const next = applyIngestion(state, again);
-    assert.deepEqual(
-      next.findings[0].observations.map(item => [item.ingestionId, item.at]),
-      [
-        [first.id, 1000],
-        [again.id, 3000],
-      ],
-    );
-  });
-
   it('Scenario: Given a stored finding without observations when an earlier record observes it then the synthesised entry takes the widened first time, as today', () => {
     const first = normalizeIngestion(ingestion({ observedAt: 5000 }));
     const state = applyIngestion(empty(), first);

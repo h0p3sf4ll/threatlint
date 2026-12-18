@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 
 import pytest
+from helpers.ci_workflows import indent as _indent
 
 ROOT = Path(__file__).resolve().parents[1]
 AZURE = ROOT / "azure-pipelines"
@@ -58,10 +59,6 @@ SCRIPT_KEYS = ("script", "bash", "pwsh", "powershell")
 
 class YamlSubsetError(ValueError):
     """The file uses YAML this reader does not understand: extend the reader, do not guess."""
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 def _significant(line):

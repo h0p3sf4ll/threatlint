@@ -505,7 +505,9 @@ async function runResponses({
 // Bedrock's native Messages endpoint (bedrock-runtime .../anthropic) accepts API version 2026-10-21 only for
 // Claude 4.7+ models, and the model here is user-entered, so that route stays on 2023-06-01 with the key in
 // X-Api-Key, as before SDK 1.x (migration guide: "If a proxy or gateway reads X-Api-Key"). Direct Claude API
-// calls use the SDK defaults (2026-10-21, Authorization: Bearer).
+// calls use the SDK defaults (2026-10-21, Authorization: Bearer). Claude in Microsoft Foundry takes the resource
+// key the same way (api-key or x-api-key; Authorization: Bearer there is for an Entra token), with the API
+// version Microsoft documents, 2023-06-01.
 const BEDROCK_LEGACY_HEADERS = key => ({
   'X-Api-Key': key,
   Authorization: null,
@@ -585,6 +587,7 @@ async function runClaude({
   bearer = false,
   baseUrl,
   bedrock = false,
+  foundry = false,
   onEvent,
   signal,
   execute,
@@ -597,7 +600,7 @@ async function runClaude({
   const client = new Anthropic({
     ...(bearer ? { apiKey: null, authToken: key } : { apiKey: key, authToken: null }),
     ...(baseUrl ? { baseURL: baseUrl } : {}),
-    ...(bedrock && !bearer ? { defaultHeaders: BEDROCK_LEGACY_HEADERS(key) } : {}),
+    ...((bedrock || foundry) && !bearer ? { defaultHeaders: BEDROCK_LEGACY_HEADERS(key) } : {}),
     fetchOptions: { redirect: 'error' },
   });
   const messages = [...history, { role: 'user', content: claudeContent(userMessage, images) }];

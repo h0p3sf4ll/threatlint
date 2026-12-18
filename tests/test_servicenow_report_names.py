@@ -27,16 +27,6 @@ AVIT = "AVIT0000001"
 STAMP = "20261104T190000123456Z"
 
 
-def test_given_an_unstamped_review_name_when_any_avit_pattern_reads_it_then_the_number_is_captured():
-    match = names.fp_review_pattern().fullmatch(f"{AVIT}-threatlint-fp-review.pdf")
-    assert (match["number"], match["stamp"]) == (AVIT, None)
-
-
-def test_given_a_stamped_review_name_when_read_then_the_stamp_is_captured():
-    match = names.fp_review_pattern(AVIT).fullmatch(f"{AVIT}-threatlint-fp-review-{STAMP}.docx")
-    assert (match["number"], match["stamp"]) == (AVIT, STAMP)
-
-
 @pytest.mark.parametrize(
     "name",
     [
@@ -110,15 +100,25 @@ def test_given_an_unsupported_extension_when_a_name_is_produced_then_it_is_not_r
     assert names.fp_review_name(AVIT, "md") == f"{AVIT}-threatlint-fp-review.md"
 
 
-@pytest.mark.parametrize("number", ["AVIT0000001", "AVIT000000095938462", "AVIT123456789012345"])
-@pytest.mark.parametrize("extension", ["pdf", "docx"])
+# Each number, extension and stamp shape appears at least once; the patterns treat them
+# independently, so the full cross product adds no case.
 @pytest.mark.parametrize(
-    "stamp",
+    ("number", "extension", "stamp"),
     [
-        None,
-        datetime(2026, 11, 4, 19, 0, 0, 123456, tzinfo=timezone.utc),
-        datetime(1999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc),
-        datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+        ("AVIT0000001", "pdf", None),
+        ("AVIT0000001", "docx", datetime(2026, 11, 4, 19, 0, 0, 123456, tzinfo=timezone.utc)),
+        (
+            "AVIT000000095938462",
+            "pdf",
+            datetime(1999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc),
+        ),
+        ("AVIT000000095938462", "docx", None),
+        ("AVIT123456789012345", "pdf", datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)),
+        (
+            "AVIT123456789012345",
+            "docx",
+            datetime(2026, 11, 4, 19, 0, 0, 123456, tzinfo=timezone.utc),
+        ),
     ],
 )
 def test_given_any_produced_review_name_when_read_then_every_acceptor_and_the_family_take_it(

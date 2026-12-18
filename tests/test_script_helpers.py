@@ -1,7 +1,6 @@
 """Synthetic regression coverage for bundled, standalone script responsibilities."""
 
 import argparse
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -13,18 +12,12 @@ from types import SimpleNamespace
 import urllib.error
 
 import pytest
+from helpers.scripts import load
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED = ROOT / "src/threatlint/data/scripts"
 MIRRORED = ROOT / ".github/scripts"
-
-
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture(params=[PACKAGED, MIRRORED], ids=["packaged", "ci-mirror"])

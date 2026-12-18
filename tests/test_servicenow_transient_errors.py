@@ -17,6 +17,7 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+from helpers.servicenow import Response
 
 from threatlint import servicenow as sn
 from threatlint import tls
@@ -30,16 +31,6 @@ UNREACHABLE = (
     "Could not reach ServiceNow at example.service-now.com: the connection timed out (after 3 attempts). "
     "ServiceNow did not receive the request. Check the network or VPN connection, then retry."
 )
-
-
-class Response(io.BytesIO):
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
 
 
 class CutOffResponse(Response):

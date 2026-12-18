@@ -11,29 +11,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const net = require('node:net');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
-
-async function boundPort() {
-  const holder = net.createServer();
-  await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
-  let handedOver = false;
-  return {
-    port: holder.address().port,
-    serveOn: server =>
-      new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(holder, () => {
-          server.off('error', reject);
-          handedOver = true;
-          resolve();
-        });
-      }),
-    close: () =>
-      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
-  };
-}
+const { boundPort } = require('./helpers/ports.cjs');
 
 async function gateway(t, { enabledProviders = ['github', 'sso', 'anonymous'], anonymous } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-anonymous-'));

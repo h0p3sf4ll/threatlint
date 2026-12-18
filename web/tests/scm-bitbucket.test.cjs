@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { inspect } = require('node:util');
+const { gitConfig: config } = require('./helpers/scm-fixture.cjs');
 const {
   createSourceManagers,
   SOURCE_MANAGER_CAPABILITIES: CAPABILITIES,
@@ -39,12 +40,6 @@ const serverRepo = (n, fields = {}) => ({
   ...fields,
 });
 
-function config(env) {
-  const entries = new Map();
-  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index++)
-    entries.set(env[`GIT_CONFIG_KEY_${index}`], env[`GIT_CONFIG_VALUE_${index}`]);
-  return entries;
-}
 function noSecret(value) {
   const text = typeof value === 'string' ? value : inspect(value, { depth: 10, showHidden: true });
   for (const secret of [

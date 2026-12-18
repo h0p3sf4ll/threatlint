@@ -247,10 +247,19 @@ def _resolve_bedrock(
             )
         )
         return None
-    if (getattr(args, "model", "") or "").strip().startswith("openai."):
+    family = bedrock.model_family(getattr(args, "model", "") or "")
+    if family.startswith(bedrock.DAYBREAK_FAMILY):
         print(
             _red(
                 "ERROR: Use --provider daybreak-bedrock for the Daybreak Blue OpenAI model; "
+                "--provider bedrock uses the Claude Messages API."
+            )
+        )
+        return None
+    if family.startswith("openai."):
+        print(
+            _red(
+                "ERROR: Use --provider bedrock-models for OpenAI models on Bedrock; "
                 "--provider bedrock uses the Claude Messages API."
             )
         )
@@ -261,6 +270,93 @@ def _resolve_bedrock(
         print(_red(f"ERROR: {exc}"))
         return None
     return spec.name, selected.messages_url, selected.api_key
+
+
+def _resolve_bedrock_models(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    """Bedrock's other models: the bedrock row's key and region, sent to Bedrock Mantle's OpenAI-compatible API."""
+    from . import bedrock  # noqa: PLC0415
+
+    model = (getattr(args, "model", "") or "").strip()
+    if not model:
+        print(
+            _red(
+                "ERROR: --provider bedrock-models requires --model with the exact Bedrock model or inference "
+                "profile ID. Choose one available to your AWS account and region."
+            )
+        )
+        return None
+    family = bedrock.model_family(model)
+    if family.startswith("anthropic."):
+        print(
+            _red(
+                "ERROR: Use --provider bedrock for Claude models on Bedrock; "
+                "--provider bedrock-models serves Bedrock's other models."
+            )
+        )
+        return None
+    if family.startswith(bedrock.DAYBREAK_FAMILY):
+        print(_red("ERROR: Use --provider daybreak-bedrock for the Daybreak Blue OpenAI model."))
+        return None
+    try:
+        selected = bedrock.configuration(api_key, getattr(args, "bedrock_region", "") or "")
+        base_url = bedrock.mantle_endpoint(selected.region, model)
+    except ValueError as exc:
+        print(_red(f"ERROR: {exc}"))
+        return None
+    return spec.name, base_url, selected.api_key
+
+
+def _foundry_configuration(args: argparse.Namespace, api_key: str, *, claude: bool):
+    """The Foundry resource and key for a run, or None after printing why (a deployment name is required)."""
+    from . import foundry  # noqa: PLC0415
+
+    if not (getattr(args, "model", "") or "").strip():
+        kind = "a Claude deployment" if claude else "a deployment"
+        print(
+            _red(
+                f"ERROR: --provider {'foundry-claude' if claude else 'foundry'} requires --model with the name "
+                f"of {kind} in your Microsoft Foundry resource."
+            )
+        )
+        return None
+    try:
+        return foundry.configuration(
+            api_key, getattr(args, "foundry_resource", "") or "", claude=claude
+        )
+    except ValueError as exc:
+        print(_red(f"ERROR: {exc}"))
+        return None
+
+
+def _resolve_foundry(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    """Any model deployed in a Microsoft Foundry resource, through its OpenAI-compatible v1 API."""
+    selected = _foundry_configuration(args, api_key, claude=False)
+    if selected is None:
+        return None
+    return spec.name, selected.openai_base_url, selected.api_key
+
+
+def _resolve_foundry_claude(
+    args: argparse.Namespace,
+    spec: model_providers.ModelProvider,
+    api_key: str,
+    list_models: _ListModels,
+) -> _Resolved:
+    """Claude deployed in a Microsoft Foundry resource, through its Anthropic Messages API."""
+    selected = _foundry_configuration(args, api_key, claude=True)
+    if selected is None:
+        return None
+    return spec.name, selected.anthropic_base_url, selected.api_key
 
 
 def _resolve_claude_code(
@@ -362,11 +458,15 @@ _RESOLVERS: Mapping[str, _Resolver] = MappingProxyType(
         "lmstudio": _resolve_lmstudio,
         "openai": _resolve_api_key,
         "gemini": _resolve_api_key,
+        "grok": _resolve_api_key,
         "claude": _resolve_api_key,
         "claude-code": _resolve_claude_code,
         "codex": _resolve_codex,
         "copilot": _resolve_copilot,
         "bedrock": _resolve_bedrock,
+        "bedrock-models": _resolve_bedrock_models,
+        "foundry-claude": _resolve_foundry_claude,
+        "foundry": _resolve_foundry,
         "daybreak": _resolve_daybreak,
         "daybreak-bedrock": _resolve_daybreak_bedrock,
     }

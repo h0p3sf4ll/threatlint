@@ -48,6 +48,7 @@ function loginPage() {
     nodes['organization-list'],
     nodes['organization-create'],
     nodes['organizations-retry'],
+    nodes['invitation-workspaces'],
     nodes['personal-workspace'],
     nodes['use-another-account'],
   );
@@ -72,13 +73,22 @@ function setup({
   opening,
   anonymousSession = false,
   configCompany,
+  pathname = '/',
+  hash = '',
+  storedInvitation,
+  accept = () => response({ status: 'accepted', company: acme }),
+  redirectError,
+  logout = () => response({ ok: true }),
 } = {}) {
   const { document, nodes } = loginPage();
   const navigations = [],
     openings = [],
     requests = [],
     values = new Map();
-  const logins = [];
+  const logins = [],
+    addresses = [],
+    tokens = [];
+  if (storedInvitation) values.set(INVITATION_KEY, storedInvitation);
   if (storedDraft) values.set('threatlint.organization-create.v1', JSON.stringify(storedDraft));
   const user = anonymousSession
     ? { id: 'anonymous-profile', email: '', displayName: 'Anonymous user', anonymous: true }
@@ -93,7 +103,14 @@ function setup({
       config: { enabledProviders, ...(configCompany ? { company: configCompany } : {}) },
     }),
     callbackPresent: () => callback,
-    completeRedirect: async () => ({ user }),
+    completeRedirect: async () => {
+      if (redirectError) throw redirectError;
+      return { user };
+    },
+    accessToken: async () => {
+      tokens.push('personal');
+      return 'personal-access-token';
+    },
     loginOrganization: async value => {
       openings.push(plain(value));
       if (opening) await opening;
@@ -111,21 +128,27 @@ function setup({
       };
     },
     logout: async () => {},
+    normalizeCompanySlug: value => value,
   };
   loadPublicScript('login.js', {
     window: { ThreatlintAuth: auth, sessionStorage: createStorage(values) },
     document,
     location: {
+      pathname,
+      hash,
       search,
       replace: value => navigations.push(value),
       assign: value => navigations.push(value),
     },
+    history: { replaceState: (_state, _title, url) => addresses.push(url) },
     URLSearchParams,
     crypto,
     fetch: async (url, options = {}) => {
       requests.push({ url, options: plain(options) });
       if (url === '/auth/session' && !signedIn) return response({}, { status: 401 });
       if (url === '/auth/session') return { ok: true, status: 200, json: async () => ({ user }) };
+      if (url === '/auth/invitations/accept') return accept(JSON.parse(options.body));
+      if (url === '/auth/logout') return logout();
       if (options.method === 'POST') {
         creationCalls++;
         if (create) return create(creationCalls, options);
@@ -146,8 +169,9 @@ function setup({
       };
     },
   });
-  return { nodes, navigations, openings, requests, values, logins };
+  return { nodes, navigations, openings, requests, values, logins, addresses, tokens };
 }
+const INVITATION_KEY = 'threatlint.auth.pending-invitation.v1';
 const acme = { slug: 'acme', name: 'Acme', organizationId: 'org_acme' };
 const beta = { slug: 'beta', name: 'Beta', organizationId: 'org_beta' };
 
@@ -454,4 +478,348 @@ describe('Feature: the sign-in page offers only what is configured and locks whi
       assert.deepEqual(ui.navigations, ['/']);
     },
   );
+});
+
+describe('Feature: an invitation link joins its organization after sign-in', () => {
+  const TOKEN = 'A'.repeat(21) + '-_' + 'b'.repeat(20);
+  const OTHER = 'C'.repeat(43);
+  const text = (ui, id) => ui.nodes[id].textContent;
+  const urls = ui => ui.requests.map(request => request.url);
+  const identity = (ui, name) =>
+    ui.nodes['identity-options'].children.find(button => button.dataset.identity === name);
+  async function landed(options) {
+    const ui = setup({ callback: false, pathname: '/invite', ...options });
+    await tick();
+    await tick();
+    return ui;
+  }
+  async function returned(options) {
+    const ui = setup({ storedInvitation: TOKEN, ...options });
+    await tick();
+    await tick();
+    await tick();
+    return ui;
+  }
+
+  it(
+    'Scenario: Given an invitation link, when /invite loads, then the token moves to this ' +
+      "tab's storage, the fragment leaves the address bar, a generic message and the sign-in " +
+      'options show without the anonymous option, and no session or workspace is looked up',
+    async () => {
+      const ui = await landed({
+        hash: `#t=${TOKEN}`,
+        enabledProviders: ['github', 'sso', 'anonymous'],
+      });
+      assert.equal(ui.values.get(INVITATION_KEY), TOKEN);
+      assert.deepEqual(ui.addresses, ['/invite']);
+      assert.equal(text(ui, 'login-title'), 'Accept your invitation');
+      assert.equal(
+        text(ui, 'login-description'),
+        'You’ve been invited to join an organization on Threatlint. Sign in to accept.',
+      );
+      assert.equal(text(ui, 'login-error'), '');
+      assert.equal(identity(ui, 'anonymous').hidden, true);
+      assert.equal(identity(ui, 'github').hidden, false);
+      assert.deepEqual(ui.requests, [], 'a fresh sign-in is needed, so nothing is looked up');
+      identity(ui, 'github').click();
+      await tick();
+      assert.deepEqual(ui.logins, ['github']);
+    },
+  );
+
+  it(
+    'Scenario: Given a malformed token, or /invite reloaded with no token kept, when it loads, ' +
+      'then the fragment is still removed, nothing is stored and the page asks for the link again',
+    async () => {
+      const malformed = await landed({ hash: '#t=short&x=1' });
+      assert.deepEqual(malformed.addresses, ['/invite']);
+      assert.equal(malformed.values.has(INVITATION_KEY), false);
+      assert.equal(
+        text(malformed, 'login-error'),
+        'This invitation link is incomplete. Open the link from your email again.',
+      );
+      const reloaded = await landed({ storedInvitation: OTHER });
+      assert.deepEqual(reloaded.addresses, [], 'no fragment, nothing to strip');
+      assert.equal(text(reloaded, 'login-error'), '');
+      assert.equal(reloaded.values.get(INVITATION_KEY), OTHER);
+      const elsewhere = await landed({ pathname: '/login', hash: `#t=${TOKEN}` });
+      assert.equal(elsewhere.values.has(INVITATION_KEY), false, 'only /invite reads a token');
+    },
+  );
+
+  it(
+    'Scenario Outline: Given a pending invitation, when sign-in completes and the invitation is ' +
+      'accepted, or the account is already a member, then accept is called with the personal ' +
+      'access token instead of discovery, the token is cleared and the organization opens',
+    async () => {
+      for (const [status, description] of [
+        ['accepted', 'You’ve joined Acme. Opening it now.'],
+        ['member', 'You’re already a member of Acme. Opening it now.'],
+      ]) {
+        const bodies = [];
+        const ui = await returned({
+          accept: body => {
+            bodies.push(body);
+            return response({ status, company: acme });
+          },
+        });
+        assert.deepEqual(urls(ui), ['/auth/invitations/accept'], status);
+        const sent = ui.requests[0].options;
+        assert.equal(sent.method, 'POST', status);
+        assert.equal(sent.headers.Authorization, 'Bearer personal-access-token', status);
+        assert.equal(sent.headers['X-Threatlint-Profile'], 'personal-profile', status);
+        assert.deepEqual(bodies, [{ token: TOKEN }], status);
+        assert.deepEqual(ui.tokens, ['personal'], status);
+        assert.equal(ui.values.has(INVITATION_KEY), false, status);
+        assert.deepEqual(ui.openings, [acme], status);
+        assert.equal(ui.nodes['organization-create'].hidden, true, status);
+        assert.equal(ui.nodes['organization-list'].children.length, 1, status);
+        assert.equal(text(ui, 'workspace-description'), description, status);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given an account the administrator must confirm, when the invitation is ' +
+      'accepted, then the page says so, clears the token, offers the workspaces or another ' +
+      'account and no organization to create, and the next sign-in in this tab finds the ' +
+      'workspaces instead of this screen',
+    async () => {
+      const ui = await returned({
+        organizations: [acme],
+        accept: () => response({ status: 'awaiting_approval' }),
+      });
+      assert.equal(text(ui, 'login-title'), 'Waiting for approval');
+      assert.equal(
+        text(ui, 'workspace-description'),
+        'An administrator of this organization needs to confirm this account. Once they do, it’s among your workspaces. To accept with another account, use another account and open the link from your email again.',
+      );
+      assert.equal(ui.values.has(INVITATION_KEY), false);
+      assert.deepEqual(ui.openings, []);
+      assert.equal(ui.nodes['organization-create'].hidden, true);
+      assert.equal(ui.nodes['workspace-options'].hidden, false);
+      assert.equal(ui.nodes['invitation-retry'].hidden, true);
+      for (const id of ['invitation-workspaces', 'personal-workspace', 'use-another-account'])
+        assert.equal(ui.nodes[id].hidden || ui.nodes[id].disabled, false, id);
+      assert.deepEqual(urls(ui), ['/auth/invitations/accept']);
+      await ui.nodes['invitation-workspaces'].trigger('click');
+      assert.deepEqual(urls(ui), ['/auth/invitations/accept', '/auth/organizations']);
+      assert.equal(ui.nodes['invitation-workspaces'].hidden, true);
+      assert.deepEqual(ui.openings, [], 'a deliberate choice');
+      await ui.nodes['organization-list'].children[0].trigger('click');
+      assert.deepEqual(ui.openings, [acme]);
+      const other = await returned({ accept: () => response({ status: 'awaiting_approval' }) });
+      await other.nodes['use-another-account'].trigger('click');
+      assert.deepEqual(urls(other), ['/auth/invitations/accept', '/auth/logout']);
+      const again = await returned({
+        storedInvitation: ui.values.get(INVITATION_KEY),
+        organizations: [acme],
+        accept: () => response({ status: 'awaiting_approval' }),
+      });
+      assert.deepEqual(urls(again), ['/auth/organizations']);
+      assert.notEqual(text(again, 'login-title'), 'Waiting for approval');
+      assert.deepEqual(again.openings, [acme]);
+    },
+  );
+
+  it(
+    'Scenario: Given a used, expired or revoked link, or a refused sign-in provider, when the ' +
+      'invitation is refused, then its message shows, the token is cleared and no retry is ' +
+      'offered',
+    async () => {
+      for (const [status, error] of [
+        [410, 'This invitation is no longer valid. Ask your administrator to send a new one.'],
+        [403, 'Use GitHub, Apple, or an approved enterprise SSO connection for Threatlint.'],
+      ]) {
+        const ui = await returned({ accept: () => response({ error }, { status }) });
+        assert.equal(text(ui, 'login-error'), error, String(status));
+        assert.equal(ui.values.has(INVITATION_KEY), false, String(status));
+        assert.equal(ui.nodes['invitation-retry'].hidden, true, String(status));
+        assert.equal(ui.nodes['organization-create'].hidden, true, String(status));
+        assert.deepEqual(ui.openings, [], String(status));
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a 403 that asks to sign in again, or a profile changed in another tab, when ' +
+      'the invitation is refused, then the token is kept and the next sign-in in this tab ' +
+      'accepts it',
+    async () => {
+      for (const [status, body] of [
+        [
+          403,
+          {
+            error: 'Sign in again to accept this invitation.',
+            code: 'invitation_sign_in_again',
+          },
+        ],
+        [409, { error: 'Your active profile changed. Reload this page.', code: 'profile_changed' }],
+      ]) {
+        const ui = await returned({ accept: () => response(body, { status }) });
+        assert.equal(text(ui, 'login-error'), body.error, String(status));
+        assert.equal(ui.values.get(INVITATION_KEY), TOKEN, String(status));
+        assert.equal(ui.nodes['organization-create'].hidden, true, String(status));
+        const again = await returned({
+          storedInvitation: ui.values.get(INVITATION_KEY),
+          accept: () => response({ status: 'accepted', company: acme }),
+        });
+        assert.deepEqual(urls(again), ['/auth/invitations/accept'], String(status));
+        assert.deepEqual(again.openings, [acme], String(status));
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a refusal that may pass, when the invitation is refused, then the token ' +
+      'is kept, and Try again calls accept once more and opens the organization',
+    async () => {
+      let calls = 0;
+      const ui = await returned({
+        accept: () =>
+          ++calls === 1
+            ? response({ error: 'Too many invitation requests. Try again later.' }, { status: 429 })
+            : response({ status: 'accepted', company: acme }),
+      });
+      assert.equal(text(ui, 'login-error'), 'Too many invitation requests. Try again later.');
+      assert.equal(ui.values.get(INVITATION_KEY), TOKEN);
+      assert.equal(ui.nodes['invitation-retry'].hidden, false);
+      assert.equal(ui.nodes['invitation-retry'].disabled, false);
+      await ui.nodes['invitation-retry'].trigger('click');
+      await tick();
+      assert.equal(calls, 2);
+      assert.deepEqual(ui.openings, [acme]);
+      assert.equal(ui.values.has(INVITATION_KEY), false);
+    },
+  );
+
+  it(
+    'Scenario: Given no pending invitation, or a company sign-in with one, when sign-in ' +
+      'completes, then accept is never called and the usual path runs',
+    async () => {
+      const none = setup({ organizations: [] });
+      await tick();
+      await tick();
+      assert.equal(urls(none).includes('/auth/invitations/accept'), false);
+      assert.equal(none.nodes['organization-create'].hidden, false);
+      const company = await returned({ company: acme });
+      assert.deepEqual(urls(company), []);
+      assert.deepEqual(company.navigations, ['/c/acme/']);
+      assert.equal(company.values.get(INVITATION_KEY), TOKEN);
+    },
+  );
+
+  it(
+    'Scenario: Given no organizations, when the workspace list loads, then the invitation hint ' +
+      'shows, and with an organization it does not',
+    async () => {
+      const none = setup();
+      await tick();
+      await tick();
+      assert.equal(none.nodes['invitation-hint'].hidden, false);
+      assert.match(
+        LOGIN_HTML,
+        /<p id="invitation-hint" class="login-footnote" hidden>\s*Expecting an invitation\? Open the link in your email\.\s*<\/p>/,
+      );
+      const some = setup({ organizations: [acme, beta] });
+      await tick();
+      await tick();
+      assert.equal(some.nodes['invitation-hint'].hidden, true);
+    },
+  );
+});
+
+describe('Feature: an account refused by an organization is signed out instead of sent back', () => {
+  const TOKEN = 'D'.repeat(43);
+  const DENIED = 'That account isn’t a member of this organization.';
+  const NOT_COMPLETED = 'Sign-in was not completed. Choose an account to try again.';
+  // What the Auth0 SDK throws for an error= callback: its code and Auth0's own description.
+  const refusal = description =>
+    Object.assign(new Error(description), {
+      error: 'access_denied',
+      error_description: description,
+    });
+  const MEMBER = 'user github|42 is not part of the org_acme organization';
+  const logouts = ui => ui.requests.filter(request => request.url === '/auth/logout');
+
+  for (const [name, options, expected] of [
+    [
+      'an organization sign-in, from its pending company',
+      { configCompany: acme, redirectError: refusal('Access denied') },
+      { navigation: '/login?choose=1&notice=organization-denied' },
+    ],
+    [
+      'an organization sign-in whose pending company was lost, from Auth0’s description',
+      { redirectError: refusal(MEMBER) },
+      { navigation: '/login?choose=1&notice=organization-denied' },
+    ],
+    [
+      'an organization sign-in with a pending invitation, which keeps it',
+      { configCompany: acme, redirectError: refusal(MEMBER), storedInvitation: TOKEN },
+      { navigation: '/invite?choose=1&notice=organization-denied', invitation: TOKEN },
+    ],
+    [
+      'an organization sign-in whose session could not end',
+      {
+        configCompany: acme,
+        redirectError: refusal(MEMBER),
+        logout: () => response({ error: 'Unavailable' }, { status: 503 }),
+      },
+      { navigation: '/login?choose=1&notice=organization-denied' },
+    ],
+    [
+      'a personal sign-in the visitor cancelled',
+      { redirectError: refusal('The user did not authorize the application') },
+      { error: NOT_COMPLETED },
+    ],
+    [
+      'a personal sign-in with a pending invitation',
+      { redirectError: refusal('Access denied'), storedInvitation: TOKEN },
+      { error: NOT_COMPLETED, invitation: TOKEN },
+    ],
+  ])
+    it(`Scenario: Given ${name}, when Auth0 returns access_denied, then the page reacts once`, async () => {
+      const ui = setup({ organizations: [acme], ...options });
+      await tick();
+      await tick();
+      assert.deepEqual(ui.openings, [], 'no organization sign-in starts again');
+      assert.equal(ui.values.get(INVITATION_KEY), expected.invitation);
+      if (expected.navigation) {
+        assert.deepEqual(ui.navigations, [expected.navigation]);
+        assert.equal(logouts(ui).length, 1);
+        assert.equal(logouts(ui)[0].options.method, 'POST');
+        assert.equal(ui.nodes['login-status'].textContent, 'Signing out…');
+        return;
+      }
+      assert.deepEqual(ui.navigations, []);
+      assert.deepEqual(logouts(ui), [], 'a cancelled personal sign-in ends no session');
+      assert.equal(ui.nodes['login-error'].textContent, expected.error);
+      assert.equal(ui.nodes['identity-options'].getAttribute('aria-busy'), 'false');
+    });
+
+  const OWN_WORKSPACE = `${DENIED} Use your own workspace, or ask an administrator to invite you.`;
+  for (const [name, options, notice] of [
+    ['signed out', { signedIn: false }, OWN_WORKSPACE],
+    ['still signed in, as when the session could not end', {}, OWN_WORKSPACE],
+    [
+      'on /invite with a pending invitation',
+      { pathname: '/invite', storedInvitation: TOKEN },
+      DENIED,
+    ],
+  ])
+    it(`Scenario: Given the page it is sent to, ${name}, then it says why and opens nothing`, async () => {
+      const ui = setup({
+        callback: false,
+        organizations: [acme],
+        search: '?choose=1&notice=organization-denied',
+        ...options,
+      });
+      await tick();
+      await tick();
+      assert.deepEqual(ui.openings, []);
+      assert.deepEqual(ui.navigations, []);
+      assert.equal(ui.nodes['login-error'].textContent, notice);
+      assert.equal(ui.nodes['identity-options'].getAttribute('aria-busy'), 'false');
+      assert.equal(ui.values.get(INVITATION_KEY), options.storedInvitation);
+    });
 });

@@ -15,6 +15,7 @@ import types
 from pathlib import Path
 
 import pytest
+from helpers.scripts import load as _load
 
 from threatlint import github_app, servicenow, setup_wizard
 
@@ -449,13 +450,6 @@ def test_setup_check_reports_github_as_optional(monkeypatch, capsys):
 
 
 # ── CI scripts ───────────────────────────────────────────────────────────────
-
-
-def _load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.mark.parametrize("script", ["post_pr_comment.py", "create_issues.py"])

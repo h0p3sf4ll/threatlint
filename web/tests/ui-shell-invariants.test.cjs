@@ -770,14 +770,15 @@ describe('Feature: session keys reach the shared context but no global and no st
   }
 
   it(
-    'Scenario: Given Claude Code or Codex is chosen in Settings, when the fields update, then ' +
-      'the API key field and its label carry the hidden class, and for Claude they do not',
+    'Scenario: Given Codex is chosen in Settings, when the fields update, then the API key ' +
+      'field and its label carry the hidden class; for Claude and for Claude Code (whose field takes a ' +
+      '`claude setup-token` token) they do not',
     async () => {
       const f = await openSettings({ preferences: openai });
       const hidden = () =>
         ['api-key', 'api-key-label'].map(id => f.node(id).classList.contains('hidden'));
       for (const [provider, expected] of [
-        ['claude-code', [true, true]],
+        ['claude-code', [false, false]],
         ['claude', [false, false]],
         ['codex', [true, true]],
         ['openai', [false, false]],
@@ -785,6 +786,85 @@ describe('Feature: session keys reach the shared context but no global and no st
         await chooseProvider(f, provider);
         assert.deepEqual(hidden(), expected, provider);
       }
+      await chooseProvider(f, 'claude-code');
+      assert.match(f.node('api-key-label').firstChild.textContent, /^Claude Code token/);
+    },
+  );
+
+  it(
+    'Scenario: Given Settings, when the provider changes, then the Codex sign-in shows for Codex ' +
+      'and for Daybreak Blue without an API key or another key source, and is hidden otherwise',
+    async () => {
+      const f = await openSettings({ preferences: openai });
+      const shown = () => !f.node('codex-login').hidden;
+      for (const [provider, expected] of [
+        ['codex', true],
+        ['daybreak', true],
+        ['openai', false],
+        ['claude-code', false],
+        ['claude', false],
+      ]) {
+        await chooseProvider(f, provider);
+        assert.equal(shown(), expected, provider);
+      }
+      await chooseProvider(f, 'daybreak');
+      f.node('api-key').value = 'synthetic-daybreak-key';
+      f.node('api-key').dispatchEvent(new Event('input'));
+      assert.equal(shown(), false, 'a typed key is used instead');
+      const keyed = await openSettings({
+        preferences: openai,
+        config: { providers: { daybreak: 'OPENAI_API_KEY' } },
+      });
+      await chooseProvider(keyed, 'daybreak');
+      assert.equal(keyed.node('codex-login').hidden, true, 'a configured key is used instead');
+      const signedIn = await openSettings({
+        preferences: openai,
+        config: {
+          providers: { daybreak: 'Codex login (ChatGPT)', codex: 'Codex login (ChatGPT)' },
+        },
+      });
+      await chooseProvider(signedIn, 'daybreak');
+      assert.equal(signedIn.node('codex-login').hidden, false);
+      assert.equal(signedIn.node('codex-sign-in').textContent, 'Sign in to Codex again');
+    },
+  );
+
+  it(
+    'Scenario: Given an unsaved provider choice, when threatlint:codex-login arrives, then the ' +
+      'config is read again and the checked provider stays',
+    async () => {
+      const f = await openSettings({ preferences: openai });
+      await chooseProvider(f, 'codex');
+      const since = f.requests.length;
+      f.emit('threatlint:codex-login', { state: 'ready' });
+      await f.flush();
+      assert.deepEqual(
+        f.after(since).map(item => [item.method, item.url]),
+        [['GET', '/api/config']],
+      );
+      assert.equal(
+        f.document.querySelector('input[name=provider]:checked').value,
+        'codex',
+        'the unsaved choice is kept',
+      );
+      assert.equal(f.node('codex-login').hidden, false);
+    },
+  );
+
+  it(
+    'Scenario: Given Settings never opened and no provider checked, when threatlint:codex-login ' +
+      'arrives, then the config is read again and no error toast is shown',
+    async () => {
+      const f = await bootShell();
+      assert.equal(f.document.querySelector('input[name=provider]:checked'), null);
+      const since = f.requests.length;
+      f.emit('threatlint:codex-login', { state: 'ready' });
+      await f.flush();
+      assert.deepEqual(
+        f.after(since).map(item => [item.method, item.url]),
+        [['GET', '/api/config']],
+      );
+      assert.equal(f.toast(), '');
     },
   );
 
@@ -956,10 +1036,14 @@ describe("Feature: the Settings model form follows the server's model-provider r
     claude: 'Extra high and Max are available on models that support them.',
     'claude-code': 'Passed to Claude Code as --effort.',
     bedrock: 'Extra high and Max are available on models that support them.',
+    'foundry-claude': 'Extra high and Max are available on models that support them.',
     daybreak: 'Sent only to models that support reasoning effort; others may reject it.',
     'daybreak-bedrock': 'Sent only to models that support reasoning effort; others may reject it.',
     openai: 'Sent only to models that support reasoning effort; others may reject it.',
     gemini: 'Sent only to models that support reasoning effort; others may reject it.',
+    grok: 'Sent only to models that support reasoning effort; others may reject it.',
+    'bedrock-models': 'Sent only to models that support reasoning effort; others may reject it.',
+    foundry: 'Sent only to models that support reasoning effort; others may reject it.',
     copilot: 'Sent only to models that support reasoning effort; others may reject it.',
     codex: 'Passed to Codex as model_reasoning_effort.',
     lmstudio: 'Sent only to models that support reasoning effort; others may reject it.',
@@ -1056,10 +1140,14 @@ describe("Feature: the Settings model form follows the server's model-provider r
         claude: '',
         'claude-code': '',
         bedrock: '',
+        'foundry-claude': '',
         daybreak: 'gpt-6-sol',
         'daybreak-bedrock': 'openai.gpt-daybreak-blue-5.6-sol',
         openai: 'fixture-model',
         gemini: 'g',
+        grok: '',
+        'bedrock-models': '',
+        foundry: '',
         codex: '',
         copilot: '',
       };
@@ -1067,6 +1155,7 @@ describe("Feature: the Settings model form follows the server's model-provider r
       const tail = {
         codexDaybreak: false,
         bedrockRegion: '',
+        foundryResource: '',
         lmstudioUrl: 'http://localhost:1234/v1',
       };
       assert.equal(

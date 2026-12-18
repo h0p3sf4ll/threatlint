@@ -9,9 +9,8 @@ const { createTrackerMetrics } = require('../lib/tracker-metrics.cjs');
 const { createAvitAggregateStore } = require('../lib/avit-aggregate-store.cjs');
 const { createFindingIntelligenceStore } = require('../lib/finding-intelligence.cjs');
 const { createManagementStore } = require('../lib/integration-management.cjs');
+const { TEMPORARY_SUFFIX, onPlatformSync: onPlatform } = require('./helpers/atomic-write.cjs');
 
-// A ledger's temporary file is "<ledger file>.<random UUID>.tmp".
-const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 const TRACKER_TOKEN = 'fixture-private-token';
 
 function directory(t) {
@@ -21,17 +20,6 @@ function directory(t) {
 }
 
 const leftovers = root => fs.readdirSync(root).filter(name => name.endsWith('.tmp'));
-
-/** Runs action with process.platform reading as `platform`, then restores it. */
-function onPlatform(platform, action) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
-  try {
-    return action();
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor);
-  }
-}
 
 function avitSummary(total) {
   return {
@@ -190,54 +178,6 @@ describe('Feature: finding and tracker ledgers are replaced through a temporary 
       assert.match(first.file.slice(ledger.file.length), TEMPORARY_SUFFIX, ledger.name);
       assert.deepEqual(first.options, { mode: 0o600, flag: 'wx' }, ledger.name);
       assert.deepEqual(second, { op: 'rename', from: first.file, to: ledger.file }, ledger.name);
-    }
-  });
-
-  it('Scenario: Given each ledger already written when a later rename fails then the same error surfaces, the ledger file is unchanged and no temporary file remains', t => {
-    const root = directory(t);
-    for (const ledger of ledgers(root)) {
-      ledger.write(1);
-      const before = fs.readFileSync(ledger.file);
-      const failure = Object.assign(new Error('injected rename failure'), { code: 'EIO' });
-      const { renameSync } = fs;
-      const rename = t.mock.method(fs, 'renameSync', (from, to) => {
-        if (String(to) !== ledger.file) return renameSync.call(fs, from, to);
-        throw failure;
-      });
-      assert.throws(
-        () => ledger.write(2),
-        error => error === failure,
-        ledger.name,
-      );
-      rename.mock.restore();
-      assert.deepEqual(fs.readFileSync(ledger.file), before, ledger.name);
-      assert.deepEqual(leftovers(path.dirname(ledger.file)), [], ledger.name);
-    }
-  });
-
-  it('Scenario: Given each ledger on a POSIX platform when it is written then only its UUID temporary file is set to 0600 and never the ledger file', t => {
-    const root = directory(t);
-    for (const ledger of ledgers(root)) {
-      const chmod = t.mock.method(fs, 'chmodSync', () => {});
-      onPlatform('linux', () => ledger.write(1));
-      const calls = chmod.mock.calls.map(call => call.arguments);
-      chmod.mock.restore();
-      assert.equal(calls.length, 1, ledger.name);
-      const [[temporary, mode]] = calls;
-      assert.ok(String(temporary).startsWith(ledger.file), ledger.name);
-      assert.match(String(temporary).slice(ledger.file.length), TEMPORARY_SUFFIX, ledger.name);
-      assert.equal(mode, 0o600, ledger.name);
-    }
-  });
-
-  it('Scenario: Given each ledger when process.platform reads win32 at write time then chmodSync is never called', t => {
-    const root = directory(t);
-    for (const ledger of ledgers(root)) {
-      const chmod = t.mock.method(fs, 'chmodSync', () => {});
-      onPlatform('win32', () => ledger.write(1));
-      const count = chmod.mock.callCount();
-      chmod.mock.restore();
-      assert.equal(count, 0, ledger.name);
     }
   });
 

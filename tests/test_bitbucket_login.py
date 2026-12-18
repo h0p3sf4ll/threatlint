@@ -74,14 +74,17 @@ def test_given_a_url_urlsplit_cannot_parse_when_normalized_then_the_invalid_base
     assert isinstance(raised.value, ValueError)
 
 
-def test_given_an_env_token_and_a_malformed_url_when_loaded_then_no_target_gets_the_env_token(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "url", ["https://[bb.corp", "http://bb.corp.example"], ids=["malformed", "http"]
+)
+def test_given_the_env_token_with_an_invalid_url_when_loading_then_no_target_gets_it(
+    monkeypatch, url
 ):
     monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
-    monkeypatch.setenv(bl.ENV_URL, "https://[bb.corp")
+    monkeypatch.setenv(bl.ENV_URL, url)
     assert bl.load("bitbucket-server", base_url="https://bb.corp.example") == ("", "", "")
     assert bl.load("bitbucket", workspace="acme") == ("", "", "")
-    assert bl.load("bitbucket-server", base_url="https://[bb.corp") == ("", "", "")
+    assert bl.load("bitbucket-server", base_url=url) == ("", "", "")
 
 
 def test_given_a_malformed_base_url_when_login_runs_then_the_invalid_base_error_is_printed(
@@ -160,13 +163,6 @@ def test_given_the_env_token_with_a_url_when_loading_then_only_that_data_center_
     assert bl.load("bitbucket-server", base_url="https://bb.corp.example") == ("", "", "")
     assert bl.load("bitbucket-server", base_url="https://bb.elsewhere.example/bb") == ("", "", "")
     assert bl.load("bitbucket", workspace="acme") == ("", "", "")
-
-
-def test_given_the_env_token_with_an_invalid_url_when_loading_then_no_target_gets_it(monkeypatch):
-    monkeypatch.setenv(bl.ENV_TOKEN, "env-token-1234")
-    monkeypatch.setenv(bl.ENV_URL, "http://bb.corp.example")
-    assert bl.load("bitbucket", workspace="acme") == ("", "", "")
-    assert bl.load("bitbucket-server", base_url="http://bb.corp.example") == ("", "", "")
 
 
 def test_given_the_env_token_for_one_target_when_another_has_a_saved_token_then_the_saved_one_is_used(

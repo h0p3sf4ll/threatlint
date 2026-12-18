@@ -35,18 +35,34 @@ KEY_ENVS = (
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
+    "XAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "AWS_BEARER_TOKEN_BEDROCK",
     "BEDROCK_API_KEY",
+    "AZURE_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
 )
 SENTINEL = {name: f"{name.lower()}-sentinel" for name in KEY_ENVS}
 LMSTUDIO_URL = "http://127.0.0.1:9/v1"
 OPENAI_URL = "https://api.openai.com/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GROK_URL = "https://api.grok.com/v1"
 ANTHROPIC_URL = "https://api.anthropic.com/v1"
 BEDROCK_URL = "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1/messages"
 MANTLE_URL = "https://bedrock-mantle.us-east-2.api.aws/openai/v1"
+MANTLE_MODELS_URL = "https://bedrock-mantle.us-east-1.api.aws/v1"
+FOUNDRY_RESOURCE = "synthetic-foundry"
+FOUNDRY_OPENAI_URL = "https://synthetic-foundry.services.ai.azure.com/openai/v1"
+FOUNDRY_ANTHROPIC_URL = "https://synthetic-foundry.services.ai.azure.com/anthropic/v1"
 BEDROCK_MODEL = "anthropic.claude-synthetic-v1"
+# The rows with no default model: each run names one (a Bedrock model ID or a Foundry deployment).
+RUN_MODELS = {
+    "bedrock": BEDROCK_MODEL,
+    "bedrock-models": "mistral.synthetic-model-v1:0",
+    "foundry-claude": "synthetic-claude-deployment",
+    "foundry": "synthetic-deployment",
+}
+FOUNDRY_ROWS = ("foundry-claude", "foundry")
 CLI_RUNNERS = ("claude-code", "codex", "copilot")
 BEDROCK_MISSING = (
     "ERROR: Bedrock API key required. Pass --api-key, set AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY, "
@@ -67,6 +83,8 @@ def isolated(monkeypatch, tmp_path):
         *KEY_ENVS,
         "AWS_REGION",
         "AWS_DEFAULT_REGION",
+        "AZURE_FOUNDRY_RESOURCE",
+        "ANTHROPIC_FOUNDRY_RESOURCE",
         "THREATLINT_SCAN_MODEL",
         "THREATLINT_GENERAL_MODEL",
         "_THREATLINT_BATCH_API_KEY",
@@ -111,9 +129,10 @@ def _args(provider, **values):
     defaults = {
         "provider": provider,
         "api_key": "",
-        "model": BEDROCK_MODEL if provider == "bedrock" else "",
+        "model": RUN_MODELS.get(provider, ""),
         "base_url": LMSTUDIO_URL,
         "bedrock_region": "",
+        "foundry_resource": FOUNDRY_RESOURCE if provider in FOUNDRY_ROWS else "",
         "daybreak_blue": False,
     }
     return argparse.Namespace(**{**defaults, **values})
@@ -123,8 +142,10 @@ def _run_argv(provider, tmp_path, *extra):
     argv = ["run", "secrets-scan", "--provider", provider, "--output-dir", str(tmp_path)]
     if provider == "lmstudio":
         argv += ["--base-url", LMSTUDIO_URL]
-    if provider == "bedrock":
-        argv += ["--model", BEDROCK_MODEL]
+    if provider in RUN_MODELS:
+        argv += ["--model", RUN_MODELS[provider]]
+    if provider in FOUNDRY_ROWS:
+        argv += ["--foundry-resource", FOUNDRY_RESOURCE]
     return cli.build_parser().parse_args([*argv, *extra])
 
 
@@ -141,6 +162,7 @@ DISPATCH = {
         {},
         "Google Gemini",
     ),
+    "grok": ("chat", GROK_URL, "grok-4.7", SENTINEL["XAI_API_KEY"], {}, "xAI Grok"),
     "claude": (
         "messages",
         f"{ANTHROPIC_URL}/messages",
@@ -159,6 +181,30 @@ DISPATCH = {
         SENTINEL["AWS_BEARER_TOKEN_BEDROCK"],
         {},
         "Amazon Bedrock (Claude API key)",
+    ),
+    "bedrock-models": (
+        "chat",
+        MANTLE_MODELS_URL,
+        RUN_MODELS["bedrock-models"],
+        SENTINEL["AWS_BEARER_TOKEN_BEDROCK"],
+        {},
+        "Amazon Bedrock (other models, Bedrock API key)",
+    ),
+    "foundry-claude": (
+        "messages",
+        f"{FOUNDRY_ANTHROPIC_URL}/messages",
+        RUN_MODELS["foundry-claude"],
+        SENTINEL["AZURE_FOUNDRY_API_KEY"],
+        {},
+        "Claude in Microsoft Foundry (API key)",
+    ),
+    "foundry": (
+        "chat",
+        FOUNDRY_OPENAI_URL,
+        RUN_MODELS["foundry"],
+        SENTINEL["AZURE_FOUNDRY_API_KEY"],
+        {},
+        "Microsoft Foundry (API key)",
     ),
     "daybreak": (
         "responses",
@@ -232,6 +278,10 @@ OWN_KEYS = {
         ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
         "ERROR: Google Gemini API key required. Pass --api-key or set GEMINI_API_KEY.",
     ),
+    "grok": (
+        ("XAI_API_KEY",),
+        "ERROR: xAI Grok API key required. Pass --api-key or set XAI_API_KEY.",
+    ),
     "claude": (
         ("ANTHROPIC_API_KEY",),
         "ERROR: Anthropic (Claude) API key required. Pass --api-key or set ANTHROPIC_API_KEY.",
@@ -241,6 +291,16 @@ OWN_KEYS = {
         "ERROR: Daybreak Blue (OpenAI API) API key required. Pass --api-key or set OPENAI_API_KEY.",
     ),
     "bedrock": (bedrock.KEY_ENV_NAMES, BEDROCK_MISSING),
+    "bedrock-models": (bedrock.KEY_ENV_NAMES, BEDROCK_MISSING),
+    "foundry-claude": (
+        ("AZURE_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY"),
+        "ERROR: Microsoft Foundry API key required. Pass --api-key or set AZURE_FOUNDRY_API_KEY "
+        "or ANTHROPIC_FOUNDRY_API_KEY.",
+    ),
+    "foundry": (
+        ("AZURE_FOUNDRY_API_KEY",),
+        "ERROR: Microsoft Foundry API key required. Pass --api-key or set AZURE_FOUNDRY_API_KEY.",
+    ),
     "daybreak-bedrock": (bedrock.KEY_ENV_NAMES, BEDROCK_MISSING),
 }
 
@@ -263,11 +323,15 @@ RESOLVED = {
     "lmstudio": (LMSTUDIO_URL, ""),
     "openai": (OPENAI_URL, SENTINEL["OPENAI_API_KEY"]),
     "gemini": (GEMINI_URL, SENTINEL["GEMINI_API_KEY"]),
+    "grok": (GROK_URL, SENTINEL["XAI_API_KEY"]),
     "claude": (ANTHROPIC_URL, SENTINEL["ANTHROPIC_API_KEY"]),
     "claude-code": ("", ""),
     "codex": ("", ""),
     "copilot": ("", ""),
     "bedrock": (BEDROCK_URL, SENTINEL["AWS_BEARER_TOKEN_BEDROCK"]),
+    "bedrock-models": (MANTLE_MODELS_URL, SENTINEL["AWS_BEARER_TOKEN_BEDROCK"]),
+    "foundry-claude": (FOUNDRY_ANTHROPIC_URL, SENTINEL["AZURE_FOUNDRY_API_KEY"]),
+    "foundry": (FOUNDRY_OPENAI_URL, SENTINEL["AZURE_FOUNDRY_API_KEY"]),
     "daybreak": (OPENAI_URL, SENTINEL["OPENAI_API_KEY"]),
     "daybreak-bedrock": (MANTLE_URL, SENTINEL["AWS_BEARER_TOKEN_BEDROCK"]),
 }
@@ -298,8 +362,9 @@ def test_given_a_bedrock_token_only_in_the_claude_settings_when_providers_resolv
         encoding="utf-8",
     )
     assert run_context._resolve_provider(_args("bedrock"))[2] == "settings-bedrock-token"
+    assert run_context._resolve_provider(_args("bedrock-models"))[2] == "settings-bedrock-token"
     assert run_context._resolve_provider(_args("daybreak-bedrock"))[2] == "settings-bedrock-token"
-    for provider in ("claude", "openai", "gemini", "daybreak"):
+    for provider in ("claude", "openai", "gemini", "grok", "daybreak", "foundry", "foundry-claude"):
         assert run_context._resolve_provider(_args(provider)) is None
     assert "settings-" not in capsys.readouterr().out
 
@@ -327,7 +392,17 @@ def test_given_only_the_google_key_when_providers_resolve_then_it_is_a_fallback_
         GEMINI_URL,
         SENTINEL["GOOGLE_API_KEY"],
     )
-    for provider in ("openai", "claude", "daybreak", "bedrock", "daybreak-bedrock"):
+    for provider in (
+        "openai",
+        "grok",
+        "claude",
+        "daybreak",
+        "bedrock",
+        "bedrock-models",
+        "foundry-claude",
+        "foundry",
+        "daybreak-bedrock",
+    ):
         assert run_context._resolve_provider(_args(provider)) is None
 
 
@@ -353,11 +428,11 @@ def test_given_an_aws_region_in_the_environment_when_daybreak_bedrock_resolves_t
 def test_given_an_explicit_key_with_surrounding_space_when_resolved_then_api_rows_keep_it_and_bedrock_rows_strip_it(
     monkeypatch,
 ):
-    for provider in ("openai", "gemini", "claude", "daybreak"):
+    for provider in ("openai", "gemini", "grok", "claude", "daybreak"):
         assert run_context._resolve_provider(_args(provider, api_key="  sk-explicit  "))[2] == (
             "  sk-explicit  "
         )
-    for provider in ("bedrock", "daybreak-bedrock"):
+    for provider in ("bedrock", "bedrock-models", "foundry-claude", "foundry", "daybreak-bedrock"):
         assert run_context._resolve_provider(_args(provider, api_key="  sk-explicit  "))[2] == (
             "sk-explicit"
         )
@@ -443,8 +518,12 @@ NONE_BASE_ENDPOINTS = {
     "lmstudio": None,
     "openai": None,
     "gemini": None,
+    "grok": None,
     "bedrock": None,
+    "bedrock-models": None,
+    "foundry": None,
     "claude": "None/messages",
+    "foundry-claude": "None/messages",
     "daybreak": "None/responses",
     "daybreak-bedrock": "None/responses",
 }
@@ -473,11 +552,15 @@ DEFAULT_MODELS = {
     "lmstudio": "",
     "openai": "gpt-5.6",
     "gemini": "gemini-3.8-flash",
+    "grok": "grok-4.7",
     "claude": models.SCAN_MODEL,
     "claude-code": models.SCAN_MODEL,
     "codex": "",
     "copilot": "",
     "bedrock": "",
+    "bedrock-models": "",
+    "foundry-claude": "",
+    "foundry": "",
     "daybreak": "gpt-6-sol",
     "daybreak-bedrock": "openai.gpt-daybreak-blue-5.6-sol",
 }
@@ -527,7 +610,19 @@ def test_given_resolve_avits_with_another_mode_and_no_provider_attribute_when_cm
 
 @pytest.mark.parametrize(
     "provider",
-    ["lmstudio", "openai", "gemini", "bedrock", "daybreak", "daybreak-bedrock", "opneai"],
+    [
+        "lmstudio",
+        "openai",
+        "gemini",
+        "grok",
+        "bedrock",
+        "bedrock-models",
+        "foundry-claude",
+        "foundry",
+        "daybreak",
+        "daybreak-bedrock",
+        "opneai",
+    ],
 )
 def test_given_a_non_headless_provider_when_the_headless_review_model_runs_then_it_is_refused(
     provider, runners, tmp_path

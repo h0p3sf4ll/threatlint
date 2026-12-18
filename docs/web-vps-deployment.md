@@ -35,7 +35,7 @@ sudo docker build -f /opt/threatlint/current/Dockerfile.web -t threatlint-profil
 
 If the account or checkout already exists, inspect and reuse it rather than recreating it. Docker-group membership gives the gateway administrative control over Docker on this host. Use a dedicated VPS service account; profile containers receive neither the Docker socket nor that group access.
 
-The profile image includes its own Python environment, Threatlint CLI, PDF export, Git, Semgrep, Codex, Claude Code, AWS CLI and GitHub CLI. Configure each profile's credentials before using connected workflows. A manual browser sign-in window is unavailable through the remote web app; use the supported token, cookie or browser-state inputs instead. See the [tool availability notes](web-app.md#what-is-saved-to-a-profile).
+The profile image includes its own Python environment, Threatlint CLI, PDF export, Git, Semgrep, Codex, Claude Code, AWS CLI and GitHub CLI. Configure each profile's credentials before using connected workflows. Codex signs in with a device code from **Settings > Sign in to Codex**, which needs egress from profile networks to auth.openai.com. A manual browser sign-in window is unavailable through the remote web app; use the supported token, cookie or browser-state inputs instead. See the [tool availability notes](web-app.md#what-is-saved-to-a-profile).
 
 Install the environment file, then edit it for the server:
 
@@ -137,6 +137,61 @@ sudo certbot renew --dry-run
 ```
 
 The final vhost forwards HTTP and WebSockets, redirects ordinary HTTP traffic to HTTPS and keeps the ACME webroot available for renewals. Its access log records paths without OAuth callback query strings. The renewal hook checks nginx configuration and reloads renewed certificates. See [nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html) and [Certbot webroot and renewal documentation](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot).
+
+## Configure invitation email
+
+Administrators invite members by email ([invite members](web-app.md#invite-members)). The gateway sends these emails through Resend from `support@threatlint.dev`. Without a key, the app runs but nobody can be invited.
+
+1. In Resend, add the `threatlint.dev` domain. Its **Records** tab lists the DNS records to publish. Copy each one exactly as Resend shows it.
+2. In Spaceship Advanced DNS, first note the records that exist now, then add Resend's records:
+   - **SPF.** Resend's SPF record is a TXT record with `include:` for its sending service, normally on its Return-Path subdomain (`send` by default) with an MX record beside it. A name can have only one SPF record: if a `v=spf1` TXT record already exists at that name, add Resend's `include:` to it instead of publishing a second one.
+   - **DKIM.** Add the TXT record (`resend._domainkey`) with the public key Resend shows.
+   - **DMARC.** If `_dmarc` has no record yet, add a TXT record `_dmarc` with `v=DMARC1; p=none; rua=mailto:<a mailbox you read>`. Start with `p=none` and move to `quarantine` or `reject` only after the reports show that all legitimate mail passes.
+   - **Keep the rest.** Do not change the existing MX records for `threatlint.dev`, which receive mail for support@threatlint.dev, or any apex, `www` or `app` record.
+3. Choose **Verify** in Resend and wait until the domain shows as verified. DNS changes can take time to appear.
+4. Create a Resend API key with sending access only, restricted to `threatlint.dev`.
+5. Add the key to the gateway's environment file and restart it:
+
+```sh
+sudoedit /etc/threatlint-web/web.env
+sudo systemctl restart threatlint-web
+```
+
+```dotenv
+THREATLINT_MAIL_API_KEY=<the Resend sending key>
+# Optional: where replies go. Use a mailbox someone reads.
+THREATLINT_MAIL_REPLY_TO=support@threatlint.dev
+```
+
+The key stays in `web.env`, readable only by root and the service group. Never put it in the repository, the profile image, the browser or a profile worker. A Reply-To or sender set without the key stops the gateway at startup, and `journalctl -u threatlint-web` names the setting. To check, send an invitation to a mailbox you control and confirm it arrives from `Threatlint <support@threatlint.dev>` with the subject "Threatlint: Invitation to join {organization}", and that the message headers show SPF, DKIM and DMARC as passed.
+
+## Store invitations in Supabase
+
+Invitations and organization creation also need the team library's Supabase project ([invitations and organizations in Supabase](web-app.md#invitations-and-organizations-in-supabase)). Without it the app runs, but nobody can be invited and nobody can create an organization.
+
+1. Apply `deploy/supabase/migrations/0001_threatlint_shared_library.sql` and then `0002_threatlint_gateway_directory.sql` to the project, as [deploy/supabase/README.md](../deploy/supabase/README.md) describes in step 1, and run its checks.
+2. Generate the encryption key on a trusted machine:
+
+```sh
+openssl rand -base64 32
+```
+
+3. Add the project and both keys to the gateway's environment file and restart it:
+
+```sh
+sudoedit /etc/threatlint-web/web.env
+sudo systemctl restart threatlint-web
+```
+
+```dotenv
+THREATLINT_SUPABASE_URL=https://<project ref>.supabase.co
+THREATLINT_SUPABASE_SECRET_KEY=<the project's sb_secret_ key>
+THREATLINT_SUPABASE_ENCRYPTION_KEY=<the 32-byte base64 key>
+```
+
+4. Store a copy of `THREATLINT_SUPABASE_ENCRYPTION_KEY` with the gateway's other secrets, outside the server. If it is lost, the invited email addresses and names in Supabase cannot be read again. Never put either key in the repository, the profile image, the browser or a profile worker; profile workers do not receive them.
+
+A key that is not 32 bytes in base64 stops the gateway at startup, and `journalctl -u threatlint-web` names the setting. If the project and secret key are set without the encryption key, the journal says so and invitations answer that the invitation store is unavailable. To check, send an invitation and confirm in the Supabase SQL editor that `public.threatlint_invitations` has its row, with `email_ciphertext` starting `v1:` and no readable address.
 
 ## Configure Auth0 and verify the deployed app
 

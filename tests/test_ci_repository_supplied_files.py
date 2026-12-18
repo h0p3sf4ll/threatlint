@@ -20,10 +20,10 @@ import shlex
 import shutil
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
+from helpers.shell import find_bash as _bash, literal_block as _literal_block
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "ci" / "threatlint-run.sh"
@@ -34,37 +34,12 @@ AGENT = "appsec-code-reviewer"
 PIP_ARGV = ["-E", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "openai"]
 
 
-def _bash():
-    found = shutil.which("bash")
-    if not found:
-        return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
-    lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
-        return None
-    return found
-
-
 BASH = _bash()
 GIT = shutil.which("git")
 NEEDS_BASH_AND_GIT = pytest.mark.skipif(
     BASH is None or GIT is None,
     reason="needs bash (Git Bash on Windows) and git to run the CI shell text in a throwaway repository",
 )
-
-
-def _literal_block(path, marker, key):
-    """The dedented YAML block scalar of the first `key` line after the `marker` line."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == marker)
-    header = next(i for i in range(start, len(lines)) if lines[i].strip().lstrip("- ") == key)
-    indent = len(lines[header]) - len(lines[header].lstrip(" -"))
-    body = []
-    for line in lines[header + 1 :]:
-        if line.strip() and len(line) - len(line.lstrip()) <= indent:
-            break
-        body.append(line)
-    return textwrap.dedent("\n".join(body)) + "\n"
 
 
 # The real appsec_api.py imports argparse, secrets and subprocess before it puts its own folder

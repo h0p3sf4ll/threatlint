@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { writeFileAtomic } = require('../lib/atomic-file.cjs');
+const { onPlatformSync: onPlatform } = require('./helpers/atomic-write.cjs');
 
 // The temporary file is "<target>.<random UUID v4>.tmp".
 const TEMPORARY_SUFFIX =
@@ -20,17 +21,6 @@ function directory(t) {
 
 function leftovers(root) {
   return fs.readdirSync(root).filter(name => name.endsWith('.tmp'));
-}
-
-/** Runs action with process.platform reading as `platform`, then restores it. */
-function onPlatform(platform, action) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
-  try {
-    return action();
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor);
-  }
 }
 
 describe('Feature: writeFileAtomic replaces a file through a private temporary file', () => {

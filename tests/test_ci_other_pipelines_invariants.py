@@ -25,6 +25,8 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from helpers.ci_workflows import indent as _indent
+from helpers.shell import find_bash as _bash
 
 ROOT = Path(__file__).resolve().parents[1]
 GITLAB = ROOT / "gitlab-ci" / "threatlint.gitlab-ci.yml"
@@ -43,17 +45,6 @@ REPOSITORY_MESSAGE = (
 )
 
 
-def _bash():
-    found = shutil.which("bash")
-    if not found:
-        return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
-    lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
-        return None
-    return found
-
-
 BASH = _bash()
 NEEDS_BASH = pytest.mark.skipif(
     BASH is None, reason="needs bash (Git Bash on Windows) to run the pipelines' shell text"
@@ -62,10 +53,6 @@ NEEDS_BASH = pytest.mark.skipif(
 
 def _lines(path):
     return path.read_text(encoding="utf-8").splitlines()
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 def _block_after(lines, header):
@@ -1329,6 +1316,7 @@ def test_given_a_public_mirror_when_bitbucket_fetches_threatlint_then_no_header_
     assert result.returncode == 0, result.stderr
     assert "<https://bitbucket.org/acme/mirror.git>" in calls[1][0]
     assert [environment for _, environment in calls] == [[], [], []]
+    assert not any("Authorization" in argv for argv, _ in calls)
     assert left == ""
 
 

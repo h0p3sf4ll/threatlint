@@ -7,6 +7,7 @@ const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { inspect } = require('node:util');
+const { gitConfig: config } = require('./helpers/scm-fixture.cjs');
 const { z } = require('zod');
 const {
   createSourceManagers,
@@ -42,12 +43,6 @@ const project = (n, fields = {}) => ({
   ...fields,
 });
 
-function config(env) {
-  const entries = new Map();
-  for (let index = 0; index < Number(env.GIT_CONFIG_COUNT); index++)
-    entries.set(env[`GIT_CONFIG_KEY_${index}`], env[`GIT_CONFIG_VALUE_${index}`]);
-  return entries;
-}
 function noSecret(value) {
   const text = typeof value === 'string' ? value : inspect(value, { depth: 10, showHidden: true });
   for (const secret of [TOKEN, b64(`oauth2:${TOKEN}`)])

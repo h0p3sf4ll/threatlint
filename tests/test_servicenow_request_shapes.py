@@ -18,9 +18,9 @@ from __future__ import annotations
 import io
 import json
 import types
-from datetime import datetime, timezone
 
 import pytest
+from helpers.servicenow import Response
 
 from threatlint import avit_resolve as ar
 from threatlint import isst, sctask
@@ -309,20 +309,15 @@ def test_given_an_attachment_when_downloaded_then_the_request_url_and_headers_ar
 ):
     seen = []
 
-    class Response(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
     def open_request(request, timeout):
-        seen.append(request)
+        seen.append((request, timeout))
         return Response(b"%PDF-1.4")
 
+    # The shared no-redirect opener carries the download, with the shared timeout.
     monkeypatch.setattr(sn, "_OPENER", types.SimpleNamespace(open=open_request))
-    sctask._download(INSTANCE, TOKEN, REPORT_ID)
-    [request] = seen
+    assert sctask._download(INSTANCE, TOKEN, REPORT_ID) == b"%PDF-1.4"
+    [(request, timeout)] = seen
+    assert timeout == sn._HTTP_TIMEOUT_S
     assert (request.get_method(), request.full_url, request.header_items(), request.data) == (
         "GET",
         f"{INSTANCE}/api/now/attachment/{REPORT_ID}/file",
@@ -360,6 +355,9 @@ NAMES = {
     f"{AVIT}-threatlint-fp-review.docx": (True, AVIT, True, True),
     f"{STAMPED}.pdf": (True, AVIT, True, True),
     f"{STAMPED}.docx": (True, AVIT, True, True),
+    # avit_headless names each review f"{avit}-threatlint-fp-review-{now:%Y%m%dT%H%M%S%fZ}.pdf";
+    # a whole second still carries six microsecond digits.
+    f"{AVIT}-threatlint-fp-review-20260102T030405000000Z.pdf": (True, AVIT, True, True),
     f"{AVIT}-threatlint-fp-review.md": (False, None, False, True),
     f"{AVIT}-threatlint-review-0123456789abcdef0123.pdf": (False, None, False, True),
     f"{AVIT}-threatlint-review-0123456789abcdef0123.md": (False, None, False, True),
@@ -429,24 +427,6 @@ def test_given_several_reports_on_an_avit_when_read_then_the_latest_stamp_wins_o
     )
     assert _sctask_reads(monkeypatch, *names) == names[1]
     assert _sctask_reads(monkeypatch, names[0]) == names[0]
-
-
-@pytest.mark.parametrize(
-    "moment",
-    [
-        datetime(2026, 11, 4, 19, 0, 0, 123456, tzinfo=timezone.utc),
-        datetime(2026, 1, 2, 3, 4, 5, 0, tzinfo=timezone.utc),
-    ],
-)
-def test_given_the_headless_review_stamp_format_when_a_name_is_produced_then_every_acceptor_takes_it(
-    monkeypatch, tmp_path, moment
-):
-    # avit_headless names each review f"{avit}-threatlint-fp-review-{now:%Y%m%dT%H%M%S%fZ}.pdf".
-    name = f"{AVIT}-threatlint-fp-review-{moment:%Y%m%dT%H%M%S%fZ}.pdf"
-    assert _resolve_name_accepted(monkeypatch, tmp_path, name)
-    assert isst._REPORT.fullmatch(name).group(1) == AVIT
-    assert _sctask_reads(monkeypatch, name) == name
-    assert ar.report_family(AVIT).fullmatch(name)
 
 
 # ── start-up ─────────────────────────────────────────────────────────────────

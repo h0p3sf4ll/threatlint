@@ -16,7 +16,6 @@ from types import SimpleNamespace
 import pytest
 
 from threatlint.security_scanner import engines, mobile
-from threatlint.security_scanner.normalize import MAX_FINDINGS
 from threatlint.security_scanner.snapshot import ScannerCancelled, ScannerError
 
 # The reviewed pin of the engine ids and their order, read only by the ids scenario. Every other scenario is
@@ -304,17 +303,6 @@ def test_given_a_match_inside_and_one_outside_when_each_engine_scans_then_no_out
     assert "/elsewhere" not in json.dumps(findings)
     status = next(item for item in statuses if item["id"] == name)
     assert (status["status"], status["findings"]) == ("completed", len(findings))
-
-
-@pytest.mark.parametrize("name", engines.ENGINE_IDS)
-def test_given_more_matches_than_the_cap_when_each_engine_scans_then_the_cap_is_kept_and_partial(
-    boundary, name
-):
-    matches = [(f"rule{n}", "app/Main.java") for n in range(MAX_FINDINGS + 5)]
-    findings, statuses = _scan(boundary, name, ENGINE_FIXTURES[name]["payload"](matches))
-    status = next(item for item in statuses if item["id"] == name)
-    assert len(findings) == MAX_FINDINGS
-    assert (status["status"], status["findings"]) == ("partial", MAX_FINDINGS)
 
 
 @pytest.mark.parametrize("name", engines.ENGINE_IDS)

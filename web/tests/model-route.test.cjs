@@ -96,14 +96,38 @@ describe('Feature: an HTTP route that resolves no host is refused', () => {
 });
 
 describe('Feature: a route reads only its own credential', () => {
-  it('Scenario: Given a keyed route when resolved then the credential lookup gets its own provider id, its own field and the region only', () => {
+  it('Scenario: Given a keyed route when resolved then the credential lookup gets its own provider id, its own field, the region, the Foundry resource and the model only', () => {
     const { seams: fake, asked } = seams({
       credential: { key: 'k', baseUrl: 'https://x.example' },
     });
-    resolveModelRoute(descriptor({}), { ...message, bedrockRegion: 'us-east-2' }, fake);
+    resolveModelRoute(
+      descriptor({}),
+      {
+        ...message,
+        bedrockRegion: 'us-east-2',
+        foundryResource: 'my-foundry',
+        baseUrl: 'https://attacker.example',
+        lmstudioUrl: 'https://attacker.example',
+      },
+      fake,
+    );
     assert.deepEqual(asked, [
-      { provider: 'newcomer', sessionKey: 'session-key', options: { region: 'us-east-2' } },
+      {
+        provider: 'newcomer',
+        sessionKey: 'session-key',
+        options: { region: 'us-east-2', resource: 'my-foundry', model: message.model },
+      },
     ]);
+  });
+
+  it('Scenario: Given a credential that names a missing address when resolved then that message is shown with status 400, not the generic 500', () => {
+    const { seams: fake } = seams({
+      credential: { key: 'k', baseUrl: null, missingAddress: 'Enter your resource name' },
+    });
+    assert.throws(
+      () => resolveModelRoute(descriptor({}), message, fake),
+      error => error.message === 'Enter your resource name' && error.status === 400,
+    );
   });
 
   it('Scenario: Given a keyless route when resolved then no credential is looked up and the key is null', () => {

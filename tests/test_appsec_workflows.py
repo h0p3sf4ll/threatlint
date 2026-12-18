@@ -31,13 +31,14 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Callable, NamedTuple
 
 import pytest
 
 from test_ci_contracts import script_bodies  # one reader of run: bodies
+from helpers.ci_workflows import indent as _indent
+from helpers.shell import python3_shim as _python3_shim
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -124,10 +125,6 @@ NEEDS_BASH = pytest.mark.usefixtures("needs_bash")
 
 def read(name):
     return (WORKFLOWS / name).read_text(encoding="utf-8")
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 # A fragment copy is a list of (line number, line). Section-header comments between steps and
@@ -794,17 +791,10 @@ def test_given_a_model_workflow_when_its_convert_step_is_read_then_a_failure_fai
     assert "        continue-on-error: true" in upload.splitlines()
 
 
-def _python3_shim(tmp_path):
-    """A python3 first on PATH that runs this interpreter, under Git Bash on Windows too."""
-    shims = tmp_path / "bin"
-    shims.mkdir(exist_ok=True)
-    shim = shims / "python3"
-    executable = Path(sys.executable).as_posix()
-    shim.write_text(f'#!/bin/sh\nexec "{executable}" "$@"\n', encoding="utf-8", newline="\n")
-    shim.chmod(0o755)
-    return shims
-
-
+# The "SARIF steps" fragment pins every model workflow's convert step to the first copy, but for
+# its SARIF path, tool name and pr-review's recorded --commit-sha expression; the shell scenarios
+# run that first copy and pr-review's, the one recorded difference.
+CONVERT_COPIES = (MODEL_WORKFLOWS[0], "appsec-pr-review.yml")
 FAILING_TO_SARIF = "import sys\nsys.exit(1)\n"
 RECORDING_TO_SARIF = "import sys\nopen('called', 'w').write(' '.join(sys.argv[1:]))\n"
 
@@ -833,7 +823,7 @@ def _run_convert(tmp_path, name, converter, report):
 
 
 @NEEDS_BASH
-@pytest.mark.parametrize("name", MODEL_WORKFLOWS)
+@pytest.mark.parametrize("name", CONVERT_COPIES)
 def test_given_a_failing_to_sarif_when_a_model_workflow_converts_then_the_step_fails(
     tmp_path, name
 ):
@@ -843,7 +833,7 @@ def test_given_a_failing_to_sarif_when_a_model_workflow_converts_then_the_step_f
 
 
 @NEEDS_BASH
-@pytest.mark.parametrize("name", MODEL_WORKFLOWS)
+@pytest.mark.parametrize("name", CONVERT_COPIES)
 def test_given_no_report_when_a_model_workflow_converts_then_the_step_passes_without_converting(
     tmp_path, name
 ):

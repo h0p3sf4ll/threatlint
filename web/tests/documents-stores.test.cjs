@@ -18,7 +18,9 @@ const { registerGatewayManagement } = require('../lib/management-gateway.cjs');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
+const { createMailFixture } = require('./helpers/mailer.cjs');
 const { createDocumentsTable } = require('./helpers/documents-table.cjs');
+const { recordsFake } = require('./helpers/organization-records.cjs');
 
 const ISSUER = 'https://tenant.auth0.test/';
 const COMPANY = Object.freeze({ slug: 'acme-team', name: 'Acme', organizationId: 'org_Acme123' });
@@ -153,6 +155,7 @@ describe('Feature: each gateway store persists through the documents adapter it 
         companies,
         management,
         grantCreator: async () => {},
+        records: recordsFake(),
         documents,
       });
     };
@@ -253,6 +256,7 @@ describe('Feature: each gateway store persists through the documents adapter it 
           directory: db.root,
           issuer: ISSUER,
           companies: createCompanies({ companies: [] }),
+          records: recordsFake(),
           documents,
         }),
       /The organization operation store could not be read; original data was preserved/,
@@ -343,6 +347,7 @@ describe('Feature: the web gateway hands one documents adapter to every gateway 
     t.after(() => (closed ? undefined : web.close()));
     assert.deepEqual(reads.sort(), [
       'identities.json',
+      'management/invitations.json',
       'organization-operations.json',
       'organizations.json',
     ]);
@@ -389,6 +394,7 @@ describe('Feature: without an adapter the stores keep their files byte for byte'
         },
       },
       grantCreator: async () => {},
+      records: recordsFake(),
     });
     await assert.rejects(
       organizations.create(
@@ -512,6 +518,7 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
       documents,
       lines,
       stopped,
+      provider,
       call,
       login,
       web,
@@ -554,13 +561,14 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
     return createAuth({ directory: gateway.root, documents }).authenticate({ headers: { cookie } });
   }
   /** A gateway whose Auth0 organization org_Acme123 lists the bootstrap administrator and subjects. */
-  async function gatewayWithMembers(t, subjects) {
+  async function gatewayWithMembers(t, subjects, options = {}) {
     const management = createManagementFixture();
     for (const subject of ['github|bootstrap', ...subjects]) management.user(subject);
     management.organization('org_Acme123', 'acme', ['github|bootstrap', ...subjects]);
     const gateway = await gatewayOnTable(t, {
       auth0Management: management.options,
       auth0ManagementFetch: management.fetch,
+      ...options,
     });
     return { ...gateway, management };
   }
@@ -745,19 +753,50 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
     assert.ok(saved.removed.some(entry => entry.subject === 'github|member'));
   });
 
-  it('Scenario: Given a database that stops answering, when an administrator adds a member with a role, then Auth0 is not asked to add them, since a restart could lose their role, and the answer is 503 saying they were not added; once the database answers the same request adds them with that role', async t => {
-    const gateway = await gatewayWithMembers(t, []);
+  it('Scenario: Given a database that stops answering, when an invitee accepts an invitation, then Auth0 is not asked to add them, since a restart could lose their role, and the answer is 503 saying they were not added; once the database answers the same request adds them with the invited role', async t => {
+    const mail = createMailFixture();
+    const gateway = await gatewayWithMembers(t, [], {
+      mail: mail.options,
+      mailFetch: mail.fetch,
+    });
     gateway.management.user('github|newcomer');
     const admin = await gateway.login('github|bootstrap');
+    assert.equal(
+      (
+        await gateway.call('/api/access/invitations', {
+          cookie: admin.cookie,
+          method: 'POST',
+          json: { email: 'newcomer@example.test', role: 'viewer' },
+        })
+      ).status,
+      201,
+    );
+    const bearer = () =>
+      `Bearer ${gateway.provider.issue({
+        subject: 'github|newcomer',
+        userInfo: {
+          sub: 'github|newcomer',
+          name: 'Newcomer',
+          email: 'newcomer@example.test',
+          email_verified: true,
+        },
+      })}`;
+    const personal = await gateway.call('/auth/session', {
+      method: 'POST',
+      headers: { Authorization: bearer() },
+      json: {},
+    });
+    assert.equal(personal.status, 200);
     await gateway.documents.flush();
     const database = silence(gateway.table);
-    const add = () =>
-      gateway.call('/api/access/members', {
-        cookie: admin.cookie,
+    const accept = () =>
+      gateway.call('/auth/invitations/accept', {
+        cookie: personal.cookie,
         method: 'POST',
-        json: { subject: 'github|newcomer', role: 'viewer' },
+        headers: { Authorization: bearer() },
+        json: { token: mail.token('newcomer@example.test') },
       });
-    const refused = await add();
+    const refused = await accept();
     assert.equal(refused.status, 503);
     assert.equal(refused.retryAfter, '5');
     assert.deepEqual(refused.body, {
@@ -772,7 +811,9 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
     );
     database.answer();
     await gateway.documents.flush();
-    assert.equal((await add()).status, 200);
+    const accepted = await accept();
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.status, 'accepted');
     assert.equal(gateway.management.memberships.get('org_Acme123').has('github|newcomer'), true);
     const newcomer = await gateway.login('github|newcomer');
     assert.equal(newcomer.status, 200);

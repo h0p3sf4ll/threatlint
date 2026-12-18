@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { createOrganizationService } = require('../lib/organization-service.cjs');
 const { createCompanies } = require('../lib/companies.cjs');
 const { createAuth0Management } = require('../lib/auth0-management.cjs');
+const { recordsFake } = require('./helpers/organization-records.cjs');
 const issuer = 'https://tenant.auth0.test/',
   identity = { issuer, subject: 'github|creator' };
 function fixture(t) {
@@ -16,7 +17,8 @@ function fixture(t) {
   const remote = new Map(),
     memberships = new Map(),
     calls = [],
-    grants = [];
+    grants = [],
+    records = recordsFake();
   let loseResponse = false,
     grantFailure = false;
   const management = {
@@ -66,6 +68,7 @@ function fixture(t) {
           }
           grants.push(args);
         },
+        records,
       }),
     };
   };
@@ -76,6 +79,7 @@ function fixture(t) {
     management,
     calls,
     grants,
+    records,
     restart,
     loseResponse() {
       loseResponse = true;
@@ -123,6 +127,8 @@ it('resumes a lost create response across restart without duplicates and grants 
     company = await restarted.service.create(identity, input);
   assert.equal(state.calls.filter(value => value === 'create').length, 1);
   assert.equal(state.grants.length, 1);
+  // The organization is in Threatlint's database before the creation completes.
+  assert.deepEqual(state.records.calls, [[company]]);
   assert.equal(state.grants[0][0].subject, identity.subject);
   assert.equal(company.organizationId, 'org_1');
   assert.equal(state.remote.size, 1);
@@ -158,15 +164,23 @@ it('resumes a lost create response across restart without duplicates and grants 
     'completed retry cannot re-add a removed creator',
   );
 });
-it('hides incomplete creations and recovers after a local administrator write fails', async t => {
+it('hides incomplete creations and recovers after a local administrator write or the database save fails', async t => {
   const state = fixture(t),
     input = { name: 'Retry Team', idempotencyKey: crypto.randomUUID() };
   state.failGrant();
   await assert.rejects(state.restart().service.create(identity, input), /write failed/);
+  state.records.fail();
+  await assert.rejects(state.restart().service.create(identity, input), {
+    status: 503,
+    code: 'organization_operation_unavailable',
+    message:
+      "Organization creation could not be saved to Threatlint's database. Retry this creation request shortly.",
+  });
   let restarted = state.restart();
   assert.deepEqual(await restarted.service.memberships(identity), []);
   assert.deepEqual(restarted.companies.list(), []);
   const company = await restarted.service.create(identity, input);
+  assert.equal(state.records.calls.length, 1);
   restarted = state.restart();
   assert.equal(
     (await restarted.service.memberships(identity))[0].organizationId,
@@ -308,6 +322,7 @@ it('resumes a rejected legacy social-connection request with the same journal en
       companies: createCompanies({ directory: state.directory, companies: [] }),
       management: transport,
       grantCreator: (...values) => grants.push(values),
+      records: state.records,
     });
   // Reproduce the deployed request that Auth0 rejected, leaving its real durable pending journal.
   const legacy = {

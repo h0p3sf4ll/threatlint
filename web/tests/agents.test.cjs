@@ -39,10 +39,6 @@ const EXPECTED = Object.keys(SKILL_MAP);
 const agents = loadAgents();
 
 describe('Agent file loading', () => {
-  it('agents directory exists', () => {
-    assert.ok(fs.existsSync(AGENTS_DIR));
-  });
-
   it('loads exactly the registered agents', () => {
     assert.deepEqual(Object.keys(agents).sort(), [...EXPECTED].sort());
   });
@@ -56,38 +52,25 @@ describe('Agent file loading', () => {
   });
 });
 
+// Label, colour, emoji and category are pinned byte for byte by agent-roles.test.cjs's golden.
 describe('Agent field validation', () => {
   for (const id of EXPECTED) {
-    it(`${id}: loads with required fields`, () => {
+    it(`${id}: loads with required fields, disallows Write and Edit, declares only inspection tools`, () => {
       const a = agents[id];
       assert.ok(a, `Not loaded: ${id}`);
       assert.ok(a.name, `${id}: missing name`);
       assert.ok(a.description.length > 20, `${id}: description too short`);
       assert.ok(a.systemPrompt.length > 100, `${id}: system prompt too short`);
-    });
-
-    it(`${id}: disallows Write and Edit`, () => {
-      const a = agents[id];
-      assert.ok(a, `Not loaded: ${id}`);
       const disallowed = a.disallowedTools.split(',').map(s => s.trim());
       assert.ok(disallowed.includes('Write'), `${id}: Write not disallowed`);
       assert.ok(disallowed.includes('Edit'), `${id}: Edit not disallowed`);
-    });
-
-    it(`${id}: declares only inspection tools`, () => {
       const allowed = new Set(['Read', 'Grep', 'Glob', 'Bash']);
-      const tools = agents[id].tools.split(',').map(tool => tool.trim());
+      const tools = a.tools.split(',').map(tool => tool.trim());
       assert.ok(tools.length > 0);
       assert.ok(
         tools.every(tool => allowed.has(tool)),
         `${id}: unexpected tool`,
       );
-    });
-
-    it(`${id}: AGENT_META has label, color, emoji, category`, () => {
-      const m = AGENT_META[id];
-      assert.ok(m.label && m.color && m.emoji && m.category);
-      assert.match(m.color, /^#[0-9a-f]{6}$/i, `${id}: color not valid hex`);
     });
   }
 });
@@ -155,18 +138,5 @@ describe('Agent content integrity', () => {
       assert.ok(!sp.includes('fs.writeFile'), `${id}: contains writeFile`);
       assert.ok(!sp.includes('git commit'), `${id}: contains git commit`);
     }
-  });
-});
-
-describe('AGENT_META completeness', () => {
-  it('every loaded agent has an AGENT_META entry', () => {
-    const loaded = Object.keys(agents);
-    const missing = loaded.filter(id => !AGENT_META[id]);
-    assert.deepEqual(missing, []);
-  });
-
-  it('every AGENT_META entry has a .md file', () => {
-    const missing = EXPECTED.filter(id => !agents[id]);
-    assert.deepEqual(missing, []);
   });
 });

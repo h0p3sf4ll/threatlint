@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { server } = require('../server.js');
-const { SKILL_MAP } = require('../lib/agents.cjs');
+const { AGENTS, publicAgent } = require('../lib/agents.cjs');
 
 let baseUrl;
 
@@ -71,56 +71,12 @@ before(
 after(() => new Promise(resolve => server.close(resolve)));
 
 describe('GET /api/agents', () => {
-  it('returns 200 with array', async () => {
+  // agent-roles.test.cjs pins publicAgent() to fixtures/agent-public.golden.json byte for byte, so
+  // the route serving exactly that payload pins its ids, ordered skills, UI fields and categories.
+  it('returns 200 with the public agent payload', async () => {
     const { status, body } = await get('/api/agents');
     assert.equal(status, 200);
-    assert.ok(Array.isArray(body));
-  });
-
-  it('includes exactly the registered agents and their ordered skills', async () => {
-    const { body } = await get('/api/agents');
-    assert.deepEqual(body.map(agent => agent.id).sort(), Object.keys(SKILL_MAP).sort());
-    for (const agent of body) {
-      assert.deepEqual(
-        agent.skills.map(skill => skill.id),
-        SKILL_MAP[agent.id],
-      );
-    }
-  });
-
-  it('each agent has required UI fields', async () => {
-    const { body } = await get('/api/agents');
-    for (const a of body) {
-      assert.ok(a.id, `missing id`);
-      assert.ok(a.label, `${a.id}: missing label`);
-      assert.ok(a.color, `${a.id}: missing color`);
-      assert.ok(a.emoji, `${a.id}: missing emoji`);
-      assert.ok(a.category, `${a.id}: missing category`);
-    }
-  });
-
-  it('new agents have correct categories', async () => {
-    const { body } = await get('/api/agents');
-    const byId = Object.fromEntries(body.map(a => [a.id, a]));
-    assert.equal(byId['appsec-compliance-checker']?.category, 'Compliance');
-    assert.equal(byId['appsec-attack-tree']?.category, 'Adversarial');
-    assert.equal(byId['appsec-red-team']?.category, 'Adversarial');
-    assert.equal(byId['appsec-threat-delta']?.category, 'Analysis');
-    assert.equal(byId['appsec-verify-fix']?.category, 'Analysis');
-    for (const id of [
-      'appsec-runtime-reviewer',
-      'appsec-business-logic-reviewer',
-      'appsec-client-security-reviewer',
-      'appsec-crypto-reviewer',
-      'appsec-ai-security-reviewer',
-      'appsec-security-test-planner',
-      'appsec-secure-codegen-reviewer',
-      'appsec-privacy-reviewer',
-    ]) {
-      assert.equal(byId[id]?.category, 'Analysis', id);
-    }
-    assert.equal(byId['appsec-xshell-detector']?.category, 'Supply Chain');
-    assert.equal(byId['appsec-chain-analyst']?.category, 'Adversarial');
+    assert.deepEqual(body, JSON.parse(JSON.stringify(Object.values(AGENTS).map(publicAgent))));
   });
 });
 

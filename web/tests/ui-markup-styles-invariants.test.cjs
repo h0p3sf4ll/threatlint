@@ -144,7 +144,9 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
   });
 
   it('Scenario: Given index.html when its head is read then the scripts keep their order', () => {
-    // Deferred scripts run in document order.
+    // Deferred scripts run in document order. The Operations scripts (operations-shared.js to
+    // operations.js) follow the kernel, poller-pager.js and app.js, and precede review-source.js
+    // and two-shell.js, which read window.ThreatlintSources.
     assert.deepEqual(
       headOrder(INDEX.elements).filter(url => url.endsWith('.js')),
       [
@@ -173,8 +175,10 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/management-access.js',
         '/management-connections.js',
         '/management-tickets.js',
+        '/management-pull-requests.js',
         '/management.js',
         '/aws-parameters.js',
+        '/codex-login.js',
         '/shared-library.js',
         '/scan-import.js',
         '/charts.js',
@@ -193,11 +197,13 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
   });
 
   for (const name of ['index.html', 'login.html']) {
-    it(`Scenario: Given ${name} when its scripts are read then each is deferred, not async`, () => {
+    it(`Scenario: Given ${name} when its scripts are read then each is an empty, deferred, not async tag loading a root-relative same-origin file`, () => {
       const scripts = page(name).elements.filter(element => element.name === 'script');
       assert.ok(scripts.length > 0);
       for (const script of scripts) {
         const src = attr(script, 'src');
+        assert.match(src ?? '', /^\/(?![/\\])[\w./-]+\.js$/, `${src} is a same-origin file`);
+        assert.equal(script.text.trim(), '', `${src} has no inline body`);
         assert.equal(has(script, 'defer'), true, `${src} is deferred`);
         assert.equal(has(script, 'async'), false, `${src} is not async`);
         assert.equal(attr(script, 'type'), undefined, `${src} is a classic script`);
@@ -363,10 +369,21 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
     assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
   });
 
+  it('Scenario: Given the Codex sign-in link when read then it is noopener noreferrer with no static href', () => {
+    const link = INDEX.byId('codex-verification-url');
+    assert.equal(attr(link, 'target'), '_blank');
+    assert.deepEqual(attr(link, 'rel').split(/\s+/).sort(), ['noopener', 'noreferrer']);
+    assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
+  });
+
   it('Scenario: Given every new-tab link when read then each one is same-origin media', () => {
     const blank = INDEX.elements.filter(element => attr(element, 'target') === '_blank');
     const hrefs = blank
-      .filter(link => link !== INDEX.byId('aws-verification-url'))
+      .filter(
+        link =>
+          link !== INDEX.byId('aws-verification-url') &&
+          link !== INDEX.byId('codex-verification-url'),
+      )
       .map(link => attr(link, 'href'));
     assert.deepEqual(hrefs, [
       '/media/platform/security-scanner.png',

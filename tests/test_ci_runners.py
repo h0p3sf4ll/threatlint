@@ -70,24 +70,13 @@ def test_runner_resolves_agent_mode_and_commit_range_without_calling_a_model(tmp
     )
 
 
-@pytest.mark.parametrize(
-    "variables, message",
-    [
-        ({"TL_AGENT": "../../etc"}, "invalid agent"),
-        ({"TL_PROVIDER": "bash"}, "provider"),
-        ({"TL_GATE_MODE": "maybe"}, "TL_GATE_MODE"),
-        ({"TL_BASE_BRANCH": "main; rm -rf /"}, "base branch"),
-        ({"TL_CLAUDE_VERSION": "latest"}, "exact version"),
-        ({"TL_AGENT": "appsec-not-a-real-agent"}, "Unknown Threatlint agent"),
-        ({"TL_BASE_SHA": "HEAD~1"}, "invalid base commit"),
-        ({"CI_MERGE_REQUEST_DIFF_BASE_SHA": "abc; id"}, "invalid base commit"),
-        ({"CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main; id"}, "base branch"),
-    ],
-)
+# The other unsafe inputs are refused in test_ci_runner_scripts_shell_invariants.py (REFUSED);
+# an unknown agent needs a real Threatlint checkout to be looked up in, so it is checked here.
 @POSIX_SHELL
-def test_runner_rejects_unsafe_or_unknown_inputs(tmp_path, variables, message):
-    result = _run(tmp_path, **variables)
-    assert result.returncode != 0 and message in (result.stderr + result.stdout)
+def test_runner_rejects_an_unknown_agent(tmp_path):
+    result = _run(tmp_path, TL_AGENT="appsec-not-a-real-agent")
+    assert result.returncode != 0
+    assert "Unknown Threatlint agent" in (result.stderr + result.stdout)
 
 
 @pytest.mark.parametrize("source", ["not-git", "missing"])

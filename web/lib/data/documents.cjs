@@ -2,8 +2,9 @@
 
 /**
  * The documents repository: where the web gateway keeps its JSON document stores (identities.json,
- * organizations.json, organization-operations.json and, per company scope, access.json and
- * integration-management.json). Each store serializes its whole state to text and hands it to an adapter:
+ * organizations.json, organization-operations.json, management/invitations.json and, per company
+ * scope, access.json and integration-management.json). Each store serializes its whole state to text
+ * and hands it to an adapter:
  *
  * - The file adapter (the default, and the only one the desktop Workbench uses) is exactly the behavior
  *   the stores had before: existsSync and readFileSync to read, a private 0700 parent directory and
@@ -32,6 +33,7 @@ const GATEWAY_DOCUMENTS = Object.freeze([
   'identities.json',
   'organizations.json',
   'organization-operations.json',
+  'management/invitations.json',
   'management/organizations/*/access.json',
   'management/organizations/*/integration-management.json',
   'management/personal/*/access.json',

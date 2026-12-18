@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
+from helpers.shell import find_bash as _bash
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "scripts" / "check-org-references.sh"
@@ -29,17 +30,6 @@ SERVICE = ROOT / "deploy" / "threatlint-web.service"
 TERM = "acme-widgets"
 OTHER = "globex"
 SYNC_HOOKS = ["post-checkout", "post-commit", "post-merge", "post-rewrite"]
-
-
-def _bash():
-    found = shutil.which("bash")
-    if not found:
-        return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
-    lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
-        return None
-    return found
 
 
 BASH = _bash()

@@ -16,21 +16,11 @@ import types
 from pathlib import Path
 
 import pytest
+from helpers.cli import top_level as _top_level
 from test_cli_contract import describe
 from test_cli_dispatch_invariants import DISPATCH
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-
-
-@pytest.fixture
-def cli(monkeypatch):
-    from threatlint import cli as module
-    from threatlint import integrations as registry
-
-    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
-    registry.reload()
-    yield module
-    registry.reload()
 
 
 # These dispatch through the integration_handler default their own parsers set.
@@ -46,11 +36,6 @@ INTEGRATION_HANDLED = {
     "detect-4shell",
     "bom",
 }
-
-
-def _top_level(parser) -> list[str]:
-    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    return list(subparsers.choices)
 
 
 def _expanded(table) -> list[str]:

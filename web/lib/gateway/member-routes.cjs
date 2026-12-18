@@ -7,18 +7,30 @@ const { unavailable } = require('../auth0-management.cjs');
 
 /**
  * The company member routes, registered after the gateway's session and RBAC gate: GET /api/access,
- * GET /api/access/candidates, POST /api/access/members and DELETE /api/access/members/:subject.
- * rbac.requiredPermission grants every GET "read", so an administrator-only GET must check
- * permissions.manageMembers in its handler, as /api/access/candidates does; other methods under
- * /api/access/ need manageMembers at the gate. createWebApp registers these routes right after that
- * gate and before the management routes.
+ * the email invitations under /api/access/invitations (list, send, resend, revoke, approve and
+ * decline; lib/invitation-service.cjs), POST /api/access/members and DELETE
+ * /api/access/members/:subject. rbac.requiredPermission grants every GET "read", so an
+ * administrator-only GET must check permissions.manageMembers in its handler, as
+ * /api/access/invitations does; other methods under /api/access/ need manageMembers at the gate, and
+ * each handler checks it again. createWebApp registers these routes right after that gate and before
+ * the management routes.
+ *
+ * A new member joins only by an invitation: POST /api/access/members changes the role of a current
+ * member or restores one whose access is blocked, and never looks up or adds anyone else; a removed
+ * member comes back when an administrator approves their claim of a new invitation. Sending or
+ * resending an invitation spends the administrator's invitation-create budget, and revoking, approving
+ * or declining one their invitation-manage budget (100 of each per 15 minutes). Every invitation change
+ * runs inside organizations.serialize, as every membership change does. An approval checks the
+ * approving administrator's own membership with Auth0 first, and the service saves the new member's
+ * role before Auth0 makes them a member.
  *
  * A role change or a member removal is answered only once saved(inEffect) resolves, that is once the
  * database has the gateway records it changed (web-server.cjs); otherwise the answer is its 503, while
- * the change stays in effect on this gateway. An administrator who removes themselves is signed out
- * by it, so that answer is a success either way, with saved: false and the warning when the database
- * has not confirmed it, as a sign-out is. A new member's role is saved before Auth0 makes them a
- * member, so a member is never added whose least-privilege role a restart could lose.
+ * the change stays in effect on this gateway. A revoked or declined invitation waits for
+ * invitationSaved (saved itself when the gateway documents keep the invitations; nothing to wait for
+ * when Supabase keeps them, since its RPC has already committed the change). An
+ * administrator who removes themselves is signed out by it, so that answer is a success either way,
+ * with saved: false and the warning when the database has not confirmed it, as a sign-out is.
  *
  * Taking review away from a member (removing them, or making them a viewer) also stops their Workbench through
  * workers.stopProfile: review sets, imports and jobs they started would otherwise run on for hours with the
@@ -31,11 +43,13 @@ function registerMemberRoutes(
     access,
     auth,
     organizations,
+    invitations,
     workers,
     limit,
     expireTunnels,
     forgetMemberships,
     saved = async () => null,
+    invitationSaved = saved,
     tenantOrigin,
     secure,
   },
@@ -87,49 +101,108 @@ function registerMemberRoutes(
       next(error);
     }
   });
-  app.get('/api/access/candidates', async (req, res, next) => {
+  /** The administrator of a company profile, with the federated identity the invitation service records. */
+  function administrator(req, res) {
+    const actor = req.threatlintSession.user;
+    if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers) {
+      res.status(403).json({ error: 'Only company administrators can manage members' });
+      return null;
+    }
+    return { ...actor, ...auth.identity(actor.id) };
+  }
+  /** Whether this administrator still has budget for the operation; answers 429 when not. */
+  function admitted(req, res, operation, actor) {
+    if (limit(req, operation, actor.id)) return true;
+    res
+      .set('Retry-After', '900')
+      .status(429)
+      .json({ error: 'Too many invitation requests. Try again later.' });
+    return false;
+  }
+  app.get('/api/access/invitations', async (req, res, next) => {
     try {
-      const actor = req.threatlintSession.user;
-      if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
-        return res
-          .status(403)
-          .json({ error: 'Only company administrators can find existing users' });
-      if (!organizations.available) throw unavailable();
-      const email = req.query.email;
-      if (
-        Object.keys(req.query).some(key => key !== 'email') ||
-        typeof email !== 'string' ||
-        email.length > 254 ||
-        !/^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/.test(email)
-      )
-        return res.status(400).json({ error: 'Enter an exact email address' });
-      if (!limit(req, 'member-search', actor.id))
-        return res
-          .set('Retry-After', '900')
-          .status(429)
-          .json({ error: 'Too many member searches. Try again later.' });
-      const values = await organizations.management.usersByEmail(email);
-      if (!Array.isArray(values) || values.length > 100) throw unavailable();
-      const users = values
-        .filter(
-          value =>
-            permittedSubject(value?.user_id) &&
-            typeof value.email === 'string' &&
-            value.email.toLowerCase() === email.toLowerCase(),
-        )
-        .map(value => ({
-          subject: value.user_id,
-          email: value.email,
-          displayName: String(value.name || value.nickname || value.user_id)
-            .replace(/[\x00-\x1f\x7f]/g, ' ')
-            .slice(0, 80),
-          provider: value.user_id.split('|')[0],
-        }));
-      res.json({ users });
+      const actor = administrator(req, res);
+      if (!actor) return;
+      res.json(await invitations.list(actor));
     } catch (error) {
       next(error);
     }
   });
+  app.post('/api/access/invitations', express.json({ limit: '8kb' }), async (req, res, next) => {
+    try {
+      const actor = administrator(req, res);
+      if (!actor || !admitted(req, res, 'invitation-create', actor)) return;
+      if (!organizations.available) throw unavailable();
+      await organizations.serialize(async () => {
+        await memberAccess(actor);
+        res.status(201).json({ invitation: await invitations.create(actor, req.body) });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.post('/api/access/invitations/:id/resend', async (req, res, next) => {
+    try {
+      const actor = administrator(req, res);
+      if (!actor || !admitted(req, res, 'invitation-create', actor)) return;
+      await organizations.serialize(async () => {
+        res.json({ invitation: await invitations.resend(actor, req.params.id) });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.delete('/api/access/invitations/:id', async (req, res, next) => {
+    try {
+      const actor = administrator(req, res);
+      if (!actor || !admitted(req, res, 'invitation-manage', actor)) return;
+      await organizations.serialize(async () => {
+        const invitation = await invitations.revoke(actor, req.params.id);
+        await invitationSaved('The invitation is revoked on this gateway.');
+        res.json({ invitation });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Approval is a membership change: the approving administrator's own membership is checked with
+  // Auth0 first (memberAccess), and the body names the account they were shown.
+  app.post(
+    '/api/access/invitations/:id/approve',
+    express.json({ limit: '8kb' }),
+    async (req, res, next) => {
+      try {
+        const actor = administrator(req, res);
+        if (!actor || !admitted(req, res, 'invitation-manage', actor)) return;
+        if (!organizations.available) throw unavailable();
+        await organizations.serialize(async () => {
+          await memberAccess(actor);
+          const invitation = await invitations.approve(actor, req.params.id, req.body);
+          forgetMemberships();
+          res.json({ invitation });
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+  app.post(
+    '/api/access/invitations/:id/decline',
+    express.json({ limit: '8kb' }),
+    async (req, res, next) => {
+      try {
+        const actor = administrator(req, res);
+        if (!actor || !admitted(req, res, 'invitation-manage', actor)) return;
+        await organizations.serialize(async () => {
+          const invitation = await invitations.decline(actor, req.params.id, req.body);
+          await invitationSaved('The invitation is declined on this gateway.');
+          res.json({ invitation });
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
   app.post('/api/access/members', express.json({ limit: '8kb' }), async (req, res, next) => {
     try {
       const actor = req.threatlintSession.user;
@@ -164,41 +237,20 @@ function registerMemberRoutes(
               new Error('Choose an existing federated user ID and a valid role'),
               { status: 400 },
             );
-          const remote = await organizations.management.getUser(req.body.subject);
-          if (!remote || remote.user_id !== req.body.subject)
-            throw Object.assign(new Error('Existing user not found'), { status: 404 });
-          // Validate the local assignment before the external membership change.
-          if (!['administrator', 'analyst', 'viewer'].includes(req.body.role))
-            throw Object.assign(new Error('Choose a valid role'), { status: 400 });
-          if (current.members.some(member => member.subject === req.body.subject))
-            access.updateIdentity(actor, {
-              issuer: `${tenantOrigin}/`,
-              subject: req.body.subject,
-              role: req.body.role,
-            });
-          else {
-            access.assignIdentity(actor, {
-              issuer: `${tenantOrigin}/`,
-              subject: req.body.subject,
-              role: req.body.role,
-              displayName: String(remote.name || remote.nickname || remote.user_id).slice(0, 80),
-              email: typeof remote.email === 'string' ? remote.email.slice(0, 254) : '',
-            });
-            // Persist the intended least-privilege assignment before membership can become effective.
-            await saved('').catch(error => {
-              throw Object.assign(
-                new Error(
-                  'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
-                  { cause: error },
-                ),
-                { status: 503, code: 'database_unavailable', retryAfter: 5 },
-              );
-            });
-            await organizations.management.addMember(
-              actor.company.organizationId,
-              req.body.subject,
+          // A new member joins only through an invitation; this changes the role of a current member,
+          // or restores one whose access is blocked.
+          if (!current.members.some(member => member.subject === req.body.subject))
+            throw Object.assign(
+              new Error('Company member not found. Invite them by email instead.'),
+              {
+                status: 404,
+              },
             );
-          }
+          access.updateIdentity(actor, {
+            issuer: `${tenantOrigin}/`,
+            subject: req.body.subject,
+            role: req.body.role,
+          });
         }
         forgetMemberships();
         await expireTunnels();

@@ -1,15 +1,15 @@
 'use strict';
 
 // Characterisation pins for the shell's companion pages and scripts: chat.js rendering and its
-// use of the shared context, web-profile.js rechecks, the script policy of index.html and
-// login.html, the login assets the web gateway serves before sign-in, and the desktop
-// fingerprint that must notice a new public script.
+// use of the shared context, web-profile.js rechecks, and the desktop fingerprint that must
+// notice a new public script. The pages' script policy and order are pinned by
+// ui-markup-styles-invariants.test.cjs; the login assets served before sign-in by
+// ui-markup-styles-runtime-invariants.test.cjs.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const {
@@ -21,7 +21,6 @@ const {
   loadPublicScript,
   loadWithKernel,
   plain,
-  publicSource,
   response,
   settle,
 } = require('./helpers/dom.cjs');
@@ -347,107 +346,6 @@ describe('Feature: a web profile is rechecked on focus, visibility, a timer and 
       await settle(3);
       assert.equal(conflict.status, 409);
       assert.equal(page.checks.length, 2);
-    },
-  );
-});
-
-describe('Feature: pages load only deferred same-origin scripts, the profile first', () => {
-  const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  const scripts = page =>
-    [...publicSource(page).matchAll(SCRIPT)].map(([, attributes, body]) => ({
-      src: /\ssrc="([^"]*)"/i.exec(attributes)?.[1] ?? null,
-      deferred: /\sdefer(?:\s|=|$)/i.test(attributes),
-      body,
-    }));
-
-  for (const page of ['index.html', 'login.html']) {
-    it(
-      `Scenario: Given ${page}, when its scripts are listed, ` +
-        'then each is an empty, deferred tag loading a root-relative same-origin file',
-      () => {
-        const listed = scripts(page);
-        assert.ok(listed.length > 0);
-        for (const script of listed) {
-          assert.match(script.src ?? '', /^\/(?![/\\])[\w./-]+\.js$/, JSON.stringify(script));
-          assert.equal(script.deferred, true, script.src);
-          assert.equal(script.body.trim(), '', script.src);
-        }
-      },
-    );
-  }
-
-  it(
-    'Scenario: Given index.html, when its script order is read, then the profile, the ' +
-      'sanitiser, the shell helpers and every shell module (workbench-*.js) run before app.js',
-    () => {
-      const order = scripts('index.html').map(script => script.src);
-      const app = order.indexOf('/app.js');
-      assert.ok(app > 0);
-      const modules = fs
-        .readdirSync(path.join(__dirname, '..', 'public'))
-        .filter(name => /^workbench-[a-z-]+\.js$/.test(name))
-        .map(name => `/${name}`);
-      const before = [
-        '/auth0-client.js',
-        '/web-profile.js',
-        '/vendor/marked.js',
-        '/vendor/purify.js',
-        '/fpreview-run.js',
-        '/scanner-run.js',
-        '/activity-log.js',
-        '/platform-controls.js',
-        ...modules,
-      ];
-      for (const src of before) {
-        const index = order.indexOf(src);
-        assert.ok(index >= 0 && index < app, `${src} loads before /app.js`);
-      }
-    },
-  );
-});
-
-describe('Feature: the web gateway serves every login asset before sign-in', () => {
-  const { createWebApp } = require('../web-server.cjs');
-
-  function get(port, host, pathname) {
-    const options = { host: '127.0.0.1', port, path: pathname, headers: { Host: host } };
-    return new Promise((resolve, reject) => {
-      const request = http.get(options, reply => {
-        reply.resume();
-        reply.once('end', () => resolve(reply.statusCode));
-      });
-      request.on('error', reject);
-    });
-  }
-
-  it(
-    'Scenario: Given a visitor without a session, when login.html assets are requested, ' +
-      'then each one is served',
-    async t => {
-      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ui-shell-'));
-      const origin = 'http://127.0.0.1:3000';
-      const auth0 = {
-        domain: 'tenant.auth0.test',
-        clientId: 'fixture-client',
-        audience: 'https://threatlint.dev/api',
-      };
-      const auth0Fetch = async () => {
-        throw new Error('This test must not reach the identity provider');
-      };
-      const web = createWebApp({ directory, origin, mode: 'process', auth0, auth0Fetch });
-      t.after(async () => {
-        await web.close();
-        fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-      });
-      await new Promise(resolve => web.server.listen(0, '127.0.0.1', resolve));
-      const { port } = web.server.address();
-      const host = new URL(origin).host;
-      const html = publicSource('login.html');
-      const assets = [...html.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="(\/[^"]*)"/gi)].map(
-        match => match[1],
-      );
-      assert.ok(assets.includes('/login.js') && assets.includes('/auth0-client.js'));
-      for (const asset of assets) assert.equal(await get(port, host, asset), 200, asset);
     },
   );
 });
