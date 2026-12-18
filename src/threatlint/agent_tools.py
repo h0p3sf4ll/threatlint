@@ -865,8 +865,9 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
     readings, and so is a link's target: it is walked name by name here, where the share walk applies
     its ".." on the text, as the system does.
 
-    The walk keeps to the folder's edge as every counted walk does: each step counts (_look_up)
-    before it looks; the root and the folders above it on its own path are passed without a lookup;
+    The walk keeps to the folder's edge as every counted walk does: each step counts one
+    (_look_up) before it looks, a ".." and a name that is not looked up too, so the budget bounds
+    the walk; the root and the folders above it on its own path are passed without a lookup;
     a name inside the root is looked at with os.lstat, which follows no link, and a link's target
     is read with os.readlink, decided on its text (_windows_refused) and read on the root
     (_on_the_root); the first name outside the root is never looked up. A walk that meets it, or
@@ -874,22 +875,24 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
     link included); one that does so on the word's own text ends there and gives that place, which
     a word judged as a path is refused for (_check_path_word: a word that leaves the root and comes
     back). More than _WINDOWS_LINK_HOPS links refuse the word. A name that cannot be looked at ends
-    the lookups, and the rest of the word is read on its text, to the same edge. None when the word
-    stays in the root. The Workbench's linkReachesShare and openedPath walk a word the same way."""
+    the lookups, and the rest of the word is read on its text, step by step to the same edge. None
+    when the word stays in the root. The Workbench's linkReachesShare and openedPath walk a word the same way."""
     real = str(_root_of(repo_root))
     given = ntpath.normpath(repo_root)
-    current, parts = _windows_names_as_written(repo_root, word)
+    current, names = _windows_names_as_written(repo_root, word)
+    # The names still to follow, the next one last.
+    parts = names[::-1]
     hops, looking = 0, True
     while parts:
-        part = parts.pop(0)
+        part = parts.pop()
         if part in ("", "."):
             continue
         if part == "..":
+            _look_up(1)
             current = ntpath.dirname(current)
             continue
         candidate = current + part if current.endswith("\\") else current + "\\" + part
-        if looking:
-            _look_up(1, candidate)
+        _look_up(1, candidate)
         if not hops and _windows_within(given, candidate):
             # A word's own path through the root as the tool received it is read on the root the
             # checks use.
@@ -930,7 +933,7 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
         if not current.endswith("\\"):
             current += "\\"
         names = re.split(r"[\\/]", joined[len("".join(ntpath.splitroot(joined)[:2])) :])
-        parts = [name.split(":", 1)[0] for name in names] + parts
+        parts.extend(name.split(":", 1)[0] for name in names[::-1])
     if not _windows_within(real, current):
         if hops:
             raise ValueError(_OUTSIDE)

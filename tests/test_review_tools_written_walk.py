@@ -585,3 +585,19 @@ def test_given_a_relative_link_whose_target_holds_a_dotdot_and_stays_in_the_fold
     written, reading, monkeypatch, command
 ):
     assert _verdict(monkeypatch, written.repo, command) == "runs", command
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the walk of a word as written is the Windows checks' own")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize(
+    "chain", ["src/../", "nope/../", "../repo/"], ids=["a-folder", "a-missing-name", "the-folder"]
+)
+def test_given_a_long_chain_of_names_and_dotdots_on_windows_when_one_word_holds_it_then_every_step_of_its_walk_counts_whether_or_not_anything_is_looked_up(
+    written, reading, monkeypatch, chain
+):
+    # A '..', a name on the root's own path and a name after one that does not exist look nothing
+    # up; each still counts one, so the budget bounds the walk's work.
+    steps = 600
+    command = "cat " + chain * steps + "src/a.txt"
+    verdict, used = _judged(monkeypatch, written.repo, command, lifted=True)
+    assert verdict == "runs" and used >= 2 * steps, used
