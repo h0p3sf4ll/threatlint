@@ -3,10 +3,12 @@
 import io
 import json
 import os
+import socket
 import subprocess
 import types
 import urllib.error
 import urllib.parse
+import urllib.request
 
 import pytest
 from helpers.integrations import Fake, http_error, run
@@ -19,6 +21,7 @@ from threatlint.integrations import common as base, reviewable
 from threatlint.integrations.findings_management import defectdojo
 from threatlint.integrations.scanning import sonarqube
 from threatlint.integrations.common import IntegrationError
+from threatlint.kernel import pinned_https, transport
 
 DOJO = "https://dojo.example.test"
 SONAR = "https://sonar.example.test"
@@ -147,7 +150,7 @@ def test_request_refuses_redirects_and_reports_status_without_the_token(monkeypa
             io.BytesIO(b'{"detail":"Invalid token."}'),
         )
 
-    monkeypatch.setattr(sn._OPENER, "open", fail)
+    monkeypatch.setattr(base._OPENER, "open", fail)
     with pytest.raises(IntegrationError) as error:
         base.request(
             f"{DOJO}/api/v2/findings/1/",
@@ -160,7 +163,90 @@ def test_request_refuses_redirects_and_reports_status_without_the_token(monkeypa
         and "secret-value" not in str(error.value)
         and "Invalid token" in str(error.value)
     )
-    assert any(isinstance(handler, sn._NoRedirect) for handler in sn._OPENER.handlers)
+    handlers = base._OPENER.handlers
+    for kind in (
+        transport.NoRedirect,
+        pinned_https.PinnedHTTPSHandler,
+        pinned_https.RefusePlainHTTP,
+    ):
+        assert any(isinstance(handler, kind) for handler in handlers), kind
+    assert not any(isinstance(handler, urllib.request.ProxyHandler) for handler in handlers)
+
+
+def _answers(*addresses):
+    """A getaddrinfo stand-in answering with these addresses."""
+
+    def resolve(_host, port, **_kwargs):
+        return [
+            (
+                socket.AF_INET6 if ":" in address else socket.AF_INET,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                (address, port),
+            )
+            for address in addresses
+        ]
+
+    return resolve
+
+
+ALLOW = pinned_https.ALLOW_PRIVATE_ENV
+WORKER = pinned_https.PROFILE_WORKER_ENV
+OPERATOR = pinned_https.SCM_ALLOW_PRIVATE_ENV
+
+# name: (resolved addresses, environment, the refusal or None when the request connects to the addresses)
+ADDRESS_POLICY = {
+    "public": (("140.82.112.4", "2606:4700::1"), {ALLOW: "0"}, None),
+    "private-local-install": (("10.0.0.5",), {}, None),
+    "private-handed-refused": (("10.0.0.5",), {ALLOW: "0"}, pinned_https.PRIVATE),
+    "private-handed-allowed-on-worker": (("10.0.0.5",), {ALLOW: "1", WORKER: "1"}, None),
+    "private-handed-garbled": (("172.16.0.9",), {ALLOW: "yes"}, pinned_https.PRIVATE),
+    "private-profile-worker": (("192.168.1.2",), {WORKER: "1"}, pinned_https.PRIVATE),
+    "private-profile-worker-operator": (("192.168.1.2",), {WORKER: "1", OPERATOR: "1"}, None),
+    "one-private-answer": (("140.82.112.4", "100.64.0.1"), {ALLOW: "0"}, pinned_https.PRIVATE),
+    "unique-local-v6": (("fd00:ec2::254",), {ALLOW: "0"}, pinned_https.PRIVATE),
+    "loopback-allowed": (("127.0.0.1",), {ALLOW: "1"}, pinned_https.RESERVED),
+    "loopback-v6": (("::1",), {}, pinned_https.RESERVED),
+    "metadata": (("169.254.169.254",), {}, pinned_https.RESERVED),
+    "metadata-mapped-v6": (("::ffff:169.254.169.254",), {ALLOW: "1"}, pinned_https.RESERVED),
+    "metadata-nat64": (("64:ff9b::a9fe:a9fe",), {}, pinned_https.RESERVED),
+    "link-local-zoned-v6": (("fe80::1%eth0",), {}, pinned_https.RESERVED),
+    "unspecified": (("0.0.0.0",), {}, pinned_https.RESERVED),
+    "one-loopback-answer": (("140.82.112.4", "127.0.0.2"), {}, pinned_https.RESERVED),
+    "unresolved": ((), {}, pinned_https.UNRESOLVED),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ADDRESS_POLICY))
+def test_given_the_servers_addresses_and_the_private_network_policy_when_a_request_is_made_then_it_is_refused_or_pinned(
+    monkeypatch, name
+):
+    addresses, environment, refusal = ADDRESS_POLICY[name]
+    for variable in (ALLOW, WORKER, OPERATOR):
+        monkeypatch.delenv(variable, raising=False)
+    for variable, value in environment.items():
+        monkeypatch.setenv(variable, value)
+    monkeypatch.setattr(pinned_https, "_resolve", _answers(*addresses))
+    connected = []
+
+    def connect(address, *_args, **_kwargs):
+        connected.append(address)
+        raise OSError("synthetic: no network in tests")
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    with pytest.raises(IntegrationError) as error:
+        base.request(
+            f"{DOJO}:8443/api/v2/findings/1/",
+            label="DefectDojo",
+            headers={"Authorization": "Token secret-value"},
+        )
+    assert "secret-value" not in str(error.value)
+    if refusal:
+        assert str(error.value) == f"DefectDojo at dojo.example.test {refusal}."
+        assert connected == []
+    else:
+        assert connected == [(address, 8443) for address in addresses]
 
 
 def test_token_comes_from_env_then_saved_config_then_parameter_store(monkeypatch, tmp_path):

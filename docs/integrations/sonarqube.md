@@ -85,6 +85,20 @@ Parameter Store: `THREATLINT_SONAR_TOKEN_PARAMETER` or `sonarTokenParameter` in 
 using your AWS session (`--aws-profile`). Workbench shares the file; direct connections prefer
 saved values over environment. Tokens use HTTP Basic with an empty password; redirects are refused.
 
+Every request to SonarQube, from the Workbench or from the `threatlint` CLI (review sets and Post
+verdict included), resolves the server's name first and connects only to the addresses it
+checked, so a name repointed after the check cannot move the request. Loopback and link-local
+addresses (the cloud metadata address among them) and the unspecified address are always
+refused, whether written in the URL or resolved from its name. A SonarQube server on a private
+network is allowed in the desktop app, local installs and the CLI on your own machine. A hosted,
+multi-tenant Workbench blocks private addresses, so one user can't reach the host's internal
+network; the request fails with "resolves to a private network address". An operator who runs a
+single-tenant hosted Workbench can set `THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1` to allow private
+servers. The Workbench hands its decision to every `threatlint dojo` and `threatlint sonar` child
+as `THREATLINT_INTEGRATIONS_ALLOW_PRIVATE_HOSTS` (`1` allows private networks, any other value
+refuses them); set it yourself to apply that rule to the CLI anywhere else. These requests go
+straight to the server, never through an `HTTPS_PROXY`.
+
 ## Resolve
 
 SonarQube stores **no attachments**. Publish the report for authorized reviewers and supply its URL:
@@ -131,7 +145,7 @@ and a lower model-run budget. All ServiceNow, DefectDojo, and SonarQube sets sha
 slots and set limit, and an issue or hotspot already being reviewed in another set is reviewed once; this set shows
 that result. **Stop** on a set stops only that set. Reports remain in Findings after temporary checkouts are removed.
 Company administrators configure the connection; administrators and analysts can review and post.
-The desktop app uses its local profile without a Threatlint login.
+The desktop app keeps this connection in the signed-in account's own local profile.
 See [Workbench import limits](../workbench.md#triaging-a-scan-report).
 
 ## Tune rules

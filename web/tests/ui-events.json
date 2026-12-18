@@ -28,9 +28,11 @@
     "review-source.js": ["emit"]
   },
   "ipcChannels": {
+    "threatlint:account": "Renderer to main: preload.cjs asks for the signed-in Threatlint account's email and display name (desktop/account.cjs).",
     "threatlint:choose-repository": "Desktop File menu to renderer: main.cjs sends it and preload.cjs hands it to the shell's onChooseRepository callback. Also the name of a DOM event (see its entry).",
     "threatlint:select-findings": "Renderer to main: preload.cjs invokes the native findings-file picker.",
-    "threatlint:select-repository": "Renderer to main: preload.cjs invokes the native repository picker."
+    "threatlint:select-repository": "Renderer to main: preload.cjs invokes the native repository picker.",
+    "threatlint:sign-out": "Renderer to main: preload.cjs signs the desktop out, which starts the app again at the sign-in."
   },
   "events": {
     "threatlint:ask": {

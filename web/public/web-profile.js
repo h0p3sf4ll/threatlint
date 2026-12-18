@@ -213,6 +213,53 @@
     });
   }
   /**
+   * The desktop's signed-in Threatlint account (desktop/account.cjs): its name in the header and its
+   * Sign out, which the desktop app answers by signing out and starting again at the sign-in. The
+   * Workspaces link is the web app's organization chooser and stays hidden here.
+   */
+  function showDesktopAccount(user) {
+    const account = document.getElementById('web-profile');
+    const name = document.getElementById('web-profile-name');
+    const signout = document.getElementById('web-signout');
+    if (!account || !name || !signout) return;
+    account.hidden = false;
+    const workspaces = document.getElementById('web-workspaces');
+    if (workspaces) workspaces.hidden = true;
+    const label = user.displayName || user.email;
+    name.textContent = label;
+    name.title = user.email;
+    const avatar = document.getElementById('profile-avatar');
+    if (avatar) {
+      avatar.textContent = label.slice(0, 2).toUpperCase();
+      avatar.setAttribute('aria-label', user.email || label);
+    }
+    signout.addEventListener('click', async () => {
+      signout.disabled = true;
+      try {
+        await window.threatlintDesktop.signOut();
+      } catch (error) {
+        signout.disabled = false;
+        document.getElementById('web-profile-error').textContent =
+          error?.message || 'Sign out could not complete. Please try again.';
+      }
+    });
+  }
+  async function readDesktopAccount() {
+    let user = null;
+    try {
+      user = await window.threatlintDesktop.account?.();
+    } catch {
+      return;
+    }
+    if (!user || typeof user !== 'object' || typeof user.email !== 'string') return;
+    profile.account = { email: user.email, displayName: String(user.displayName || '') };
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', () => showDesktopAccount(profile.account), {
+        once: true,
+      });
+    else showDesktopAccount(profile.account);
+  }
+  /**
    * Local mode (the desktop, or `npm start` in a browser): whether this Workbench is signed in to a
    * team's shared library (GET /api/shared-library, answered by the local server from memory).
    * Shared only when the answer says active: signed in as a member who answered the consent
@@ -252,11 +299,12 @@
   }
   profile.sharedLibrary = null;
   profile.shared = false;
+  profile.account = null;
   profile.ready = (async () => {
     // Native desktop is an individual local application, even when no network is available.
     if (window.threatlintDesktop) {
       identityResolved = true;
-      await readSharedLibrary();
+      await Promise.all([readSharedLibrary(), readDesktopAccount()]);
       return;
     }
     // The Electron/local server has no auth endpoint and serves its app HTML instead.

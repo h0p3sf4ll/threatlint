@@ -8,10 +8,10 @@ description: Sign in to a personal or company workspace and understand where Thr
 :::info At a glance
 - **What it's for:** How sign-in works and which settings are saved where: personal, company and desktop profiles.
 - **Who it's for:** Web app users, and administrators who manage company members.
-- **Before you start:** A sign-in for the web app. The desktop app needs no account.
+- **Before you start:** A sign-in for the web app. The desktop app uses the same sign-in.
 :::
 
-The web app saves your work to a signed-in profile. The desktop app uses your local operating-system user profile and works without a Threatlint login.
+The web app saves your work to a signed-in profile. The desktop app asks for the same Threatlint sign-in and keeps each signed-in account's work in its own folder on your computer.
 
 ## Sign in to the web app
 
@@ -23,6 +23,17 @@ The web app saves your work to a signed-in profile. The desktop app uses your lo
 Threatlint does not offer local username-and-password accounts. Your identity provider manages your password and any verification steps. Only configured providers appear on the sign-in screen.
 
 To end your Threatlint session, choose **Sign out** in the top bar. Logging out does not delete saved settings or reports. Your identity provider may keep its own session, so signing in again can reuse that provider account.
+
+## Sign in to the desktop app
+
+1. Open Threatlint Desktop.
+2. Choose a sign-in option: the same ones the web app offers. Anonymous workspaces are a web-only option.
+3. Your browser opens. Complete sign-in there, then return to Threatlint.
+4. Check your name in the top bar before opening a repository or changing settings.
+
+When your computer's keychain is available, Threatlint keeps the sign-in sealed there, so the next launch opens without asking. Without a keychain, every launch asks you to sign in. To switch accounts, choose **Sign out** in the top bar or **File → Sign Out**: Threatlint forgets the kept sign-in, ends the session in your browser and starts again at the sign-in. Each account's settings and reports stay in that account's own folder; signing out does not delete them.
+
+If you used the desktop app before it asked for a sign-in, the first account to sign in on that computer starts with a copy of those settings and reports. The original folder is left as it was, and later accounts start empty.
 
 ## Choose an organization
 
@@ -72,7 +83,7 @@ Role changes apply to subsequent requests. Removal, or a change to Viewer, also 
 | Personal web profile | Your saved preferences, model settings, checkouts, and reports |
 | Company web profile | Your own preferences, model settings, checkouts, and reports within that company |
 | Company integrations | Connections and tracked ticket records can be shared within the company, subject to your role |
-| Desktop | Settings and reports in the current operating-system user's local profile |
+| Desktop | Settings and reports in the signed-in account's own folder on this computer |
 
 Personal and company profiles remain separate even when you use the same sign-in identity. Different provider identities can also be separate accounts. Settings do not automatically copy between profiles, providers, or the desktop app.
 

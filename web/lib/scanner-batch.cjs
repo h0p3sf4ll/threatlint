@@ -16,6 +16,11 @@
  * scm-handoff.cjs), resolved once per run or post; fetch and resolve never do, and every event's detail is
  * redacted of its tokens.
  *
+ * Private networks: every `<tool>` child gets THREATLINT_INTEGRATIONS_ALLOW_PRIVATE_HOSTS, '1' or '0', the Workbench's
+ * own decision (allowPrivate, default privateHostsAllowed() in pinned-https.cjs). The CLI checks the server's address
+ * under it before each request and connects only to the addresses it checked (src/threatlint/kernel/pinned_https.py),
+ * as the Workbench's own DefectDojo and SonarQube requests do.
+ *
  * A run is a DefectDojo or SonarQube review set (scanner-runs.cjs) or an MCP scanner job (mcp-reviews.cjs). Every run
  * takes the Workbench's review slots and record claims, shared with ServiceNow sets (avit-batch.cjs): reviews in
  * progress stay within the slots, and a finding another running set or job holds is reviewed once, then shown in
@@ -32,6 +37,7 @@ const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
 const { runCli } = require('./python-cli.cjs');
 const { NO_HANDOFF } = require('./scm-handoff.cjs');
+const { privateHostsAllowed } = require('./pinned-https.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
 const {
   mapBounded,
@@ -172,7 +178,8 @@ function budgeted(execution, count, searched, label) {
  * `reviewSlots` (concurrency.cjs createReviewSlots), `claims` (review-claims.cjs createClaims) and `updateLane`
  * (concurrency.cjs createUpdateLane) are the Workbench's, shared with every other kind of set; posts take the lane.
  * Without them (tests, older callers) the runner makes its own: `slots` review slots (default
- * THREATLINT_REVIEW_SLOTS), claims among its own runs and a lane of its own.
+ * THREATLINT_REVIEW_SLOTS), claims among its own runs and a lane of its own. `allowPrivate` is the private-network
+ * decision every CLI child is handed (default privateHostsAllowed()).
  */
 function createScannerBatch({
   store,
@@ -183,8 +190,12 @@ function createScannerBatch({
   reviewSlots = createReviewSlots(slots),
   claims = createClaims(),
   updateLane = createUpdateLane(),
+  allowPrivate = privateHostsAllowed(),
 }) {
-  const cli = integrations.threatlintCli || runCli;
+  const runner = integrations.threatlintCli || runCli;
+  const privateHosts = { THREATLINT_INTEGRATIONS_ALLOW_PRIVATE_HOSTS: allowPrivate ? '1' : '0' };
+  const cli = (args, options = {}) =>
+    runner(args, { ...options, env: { ...options.env, ...privateHosts } });
   const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
   const manualWrites = createManualWrites({ claims, lane: updateLane });
 

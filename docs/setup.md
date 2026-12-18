@@ -22,7 +22,7 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | CLI from source | Git and Python 3.12 or later |
 | Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
-Desktop and the local Workbench do not require a Threatlint sign-in. Model-provider and integration credentials are needed only for the services you choose.
+The desktop app asks for the same Threatlint sign-in as the web app. The local Workbench from source (`npm start`) does not. Model-provider and integration credentials are needed only for the services you choose.
 
 ## Open the web app
 

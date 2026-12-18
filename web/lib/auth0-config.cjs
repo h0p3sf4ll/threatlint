@@ -85,4 +85,29 @@ function recordedSubject(subject) {
   const strategy = strategyOf(subject);
   return STRATEGIES.has(strategy) || RETIRED_STRATEGIES.has(strategy);
 }
-module.exports = { auth0Configuration, permittedSubject, recordedSubject, DEFAULTS };
+/**
+ * Whether SDK-verified access-token claims are an interactive federated sign-in to this tenant and
+ * client: the exact issuer, the client as azp or client_id (never two different ones), a permitted
+ * federated subject, no client-credentials grant or delegated actor, and an integer expiry. Pure: the
+ * gateway's POST /auth/session and the desktop sign-in (desktop/account.cjs) both apply it.
+ */
+function signInClaimsAccepted(claims, { issuer, clientId }) {
+  const authorizedClient = claims.azp ?? claims.client_id;
+  return !(
+    claims.iss !== issuer ||
+    authorizedClient !== clientId ||
+    (claims.azp && claims.client_id && claims.azp !== claims.client_id) ||
+    !permittedSubject(claims.sub) ||
+    claims.gty === 'client-credentials' ||
+    claims.act ||
+    !Number.isSafeInteger(claims.exp)
+  );
+}
+
+module.exports = {
+  auth0Configuration,
+  permittedSubject,
+  recordedSubject,
+  signInClaimsAccepted,
+  DEFAULTS,
+};
