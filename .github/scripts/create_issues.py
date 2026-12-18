@@ -69,7 +69,8 @@ def neutralize(markdown):
 
 
 def extract_findings(report_path):
-    with open(report_path, encoding="utf-8") as f:
+    # Read leniently, as the comment posters do: a stray byte becomes U+FFFD instead of a traceback.
+    with open(report_path, encoding="utf-8", errors="replace") as f:
         content = f.read()
 
     findings = []

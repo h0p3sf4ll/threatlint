@@ -305,25 +305,43 @@ def github_token():
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def warn(message):
+    """A warning that never fails the job: an annotation on GitHub Actions, and on stderr."""
+    message = " ".join(str(message).split())
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::warning::{message}", flush=True)
+    print(f"WARNING: {message}", file=sys.stderr)
+
+
 def post_comment(pr_number, comment_body):
+    """Post the comment. A comment is a convenience: a failed post warns and never fails the job,
+    as in ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py; only the gate decides the result."""
     token = github_token()
     if not token:
-        print(
-            "ERROR: set GH_TOKEN or GITHUB_TOKEN, run `threatlint github login` (GitHub App), or `gh auth login`.",
-            file=sys.stderr,
+        warn(
+            "Skipping the PR comment: set GH_TOKEN or GITHUB_TOKEN, run `threatlint github login` "
+            "(GitHub App), or `gh auth login`."
         )
-        sys.exit(1)
+        return False
 
-    result = subprocess.run(
-        ["gh", "pr", "comment", str(pr_number), "--body", comment_body],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "GH_TOKEN": token},
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "pr", "comment", str(pr_number), "--body", comment_body],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "GH_TOKEN": token},
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        warn(f"Could not post the PR comment: {type(exc).__name__}")
+        return False
     if result.returncode != 0:
-        print(f"ERROR posting PR comment: {result.stderr}", file=sys.stderr)
-        sys.exit(1)
+        warn(
+            f"Could not post the PR comment (gh exit {result.returncode}); check that the token "
+            f"has pull-requests: write. {result.stderr}"
+        )
+        return False
     print(f"PR comment posted to PR #{pr_number}.", flush=True)
+    return True
 
 
 def main():
@@ -333,12 +351,13 @@ def main():
     parser.add_argument("--run-url", required=True, help="GitHub Actions run URL")
     args = parser.parse_args()
 
+    # Read leniently, as the other posters do: a stray byte becomes U+FFFD instead of a traceback.
     try:
-        with open(args.report, encoding="utf-8") as f:
+        with open(args.report, encoding="utf-8", errors="replace") as f:
             report_text = f.read()
     except OSError as e:
-        print(f"ERROR: Cannot read report: {e}", file=sys.stderr)
-        sys.exit(1)
+        warn(f"No readable report; skipping the PR comment ({e.strerror or e}).")
+        return
 
     summary = extract_summary(report_text)
     comment = build_comment(summary, args.run_url)
