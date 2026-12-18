@@ -54,7 +54,11 @@ def repo(tmp_path):
         ),
         ("git log -- 'src/*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "src/*.py"]),
         ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
-        ("find src -name '*.py' -type f", ["find", "src", "-name", "*.py", "-type", "f"]),
+        pytest.param(
+            "find src -name '*.py' -type f",
+            ["find", "src", "-name", "*.py", "-type", "f"],
+            marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
+        ),
         ("grep -rn token src", ["grep", "-rn", "token", "src"]),
         ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
         ("git rev-list --all", ["rev-list", "--all"]),
