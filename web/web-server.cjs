@@ -18,7 +18,8 @@ const { registerGatewayManagement } = require('./lib/management-gateway.cjs');
 const { createAuth0Management } = require('./lib/auth0-management.cjs');
 const { createOrganizationService } = require('./lib/organization-service.cjs');
 const { createMailer } = require('./lib/mailer.cjs');
-const { createInvitationService } = require('./lib/invitation-service.cjs');
+const { createInvitationService, NOT_SENT } = require('./lib/invitation-service.cjs');
+const { createOrganizationRecords } = require('./lib/organization-records/index.cjs');
 const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
 const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
@@ -89,7 +90,10 @@ function createWebApp(options = {}) {
   )
     throw new TypeError('changeSaveMs must be whole milliseconds');
   const release = options.stateLock || acquireStateLock(directory);
-  let auth, workers, access, companies, organizations, invitations, librarySync;
+  let auth, workers, access, companies, organizations, invitations, librarySync, records;
+  // Settles once the organization records are brought up to date at startup (never rejects).
+  let recordsStartup = Promise.resolve();
+  const logLine = typeof options.log === 'function' ? options.log : line => console.error(line);
   // The gateway's PostgreSQL database (web/lib/data/database.cjs), when main() or a test gives one.
   const database = options.database || null;
   // The gateway's JSON document stores: files under `directory` unless a documents adapter is given.
@@ -144,12 +148,57 @@ function createWebApp(options = {}) {
       transport: options.auth0ManagementFetch || options.auth0Fetch || fetch,
       signal: authShutdown.signal,
     });
+    // A new member's role is saved before Auth0 makes them a member, so a restart never loses it,
+    // and an invitation is saved before its email is sent, so a restart never breaks a sent link.
+    const invitationSaved = notSaved =>
+      saved('').catch(error => {
+        throw Object.assign(
+          new Error(
+            notSaved ||
+              'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
+            { cause: error },
+          ),
+          { status: 503, code: 'database_unavailable', retryAfter: 5 },
+        );
+      });
+    // Organizations and invitations (lib/organization-records): the team library's Supabase project
+    // when THREATLINT_SUPABASE_URL, _SECRET_KEY and _ENCRYPTION_KEY are set; on a loopback development
+    // origin otherwise the gateway document management/invitations.json; else unavailable (503).
+    // options.organizationRecords replaces the store (tests).
+    records = createOrganizationRecords({
+      origin: origin.origin,
+      directory,
+      documents,
+      issuer: `${tenantOrigin}/`,
+      saved: invitationSaved,
+      notSaved: NOT_SENT,
+      organizationOf: id => companies.forOrganization(id),
+      fetchImpl: options.supabaseFetch || fetch,
+      records: options.organizationRecords,
+      ...(options.now ? { now: options.now } : {}),
+    });
+    if (!records.available && records.reason) logLine(records.reason);
+    if (records.store === 'supabase')
+      // In the background: an earlier gateway's invitations move to Supabase once, every known
+      // organization is saved, and values a previous key sealed are sealed again. A failure is retried
+      // at the next start; creating an invitation saves its organization anyway.
+      recordsStartup = (async () => {
+        await records.importLegacy();
+        const known = companies.list().map(company => companies.get(company.slug));
+        if (known.length) await records.saveOrganizations(known);
+        await records.rekey();
+      })().catch(error =>
+        logLine(
+          `The organization records in Supabase could not be brought up to date (${error?.code || error?.name || 'error'}); the gateway tries again at its next start.`,
+        ),
+      );
     organizations = createOrganizationService({
       directory,
       issuer: `${tenantOrigin}/`,
       companies,
       management,
       grantCreator: (identity, company) => access.grantCreator(identity, company),
+      records,
       documents,
     });
     // Invitation email (lib/mailer.cjs): null, so no invitation can be sent, until THREATLINT_MAIL_*
@@ -160,27 +209,15 @@ function createWebApp(options = {}) {
       signal: authShutdown.signal,
     });
     invitations = createInvitationService({
-      directory,
       issuer: `${tenantOrigin}/`,
       origin: origin.origin,
       companies,
       management,
       mailer,
       access,
-      // A new member's role is saved before Auth0 makes them a member, so a restart never loses it,
-      // and an invitation is saved before its email is sent, so a restart never breaks a sent link.
-      saved: notSaved =>
-        saved('').catch(error => {
-          throw Object.assign(
-            new Error(
-              notSaved ||
-                'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
-              { cause: error },
-            ),
-            { status: 503, code: 'database_unavailable', retryAfter: 5 },
-          );
-        }),
-      documents,
+      records,
+      saved: invitationSaved,
+      log: logLine,
       ...(options.now ? { now: options.now } : {}),
     });
     workers =
@@ -363,6 +400,8 @@ function createWebApp(options = {}) {
     expireTunnels,
     forgetMemberships,
     saved,
+    // Supabase commits a revoke or decline in its RPC; only the gateway documents need the flush.
+    invitationSaved: records?.store === 'supabase' ? async () => null : saved,
     tenantOrigin,
     secure,
   });
@@ -402,6 +441,8 @@ function createWebApp(options = {}) {
       // The invitation email provider refused or could not be reached (lib/mailer.cjs).
       error.code === 'invitation_email_unavailable' ||
       error.code === 'invitation_capacity' ||
+      // The organization records (Supabase) did not answer or are not configured.
+      error.code === 'invitation_store_unavailable' ||
       // The gateway's records could not be saved (lib/data/documents.cjs, saved() above).
       (error.code === 'database_unavailable' && status === 503);
     res.status(status).json({
@@ -441,6 +482,10 @@ function createWebApp(options = {}) {
     const databaseCloseMs = 10_000;
     const steps = [
       () => organizations.close(),
+      async () => {
+        records.close();
+        await recordsStartup;
+      },
       () => librarySync.close(),
       () => workers.close(),
       async () => {

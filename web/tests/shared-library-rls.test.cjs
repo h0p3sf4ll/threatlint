@@ -78,6 +78,32 @@ const RPCS = [
   'public.threatlint_id_taken(text)',
 ];
 const TABLES = ['threatlint_members', 'threatlint_reports', 'threatlint_findings'];
+/** The web gateway's tables (0002_threatlint_gateway_directory.sql). */
+const GATEWAY_TABLES = [
+  'threatlint_organizations',
+  'threatlint_invitations',
+  'threatlint_invitation_tokens',
+  'threatlint_invitation_claims',
+  'threatlint_invitation_events',
+];
+const GATEWAY_RPCS = [
+  'save_organizations',
+  'create_invitation',
+  'withdraw_invitation',
+  'resend_invitation',
+  'restore_token',
+  'list_invitations',
+  'get_invitation',
+  'find_token',
+  'revoke_invitation',
+  'hold_claim',
+  'decline_claim',
+  'accept_invitation',
+  'import_invitations',
+  'rekey_page',
+  'rekey_save',
+].map(name => `public.threatlint_gateway_${name}(jsonb)`);
+const AS_SERVICE = { role: 'service_role', claims: { role: 'service_role' } };
 
 let versions = 0;
 /** A distinct 24-hex-digit report version, as the local library's manifest issues one. */
@@ -283,9 +309,17 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         helpers.rows.map(row => [row.proname, row.anon, row.authenticated]),
         [
           ['finding_id_key', false, false],
+          ['gateway_email_budget', false, false],
+          ['gateway_expire', false, false],
+          ['gateway_invitation_json', false, false],
+          ['gateway_lock', false, false],
+          ['gateway_open_invitation', false, false],
+          ['gateway_organization', false, false],
+          ['gateway_organization_id', false, false],
           ['is_member', false, true],
           ['may_upload', false, true],
           ['refuse', false, false],
+          ['refuse_hard_delete', false, false],
           ['size_text', false, false],
           ['text_field', false, false],
         ],
@@ -310,6 +344,73 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
           ],
         },
       ]);
+    });
+
+    it('Scenario: Given both migrations applied twice when the API roles and the secret key reach for the gateway tables then no role has a right on them, only service_role runs the gateway RPCs, and nobody deletes a row, not even the owner', async t => {
+      const db = await supabaseDatabase(t);
+      for (const table of GATEWAY_TABLES) {
+        const { rows } = await db.query(
+          `SELECT c.relrowsecurity,
+             has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') AS anon,
+             has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') AS authenticated,
+             has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') AS service_role
+           FROM pg_class c WHERE c.oid = $1::regclass`,
+          [`public.${table}`],
+        );
+        assert.deepEqual(
+          rows[0],
+          { relrowsecurity: true, anon: false, authenticated: false, service_role: false },
+          table,
+        );
+      }
+      for (const signature of GATEWAY_RPCS) {
+        const { rows } = await db.query(
+          `SELECT has_function_privilege('anon', $1::regprocedure, 'EXECUTE') AS anon,
+             has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') AS authenticated,
+             has_function_privilege('service_role', $1::regprocedure, 'EXECUTE') AS service_role`,
+          [signature],
+        );
+        assert.deepEqual(
+          rows[0],
+          { anon: false, authenticated: false, service_role: true },
+          signature,
+        );
+      }
+      const organizations = JSON.stringify({
+        issuer: 'https://tenant.auth0.test/',
+        at: 1,
+        organizations: [
+          { organizationId: 'org_Acme', slug: 'acme', nameCiphertext: 'v1:0011aabb:AAAA' },
+        ],
+      });
+      for (const who of [AS_ANON, AS_ALICE])
+        await assert.rejects(
+          rpc(db, who, 'public.threatlint_gateway_save_organizations($1::jsonb)', [organizations]),
+          denied,
+        );
+      assert.deepEqual(
+        await rpc(db, AS_SERVICE, 'public.threatlint_gateway_save_organizations($1::jsonb)', [
+          organizations,
+        ]),
+        { saved: 1 },
+      );
+      await assert.rejects(
+        act(db, AS_SERVICE, 'SELECT * FROM public.threatlint_organizations'),
+        denied,
+      );
+      // As the project owner in the SQL editor: TRUNCATE is refused on every table, and a DELETE on
+      // the row that exists.
+      for (const table of GATEWAY_TABLES)
+        await assert.rejects(
+          db.query(`TRUNCATE public.${table} CASCADE`),
+          refused('hard_delete_refused'),
+          table,
+        );
+      await assert.rejects(
+        db.query('DELETE FROM public.threatlint_organizations'),
+        refused('hard_delete_refused'),
+      );
+      assert.equal(await count(db, 'threatlint_organizations'), 1);
     });
 
     it('Scenario: Given the private helpers when a member, a non-member or anon calls one directly, also one a later migration adds without revoking it, then the schema is out of reach while every policy and RPC still works', async t => {
@@ -392,6 +493,20 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         TABLES.map(table => ['authenticated', table, 'SELECT']).sort((a, b) =>
           a[1].localeCompare(b[1]),
         ),
+      );
+      // "one row for each threatlint_gateway function: false | false | true"
+      const [functions, ...others] = readmeStatements('1. Apply the migration', 'service_role');
+      assert.deepEqual(others, []);
+      assert.deepEqual(
+        (await db.query(functions)).rows
+          .map(row => [
+            `public.${row.proname}(jsonb)`,
+            row.anon,
+            row.authenticated,
+            row.service_role,
+          ])
+          .sort(),
+        [...GATEWAY_RPCS].sort().map(signature => [signature, false, false, true]),
       );
     });
   });

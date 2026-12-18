@@ -165,6 +165,34 @@ THREATLINT_MAIL_REPLY_TO=support@threatlint.dev
 
 The key stays in `web.env`, readable only by root and the service group. Never put it in the repository, the profile image, the browser or a profile worker. A Reply-To or sender set without the key stops the gateway at startup, and `journalctl -u threatlint-web` names the setting. To check, send an invitation to a mailbox you control and confirm it arrives from `Threatlint <support@threatlint.dev>` with the subject "Threatlint: Invitation to join {organization}", and that the message headers show SPF, DKIM and DMARC as passed.
 
+## Store invitations in Supabase
+
+Invitations and organization creation also need the team library's Supabase project ([invitations and organizations in Supabase](web-app.md#invitations-and-organizations-in-supabase)). Without it the app runs, but nobody can be invited and nobody can create an organization.
+
+1. Apply `deploy/supabase/migrations/0001_threatlint_shared_library.sql` and then `0002_threatlint_gateway_directory.sql` to the project, as [deploy/supabase/README.md](../deploy/supabase/README.md) describes in step 1, and run its checks.
+2. Generate the encryption key on a trusted machine:
+
+```sh
+openssl rand -base64 32
+```
+
+3. Add the project and both keys to the gateway's environment file and restart it:
+
+```sh
+sudoedit /etc/threatlint-web/web.env
+sudo systemctl restart threatlint-web
+```
+
+```dotenv
+THREATLINT_SUPABASE_URL=https://<project ref>.supabase.co
+THREATLINT_SUPABASE_SECRET_KEY=<the project's sb_secret_ key>
+THREATLINT_SUPABASE_ENCRYPTION_KEY=<the 32-byte base64 key>
+```
+
+4. Store a copy of `THREATLINT_SUPABASE_ENCRYPTION_KEY` with the gateway's other secrets, outside the server. If it is lost, the invited email addresses and names in Supabase cannot be read again. Never put either key in the repository, the profile image, the browser or a profile worker; profile workers do not receive them.
+
+A key that is not 32 bytes in base64 stops the gateway at startup, and `journalctl -u threatlint-web` names the setting. If the project and secret key are set without the encryption key, the journal says so and invitations answer that the invitation store is unavailable. To check, send an invitation and confirm in the Supabase SQL editor that `public.threatlint_invitations` has its row, with `email_ciphertext` starting `v1:` and no readable address.
+
 ## Configure Auth0 and verify the deployed app
 
 Set the SPA's allowed callback and logout URL to `https://app.threatlint.dev/`, and its allowed web origin to `https://app.threatlint.dev`. Keep the confirmed custom API audience `https://threatlint.dev/api`. Enable the approved GitHub, Apple and enterprise connections; disable database connections. For company entry points, enable the application's personal/business **Both** behavior and configure organization connections and explicit membership. Full settings are in the [Auth0 deployment guide](web-app.md#configure-auth0).

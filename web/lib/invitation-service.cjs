@@ -1,12 +1,14 @@
 'use strict';
 
 /**
- * Email invitations to a company organization. One global store, management/invitations.json, read
- * and written through `documents` (the file adapter unless one is given), so the token in a link finds
- * its invitation without knowing the organization. Only the SHA-256 hash of each 32-byte token is
- * kept; a resend rotates it. An invitation lasts 7 days, and expired items are pruned on every write.
- * An organization has at most 200 open invitations and sends at most 20 invitation emails (new or
- * resent) in a rolling 24 hours.
+ * Email invitations to a company organization. They are kept by the organization records
+ * (organization-records/index.cjs): the team library's Supabase project in production, the gateway
+ * document management/invitations.json on a loopback development gateway. A link's token is 32
+ * random bytes, of which only the SHA-256 hash is stored, so the token finds its invitation without
+ * knowing the organization; a resend sends a new link and supersedes the old one. A link lasts 7
+ * days; an invitation whose link expired is recorded as expired, never removed. An organization has
+ * at most 200 open invitations and sends at most 20 invitation emails (new or resent) in a rolling
+ * 24 hours. Email addresses and names are encrypted before they are stored (organization-records/codec.cjs).
  *
  * Accepting needs a signed-in federated identity. When the account's email is verified and is the
  * invited address, the role is saved first, then Auth0 adds the membership, then the invitation is
@@ -18,63 +20,77 @@
  * administrator's approval restores it. Callers serialize these operations
  * (organizations.serialize), as they do every membership change.
  *
- * A new or resent invitation is saved, and saved(notSaved) confirms it, before its email is sent, so a
- * restart never breaks a link already delivered. Each send carries an idempotency key for that
- * invitation and token. A send that times out after the provider accepted it is still reported as
- * failed and the invitation is undone, so that one email's link no longer works; the administrator
- * sends it again.
+ * A new or resent invitation is stored, and confirmed, before its email is sent, so a restart never
+ * breaks a link already delivered. Each send carries an idempotency key for that invitation and
+ * token. A send that fails (also one that times out after the provider accepted it) withdraws the new
+ * invitation, or gives back the link a resend replaced, so that one email's link no longer works; the
+ * withdrawn invitation stays stored, counts against no limit, and the administrator sends it again.
  */
-const path = require('node:path');
 const crypto = require('node:crypto');
-const { documentsOption } = require('./data/documents.cjs');
-const { permittedSubject, recordedSubject } = require('./auth0-config.cjs');
+const { permittedSubject } = require('./auth0-config.cjs');
 const { unavailable: managementUnavailable } = require('./auth0-management.cjs');
 const { invitationMessage, unavailable: emailUnavailable } = require('./mailer.cjs');
 const { ROLES } = require('./rbac.cjs');
+const { storeUnavailable, keysOnly, validEmail } = require('./organization-records/shape.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TTL_MS = 7 * DAY_MS;
 const MAX_OPEN_PER_ORGANIZATION = 200;
 const MAX_EMAILS_PER_DAY = 20;
-const MAX_ITEMS = 100_000;
-const MAX_HISTORY = 20;
+const LIMITS = Object.freeze({
+  maxOpen: MAX_OPEN_PER_ORGANIZATION,
+  maxEmailsPerDay: MAX_EMAILS_PER_DAY,
+});
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const ORGANIZATION = /^org_[A-Za-z0-9]{1,128}$/;
-const EMAIL = /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
-const HASH = /^[a-f0-9]{64}$/;
-const STATUSES = Object.freeze(['pending', 'awaiting_approval', 'accepted', 'revoked', 'declined']);
 const OPEN = new Set(['pending', 'awaiting_approval']);
-const EVENTS = new Set([
-  'created',
-  'resent',
-  'claimed',
-  'approved',
-  'declined',
-  'accepted',
-  'revoked',
-]);
-const ITEM_KEYS = new Set([
-  'id',
-  'organizationId',
-  'tokenHash',
-  'email',
-  'role',
-  'invitedBy',
-  'createdAt',
-  'expiresAt',
-  'status',
-  'claimedBy',
-  'acceptedBy',
-  'history',
-]);
-const UNREADABLE = 'The invitation store could not be read; original data was preserved';
 const INVALID = 'This invitation is no longer valid. Ask your administrator to send a new one.';
 const NOT_SENT =
   'The invitation was not sent: the database did not confirm it in time. Try again in a few seconds.';
+/** The answer to each refusal of the organization records. */
+const REFUSED = Object.freeze({
+  invitation_exists: [
+    'An invitation to this email address is already pending. Resend it instead.',
+    409,
+  ],
+  invitation_limit: [
+    `This organization has ${MAX_OPEN_PER_ORGANIZATION} pending invitations. Revoke some before sending more.`,
+    409,
+  ],
+  invitation_email_budget: [
+    `This organization sent ${MAX_EMAILS_PER_DAY} invitations in the last 24 hours. Try again later.`,
+    429,
+  ],
+  invitation_not_found: ['Invitation not found', 404],
+  invitation_not_pending: [
+    'Only a pending invitation can be resent. Approve or decline this one.',
+    409,
+  ],
+  claim_not_held: ['This invitation is not waiting for approval', 409],
+  claim_changed: ['The account waiting for approval changed. Reload and check it again.', 409],
+  invitation_invalid: [INVALID, 410],
+});
 
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status });
+}
+/** The service's answer to a refusal of the organization records; any other error is rethrown. */
+function answer(error) {
+  const refused = error?.refusal && REFUSED[error.refusal];
+  if (!refused) return error;
+  return Object.assign(
+    fail(...refused),
+    error.refusal === 'invitation_email_budget'
+      ? { retryAfter: Math.min(3600, Math.max(1, error.retryAfter || 3600)) }
+      : {},
+  );
+}
+async function answered(work) {
+  try {
+    return await work;
+  } catch (error) {
+    throw answer(error);
+  }
 }
 function digest(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -82,7 +98,7 @@ function digest(token) {
 function emailValue(value) {
   if (typeof value !== 'string') return '';
   const email = value.trim().toLowerCase();
-  return email.length <= 254 && EMAIL.test(email) ? email : '';
+  return validEmail(email) ? email : '';
 }
 function text(value, max) {
   return typeof value === 'string'
@@ -92,33 +108,20 @@ function text(value, max) {
         .slice(0, max)
     : '';
 }
-function plain(value, keys) {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.keys(value).every(name => keys.includes(name))
-  );
-}
-function safeText(value, max) {
-  return typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
-}
 
 function createInvitationService({
-  directory,
   issuer,
   origin,
   companies,
   management,
   mailer,
   access,
+  records,
   saved = async () => {},
-  documents: documentsAdapter,
   now = Date.now,
   randomBytes = crypto.randomBytes,
+  log = message => console.error(message),
 } = {}) {
-  if (!path.isAbsolute(directory || ''))
-    throw new Error('Invitation storage requires an absolute gateway directory');
   let base;
   try {
     base = new URL(origin);
@@ -138,114 +141,30 @@ function createInvitationService({
     typeof access?.acceptInvitation !== 'function'
   )
     throw new TypeError('Invitations require the company directory and access control');
-  const documents = documentsOption(documentsAdapter);
-  const file = path.join(directory, 'management', 'invitations.json');
+  if (typeof records?.createInvitation !== 'function')
+    throw new TypeError('Invitations require the organization records');
 
-  const identityValid = (value, permitted = recordedSubject) =>
-    plain(value, ['issuer', 'subject']) && value.issuer === issuer && permitted(value.subject);
-  const timeValid = value => Number.isSafeInteger(value) && value >= 0;
-  function validItem(item) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-    if (Object.keys(item).some(name => !ITEM_KEYS.has(name))) return false;
-    const inviter = item.invitedBy,
-      claim = item.claimedBy;
-    return (
-      UUID.test(item.id || '') &&
-      ORGANIZATION.test(item.organizationId || '') &&
-      HASH.test(item.tokenHash || '') &&
-      typeof item.email === 'string' &&
-      emailValue(item.email) === item.email &&
-      ROLES.includes(item.role) &&
-      plain(inviter, ['issuer', 'subject', 'displayName']) &&
-      inviter.issuer === issuer &&
-      recordedSubject(inviter.subject) &&
-      safeText(inviter.displayName, 80) &&
-      timeValid(item.createdAt) &&
-      timeValid(item.expiresAt) &&
-      item.expiresAt > item.createdAt &&
-      STATUSES.includes(item.status) &&
-      (item.status === 'awaiting_approval' ? claim !== undefined : true) &&
-      (claim === undefined ||
-        (plain(claim, ['issuer', 'subject', 'provider', 'displayName', 'email', 'emailVerified']) &&
-          claim.issuer === issuer &&
-          recordedSubject(claim.subject) &&
-          safeText(claim.provider, 64) &&
-          safeText(claim.displayName, 80) &&
-          typeof claim.email === 'string' &&
-          (claim.email === '' || emailValue(claim.email) === claim.email) &&
-          typeof claim.emailVerified === 'boolean')) &&
-      (item.status === 'accepted'
-        ? identityValid(item.acceptedBy)
-        : item.acceptedBy === undefined) &&
-      Array.isArray(item.history) &&
-      item.history.length >= 1 &&
-      item.history.length <= MAX_HISTORY &&
-      item.history.every(
-        entry =>
-          plain(entry, ['event', 'at', 'by']) &&
-          EVENTS.has(entry.event) &&
-          timeValid(entry.at) &&
-          (entry.by === undefined || identityValid(entry.by)),
-      )
-    );
+  const identityValid = (value, permitted) =>
+    keysOnly(value, ['issuer', 'subject']) && value.issuer === issuer && permitted(value.subject);
+  function requireRecords() {
+    if (!records.available) throw storeUnavailable(null, records.reason);
   }
-
-  let items = [];
-  let stored;
-  try {
-    stored = documents.read(file, { maxBytes: 64 * 1024 * 1024 });
-  } catch {
-    throw new Error(UNREADABLE);
-  }
-  // A missing store holds no invitations yet.
-  if (stored !== null) {
-    try {
-      const data = JSON.parse(stored);
-      if (
-        !plain(data, ['version', 'items']) ||
-        data.version !== 1 ||
-        !Array.isArray(data.items) ||
-        data.items.length > MAX_ITEMS
-      )
-        throw new Error();
-      const ids = new Set(),
-        hashes = new Set();
-      for (const item of data.items) {
-        if (!validItem(item) || ids.has(item.id) || hashes.has(item.tokenHash)) throw new Error();
-        ids.add(item.id);
-        hashes.add(item.tokenHash);
-      }
-      items = data.items;
-    } catch {
-      throw new Error(UNREADABLE);
-    }
-  }
-
-  /** Saves the store without expired items; an item replaced meanwhile is never resurrected. */
-  function save(next) {
-    const current = now();
-    const kept = next.filter(item => item.expiresAt > current);
-    documents.write(file, `${JSON.stringify({ version: 1, items: kept }, null, 2)}\n`);
-    items = kept;
-  }
-  function replace(item) {
-    save(items.map(value => (value.id === item.id ? item : value)));
-    return item;
-  }
-  function withEvent(item, event, by) {
-    return [...item.history, { event, at: now(), ...(by ? { by } : {}) }].slice(-MAX_HISTORY);
-  }
-  function newToken() {
+  function newToken(createdAt) {
     const bytes = randomBytes(32);
     if (!Buffer.isBuffer(bytes) || bytes.length !== 32) throw new Error('32 random bytes required');
     const token = bytes.toString('base64url');
-    return { token, tokenHash: digest(token) };
+    return {
+      token,
+      row: {
+        id: crypto.randomUUID(),
+        hash: digest(token),
+        createdAt,
+        expiresAt: createdAt + TTL_MS,
+      },
+    };
   }
   function link(token) {
     return `${base.origin}/invite#t=${token}`;
-  }
-  function open(item) {
-    return OPEN.has(item.status) && item.expiresAt > now();
   }
   /** The browser's view of an invitation; with company, a held claim says whether its identity was removed. */
   function publicInvitation(item, company) {
@@ -289,41 +208,15 @@ function createInvitationService({
       throw fail('Only company administrators can manage members', 403);
     return { issuer: actor.issuer, subject: actor.subject };
   }
-  function organizationItem(actor, id) {
+  /** The open invitation id of the actor's organization, or 404. */
+  async function organizationItem(actor, id) {
+    requireRecords();
     const item =
       typeof id === 'string' && UUID.test(id)
-        ? items.find(
-            value => value.id === id && value.organizationId === actor.company.organizationId,
-          )
+        ? await records.getOpen({ organizationId: actor.company.organizationId, id, at: now() })
         : null;
-    if (!item || !open(item)) throw fail('Invitation not found', 404);
+    if (!item || !OPEN.has(item.status)) throw fail('Invitation not found', 404);
     return item;
-  }
-  /** Throws 429 when the organization already sent its daily invitation emails. */
-  function requireEmailBudget(organizationId) {
-    const since = now() - DAY_MS;
-    const sent = items
-      .filter(item => item.organizationId === organizationId)
-      .flatMap(item => item.history)
-      .filter(entry => (entry.event === 'created' || entry.event === 'resent') && entry.at > since)
-      .map(entry => entry.at)
-      .sort((left, right) => left - right);
-    if (sent.length >= MAX_EMAILS_PER_DAY)
-      throw Object.assign(
-        fail(
-          `This organization sent ${MAX_EMAILS_PER_DAY} invitations in the last 24 hours. Try again later.`,
-          429,
-        ),
-        {
-          retryAfter: Math.min(
-            3600,
-            Math.max(
-              1,
-              Math.ceil((sent[sent.length - MAX_EMAILS_PER_DAY] + DAY_MS - now()) / 1000),
-            ),
-          ),
-        },
-      );
   }
   /** The inviter's email address only when Auth0 says it is verified; otherwise none is shown. */
   async function inviterEmail(actor) {
@@ -336,31 +229,41 @@ function createInvitationService({
       return '';
     }
   }
-  async function message(actor, item, token) {
+  async function message(actor, { email, role, expiresAt }, token) {
     return invitationMessage({
       organization: actor.company.name,
       inviter: { name: actor.displayName, email: await inviterEmail(actor) },
-      role: item.role,
+      role,
       url: link(token),
-      email: item.email,
-      expiresAt: item.expiresAt,
+      email,
+      expiresAt,
     });
   }
-  async function deliver(item, content) {
+  async function deliver(item, token, content) {
     const { subject, text: body, html } = content;
     await mailer.send({
       to: item.email,
       subject,
       text: body,
       html,
-      idempotencyKey: `invitation-${item.id}-${item.tokenHash.slice(0, 16)}`,
+      idempotencyKey: `invitation-${item.id}-${token.hash.slice(0, 16)}`,
     });
+  }
+  /** Runs undo, best effort: a failure is logged without the email address, and error is kept. */
+  async function undo(what, work) {
+    try {
+      await work();
+    } catch (error) {
+      log(
+        `An invitation's ${what} could not be undone (${error?.code || error?.name || 'error'}).`,
+      );
+    }
   }
 
   async function create(actor, input) {
     const by = administrator(actor);
     if (
-      !plain(input, ['email', 'role']) ||
+      !keysOnly(input, ['email', 'role']) ||
       typeof input.email !== 'string' ||
       input.email.length > 254 ||
       !emailValue(input.email) ||
@@ -369,59 +272,58 @@ function createInvitationService({
       throw fail('Enter an exact email address and a valid role');
     if (!mailer) throw emailUnavailable();
     if (!management) throw managementUnavailable();
-    const organizationId = actor.company.organizationId,
-      email = emailValue(input.email),
-      role = input.role ?? 'viewer';
-    const live = items.filter(item => item.organizationId === organizationId && open(item));
-    if (live.some(item => item.email === email))
-      throw fail('An invitation to this email address is already pending. Resend it instead.', 409);
-    if (live.length >= MAX_OPEN_PER_ORGANIZATION)
-      throw fail(
-        `This organization has ${MAX_OPEN_PER_ORGANIZATION} pending invitations. Revoke some before sending more.`,
-        409,
-      );
-    requireEmailBudget(organizationId);
-    if (items.length >= MAX_ITEMS)
-      throw Object.assign(
-        fail('Threatlint cannot hold more invitations right now. Try again later.', 503),
-        {
-          code: 'invitation_capacity',
-        },
-      );
-    const { token, tokenHash } = newToken(),
-      createdAt = now();
-    const item = {
+    requireRecords();
+    const createdAt = now();
+    const { token, row } = newToken(createdAt);
+    const invitation = {
       id: crypto.randomUUID(),
-      organizationId,
-      tokenHash,
-      email,
-      role,
-      invitedBy: { ...by, displayName: text(actor.displayName, 80) || 'Threatlint user' },
-      createdAt,
-      expiresAt: createdAt + TTL_MS,
-      status: 'pending',
-      history: [{ event: 'created', at: createdAt, by }],
+      email: emailValue(input.email),
+      role: input.role ?? 'viewer',
+      invitedBy: {
+        subject: by.subject,
+        displayName: text(actor.displayName, 80) || 'Threatlint user',
+      },
     };
-    // Built before saving: an organization name the email cannot carry refuses the invitation.
-    const content = await message(actor, item, token);
-    save([...items, item]);
+    // Built before storing: an organization name the email cannot carry refuses the invitation.
+    const content = await message(actor, { ...invitation, expiresAt: row.expiresAt }, token);
+    const withdraw = () =>
+      undo('creation', () =>
+        records.withdrawInvitation({ id: invitation.id, tokenId: row.id, at: now() }),
+      );
+    let item;
     try {
-      await saved(NOT_SENT);
-      await deliver(item, content);
+      item = await records.createInvitation({
+        organization: actor.company,
+        invitation,
+        token: row,
+        limits: LIMITS,
+        at: createdAt,
+      });
     } catch (error) {
-      // An invitation nobody received is removed, so it neither works nor counts against the caps.
-      save(items.filter(value => value.id !== item.id));
+      // The store may have committed what it could not confirm: that invitation is withdrawn.
+      if (error?.status === 503 && error.code !== 'invitation_capacity') await withdraw();
+      throw answer(error);
+    }
+    try {
+      await deliver(item, row, content);
+    } catch (error) {
+      // An invitation nobody received is withdrawn: kept, but it neither works nor counts.
+      await withdraw();
       throw error;
     }
     return publicInvitation(item);
   }
 
-  function list(actor) {
+  async function list(actor) {
     administrator(actor);
+    requireRecords();
+    const items = await records.listOpen({
+      organizationId: actor.company.organizationId,
+      at: now(),
+    });
     return {
       invitations: items
-        .filter(item => item.organizationId === actor.company.organizationId && open(item))
-        .sort((left, right) => right.createdAt - left.createdAt)
+        .filter(item => OPEN.has(item.status))
         .map(item => publicInvitation(item, actor.company)),
     };
   }
@@ -430,35 +332,50 @@ function createInvitationService({
     const by = administrator(actor);
     if (!mailer) throw emailUnavailable();
     if (!management) throw managementUnavailable();
-    const before = organizationItem(actor, id);
+    const before = await organizationItem(actor, id);
     if (before.status !== 'pending')
       throw fail('Only a pending invitation can be resent. Approve or decline this one.', 409);
-    requireEmailBudget(before.organizationId);
-    const { token, tokenHash } = newToken();
-    const item = {
-      ...before,
-      tokenHash,
-      expiresAt: now() + TTL_MS,
-      history: withEvent(before, 'resent', by),
-    };
-    const content = await message(actor, item, token);
-    replace(item);
+    const createdAt = now();
+    const { token, row } = newToken(createdAt);
+    const content = await message(actor, { ...before, expiresAt: row.expiresAt }, token);
+    // The earlier email's link keeps working when the new one could not be stored or sent.
+    const restore = () =>
+      undo('resend', () => records.restoreToken({ id: before.id, tokenId: row.id, at: now() }));
+    let item;
     try {
-      await saved(NOT_SENT);
-      await deliver(item, content);
+      item = await records.resendInvitation({
+        organizationId: actor.company.organizationId,
+        id: before.id,
+        actor: by.subject,
+        token: row,
+        limits: LIMITS,
+        at: createdAt,
+      });
     } catch (error) {
-      // The earlier email's link keeps working when the new one could not be sent.
-      if (items.find(value => value.id === item.id) === item) replace(before);
+      if (error?.status === 503) await restore();
+      throw answer(error);
+    }
+    try {
+      await deliver(item, row, content);
+    } catch (error) {
+      await restore();
       throw error;
     }
     return publicInvitation(item);
   }
 
-  function revoke(actor, id) {
+  async function revoke(actor, id) {
     const by = administrator(actor);
-    const item = organizationItem(actor, id);
+    const item = await organizationItem(actor, id);
     return publicInvitation(
-      replace({ ...item, status: 'revoked', history: withEvent(item, 'revoked', by) }),
+      await answered(
+        records.revoke({
+          organizationId: actor.company.organizationId,
+          id: item.id,
+          actor: by.subject,
+          at: now(),
+        }),
+      ),
     );
   }
 
@@ -466,39 +383,31 @@ function createInvitationService({
    * Saves the role, then makes the identity a member, then records the invitation as accepted. Only an
    * administrator's approval passes restore, which brings back an identity that was removed.
    */
-  async function admit(item, member, company, events, { restore = false } = {}) {
+  async function admit(item, member, company, { approvedBy, restore = false } = {}) {
     if (!management) throw managementUnavailable();
     access.acceptInvitation(member, company, item.role, { restore });
     await saved();
     await management.addMember(item.organizationId, member.subject);
-    const current = items.find(value => value.id === item.id) || item;
-    let history = current.history;
-    for (const [event, by] of events) history = withEvent({ history }, event, by);
-    return replace({
-      ...current,
-      status: 'accepted',
-      acceptedBy: { issuer: member.issuer, subject: member.subject },
-      history,
-    });
+    return answered(records.accept({ id: item.id, member: member.subject, approvedBy, at: now() }));
   }
 
   async function accept(identity, token, details = {}) {
     if (!identityValid(identity, permittedSubject)) throw fail('Sign in to continue', 401);
     const member = { issuer: identity.issuer, subject: identity.subject };
     if (typeof token !== 'string' || !TOKEN.test(token)) throw fail(INVALID, 410);
-    const hash = Buffer.from(digest(token), 'hex');
-    let item = null;
-    for (const value of items)
-      if (crypto.timingSafeEqual(hash, Buffer.from(value.tokenHash, 'hex'))) item = value;
+    requireRecords();
+    const tokenHash = digest(token);
+    const found = await records.findByToken({ tokenHash, at: now() });
+    const item = found?.invitation;
     const company = item && companies.forOrganization(item.organizationId);
-    if (!item || item.expiresAt <= now() || !company) throw fail(INVALID, 410);
+    if (!item || found.expired || !company) throw fail(INVALID, 410);
     if (item.status === 'accepted') {
-      // A retry by the identity that accepted; anyone else holds a used link.
-      if (item.acceptedBy.issuer === member.issuer && item.acceptedBy.subject === member.subject)
+      // A retry by the identity that accepted with this link; anyone else holds a used link.
+      if (found.tokenStatus === 'used' && item.acceptedBy?.subject === member.subject)
         return { status: 'accepted', company };
       throw fail(INVALID, 410);
     }
-    if (!OPEN.has(item.status)) throw fail(INVALID, 410);
+    if (found.tokenStatus !== 'active' || !OPEN.has(item.status)) throw fail(INVALID, 410);
     const email = emailValue(details.email),
       verified = details.emailVerified === true;
     // A removed identity is never admitted by its own email: an administrator decides.
@@ -508,34 +417,41 @@ function createInvitationService({
       item.role !== 'administrator' &&
       !access.wasRemoved(member, company)
     ) {
-      await admit(item, member, company, [['accepted', member]]);
+      await admit(item, member, company);
       return { status: 'accepted', company };
     }
-    const claimedBy = {
-      ...member,
-      provider: text(details.provider, 64) || member.subject.split('|')[0],
+    const claim = {
+      subject: member.subject,
       displayName: text(details.displayName, 80),
       email,
       emailVerified: verified,
     };
+    const held = item.claimedBy;
     const unchanged =
       item.status === 'awaiting_approval' &&
-      JSON.stringify(item.claimedBy) === JSON.stringify(claimedBy);
+      !!held &&
+      held.subject === claim.subject &&
+      held.displayName === claim.displayName &&
+      held.email === claim.email &&
+      held.emailVerified === claim.emailVerified;
     if (!unchanged)
-      replace({
-        ...item,
-        status: 'awaiting_approval',
-        claimedBy,
-        history: withEvent(item, 'claimed', member),
-      });
+      await answered(
+        records.holdClaim({
+          id: item.id,
+          tokenHash,
+          claim: { id: crypto.randomUUID(), ...claim },
+          at: now(),
+        }),
+      );
     return { status: 'awaiting_approval' };
   }
 
-  function claimed(actor, id, input) {
-    const item = organizationItem(actor, id);
+  /** The invitation id waiting for approval of input.subject, as the administrator was shown it. */
+  async function claimed(actor, id, input) {
+    const item = await organizationItem(actor, id);
     if (item.status !== 'awaiting_approval')
       throw fail('This invitation is not waiting for approval', 409);
-    if (!plain(input, ['subject']) || typeof input.subject !== 'string')
+    if (!keysOnly(input, ['subject']) || typeof input.subject !== 'string')
       throw fail('Choose the account waiting for approval');
     if (item.claimedBy.subject !== input.subject)
       throw fail('The account waiting for approval changed. Reload and check it again.', 409);
@@ -544,31 +460,30 @@ function createInvitationService({
 
   async function approve(actor, id, input) {
     const by = administrator(actor);
-    const item = claimed(actor, id, input);
+    const item = await claimed(actor, id, input);
     const member = { issuer: item.claimedBy.issuer, subject: item.claimedBy.subject };
     if (!permittedSubject(member.subject))
       throw fail('This account can no longer sign in. Decline it instead.', 409);
     // Approving an identity that was removed restores it; the list showed it as previously removed.
     const restore = access.wasRemoved(member, actor.company);
     return publicInvitation(
-      await admit(
-        item,
-        member,
-        actor.company,
-        [
-          ['approved', by],
-          ['accepted', member],
-        ],
-        { restore },
-      ),
+      await admit(item, member, actor.company, { approvedBy: by.subject, restore }),
     );
   }
 
-  function decline(actor, id, input) {
+  async function decline(actor, id, input) {
     const by = administrator(actor);
-    const item = claimed(actor, id, input);
+    const item = await claimed(actor, id, input);
     return publicInvitation(
-      replace({ ...item, status: 'declined', history: withEvent(item, 'declined', by) }),
+      await answered(
+        records.decline({
+          organizationId: actor.company.organizationId,
+          id: item.id,
+          subject: item.claimedBy.subject,
+          actor: by.subject,
+          at: now(),
+        }),
+      ),
     );
   }
 
@@ -583,4 +498,4 @@ function createInvitationService({
   });
 }
 
-module.exports = { createInvitationService, TTL_MS };
+module.exports = { createInvitationService, TTL_MS, NOT_SENT, LIMITS };

@@ -9,13 +9,20 @@ How it works:
 - Report files live in a private Storage bucket, `threatlint-reports`. Members read another member's files only for the current version of a live report.
 - Threatlint hosts no server. There is no Threatlint backend between the Workbench and your project.
 
-The migration is [migrations/0001_threatlint_shared_library.sql](migrations/0001_threatlint_shared_library.sql). It creates:
+There are two migrations. Apply them in order:
+
+- [migrations/0001_threatlint_shared_library.sql](migrations/0001_threatlint_shared_library.sql), the shared report library;
+- [migrations/0002_threatlint_gateway_directory.sql](migrations/0002_threatlint_gateway_directory.sql), the organizations and member invitations of a Threatlint web gateway. Only the gateway reaches these, with the project's secret key ([docs/web-app.md](../../docs/web-app.md#invitations-and-organizations-in-supabase)). Apply it even if you run no gateway: it adds nothing members can reach.
+
+They create:
 
 | Object | Purpose |
 |---|---|
 | `public.threatlint_members` | Who may use the library. Only you add and remove rows. |
 | `public.threatlint_reports`, `public.threatlint_findings` | The shared reports and their findings. A deleted report keeps a tombstone row, so no Workbench publishes it again. |
 | `public.threatlint_*` functions | The RPCs the Workbench calls through the Data API. |
+| `public.threatlint_organizations`, `public.threatlint_invitations`, `public.threatlint_invitation_tokens`, `public.threatlint_invitation_claims`, `public.threatlint_invitation_events` | The web gateway's organizations, its email invitations, each link sent (only a SHA-256 hash of its token), the accounts waiting for an administrator's approval, and the history of each invitation. Email addresses and names are encrypted by the gateway before they arrive. Rows are never deleted: an invitation ends with a status. |
+| `public.threatlint_gateway_*` functions | The RPCs the web gateway calls with the secret key. Only `service_role` may run them. |
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
@@ -46,14 +53,16 @@ Both counts should be 0. The member query in step 3 refuses such accounts anyway
 
 ## 1. Apply the migration
 
-Apply it as the project's `postgres` role, either way:
+Apply `0001_threatlint_shared_library.sql`, then `0002_threatlint_gateway_directory.sql`, as the project's `postgres` role, either way:
 
-- **SQL editor:** open a new query, paste the whole file and run it.
-- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the file's content. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first: those are the migration's `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions, none of which touches anything else. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply it from an interactive session. The client may also pass the `\uXXXX` escapes in the `display_name` check as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
+- **SQL editor:** open a new query, paste the whole file and run it. Then do the same with the next file.
+- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the first file's content, then with `threatlint_gateway_directory` and the second's. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first. For the first file those are its `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions; for the second, its `drop trigger if exists` statements for its own no-delete and append-only triggers, and the updates inside its functions (it has no deletes). None of them touches anything else. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply it from an interactive session. The client may also pass the `\uXXXX` escapes in the `display_name` check as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
 
-The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`.
+The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`. The second migration stops if the first is missing, or if the project has no `service_role` role.
 
-You can apply it again at any time. It creates only what is missing, replaces its functions, drops and recreates its policies, and applies its grants again. It also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
+You can apply both again at any time. They create only what is missing, replace their functions, drop and recreate their policies and triggers, and apply their grants again. The first also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
+
+The gateway tables of the second migration have row level security on and no policy, and every right on them is revoked from `anon`, `authenticated` and `service_role`. Not even the secret key reads or writes them through the Data API: the gateway goes through the `threatlint_gateway_*` functions, which only `service_role` may run. A trigger refuses every `delete` and `truncate` on them, also yours in the SQL editor, and any change to the invitation history.
 
 Then check the result:
 
@@ -67,7 +76,18 @@ from information_schema.role_table_grants
 where table_schema = 'public' and table_name like 'threatlint\_%'
   and grantee in ('anon', 'authenticated')
 order by table_name;
--- exactly three rows: authenticated, SELECT, one for each threatlint table
+-- exactly three rows: authenticated, SELECT, one for each of the three library tables (the gateway tables have none)
+```
+
+```sql
+select p.proname,
+       has_function_privilege('anon', p.oid, 'execute') as anon,
+       has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+       has_function_privilege('service_role', p.oid, 'execute') as service_role
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_gateway\_%'
+order by p.proname;
+-- one row for each threatlint_gateway function: false | false | true
 ```
 
 ## 2. Set up the sign-in email
@@ -177,6 +197,24 @@ revoke execute on function public.threatlint_before_user_created(jsonb) from pub
 Then select it in **Authentication → Hooks → Before User Created** (Postgres function). Supabase's Auth Hooks documentation describes the current event format.
 
 ## 7. Keys, backups and limits
+
+- **The gateway's encryption key** (`THREATLINT_SUPABASE_ENCRYPTION_KEY`, only in the gateway's `web.env`): it encrypts the invited email addresses, the names of inviters and of accounts waiting for approval, and the organization names before they reach this project. The project never holds it. Back it up with the gateway's other secrets: if it is lost, those columns cannot be read again, and the gateway answers that the invitation store is unavailable. To rotate it:
+  1. Generate a new key (`openssl rand -base64 32`). Set it as `THREATLINT_SUPABASE_ENCRYPTION_KEY`, and move the old one to `THREATLINT_SUPABASE_PREVIOUS_ENCRYPTION_KEYS` (comma separated).
+  2. Restart the gateway. It reads values under either key, finds an invited email under either, and seals every value again with the new key in the background.
+  3. Once this query answers only the new key's id, for all five encrypted columns (the invited email and the inviter's name of each invitation, the email and name of each account that claimed one, and each organization's name), remove the old key and restart again. A rotation of many rows can take more than one start:
+
+     ```sql
+     select split_part(email_ciphertext, ':', 2) as key_id, count(*) from public.threatlint_invitations group by 1
+     union all
+     select split_part(invited_by_name_ciphertext, ':', 2), count(*) from public.threatlint_invitations group by 1
+     union all
+     select split_part(claimant_email_ciphertext, ':', 2), count(*) from public.threatlint_invitation_claims where claimant_email_ciphertext is not null group by 1
+     union all
+     select split_part(claimant_name_ciphertext, ':', 2), count(*) from public.threatlint_invitation_claims group by 1
+     union all
+     select split_part(name_ciphertext, ':', 2), count(*) from public.threatlint_organizations group by 1;
+     ```
+- **Invitations are never deleted.** An invitation that ends keeps its row with the status `accepted`, `revoked`, `declined`, `expired` or `withdrawn` (an email that could not be sent, with `deleted_at` set), and every link and claim with its own status. The trigger refuses a `delete` or `truncate` on these tables.
 
 - **Publishable key:** to rotate it, create a new one in Project Settings → API Keys, distribute it, then delete the old one. Members stay signed in.
 - **Project URL:** a change of project signs every Workbench out. A member's answer about sharing existing reports is asked again for the new project.

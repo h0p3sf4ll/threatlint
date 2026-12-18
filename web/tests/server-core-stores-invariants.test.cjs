@@ -16,6 +16,7 @@ const { createOrganizationService } = require('../lib/organization-service.cjs')
 const { profileEnvironment } = require('../lib/profile-workers.cjs');
 const { FIELDS } = require('../lib/aws-parameters.cjs');
 const { temporaryDirectory, withEnvironment } = require('./helpers/fs-env.cjs');
+const { recordsFake } = require('./helpers/organization-records.cjs');
 
 const ISSUER = 'https://tenant.auth0.test/';
 const COMPANY = { slug: 'acme-team', name: 'Acme', organizationId: 'org_Acme123' };
@@ -77,6 +78,7 @@ function gatewayStores(root) {
     companies,
     management,
     grantCreator: async () => {},
+    records: recordsFake(),
   });
   const subject = () => `github|user${++serial}`;
   return [

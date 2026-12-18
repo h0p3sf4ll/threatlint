@@ -17,6 +17,9 @@ const SECRET_KEY_ENV = 'THREATLINT_SUPABASE_SECRET_KEY';
 const URL_ENV = 'THREATLINT_SUPABASE_URL';
 const SECRET_KEY = /^sb_secret_[A-Za-z0-9_-]{1,200}$/;
 const EMAIL = /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/;
+
+/** Whether key is a secret key (sb_secret_…), which travels in apikey alone, not a legacy JWT. */
+const isSecretKey = key => SECRET_KEY.test(key);
 // GoTrue's answers for an email that already has a user.
 const EXISTING = new Set(['email_exists', 'user_already_exists']);
 
@@ -27,7 +30,7 @@ const EXISTING = new Set(['email_exists', 'user_already_exists']);
 function supabaseUsersConfig(env = process.env) {
   const key = String(env[SECRET_KEY_ENV] || '').trim();
   if (!key) return null;
-  if (!SECRET_KEY.test(key) && jwtRole(key) !== 'service_role')
+  if (!isSecretKey(key) && jwtRole(key) !== 'service_role')
     throw new Error(
       `${SECRET_KEY_ENV} must be the project's secret key (sb_secret_…) or its legacy service_role key`,
     );
@@ -64,7 +67,7 @@ function createSupabaseUsers({ url, key, fetchImpl = globalThis.fetch, timeoutMs
   const headers = { apikey: key, 'Content-Type': 'application/json', Accept: 'application/json' };
   // A legacy service_role JWT also goes in Authorization. A secret key is no JWT, and Supabase
   // refuses one there, so it travels in apikey alone.
-  if (!SECRET_KEY.test(key)) headers.Authorization = `Bearer ${key}`;
+  if (!isSecretKey(key)) headers.Authorization = `Bearer ${key}`;
   async function ensure({ subject, email, emailVerified }) {
     if (!signInProvider(subject)) return 'skipped';
     if (emailVerified !== true || typeof email !== 'string') return 'unverified';
@@ -93,4 +96,11 @@ function createSupabaseUsers({ url, key, fetchImpl = globalThis.fetch, timeoutMs
   return Object.freeze({ ensure });
 }
 
-module.exports = { supabaseUsersConfig, createSupabaseUsers, signInProvider, SECRET_KEY_ENV };
+module.exports = {
+  supabaseUsersConfig,
+  createSupabaseUsers,
+  signInProvider,
+  isSecretKey,
+  EMAIL,
+  SECRET_KEY_ENV,
+};
