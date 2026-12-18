@@ -1,8 +1,8 @@
 === call 1 ===
-{"agentId":"appsec-fp-reviewer","provider":"lmstudio","transport":null,"purpose":"review","maxIterations":null,"images":0,"history":0,"repoPath":"<the session repository>"}
+{"agentId":"appsec-findings-reviewer","provider":"lmstudio","transport":null,"purpose":"review","maxIterations":null,"images":0,"history":0,"repoPath":"<the session repository>"}
 === end call 1 ===
 === system 1 ===
-<<tl:system-prompt:appsec-fp-reviewer>>
+<<tl:system-prompt:appsec-findings-reviewer>>
 === end system 1 ===
 === user 1 ===
 Analyze the selected repository: <<tl:input:repo>>

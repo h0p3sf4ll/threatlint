@@ -494,16 +494,16 @@ describe('Feature: the verdict words agents are told to use are the words the pa
   );
 
   it(
-    'Scenario: Given the FP reviewer, when a FALSE POSITIVE rests on a conservative default, ' +
+    'Scenario: Given the findings reviewer, when a FALSE POSITIVE rests on a conservative default, ' +
       'then the parser keeps it an unverified TRUE POSITIVE',
     () => {
-      const prompt = AGENTS['appsec-fp-reviewer'].systemPrompt;
+      const prompt = AGENTS['appsec-findings-reviewer'].systemPrompt;
       assert.ok(prompt.includes('**Disposition**: TRUE POSITIVE | FALSE POSITIVE'));
       assert.ok(prompt.includes('CONSERVATIVE DEFAULT'));
       const report =
         `${finding('FR', 'Disposition', 'FALSE POSITIVE')}` +
         '**Decision basis**: CONSERVATIVE DEFAULT\n';
-      const [parsed] = parseReport(report, 'appsec-fp-reviewer').findings;
+      const [parsed] = parseReport(report, 'appsec-findings-reviewer').findings;
       assert.equal(parsed.disposition, 'TRUE POSITIVE');
       assert.equal(parsed.unverified, true);
     },

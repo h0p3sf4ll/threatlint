@@ -1,6 +1,6 @@
 'use strict';
 
-const { AGENTS, SKILLS, publicAgent } = require('./agents.cjs');
+const { AGENTS, SKILLS, publicAgent, canonicalAgentId } = require('./agents.cjs');
 const { executeTool } = require('./tools.cjs');
 
 const MAX_RESULT_BYTES = 2 * 1024 * 1024;
@@ -128,7 +128,8 @@ function createMcpServer(dependencies) {
     'get_agent',
     'Read a specialist system prompt, including required skills, for analysis with the MCP client model.',
     { agentId: id },
-    ({ agentId }) => {
+    ({ agentId: requested }) => {
+      const agentId = canonicalAgentId(requested);
       if (!Object.hasOwn(AGENTS, agentId)) throw new Error('Unknown security specialist');
       return { ...publicAgent(AGENTS[agentId]), systemPrompt: AGENTS[agentId].systemPrompt };
     },

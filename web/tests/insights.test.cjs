@@ -48,7 +48,7 @@ describe('Metrics aggregation', () => {
           },
           {
             id: 'r2',
-            agentId: 'appsec-fp-reviewer',
+            agentId: 'appsec-findings-reviewer',
             timestamp: Date.parse('2026-10-02T10:00:00Z'),
             findings: [
               {

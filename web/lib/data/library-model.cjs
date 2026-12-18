@@ -20,6 +20,7 @@
  *   LibraryReport / LibraryFinding / reader answers.
  */
 const { HttpError } = require('../http.cjs');
+const { canonicalAgentId } = require('../agents.cjs');
 
 const SEVERITIES = Object.freeze(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'UNSPECIFIED']);
 const CONFIDENCES = Object.freeze(['CONFIRMED', 'PLAUSIBLE', 'THEORETICAL', 'UNSPECIFIED']);
@@ -378,8 +379,11 @@ function avitReport(value) {
  * local library shapes its own reports with it, and normalizePublishedReport checks first.
  */
 function shapePublishedReport(value) {
+  // A row stored under a retired agent id reads as the current agent; the row is never rewritten.
   const agentId =
-    typeof value.agentId === 'string' && AGENT_ID.test(value.agentId) ? value.agentId : '';
+    typeof value.agentId === 'string' && AGENT_ID.test(value.agentId)
+      ? canonicalAgentId(value.agentId)
+      : '';
   const findings = (Array.isArray(value.findings) ? value.findings : [])
     .map((finding, index) => normalizeFinding(finding, index))
     .filter(Boolean)
@@ -754,9 +758,11 @@ function mineOf(query) {
 
 /** The report list filters of GET /api/library/reports. Unknown parameters (such as _profile) are ignored. */
 function parseReportFilters(query = {}) {
-  const agent = queryValue(query, 'agent');
-  if (agent && !AGENT_ID.test(agent))
-    throw new HttpError(`Unknown agent '${line(agent, 40)}'`, 400);
+  const requested = queryValue(query, 'agent');
+  if (requested && !AGENT_ID.test(requested))
+    throw new HttpError(`Unknown agent '${line(requested, 40)}'`, 400);
+  // A saved link may filter on a retired agent id.
+  const agent = requested && canonicalAgentId(requested);
   return {
     q: searchOf(query),
     source: sourceOf(query),
@@ -826,7 +832,8 @@ function contains(value, q) {
 function reportMatches(record, filters, viewerId) {
   if (filters.mine && !isMine(record, viewerId)) return false;
   if (filters.source && record.sourceKind !== filters.source) return false;
-  if (filters.agent && record.agentId !== filters.agent) return false;
+  if (filters.agent && canonicalAgentId(record.agentId) !== canonicalAgentId(filters.agent))
+    return false;
   if (!filters.q) return true;
   return [record.title, record.label, record.workspace, record.sourceLabel].some(value =>
     contains(value, filters.q),
@@ -943,7 +950,7 @@ function facetsOf(records, viewerId) {
  */
 function previewUrlOf(record, viewerId) {
   if (isMine(record, viewerId) && record.local)
-    return `/api/report/${encodeURIComponent(record.local.sessionId)}/${encodeURIComponent(record.local.agentId)}/${record.local.timestamp}/json`;
+    return `/api/report/${encodeURIComponent(record.local.sessionId)}/${encodeURIComponent(canonicalAgentId(record.local.agentId))}/${record.local.timestamp}/json`;
   return `/api/library/reports/${encodeURIComponent(record.id)}`;
 }
 
@@ -960,7 +967,7 @@ function reportDto(record, viewerId) {
     id: record.id,
     title: record.title,
     label: record.label,
-    agentId: record.agentId,
+    agentId: canonicalAgentId(record.agentId),
     sourceKind: record.sourceKind,
     sourceLabel: record.sourceLabel,
     workspace: record.workspace,

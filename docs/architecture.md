@@ -18,7 +18,7 @@ Read [the learning path](learning.md) first for a guided introduction, or
 
 ## System context: shared contracts, separate runtimes
 
-The package ships **25 specialist definitions**, **29 skills**, a canonical agent-to-skill
+The package ships **26 specialist definitions**, **30 skills**, a canonical agent-to-skill
 registry, and explicit execution/handoff contracts. Several entry points consume that material, but they do **not** all run through one
 Python or Node process. Installed native-client bundles, Python CLI runs, Workbench reviews,
 CI snapshots, and Teams conversations have different execution and storage boundaries.
@@ -264,8 +264,8 @@ plus its specialist skills. Assignments come from
 - **Design and attack paths:** [Threat Modeler](#appsec-threat-modeler) · [Architecture Reviewer](#appsec-architecture-reviewer) · [Attack Tree](#appsec-attack-tree) · [Red Team](#appsec-red-team) · [Finding Chain Analyst](#appsec-chain-analyst)
 - **Change review:** [Code Reviewer](#appsec-code-reviewer) · [Secure Codegen Reviewer](#appsec-secure-codegen-reviewer)
 - **Domain deep dives:** [API Security Reviewer](#appsec-api-security-reviewer) · [Auth Reviewer](#appsec-auth-reviewer) · [Business Logic Reviewer](#appsec-business-logic-reviewer) · [Client Security Reviewer](#appsec-client-security-reviewer) · [Crypto Reviewer](#appsec-crypto-reviewer) · [AI Security Reviewer](#appsec-ai-security-reviewer) · [Privacy Reviewer](#appsec-privacy-reviewer)
-- **Supply chain and platform:** [Dependency Auditor](#appsec-dependency-auditor) · [\*-Shell Detector](#appsec-xshell-detector) · [Secrets Scanner](#appsec-secrets-scanner) · [IaC Reviewer](#appsec-iac-reviewer) · [CI/CD Auditor](#appsec-cicd-auditor)
-- **Triage and lifecycle:** [Finding Triager](#appsec-fp-reviewer) · [Verify Fix](#appsec-verify-fix) · [Threat Delta](#appsec-threat-delta) · [Compliance Checker](#appsec-compliance-checker)
+- **Supply chain and platform:** [Vulnerability Scanner](#appsec-vulnerability-scanner) · [Dependency Auditor](#appsec-dependency-auditor) · [\*-Shell Detector](#appsec-xshell-detector) · [Secrets Scanner](#appsec-secrets-scanner) · [IaC Reviewer](#appsec-iac-reviewer) · [CI/CD Auditor](#appsec-cicd-auditor)
+- **Triage and lifecycle:** [Finding Triager](#appsec-findings-reviewer) · [Verify Fix](#appsec-verify-fix) · [Threat Delta](#appsec-threat-delta) · [Compliance Checker](#appsec-compliance-checker)
 - **Runtime and testing:** [Runtime Reviewer](#appsec-runtime-reviewer) · [Security Test Planner](#appsec-security-test-planner)
 
 ### Threat Modeler
@@ -478,6 +478,21 @@ plus its specialist skills. Assignments come from
 | **Skills** | Shared + [Privacy review](#threatlint-privacy-review) |
 | **Guardrails** | Not a legal assessment. Uses synthetic examples only. |
 
+### Vulnerability Scanner
+
+<a id="appsec-vulnerability-scanner"></a>`appsec-vulnerability-scanner` · Supply chain and platform
+
+**Finds code vulnerabilities and hardcoded secrets in one pass, weighs verified controls, and chains what remains.**
+
+| | |
+| --- | --- |
+| **Use it when** | You want one scan of a repository for exploitable code and exposed credentials, rated against the controls that really apply, with the paths that combine them. |
+| **Give it** | Source, configuration and git history; optional dependency-audit DA findings to chain. |
+| **You get** | VS-NNN findings with inherent and residual severity and a compensating-controls table, secrets to rotate, VS chain findings with component IDs and a `component max → chain` uplift, broken chains, and NOT RUN regression tests. |
+| **Run it** | `/vulnerability-scan` (add `-local` for LM Studio; pass a dependency-audit report with `--findings`) |
+| **Skills** | Shared + [Secrets triage](#threatlint-secrets-triage) · [Finding chaining](#threatlint-finding-chaining) · [Vulnerability scanning](#threatlint-vulnerability-scanning) |
+| **Guardrails** | Never prints or tests a secret. A control lowers a rating only when verified on the same path; a chain is rated above its components only when every link is CONFIRMED or PLAUSIBLE. |
+
 ### Dependency Auditor
 
 <a id="appsec-dependency-auditor"></a>`appsec-dependency-auditor` · Supply chain and platform
@@ -555,7 +570,7 @@ plus its specialist skills. Assignments come from
 
 ### Finding Triager
 
-<a id="appsec-fp-reviewer"></a>`appsec-fp-reviewer` · Triage and lifecycle
+<a id="appsec-findings-reviewer"></a><a id="appsec-fp-reviewer"></a>`appsec-findings-reviewer` (formerly `appsec-fp-reviewer`; [renamed](agents.md#appsec-findings-reviewer)) · Triage and lifecycle
 
 **Turns scanner output into decisions: true positive, false positive, or ambiguous, with fixes and safe tuning.**
 
@@ -658,7 +673,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Keep severity separate from confidence: CONFIRMED, PLAUSIBLE, THEORETICAL.
 
 **Produces:** An evidence ledger per claim, and explicit unknowns instead of “secure”.  
-**Used by:** All 25 agents
+**Used by:** All 26 agents
 
 ### Actionable reporting (shared)
 
@@ -669,7 +684,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Positive, negative, boundary and bypass assertions labeled NOT RUN.
 
 **Produces:** A report that ends in a clear decision and the next engineering action.  
-**Used by:** All 25 agents
+**Used by:** All 26 agents
 
 ### Threat modeling
 
@@ -746,7 +761,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Rotate before cleanup; history and artifacts keep the secret.
 
 **Produces:** SS findings with rotation owner, order and continuity plan.  
-**Used by:** [Secrets Scanner](#appsec-secrets-scanner)
+**Used by:** [Secrets Scanner](#appsec-secrets-scanner) · [Vulnerability Scanner](#appsec-vulnerability-scanner)
 
 ### Infrastructure review
 
@@ -856,7 +871,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - TRUE POSITIVE, FALSE POSITIVE or AMBIGUOUS; ambiguous names the missing evidence.
 
 **Produces:** Per-finding verdicts with fixes and an ordered remediation plan.  
-**Used by:** [Finding Triager](#appsec-fp-reviewer)
+**Used by:** [Finding Triager](#appsec-findings-reviewer)
 
 ### Semgrep tuning
 
@@ -867,7 +882,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Ship ruleid/ok fixtures; validation commands are NOT RUN until run.
 
 **Produces:** A tuned rule with blast radius, retained TPs and rollback trigger.  
-**Used by:** [Finding Triager](#appsec-fp-reviewer)
+**Used by:** [Finding Triager](#appsec-findings-reviewer)
 
 ### Runtime validation
 
@@ -878,7 +893,7 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Judge DAST sandbox evidence: healthy build, flagged route, traced sink.
 
 **Produces:** DX findings labeled SUPPLIED EVIDENCE or NOT RUN.  
-**Used by:** [Finding Triager](#appsec-fp-reviewer), [Runtime Reviewer](#appsec-runtime-reviewer)
+**Used by:** [Finding Triager](#appsec-findings-reviewer), [Runtime Reviewer](#appsec-runtime-reviewer)
 
 ### Runtime auth workflows
 
@@ -955,7 +970,18 @@ same rules apply in Claude Code, Copilot, Codex, the CLI, and the Workbench. Ful
 - Impact from the final step, feasibility from the hardest link; uplift only when no link is THEORETICAL.
 
 **Produces:** FC chains with per-link evidence, the criticality uplift and the weakest-link fix.  
-**Used by:** [Finding Chain Analyst](#appsec-chain-analyst)
+**Used by:** [Finding Chain Analyst](#appsec-chain-analyst) · [Vulnerability Scanner](#appsec-vulnerability-scanner)
+
+### Vulnerability scanning
+
+<a id="threatlint-vulnerability-scanning"></a>`threatlint-vulnerability-scanning`: Compensating controls and chain findings in one scan.
+
+- Rate every finding inherent (no controls) and residual (after VERIFIED controls only).
+- A control counts only when cited on the same path, applied to the exact sink or route, and its bypasses rejected; documented or assumed controls stay UNVERIFIED.
+- Chains continue the VS-NNN sequence with their component IDs; a verified control on a link breaks the chain.
+
+**Produces:** VS component and chain findings, a compensating-controls table per finding, and broken chains.  
+**Used by:** [Vulnerability Scanner](#appsec-vulnerability-scanner)
 
 ### Purple team
 

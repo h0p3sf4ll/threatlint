@@ -23,7 +23,7 @@ import pytest
 from threatlint import agent_batch
 from threatlint.cli import build_parser
 from threatlint.run_context import _MODE_TO_AGENT as CLI_MODES
-from threatlint.skills import skill_map
+from threatlint.skills import AGENT_ALIASES, skill_map
 from helpers.shell import find_bash as _bash
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +48,7 @@ CI_PAIRS = [
     ("compliance-check", "appsec-compliance-checker"),
     ("threat-delta", "appsec-threat-delta"),
     ("verify-fix", "appsec-verify-fix"),
-    ("fp-review", "appsec-fp-reviewer"),
+    ("fp-review", "appsec-findings-reviewer"),
     ("runtime-review", "appsec-runtime-reviewer"),
     ("business-logic-review", "appsec-business-logic-reviewer"),
     ("client-security-review", "appsec-client-security-reviewer"),
@@ -60,9 +60,11 @@ CI_PAIRS = [
     ("detect-xshell", "appsec-xshell-detector"),
     ("chain-findings", "appsec-chain-analyst"),
     ("architecture-review", "appsec-architecture-reviewer"),
+    ("vulnerability-scan", "appsec-vulnerability-scanner"),
 ]
 
-# CLI modes whose agent consumes shared findings or runtime evidence, so a targets list is refused.
+# CLI modes whose agent consumes shared findings or runtime evidence, or chains findings across the
+# whole repository, so a targets list is refused.
 NOT_PARTITIONABLE = {
     "fp-review",
     "compliance-check",
@@ -73,6 +75,7 @@ NOT_PARTITIONABLE = {
     "runtime-review",
     "security-test-plan",
     "chain-findings",
+    "vulnerability-scan",
 }
 STAY_TOGETHER = (
     "Parallel target lists require a source-review role; shared findings and runtime evidence "
@@ -82,7 +85,7 @@ STAY_TOGETHER = (
 
 @functools.lru_cache(maxsize=None)
 def _ci_script(copy):
-    """The CI table's ordered pairs and the exit code of its parser for an unknown mode."""
+    """The CI table's ordered pairs, its retired-id table and its parser's exit code for an unknown mode."""
     # A separate interpreter, so the script's sys.path and module imports stay out of pytest.
     code = (
         "import json, runpy, sys\n"
@@ -92,7 +95,8 @@ def _ci_script(copy):
         "    refused = None\n"
         "except SystemExit as stop:\n"
         "    refused = stop.code\n"
-        "print(json.dumps({'pairs': list(m['_MODE_TO_AGENT'].items()), 'refused': refused}))\n"
+        "print(json.dumps({'pairs': list(m['_MODE_TO_AGENT'].items()), 'aliases': m['_AGENT_ALIASES'],"
+        " 'refused': refused}))\n"
     )
     result = subprocess.run(
         [sys.executable, "-I", "-S", "-c", code, str(CI_COPIES[copy])],
@@ -103,15 +107,17 @@ def _ci_script(copy):
     )
     assert result.returncode == 0, result.stderr
     loaded = json.loads(result.stdout)
-    return [tuple(pair) for pair in loaded["pairs"]], loaded["refused"]
+    return [tuple(pair) for pair in loaded["pairs"]], loaded["aliases"], loaded["refused"]
 
 
 @pytest.mark.parametrize("copy", sorted(CI_COPIES))
 def test_given_each_ci_copy_when_its_table_is_read_then_the_ordered_pairs_are_the_reviewed_ones(
     copy,
 ):
-    pairs, _ = _ci_script(copy)
+    pairs, aliases, _ = _ci_script(copy)
     assert pairs == CI_PAIRS
+    # The standalone script keeps its own copy of the retired ids; it must match the package's.
+    assert aliases == dict(AGENT_ALIASES)
 
 
 def test_given_the_ci_table_when_inverted_then_each_agent_has_exactly_one_mode():
@@ -133,7 +139,7 @@ def test_given_a_mode_table_when_its_agents_are_collected_then_they_are_every_re
 def test_given_the_cli_and_ci_tables_when_a_mode_name_is_shared_then_both_route_it_alike():
     ci = dict(CI_PAIRS)
     shared = sorted(set(CLI_MODES) & set(ci))
-    assert len(shared) == 24
+    assert len(shared) == 25
     assert {mode: CLI_MODES[mode] for mode in shared} == {mode: ci[mode] for mode in shared}
     assert sorted(set(CLI_MODES) - set(ci)) == ["security-review", "threat-model-deep"]
     assert sorted(set(ci) - set(CLI_MODES)) == ["pr-review"]
@@ -147,7 +153,7 @@ def test_given_an_unknown_mode_when_the_cli_parses_it_then_it_exits_2():
 
 @pytest.mark.parametrize("copy", sorted(CI_COPIES))
 def test_given_an_unknown_mode_when_the_ci_script_parses_it_then_it_exits_2(copy):
-    _, refused = _ci_script(copy)
+    _, _, refused = _ci_script(copy)
     assert refused == 2
 
 
@@ -260,16 +266,31 @@ def _resolve(workspace, agent):
     return result, output
 
 
+# Each registered agent resolves to itself; a retired id a caller's workflow may still pin
+# resolves to the agent that replaced it, so no later step sees the old id.
+RESOLVE_ROWS = [(mode, agent, agent) for mode, agent in CI_PAIRS] + [
+    (dict((a, m) for m, a in CI_PAIRS)[current], retired, current)
+    for retired, current in sorted(AGENT_ALIASES.items())
+]
+
+
 @NEEDS_BASH
-@pytest.mark.parametrize("mode, agent", CI_PAIRS, ids=[agent for _, agent in CI_PAIRS])
+@pytest.mark.parametrize(
+    "mode, given, agent", RESOLVE_ROWS, ids=[given for _, given, _ in RESOLVE_ROWS]
+)
 def test_given_an_agent_input_when_the_action_resolve_step_runs_then_it_outputs_the_agents_mode(
-    action_workspace, mode, agent
+    action_workspace, mode, given, agent
 ):
-    result, output = _resolve(action_workspace, agent)
+    result, output = _resolve(action_workspace, given)
 
     assert result.returncode == 0, result.stderr
     lines = output.read_text(encoding="utf-8").splitlines()
     assert f"mode={mode}" in lines
+    assert f"agent={agent}" in lines
+    assert [line for line in lines if line.startswith(("report=", "sarif="))] == [
+        f"report={action_workspace[0]}/threatlint-{agent}.md",
+        f"sarif={action_workspace[0]}/threatlint-{agent}.sarif",
+    ]
 
 
 @NEEDS_BASH

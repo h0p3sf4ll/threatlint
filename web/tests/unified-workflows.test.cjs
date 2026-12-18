@@ -43,7 +43,7 @@ const trivy = {
 test('Trivy, Semgrep, and SARIF imports retain individual findings and scanner origins', async () => {
   const parsed = await parseScanReport(Buffer.from(JSON.stringify(trivy)));
   const report = reportMarkdown(parsed, new Map(), { filename: 'trivy.json' });
-  const findings = parseReport(report, 'appsec-fp-reviewer').findings;
+  const findings = parseReport(report, 'appsec-findings-reviewer').findings;
   assert.equal(findings.length, 2);
   assert.match(findings[0].body, /Scanner origin\*\*: trivy/);
   assert.match(findings[0].body, /package-lock.json/);
@@ -404,7 +404,7 @@ test('scanner tuning rejects unproven verdicts and targets SonarQube or Trivy wi
     '**Disposition**: FALSE POSITIVE',
     '**Evidence**: src/test.js:1 uses the verified control.\n**Verified Safe Behavior**: All input reaches the parameterized call.\n**Disposition**: FALSE POSITIVE',
   );
-  const report = await app.generateReport('appsec-fp-reviewer', evidenced, session);
+  const report = await app.generateReport('appsec-findings-reviewer', evidenced, session);
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const tune = async (findingId, confirm) => {

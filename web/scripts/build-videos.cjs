@@ -654,7 +654,7 @@ async function seedMetrics(ctx) {
     for (const [offset, agentId] of [
       [9, 'appsec-code-reviewer'],
       [5 + index, 'appsec-api-security-reviewer'],
-      [2, 'appsec-fp-reviewer'],
+      [2, 'appsec-findings-reviewer'],
     ]) {
       const saved = await workbench.generateReport(agentId, report, id);
       saved.timestamp = Date.now() - offset * day;

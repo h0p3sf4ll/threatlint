@@ -17,6 +17,7 @@ const {
   settle,
 } = require('./dom.cjs');
 const { loadShell } = require('./shell-loader.cjs');
+const { AGENT_ALIASES } = require('../../lib/agents.cjs');
 
 const PROVIDERS = [
   'lmstudio',
@@ -39,7 +40,7 @@ const AGENT_IDS = [
   'appsec-secrets-scanner',
   'appsec-dependency-auditor',
   'appsec-code-reviewer',
-  'appsec-fp-reviewer',
+  'appsec-findings-reviewer',
   'appsec-runtime-reviewer',
 ];
 const AGENTS = AGENT_IDS.map(id => ({
@@ -133,7 +134,12 @@ function defaultRoute(request, options) {
   if (path === '/api/agents') return reply(AGENTS);
   if (path === '/api/skills') return reply([]);
   if (path === '/api/config') {
-    return reply({ providers: { 'claude-code': true }, semgrepAgents: [], ...options.config });
+    return reply({
+      providers: { 'claude-code': true },
+      semgrepAgents: [],
+      agentAliases: AGENT_ALIASES,
+      ...options.config,
+    });
   }
   if (path === '/api/servicenow/settings' && request.method === 'GET') {
     return reply(options.snowSaved || {});

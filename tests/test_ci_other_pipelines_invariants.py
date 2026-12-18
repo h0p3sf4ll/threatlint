@@ -846,8 +846,9 @@ def test_given_an_argparse_module_in_the_working_directory_when_the_mode_is_reso
 
     # The mode heredoc runs in s/ before its `cd`, and isolated mode (-I) leaves s/ off sys.path,
     # so the appsec_api.py it loads imports the real argparse and the planted one never runs.
-    assert 'mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<\'PY\'\n' in _azure_bash(
-        "Invalid agent ID"
+    assert (
+        'resolved="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<\'PY\'\n'
+        in _azure_bash("Invalid agent ID")
     )
     assert not marker.exists()
     assert result.returncode == 0, result.stderr
@@ -1073,7 +1074,7 @@ def test_given_the_comment_step_when_read_then_it_maps_the_provider_credentials_
     assert block.endswith(
         "      env:\n"
         "        SYSTEM_ACCESSTOKEN: $(System.AccessToken)\n"
-        "        TL_AGENT: ${{ parameters.agent }}\n"
+        "        TL_AGENT: $(TL_AGENT)\n"
         "        ${{ if eq(parameters.provider, 'claude') }}:\n"
         "          ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}\n"
         "        ${{ if ne(parameters.provider, 'claude') }}:\n"

@@ -16,14 +16,27 @@ const {
   TOKEN_BINDING_FIELDS,
 } = require('../lib/integration-management.cjs');
 
-const IDS = ['servicenow-avit', 'jira', 'azure-boards', 'github-issues', 'github', 'azure-devops'];
+const IDS = [
+  'servicenow-avit',
+  'jira',
+  'azure-boards',
+  'github-issues',
+  'github',
+  'azure-devops',
+  'defectdojo',
+];
 const REFUSED = { status: 400, message: 'Choose a supported connection type and provider' };
-/** One URL each credential family really calls; each family's policy must refuse the others'. */
+/**
+ * One URL each credential family really calls; each family's policy must refuse the others'. Every policy
+ * is asked with the self-hosted DefectDojo connection, the only one whose policy reads it.
+ */
 const FAMILY_SAMPLES = {
   atlassian: 'https://example.atlassian.net/rest/api/3/myself',
   github: 'https://api.github.com/user',
   azure: 'https://dev.azure.com/example/_apis/projects',
+  defectdojo: 'https://defectdojo.example.test/api/v2/findings/',
 };
+const DOJO = Object.freeze({ baseUrl: 'https://defectdojo.example.test' });
 const OUTSIDE_EVERY_POLICY = [
   'https://evil.example/',
   'http://example.atlassian.net/rest',
@@ -34,6 +47,13 @@ const OUTSIDE_EVERY_POLICY = [
   'https://example.atlassian.net.evil.example/',
   'https://github.com/example',
   'https://example.service-now.com/api',
+  'http://defectdojo.example.test/api/v2/findings/',
+  'https://user:pass@defectdojo.example.test/api/v2/findings/',
+  'https://defectdojo.example.test.evil.example/api/v2/findings/',
+  'https://api.github.com./user',
+  'https://example.servicenowservices.com/api',
+  'https://defectdojo.example.test:8443/api/v2/findings/',
+  'https://defectdojo.example.test/admin/',
 ];
 
 function frozenDeep(value, seen = new Set()) {
@@ -43,7 +63,7 @@ function frozenDeep(value, seen = new Set()) {
 }
 
 describe('Feature: Tracker registry', () => {
-  it('Scenario: Given the registry, when its ids are listed, then they are exactly the six adapters in published order and PROVIDERS is derived from them', () => {
+  it('Scenario: Given the registry, when its ids are listed, then they are exactly the seven adapters in published order and PROVIDERS is derived from them', () => {
     assert.deepEqual(
       Object.keys(registry.ADAPTERS),
       IDS,
@@ -114,7 +134,14 @@ describe('Feature: Tracker registry', () => {
 
   it('Scenario: Given isPullOnly and descriptorFor, when asked for known, unknown and prototype ids, then they answer without throwing', () => {
     assert.equal(registry.isPullOnly('servicenow-avit'), true);
-    for (const id of ['jira', 'azure-boards', 'github-issues', 'github', 'azure-devops'])
+    for (const id of [
+      'jira',
+      'azure-boards',
+      'github-issues',
+      'github',
+      'azure-devops',
+      'defectdojo',
+    ])
       assert.equal(registry.isPullOnly(id), false, id);
     for (const id of ['unknown', '__proto__', 'constructor', 7, undefined]) {
       assert.equal(registry.isPullOnly(id), false, String(id));
@@ -145,7 +172,13 @@ describe('Feature: Scope fields stay inside the literal lists', () => {
   });
 
   it('Scenario: Given every adapter whose rows hold a saved token, when its scopeFields are compared, then each is bound into the saved token and the list is literal', () => {
-    assert.deepEqual(TOKEN_BINDING_FIELDS, ['baseUrl', 'project', 'repository', 'organization']);
+    assert.deepEqual(TOKEN_BINDING_FIELDS, [
+      'baseUrl',
+      'project',
+      'repository',
+      'organization',
+      'test',
+    ]);
     assert.equal(Object.isFrozen(TOKEN_BINDING_FIELDS), true);
     for (const id of IDS) {
       const adapter = registry.ADAPTERS[id];
@@ -167,7 +200,7 @@ describe('Feature: Static host policy per credential family', () => {
       assert.equal(typeof hosts.allows, 'function', id);
       for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
         assert.equal(
-          hosts.allows(new URL(sample)),
+          hosts.allows(new URL(sample), DOJO),
           family === hosts.family,
           `${id} (${hosts.family}) on ${family}`,
         );
@@ -184,6 +217,7 @@ describe('Feature: Static host policy per credential family', () => {
         atlassian: ['jira'],
         azure: ['azure-boards', 'azure-devops'],
         github: ['github-issues', 'github'],
+        defectdojo: ['defectdojo'],
       },
       'A new tracker adds itself to its family in this map',
     );
@@ -192,6 +226,34 @@ describe('Feature: Static host policy per credential family', () => {
   it('Scenario: Given every host policy, when a URL with plain HTTP, a port, userinfo or a look-alike host is checked, then it is refused', () => {
     for (const id of IDS)
       for (const url of OUTSIDE_EVERY_POLICY)
-        assert.equal(registry.ADAPTERS[id].hosts.allows(new URL(url)), false, `${id} on ${url}`);
+        assert.equal(
+          registry.ADAPTERS[id].hosts.allows(new URL(url), DOJO),
+          false,
+          `${id} on ${url}`,
+        );
+  });
+
+  it('Scenario: Given the self-hosted DefectDojo policy, when it is asked without a connection or with a stored base URL outside the save rules, then it allows nothing', () => {
+    const { allows } = registry.ADAPTERS.defectdojo.hosts;
+    const sample = new URL(FAMILY_SAMPLES.defectdojo);
+    for (const connection of [
+      undefined,
+      {},
+      { baseUrl: 'http://defectdojo.example.test' },
+      { baseUrl: 'https://defectdojo.example.test/' },
+      { baseUrl: 'https://user:pass@defectdojo.example.test' },
+    ])
+      assert.equal(allows(sample, connection), false, JSON.stringify(connection));
+    // A base URL that is another family's host with a trailing dot, or a loopback, link-local or
+    // unspecified address, is refused even for requests under itself (private ones: tracker-transport).
+    for (const base of [
+      'https://api.github.com.',
+      'https://example.servicenowservices.com',
+      'https://127.0.0.1',
+      'https://[::1]',
+      'https://169.254.169.254',
+      'https://[::]',
+    ])
+      assert.equal(allows(new URL(base + '/api/v2/findings/'), { baseUrl: base }), false, base);
   });
 });

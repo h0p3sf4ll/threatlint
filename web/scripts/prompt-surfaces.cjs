@@ -614,7 +614,7 @@ const REVIEW_CASES = Object.freeze({
     agentIds: ['appsec-auth-reviewer'],
     attachment: { name: 'findings.json', content: '0123456789'.repeat(10_050) },
   },
-  semgrep: { agentIds: ['appsec-fp-reviewer'] },
+  semgrep: { agentIds: ['appsec-findings-reviewer'] },
   provenance: { agentIds: ['appsec-auth-reviewer'], provenance: PROVENANCE },
   chain: { agentIds: ['appsec-code-reviewer', 'appsec-security-test-planner'] },
   'chain-truncated': {
@@ -969,7 +969,7 @@ register(
     allowed: ['system-prompt'],
     cases: () => Object.keys(TRIAGE_CASES),
     render: renderTriage,
-    agentOf: () => 'appsec-fp-reviewer',
+    agentOf: () => 'appsec-findings-reviewer',
   },
 );
 

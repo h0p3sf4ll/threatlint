@@ -15,7 +15,7 @@ const { bootShell, buttonIn, posts, reply } = require('./helpers/shell-fixture.c
 const MASK = '•'.repeat(12);
 const SESSION = { id: 's1', repoPath: '/repos/payments-api', reportCount: 0 };
 const OTHER = { id: 's2', repoPath: '/repos/beta', reportCount: 0 };
-const FP = 'appsec-fp-reviewer';
+const FP = 'appsec-findings-reviewer';
 
 function deferred() {
   let resolve;
@@ -364,7 +364,7 @@ describe('Feature: Settings fills the ServiceNow and Semgrep forms from what is 
   );
 });
 
-/** An fp-reviewer report whose findings each carry the given body. */
+/** An findings-reviewer report whose findings each carry the given body. */
 function fpReport(findings) {
   return {
     id: 'r2',
@@ -851,7 +851,7 @@ describe('Feature: the report reader links, filters and hands off findings', () 
       );
       const triage = await openReader({
         ...REPORT,
-        agentId: 'appsec-fp-reviewer',
+        agentId: 'appsec-findings-reviewer',
         findings: [finding],
       });
       assert.equal(
@@ -967,7 +967,7 @@ describe('Feature: the report reader links, filters and hands off findings', () 
   );
 
   it(
-    'Scenario: Given fp-reviewer false positives from many scanners, when the findings render, ' +
+    'Scenario: Given findings-reviewer false positives from many scanners, when the findings render, ' +
       'then each origin gets its tuning action and an unknown scanner gets advice instead',
     async () => {
       const report = fpReport([
@@ -1021,7 +1021,7 @@ describe('Feature: the report reader links, filters and hands off findings', () 
 
   it(
     'Scenario: Given a report from another workspace, when Triage finding is chosen, then that ' +
-      'workspace opens before the finding is attached to the fp-reviewer pipeline',
+      'workspace opens before the finding is attached to the findings-reviewer pipeline',
     async () => {
       const finding = { id: 'F-1', title: 'SQLi', severity: 'HIGH', body: 'b' };
       const f = await openReader({ ...REPORT, sessionId: 's2', findings: [finding] });
@@ -1135,7 +1135,7 @@ describe('Feature: the report reader links, filters and hands off findings', () 
   );
 
   it(
-    'Scenario: Given an open fp-reviewer report, when Ask and Attach are chosen, then the chat ' +
+    'Scenario: Given an open findings-reviewer report, when Ask and Attach are chosen, then the chat ' +
       'opens with the report question and the attach handoff carries the open report',
     async () => {
       const report = { ...REPORT, agentId: FP, findings: [] };
@@ -1196,13 +1196,14 @@ describe('Feature: the neighbours that stay in app.js beside the moved code', ()
   );
 
   it(
-    'Scenario: Given the fp reviewer in the pipeline and an invalid AVIT list, when a run ' +
+    'Scenario: Given the findings reviewer in the pipeline and an invalid AVIT list, when a run ' +
       'starts, then the refusal names the bad tokens, focus moves to the list and nothing is sent',
     async () => {
       const f = await bootShell({
         sessions: [SESSION],
         lastSession: 's1',
         preferences: { provider: 'lmstudio', models: { lmstudio: 'fixture-model' } },
+        snowSaved: SNOW,
       });
       f.sockets[0].open();
       await f.flush();
@@ -1575,6 +1576,220 @@ describe("Feature: a run lists each reviewer's reports to download", () => {
       await f.flush();
       assert.equal(f.node('run-results').classList.contains('hidden'), true);
       assert.equal(f.node('run-results-list').children.length, 0);
+    },
+  );
+});
+
+describe('Feature: the Workbench triages tickets from a configured issue tracker', () => {
+  const JIRA = {
+    '/api/issue-trackers/jira/settings': { id: 'jira', hasToken: true },
+    '/api/scanners/dojo/settings': {
+      tool: 'dojo',
+      url: 'https://dojo.example.test',
+      hasToken: true,
+    },
+  };
+  // ServiceNow is configured unless a scenario says otherwise.
+  const options = (route, snowSaved = SNOW) => ({
+    sessions: [SESSION, OTHER],
+    lastSession: 's1',
+    preferences: { provider: 'lmstudio', models: { lmstudio: 'fixture-model' } },
+    route: routeFrom(route),
+    snowSaved,
+  });
+  async function triage(route = JIRA, snowSaved = SNOW) {
+    const f = await bootShell(options(route, snowSaved));
+    f.sockets[0].open();
+    await f.flush();
+    f.emit('threatlint:configure-review', { agents: [FP] });
+    await f.flush();
+    return f;
+  }
+  const chooseSource = (f, value) => {
+    f.node('ticket-source').value = value;
+    f.node('ticket-source').dispatchEvent(new Event('change'));
+  };
+  const runs = f => f.sockets[0].sent.filter(message => message.action === 'run_pipeline');
+
+  it(
+    'Scenario: Given ServiceNow, DefectDojo and Jira configured, when the page boots, then each ' +
+      'tracker is asked once and one issue tracker list names them in order, ServiceNow chosen',
+    async () => {
+      const f = await triage();
+      assert.deepEqual(
+        f.requests
+          .filter(item => /^\/api\/(issue-trackers|scanners)\//.test(item.url))
+          .map(item => item.url),
+        [
+          '/api/scanners/dojo/settings',
+          '/api/issue-trackers/jira/settings',
+          '/api/issue-trackers/azure-devops/settings',
+          '/api/issue-trackers/github/settings',
+        ],
+      );
+      assert.deepEqual(
+        f.node('ticket-source').children.map(option => [option.value, option.textContent]),
+        [
+          ['servicenow', 'ServiceNow (AVITs)'],
+          ['defectdojo', 'DefectDojo'],
+          ['jira', 'Jira'],
+        ],
+      );
+      assert.equal(f.node('ticket-source').value, 'servicenow');
+      assert.equal(f.node('avit-label').textContent, 'ServiceNow AVITs');
+      assert.equal(f.node('avit-section').hidden, false);
+      assert.equal(f.node('ticket-source-empty').hidden, true);
+    },
+  );
+
+  it(
+    'Scenario: Given Jira, DefectDojo or ServiceNow chosen, when ticket IDs are entered and a ' +
+      "run starts, then the run carries them as that tracker's tickets, and only ServiceNow " +
+      'sends AVITs and its credentials',
+    async () => {
+      const AVITS = ['AVIT000000000010001', 'AVIT000000000010002'];
+      // [tracker, label, placeholder, entered references, the run's tickets, the run's AVITs]
+      for (const [tracker, label, placeholder, references, tickets, avits] of [
+        [
+          'jira',
+          'Jira tickets',
+          'SEC-123, SEC-124 — commas, spaces, or one per line',
+          'SEC-1, SEC-2',
+          { tracker: 'jira', references: 'SEC-1, SEC-2' },
+          undefined,
+        ],
+        [
+          'defectdojo',
+          'DefectDojo findings',
+          '123, DOJO-124 — commas, spaces, or one per line',
+          'DOJO-1, 2',
+          { tracker: 'defectdojo', references: 'DOJO-1, 2' },
+          undefined,
+        ],
+        [
+          'servicenow',
+          'ServiceNow AVITs',
+          'AVIT000000095938462, AVIT000000095938463 — commas, spaces, or one per line',
+          AVITS.join(', '),
+          undefined,
+          AVITS,
+        ],
+      ]) {
+        const f = await triage();
+        chooseSource(f, tracker);
+        assert.equal(f.node('avit-label').textContent, label);
+        assert.equal(f.node('avit-list').placeholder, placeholder);
+        f.emit('threatlint:review-targets', { sessionIds: ['s1'] });
+        await f.flush();
+        f.node('avit-list').value = ` ${references} `;
+        f.node('start-run').click();
+        await f.flush();
+        const [sent] = runs(f);
+        assert.deepEqual(sent.tickets, tickets, tracker);
+        assert.deepEqual(sent.avits, avits, tracker);
+        assert.equal(sent.servicenow?.instance, avits ? SNOW.instance : undefined, tracker);
+        assert.deepEqual(sent.agentIds, [FP]);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given Jira chosen with tickets, when a findings file is attached or two ' +
+      'repositories are selected, then the run is refused in tracker wording',
+    async () => {
+      const f = await triage();
+      chooseSource(f, 'jira');
+      f.node('avit-list').value = 'SEC-1';
+      f.emit('threatlint:review-targets', { sessionIds: ['s1', 's2'] });
+      await f.flush();
+      f.node('start-run').click();
+      await f.flush();
+      assert.equal(
+        f.toast(),
+        'Jira tickets name their own repositories. Review one repository and branch at a time with tickets.',
+      );
+      f.emit('threatlint:review-targets', { sessionIds: ['s1'] });
+      f.emit('threatlint:runtime-evidence', { name: 'scan.json', content: '{"alerts":[]}' });
+      f.emit('threatlint:configure-review', { agents: [FP] });
+      await f.flush();
+      f.node('start-run').click();
+      await f.flush();
+      assert.equal(
+        f.toast(),
+        'Use either an attached findings file or Jira tickets for one review, not both.',
+      );
+      assert.deepEqual(runs(f), []);
+    },
+  );
+
+  it(
+    'Scenario: Given ServiceNow chosen, when a tracker-style list is entered, then the AVIT ' +
+      'check still refuses it',
+    async () => {
+      const f = await triage();
+      f.node('avit-list').value = 'SEC-1';
+      f.node('start-run').click();
+      await f.flush();
+      assert.match(f.toast(), /^Not an AVIT number: SEC-1/);
+      assert.deepEqual(runs(f), []);
+    },
+  );
+
+  it(
+    'Scenario: Given no issue tracker configured (a DefectDojo token without its URL is not), when ' +
+      'the findings reviewer runs alone, then a note links to Settings in place of the list and the ' +
+      'refusal names configured issue trackers',
+    async () => {
+      const f = await triage(
+        { '/api/scanners/dojo/settings': { tool: 'dojo', url: '', hasToken: true } },
+        {},
+      );
+      assert.deepEqual(f.node('ticket-source').children, []);
+      assert.equal(f.node('ticket-source-empty').hidden, false);
+      for (const id of ['ticket-source', 'ticket-source-label', 'avit-list', 'avit-note'])
+        assert.equal(f.node(id).hidden, true, id);
+      f.emit('threatlint:review-targets', { sessionIds: ['s1'] });
+      await f.flush();
+      f.node('start-run').click();
+      await f.flush();
+      assert.equal(
+        f.toast(),
+        'Attach findings, enter ticket IDs from a configured issue tracker, or specify the findings location in your review scope.',
+      );
+      const sections = f.events('threatlint:settings-section');
+      f.node('ticket-source-settings').click();
+      assert.deepEqual(plain(sections), [{ section: 'servicenow' }]);
+    },
+  );
+
+  it(
+    'Scenario: Given no tracker configured, when Settings is left after GitHub Issues is ' +
+      'connected, then the trackers are read again and GitHub Issues is listed',
+    async () => {
+      let github = false;
+      const f = await bootShell({
+        ...options({}, {}),
+        route: request =>
+          request.url === '/api/issue-trackers/github/settings'
+            ? reply({ id: 'github', hasToken: github })
+            : undefined,
+      });
+      assert.deepEqual(f.node('ticket-source').children, []);
+      f.emit('threatlint:navigate', { view: 'settings' });
+      await f.flush();
+      github = true;
+      const since = f.requests.length;
+      f.emit('threatlint:navigate', { view: 'workbench' });
+      await f.flush();
+      assert.equal(
+        f.after(since).filter(item => /^\/api\/(issue-trackers|scanners)\//.test(item.url)).length,
+        4,
+      );
+      assert.deepEqual(
+        f.node('ticket-source').children.map(option => option.value),
+        ['github'],
+      );
+      assert.equal(f.node('ticket-source-empty').hidden, true);
     },
   );
 });

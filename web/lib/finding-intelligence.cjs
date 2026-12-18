@@ -16,12 +16,16 @@ const { overview } = require('./finding-intelligence-overview.cjs');
 const {
   normalizeIngestion,
   applyIngestion,
+  currentAgentIds,
   ingestionFromScan,
   ingestionFromReport,
   ingestionFromImport,
 } = require('./finding-intelligence-ingestion.cjs');
 
 const clone = value => structuredClone(value);
+// What the store hands out: a copy in which a record saved before an agent rename shows the
+// current agent id. The ledger file keeps what was written; ids were hashed with the retired id.
+const shown = value => currentAgentIds(clone(value));
 function createFindingIntelligenceStore({ directory } = {}) {
   const file = directory ? path.join(directory, 'finding-intelligence.json') : null;
   let state = { version: 1, ingestions: [], findings: [], composites: [] };
@@ -42,10 +46,10 @@ function createFindingIntelligenceStore({ directory } = {}) {
     state = next;
   }
   return {
-    snapshot: () => clone(state),
-    overview: filters => clone(overview(state, filters)),
-    getFinding: id => clone(state.findings.find(item => item.id === id)),
-    getComposite: id => clone(state.composites.find(item => item.id === id)),
+    snapshot: () => shown(state),
+    overview: filters => clone(overview(shown(state), filters)),
+    getFinding: id => shown(state.findings.find(item => item.id === id)),
+    getComposite: id => shown(state.composites.find(item => item.id === id)),
     ingest(input) {
       const record = normalizeIngestion(input);
       const existing = state.ingestions.find(item => item.id === record.id);
@@ -54,7 +58,7 @@ function createFindingIntelligenceStore({ directory } = {}) {
           throw new Error(
             'This source revision was already ingested with different content; use a new source id',
           );
-        return { ingestion: clone(existing), duplicate: true };
+        return { ingestion: shown(existing), duplicate: true };
       }
       if (
         state.ingestions.length >= 10000 ||
@@ -63,7 +67,7 @@ function createFindingIntelligenceStore({ directory } = {}) {
         throw new Error('Local evidence ledger capacity reached');
       const next = applyIngestion(state, record);
       save(next);
-      return { ingestion: clone(next.ingestions.at(-1)), duplicate: false };
+      return { ingestion: shown(next.ingestions.at(-1)), duplicate: false };
     },
     // Reviews and chains load the graph on first use, which keeps it out of start-up.
     review(id, input) {
@@ -74,7 +78,7 @@ function createFindingIntelligenceStore({ directory } = {}) {
       const reviewed = reviewFinding(finding, input);
       next.findings[next.findings.indexOf(finding)] = reviewed;
       save(next);
-      return clone(reviewed);
+      return shown(reviewed);
     },
     resolveMany(ids, input) {
       if (
@@ -99,17 +103,17 @@ function createFindingIntelligenceStore({ directory } = {}) {
         resolved.push(reviewed);
       }
       save(next);
-      return clone(resolved);
+      return shown(resolved);
     },
     correlate(input) {
       const { buildComposite } = require('./finding-intelligence-graph.cjs');
       const composite = buildComposite(state.findings, input);
       const previous = state.composites.find(item => item.id === composite.id);
-      if (previous) return clone(previous);
+      if (previous) return shown(previous);
       const next = clone(state);
       next.composites.push(composite);
       save(next);
-      return clone(composite);
+      return shown(composite);
     },
   };
 }

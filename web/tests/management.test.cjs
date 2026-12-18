@@ -26,6 +26,7 @@ const jira = {
   username: 'security@example.test',
   project: 'SEC',
   closeTransitionId: '31',
+  issueType: 'Task',
   token: 'jira-token',
 };
 const azure = {
@@ -34,10 +35,11 @@ const azure = {
   name: 'Azure security',
   organization: 'example',
   project: 'Application',
+  issueType: 'Bug',
   token: 'azure-token',
 };
 function report(id = 'source-report', original = null, overrides = {}) {
-  const agentId = original ? 'appsec-fp-reviewer' : 'appsec-threat-modeler';
+  const agentId = original ? 'appsec-findings-reviewer' : 'appsec-threat-modeler';
   const body = `# Finding Review\n\n## [F-001] Input validation\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n${original ? `**Original finding**: ${original}\n**Disposition**: FALSE POSITIVE\n` : ''}**Evidence**: src/input.js:7 validates the input before use.\n**Verified Safe Behavior**: The allowlist rejects unsupported inputs.\n**Suppression impact**: One scoped finding.\n`;
   return {
     report: { id, agentId, label: 'Review' },
@@ -266,6 +268,49 @@ test('Azure Boards escapes HTML, uses JSON Patch with revision guards, and enfor
   );
 });
 
+test('DefectDojo closes a false positive in its saved test with a note, then the fields Finding triage sets', async () => {
+  const connection = trackers.validateConnection({
+      provider: 'defectdojo',
+      kind: 'tracker',
+      name: 'DefectDojo',
+      baseUrl: 'https://defectdojo.example.test',
+      test: '42',
+      token: 'dojo-token',
+    }),
+    requests = [];
+  let closed = false;
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, method: options.method, body: options.body && JSON.parse(options.body) });
+    if (options.method === 'PATCH') closed = true;
+    return Response.json({
+      id: 12,
+      test: 42,
+      title: 'A finding',
+      active: !closed,
+      false_p: closed,
+    });
+  };
+  const after = await trackers.closeIssue(connection, 'DOJO-12', 'Review evidence', { fetchImpl });
+  assert.equal(after.state, 'False positive');
+  assert.deepEqual(
+    requests.map(item => [item.method, item.url, item.body]),
+    [
+      ['GET', 'https://defectdojo.example.test/api/v2/findings/12/', undefined],
+      [
+        'POST',
+        'https://defectdojo.example.test/api/v2/findings/12/notes/',
+        { entry: 'Review evidence', private: false },
+      ],
+      [
+        'PATCH',
+        'https://defectdojo.example.test/api/v2/findings/12/',
+        { false_p: true, active: false, verified: false },
+      ],
+      ['GET', 'https://defectdojo.example.test/api/v2/findings/12/', undefined],
+    ],
+  );
+});
+
 test('create is serialized and idempotent; proof gates closure and upstream state is read back', async t => {
   const provider = githubProvider(),
     fixture = await createFixture(t, { integrations: provider });
@@ -280,10 +325,12 @@ test('create is serialized and idempotent; proof gates closure and upstream stat
     results.map(item => item.status),
     [200, 200],
   );
-  assert.equal(
-    provider.requests.filter(item => item.method === 'POST' && item.url.endsWith('/issues')).length,
-    1,
+  const posts = provider.requests.filter(
+    item => item.method === 'POST' && item.url.endsWith('/issues'),
   );
+  assert.equal(posts.length, 1);
+  // The report finding's HIGH severity is passed on as a label, not only as a body line.
+  assert.deepEqual(posts[0].body.labels, ['threatlint', 'severity:high']);
   const row = results[0].body.finding;
   assert.equal(
     (await fixture.call(`/findings/${row.id}/close`, { reportId: 'fp-report', findingId: 'F-001' }))
@@ -417,13 +464,13 @@ test('ticket destinations cannot move after linking or uncertain creation; unres
   assert.equal(store.connection(saved.id).token, 'rotated-secret');
 });
 
-test('explicit create POST rejection can retry after correction; successful POST with readback rejection cannot repeat', async t => {
+test('explicit create POST rejection (a 429 kept as 429) can retry after correction; successful POST with readback rejection cannot repeat', async t => {
   const provider = githubProvider();
-  let rejectPost = true,
+  let rejectPost = 429,
     rejectRead = false;
   const fetchImpl = async (url, options) => {
     if (url.endsWith('/issues') && options.method === 'POST' && rejectPost)
-      return new Response('secret upstream data', { status: 403 });
+      return new Response('secret upstream data', { status: rejectPost });
     if (url.endsWith('/issues/7') && options.method === 'GET' && rejectRead)
       return new Response('secret upstream data', { status: 403 });
     return provider.fetchImpl(url, options);
@@ -431,6 +478,11 @@ test('explicit create POST rejection can retry after correction; successful POST
   const fixture = await createFixture(t, { integrations: { fetchImpl } });
   const connectionId = (await fixture.call('/connections', github)).body.connection.id;
   const create = { connectionId, reportId: 'source-report', findingId: 'F-001' };
+  // A provider rate limit stays a 429 (a bulk push stops on it); a 403 is the auth refusal.
+  const limited = await fixture.call('/findings/create', create);
+  assert.equal(limited.status, 429);
+  assert.match(limited.body.error, /rate limit/);
+  rejectPost = 403;
   assert.equal((await fixture.call('/findings/create', create)).status, 403);
   rejectPost = false;
   rejectRead = true;

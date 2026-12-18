@@ -48,8 +48,8 @@ async function capture(options = {}) {
 describe('Feature: the scan-import triage system prompt', () => {
   it('Scenario: Given a configured model, when an import is triaged, then the system prompt is the Finding Review prompt followed by the scan-import addendum, byte for byte', async () => {
     const [request] = await capture();
-    assert.equal(request.systemPrompt, AGENTS['appsec-fp-reviewer'].systemPrompt + ADDENDUM);
-    assert.equal(request.agentId, 'appsec-fp-reviewer');
+    assert.equal(request.systemPrompt, AGENTS['appsec-findings-reviewer'].systemPrompt + ADDENDUM);
+    assert.equal(request.agentId, 'appsec-findings-reviewer');
     assert.equal(request.purpose, 'review');
   });
 });

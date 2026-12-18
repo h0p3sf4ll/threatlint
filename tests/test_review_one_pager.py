@@ -1024,7 +1024,7 @@ def test_given_a_specialist_review_when_built_then_the_pdf_is_one_page_with_its_
 # Every agent's one-page summary is a decision: the whole review (by its kind) or its top finding.
 # A new agent fails here until it is put in AGENTS or given a reason below.
 TOP_FINDING_PAGE = {
-    "appsec-fp-reviewer": "a Finding Review: each finding has its own page",
+    "appsec-findings-reviewer": "a Finding Review: each finding has its own page",
     "appsec-security-test-planner": "its ST-NNN items are test cases, not findings",
     "appsec-compliance-checker": "a control mapping has no stated risk level or roadmap",
     "appsec-threat-delta": "a change report: New/Resolved/Regressed, not a risk level",

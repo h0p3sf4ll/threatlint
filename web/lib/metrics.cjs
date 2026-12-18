@@ -14,6 +14,7 @@
  */
 
 const { findingType } = require('./finding-types.cjs');
+const { canonicalAgentId } = require('./agents.cjs');
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
@@ -52,12 +53,14 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
   for (const session of sessions.values()) {
     const workspace = session.repoPath.split(/[\\/]/).filter(Boolean).at(-1) || session.repoPath;
     for (const report of session.reports) {
-      const agent = agents[report.agentId];
+      // A stored report may name a retired agent id; facts carry the current one.
+      const agentId = canonicalAgentId(report.agentId);
+      const agent = agents[agentId];
       const base = {
         source: 'report',
         reportId: report.id,
-        agentId: report.agentId,
-        agentLabel: agent?.label || report.label || report.agentId,
+        agentId,
+        agentLabel: agent?.label || report.label || agentId,
         category: agent?.category || 'Analysis',
         sessionId: session.id,
         workspace,
@@ -128,7 +131,14 @@ function matches(fact, filters = {}) {
       continue;
     }
     const actual = key === 'agent' ? fact.agentId : fact[key];
-    if (Array.isArray(value) ? !value.includes(actual) : actual !== value) return false;
+    // A saved dashboard may filter on a retired agent id.
+    const wanted =
+      key !== 'agent'
+        ? value
+        : Array.isArray(value)
+          ? value.map(canonicalAgentId)
+          : canonicalAgentId(value);
+    if (Array.isArray(wanted) ? !wanted.includes(actual) : actual !== wanted) return false;
   }
   return true;
 }

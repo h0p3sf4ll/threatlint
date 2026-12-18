@@ -57,7 +57,7 @@
       "description": "Examine identity lifecycles, sessions, tokens, recovery, and authorization.",
       "deliverable": "Identity-boundary findings and framework-specific remediation guidance."
     },
-    "appsec-fp-reviewer": {
+    "appsec-findings-reviewer": {
       "label": "Findings triage",
       "category": "Analysis",
       "initials": "FR",
@@ -175,6 +175,13 @@
       "initials": "SA",
       "description": "Assess where each security control is enforced and reach an architecture decision backed by the code.",
       "deliverable": "Architecture decision, control-domain assessment, design findings with proposed changes, and acceptance criteria."
+    },
+    "appsec-vulnerability-scanner": {
+      "label": "Vulnerability scan",
+      "category": "Exposure",
+      "initials": "VS",
+      "description": "Scan the repository in one pass for code vulnerabilities and hardcoded secrets, weigh verified compensating controls, and chain the findings.",
+      "deliverable": "VS findings rated inherent and residual, secrets to rotate, evidence-gated chain findings, and NOT RUN regression tests."
     }
   }
 }

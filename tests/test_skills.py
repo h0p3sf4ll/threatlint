@@ -14,11 +14,15 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from threatlint.cli import _MODE_TO_AGENT, cmd_install, cmd_list, cmd_uninstall
 from threatlint.skills import (
+    AGENT_ALIASES,
     DATA,
     SKILLS,
     agent_prompt,
+    canonical_agent_id,
+    contract_context,
     findings_context,
     markdown_body,
+    skill_context,
     skill_map,
 )
 
@@ -40,6 +44,14 @@ SPECIALISTS = {
     "detect-xshell": ("appsec-xshell-detector", ["threatlint-xshell-detection"]),
     "chain-findings": ("appsec-chain-analyst", ["threatlint-finding-chaining"]),
     "architecture-review": ("appsec-architecture-reviewer", ["threatlint-architecture-review"]),
+    "vulnerability-scan": (
+        "appsec-vulnerability-scanner",
+        [
+            "threatlint-secrets-triage",
+            "threatlint-finding-chaining",
+            "threatlint-vulnerability-scanning",
+        ],
+    ),
 }
 
 
@@ -134,7 +146,7 @@ def test_native_specialist_commands_route_without_granting_runtime_actions(mode)
 
 
 def test_fp_report_requires_actionable_engineering_details():
-    prompt = agent_prompt("appsec-fp-reviewer")
+    prompt = agent_prompt("appsec-findings-reviewer")
     for section in (
         "EXECUTIVE SUMMARY",
         "DETAILED FINDINGS",
@@ -157,7 +169,19 @@ def test_fp_report_requires_actionable_engineering_details():
         assert section in prompt
     assert "do not dismiss a finding merely" in prompt.lower()
     assert "no tp suppression" not in prompt.lower()
-    assert _MODE_TO_AGENT["fp-review"] == "appsec-fp-reviewer"
+    assert _MODE_TO_AGENT["fp-review"] == "appsec-findings-reviewer"
+
+
+@pytest.mark.parametrize(
+    "lookup", [canonical_agent_id, agent_prompt, skill_context, contract_context]
+)
+@pytest.mark.parametrize(("retired", "current"), sorted(AGENT_ALIASES.items()))
+def test_given_a_retired_agent_id_when_looked_up_then_it_reads_as_the_current_agent(
+    lookup, retired, current
+):
+    assert current in skill_map() and retired not in skill_map()
+    assert lookup(retired) == lookup(current)
+    assert retired not in str(lookup(retired))
 
 
 @pytest.mark.parametrize("copilot", [False, True])
@@ -184,7 +208,7 @@ def test_install_full_skills_and_preserve_custom_content_on_uninstall(tmp_path, 
 def test_lmstudio_agents_have_self_contained_skill_content(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert cmd_install(installer_args(tmp_path, lmstudio=True)) == 0
-    installed = (tmp_path / ".lmstudio/agents/appsec-fp-reviewer/SKILL.md").read_text(
+    installed = (tmp_path / ".lmstudio/agents/appsec-findings-reviewer/SKILL.md").read_text(
         encoding="utf-8"
     )
     assert "Coverage-preserving Semgrep proposals" in installed
@@ -364,7 +388,7 @@ def test_given_each_mode_when_the_snapshot_runner_composes_with_and_without_the_
     without = {mode: snapshot_runner.required_workflows(mode) for mode in modes}
     monkeypatch.undo()
 
-    assert len(modes) == 25
+    assert len(modes) == 26
     for mode, agent in modes.items():
         assert with_package[mode] == agent_prompt(agent), mode
         assert without[mode] == with_package[mode], mode

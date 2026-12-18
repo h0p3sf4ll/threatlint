@@ -370,7 +370,7 @@ async function startPdfConversion(t) {
   const store = createStore(temporary(t, 'threatlint-module-path-store-'));
   const sessionId = store.create(store.directory);
   await createReportWriter(store).save(
-    'appsec-fp-reviewer',
+    'appsec-findings-reviewer',
     '# Finding Review\n\nSynthetic.\n',
     sessionId,
   );

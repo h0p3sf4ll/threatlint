@@ -21,7 +21,7 @@ because that decides where a verdict belongs and what Threatlint may change.
 | --- | --- | --- | --- |
 | **Findings management** | A system of record that aggregates findings from many scanners and tracks their status. It does not scan code. | On the platform's finding: report attached, note, status. If the original scanner was Semgrep, Semgrep triage and rule tuning follow. | [DefectDojo](defectdojo.md) (`threatlint dojo`) |
 | **Scanning tool** | A tool that analyzes code itself and owns the issues it raises. | Through the tool's own issue workflow: comment, then its false-positive / confirm transition. | [SonarQube / SonarCloud](sonarqube.md) (`threatlint sonar`, including `sonar tune` rule tuning). SARIF imports: [CodeSonar](codesonar.md), [Datadog SAIST](datadog-saist.md) |
-| **Secret validation** | A provider check that reports whether a detected credential is live. | Evidence for the FP reviewer (`VALID` / `INVALID` / `UNVERIFIED`), never the secret itself. | None. Validators come from plugins. |
+| **Secret validation** | A provider check that reports whether a detected credential is live. | Evidence for the findings reviewer (`VALID` / `INVALID` / `UNVERIFIED`), never the secret itself. | None. Validators come from plugins. |
 
 The types are independent. Each has its own base class and package under
 [`src/threatlint/integrations/`](../../src/threatlint/integrations/), and none imports another.
@@ -50,9 +50,9 @@ How the types differ: `resolve` on a findings-management platform requires `--pd
 attached before any status change; `--docx` still works as an alias) and accepts the Semgrep options. On a scanning tool `--pdf` is
 optional and `--report-url` names where the full report lives.
 
-## Secret validation and the FP reviewer
+## Secret validation and the findings reviewer
 
-When a secrets finding is triaged, the FP reviewer uses validation evidence if a configured validator
+When a secrets finding is triaged, the findings reviewer uses validation evidence if a configured validator
 produced it:
 
 - **VALID**: the provider accepted the credential. The reviewer treats it as a live credential.

@@ -237,7 +237,7 @@ async function startWorker() {
     const { store, generateReport } = harness.workbench;
     const avitSession = store.create(path.join(harness.root, 'avit-checkout'), true);
     store.sessions.get(avitSession).provenance = { repository: 'contoso/web', avit: AVIT };
-    const avit = await generateReport('appsec-fp-reviewer', AVIT_REVIEW, avitSession);
+    const avit = await generateReport('appsec-findings-reviewer', AVIT_REVIEW, avitSession);
 
     return {
       harness,
@@ -332,7 +332,7 @@ const REPORT_QUERIES = [
   '',
   'q=payments',
   'source=scan-import',
-  'agent=appsec-fp-reviewer',
+  'agent=appsec-findings-reviewer',
   'mine=1',
 ];
 const FINDING_QUERIES = [

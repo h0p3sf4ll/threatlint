@@ -23,7 +23,7 @@
     setAttachment,
     choosePipeline,
     publishContext,
-    FP_REVIEWER,
+    FINDINGS_REVIEWER,
     tuneSourceScanner,
     openFalsePositiveActions,
   } = shell;
@@ -81,6 +81,7 @@
     'appsec-runtime-reviewer',
     'appsec-secrets-scanner',
     'appsec-secure-codegen-reviewer',
+    'appsec-vulnerability-scanner',
     'appsec-xshell-detector',
   ]);
   // A review with no finding has a page only when it says it found nothing material: the same
@@ -1354,7 +1355,7 @@
     }
     $('report-ask').hidden = !!report.example || !report.id || !workable(report);
     $('report-attach-review').hidden =
-      !!report.example || !report.id || report.agentId !== FP_REVIEWER || !workable(report);
+      !!report.example || !report.id || report.agentId !== FINDINGS_REVIEWER || !workable(report);
     $('download-pdf').textContent = !report.pdfUrl && report.docxUrl ? '↓ Word' : '↓ PDF';
     $('download-onepager').title = onePagerTitle(report);
     for (const [id, url] of [
@@ -1437,6 +1438,31 @@
     $('finding-filters').classList.toggle('hidden', full);
     document.querySelector('.report-reader-body').scrollTop = 0;
   }
+  let pushButton = null;
+  /**
+   * The reader's one "Push findings…" button, made on first use beside Resolve selected. It hands
+   * the reader's selection, else every finding of the report, to Management's push dialog, where
+   * the user can change the findings and chooses the tracker.
+   */
+  function pushControl() {
+    if (pushButton) return pushButton;
+    pushButton = button('Push findings…', 'button secondary small-button', () => {
+      $('report-dialog').close();
+      document.dispatchEvent(
+        new CustomEvent('threatlint:ticket-push', {
+          detail: {
+            reportId: state.report.id,
+            sessionId: state.report.sessionId || state.session?.id,
+            findingIds: state.reportSelections?.length
+              ? [...state.reportSelections]
+              : (state.report.findings || []).map(finding => finding.id),
+          },
+        }),
+      );
+    });
+    $('finding-filters').insertBefore(pushButton, $('report-resolve-selected'));
+    return pushButton;
+  }
   /** Lists the open report's findings as the reader's filters allow; returns the focused card. */
   function renderFindings() {
     const severity = $('severity-filter').value,
@@ -1461,6 +1487,11 @@
     $('report-resolve-selected').disabled = !state.reportSelections?.length;
     $('report-resolve-selected').textContent =
       `Resolve selected (${state.reportSelections?.length || 0})`;
+    pushControl().hidden = !(
+      own &&
+      state.report.findings?.length &&
+      profile?.permissions?.manageFindings !== false
+    );
     for (const finding of findings) {
       const card = el('article', 'finding-card');
       if (target && finding.id === target && !focused) {
@@ -1518,7 +1549,7 @@
                 name: `${finding.id}-finding.md`,
                 content: `# Finding to review\n\nSource report: ${report.id}\n\n## [${finding.id}] ${finding.title}\n${finding.body}`,
               });
-              choosePipeline([FP_REVIEWER], '');
+              choosePipeline([FINDINGS_REVIEWER], '');
               $('report-dialog').close();
               showView('workbench');
               toast('Finding attached for triage. Review the context and start when ready.');
@@ -1526,7 +1557,11 @@
             void prepare().catch(error => toast(error.message, true));
           }),
         );
-      if (own && state.report.agentId === FP_REVIEWER && finding.disposition === 'FALSE POSITIVE') {
+      if (
+        own &&
+        state.report.agentId === FINDINGS_REVIEWER &&
+        finding.disposition === 'FALSE POSITIVE'
+      ) {
         const origin =
           /\*\*Scanner origin\*\*:\s*(.+)/i.exec(finding.body)?.[1]?.toLowerCase() ||
           (state.report.source?.tool === 'sonar'

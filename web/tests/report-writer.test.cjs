@@ -36,8 +36,16 @@ describe('Report conversion boundary', () => {
         }),
     );
     t.mock.method(Date, 'now', () => 123456789);
-    const first = writer.save('appsec-fp-reviewer', '# First\nNo material findings.', sessionId);
-    const second = writer.save('appsec-fp-reviewer', '# Second\nNo material findings.', sessionId);
+    const first = writer.save(
+      'appsec-findings-reviewer',
+      '# First\nNo material findings.',
+      sessionId,
+    );
+    const second = writer.save(
+      'appsec-findings-reviewer',
+      '# Second\nNo material findings.',
+      sessionId,
+    );
     assert.equal(gates.length, 2);
     gates[1]();
     gates[0]();
@@ -96,6 +104,23 @@ describe('Saved report deletion', () => {
     assert.equal(writer.find(report.id), null);
     assert.equal(fs.existsSync(report.mdPath), false);
     assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep this file');
+  });
+
+  it('removes the files of a report saved under a retired agent id, by their stored names', async t => {
+    const { writer, sessionId } = fixture(t, convertToPdf);
+    const report = await writer.save('appsec-findings-reviewer', markdown, sessionId);
+    // As saved before the rename: the stored id and the file names on disk are the retired ones.
+    for (const key of ['mdPath', 'pdfPath']) {
+      const legacy = report[key].replace('appsec-findings-reviewer-', 'appsec-fp-reviewer-');
+      fs.renameSync(report[key], legacy);
+      report[key] = legacy;
+    }
+    report.agentId = 'appsec-fp-reviewer';
+
+    assert.equal(writer.remove(report), true);
+    assert.equal(writer.find(report.id), null);
+    assert.equal(fs.existsSync(report.mdPath), false);
+    assert.equal(fs.existsSync(report.pdfPath), false);
   });
 
   it('restores the report and both files if saving the history fails', async t => {

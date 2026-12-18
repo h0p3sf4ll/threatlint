@@ -52,8 +52,9 @@
       [
         'delivery',
         'Delivery & infrastructure',
-        'Review dependencies, exposed credentials, infrastructure, and build pipelines.',
+        'Scan for vulnerabilities and review dependencies, exposed credentials, infrastructure, and build pipelines.',
         [
+          'vulnerability-scanner',
           'dependency-auditor',
           'xshell-detector',
           'secrets-scanner',

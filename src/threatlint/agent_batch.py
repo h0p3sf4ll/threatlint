@@ -23,6 +23,9 @@ from .tls import child_pythonpath as _child_pythonpath
 
 MAX_TARGET_BYTES = 256_000
 CHILD_TIMEOUT_SECONDS = 7200
+# Source-evidence modes kept whole: runtime evidence, and a scan that chains across the repository
+# (web/lib/review-scopes.cjs keeps their agents in one scope).
+_WHOLE_MODES = frozenset({"runtime-review", "vulnerability-scan"})
 
 
 def load_targets(args) -> list[str]:
@@ -33,7 +36,7 @@ def load_targets(args) -> list[str]:
     if isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= 64:
         raise ValueError("--max-model-runs must be an integer from 1 to 64")
     agent = _MODE_TO_AGENT[args.mode]
-    if agent_contracts()[agent]["evidenceMode"] != "source" or args.mode == "runtime-review":
+    if agent_contracts()[agent]["evidenceMode"] != "source" or args.mode in _WHOLE_MODES:
         raise ValueError(
             "Parallel target lists require a source-review role; shared findings and runtime evidence stay together"
         )

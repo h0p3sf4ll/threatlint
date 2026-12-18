@@ -353,7 +353,10 @@ def mode_agents():
     """appsec_api.py's mode table, which is what the runner resolves an agent ID against."""
     text = (ROOT / ".github" / "scripts" / "appsec_api.py").read_text(encoding="utf-8")
     # Either quote style: the table reads the same whichever one the formatter settles on.
-    return dict(re.findall(r"""['"]([a-z][a-z-]+)['"]:\s*['"](appsec-[a-z0-9-]+)['"]""", text))
+    # A key that is itself an agent id is a retired id in _AGENT_ALIASES, not a mode.
+    return dict(
+        re.findall(r"""['"](?!appsec-)([a-z][a-z-]+)['"]:\s*['"](appsec-[a-z0-9-]+)['"]""", text)
+    )
 
 
 @cache
@@ -1797,8 +1800,8 @@ MUTATIONS = [
     (
         "azure-steps",
         "script-root",
-        'mode="$(python3 -I - "$TL_ROOT/',
-        'mode="$(python3 - "$TL_ROOT/',
+        'resolved="$(python3 -I - "$TL_ROOT/',
+        'resolved="$(python3 - "$TL_ROOT/',
         [STDIN_PROBLEM],
     ),
     (

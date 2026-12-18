@@ -21,8 +21,8 @@ const {
   settle,
 } = require('./helpers/dom.cjs');
 
-/** Served elsewhere: the findings triage view runs the FP reviewer. */
-const EXCLUDED = ['appsec-fp-reviewer'];
+/** Served elsewhere: the findings triage view runs the findings reviewer. */
+const EXCLUDED = ['appsec-findings-reviewer'];
 const VIEWS = ['view-designreviews', 'view-specialistreviews'];
 
 function textOf(node) {

@@ -1,6 +1,6 @@
 ---
 name: appsec-runtime-reviewer
-description: "Use for read-only runtime security review: correlate authorized captures with source, distinguish header/status observations from verified vulnerabilities, and assess authentication state, deployment drift, and validation evidence."
+description: "Use for read-only runtime security review: correlate authorized captures with source and supplied supporting documentation, distinguish header/status observations from verified vulnerabilities, and assess authentication state, deployment drift, and validation evidence."
 ---
 
 Read and apply the [complete appsec-runtime-reviewer protocol](../../../src/threatlint/data/agents/appsec-runtime-reviewer.md). Use the Markdown body as the agent instructions; Claude-specific frontmatter fields do not configure Codex.

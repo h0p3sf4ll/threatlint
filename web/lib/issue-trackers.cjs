@@ -10,7 +10,7 @@
  */
 const { HttpError } = require('./http.cjs');
 const { contextFor } = require('./trackers/transport.cjs');
-const { ORGANIZATION, text, input } = require('./trackers/shared.cjs');
+const { ORGANIZATION, SEVERITY_LEVELS, text, input } = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
 const { PROVIDERS, adapterById, adapterFor, isPullOnly, descriptorFor } = registry;
@@ -54,15 +54,22 @@ function validateConnection(raw, previous = null) {
   adapter.validate(value);
   return value;
 }
+/**
+ * The transport context for one operation. options carries the test seams (fetchImpl, lookup) and
+ * allowPrivateHosts, the caller's decision whether a self-hosted tracker may be on a private network.
+ */
+function contextOf(adapter, connection, { fetchImpl, lookup, allowPrivateHosts } = {}) {
+  return contextFor(adapter, connection, fetchImpl, { lookup, allowPrivate: allowPrivateHosts });
+}
 function externalId(connection, value) {
   return adapterFor(connection, 'externalId').externalId(connection, value);
 }
-async function getIssue(connection, id, { fetchImpl } = {}) {
+async function getIssue(connection, id, options = {}) {
   const adapter = adapterFor(connection, 'getIssue');
   const expected = adapter.externalId(connection, id),
     issue = adapter.normalize(
       connection,
-      await contextFor(adapter, connection, fetchImpl).request(
+      await contextOf(adapter, connection, options).request(
         adapter.issueSuffix(connection, expected),
       ),
     );
@@ -70,19 +77,38 @@ async function getIssue(connection, id, { fetchImpl } = {}) {
     throw new HttpError('Provider returned an unexpected ticket identity', 502);
   return issue;
 }
-async function testConnection(connection, { fetchImpl } = {}) {
+async function testConnection(connection, options = {}) {
   const adapter = adapterFor(connection, 'testConnection');
-  await contextFor(adapter, connection, fetchImpl).request(adapter.probeSuffix(connection));
+  await contextOf(adapter, connection, options).request(adapter.probeSuffix(connection));
   return { ok: true };
 }
-async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
+/** The finding's Threatlint severity as one of SEVERITY_LEVELS, or 'UNSPECIFIED'. */
+function findingSeverity(value) {
+  const level = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return SEVERITY_LEVELS.includes(level) ? level : 'UNSPECIFIED';
+}
+async function createIssue(connection, finding, options = {}) {
   const adapter = adapterFor(connection, 'createIssue');
+  const ctx = contextOf(adapter, connection, options);
   const title = text(`[ThreatLint] ${finding.title}`, 250),
     body = finding.body;
-  let response;
+  let prepared, response;
   try {
-    const { suffix, options } = adapter.createRequest(connection, title, body);
-    response = await contextFor(adapter, connection, fetchImpl).request(suffix, options);
+    if (adapter.prepareCreate) prepared = await adapter.prepareCreate(ctx, connection);
+  } catch (error) {
+    // Nothing was posted yet, so a failed read before the create is always safe to retry.
+    error.safeToRetry = true;
+    throw error;
+  }
+  try {
+    const { suffix, options } = adapter.createRequest(
+      connection,
+      title,
+      body,
+      findingSeverity(finding.severity),
+      prepared,
+    );
+    response = await ctx.request(suffix, options);
   } catch (error) {
     // An explicit client rejection of the POST did not create a ticket. Readback errors below remain uncertain.
     if ([400, 401, 403, 404, 405, 409, 422, 429].includes(error.upstreamStatus))
@@ -90,18 +116,18 @@ async function createIssue(connection, finding, { fetchImpl, onCreated } = {}) {
     throw error;
   }
   const id = adapter.externalId(connection, adapter.createdId(response));
-  if (onCreated) await onCreated(id);
-  return getIssue(connection, id, { fetchImpl });
+  if (options.onCreated) await options.onCreated(id);
+  return getIssue(connection, id, options);
 }
-async function closeIssue(connection, id, note, { fetchImpl, onClosed } = {}) {
+async function closeIssue(connection, id, note, options = {}) {
   const adapter = adapterFor(connection, 'closeIssue');
-  const before = await getIssue(connection, id, { fetchImpl });
+  const before = await getIssue(connection, id, options);
   if (before.closed) return { ...before, alreadyClosed: true };
-  await adapter.close(contextFor(adapter, connection, fetchImpl), connection, id, note, before);
+  await adapter.close(contextOf(adapter, connection, options), connection, id, note, before);
   // Record only an acknowledged closing mutation. A failed or merely attempted request cannot
   // justify reclassifying a ticket that a later read finds closed by somebody else.
-  if (onClosed) await onClosed();
-  const after = await getIssue(connection, id, { fetchImpl });
+  if (options.onClosed) await options.onClosed();
+  const after = await getIssue(connection, id, options);
   if (!after.closed)
     throw new HttpError(
       'The provider did not confirm closure. Check its workflow or approval rules.',
@@ -125,12 +151,10 @@ function pullFilters(connection, raw = {}) {
   return { state, ...adapter.pullScope(connection, raw) };
 }
 /** One read-only page. All URLs are constructed from the saved scope, never a provider-supplied URL. */
-async function pullIssues(
-  connection,
-  { filters, position = null, fetchImpl, signal, serviceNowPage } = {},
-) {
+async function pullIssues(connection, options = {}) {
+  const { filters, position = null, signal, serviceNowPage } = options;
   const adapter = adapterFor(connection, 'pullIssues');
-  return adapter.pullPage(contextFor(adapter, connection, fetchImpl), connection, {
+  return adapter.pullPage(contextOf(adapter, connection, options), connection, {
     filters,
     selected: adapter.ownFilters ? undefined : pullFilters(connection, filters),
     position,

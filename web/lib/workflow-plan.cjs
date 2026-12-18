@@ -1,8 +1,43 @@
 'use strict';
 
-const { AGENTS } = require('./agents.cjs');
+const { AGENTS, canonicalAgentId } = require('./agents.cjs');
 const { positiveLimit, checkAbort } = require('./concurrency.cjs');
 const { HttpError } = require('./http.cjs');
+
+/** A map keyed by agent id with each key (and, with `mapValue`, each value) mapped to its current id. */
+function canonicalKeys(map, mapValue = value => value) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return map;
+  const out = {};
+  for (const [id, value] of Object.entries(map)) {
+    const canonical = canonicalAgentId(id);
+    // An old and a new key for one agent stay apart, so buildPlan rejects the request.
+    const key = Object.hasOwn(map, canonical) && canonical !== id ? id : canonical;
+    out[key] = mapValue(value);
+  }
+  return out;
+}
+
+/**
+ * A run request with each retired agent id (AGENT_ALIASES) in `agentIds` and `execution` mapped to
+ * its current id, so validation, the plan and the run record only see current ids. A copy; any
+ * other field is left for validation.
+ */
+function canonicalRequest(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return message;
+  const copy = { ...message };
+  if (Array.isArray(message.agentIds)) copy.agentIds = message.agentIds.map(canonicalAgentId);
+  const execution = message.execution;
+  if (execution && typeof execution === 'object' && !Array.isArray(execution)) {
+    copy.execution = { ...execution };
+    if (Object.hasOwn(execution, 'roleWorkerCounts'))
+      copy.execution.roleWorkerCounts = canonicalKeys(execution.roleWorkerCounts);
+    if (Object.hasOwn(execution, 'dependencies'))
+      copy.execution.dependencies = canonicalKeys(execution.dependencies, value =>
+        Array.isArray(value) ? value.map(canonicalAgentId) : value,
+      );
+  }
+  return copy;
+}
 
 /** Build and validate the whole graph before any provider or integration call. */
 function buildPlan(agentIds, execution = {}) {
@@ -157,4 +192,4 @@ async function executePlan(
   return { status: signal?.aborted ? 'cancelled' : failed ? 'error' : 'complete', states, results };
 }
 
-module.exports = { buildPlan, executePlan };
+module.exports = { buildPlan, executePlan, canonicalRequest };

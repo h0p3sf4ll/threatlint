@@ -14,10 +14,16 @@
  *                         CURSOR_SCOPE_FIELDS and DESTINATION_FIELDS lists of integration-management.cjs
  *                         and, when the adapter's rows hold a saved token, in TOKEN_BINDING_FIELDS too
  *                         (tests/tracker-registry.test.cjs checks it).
- *   hosts                 { family, allows(url) }: the static, literal host policy. The transport checks
- *                         every request URL against it. Families (atlassian, github, azure, servicenow)
- *                         never accept each other's hosts; two adapters share a family only when they
- *                         share a credential host.
+ *   hosts                 { family, allows(url, connection), selfHosted? }: the literal host policy. The
+ *                         transport checks every request URL against it, with the connection the request
+ *                         is for.
+ *                         A cloud family's policy is static and ignores the connection; a self-hosted
+ *                         tracker (defectdojo) allows only its own saved https origin and context path,
+ *                         and nothing without a connection. Families (atlassian, github, azure,
+ *                         servicenow, defectdojo) never accept each other's hosts; two adapters share a
+ *                         family only when they share a credential host.
+ *                         selfHosted: true (defectdojo) also puts every address its host resolves to
+ *                         through the transport's address rule (./transport.cjs).
  *   operations            The literal list of facade operations it supports; anything else is refused
  *                         with 'Choose a supported issue source'.
  *   refusals?             { operation: message } answered with 409 before any request (pull-only sources).
@@ -33,6 +39,10 @@
  *   probeSuffix(c)        The testConnection request.
  *   externalId, issueSuffix, normalize, createRequest, createdId, close, pullScope, pullPage,
  *   reviewReference       Ticket operations; normalize keeps text() clipping so ticket text stays data.
+ *                         createRequest(c, title, body, severity, prepared) is synchronous; severity is
+ *                         a SEVERITY_LEVELS value of ./shared.cjs or 'UNSPECIFIED'.
+ *   prepareCreate?(ctx, c) An async read before a create (DefectDojo reads its test's type); its result is
+ *                         createRequest's prepared. A failure there creates nothing, so it is safe to retry.
  * Adapters never call fetch, read files or settings, or see another connection: they get ctx.request,
  * bound to their own connection, URL builder and host policy.
  */
@@ -47,6 +57,7 @@ const ADAPTERS = Object.freeze(
     'github-issues': require('./github-issues.cjs'),
     github: scmProbes.github,
     'azure-devops': scmProbes.azureDevops,
+    defectdojo: require('./defectdojo.cjs'),
   }),
 );
 const PROVIDERS = Object.freeze(Object.values(ADAPTERS).map(adapter => adapter.descriptor));

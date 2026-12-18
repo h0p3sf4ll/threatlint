@@ -7,7 +7,8 @@
  * this module holds what Node needs itself: the saved connection (~/.threatlint/defectdojo.json and sonarqube.json,
  * mode 0600, shared with `threatlint dojo|sonar login`), URL validation, reference parsing, the token check, and the
  * write-back used when an imported scan report is posted (attach/note/status for DefectDojo, comment/transition for
- * SonarQube). Tokens are never returned to the page and every request refuses redirects.
+ * SonarQube), and the DefectDojo findings a Workbench review triages as issue tracker tickets. Tokens are never
+ * returned to the page and every request refuses redirects.
  */
 
 const fs = require('node:fs');
@@ -18,6 +19,7 @@ const { HttpError } = require('./http.cjs');
 const { CLOSING_COMMENT, TRUE_POSITIVE_COMMENT } = require('./servicenow.cjs');
 
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
+const { redactText } = require('./scan-import/redaction.cjs');
 
 const HTTP_TIMEOUT_MS = 30_000;
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -237,6 +239,119 @@ function mentions(text, reference) {
   ).test(String(text || ''));
 }
 
+// ── Findings for a Workbench review ─────────────────────────────────────────
+
+const DOJO_SEVERITIES = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
+const dojoText = value =>
+  typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+
+/**
+ * An engagement's repository URI without userinfo, query or fragment, where a clone credential often sits;
+ * the rest is redacted like the finding text. A value that is not a URL (git@host:path) is redacted only.
+ */
+function dojoRepository(value) {
+  const raw = dojoText(value);
+  try {
+    const url = new URL(raw);
+    url.username = url.password = url.search = url.hash = '';
+    return redactText(url.href);
+  } catch {
+    return redactText(raw);
+  }
+}
+
+/** A DefectDojo finding as a review item: the shape ticket-ingestion.cjs gives issue tracker tickets. */
+function dojoItem(row, test, engagement) {
+  const id = `DOJO-${row.id}`;
+  const severity = dojoText(row.severity).toUpperCase().replace('INFORMATIONAL', 'INFO');
+  const line = Number(row.line || row.sast_source_line);
+  const filePath = dojoText(row.file_path) || dojoText(row.sast_source_file_path);
+  const cwe = Number.isSafeInteger(row.cwe) && row.cwe > 0 ? `CWE-${row.cwe}` : '';
+  const vulnerabilityIds = (Array.isArray(row.vulnerability_ids) ? row.vulnerability_ids : [])
+    .map(entry => dojoText(entry?.vulnerability_id))
+    .filter(Boolean);
+  const context = {
+    test: dojoText(test.title) || dojoText(test.name),
+    testType: dojoText(test.test_type_name),
+    engagement: dojoText(engagement.name),
+    repository: dojoRepository(engagement.source_code_management_uri),
+    branch: dojoText(test.branch_tag) || dojoText(engagement.branch_tag),
+    commit: dojoText(test.commit_hash) || dojoText(engagement.commit_hash),
+  };
+  return {
+    id,
+    title: redactText(dojoText(row.title) || id).slice(0, 300),
+    description: redactText(dojoText(row.description)).slice(0, 12000),
+    timestamp: dojoText(row.date) || dojoText(row.created),
+    severity: DOJO_SEVERITIES.has(severity) ? severity : 'UNSPECIFIED',
+    disposition:
+      row.false_p === true
+        ? 'FALSE POSITIVE'
+        : row.active === false || row.is_mitigated === true
+          ? 'REMEDIATED'
+          : 'OPEN',
+    workspace: context.repository || context.engagement || 'DefectDojo',
+    labels: (Array.isArray(row.tags) ? row.tags : []).map(dojoText).filter(Boolean).join(' '),
+    scanner: context.testType || 'unknown',
+    rule: dojoText(row.vuln_id_from_tool) || vulnerabilityIds.join(', ') || cwe || 'n/a',
+    hasEvidence: !!(filePath && Number.isInteger(line) && line > 0),
+    ...(filePath ? { file_path: filePath } : {}),
+    ...(Number.isInteger(line) && line > 0 ? { line } : {}),
+    ...(cwe ? { cwe } : {}),
+    ...Object.fromEntries(Object.entries(context).filter(([, value]) => value)),
+  };
+}
+
+/**
+ * DefectDojo findings by id from the saved connection, for a Workbench review ("Find signal in the noise"), with
+ * the test and engagement context (names, branch, commit, repository) the token can read, as `threatlint dojo
+ * fetch` adds it. A test or engagement that cannot be read is left out; a finding that cannot be read stops the
+ * fetch. Titles, descriptions and the repository URI are redacted, and the token is only ever sent to the saved host.
+ */
+async function fetchDojoFindings(references, { fetchImpl = fetch, signal } = {}) {
+  const conn = connection('dojo');
+  const headers = authHeaders('dojo', conn.token);
+  const get = route =>
+    requestJson(fetchImpl, 'dojo', `${conn.url}/api/v2/${route}/`, {
+      headers,
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT_MS)])
+        : AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    });
+  // Findings of one test share it and its engagement: each is read once.
+  const related = new Map();
+  const read = (kind, value) => {
+    if (value && typeof value === 'object') return value;
+    if (!Number.isSafeInteger(value) || value < 1) return {};
+    const key = `${kind}/${value}`;
+    if (!related.has(key))
+      related.set(
+        key,
+        get(key).then(
+          found => found || {},
+          () => ({}),
+        ),
+      );
+    return related.get(key);
+  };
+  const items = [];
+  for (const reference of parseReferences('dojo', references)) {
+    let row;
+    try {
+      row = await get(`findings/${Number(reference.slice(5))}`);
+    } catch (error) {
+      if ([403, 404].includes(error.upstreamStatus))
+        throw new HttpError(`${reference} was not found or is not readable with this token`, 404);
+      throw error;
+    }
+    if (!row || !Number.isSafeInteger(row.id) || row.id < 1)
+      throw new HttpError('DefectDojo returned a finding without a valid id', 502);
+    const test = await read('tests', row.test);
+    items.push(dojoItem(row, test, await read('engagements', test.engagement)));
+  }
+  return items;
+}
+
 // ── Write-back (scan-import posts) ──────────────────────────────────────────
 
 /**
@@ -443,6 +558,7 @@ module.exports = {
   validateToken,
   parseReferences,
   mentions,
+  fetchDojoFindings,
   resolveDojo,
   resolveSonar,
   sonarComment,

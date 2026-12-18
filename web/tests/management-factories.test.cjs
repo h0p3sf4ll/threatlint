@@ -185,6 +185,7 @@ describe('Feature: createManagement builds the page without side effects', () =>
       'threatlint:settings-section',
       'threatlint:context',
       'threatlint:ticket-create',
+      'threatlint:ticket-push',
     ]);
   });
 

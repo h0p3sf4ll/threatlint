@@ -85,16 +85,20 @@ steps:
       if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
         echo "##vso[task.logissue type=error]Threatlint was not found at threatlintPath. Add 'checkout: threatlint' with a matching path."; exit 1
       fi
-      mode="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
+      # A retired agent id maps to the id that replaced it; later steps read the mapped id from TL_AGENT.
+      resolved="$(python3 -I - "$TL_ROOT/.github/scripts" "$TL_AGENT" <<'PY'
       import importlib.util, sys
       spec = importlib.util.spec_from_file_location('appsec_api', f'{sys.argv[1]}/appsec_api.py')
       module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
       modes = {agent: mode for mode, agent in module._MODE_TO_AGENT.items()}
-      if sys.argv[2] not in modes:
+      agent = module._AGENT_ALIASES.get(sys.argv[2], sys.argv[2])
+      if agent not in modes:
           sys.exit(f'Unknown Threatlint agent: {sys.argv[2]}. Known: {", ".join(sorted(modes))}')
-      print(modes[sys.argv[2]])
+      print(modes[agent], agent)
       PY
       )"
+      mode="${resolved%% *}"
+      TL_AGENT="${resolved#* }"
       cd "$TL_SOURCE"
       head="$(git rev-parse HEAD)"
       base=""
@@ -104,6 +108,7 @@ steps:
         base="$(git merge-base HEAD "origin/$target_branch" 2>/dev/null || true)"
       fi
       [ -n "$base" ] || base="$(git rev-parse --quiet --verify HEAD~1 2>/dev/null || echo "$head")"
+      echo "##vso[task.setvariable variable=TL_AGENT]$TL_AGENT"
       echo "##vso[task.setvariable variable=TL_MODE]$mode"
       echo "##vso[task.setvariable variable=TL_BASE]$base"
       echo "##vso[task.setvariable variable=TL_HEAD]$head"
@@ -164,7 +169,7 @@ steps:
         commands: restricted  # Azure's restricted set of logging commands
       env:
         ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
-        TL_AGENT: ${{ parameters.agent }}
+        TL_AGENT: $(TL_AGENT)
         TL_MODEL: ${{ parameters.model }}
         TL_TARGET: ${{ parameters.target }}
         TL_FINDINGS: ${{ parameters.findingsFile }}
@@ -201,7 +206,7 @@ steps:
 
   # ─── Publish ───────────────────────────────────────────────────────────────
   - publish: $(TL_REPORT)
-    artifact: threatlint-${{ parameters.agent }}-$(System.JobAttempt)
+    artifact: threatlint-$(TL_AGENT)-$(System.JobAttempt)
     displayName: 'Threatlint: publish report'
     condition: and(always(), ne(variables['TL_REPORT'], ''))
     continueOnError: true
@@ -216,7 +221,7 @@ steps:
       displayName: 'Threatlint: convert report to SARIF'
       condition: always()
       env:
-        TL_AGENT: ${{ parameters.agent }}
+        TL_AGENT: $(TL_AGENT)
         TL_ROOT: ${{ parameters.threatlintPath }}
 
     # Artifact name CodeAnalysisLogs is what the SARIF SAST Scans Tab / Advanced Security read.
@@ -293,7 +298,7 @@ steps:
       continueOnError: true
       env:
         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-        TL_AGENT: ${{ parameters.agent }}
+        TL_AGENT: $(TL_AGENT)
         ${{ if eq(parameters.provider, 'claude') }}:
           ANTHROPIC_API_KEY: ${{ parameters.anthropicApiKey }}
         ${{ if ne(parameters.provider, 'claude') }}:

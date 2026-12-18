@@ -21,6 +21,7 @@
     "/workbench-false-positives.js": "text/javascript; charset=utf-8",
     "/workbench-reports.js": "text/javascript; charset=utf-8",
     "/workbench-review-sets.js": "text/javascript; charset=utf-8",
+    "/workbench-custom-workflows.js": "text/javascript; charset=utf-8",
     "/app.js": "text/javascript; charset=utf-8",
     "/operations-shared.js": "text/javascript; charset=utf-8",
     "/sources-page.js": "text/javascript; charset=utf-8",

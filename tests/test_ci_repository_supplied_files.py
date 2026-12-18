@@ -52,7 +52,7 @@ def _fake_api():
     header = lines[: next(i for i, line in enumerate(lines) if line.startswith("_SCRIPT_DIR ="))]
     return (
         "\n".join(header)
-        + "\n\n_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n\n"
+        + "\n\n_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer', 'threat-model': 'x'}\n_AGENT_ALIASES = {}\n\n"
         + 'if __name__ == "__main__":\n'
         + '    output = sys.argv[sys.argv.index("--output") + 1]\n'
         + '    with open(output, "w", encoding="utf-8") as report:\n'

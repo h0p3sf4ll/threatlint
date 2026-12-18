@@ -76,7 +76,7 @@ HAND_MAINTAINED: dict[str, str] = {
             "appsec-code-reviewer",
             "appsec-compliance-checker",
             "appsec-dependency-auditor",
-            "appsec-fp-reviewer",
+            "appsec-findings-reviewer",
             "appsec-iac-reviewer",
             "appsec-red-team",
             "appsec-secrets-scanner",
@@ -85,7 +85,7 @@ HAND_MAINTAINED: dict[str, str] = {
             "appsec-verify-fix",
         )
     },
-    ".codex/skills/appsec-fp-reviewer/SKILL.md": (
+    ".codex/skills/appsec-findings-reviewer/SKILL.md": (
         "opens with the ServiceNow text that threatlint install --codex writes "
         "(installation._fp_workflow), which has no canonical file; it stays in the file a "
         "reviewer of model-read text opens, not in this script"
@@ -119,6 +119,7 @@ COPILOT_GENERATED = frozenset(
         "appsec-runtime-reviewer",
         "appsec-secure-codegen-reviewer",
         "appsec-security-test-planner",
+        "appsec-vulnerability-scanner",
         "appsec-xshell-detector",
     }
 )

@@ -38,6 +38,7 @@
 const { HttpError } = require('../http.cjs');
 const model = require('../data/library-model.cjs');
 const { recordOf, findingOf } = require('../data/report-library-pg.cjs');
+const { agentIdsMatching } = require('../agents.cjs');
 const { SupabaseError } = require('./client.cjs');
 
 const SCOPE = 'org:org_shared';
@@ -443,6 +444,9 @@ function createSupabaseRepository({
           q: filters.q,
           source: filters.source,
           agent: filters.agent,
+          // Every stored id of the agent, so rows published under a retired id are listed too
+          // (migration 0003; a project without it filters on agent alone).
+          ...(filters.agent && { agents: agentIdsMatching(filters.agent) }),
           mine: filters.mine,
           limit: filters.limit,
           offset: filters.offset,

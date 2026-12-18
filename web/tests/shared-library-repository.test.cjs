@@ -734,6 +734,15 @@ describe('Feature: reads answer the gateway JSON, shaped against hostile rows', 
     assert.deepEqual(sent, {
       p: { q: 'checkout', source: '', agent: '', mine: true, limit: 2, offset: 5 },
     });
+    // An agent filter also sends every stored id of that agent (migration 0003), so rows
+    // published under a retired id are listed; a saved link with the retired id reads the same.
+    for (const agent of ['appsec-findings-reviewer', 'appsec-fp-reviewer']) {
+      await library.list(VIEWER, model.parseReportFilters({ agent }));
+      assert.deepEqual(
+        [sent.p.agent, sent.p.agents],
+        ['appsec-findings-reviewer', ['appsec-findings-reviewer', 'appsec-fp-reviewer']],
+      );
+    }
     assert.equal(answer.total, 7);
     assert.equal(answer.offset, 5);
     assert.equal(answer.limit, 2);

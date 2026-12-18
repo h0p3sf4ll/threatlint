@@ -50,7 +50,7 @@ async function libraryWorkbench(t, { worker = false } = {}) {
   });
   const avitSession = store.create(path.join(harness.root, 'avit-checkout'), true);
   store.sessions.get(avitSession).provenance = { repository: 'contoso/web', avit: 'AVIT0009999' };
-  const avit = await generateReport('appsec-fp-reviewer', AVIT_REVIEW, avitSession);
+  const avit = await generateReport('appsec-findings-reviewer', AVIT_REVIEW, avitSession);
   const headers = worker ? { 'x-threatlint-worker': token } : {};
   const call = (method, route) => harness.request(method, route, undefined, headers);
   const download = route => fetch(harness.base + route, { headers });

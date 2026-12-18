@@ -42,7 +42,7 @@ For GitHub, GitLab, Azure DevOps or Bitbucket, choose the repository and branch 
 4. Choose **Check out and add**. Each branch is checked out at its latest commit and added to the review.
 5. Check the repository, branch, and commit shown before starting a review.
 
-To review more than one repository or branch, choose **Add repository or branch** and repeat; remove one with **×**. Up to 10 can be selected. The specialists run on each one in turn with the same context, and each gets its own report in its workspace. ServiceNow AVITs name their own repositories, so a review with AVITs uses one repository and branch.
+To review more than one repository or branch, choose **Add repository or branch** and repeat; remove one with **×**. Up to 10 can be selected. The specialists run on each one in turn with the same context, and each gets its own report in its workspace. Tickets from an issue tracker, ServiceNow AVITs included, name their own repositories, so a review with tickets uses one repository and branch.
 
 **Recent workspaces** under **Source** reuses earlier checkouts at their pinned commits, and **Local folder…** opens a folder. The selection is shared by every review type, including **Security scan**, which scans the first selected repository, and it is remembered on your next visit. If no source account is connected, the picker links to **Settings → Integrations** to add one.
 
@@ -124,6 +124,26 @@ Choose **Model a system**, select the source revision, and describe the system's
 
 The report should distinguish implemented controls from design assumptions and identify disagreements between them. Follow the [threat-modeling guide](threat-modeling.md) for a complete walkthrough.
 
+<a name="scan-for-vulnerabilities"></a>
+
+### Scan for vulnerabilities {#scan-for-vulnerabilities}
+
+Choose **Scan for vulnerabilities** to run the dependency auditor and then the vulnerability scanner. The dependency auditor finds vulnerable dependencies. The scanner looks for code flaws and secrets, reads the dependency audit as earlier evidence, chains findings into attack paths, and rates each one after the compensating controls it finds. The scanner waits for the audit only while the pipeline still holds exactly these two specialists; once you add, remove or reorder one, the pipeline runs as you arranged it.
+
+<a name="runtime-scan-preset"></a>
+
+### Review a runtime scan against source {#runtime-scan-preset}
+
+Choose **Runtime scan** to run the runtime reviewer and the security test planner. Scan the app first in **Scan running app**, then choose **Review evidence with specialists**, which attaches the scan here. The reviewer judges what the scan saw against the selected source and any supporting documents. Add design documents, API specifications or code snippets under **Supporting documentation** to sharpen the review. Without attached evidence, the Workbench says where to get it.
+
+<a name="custom-workflows"></a>
+
+### Build a custom workflow {#custom-workflows}
+
+Choose **Build a custom workflow** under **Start with a workflow**. Give the workflow a name of up to 80 characters, check one or more of the specialists, and review the repositories and branches it runs on: the dialog lists the current selection, and **Add repository or branch** adds another (up to 10). **Save workflow** stores it in your profile in this browser and loads it into the pipeline.
+
+Each saved workflow appears as a card after the built-in workflows. Choose it to select its repositories and branches and load its specialists; if some of them are no longer available, the Workbench says how many and uses the rest. **Edit** selects the workflow and reopens the dialog. **Delete** asks first, then hides the workflow; its saved record is kept.
+
 <a name="design-inputs"></a>
 
 ### Add supporting documents {#design-inputs}
@@ -135,6 +155,8 @@ You can add up to 20 files, 25 MB in total, and 10 MB per file. Images are limit
 <a name="triaging-a-scan-report"></a>
 
 ## Review scanner findings {#triaging-a-scan-report}
+
+To triage tickets in a single specialist review instead, choose **Find signal in the noise** under **Review code**. **Issue tracker** is one list of the configured issue trackers, in this order: ServiceNow (AVITs), DefectDojo, Jira, Azure DevOps Boards and GitHub Issues. Each is listed only once its connection is saved in Settings: ServiceNow's instance, client ID and secret, DefectDojo's URL and API token under **Settings → DefectDojo** (an Issue management DefectDojo connection is separate and does not list it), or the tracker's token. With none configured, a note links to Settings in place of the list. Enter the chosen tracker's IDs (`AVIT0042599`, `DOJO-123` or `123`, `SEC-123`, `ADO-123` or `123`, `#42`) in place of a findings file; one review takes tickets from one tracker and covers one repository and branch. Each DefectDojo finding is fetched with its test and engagement (file, line, CWE, severity, branch). The list is read again when you leave Settings.
 
 Open **Finding triage** and choose **Finding source**. The current source options are ServiceNow, Jira, Azure DevOps Boards, GitHub Issues, DefectDojo, SonarQube, and Scan report upload.
 
