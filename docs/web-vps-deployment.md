@@ -57,6 +57,7 @@ THREATLINT_PROFILE_NAMESPACE=threatlint-production
 THREATLINT_MAX_PROFILES=3
 THREATLINT_WEB_HOST=127.0.0.1
 PORT=3000
+THREATLINT_DATABASE_URL=postgres://threatlint:<password>@127.0.0.1:5432/threatlint
 ```
 
 The three-worker example leaves operating-system and gateway headroom on the selected 8 GiB server; adjust `THREATLINT_MAX_PROFILES` to the actual server's capacity. Keep the namespace stable across updates and migrations. Do not put integration credentials or an Auth0 client secret in the profile image.
@@ -70,6 +71,29 @@ sudoedit /etc/threatlint-web/companies.json
 
 Replace every example organization ID with a real tenant Organization ID. Then set `THREATLINT_COMPANIES_FILE=/etc/threatlint-web/companies.json` in `web.env`. Leave it unset for personal-only sign-in. See [company configuration and membership](web-app.md#company-sign-in).
 
+Set up PostgreSQL on the same host before the first start. It holds the shared findings and reports of each company and the gateway's records. Follow [`deploy/postgres/README.md`](../deploy/postgres/README.md): install it bound to loopback, run `provision.sql`, set the role's password with `\password`, put that password in `THREATLINT_DATABASE_URL` above, and add the drop-in that starts the gateway after PostgreSQL. In short:
+
+```sh
+sudo apt-get install -y postgresql
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 --file /opt/threatlint/current/deploy/postgres/provision.sql
+sudo -u postgres psql --no-psqlrc -c '\password threatlint'
+sudoedit /etc/threatlint-web/web.env
+sudo systemctl edit threatlint-web   # [Unit] Wants=postgresql.service and After=postgresql.service
+```
+
+The gateway alone uses the URL; it removes it from its environment at startup and never gives it to a profile worker. On an existing deployment, the first start with the URL imports the gateway records from `/var/lib/threatlint-web` into the database and leaves the files in place. Leaving the URL unset keeps all state in files, as before. Once the database holds the records, do not unset the URL again: a gateway run from the files would serve them as they were at the import, without the changes made since (see [files changed after the import](../deploy/postgres/README.md#files-changed-after-the-import)). If PostgreSQL is not up yet when the gateway starts, the gateway waits for it for up to 5 minutes before it exits.
+
+To keep the database in a Supabase project instead, follow [A Supabase database](../deploy/postgres/README.md#a-supabase-database):
+
+- Use the model of `provision.sql`: a dedicated `threatlint` role that owns a `threatlint` schema in the project's `postgres` database. Never put the tables in `public`, and never add the schema to the Data API's Exposed schemas.
+- Run `REVOKE ALL ON SCHEMA threatlint FROM PUBLIC, anon, authenticated`.
+- Set `statement_timeout = '30s'` and `search_path = threatlint` on the role, because Supavisor drops the timeout the gateway sends.
+- Point `THREATLINT_DATABASE_URL` at the session pooler (port 5432, user `threatlint.<project ref>`) or at the direct host (IPv6, or the IPv4 add-on). Use `sslmode=verify-full` with the project's CA certificate.
+- Never use port 6543. Neither the transaction pooler nor the dedicated PgBouncer keeps the gateway's session locks.
+- Set the pool size to at least 2 × 11 connections plus headroom.
+
+This is separate from the desktop team library in Supabase ([deploy/supabase/README.md](../deploy/supabase/README.md)), which needs no gateway.
+
 Install and start the service:
 
 ```sh
@@ -80,7 +104,7 @@ sudo systemctl status threatlint-web --no-pager
 curl --fail --header 'Host: app.threatlint.dev' http://127.0.0.1:3000/healthz
 ```
 
-The unit runs the gateway on the host with Docker CLI access. The application runs each user's Workbench in its own restricted container. Gateway state is stored in `/var/lib/threatlint-web`; profile data remains in named Docker volumes. Logs are available through `journalctl -u threatlint-web`.
+With a database configured, `/healthz` answers `{"status":"ok","database":"ok","documents":"ok"}`; a 503 with `"database":"unavailable"` means the gateway cannot reach PostgreSQL. The unit runs the gateway on the host with Docker CLI access. The application runs each user's Workbench in its own restricted container. Gateway state is stored in `/var/lib/threatlint-web`; profile data remains in named Docker volumes. Logs are available through `journalctl -u threatlint-web`.
 
 ## Configure DNS and HTTPS
 
@@ -116,7 +140,7 @@ The final vhost forwards HTTP and WebSockets, redirects ordinary HTTP traffic to
 
 ## Configure Auth0 and verify the deployed app
 
-Set the SPA's allowed callback and logout URL to `https://app.threatlint.dev/`, and its allowed web origin to `https://app.threatlint.dev`. Keep the confirmed custom API audience `https://threatlint.dev/api`. Enable the approved Google, Apple, GitHub and enterprise connections; disable database connections. For company entry points, enable the application's personal/business **Both** behavior and configure organization connections and explicit membership. Full settings are in the [Auth0 deployment guide](web-app.md#configure-auth0).
+Set the SPA's allowed callback and logout URL to `https://app.threatlint.dev/`, and its allowed web origin to `https://app.threatlint.dev`. Keep the confirmed custom API audience `https://threatlint.dev/api`. Enable the approved GitHub, Apple and enterprise connections; disable database connections. For company entry points, enable the application's personal/business **Both** behavior and configure organization connections and explicit membership. Full settings are in the [Auth0 deployment guide](web-app.md#configure-auth0).
 
 Verify the deployed release through the public hostname:
 
@@ -125,7 +149,8 @@ Verify the deployed release through the public hostname:
 3. Save a model preference. Sign out, confirm the session endpoint returns 401, then sign back in and confirm the same profile restores it. Repeat in another browser to verify server persistence.
 4. For a configured company, use `/c/<slug>/login` with a real member. Confirm its profile settings are separate from personal sign-in and from another organization. Confirm a nonmember cannot enter that company profile.
 5. Confirm a second user does not inherit the first user's settings, reports or running jobs, and that WebSocket activities function through HTTPS.
-6. Restart the gateway and repeat the settings check to verify state and volume persistence.
+6. With two members of the same company, finish a review as each. Within a minute, confirm each sees both reports and their findings on the **Findings** page, with the owner shown and their own marked **Yours**, and that each can download the other's PDF. Confirm a member of another company, and a personal sign-in, see neither.
+7. Restart the gateway and repeat the settings and report library checks to verify state, database and volume persistence.
 
 Mocked-issuer tests and local process-mode tests do not establish these live results. Record any unavailable social provider, organization entitlement, real-member account or optional workflow tool as an explicit verification limit.
 
@@ -209,4 +234,4 @@ sudo systemctl start threatlint-web
 curl --fail --header 'Host: app.threatlint.dev' http://127.0.0.1:3000/healthz
 ```
 
-Back up `/var/lib/threatlint-web`, `/etc/threatlint-web` and all profile volumes together while the service is stopped. Preserve `THREATLINT_PROFILE_NAMESPACE`, identity-to-profile mappings and organization IDs when restoring. Do not prune profile volumes as deployment cleanup. Restore to the same public origin and repeat the live sign-in and persistence checks before reopening access.
+Back up `/var/lib/threatlint-web`, `/etc/threatlint-web`, the PostgreSQL database (`pg_dump`, see [`deploy/postgres/README.md`](../deploy/postgres/README.md#back-up-and-restore)) and all profile volumes together while the service is stopped. The database's integration settings need the key files in `/var/lib/threatlint-web`: restore both from the same backup. A state directory restored alone from an older backup is refused at the next start for every record file that differs from the imported one, whether or not the copy kept its file times. Schema migrations run when the new release starts and only add tables, columns and indexes, so the update script's rollback to a previous release with PostgreSQL support needs no database change. A rollback to a release without PostgreSQL support (the first update that adds `THREATLINT_DATABASE_URL`) runs from the files in `/var/lib/threatlint-web` as they were at the import and keeps its changes there; when the database release is deployed again, it refuses to start and names the records whose files changed. If their database copies did not change, its message gives a code: write it into `/var/lib/threatlint-web/documents-reimport` to confirm that the gateway ran from those files, and the next start imports them again. Otherwise choose a copy of each record ([files changed after the import](../deploy/postgres/README.md#files-changed-after-the-import)). Preserve `THREATLINT_PROFILE_NAMESPACE`, identity-to-profile mappings and organization IDs when restoring. Do not prune profile volumes as deployment cleanup. Restore to the same public origin and repeat the live sign-in and persistence checks before reopening access.

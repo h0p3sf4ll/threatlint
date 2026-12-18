@@ -34,7 +34,11 @@ function signInClaimsAccepted(claims, { issuer, clientId }) {
  * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
  * organization discovery and creation, the /auth 404, the vendor SPA SDK, the sign-in pages, the OAuth
  * callback at / and the /c/:slug company entry pages. createWebApp registers them after /healthz and the
- * /internal block and before the session and RBAC gate. webRoot is the install's web/ folder.
+ * /internal block and before the session and RBAC gate. webRoot is the install's web/ folder. A
+ * sign-out waits for saved(inEffect, { signOut: true }) (web-server.cjs): once the database has it the
+ * answer is { ok: true }; otherwise it is still a success, { ok: true, saved: false, warning }, because
+ * the session is ended and the cookie goes either way and the browser must go on to end the identity
+ * provider's session. A sign-out the database refuses outright changes nothing and is answered 503.
  */
 function registerAccountRoutes(
   app,
@@ -54,8 +58,12 @@ function registerAccountRoutes(
     expireTunnels,
     forgetMemberships,
     isClosing,
+    saved = async () => null,
     tenantOrigin,
     secure,
+    supabaseUsers = null,
+    log = line => console.error(line),
+    anonymous = {},
   },
 ) {
   const PUBLIC = path.join(webRoot, 'public');
@@ -100,8 +108,7 @@ function registerAccountRoutes(
           })
         ) {
           return res.status(403).json({
-            error:
-              'Use Google, Apple, GitHub, or an approved enterprise SSO connection for Threatlint.',
+            error: 'Use GitHub, Apple, or an approved enterprise SSO connection for Threatlint.',
           });
         }
         const identity = await auth0Client.getUserInfo({
@@ -150,6 +157,16 @@ function registerAccountRoutes(
           subject: claims.sub,
           roles: claims[ROLE_CLAIM],
         });
+        // A GitHub sign-in gets a Supabase Auth user in the team library's project
+        // (supabase-users.cjs). Sign-in goes on if that fails: the next GitHub sign-in tries again.
+        if (supabaseUsers)
+          await supabaseUsers
+            .ensure({
+              subject: claims.sub,
+              email: identity.email,
+              emailVerified: identity.email_verified,
+            })
+            .catch(error => log(`${error.message}; it is tried again at the next sign-in.`));
         // Only the verified issuer + subject determines ownership; email never links profiles.
         auth.logout(req);
         expireTunnels();
@@ -165,7 +182,30 @@ function registerAccountRoutes(
       }
     },
   );
-  app.post('/auth/logout', (req, res, next) => {
+  // "Continue as an anonymous user": a temporary personal workspace that needs no account. Offered
+  // only when AUTH0_ENABLED_PROVIDERS lists anonymous, never on a company entry point. The global
+  // origin check guards it like every other mutation, and it shares the sign-in budget.
+  app.post('/auth/anonymous', admitSignIn, (req, res, next) => {
+    try {
+      if (!configuration.enabledProviders.includes('anonymous'))
+        return res.status(404).json({ error: 'Anonymous access is not offered here.' });
+      if (req.headers['x-threatlint-company'] !== undefined)
+        return res
+          .status(403)
+          .json({ error: 'Sign in to a company workspace with your organization account.' });
+      if (isClosing()) throw unavailable();
+      const result = auth.establishAnonymous(anonymous);
+      const current = access.observe(result.user, {});
+      auth.logout(req);
+      expireTunnels();
+      res
+        .set('Set-Cookie', sessionCookie(result, { secure }))
+        .json({ user: result.user, role: current.role, permissions: current.permissions });
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.post('/auth/logout', async (req, res, next) => {
     try {
       const profile = req.headers['x-threatlint-profile'];
       if (profile !== undefined && activeSession(req)?.user.id !== profile)
@@ -175,7 +215,9 @@ function registerAccountRoutes(
         });
       auth.logout(req);
       expireTunnels();
-      res.set('Set-Cookie', clearCookie({ secure })).json({ ok: true });
+      res.set('Set-Cookie', clearCookie({ secure }));
+      const warning = await saved('You are signed out on this gateway.', { signOut: true });
+      res.json(warning ? { ok: true, saved: false, warning } : { ok: true });
     } catch (error) {
       next(error);
     }
@@ -196,6 +238,10 @@ function registerAccountRoutes(
           error: 'Your active profile changed. Reload this page.',
           code: 'profile_changed',
         });
+      if (session.user.anonymous)
+        return res
+          .status(403)
+          .json({ error: 'Sign in with an account to use organizations.', code: 'anonymous' });
       if (!organizations.available)
         return res
           .status(503)
@@ -226,6 +272,10 @@ function registerAccountRoutes(
           error: 'Your active profile changed. Reload this page.',
           code: 'profile_changed',
         });
+      if (session.user.anonymous)
+        return res
+          .status(403)
+          .json({ error: 'Sign in with an account to use organizations.', code: 'anonymous' });
       if (!limit(req, 'organization-create', session.user.id))
         return res
           .set('Retry-After', '900')

@@ -287,6 +287,49 @@ describe('Feature: Python workflow processes receive secrets through env and std
   );
 
   it(
+    'Scenario: Given Python cannot be started, when runCli is asked to run it, then the ' +
+      'error says the command never ran (notStarted), and an error after it started does not',
+    async t => {
+      t.mock.method(pythonCli, 'python', () => 'stub-python');
+      // spawn refuses before creating a process (an invalid argument such as a NUL byte).
+      const refused = await pythonCli
+        .runCli(['avit'], {
+          spawnImpl: () => {
+            throw Object.assign(new TypeError('argument contains a null byte'), {
+              code: 'ERR_INVALID_ARG_VALUE',
+            });
+          },
+        })
+        .then(
+          () => assert.fail('spawn refused'),
+          error => error,
+        );
+      assert.equal(refused.notStarted, true);
+      // spawn failed before creating its pipes (EMFILE): no pid, no stdio, then an 'error' event.
+      const pipeless = new EventEmitter();
+      pipeless.kill = () => true;
+      const failing = pythonCli.runCli(['avit'], { spawnImpl: () => pipeless });
+      pipeless.emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' }));
+      const unstarted = await failing.then(
+        () => assert.fail('spawn failed'),
+        error => error,
+      );
+      assert.equal(unstarted.notStarted, true);
+      assert.match(unstarted.message, /^Python could not start \(stub-python\)/);
+      // Started, then failed: the command may have done its work.
+      const running = fakeChild();
+      const started = pythonCli.runCli(['avit'], { spawnImpl: () => running });
+      running.emit('error', new Error('pipe broke'));
+      running.emit('close', null);
+      const failed = await started.then(
+        () => assert.fail('failed after start'),
+        error => error,
+      );
+      assert.equal(failed.notStarted, undefined);
+    },
+  );
+
+  it(
     'Scenario: Given runCli with a secret input, when the child starts, then the stubbed ' +
       'interpreter runs and the secret goes to stdin and env, never to argv',
     async t => {
@@ -316,6 +359,8 @@ describe('Feature: Python workflow processes receive secrets through env and std
       assert.equal(stdin, 'fixture-pat-0001\n');
       assert.equal(spawned.options.env.THREATLINT_SNOW_CLIENT_SECRET, RUN_SECRET);
       assert.equal(spawned.options.env.PYTHONIOENCODING, 'utf-8');
+      // Each printed line reaches the Workbench even when the command is killed (avit resolve's outcome lines).
+      assert.equal(spawned.options.env.PYTHONUNBUFFERED, '1');
       assert.equal(spawned.options.env.PYTHONPATH.split(path.delimiter)[0], pythonCli.pythonPath());
       assert.equal(spawned.options.windowsHide, true);
       assert.equal(JSON.stringify(spawned.args).includes('fixture-pat-0001'), false);
@@ -355,7 +400,7 @@ describe('Feature: the replayable run log never records the start message or cre
       });
       await complete;
       await runs.close();
-      const replay = runs.attach(() => {});
+      const replay = runs.attach();
       const serialized = JSON.stringify(replay.events);
       for (const secret of [RUN_SECRET, RUN_CLIENT, PROVIDER_KEY]) {
         assert.equal(serialized.includes(secret), false, secret);
@@ -366,12 +411,16 @@ describe('Feature: the replayable run log never records the start message or cre
         'avits',
         'execution',
         'issts',
+        'label',
         'model',
+        'origin',
         'runId',
         'sctasks',
+        'seq',
         'type',
       ]);
       assert.equal(start.model, 'Fixture');
+      assert.deepEqual([start.seq, start.label, start.origin], [1, null, 'page']);
       assert.ok(replay.events.some(event => event.type === 'avit_batch_complete'));
     },
   );

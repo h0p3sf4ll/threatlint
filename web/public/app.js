@@ -3,9 +3,10 @@
 // The Workbench shell. boot(env) waits for the profile, then creates and starts the Workbench;
 // createWorkbench(env) takes the page's capabilities from env, which is the global object in the
 // page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
-// Three slices live in their own scripts, created at the end of createWorkbench: integration
-// settings, false-positive actions, and the report library and reader (workbench-*.js). See
-// docs/development.md, "The Workbench shell and its modules", for what each owns and receives.
+// Four slices live in their own scripts, created at the end of createWorkbench: integration
+// settings, false-positive actions, the report library and reader, and Finding triage's review
+// sets (workbench-*.js). See docs/development.md, "The Workbench shell and its modules", for what
+// each owns and receives.
 (createWorkbench => {
   // What boot() looks up before it creates anything, as [namespace, function it holds, file]: the
   // kernel, which createWorkbench binds as its first statement, and the shell's modules, which
@@ -19,6 +20,7 @@
     ],
     ['ThreatlintWorkbenchFalsePositives', 'createFalsePositives', 'workbench-false-positives.js'],
     ['ThreatlintWorkbenchReports', 'createReports', 'workbench-reports.js'],
+    ['ThreatlintWorkbenchReviewSets', 'createReviewSets', 'workbench-review-sets.js'],
   ];
   async function boot(env) {
     const $ = id => env.document.getElementById(id);
@@ -208,6 +210,8 @@
     running: false,
     connected: false,
     ws: null,
+    // A ServiceNow review set start between its submit and its run_avit_batch (startAvitBatch).
+    avitStarting: false,
     preferences: {
       ...DEFAULTS,
       ...modelPreferences(saved),
@@ -251,10 +255,13 @@
     node.addEventListener('click', action);
     return node;
   }
+  /** error: true for an error, 'warning' for a warning; either stays up longer than news. */
   function toast(message, error = false) {
     clearTimeout(state.toastTimer);
+    const warning = error === 'warning';
     $('toast').textContent = message;
-    $('toast').classList.toggle('error', error);
+    $('toast').classList.toggle('error', !!error && !warning);
+    $('toast').classList.toggle('warning', warning);
     $('toast').classList.remove('hidden');
     state.toastTimer = setTimeout(() => $('toast').classList.add('hidden'), error ? 8500 : 4000);
   }
@@ -272,7 +279,11 @@
       throw new Error('Your session expired. Sign in to continue.');
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    // The error carries the HTTP status, so a caller can tell a missing report (404) apart.
+    if (!response.ok)
+      throw Object.assign(new Error(payload.error || `Request failed (${response.status})`), {
+        status: response.status,
+      });
     return payload;
   }
   function agentById(id) {
@@ -280,14 +291,6 @@
   }
   function repoName(repoPath) {
     return repoPath.split(/[\\/]/).findLast(Boolean) || repoPath;
-  }
-  function formatTime(value) {
-    return new Date(value).toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
   }
   function selectedModel() {
     return state.preferences.models[state.preferences.provider] || '';
@@ -597,6 +600,7 @@
         'Viewer access · browse saved findings and reports. Ask an administrator to enable reviews.';
     $('run-summary').textContent = summary;
     $('run-status-dot').classList.toggle('waiting', !state.session);
+    state.fpPending?.refresh(); // kept reviews act only while connected
   }
   function toggleAgent(id) {
     if (state.running) {
@@ -803,7 +807,6 @@
       state.session = null;
       $('workspace-label').textContent = 'Open repository';
       $('workspace-label').title = '';
-      $('reports-workspace').textContent = '';
       await refreshReports();
       renderSessions();
       updateRunControls();
@@ -827,7 +830,6 @@
     saveTargets();
     $('workspace-label').textContent = repoName(data.repoPath);
     $('workspace-label').title = data.repoPath;
-    $('reports-workspace').textContent = data.repoPath;
     preferencesStorage.setItem('threatlint.last-session.v2', data.id);
     await refreshReports();
     renderSessions();
@@ -1398,12 +1400,67 @@
         ? repoName(target.repoPath)
         : 'Repository';
   }
+  // This run's reports, one entry per reviewer and repository, listed under Live activity as they are
+  // saved: workbench-reports.js renders each with its detailed PDF, one-page summary and Markdown.
+  function runEntry(entry) {
+    if (!state.run) return;
+    const row = { sessionId: state.run.current, ...entry };
+    // A reviewer listed as unfinished (the run was reported ended while the server carried on) is
+    // replaced by what it did next, so each reviewer has one row per repository.
+    const index = state.run.entries.findIndex(
+      item =>
+        item.sessionId === row.sessionId &&
+        item.agentId &&
+        item.agentId === row.agentId &&
+        !item.report,
+    );
+    if (index >= 0) state.run.entries[index] = row;
+    else state.run.entries.push(row);
+    renderRunResults(state.run);
+  }
   // The outcomes a run ends with. pipeline_complete's status becomes a pipeline item's class and the
   // activity label, so a value off this list is shown as an error.
   const RUN_OUTCOMES = ['complete', 'error', 'cancelled', 'interrupted'];
-  function finishRun(status) {
+  // What the run list says for a reviewer still running or waiting when the run ends early. A report
+  // being saved as the run stopped can still land, so each points to Findings.
+  const UNFINISHED = {
+    cancelled: 'Review stopped before it finished · check Findings for a saved report',
+    interrupted: 'Connection lost before it finished · check Findings for a saved report',
+    error: 'The run ended before it finished · check Findings for a saved report',
+  };
+  // A run that ends before its reviewers start gets one row for the repository instead.
+  const UNSTARTED = {
+    cancelled: 'Stopped before the review started',
+    interrupted: 'Connection lost before the review started',
+    error: 'The review did not start',
+  };
+  function finishRun(status, message) {
     const result = RUN_OUTCOMES.includes(status) ? status : 'error';
     state.running = false;
+    if (state.run && result !== 'complete') {
+      const listed = new Set(
+        state.run.entries
+          .filter(entry => entry.sessionId === state.run.current)
+          .map(entry => entry.agentId),
+      );
+      // A repository that could not start already has its own row and runs no reviewer.
+      if (!listed.has('') && !state.run.started)
+        state.run.entries.push({
+          sessionId: state.run.current,
+          agentId: '',
+          label: 'Review could not start',
+          message: message || UNSTARTED[result],
+        });
+      else if (!listed.has(''))
+        for (const id of state.pipeline)
+          if (['running', 'ready'].includes(state.statuses[id]) && !listed.has(id))
+            state.run.entries.push({
+              sessionId: state.run.current,
+              agentId: id,
+              message: UNFINISHED[result],
+            });
+      renderRunResults(state.run);
+    }
     for (const id of state.pipeline)
       if (state.statuses[id] === 'running' || state.statuses[id] === 'ready')
         state.statuses[id] = result === 'complete' ? state.statuses[id] : result;
@@ -1416,40 +1473,26 @@
         interrupted: 'Connection interrupted',
       }[result] || result;
     $('activity-badge').replaceChildren(el('span', 'status-dot'), document.createTextNode(label));
+    const listed = state.run?.entries.some(entry => entry.report);
     $('activity-detail').textContent =
       result === 'complete'
-        ? 'Completed reports are available in your report library.'
-        : 'Completed reports remain available. Incomplete reviews are not saved as final reports.';
+        ? listed
+          ? 'Download each report below; all stay in your report library.'
+          : 'Completed reports are available in your report library.'
+        : listed
+          ? 'Saved reports are listed below. Incomplete reviews are not saved as final reports.'
+          : 'Completed reports remain available. Incomplete reviews are not saved as final reports.';
     const logKind = { complete: 'success', error: 'error' }[result] || '';
     log(label, logKind);
     renderPipelineViews();
     refreshReports().catch(error => toast(error.message, true));
+    void refreshLibrary();
     refreshSessions().catch(() => {});
   }
-  // ── False positive review (AVIT batch) ──
-  // Cards, history, and progress live in fpreview-run.js; created on first use so the page loads without it.
-  function fpRun() {
-    if (!state.fpRun && window.ThreatlintFpRun)
-      state.fpRun = window.ThreatlintFpRun.create($('fpreview-results'), {
-        getServiceNowInstance: () => state.preferences.snowInstance,
-      });
-    return state.fpRun;
-  }
-  function fpreviewRunning(running) {
-    state.fpreviewRunning = running;
-    $('fpreview-start').disabled = running;
-    $('fpreview-avits').disabled = running;
-    $('fpreview-fix-pr').disabled = running;
-    $('fpreview-concurrency').disabled = running;
-    $('fpreview-cancel').classList.toggle('hidden', !running);
-    $('fpreview-cancel').disabled = false;
-    $('fpreview-cancel').textContent = 'Stop batch';
-  }
-  function syncFpreviewExecution(event) {
-    const value = event?.execution?.maxConcurrency;
-    if (Number.isInteger(value) && value >= 1 && value <= 8)
-      $('fpreview-concurrency').value = String(value);
-  }
+  // ── Finding triage (ServiceNow review sets) ──
+  // The sets list, each set's run view (fpreview-run.js, or scanner-run.js for the DefectDojo and
+  // SonarQube sets that scanners.js starts) and their history live in workbench-review-sets.js;
+  // this form starts a set and never waits for running ones.
   // Required setup, as `threatlint setup --check` sees it; ServiceNow values typed this session also count.
   const SETUP_SECTIONS = {
     'ServiceNow OAuth client': 'servicenow',
@@ -1500,6 +1543,18 @@
   }
   async function startAvitBatch(event) {
     event.preventDefault();
+    // One start at a time until it is sent: a second submit (a double-click, or Enter and then a
+    // click) while the setup check below is awaited would start the same list again, as the start
+    // button waits only once the start is sent, and the Workbench runs identical sets side by side.
+    if (state.avitStarting) return;
+    state.avitStarting = true;
+    try {
+      await sendAvitBatch();
+    } finally {
+      state.avitStarting = false;
+    }
+  }
+  async function sendAvitBatch() {
     $('fpreview-error').textContent = '';
     // Any mix of AVIT and SCTASK numbers; the runner expands each SCTASK into its AVITs and deduplicates them.
     let parsed, maxConcurrency;
@@ -1536,8 +1591,8 @@
       toast('Configure ServiceNow before reviewing AVITs.', true);
       return;
     }
-    if (!state.connected || state.running || state.fpreviewRunning) {
-      toast('Another review is running, or the Workbench is not connected.', true);
+    if (!state.connected) {
+      toast('The Workbench is not connected. Start the set once it reconnects.', true);
       return;
     }
     await updateFpreviewSetup();
@@ -1546,13 +1601,15 @@
         `Finish the required setup first: ${state.setupMissing.join(', ')}.`;
       return;
     }
-    // The Workbench announces the run (fp_run_start) to every open page, so this one does not draw it first.
-    fpRun();
-    fpreviewRunning(true);
+    // The Workbench announces the set (avit_run_update, fp_run_start) to every open page and
+    // answers this one with avit_run_created for the request id, which selects the new set.
+    const requestId = beginReviewSet(order);
     const provider = state.preferences.provider;
     state.ws.send(
       JSON.stringify({
         action: 'run_avit_batch',
+        requestId,
+        label: $('fpreview-label').value.trim() || undefined,
         avits: order.join(' '),
         modelLabel: displayModel(),
         provider,
@@ -1562,53 +1619,221 @@
         createFixPr: $('fpreview-fix-pr').checked,
         execution: { maxConcurrency },
         ...providerKeys(provider),
-        awsProfile: $('snow-aws-profile').value.trim() || undefined,
-        servicenow: {
-          instance: state.preferences.snowInstance,
-          clientId: state.credentials.snowClientId || undefined,
-          clientSecret: state.credentials.snowClientSecret || undefined,
-        },
+        ...servicenowFields(),
       }),
     );
+  }
+  /** The AWS profile and ServiceNow values a set and a write-back retry send; never stored here. */
+  function servicenowFields() {
+    return {
+      awsProfile: $('snow-aws-profile').value.trim() || undefined,
+      servicenow: {
+        instance: state.preferences.snowInstance,
+        clientId: state.credentials.snowClientId || undefined,
+        clientSecret: state.credentials.snowClientSecret || undefined,
+      },
+    };
+  }
+
+  // ── Kept reviews: finished reviews whose ServiceNow update did not complete ──
+  // The panel lives in fpreview-pending.js and is created on first use. A retry runs beside any
+  // review sets; every page that watches them hears when it starts and ends
+  // (avit_writeback_started, then avit_writeback_done or avit_writeback_error), so no page polls.
+  // Its steps also show on the card of the set that kept the review (fpreview-run.js). The page
+  // that asked for the retry reports how it ended; the others only redraw.
+  function fpPending() {
+    const root = $('fpreview-pending');
+    if (!state.fpPending && window.ThreatlintFpPending && root)
+      state.fpPending = window.ThreatlintFpPending.create(root, {
+        retry: retryKeptReview,
+        discard: discardKeptReview,
+        canAct: () => state.connected && state.ws?.readyState === 1,
+        getServiceNowInstance: () => state.preferences.snowInstance,
+        // The panel sits above the review sets: their New review set button takes focus next.
+        focusFallback: () => $('review-sets-new').focus(),
+      });
+    return state.fpPending;
+  }
+  /** Asks the Workbench for its kept reviews; its answer (avit_writeback_pending) redraws them. */
+  function listKeptReviews() {
+    if (fpPending() && state.ws?.readyState === 1)
+      state.ws.send(JSON.stringify({ action: 'avit_writeback_list' }));
+  }
+  /**
+   * Sends a kept review's ServiceNow update again, with what a set sends; true when sent.
+   * `confirmed` says the user confirmed retrying an update ServiceNow may already have applied
+   * (outcomeUnknown): the Workbench refuses that retry without it.
+   */
+  function retryKeptReview(item, { confirmed = false } = {}) {
+    if (!state.connected || state.ws?.readyState !== 1) return false;
+    // Without ServiceNow settings the Workbench refuses the retry before it runs; ask for them first.
+    if (!servicenowReady()) {
+      showSettingsSection('servicenow');
+      toast('Configure ServiceNow before retrying its update.', true);
+      return false;
+    }
+    state.ws.send(
+      JSON.stringify({
+        action: 'retry_avit_writeback',
+        id: item.id,
+        ...(confirmed === true ? { confirmed: true } : {}),
+        ...servicenowFields(),
+      }),
+    );
+    state.keptRetrySocket = state.ws; // the connection that follows it
+    return true;
+  }
+  function discardKeptReview(item) {
+    if (!state.connected || state.ws?.readyState !== 1) return false;
+    state.ws.send(JSON.stringify({ action: 'discard_avit_writeback', id: item.id }));
+    // A refusal names the review and comes back on this connection: reported here, as asked.
+    state.keptDiscard = { id: item.id, socket: state.ws };
+    return true;
+  }
+  /** The Workbench's kept reviews, and the retry it runs now, if any. */
+  function showKeptReviews(event) {
+    const pending = fpPending();
+    if (!pending) return;
+    // A retry this page started on a connection that closed: this connection, which watches the
+    // sets, hears how it ends while the Workbench still runs it; otherwise it already ended.
+    if (pending.started && state.keptRetrySocket !== state.ws) {
+      if (event.retrying === pending.started) state.keptRetrySocket = state.ws;
+      else pending.setRetrying(null);
+    }
+    pending.render(event.items, event.retrying);
+  }
+  /** avit_writeback_done: only the page that asked says how it ended; every page asks again. */
+  function keptReviewDone(event) {
+    const mine = !!state.fpPending?.end(event.id);
+    listKeptReviews();
+    if (!mine) return;
+    const avit = event.avit || 'The AVIT';
+    // The final step's detail, without the server's note that the review was kept (said here).
+    const detail = String(event.detail || '')
+      .replace(/\s*The finished review (?:was|is still) kept[\s\S]*$/, '')
+      .trim();
+    if (event.updated === true && event.kept)
+      // Updated, but the kept copy could not be removed: it is listed with Discard only.
+      toast(
+        `${avit}: ServiceNow updated, but the kept review could not be removed. Discard it; do not retry it.`,
+        'warning',
+      );
+    else if (event.updated === true)
+      // Updated, with what followed it when that was not plain done (a fix not validated warns).
+      toast(
+        `${avit}: ServiceNow updated${event.stage !== 'done' && detail ? `. ${detail}` : ''}`,
+        event.result === 'error' ? 'warning' : false,
+      );
+    else if (event.kept)
+      // When the update may have reached ServiceNow (this attempt or an earlier one), the toast does
+      // not say it did not.
+      toast(
+        `${avit}: ${
+          event.outcomeUnknown === true || /may or may not have applied this [A-Z]+\b/.test(detail)
+            ? 'ServiceNow did not confirm the update'
+            : 'ServiceNow was still not updated'
+        }; the review is still kept. ${detail}`.trim(),
+        true,
+      );
+    else toast(`${avit}: the kept review is no longer available.`, true);
+  }
+  /**
+   * avit_writeback_error: a retry refused or ended without a result, a refused discard (both name
+   * the review), or a list that failed (asking again would repeat it). Reported on the page that
+   * asked; a retry another page asked for only ends here.
+   */
+  function keptReviewError(event) {
+    const discarding =
+      !!event.id && event.id === state.keptDiscard?.id && state.keptDiscard.socket === state.ws;
+    if (discarding) state.keptDiscard = null;
+    const mine = !event.id || discarding || !!state.fpPending?.end(event.id);
+    if (mine) toast(event.message || 'The kept reviews could not be read.', true);
+    if (event.id) listKeptReviews();
+  }
+  /** avit_writeback_discarded reaches every watching page; only the page that asked says so. */
+  function keptReviewDiscarded(event) {
+    if (event.id === state.keptDiscard?.id) {
+      state.keptDiscard = null;
+      const avit = state.fpPending?.avitOf(event.id);
+      toast(avit ? `The kept review of ${avit} was discarded.` : 'The kept review was discarded.');
+    }
+    listKeptReviews();
   }
 
   function handleEvent(event) {
     switch (event.type) {
-      case 'fp_run_start':
-        syncFpreviewExecution(event);
-        fpRun()?.handle(event);
-        fpreviewRunning(true);
-        break;
-      case 'avit_batch_start':
-        syncFpreviewExecution(event);
-        fpRun()?.handle(event);
-        break;
-      case 'sctask_item':
+      // Finding triage: every set's events carry its runId, and the review-sets module routes
+      // them to that set's view; avit_batch_error or scanner_batch_error without a runId refuses
+      // a start from this page (the ServiceNow form, or a DefectDojo or SonarQube one).
       case 'avit_item':
-        fpRun()?.handle(event);
+        // A retry's steps (writebackRetry) show on its kept review, and on the card of the set
+        // that kept it when they carry that set's runId (fpreview-run.js).
+        if (event.writebackRetry) fpPending()?.step(event);
+        handleReviewSetEvent(event);
+        // A review kept for a ServiceNow update retry, or a newer review of a kept AVIT, which
+        // replaces the kept one; a retry's own end is listed on avit_writeback_done.
+        if (
+          !event.writebackRetry &&
+          (event.writeback || (event.done && state.fpPending?.keeps(event.avit)))
+        )
+          listKeptReviews();
         break;
-      case 'avit_batch_replay':
-        resumeAvitBatch(event);
-        break;
-      case 'avit_batch_cancel_ack':
-        $('fpreview-cancel').disabled = !!event.accepted;
-        if (event.accepted) {
-          $('fpreview-cancel').textContent = 'Stopping…';
-          toast('Stopping active reviews. Service updates already underway may finish.');
-        }
+      case 'avit_runs':
+        handleReviewSetEvent(event);
+        // The answer to the watch sent on every (re)connect: the kept reviews come next.
+        listKeptReviews();
         break;
       case 'avit_batch_complete':
-        fpRun()?.handle(event);
-        fpreviewRunning(false);
-        toast(event.cancelled ? 'AVIT review stopped.' : 'AVIT review complete.');
+        handleReviewSetEvent(event);
+        listKeptReviews();
         break;
+      case 'avit_writeback_pending':
+        showKeptReviews(event);
+        break;
+      case 'avit_writeback_started':
+        fpPending()?.begin(event.id);
+        break;
+      case 'avit_writeback_done':
+        keptReviewDone(event);
+        break;
+      case 'avit_writeback_error':
+        keptReviewError(event);
+        break;
+      case 'avit_writeback_discarded':
+        keptReviewDiscarded(event);
+        break;
+      case 'fp_run_start':
+      case 'avit_batch_start':
+      case 'sctask_item':
       case 'avit_batch_error':
-        // A second start while a run is active leaves that run (already shown here) untouched.
-        if (event.code !== 'run_active') {
-          fpRun()?.handle(event);
-          fpreviewRunning(false);
-        }
-        $('fpreview-error').textContent = event.message;
+      case 'avit_batch_replay':
+      case 'avit_batch_cancel_ack':
+      case 'avit_run_update':
+      case 'avit_run_removed':
+      case 'avit_run_created':
+      case 'avit_run_dismiss_ack':
+      case 'scanner_run_start':
+      case 'scanner_batch_start':
+      case 'scanner_item':
+      case 'scanner_posted':
+      case 'scanner_batch_complete':
+      case 'scanner_batch_error':
+      case 'scanner_batch_replay':
+      case 'scanner_batch_cancel_ack':
+      case 'scanner_runs':
+      case 'scanner_run_update':
+      case 'scanner_run_removed':
+      case 'scanner_run_created':
+      case 'scanner_run_dismiss_ack':
+        handleReviewSetEvent(event);
+        break;
+      case 'scan_import_update':
+        // Report sets in the list, and the import scan-import.js follows.
+        handleReviewSetEvent(event);
+        document.dispatchEvent(new CustomEvent('threatlint:scan-import-update', { detail: event }));
+        // Several imports run at once and the page follows one (threatlint:scanimport-job): any
+        // finished import adds its findings to the library the Findings nav count covers.
+        if (event.status === 'done') void refreshLibrary();
         break;
       case 'avit_fetch':
         log(`Fetching ${event.count} AVIT${event.count > 1 ? 's' : ''} from ${event.instance}…`);
@@ -1620,6 +1845,7 @@
         );
         break;
       case 'pipeline_start':
+        if (state.run) state.run.started = true;
         log(
           `Review started · ${event.agentIds.length} specialist${event.agentIds.length > 1 ? 's' : ''} · ${displayModel()}${event.execution ? ` · ${event.execution.mode} · concurrency ${event.execution.maxConcurrency}` : ''}`,
         );
@@ -1627,6 +1853,10 @@
       case 'agent_skipped':
         state.statuses[event.agentId] = 'skipped';
         renderPipeline();
+        runEntry({
+          agentId: event.agentId,
+          message: `Skipped · ${event.message || event.reason || 'required evidence unavailable'}`,
+        });
         log(
           `${agentById(event.agentId)?.label || event.agentId} skipped · ${event.message || event.reason || 'required evidence unavailable'}`,
         );
@@ -1663,19 +1893,30 @@
       case 'agent_complete':
         state.statuses[event.agentId] = 'complete';
         renderPipeline();
+        runEntry({
+          ...(event.sessionId ? { sessionId: event.sessionId } : {}),
+          agentId: event.agentId,
+          report: event.report || event,
+        });
         log(
           `${event.label} report saved ${profile?.web ? 'to your profile' : 'locally'}${event.hasPdf ? ' · PDF ready' : ''}`,
           'success',
         );
         refreshReports().catch(error => toast(error.message, true));
+        void refreshLibrary();
         break;
       case 'agent_error':
         state.statuses[event.agentId] = 'error';
         renderPipeline();
+        runEntry({ agentId: event.agentId, message: `No report saved · ${event.message}` });
         log(event.message, 'error');
         toast(event.message, true);
         break;
       case 'pipeline_target': {
+        if (state.run) {
+          state.run.current = event.sessionId;
+          state.run.started = false;
+        }
         const target = state.runTargets?.find(item => item.id === event.sessionId);
         state.statuses = Object.fromEntries(state.pipeline.map(id => [id, 'ready']));
         renderPipeline();
@@ -1688,8 +1929,15 @@
         break;
       }
       case 'pipeline_target_error': {
+        if (state.run) state.run.current = event.sessionId;
         const name = targetName(state.runTargets?.find(item => item.id === event.sessionId));
         log(`${name} could not be reviewed: ${event.message}`, 'error');
+        runEntry({
+          sessionId: event.sessionId,
+          agentId: '',
+          label: 'Review could not start',
+          message: event.message,
+        });
         toast(`${name}: ${event.message}`, true);
         break;
       }
@@ -1717,7 +1965,7 @@
       case 'error':
         log(event.message, 'error');
         toast(event.message, true);
-        if (state.running) finishRun('error');
+        if (state.running) finishRun('error', event.message);
         break;
       default:
         break;
@@ -1741,7 +1989,10 @@
       $('connection-status').textContent = 'Connected';
       $('connection-status').className = 'connection online';
       updateRunControls();
-      socket.send(JSON.stringify({ action: 'avit_batch_attach' })); // pick up a finding-triage run started earlier
+      // Follow every finding-triage review set: each list (ServiceNow, then DefectDojo and
+      // SonarQube), then the log of each running set.
+      socket.send(JSON.stringify({ action: 'avit_runs_attach' }));
+      socket.send(JSON.stringify({ action: 'scanner_runs_attach' }));
     });
     socket.addEventListener('message', message => {
       try {
@@ -1755,7 +2006,7 @@
       $('connection-status').textContent = 'Disconnected';
       $('connection-status').className = 'connection offline';
       if (state.running) finishRun('interrupted');
-      // A finding-triage run lives on the Workbench and continues; reconnecting replays it (resumeAvitBatch).
+      // Finding-triage review sets live on the Workbench and continue; reconnecting replays them.
       updateRunControls();
       if (profile?.web) profile.check().catch(() => {});
       if (!state.intentionalClose) state.reconnectTimer = setTimeout(connectSocket, 3000);
@@ -1763,26 +2014,6 @@
     socket.addEventListener('error', () => {
       $('connection-status').textContent = 'Reconnecting';
     });
-  }
-  /** The Workbench's log of its current or last finding-triage run, sent on every (re)connect. */
-  function resumeAvitBatch(event) {
-    const run = fpRun();
-    if (!run) return;
-    if (event.runId && event.events?.length) {
-      run.replay(event.events);
-      for (const entry of event.events)
-        if (entry.type === 'fp_run_start' || entry.type === 'avit_batch_start')
-          syncFpreviewExecution(entry);
-      fpreviewRunning(!!event.active);
-      return;
-    }
-    // The Workbench has no run: one this browser was following ended when the Workbench restarted.
-    if (run.running) {
-      run.interrupt(
-        'The Workbench restarted during the run; reviews already finished are recorded in ServiceNow',
-      );
-    }
-    fpreviewRunning(false);
   }
   function parseAvits(text) {
     const tokens = text
@@ -1922,6 +2153,14 @@
         ? state.targets.map(target => target.id)
         : null;
     state.runTargets = targets ? state.targets.map(publicWorkspace) : null;
+    const runTargets = state.runTargets || [publicWorkspace(state.session)];
+    state.run = {
+      entries: [],
+      current: state.session.id,
+      started: false,
+      groupName: sessionId => targetName(runTargets.find(target => target.id === sessionId)),
+    };
+    renderRunResults(state.run);
     const payload = {
       action: 'run_pipeline',
       sessionId: state.session.id,
@@ -2002,6 +2241,7 @@
     document.addEventListener('threatlint:scanimport-job', event => {
       if (event.detail?.status === 'done') {
         void refreshSessions();
+        void refreshLibrary();
         if (event.detail.sessionId === state.session?.id) void refreshReports();
       }
     });
@@ -2127,20 +2367,15 @@
     });
     $('onboarding-model').addEventListener('click', showSettings);
   }
-  /** Finding triage (the AVIT batch): its form, stopping it, and its setup check on view. */
+  /** Finding triage: the new-set form, its setup check on view, and the review-sets list. */
   function wireTriageBatch() {
     $('fpreview-form').addEventListener('submit', startAvitBatch);
-    $('fpreview-cancel').addEventListener('click', () => {
-      if (state.ws?.readyState === 1) {
-        $('fpreview-cancel').disabled = true;
-        state.ws.send(JSON.stringify({ action: 'avit_batch_cancel' }));
-      }
-    });
     document.addEventListener('threatlint:view', event => {
       if (event.detail.view === 'fpreview') {
         void loadSemgrepSettings().then(updateFpreviewSetup);
       }
     });
+    wireReviewSets();
   }
   /** Handoffs and requests from other views, page exit and the open-repository shortcut. */
   function wireInboundEvents() {
@@ -2230,21 +2465,15 @@
         toast('Credentials loaded; reopen Settings to refresh connection status.', true);
       }
     });
-    // Other views (e.g. Triage a scan report) open a saved report in Findings, switching to its workspace when idle.
+    // Other views open a saved report in the Findings reader: by { reportId } through the report
+    // library, or by its { previewUrl }, switching to its workspace when idle (workbench-reports.js
+    // checks both).
     document.addEventListener('threatlint:open-report', event => {
-      const { sessionId, previewUrl } = event.detail || {};
-      if (typeof previewUrl !== 'string' || !previewUrl.startsWith('/api/report/')) return;
-      // fetch resolves dot segments (also %2e) and backslashes first: judge the path it requests.
-      const requested = new URL(previewUrl, 'http://workbench.invalid').pathname;
-      if (!requested.startsWith('/api/report/')) return;
-      const switching = sessionId && sessionId !== state.session?.id && !state.running;
-      (switching ? openSession({ id: sessionId }) : Promise.resolve())
-        .then(() => {
-          showView('reports');
-          return openReportUrl(previewUrl);
-        })
-        .catch(error => toast(error.message, true));
+      void openRequestedReport(event.detail);
     });
+    // Other views (such as Triage a scan report) show the Findings page, narrowed to a report's
+    // findings or at the Report library.
+    document.addEventListener('threatlint:show-findings', event => showFindings(event.detail));
     document.addEventListener('threatlint:asked', () => {
       state.asked = true;
       try {
@@ -2302,13 +2531,12 @@
     wireEvents();
     renderPresets();
     renderPipeline();
-    renderReports();
     updateProviderDisplay();
-    // The last false positive review of this browser session, as far as it got (see fpreview-run.js).
+    // This browser session's review sets, as far as they got, before the Workbench is reached.
     try {
-      fpRun()?.restore();
+      restoreReviewSets();
     } catch (error) {
-      console.error('Could not restore the false positive review history', error.message);
+      console.error('Could not restore the review sets of this session', error.message);
     }
     if (desktop) {
       $('runtime-badge').textContent = 'DESKTOP WORKBENCH';
@@ -2360,6 +2588,8 @@
         await openSession({ id: last });
       state.initialized = true;
       updateRunControls();
+      // The Findings nav count covers the whole report library, not only the open workspace.
+      void refreshLibrary();
       connectSocket();
     } catch (error) {
       toast(`Workbench could not initialize: ${error.message}`, true);
@@ -2398,25 +2628,39 @@
       repoName,
       servicenowReady,
     });
-  const { refreshReports, renderReports, openReportUrl, wireReportReader } =
-    window.ThreatlintWorkbenchReports.createReports(env, {
+  const {
+    refreshReports,
+    refreshLibrary,
+    openRequestedReport,
+    showFindings,
+    wireReportReader,
+    renderRunResults,
+  } = window.ThreatlintWorkbenchReports.createReports(env, {
+    $,
+    state,
+    profile,
+    button,
+    toast,
+    request,
+    agentById,
+    showView,
+    openSession,
+    refreshSessions,
+    setAttachment,
+    choosePipeline,
+    publishContext,
+    FP_REVIEWER,
+    tuneSourceScanner,
+    openFalsePositiveActions,
+  });
+  const { beginReviewSet, handleReviewSetEvent, restoreReviewSets, wireReviewSets } =
+    window.ThreatlintWorkbenchReviewSets.createReviewSets(env, {
       $,
       state,
       profile,
-      button,
-      toast,
       request,
-      agentById,
-      formatTime,
+      toast,
       showView,
-      openSession,
-      refreshSessions,
-      setAttachment,
-      choosePipeline,
-      publishContext,
-      FP_REVIEWER,
-      tuneSourceScanner,
-      openFalsePositiveActions,
     });
 
   return {
@@ -2427,7 +2671,6 @@
     startRun,
     startAvitBatch,
     handleEvent,
-    fpreviewRunning,
     showView,
   };
 });

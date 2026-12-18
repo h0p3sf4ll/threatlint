@@ -61,7 +61,7 @@ Account lookup uses the exact email recorded by the sign-in provider, including 
 | Analyst | Run reviews, choose personal models, and manage findings and tickets |
 | Viewer | Read findings and reports |
 
-Role changes apply to subsequent requests. Removal ends organization sessions without deleting the person's personal profile. At least one administrator must remain. A failed identity-provider removal can leave the member listed with access blocked; **Restore access** is a separate, deliberate action.
+Role changes apply to subsequent requests. Removal, or a change to Viewer, also stops reviews, imports, and jobs running in that person's company Workbench. Removal ends organization sessions without deleting the person's personal profile. At least one administrator must remain. A failed identity-provider removal can leave the member listed with access blocked; **Restore access** is a separate, deliberate action.
 
 ## Understand what is separate
 

@@ -644,58 +644,123 @@ async function openReader(report, options = {}) {
   return f;
 }
 
+/** A report of the library (GET /api/library/reports) as the desktop lists it: the viewer's own. */
+const LIBRARY_REPORT = {
+  id: 'r1',
+  title: 'Code review',
+  label: 'Code review',
+  agentId: 'appsec-code-reviewer',
+  sourceKind: 'agent-review',
+  sourceLabel: 'Code review',
+  workspace: 'payments-api',
+  createdAt: Date.parse('2026-01-01T00:00:00.000Z'),
+  findingCount: 2,
+  owner: null,
+  mine: true,
+  formats: { md: true, pdf: true, docx: false },
+  mdUrl: '/api/library/reports/r1/md',
+  pdfUrl: '/api/library/reports/r1/pdf',
+  docxUrl: null,
+  previewUrl: '/api/report/r1/json',
+  sessionId: 's1',
+  upload: null,
+  quality: { status: 'needs-review', issueCount: 2 },
+};
+
 describe('Feature: the report library lists saved reports or offers the example', () => {
   it(
-    'Scenario: Given no workspace and then an empty workspace, when the library renders, then ' +
-      'it explains what to do and offers the sample report',
+    'Scenario: Given an empty library, when the Findings page opens, then both the findings ' +
+      'table and the Report library explain what to do and offer the sample report',
     async () => {
-      const none = await bootShell();
-      assert.match(
-        none.node('report-list').textContent,
-        /Open a repository to access its saved reports/,
-      );
-      const empty = await bootShell({ sessions: [SESSION], lastSession: 's1' });
-      assert.match(empty.node('report-list').textContent, /Run a specialist to create your first/);
+      const empty = await bootShell({ sessions: [SESSION], lastSession: 's1', hash: '#reports' });
+      assert.match(empty.node('report-list').textContent, /Run a specialist from Review code/);
+      assert.match(empty.node('report-list').textContent, /saved on this computer/);
       assert.equal(
         buttonsIn(empty.node('report-list'), 'See a sample findings report ↗').length,
         1,
       );
+      assert.equal(empty.node('findings-empty').hidden, false);
+      assert.match(empty.node('findings-empty').textContent, /No findings yet\./);
+      assert.equal(empty.node('findings-table').hidden, true);
+      assert.equal(empty.node('report-nav-count').textContent, '0');
       assert.equal(empty.node('stat-reports-note').textContent, 'Ready when you are');
     },
   );
 
   it(
-    'Scenario: Given saved reports, when the library renders, then each card shows its counts, ' +
-      'formats and warnings and links its downloads, and the counters add up the findings',
+    'Scenario: Given saved reports, when the library renders, then each card shows its ' +
+      'source, workspace, finding count and warnings and links its downloads, the nav counts ' +
+      'every finding of the library and the Review code stats count the open workspace',
     async () => {
       const reports = [
-        { ...REPORT, hasPdf: true, findings: [{}, {}], quality: { issues: ['a', 'b'] } },
+        LIBRARY_REPORT,
         {
-          ...REPORT,
+          ...LIBRARY_REPORT,
           id: 'r9',
           title: 'Docx',
-          pdfUrl: undefined,
-          docxUrl: '/api/r9/docx',
-          hasDocx: true,
-          findings: [],
+          sourceKind: 'scan-import',
+          sourceLabel: '',
+          findingCount: 0,
+          formats: { md: true, pdf: false, docx: true },
+          mdUrl: '/api/library/reports/r9/md',
+          pdfUrl: null,
+          docxUrl: '/api/library/reports/r9/docx',
+          quality: { status: 'pass', issueCount: 0 },
         },
       ];
-      const f = await bootShell({ sessions: [SESSION], lastSession: 's1', reports });
+      const facets = { reports: 2, findings: 7, mine: { reports: 2, findings: 7 } };
+      const f = await bootShell({
+        sessions: [SESSION],
+        lastSession: 's1',
+        reports: [{ ...REPORT, findings: [{}] }],
+        library: { reports, facets },
+        hash: '#reports',
+      });
       const cards = f.node('report-list').children;
       assert.equal(cards.length, 2);
-      assert.match(cards[0].textContent, / · 2 parsed findings · Markdown \+ PDF/);
+      assert.match(
+        cards[0].textContent,
+        /^TLCode reviewCode review · payments-api · .+ · 2 findings/,
+      );
       assert.match(cards[0].textContent, /2 format items need review/);
-      assert.match(cards[1].textContent, / · 0 parsed findings · Markdown \+ Word/);
-      const links = descendants(cards[0], item => item.localName === 'a');
+      assert.match(cards[1].textContent, /Scan report upload · payments-api · .+ · 0 findings/);
+      const links = card => descendants(card, item => item.localName === 'a');
       assert.deepEqual(
-        links.map(link => [link.textContent, link.href]),
+        links(cards[0]).map(link => [link.textContent, link.href, link.getAttribute('aria-label')]),
         [
-          ['↓ Markdown', '/api/report/r1/md'],
-          ['↓ PDF', '/api/report/r1/pdf'],
+          ['↓ Markdown', '/api/library/reports/r1/md', 'Download Code review as Markdown'],
+          ['↓ PDF', '/api/library/reports/r1/pdf', 'Download Code review as PDF'],
+          [
+            '↓ One page',
+            '/api/report/r1/onepager',
+            'Download a one-page PDF summary of Code review',
+          ],
         ],
       );
-      assert.equal(f.node('stat-reports').textContent, '2');
-      assert.equal(f.node('report-nav-count').textContent, '2');
+      // A code review's one page covers the whole review; a report with no finding offers none.
+      assert.equal(links(cards[0])[2].title, 'One-page PDF summary of the whole review');
+      assert.deepEqual(
+        links(cards[1]).map(link => [link.textContent, link.href]),
+        [
+          ['↓ Markdown', '/api/library/reports/r9/md'],
+          ['↓ Word', '/api/library/reports/r9/docx'],
+        ],
+      );
+      assert.equal(
+        links(cards[1]).some(link => link.textContent === '↓ One page'),
+        false,
+      );
+      // A report without findings offers no View findings; neither shows an owner on the desktop.
+      assert.equal(buttonsIn(cards[0], 'View findings').length, 1);
+      assert.equal(buttonsIn(cards[1], 'View findings').length, 0);
+      assert.doesNotMatch(f.node('report-list').textContent, /Yours|Unknown owner/);
+      assert.equal(f.node('report-nav-count').textContent, '7');
+      assert.equal(
+        f.node('reports-workspace').textContent,
+        '7 findings in 2 reports saved on this computer, from every workspace.',
+      );
+      assert.equal(f.node('library-status').textContent, 'Showing 2 of 2 reports.');
+      assert.equal(f.node('stat-reports').textContent, '1');
       assert.equal(f.node('stat-reports-note').textContent, 'Saved locally · ready for handoff');
     },
   );
@@ -706,7 +771,7 @@ describe('Feature: the report library lists saved reports or offers the example'
     async () => {
       const example = { example: true, label: 'Example', markdown: '# Example', findings: [] };
       const route = routeFrom({ '/api/examples/fp-review': example });
-      const f = await bootShell({ route });
+      const f = await bootShell({ route, hash: '#reports' });
       buttonIn(f.node('report-list'), 'See a sample findings report ↗').click();
       await f.flush();
       assert.equal(f.node('report-dialog').open, true);
@@ -723,16 +788,19 @@ describe('Feature: the report library lists saved reports or offers the example'
 
   it(
     'Scenario: Given a report on view, when it is deleted after confirming, then the encoded ' +
-      'DELETE is sent, the reader closes, report-deleted fires and the lists refresh',
+      'library DELETE is sent, the reader closes, report-deleted fires and the library, the ' +
+      'workspace stats and the workspaces refresh',
     async () => {
-      const saved = { ...REPORT, id: 'r/1', previewUrl: '/api/report/r1/json', findings: [] };
+      const listed = { ...LIBRARY_REPORT, id: 'r/1' };
+      const saved = { ...listed, markdown: '# CR', findings: [] };
       const route = routeFrom({ '/api/report/r1/json': saved });
       const f = await bootShell({
         sessions: [SESSION],
         lastSession: 's1',
-        reports: [saved],
+        library: { reports: [listed] },
         route,
         confirm: true,
+        hash: '#reports',
       });
       buttonIn(f.node('report-list'), 'Read report ↗').click();
       await f.flush();
@@ -743,19 +811,22 @@ describe('Feature: the report library lists saved reports or offers the example'
       await f.flush();
       assert.equal(
         f.confirmations.at(-1),
-        'Delete "Code review" from this workspace? Downloaded copies and tracker attachments will remain.',
+        'Delete "Code review" from the report library? Downloaded copies and tracker attachments will remain.',
       );
       assert.deepEqual(
         f.after(since).map(item => `${item.method} ${item.url}`),
         [
-          'DELETE /api/session/s1/reports/r%2F1',
+          'DELETE /api/library/reports/r%2F1',
+          'GET /api/library/facets',
+          'GET /api/library/findings?offset=0&limit=50',
+          'GET /api/library/reports?offset=0&limit=50',
           'GET /api/session/s1/reports',
           'GET /api/sessions',
         ],
       );
       assert.equal(f.node('report-dialog').open, false);
       assert.deepEqual(plain(deleted), [{ reportId: 'r/1' }]);
-      assert.equal(f.toast(), 'Saved report deleted.');
+      assert.equal(f.toast(), 'Report deleted from the library.');
     },
   );
 });
@@ -771,11 +842,21 @@ describe('Feature: the report reader links, filters and hands off findings', () 
       assert.equal(f.node('download-pdf').href, '/api/report/r1/pdf');
       assert.equal(f.node('download-pdf').textContent, '↓ PDF');
       assert.equal(f.node('download-onepager').href, '/api/report/r1/onepager');
-      assert.equal(f.node('download-onepager').title, 'One-page PDF summary of the top finding');
+      // A specialist review's default page covers the whole review; each finding keeps its own.
+      assert.equal(f.node('download-onepager').title, 'One-page PDF summary of the whole review');
       const pager = descendants(f.node('report-findings'), item => item.localName === 'a');
       assert.deepEqual(
         pager.map(link => [link.textContent, link.href]),
         [['↓ One pager (PDF)', '/api/report/r1/onepager?finding=F%201']],
+      );
+      const triage = await openReader({
+        ...REPORT,
+        agentId: 'appsec-fp-reviewer',
+        findings: [finding],
+      });
+      assert.equal(
+        triage.node('download-onepager').title,
+        'One-page PDF summary of the top finding',
       );
     },
   );
@@ -1095,9 +1176,10 @@ describe('Feature: the neighbours that stay in app.js beside the moved code', ()
       const since = f.requests.length;
       f.emit('threatlint:navigate', { view: 'fpreview' });
       await f.flush();
+      // The review-sets list reads the report sets (scan imports) as the view opens, too.
       assert.deepEqual(
         f.after(since).map(item => item.url),
-        ['/api/semgrep/settings', '/api/setup/status'],
+        ['/api/semgrep/settings', '/api/scan-import', '/api/setup/status'],
       );
       const box = f.node('fpreview-setup');
       assert.equal(box.className, 'field-note small fp-status-warn');
@@ -1136,8 +1218,363 @@ describe('Feature: the neighbours that stay in app.js beside the moved code', ()
       assert.equal(f.document.activeElement, f.node('avit-list'));
       assert.deepEqual(
         f.sockets[0].sent.map(message => message.action),
-        ['avit_batch_attach'],
+        ['avit_runs_attach', 'scanner_runs_attach'],
       );
+    },
+  );
+});
+
+describe("Feature: a run lists each reviewer's reports to download", () => {
+  const saved = (agentId, label, extra = {}) => {
+    const base = `/api/report/s1/${agentId}/1`;
+    return {
+      id: `${agentId}-1`,
+      agentId,
+      label,
+      sessionId: 's1',
+      previewUrl: `${base}/json`,
+      mdUrl: `${base}/md`,
+      pdfUrl: `${base}/pdf`,
+      summary: '',
+      findings: [],
+      ...extra,
+    };
+  };
+
+  it(
+    'Scenario: Given a run of three reviewers, when two save reports and one fails, then each ' +
+      'is listed under its repository with its detailed PDF, one page and Markdown, or why none was saved',
+    async () => {
+      const f = await bootShell({
+        preferences: { provider: 'claude-code', models: {} },
+        sessions: [SESSION],
+        lastSession: 's1',
+      });
+      const socket = f.sockets[0];
+      socket.open();
+      f.node('start-run').click();
+      await f.flush();
+      assert.equal(
+        f.node('run-results').classList.contains('hidden'),
+        true,
+        'empty until a report',
+      );
+      // The default pipeline: the threat modeler, the secrets scanner and the dependency auditor.
+      socket.receive({
+        type: 'pipeline_start',
+        agentIds: ['appsec-threat-modeler', 'appsec-secrets-scanner', 'appsec-dependency-auditor'],
+      });
+      const secrets = saved('appsec-secrets-scanner', 'Secrets scan', {
+        findings: [{ severity: 'LOW' }, { severity: 'HIGH' }],
+      });
+      socket.receive({ type: 'agent_complete', ...secrets, report: secrets });
+      const deps = saved('appsec-dependency-auditor', 'Dependency audit', {
+        pdfUrl: null,
+        findings: [{ id: 'DA-001', severity: 'MEDIUM' }],
+      });
+      socket.receive({ type: 'agent_complete', ...deps, report: deps });
+      socket.receive({ type: 'agent_error', agentId: 'appsec-threat-modeler', message: 'Refused' });
+      socket.receive({ type: 'pipeline_complete', status: 'error' });
+      await f.flush();
+
+      assert.equal(f.node('run-results').classList.contains('hidden'), false);
+      assert.equal(f.node('run-results-count').textContent, '2 of 3');
+      const groups = f.node('run-results-list').children;
+      assert.equal(groups.length, 1);
+      assert.equal(groups[0].children[0].textContent, 'payments-api');
+      const items = descendants(groups[0], item => item.localName === 'li');
+      assert.equal(items.length, 3);
+      const links = item =>
+        descendants(item, node => node.localName === 'a').map(link => [
+          link.textContent,
+          link.href,
+          link.title,
+          link.download,
+        ]);
+      assert.match(items[0].textContent, /Secrets scan2 findings · highest HIGH/);
+      assert.deepEqual(links(items[0]), [
+        ['↓ Detailed PDF', '/api/report/s1/appsec-secrets-scanner/1/pdf', 'Full report', ''],
+        [
+          '↓ One page',
+          '/api/report/s1/appsec-secrets-scanner/1/onepager',
+          'One-page PDF summary of the whole review',
+          '',
+        ],
+        [
+          '↓ Markdown',
+          '/api/report/s1/appsec-secrets-scanner/1/md',
+          'Report source in Markdown',
+          '',
+        ],
+      ]);
+      // No PDF was converted: the page says so and still offers the one page and the Markdown.
+      assert.match(items[1].textContent, /1 finding · highest MEDIUM · PDF unavailable/);
+      assert.deepEqual(
+        links(items[1]).map(([text, href, title]) => [text, href, title]),
+        [
+          [
+            '↓ One page',
+            '/api/report/s1/appsec-dependency-auditor/1/onepager',
+            'One-page PDF summary of the whole review',
+          ],
+          [
+            '↓ Markdown',
+            '/api/report/s1/appsec-dependency-auditor/1/md',
+            'Report source in Markdown',
+          ],
+        ],
+      );
+      assert.match(items[2].textContent, /No report saved · Refused/);
+      assert.deepEqual(links(items[2]), []);
+      assert.equal(
+        f.node('activity-detail').textContent,
+        'Saved reports are listed below. Incomplete reviews are not saved as final reports.',
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given a run over two repositories, when each saves a report, then each report is ' +
+      'grouped under its own repository, and a repository that could not start says so',
+    async () => {
+      const f = await bootShell({
+        preferences: { provider: 'claude-code', models: {} },
+        sessions: [SESSION, OTHER],
+        lastSession: 's1',
+      });
+      const socket = f.sockets[0];
+      socket.open();
+      f.emit('threatlint:review-targets', { sessionIds: ['s1', 's2'] });
+      await f.flush();
+      f.node('start-run').click();
+      await f.flush();
+      assert.deepEqual(socket.sent.at(-1).sessionIds, ['s1', 's2']);
+      const first = saved('appsec-secrets-scanner', 'Secrets scan');
+      socket.receive({ type: 'pipeline_target', index: 0, total: 3, sessionId: 's1' });
+      socket.receive({ type: 'agent_complete', ...first, report: first });
+      // The server read the whole report: it says it found nothing material (its TIER 1 summary may not).
+      const second = {
+        ...first,
+        id: 'b',
+        sessionId: 's2',
+        mdUrl: '/api/report/s2/x/1/md',
+        noMaterial: true,
+      };
+      socket.receive({ type: 'pipeline_target', index: 1, total: 3, sessionId: 's2' });
+      socket.receive({ type: 'agent_complete', ...second, report: second });
+      socket.receive({
+        type: 'pipeline_target_error',
+        index: 2,
+        total: 3,
+        sessionId: 's3',
+        message: 'Workspace not found',
+      });
+      await f.flush();
+      const groups = f.node('run-results-list').children;
+      assert.equal(groups.length, 3);
+      assert.deepEqual(
+        groups.map(group => descendants(group, item => item.localName === 'li').length),
+        [1, 1, 1],
+      );
+      socket.receive({ type: 'pipeline_complete', status: 'error' });
+      await f.flush();
+      // Each group is headed by its repository; one the run did not list has a generic heading.
+      assert.deepEqual(
+        groups.map(group => group.children[0].textContent),
+        ['payments-api', 'beta', 'Repository'],
+      );
+      assert.match(groups[2].textContent, /Review could not start.*Workspace not found/);
+      // The repository that could not start keeps its one row: no reviewer of it is listed as unfinished.
+      assert.equal(
+        descendants(f.node('run-results-list').children[2], item => item.localName === 'li').length,
+        1,
+      );
+      assert.equal(f.node('run-results-count').textContent, '2 of 3');
+      // A report with no finding has no one page to offer unless it says it found nothing material.
+      assert.equal(descendants(groups[0], item => item.textContent === '↓ One page').length, 0);
+      assert.equal(descendants(groups[1], item => item.textContent === '↓ One page').length, 1);
+    },
+  );
+
+  it(
+    'Scenario: Given a run that is stopped, when two reviewers are still running or waiting, then ' +
+      'each is listed with why it saved no report',
+    async () => {
+      const f = await bootShell({
+        preferences: { provider: 'claude-code', models: {} },
+        sessions: [SESSION],
+        lastSession: 's1',
+      });
+      const socket = f.sockets[0];
+      socket.open();
+      f.node('start-run').click();
+      await f.flush();
+      const secrets = saved('appsec-secrets-scanner', 'Secrets scan');
+      socket.receive({
+        type: 'pipeline_start',
+        agentIds: ['appsec-threat-modeler', 'appsec-secrets-scanner', 'appsec-dependency-auditor'],
+      });
+      socket.receive({
+        type: 'agent_start',
+        agentId: 'appsec-threat-modeler',
+        label: 'Threat model',
+      });
+      socket.receive({ type: 'agent_complete', ...secrets, report: secrets });
+      socket.receive({ type: 'cancelled' });
+      socket.receive({ type: 'pipeline_complete', status: 'cancelled' });
+      await f.flush();
+      const items = descendants(f.node('run-results-list'), item => item.localName === 'li');
+      assert.equal(f.node('run-results-count').textContent, '1 of 3');
+      assert.equal(items.length, 3);
+      assert.match(items[0].textContent, /Secrets scanNo parsed findings/);
+      // The running threat modeler and the dependency auditor that never started.
+      for (const item of items.slice(1)) {
+        assert.match(
+          item.textContent,
+          /Review stopped before it finished · check Findings for a saved report$/,
+        );
+        assert.equal(descendants(item, node => node.localName === 'a').length, 0);
+      }
+      assert.ok(items[1].classList.contains('is-missing'));
+    },
+  );
+
+  it('Scenario: Given a listed report, when it is deleted, then its row stays without downloads', async () => {
+    const secrets = saved('appsec-secrets-scanner', 'Secrets scan');
+    // The report is deleted from the Report library, where the desktop lists it as the viewer's own.
+    const f = await bootShell({
+      preferences: { provider: 'claude-code', models: {} },
+      sessions: [SESSION],
+      lastSession: 's1',
+      reports: [secrets],
+      library: { reports: [{ ...secrets, title: 'Secrets scan', mine: true }] },
+      confirm: true,
+    });
+    const socket = f.sockets[0];
+    socket.open();
+    f.node('start-run').click();
+    await f.flush();
+    socket.receive({ type: 'agent_complete', ...secrets, report: secrets });
+    await f.flush();
+    assert.equal(f.node('run-results-count').textContent, '1 of 1');
+    f.emit('threatlint:navigate', { view: 'reports' });
+    await f.flush();
+    buttonIn(f.node('report-list'), 'Delete…').click();
+    await f.flush();
+    const [item] = descendants(f.node('run-results-list'), node => node.localName === 'li');
+    assert.match(item.textContent, /Secrets scanReport deleted$/);
+    assert.equal(descendants(item, node => node.localName === 'a').length, 0);
+    assert.equal(f.node('run-results-count').textContent, '0 of 1');
+  });
+
+  it(
+    'Scenario: Given focus on a download link, when another reviewer finishes, then focus stays ' +
+      'on that link',
+    async () => {
+      const f = await bootShell({
+        preferences: { provider: 'claude-code', models: {} },
+        sessions: [SESSION],
+        lastSession: 's1',
+      });
+      const socket = f.sockets[0];
+      socket.open();
+      f.node('start-run').click();
+      await f.flush();
+      const secrets = saved('appsec-secrets-scanner', 'Secrets scan');
+      socket.receive({ type: 'agent_complete', ...secrets, report: secrets });
+      await f.flush();
+      const markdown = () =>
+        descendants(f.node('run-results-list'), node => node.textContent === '↓ Markdown')[0];
+      markdown().focus();
+      const deps = saved('appsec-dependency-auditor', 'Dependency audit');
+      socket.receive({ type: 'agent_complete', ...deps, report: deps });
+      await f.flush();
+      assert.equal(f.document.activeElement, markdown());
+      assert.match(f.document.activeElement.href, /appsec-secrets-scanner\/1\/md$/);
+    },
+  );
+
+  it('Scenario: Given a run the server refuses before any reviewer starts, then one row says why', async () => {
+    const f = await bootShell({
+      preferences: { provider: 'claude-code', models: {} },
+      sessions: [SESSION],
+      lastSession: 's1',
+    });
+    const socket = f.sockets[0];
+    socket.open();
+    f.node('start-run').click();
+    await f.flush();
+    socket.receive({ type: 'error', message: 'This repository already has an active review' });
+    await f.flush();
+    const items = descendants(f.node('run-results-list'), item => item.localName === 'li');
+    assert.equal(items.length, 1);
+    assert.match(
+      items[0].textContent,
+      /Review could not startThis repository already has an active review$/,
+    );
+    assert.equal(f.node('run-results-count').textContent, '0 of 1');
+  });
+
+  it(
+    'Scenario: Given an error while the server carries on, when the reviewers then finish, then ' +
+      'each reviewer keeps one row',
+    async () => {
+      const f = await bootShell({
+        preferences: { provider: 'claude-code', models: {} },
+        sessions: [SESSION],
+        lastSession: 's1',
+      });
+      const socket = f.sockets[0];
+      socket.open();
+      f.node('start-run').click();
+      await f.flush();
+      socket.receive({
+        type: 'pipeline_start',
+        agentIds: ['appsec-threat-modeler', 'appsec-secrets-scanner', 'appsec-dependency-auditor'],
+      });
+      socket.receive({
+        type: 'agent_start',
+        agentId: 'appsec-threat-modeler',
+        label: 'Threat model',
+      });
+      socket.receive({ type: 'error', message: 'A review is already running on this connection' });
+      await f.flush();
+      assert.equal(f.node('run-results-count').textContent, '0 of 3');
+      const model = saved('appsec-threat-modeler', 'Threat model');
+      socket.receive({ type: 'agent_complete', ...model, report: model });
+      const secrets = saved('appsec-secrets-scanner', 'Secrets scan');
+      socket.receive({ type: 'agent_complete', ...secrets, report: secrets });
+      await f.flush();
+      const items = descendants(f.node('run-results-list'), item => item.localName === 'li');
+      assert.equal(items.length, 3);
+      assert.equal(f.node('run-results-count').textContent, '2 of 3');
+      assert.match(items[0].textContent, /^\W*\w*Threat model/);
+      assert.match(items[2].textContent, /check Findings for a saved report$/);
+    },
+  );
+
+  it(
+    'Scenario: Given a finished run, when the next run starts, then the list empties until its ' +
+      'first report',
+    async () => {
+      const f = await bootShell({
+        preferences: { provider: 'claude-code', models: {} },
+        sessions: [SESSION],
+        lastSession: 's1',
+      });
+      const socket = f.sockets[0];
+      socket.open();
+      f.node('start-run').click();
+      await f.flush();
+      const auth = saved('appsec-auth-reviewer', 'Auth review');
+      socket.receive({ type: 'agent_complete', ...auth, report: auth });
+      socket.receive({ type: 'pipeline_complete', status: 'complete' });
+      await f.flush();
+      assert.equal(f.node('run-results').classList.contains('hidden'), false);
+      f.node('start-run').click();
+      await f.flush();
+      assert.equal(f.node('run-results').classList.contains('hidden'), true);
+      assert.equal(f.node('run-results-list').children.length, 0);
     },
   );
 });

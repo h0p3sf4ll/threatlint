@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import re
+import time
 import sys
 from pathlib import Path
 
@@ -90,10 +91,16 @@ def _one_pager_cli(tmp_path, monkeypatch, report: str, *options: str) -> tuple[i
         ("# Threat Model: demo\n**Date**: 2026-12-11\n", review_one_pager.THREAT_MODEL),
         ("# Security Architecture Review: demo\n", review_one_pager.ARCHITECTURE_REVIEW),
         ("# Review: demo\n**Reviewed by**: appsec-architecture-reviewer\n", "architecture-review"),
-        ("# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n", ""),
+        (
+            "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n",
+            "security-review",
+        ),
+        ("# Security Code Review: demo\n", ""),
+        ("# Test Plan: demo\n**Reviewed by**: appsec-security-test-planner\n", ""),
+        ("# Attack Tree: demo\n**Reviewed by**: appsec-attack-tree\n", ""),
     ],
 )
-def test_given_a_report_when_its_kind_is_read_then_only_the_two_review_types_are_named(
+def test_given_a_report_when_its_kind_is_read_then_only_the_review_types_are_named(
     report, expected
 ):
     assert review_one_pager.kind(report) == expected
@@ -675,8 +682,11 @@ def test_given_threatlint_one_pager_when_asked_for_help_then_it_names_the_review
     text = " ".join(capsys.readouterr().out.split())
 
     assert result.value.code == 0
-    assert "a Finding Review, a Threat Model, or an AppSec Architecture Review" in text
-    assert "--review {threat-model,architecture-review}" in text
+    assert (
+        "a Finding Review, a Threat Model, an AppSec Architecture Review, or a specialist "
+        "security review" in text
+    )
+    assert "--review {threat-model,architecture-review,security-review}" in text
 
 
 def test_given_each_review_kind_when_passed_to_the_cli_then_review_accepts_it():
@@ -884,3 +894,631 @@ def test_given_thirty_findings_when_listed_then_six_are_shown_and_the_rest_are_c
     assert len(listed) == 7
     assert listed[-1] == "24 more in the detailed report."
     assert re.match(r"• TM-\d{3} · CRITICAL · (CONFIRMED|PLAUSIBLE)", listed[0])
+
+
+# ── Specialist security reviews ──────────────────────────────────────────────
+
+SECURITY = (FIXTURES / "security-review-report.md").read_text(encoding="utf-8")
+
+
+def test_given_the_cli_review_choices_when_read_then_they_are_the_kinds_the_page_draws():
+    from threatlint import cli
+
+    action = next(
+        action
+        for action in cli.build_parser()._subparsers._group_actions[0].choices["one-pager"]._actions
+        if action.dest == "review"
+    )
+    assert tuple(action.choices) == review_one_pager.KINDS
+
+
+def test_given_each_specialist_reviewer_when_its_kind_is_read_then_it_is_a_security_review():
+    agents = {path.stem for path in (ROOT / "src/threatlint/data/agents").glob("appsec-*.md")}
+
+    assert set(review_one_pager.SECURITY_REVIEWERS) <= agents
+    for agent in review_one_pager.SECURITY_REVIEWERS:
+        report = f"# Review: demo\n**Reviewed by**: {agent}\n"
+        assert review_one_pager.kind(report) == review_one_pager.SECURITY_REVIEW, agent
+
+
+def test_given_each_specialist_reviewer_when_its_template_is_read_then_findings_are_xx_nnn_headings():
+    for agent in review_one_pager.SECURITY_REVIEWERS:
+        template = (ROOT / "src/threatlint/data/agents" / f"{agent}.md").read_text(encoding="utf-8")
+        assert re.search(r"#### \[[A-Z]{2,3}-NNN\]", template), agent
+
+
+def test_given_an_auth_review_when_summarised_then_its_risk_heading_and_roadmap_fill_the_page():
+    page = review_one_pager.summary(SECURITY)
+
+    assert page["review_kind"] == "security-review"
+    assert page["masthead"] == "AUTH SECURITY REVIEW SUMMARY"
+    assert page["verdict"] == "HIGH RISK"
+    assert page["colors"] == (one_pager._RED, one_pager._RED_TINT)
+    assert page["chips"] == ["Findings · 3", "High · 1", "Medium · 1", "Low · 1", "Confirmed · 1"]
+    assert page["bottom_line"] == (
+        "Any signed-in customer can read another customer's orders because the order lookup "
+        "never checks ownership, and refresh tokens never expire."
+    )
+    assert dict(page["facts"])["Reviewed by"] == "appsec-auth-reviewer"
+    assert "Design inputs" not in dict(page["facts"])
+    assert page["pdf_title"] == "example-payments-api Auth Security Review Summary"
+
+
+def test_given_an_auth_review_when_summarised_then_do_first_uses_each_findings_mitigation():
+    page = review_one_pager.summary(SECURITY)
+    right = dict(page["right"])
+
+    assert right["Do first"] == (
+        "• P1 · AU-001: Filter the query by the session's customer ID. (Immediate)\n"
+        "• P2 · AU-002: Give refresh tokens a 30-day lifetime and rotate them on use. (Short-term)"
+    )
+    assert right["Done when"] == (
+        "• AU-001: Another customer's order ID returns 404.\n"
+        "• AU-002: A refresh token older than 30 days is rejected."
+    )
+    assert right["Open questions"].startswith("AU-003 needs a runtime check")
+    assert dict(page["left"])["Escalation paths"].startswith("A customer reaches")
+
+
+def test_given_a_code_review_when_summarised_then_its_merge_recommendation_is_on_the_page():
+    report = (
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n### Change Risk Level\n\n**MEDIUM**\n\n"
+        "One new endpoint skips the CSRF check.\n\n"
+        "### Merge Recommendation\n\n**MERGE WITH ACTION** — track CR-001 before release.\n\n"
+        "## TIER 2 — TECHNICAL REVIEW\n\n"
+        + _finding("CR-001", "MEDIUM", "PLAUSIBLE", "New endpoint skips CSRF", "app/views.py:9")
+    )
+    page = review_one_pager.summary(report)
+
+    assert page["masthead"] == "SECURITY CODE REVIEW SUMMARY"
+    assert page["verdict"] == "MEDIUM RISK"
+    assert page["bottom_line"] == "One new endpoint skips the CSRF check."
+    # The page writes a dash label in the colon form, as it does for every label.
+    assert dict(page["left"])["Merge recommendation"] == (
+        "MERGE WITH ACTION: track CR-001 before release."
+    )
+
+
+def test_given_a_specialist_review_with_only_a_risk_word_when_summarised_then_the_action_is_the_bottom_line():
+    report = SECURITY.replace(
+        "Any signed-in customer can read another customer's orders because the order lookup never "
+        "checks ownership, and refresh tokens never expire.\n",
+        "",
+    )
+    assert review_one_pager.summary(report)["bottom_line"] == (
+        "Scope the order lookup to the signed-in customer."
+    )
+
+
+def test_given_a_clean_specialist_review_when_summarised_then_the_page_says_so():
+    report = (
+        "# Secrets Scan: demo\n**Reviewed by**: appsec-secrets-scanner\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n### Secrets Risk Level\n\n**CLEAN**\n\n"
+        "No material findings in the inspected scope.\n"
+    )
+    page = review_one_pager.summary(report)
+
+    assert page["verdict"] == "LOW RISK"
+    assert page["colors"] == (one_pager._GREEN, one_pager._GREEN_TINT)
+    assert page["bottom_line"] == "No material findings in the inspected scope."
+
+
+def test_given_a_specialist_review_with_no_readable_finding_when_summarised_then_it_is_refused():
+    report = (
+        "# Secrets Scan: demo\n**Reviewed by**: appsec-secrets-scanner\n\nSomething was found.\n"
+    )
+
+    with pytest.raises(one_pager.NoFindings):
+        review_one_pager.summary(report)
+
+
+def test_given_a_specialist_review_when_built_then_the_pdf_is_one_page_with_its_title():
+    pdf = review_one_pager.build(SECURITY)
+
+    assert pdf.startswith(b"%PDF-")
+    assert b"/Count 1" in pdf
+    assert b"Auth Security Review Summary" in pdf
+
+
+# Every agent's one-page summary is a decision: the whole review (by its kind) or its top finding.
+# A new agent fails here until it is put in AGENTS or given a reason below.
+TOP_FINDING_PAGE = {
+    "appsec-fp-reviewer": "a Finding Review: each finding has its own page",
+    "appsec-security-test-planner": "its ST-NNN items are test cases, not findings",
+    "appsec-compliance-checker": "a control mapping has no stated risk level or roadmap",
+    "appsec-threat-delta": "a change report: New/Resolved/Regressed, not a risk level",
+    "appsec-attack-tree": "a tree of one goal, not a list of findings",
+    "appsec-red-team": "scenarios, not findings with a stated risk level",
+    "appsec-verify-fix": "one finding's verdict",
+}
+
+
+def test_given_every_agent_when_classified_then_it_has_a_whole_review_kind_or_a_reason_for_none():
+    agents = {path.stem for path in (ROOT / "src/threatlint/data/agents").glob("appsec-*.md")}
+
+    assert set(review_one_pager.AGENTS).isdisjoint(TOP_FINDING_PAGE)
+    assert set(review_one_pager.AGENTS) | set(TOP_FINDING_PAGE) == agents
+
+
+def _clean_secrets(level_line: str) -> str:
+    return (
+        "# Secrets Scan: demo\n**Reviewed by**: appsec-secrets-scanner\n\n"
+        f"## TIER 1 — EXECUTIVE SUMMARY\n\n### Secrets Risk Level\n\n{level_line}\n\n"
+        "No hardcoded credentials or private keys were found in the working tree or history.\n\n"
+        "## TIER 2 — TECHNICAL REVIEW\n\n### Findings\n\nNone.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        _clean_secrets("**CLEAN**"),
+        _clean_secrets("CLEAN — nothing to rotate."),
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n**Change Risk Level**: CLEAN\n\n"
+        "### Merge Recommendation\n\n**MERGE** — no material security regressions.\n",
+        "# Finding Chain Analysis: demo\n**Reviewed by**: appsec-chain-analyst\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n### Chained Risk Level\n\n**NO CHAINS**\n\n"
+        "No chains in the supplied findings.\n",
+    ],
+    ids=["bold-clean", "clean-sentence", "clean-field", "no-chains"],
+)
+def test_given_a_clean_specialist_review_in_its_template_when_summarised_then_it_gets_a_low_risk_page(
+    report,
+):
+    page = review_one_pager.summary(report)
+
+    assert page["verdict"] == "LOW RISK"
+    assert page["colors"] == (one_pager._GREEN, one_pager._GREEN_TINT)
+    assert review_one_pager._NO_MATERIAL.search(report)
+
+
+def test_given_a_clean_secrets_scan_when_summarised_then_its_sentence_is_the_bottom_line():
+    page = review_one_pager.summary(_clean_secrets("**CLEAN**"))
+
+    assert page["bottom_line"] == (
+        "No hardcoded credentials or private keys were found in the working tree or history."
+    )
+
+
+def test_given_the_template_choice_list_left_in_when_read_then_it_states_no_level():
+    report = SECURITY.replace(
+        "### Auth Risk Level\n\n**HIGH**",
+        "### Auth Risk Level\n\n**CRITICAL** / **HIGH** / **MEDIUM** / **LOW** / **CLEAN**",
+    )
+    assert report != SECURITY
+    page = review_one_pager.summary(report)
+
+    # The verdict falls back to the worst CONFIRMED or PLAUSIBLE finding, and no choice list leaks.
+    assert page["verdict"] == "HIGH RISK"
+    assert not page["bottom_line"].startswith("/")
+    assert "CLEAN" not in page["bottom_line"]
+    assert not review_one_pager._NO_MATERIAL.search(report)
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "Low-privileged customers can read any order: **HIGH**.",
+        "Low effort fixes close a serious exposure.",
+    ],
+)
+def test_given_prose_that_starts_with_a_level_word_when_read_then_it_states_no_level(opening):
+    report = SECURITY.replace(
+        "### Auth Risk Level\n\n**HIGH**", f"### Auth Risk Level\n\n{opening}"
+    )
+    assert report != SECURITY
+
+    assert review_one_pager.summary(report)["verdict"] == "HIGH RISK"
+
+
+def test_given_a_residual_risk_heading_when_read_then_it_is_not_the_risk_level():
+    report = (
+        "# Privacy Review: demo\n**Reviewed by**: appsec-privacy-reviewer\n\n"
+        "## Tier 1 — Executive Summary\n\nEmail addresses reach the analytics vendor.\n\n"
+        + _finding("PD-001", "HIGH", "CONFIRMED", "Email sent to analytics", "app/track.py:4")
+        + "\n### Residual Risk\n\nLow. The vendor's retention terms were not available.\n"
+    )
+    page = review_one_pager.summary(report)
+
+    assert page["verdict"] == "HIGH RISK"
+    assert dict(page["right"])["Open questions"] == (
+        "Low. The vendor's retention terms were not available."
+    )
+
+
+def test_given_a_finding_with_its_own_residual_risk_when_summarised_then_open_questions_come_from_the_section():
+    finding = _finding("PD-001", "HIGH", "CONFIRMED", "Email sent to analytics", "app/track.py:4")
+    report = (
+        "# Privacy Review: demo\n**Reviewed by**: appsec-privacy-reviewer\n\n"
+        "## Tier 1 — Executive Summary\n\nEmail addresses reach the analytics vendor.\n\n"
+        "## Tier 2 — Technical Review\n\n"
+        + finding
+        + "\n**Residual risk**: Low once hashed; a hashed email is still a stable identifier.\n\n"
+        "### Residual Risk\n\nThe vendor's retention terms were not available; mobile SDK flows "
+        "were not inspected.\n"
+    )
+
+    assert dict(review_one_pager.summary(report)["right"])["Open questions"] == (
+        "The vendor's retention terms were not available; mobile SDK flows were not inspected."
+    )
+
+
+def test_given_a_risk_level_field_when_read_then_it_is_the_verdict():
+    report = (
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n**Change Risk Level**: MEDIUM\n\n"
+        "## TIER 2 — TECHNICAL REVIEW\n\n"
+        + _finding("CR-001", "HIGH", "THEORETICAL", "Possible SSRF", "app/fetch.py:3")
+    )
+
+    assert review_one_pager.summary(report)["verdict"] == "MEDIUM RISK"
+
+
+def test_given_a_roadmap_row_naming_several_findings_when_read_then_each_finding_gives_its_fix():
+    report = SECURITY.replace("| P2 | AU-002 |", "| P2 | AU-002, AU-003 |")
+    assert report != SECURITY
+    actions = review_one_pager._actions(
+        review_one_pager._tier(report, 1),
+        [
+            review_one_pager._finding_facts(finding, review_one_pager.SECURITY_REVIEW)
+            for finding in review_one_pager._findings(report)
+        ],
+        report,
+    )
+
+    # One action per finding, each with its own fix, sharing the row's priority and effort.
+    assert [(action["priority"], action["id"], action["effort"]) for action in actions] == [
+        ("P1", "AU-001", "Immediate"),
+        ("P2", "AU-002", "Short-term"),
+        ("P2", "AU-003", "Short-term"),
+    ]
+    assert actions[1]["action"] != actions[2]["action"]
+    assert all(action["action"] for action in actions)
+
+
+CHAIN = (
+    "# Finding Chain Analysis: demo\n**Reviewed by**: appsec-chain-analyst\n\n"
+    "## TIER 1 — EXECUTIVE SUMMARY\n\n### Chained Risk Level\n\n**CRITICAL**\n\n"
+    "An SSRF and the instance metadata service give cloud credentials.\n\n"
+    "### Fix These First\n\n"
+    "1. FC-001: require IMDSv2 tokens in infra/workers.tf:31.\n\n"
+    "## TIER 2 — TECHNICAL REVIEW\n\n### Chains\n\n"
+    "#### [FC-001] — Cloud credentials via the image fetcher\n\n"
+    "**Severity**: CRITICAL\n**Confidence**: PLAUSIBLE\n**Location**: `app/fetch.py:12`\n\n"
+    '**Weakest link**: set http_tokens = "required" in infra/workers.tf:31.\n\n'
+    "**Regression tests (NOT RUN)**: a fetch of 169.254.169.254 is refused.\n"
+)
+
+
+def test_given_a_chain_analysis_when_summarised_then_fix_these_first_and_its_tests_fill_the_page():
+    page = review_one_pager.summary(CHAIN)
+    right = dict(page["right"])
+
+    assert page["verdict"] == "CRITICAL RISK"
+    assert "FC-001" in right["Do first"]
+    assert "require IMDSv2 tokens in infra/workers.tf:31" in right["Do first"]
+
+
+def test_given_a_chain_with_no_fix_list_when_summarised_then_its_weakest_link_and_tests_are_used():
+    report = CHAIN.replace(
+        "### Fix These First\n\n1. FC-001: require IMDSv2 tokens in infra/workers.tf:31.\n\n", ""
+    )
+    right = dict(review_one_pager.summary(report)["right"])
+
+    assert 'http_tokens = "required"' in right["Do first"]
+    assert "169.254.169.254 is refused" in right["Done when"]
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "# Review: demo\n**Reviewer**: appsec-privacy-reviewer\n",
+        "# Privacy and Sensitive Data Review: demo\nRepository demo, limitations below.\n",
+        "**Privacy and Sensitive Data Review**\n\nRepository demo.\n",
+        "# *-Shell Exposure Review: demo\n",
+    ],
+)
+def test_given_a_report_that_names_its_reviewer_another_way_when_read_then_it_is_a_security_review(
+    report,
+):
+    assert review_one_pager.kind(report) == review_one_pager.SECURITY_REVIEW
+
+
+def test_given_each_prose_contract_when_read_then_its_required_title_names_that_agent():
+    titles = {}
+    for agent in review_one_pager.SECURITY_REVIEWERS:
+        template = (ROOT / "src/threatlint/data/agents" / f"{agent}.md").read_text(encoding="utf-8")
+        required = re.search(r"Begin with \*\*([^*]+)\*\*", template)
+        if required:
+            titles[required.group(1).strip().lower()] = agent
+
+    assert titles == review_one_pager._REPORT_TITLES
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        # A test plan names the review it builds on before itself.
+        "**Security Test Plan**\n\nInput provenance: AU-001 from the auth review by reviewer "
+        "`appsec-auth-reviewer`. Prepared by reviewer `appsec-security-test-planner`.\n",
+        "# Fix Verification: demo\n**Finding ID**: AU-001 (reported by reviewer `appsec-auth-reviewer`)\n",
+        "# Threat Delta: demo\n**Prior Report Agent**: reviewer `appsec-threat-modeler`\n",
+    ],
+)
+def test_given_a_report_that_cites_an_upstream_reviewer_when_its_kind_is_read_then_it_is_not_theirs(
+    report,
+):
+    assert review_one_pager.kind(report) == ""
+
+
+def test_given_a_threat_model_finding_with_guidance_and_a_mitigation_row_when_read_then_guidance_leads():
+    # The Mitigation row comes first only on a specialist's page; a Threat Model keeps its guidance.
+    finding = {
+        "id": "TM-001",
+        "title": "Role read from a header",
+        "body": "| Field | Value |\n|---|---|\n| Mitigation | Read the role from the session |\n\n"
+        "**Remediation Guidance**:\n\n1. Delete the X-Role header read in src/auth.py:7.\n",
+    }
+
+    assert review_one_pager._finding_facts(finding)["action"].startswith("1. Delete the X-Role")
+    assert review_one_pager._finding_facts(finding, review_one_pager.SECURITY_REVIEW)["action"] == (
+        "Read the role from the session"
+    )
+
+
+@pytest.mark.parametrize(
+    "noise",
+    [
+        "```yaml\n- uses: actions/checkout@v4\n  with:\n    clean: false\n```\n",
+        "```make\nclean:\n\trm -rf build\n```\n",
+        "Clean: the runner image is rebuilt nightly.\n",
+        "**Clean** builds are cached.\n",
+    ],
+)
+def test_given_a_report_that_only_mentions_clean_when_no_finding_is_read_then_it_is_refused(noise):
+    # A bare "Clean" is not a clean review: a report whose findings the parser missed gets no page.
+    for header in (
+        "**Reviewed by**: appsec-threat-modeler",
+        "**Reviewed by**: appsec-cicd-auditor",
+    ):
+        report = f"# Review: demo\n{header}\n\n## TIER 1 — EXECUTIVE SUMMARY\n\n{noise}"
+        assert not review_one_pager._NO_MATERIAL.search(report)
+        with pytest.raises(one_pager.NoFindings):
+            review_one_pager.summary(report)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "### Secrets Risk Level\n\nCLEAN (no credentials found)",
+        "**Secrets Exposure Level:** CLEAN",
+        "**Secrets Exposure Level** — CLEAN",
+        "Overall exposure level: CLEAN. No package root is vulnerable.",
+        "The overall exposure level is **CLEAN**: no package root is vulnerable.",
+    ],
+)
+def test_given_a_clean_level_written_another_way_when_summarised_then_it_gets_a_low_risk_page(
+    statement,
+):
+    report = (
+        "# Secrets Scan: demo\n**Reviewed by**: appsec-secrets-scanner\n\n"
+        f"## TIER 1 — EXECUTIVE SUMMARY\n\n{statement}\n"
+    )
+
+    assert review_one_pager.summary(report)["verdict"] == "LOW RISK"
+
+
+@pytest.mark.parametrize(
+    ("statement", "level"),
+    [
+        ("### Change Risk Level\n\nHIGH risk: one route skips the ownership check.", "HIGH"),
+        ("### Change Risk Level\n\n**HIGH RISK**", "HIGH"),
+        ("### Change Risk Level\n\nMEDIUM (one plausible CSRF gap)", "MEDIUM"),
+        ("### Change Risk Level\n\n`HIGH`", "HIGH"),
+        ("### Change Risk Level\n\nCritical risk: tokens are logged.", "CRITICAL"),
+        ("**Change Risk Level**: MEDIUM (one plausible CSRF gap)", "MEDIUM"),
+        ("**Change Risk Level:** MEDIUM", "MEDIUM"),
+    ],
+)
+def test_given_a_stated_level_in_common_forms_when_read_then_it_is_the_verdict(statement, level):
+    report = (
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        f"## TIER 1 — EXECUTIVE SUMMARY\n\n{statement}\n\n"
+        "## TIER 2 — TECHNICAL REVIEW\n\n"
+        + _finding("CR-001", "LOW", "THEORETICAL", "Possible SSRF", "app/fetch.py:3")
+    )
+
+    assert review_one_pager.summary(report)["verdict"] == f"{level} RISK"
+
+
+def test_given_a_stated_level_and_no_actionable_finding_when_summarised_then_the_bottom_line_says_so():
+    report = (
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n**Change Risk Level**: MEDIUM\n\n"
+        "## TIER 2 — TECHNICAL REVIEW\n\n"
+        + _finding("CR-001", "HIGH", "THEORETICAL", "Possible SSRF", "app/fetch.py:3")
+    )
+
+    assert review_one_pager.summary(report)["bottom_line"] == (
+        "Medium risk as stated; no finding is confirmed or plausible."
+    )
+
+
+def test_given_text_after_the_stated_level_when_read_then_it_is_a_sentence_of_its_own():
+    report = SECURITY.replace(
+        "### Auth Risk Level\n\n**HIGH**", "### Auth Risk Level\n\n**HIGH** — two routes are open"
+    )
+    assert report != SECURITY
+
+    assert review_one_pager.summary(report)["bottom_line"].startswith("Two routes are open. ")
+
+
+def test_given_a_finding_level_field_after_tier_one_when_read_then_it_is_not_the_review_level():
+    report = (
+        "# Privacy Review: demo\n**Reviewed by**: appsec-privacy-reviewer\n\n"
+        "## Tier 1 — Executive Summary\n\nEmail addresses reach the analytics vendor.\n\n"
+        + _finding("PD-001", "HIGH", "CONFIRMED", "Email sent to analytics", "app/track.py:4")
+        + "**Exposure Level**: LOW for hashed values.\n"
+    )
+    page = review_one_pager.summary(report)
+
+    assert page["verdict"] == "HIGH RISK"
+    assert page["bottom_line"] != "For hashed values."
+
+
+def test_given_a_report_that_lists_prior_agents_when_its_kind_is_read_then_they_are_not_its_reviewer():
+    report = (
+        "# Compliance Mapping: demo\n"
+        "**Prior Analysis**: appsec-auth-reviewer, appsec-threat-modeler\n\n"
+        "## Tier 1 — Executive Summary\n"
+    )
+
+    assert review_one_pager.kind(report) == ""
+    # A Reviewed by field wins over any sentence that names an agent.
+    assert (
+        review_one_pager.kind(
+            "# Review: demo\n**Reviewed by**: appsec-red-team\n"
+            "Inputs from the reviewer `appsec-auth-reviewer`.\n"
+        )
+        == ""
+    )
+
+
+def test_given_a_chain_analysis_in_its_template_when_summarised_then_done_when_has_its_tests():
+    right = dict(review_one_pager.summary(CHAIN)["right"])
+
+    assert "169.254.169.254 is refused" in right["Done when"]
+
+
+def test_given_fix_these_first_with_owner_and_effort_sub_items_when_read_then_they_fill_one_action():
+    report = CHAIN.replace(
+        "1. FC-001: require IMDSv2 tokens in infra/workers.tf:31.\n",
+        "1. FC-001: require IMDSv2 tokens in infra/workers.tf:31.\n"
+        "   - Owner: platform team\n   - Effort: one hour\n"
+        "2. FC-002: block link-local addresses in the image fetcher.\n",
+    )
+    assert report != CHAIN
+    actions = review_one_pager._actions(
+        review_one_pager._tier(report, 1),
+        [
+            review_one_pager._finding_facts(finding, review_one_pager.SECURITY_REVIEW)
+            for finding in review_one_pager._findings(report)
+        ],
+        report,
+    )
+
+    assert [(action["id"], action["owner"], action["effort"]) for action in actions] == [
+        ("FC-001", "platform team", "one hour"),
+        ("FC-002", "", ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [" " * 50_000, "### " + " " * 50_000, "- " + " " * 50_000 + "x", "**" + " " * 50_000],
+)
+def test_given_a_long_run_of_spaces_when_the_level_patterns_read_it_then_they_finish_quickly(line):
+    report = (
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        f"## TIER 1 — EXECUTIVE SUMMARY\n\n{line}\n"
+    )
+    started = time.perf_counter()
+    for pattern in (
+        review_one_pager._NO_MATERIAL,
+        review_one_pager._RISK_FIELD,
+        review_one_pager._RISK_HEADING,
+    ):
+        pattern.search(report)
+    with pytest.raises(one_pager.NoFindings):
+        review_one_pager.summary(report)
+
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    ("statement", "bottom_line"),
+    [
+        ("MEDIUM (one plausible CSRF gap)", "One plausible CSRF gap"),
+        (
+            "**HIGH** risk: one route skips the ownership check.",
+            "One route skips the ownership check.",
+        ),
+        (
+            "HIGH — app.py:12 builds SQL from request input.",
+            "app.py:12 builds SQL from request input.",
+        ),
+    ],
+)
+def test_given_text_around_the_stated_level_when_read_then_the_bottom_line_is_that_text(
+    statement, bottom_line
+):
+    report = (
+        "# Security Code Review: demo\n**Reviewed by**: appsec-code-reviewer\n\n"
+        f"## TIER 1 — EXECUTIVE SUMMARY\n\n### Change Risk Level\n\n{statement}\n\n"
+        "## TIER 2 — TECHNICAL REVIEW\n\n"
+        + _finding("CR-001", "MEDIUM", "PLAUSIBLE", "CSRF gap", "app/views.py:9")
+    )
+    page = review_one_pager.summary(report)
+
+    assert page["verdict"] in ("MEDIUM RISK", "HIGH RISK")
+    assert page["bottom_line"] == bottom_line
+
+
+def test_given_a_clean_level_written_with_a_dash_label_when_read_then_it_is_clean():
+    report = (
+        "# Secrets Scan: demo\n**Reviewed by**: appsec-secrets-scanner\n\n"
+        "## TIER 1 — EXECUTIVE SUMMARY\n\n**Secrets Risk Level** - CLEAN\n"
+    )
+
+    # The raw text matches too, as the Workbench (which does not rewrite dash labels) reads it.
+    assert review_one_pager._NO_MATERIAL.search(report)
+    assert review_one_pager.summary(report)["verdict"] == "LOW RISK"
+
+
+def test_given_a_paragraph_after_fix_these_first_when_read_then_it_is_not_part_of_the_last_fix():
+    report = CHAIN.replace(
+        "1. FC-001: require IMDSv2 tokens in infra/workers.tf:31.\n",
+        "1. FC-001: require IMDSv2 tokens in infra/workers.tf:31.\n"
+        "2. FC-002: verify the webhook signature.\n\n"
+        "Together these two fixes break FC-001, FC-002 and FC-003.\n",
+    )
+    actions = review_one_pager._actions(
+        review_one_pager._tier(report, 1),
+        [
+            review_one_pager._finding_facts(finding, review_one_pager.SECURITY_REVIEW)
+            for finding in review_one_pager._findings(report)
+        ],
+        report,
+    )
+
+    assert [(action["id"], action["action"]) for action in actions] == [
+        ("FC-001", "require IMDSv2 tokens in infra/workers.tf:31."),
+        ("FC-002", "verify the webhook signature."),
+    ]
+
+
+def test_given_a_roadmap_with_no_priority_column_when_a_row_is_split_then_its_actions_share_a_priority():
+    report = re.sub(
+        r"### Prioritized Remediation Roadmap\n\n(?:\|[^\n]*\n)+",
+        "### Prioritized Remediation Roadmap\n\n| ID | Title | Effort |\n|----|-------|--------|\n"
+        "| AU-001, AU-003 | Ownership and logging | Immediate |\n"
+        "| AU-002 | Refresh tokens never expire | Short-term |\n",
+        SECURITY,
+    )
+    assert report != SECURITY
+    actions = review_one_pager._actions(
+        review_one_pager._tier(report, 1),
+        [
+            review_one_pager._finding_facts(finding, review_one_pager.SECURITY_REVIEW)
+            for finding in review_one_pager._findings(report)
+        ],
+        report,
+    )
+
+    assert [(action["priority"], action["id"]) for action in actions] == [
+        ("P1", "AU-001"),
+        ("P1", "AU-003"),
+        ("P2", "AU-002"),
+    ]

@@ -1,6 +1,6 @@
 'use strict';
 
-const { permittedSubject } = require('./auth0-config.cjs');
+const { permittedSubject, recordedSubject } = require('./auth0-config.cjs');
 const ORGANIZATION = /^org_[A-Za-z0-9]{1,128}$/;
 const CONNECTION = /^con_[A-Za-z0-9]{1,128}$/;
 const SCOPES = [
@@ -228,8 +228,8 @@ function createAuth0Management({
     }
     throw unavailable();
   }
-  const subject = value => {
-    if (!permittedSubject(value))
+  const subject = (value, permitted = permittedSubject) => {
+    if (!permitted(value))
       throw Object.assign(new Error('Choose an existing federated user ID'), { status: 400 });
     return encodeURIComponent(value);
   };
@@ -262,7 +262,7 @@ function createAuth0Management({
       }),
     removeMember: (org, user) =>
       request('DELETE', `organizations/${identifier(org, ORGANIZATION)}/members`, {
-        members: [decodeURIComponent(subject(user))],
+        members: [decodeURIComponent(subject(user, recordedSubject))],
       }),
   });
 }

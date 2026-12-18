@@ -6,7 +6,7 @@ const base = {
   domain: 'tenant.auth0.test',
   clientId: 'm2m-client',
   clientSecret: 'fixture-only-not-a-real-secret',
-  connectionIds: ['con_Google'],
+  connectionIds: ['con_Apple'],
 };
 
 it('uses fixed tenant HTTPS, coalesces scoped M2M tokens, and paginates verified identity memberships', async () => {
@@ -67,9 +67,9 @@ it('retrieves all member pages and sends invitation-only connection and exact su
     },
   });
   assert.equal((await management.listMembers('org_Acme')).length, 101);
-  await management.enableConnection('org_Acme', 'con_Google');
+  await management.enableConnection('org_Acme', 'con_Apple');
   assert.deepEqual(JSON.parse(calls.at(-1).init.body), {
-    connection_id: 'con_Google',
+    connection_id: 'con_Apple',
     assign_membership_on_login: false,
   });
   await management.removeMember('org_Acme', 'github|123');
@@ -123,7 +123,7 @@ it('keeps management optional but rejects partial or untrusted configuration', (
     /domain/,
   );
   assert.throws(
-    () => createAuth0Management({ ...base, connectionIds: ['con_Google', 'con_Google'] }),
+    () => createAuth0Management({ ...base, connectionIds: ['con_Apple', 'con_Apple'] }),
     /unique/,
   );
 });

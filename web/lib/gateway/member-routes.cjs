@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { clearCookie } = require('../web-auth.cjs');
-const { permittedSubject } = require('../auth0-config.cjs');
+const { permittedSubject, recordedSubject } = require('../auth0-config.cjs');
 const { unavailable } = require('../auth0-management.cjs');
 
 /**
@@ -12,11 +12,55 @@ const { unavailable } = require('../auth0-management.cjs');
  * permissions.manageMembers in its handler, as /api/access/candidates does; other methods under
  * /api/access/ need manageMembers at the gate. createWebApp registers these routes right after that
  * gate and before the management routes.
+ *
+ * A role change or a member removal is answered only once saved(inEffect) resolves, that is once the
+ * database has the gateway records it changed (web-server.cjs); otherwise the answer is its 503, while
+ * the change stays in effect on this gateway. An administrator who removes themselves is signed out
+ * by it, so that answer is a success either way, with saved: false and the warning when the database
+ * has not confirmed it, as a sign-out is. A new member's role is saved before Auth0 makes them a
+ * member, so a member is never added whose least-privilege role a restart could lose.
+ *
+ * Taking review away from a member (removing them, or making them a viewer) also stops their Workbench through
+ * workers.stopProfile: review sets, imports and jobs they started would otherwise run on for hours with the
+ * company's saved connections, and a busy worker is never evicted. The stop comes before the save, so a
+ * database that does not confirm the change (its 503) never leaves that Workbench running.
  */
 function registerMemberRoutes(
   app,
-  { access, auth, organizations, limit, expireTunnels, forgetMemberships, tenantOrigin, secure },
+  {
+    access,
+    auth,
+    organizations,
+    workers,
+    limit,
+    expireTunnels,
+    forgetMemberships,
+    saved = async () => null,
+    tenantOrigin,
+    secure,
+  },
 ) {
+  const ROLE_CHANGED = 'The role change is in effect on this gateway.';
+  /** Whether a company profile may review; a removed member, or a role store that cannot be read, may not. */
+  function reviews(profileId, company) {
+    try {
+      return access.permissionsFor({ id: profileId, company }).permissions.review === true;
+    } catch {
+      return false;
+    }
+  }
+  /** The company profile of a federated identity, if it ever signed in there. */
+  function profileOf(subject, company) {
+    return auth.profile({
+      issuer: `${tenantOrigin}/`,
+      subject,
+      organizationId: company.organizationId,
+    })?.id;
+  }
+  /** After a role change and its socket sweep: stops the member's Workbench if the change took review away. */
+  async function stopIfReviewTaken(profileId, company, before) {
+    if (before && !reviews(profileId, company)) await workers.stopProfile(profileId);
+  }
   async function memberAccess(actor) {
     if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
       return access.access(actor);
@@ -91,8 +135,11 @@ function registerMemberRoutes(
       const actor = req.threatlintSession.user;
       // Legacy observed-profile updates remain available when Management has not been configured.
       if (!organizations.available && req.body?.userId) {
+        const before = reviews(req.body.userId, actor.company);
         const current = access.update(actor, req.body);
         await expireTunnels();
+        await stopIfReviewTaken(req.body.userId, actor.company, before);
+        await saved(ROLE_CHANGED);
         return res.json(current);
       }
       if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
@@ -100,6 +147,12 @@ function registerMemberRoutes(
       if (!organizations.available) throw unavailable();
       await organizations.serialize(async () => {
         const current = await memberAccess(actor);
+        const profileId = req.body?.userId
+          ? req.body.userId
+          : permittedSubject(req.body?.subject)
+            ? profileOf(req.body.subject, actor.company)
+            : undefined;
+        const before = !!profileId && reviews(profileId, actor.company);
         if (req.body?.userId) access.update(actor, req.body);
         else {
           if (
@@ -132,6 +185,15 @@ function registerMemberRoutes(
               email: typeof remote.email === 'string' ? remote.email.slice(0, 254) : '',
             });
             // Persist the intended least-privilege assignment before membership can become effective.
+            await saved('').catch(error => {
+              throw Object.assign(
+                new Error(
+                  'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
+                  { cause: error },
+                ),
+                { status: 503, code: 'database_unavailable', retryAfter: 5 },
+              );
+            });
             await organizations.management.addMember(
               actor.company.organizationId,
               req.body.subject,
@@ -140,6 +202,8 @@ function registerMemberRoutes(
         }
         forgetMemberships();
         await expireTunnels();
+        await stopIfReviewTaken(profileId, actor.company, before);
+        await saved(ROLE_CHANGED);
         res.json(await memberAccess(actor));
       });
     } catch (error) {
@@ -152,7 +216,8 @@ function registerMemberRoutes(
       if (!actor.company || !access.permissionsFor(actor).permissions.manageMembers)
         return res.status(403).json({ error: 'Only company administrators can manage members' });
       if (!organizations.available) throw unavailable();
-      if (!permittedSubject(req.params.subject))
+      // A member from a retired sign-in provider can still be removed.
+      if (!recordedSubject(req.params.subject))
         return res.status(400).json({ error: 'Choose an existing federated user ID' });
       await organizations.serialize(async () => {
         const current = await memberAccess(actor),
@@ -164,12 +229,26 @@ function registerMemberRoutes(
         auth.revoke({ ...target, organizationId: actor.company.organizationId });
         access.removeIdentity(actor, target);
         await expireTunnels();
+        // Their Workbench stops before the network request too, so an ambiguous removal leaves nothing running.
+        const removedProfile = profileOf(target.subject, actor.company);
+        if (removedProfile) await workers.stopProfile(removedProfile);
         await organizations.management.removeMember(actor.company.organizationId, target.subject);
         forgetMemberships();
-        if (auth.identity(actor.id)?.subject === target.subject)
-          return res
-            .set('Set-Cookie', clearCookie({ secure }))
-            .json({ removed: true, signedOut: true });
+        const signedOut = auth.identity(actor.id)?.subject === target.subject;
+        const removed =
+          'The member is removed from the company and their sessions are ended on this gateway.';
+        if (signedOut) {
+          // Removed is removed: the cookie goes even when the database has not confirmed it yet, and
+          // the answer is the sign-out it is, so the browser leaves the company's pages.
+          res.set('Set-Cookie', clearCookie({ secure }));
+          const warning = await saved(removed, { signOut: true });
+          return res.json(
+            warning
+              ? { removed: true, signedOut: true, saved: false, warning }
+              : { removed: true, signedOut: true },
+          );
+        }
+        await saved(removed);
         res.json(await memberAccess(actor));
       });
     } catch (error) {

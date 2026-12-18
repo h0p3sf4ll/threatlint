@@ -166,11 +166,14 @@ const { createWorkbench } = require('../server.js');
     await page.locator('#triage-source').selectOption('github');
     await page.getByRole('button', { name: 'Triage tickets', exact: true }).click();
     await page.locator('#scanimport-job-status', { hasText: 'DONE' }).waitFor();
-    assert.equal(await page.locator('#scanimport-findings tr').count(), 1);
-    await page.locator('#scanimport-open-report').click();
-    await page.locator('#report-dialog[open]').waitFor();
+    assert.equal(await page.locator('#scanimport-count-total').innerText(), '1');
+    await page.locator('#scanimport-view-findings').click();
+    await page.locator('#view-reports:not([hidden])').waitFor();
+    // The badge counts library findings, fetched after the view opens, so wait for the count.
+    await page.waitForFunction(
+      () => document.getElementById('report-nav-count').textContent === '1',
+    );
     assert.equal(await page.locator('#report-nav-count').innerText(), '1');
-    await page.locator('#report-dialog .close-dialog').click();
     await page.locator('[data-view="metrics"]').click();
     await page.locator('#metrics-source option[value=github]').waitFor({ state: 'attached' });
     await page.locator('#metrics-source').selectOption(['github', 'jira']);

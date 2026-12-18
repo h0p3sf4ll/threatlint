@@ -73,14 +73,19 @@ async function workerCall(workers, user, pathname, body) {
   }
 }
 
+/**
+ * Mounts the organization management routes. Each scope's registry document is read and written through
+ * `documents` (the file adapter unless one is given); its encryption key stays in the scope directory.
+ */
 function registerGatewayManagement(
   app,
-  { scopeDirectory, userForRequest, workers, integrations = {} },
+  { scopeDirectory, userForRequest, workers, integrations = {}, documents },
 ) {
   // This router is mounted after session, organization and role checks and before the worker proxy.
   app.use('/api/management', express.json({ limit: '128kb' }));
   return registerManagementRoutes(app, {
     scopeDirectory,
+    documents,
     integrations,
     actor: req => userForRequest(req).id,
     serviceNowSource: req =>

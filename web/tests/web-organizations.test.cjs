@@ -19,11 +19,16 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
     wss = new WebSocket.Server({ server: upstream });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const port = upstream.address().port;
+  const stopped = [];
   const workers = {
     acquire: async () => ({
       worker: { port, workerPort: port, token: 'fixture-worker-secret' },
       release() {},
     }),
+    async stopProfile(id) {
+      stopped.push(id);
+      return true;
+    },
     close: async () => {},
   };
   let web, origin;
@@ -95,6 +100,7 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
     directory,
     provider,
     management,
+    stopped,
     call,
     login,
     origin: () => origin,
@@ -204,7 +210,7 @@ it('lists every actual member including never-logged users, scopes admin lookup,
     app.management.memberships.get('org_Acme').add(subject);
   }
   app.management.user('github|candidate', 'shared@example.test', 'GitHub Candidate');
-  app.management.user('google-oauth2|candidate', 'shared@example.test', 'Google Candidate');
+  app.management.user('oauth2|example|candidate', 'shared@example.test', 'GitLab Candidate');
   const admin = await app.login('github|admin', 'org_Acme'),
     member = await app.login('github|member0', 'org_Acme'),
     personal = await app.login('github|candidate');
@@ -247,7 +253,7 @@ it('lists every actual member including never-logged users, scopes admin lookup,
   assert.equal(assigned.status, 200);
   assert.equal((await app.login('github|candidate', 'org_Acme')).body.role, 'viewer');
   assert.equal(
-    app.management.memberships.get('org_Acme').has('google-oauth2|candidate'),
+    app.management.memberships.get('org_Acme').has('oauth2|example|candidate'),
     false,
     'matching email never links or enrolls the other provider',
   );
@@ -305,6 +311,11 @@ it('revokes removed company cookies and active sockets immediately, preserves pe
   });
   assert.equal(removed.status, 200);
   await closed;
+  assert.deepEqual(
+    app.stopped,
+    [member.body.user.id],
+    'the removed member’s company Workbench stops with its review sets; their personal one does not',
+  );
   assert.equal((await app.call('/auth/session', { cookie: member.cookie })).status, 401);
   assert.equal((await app.call('/auth/session', { cookie: personal.cookie })).status, 200);
   assert.equal((await app.login('github|member', 'org_Acme')).status, 403);
@@ -380,6 +391,7 @@ it('keeps ambiguous removals locally blocked across restart and supports an expl
     503,
   );
   assert.equal((await app.call('/auth/session', { cookie: member.cookie })).status, 401);
+  assert.deepEqual(app.stopped, [member.body.user.id], 'nothing of theirs runs on meanwhile');
   assert.equal(
     app.management.memberships.get('org_Acme').has('github|member'),
     true,

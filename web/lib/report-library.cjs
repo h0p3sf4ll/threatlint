@@ -1,0 +1,443 @@
+'use strict';
+
+/**
+ * The local report library: every report saved in this Workbench's store, across all workspaces, as
+ * the Findings page and the Report library list them, and what the web gateway pulls from a profile
+ * worker to publish a report to the company library (manifest, published report, artifact bytes).
+ *
+ * AVIT batch reviews (sessions whose provenance names an AVIT) are never listed or published: their
+ * reports are deliberately kept only in ServiceNow. No answer carries a local path (repoPath, mdPath,
+ * pdfPath, docxPath); a workspace is a display name only.
+ *
+ * The rules this library shares with the gateway's shared library (query filters, matching, order,
+ * paging, facets, download names and the LibraryReport / LibraryFinding answers) all come from
+ * lib/data/library-model.cjs: each saved report becomes the same library record the gateway stores
+ * (shapePublishedReport, then libraryRecord with no owner: the local user's own), so the desktop
+ * Workbench and the web portal answer alike.
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const { HttpError } = require('./http.cjs');
+const { UNAVAILABLE: PDF_UNAVAILABLE } = require('./report-document.cjs');
+const { TOOLS: SCANNER_TOOLS } = require('./scanners.cjs');
+const model = require('./data/library-model.cjs');
+
+/** Bump to make every worker publish its reports again (for example after a DTO change). */
+const VERSION_SCHEMA = 1;
+/** Manifest titles are short: 10,000 entries must stay well inside the gateway's manifest limit. */
+const MANIFEST_TITLE = 120;
+const NO_MARKDOWN =
+  'The saved Markdown for this report is no longer on disk. Delete the report and run the review again.';
+const NO_DOCX =
+  'Word files exist only for reports saved before PDF export; download the PDF or Markdown instead.';
+const NOT_DELETED =
+  'The saved report could not be deleted. Check that the local report storage is writable.';
+
+const text = value => (typeof value === 'string' ? value.trim() : '');
+const clip = (value, length) => text(value).slice(0, length);
+
+// ── From a saved report to its library record ────────────────────────────────
+
+function sourceKindOf(report) {
+  const kind = report.source?.kind;
+  return model.SOURCE_KINDS.includes(kind) ? kind : 'other';
+}
+
+function sourceLabelOf(report, kind) {
+  const source = report.source || {};
+  if (kind === 'scan-import') return `${clip(source.scanner, 80) || 'Scan report'} import`;
+  if (kind === 'scanner-review') {
+    const tool = Object.hasOwn(SCANNER_TOOLS, source.tool) ? SCANNER_TOOLS[source.tool].label : '';
+    return `${tool || 'Scanner'} review`;
+  }
+  if (kind === 'mcp-client-review') return `${report.label} (MCP client)`;
+  return report.label;
+}
+
+const ABSOLUTE_PATH = /^(?:[\\/]|[A-Za-z]:[\\/]|~[\\/])/;
+
+/** A display name for the session's workspace; never a local path. */
+function workspaceName(session) {
+  const lastSegment = value =>
+    String(value || '')
+      .split(/[\\/]+/)
+      .filter(Boolean)
+      .at(-1) || '';
+  const repository = text(session?.provenance?.repository);
+  if (repository)
+    return (ABSOLUTE_PATH.test(repository) ? lastSegment(repository) : repository).slice(0, 200);
+  const last = lastSegment(session?.repoPath);
+  if (session?.isTempRepo && last === 'repo') return 'Cloned repository';
+  return last.slice(0, 200) || 'Workspace';
+}
+
+/**
+ * The scan-import job's ServiceNow upload as the library shows it (model.normalizeUpload), or null
+ * when none ran. An upload in a state this Workbench does not know is shown as failed.
+ */
+function uploadOf(job) {
+  const upload = job?.upload;
+  if (upload && typeof upload === 'object')
+    return model.normalizeUpload({
+      ...upload,
+      target: 'servicenow',
+      state: model.UPLOAD_STATES.includes(upload.state) ? upload.state : 'failed',
+    });
+  // Jobs posted before uploads were tracked keep only the confirmed post's outcome.
+  const posted = job?.servicenow;
+  const actions = Array.isArray(posted?.actions)
+    ? posted.actions.filter(action => text(action?.number))
+    : [];
+  if (!actions.length) return null;
+  const records = actions.map(action => ({
+    number: clip(action.number, 40),
+    state: action.error ? 'failed' : 'succeeded',
+    url: action.url,
+    message: text(action.detail),
+  }));
+  const failed = records.filter(record => record.state === 'failed');
+  const state = posted.ok && !failed.length ? 'succeeded' : 'failed';
+  return model.normalizeUpload({
+    state,
+    records,
+    message:
+      state === 'succeeded'
+        ? `Uploaded to ${records.map(record => record.number).join(', ')}.`
+        : `Not uploaded to ${(failed.length ? failed : records).map(record => record.number).join(', ')}${failed[0]?.message ? `: ${failed[0].message}` : '.'}`,
+    finishedAt: posted.postedAt,
+  });
+}
+
+/** The display fields of the source object the reader uses (Tune source scanner); no paths. */
+function publicSource(source) {
+  if (!source || typeof source !== 'object') return null;
+  const kept = { kind: sourceKindOf({ source }) };
+  for (const key of ['tool', 'scanner', 'reference', 'importId'])
+    if (text(source[key])) kept[key] = clip(source[key], 200);
+  return kept;
+}
+
+/** Whether a session or report belongs to an AVIT batch review, whose reports stay in ServiceNow. */
+function isAvit(session, report) {
+  return Boolean(session?.provenance?.avit) || report?.source?.kind === 'avit-review';
+}
+
+/** A saved report's parsed findings, each with the location the library lists it at. */
+function locatedFindings(report) {
+  return (Array.isArray(report.findings) ? report.findings : []).map(finding => ({
+    ...finding,
+    location: model.findingLocation(finding),
+  }));
+}
+
+/**
+ * The PublishedReport fields of a saved report (without version): what the gateway receives, and what
+ * the local record is shaped from. findings are the parsed findings with their location.
+ */
+function publishedFields(session, report, upload, findings) {
+  const sourceKind = sourceKindOf(report);
+  return {
+    id: report.id,
+    agentId: report.agentId,
+    label: report.label,
+    title: text(report.title) || report.label,
+    sourceKind,
+    sourceLabel: sourceLabelOf(report, sourceKind),
+    workspace: workspaceName(session),
+    createdAt: report.timestamp,
+    summary: typeof report.summary === 'string' ? report.summary : '',
+    quality: report.quality,
+    conversionNote: report.conversionNote || '',
+    findings,
+    local: { sessionId: report.sessionId, agentId: report.agentId, timestamp: report.timestamp },
+    upload,
+  };
+}
+
+/** The library record of a saved report: the gateway's record shape, with no owner. */
+function recordOf(session, report, upload) {
+  // Finding bodies are left out: no list, findings or facets answer carries them.
+  const findings = locatedFindings(report).map(({ body: _body, ...finding }) => finding);
+  return model.libraryRecord(
+    model.shapePublishedReport(publishedFields(session, report, upload, findings)),
+    { formats: { pdf: Boolean(report.pdfPath), docx: Boolean(report.docxPath) } },
+  );
+}
+
+/** The manifest version of a record: it changes when anything the library shows changes. */
+function versionOf(record) {
+  const { version: _version, ...shown } = record;
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([VERSION_SCHEMA, shown]))
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function fileInfo(file) {
+  if (typeof file !== 'string' || !fs.existsSync(file)) return null;
+  const content = fs.readFileSync(file);
+  return {
+    size: content.length,
+    sha256: crypto.createHash('sha256').update(content).digest('hex'),
+  };
+}
+
+const notFound = () => new HttpError(model.NOT_FOUND, 404);
+
+/**
+ * The library over this Workbench's store. store and reports are the Workbench's session store and
+ * report writer; scanImports (optional) supplies each scan-import report's ServiceNow upload through
+ * list(). Every report is the local user's own: owner null, mine true.
+ */
+function createLocalReportLibrary({ store, reports, scanImports = null }) {
+  if (!store?.sessions || typeof reports?.find !== 'function')
+    throw new TypeError('createLocalReportLibrary needs the Workbench store and report writer');
+
+  /** reportId → upload, from the scan-import jobs (newest job first). */
+  function uploads() {
+    const byReport = new Map();
+    for (const job of scanImports?.list() || []) {
+      if (typeof job?.reportId === 'string' && !byReport.has(job.reportId))
+        byReport.set(job.reportId, uploadOf(job));
+    }
+    return byReport;
+  }
+
+  /** Every listed report as { session, report, record }, AVIT batch reviews excluded. */
+  function entries() {
+    const uploadByReport = uploads();
+    const listed = [];
+    for (const session of store.sessions.values()) {
+      if (isAvit(session)) continue;
+      for (const report of session.reports || []) {
+        if (!report?.id || isAvit(session, report)) continue;
+        listed.push({
+          session,
+          report,
+          record: recordOf(session, report, uploadByReport.get(report.id) || null),
+        });
+      }
+    }
+    return listed;
+  }
+
+  function locate(id) {
+    if (typeof id !== 'string' || !model.REPORT_ID.test(id)) throw notFound();
+    const found = reports.find(id);
+    if (!found || isAvit(found.session, found.report)) throw notFound();
+    return found;
+  }
+
+  function located(id) {
+    const { session, report } = locate(id);
+    return { session, report, record: recordOf(session, report, uploads().get(report.id) || null) };
+  }
+
+  /** The file behind one download format, or an HttpError that says why it is unavailable. */
+  function artifact(id, format) {
+    model.formatOf(format);
+    const { report, record } = located(id);
+    const file = { md: report.mdPath, pdf: report.pdfPath, docx: report.docxPath }[format];
+    if (format === 'md' && (typeof file !== 'string' || !fs.existsSync(file)))
+      throw new HttpError(NO_MARKDOWN, 404);
+    if (typeof file !== 'string')
+      throw new HttpError(
+        format === 'pdf' ? report.conversionNote || PDF_UNAVAILABLE : NO_DOCX,
+        404,
+      );
+    if (!fs.existsSync(file))
+      throw new HttpError(
+        `The saved ${format === 'pdf' ? 'PDF' : 'Word file'} for this report is no longer on disk. Download the Markdown instead, or delete the report and run the review again.`,
+        404,
+      );
+    return {
+      path: file,
+      contentType: model.CONTENT_TYPES[format],
+      filename: model.downloadName(record.title, record.id, format),
+    };
+  }
+
+  return {
+    /**
+     * GET /api/library/reports: { reports: LibraryReport[], total, offset, limit, unpublished }.
+     * unpublished is always empty here: every saved report is in the local library.
+     */
+    list(query) {
+      const filters = model.parseReportFilters(query);
+      const matching = entries()
+        .map(entry => entry.record)
+        .filter(record => model.reportMatches(record, filters, null))
+        .sort(model.compareReports);
+      const { items, ...rest } = model.page(matching, filters);
+      return {
+        reports: items.map(record => model.reportDto(record, null)),
+        ...rest,
+        unpublished: [],
+      };
+    },
+
+    /** GET /api/library/findings: { findings: LibraryFinding[], total, offset, limit }. */
+    findings(query) {
+      const filters = model.parseFindingFilters(query);
+      const matching = [];
+      for (const { record } of entries())
+        for (const finding of record.findings)
+          if (model.findingMatches(finding, record, filters, null))
+            matching.push({ finding, record });
+      matching.sort(model.compareFindings);
+      const { items, ...rest } = model.page(matching, filters);
+      return {
+        findings: items.map(({ finding, record }) => model.findingDto(finding, record, null)),
+        ...rest,
+      };
+    },
+
+    /** GET /api/library/facets. */
+    facets() {
+      return model.facetsOf(
+        entries().map(entry => entry.record),
+        null,
+      );
+    },
+
+    /**
+     * GET /api/library/reports/:id: the reader payload. It carries the fields the report reader reads
+     * from GET /api/report/:sid/:agent/:ts/json (markdown, summary, findings with bodies, noMaterial,
+     * quality issues, source, timestamp, hasPdf, hasDocx, conversionNote) plus the LibraryReport fields.
+     */
+    get(id) {
+      const { report, record } = located(id);
+      let parsed;
+      try {
+        parsed = reports.read(report);
+      } catch {
+        throw new HttpError(NO_MARKDOWN, 404);
+      }
+      const dto = model.reportDto(record, null);
+      const quality = report.quality || parsed.quality;
+      return {
+        markdown: parsed.markdown,
+        source: publicSource(report.source),
+        timestamp: report.timestamp,
+        hasPdf: dto.formats.pdf,
+        hasDocx: dto.formats.docx,
+        conversionNote: report.conversionNote || null,
+        ...dto,
+        summary: report.summary ?? parsed.summary,
+        findings: Array.isArray(report.findings)
+          ? locatedFindings(report)
+          : locatedFindings({ findings: parsed.findings }),
+        // As the reader JSON has it (report-writer.cjs): null for a report saved before the flag.
+        noMaterial: typeof report.noMaterial === 'boolean' ? report.noMaterial : null,
+        quality: { ...quality, issueCount: dto.quality.issueCount },
+      };
+    },
+
+    /** The file for GET /api/library/reports/:id/:format: { path, contentType, filename }. */
+    file: artifact,
+
+    /** DELETE /api/library/reports/:id: removes the report and its files from this Workbench. */
+    remove(id) {
+      const { report } = locate(id);
+      let removed;
+      try {
+        removed = reports.remove(report);
+      } catch {
+        throw new HttpError(NOT_DELETED, 500);
+      }
+      if (!removed) throw notFound();
+      return { ok: true };
+    },
+
+    /**
+     * GET /internal/library/manifest: { reports: [{ id, version, title }] } for every report the
+     * gateway can publish (title, at most 120 characters, names a report the gateway cannot publish
+     * to its owner). A report whose Markdown is gone is left out: it cannot be published.
+     * since (epoch ms, for the team's shared library: lib/shared-library/publisher.cjs) keeps only
+     * reports created at or after it; without it every report is listed.
+     */
+    manifest({ since = null } = {}) {
+      const from = Number.isFinite(since) ? since : null;
+      return {
+        reports: entries()
+          .filter(({ report }) => typeof report.mdPath === 'string' && fs.existsSync(report.mdPath))
+          .filter(({ record }) => from === null || record.createdAt >= from)
+          .map(({ record }) => ({
+            id: record.id,
+            version: versionOf(record),
+            title: model.line(record.title, MANIFEST_TITLE),
+          })),
+      };
+    },
+
+    /**
+     * How many reports manifest() lists that were created before until (epoch ms), counted without
+     * their versions: the reports a team library member saved before choosing to share only new ones.
+     */
+    countBefore(until) {
+      if (!Number.isFinite(until)) return 0;
+      return entries().filter(
+        ({ report, record }) =>
+          record.createdAt < until &&
+          typeof report.mdPath === 'string' &&
+          fs.existsSync(report.mdPath),
+      ).length;
+    },
+
+    /**
+     * GET /internal/library/report/:id: { report: PublishedReport, artifacts: { md, pdf, docx } }, each
+     * artifact { size, sha256 } or null. The gateway fetches the bytes through bytes().
+     */
+    published(id) {
+      const { session, report, record } = located(id);
+      const md = fileInfo(report.mdPath);
+      if (!md) throw new HttpError(NO_MARKDOWN, 404);
+      const fields = publishedFields(session, report, record.upload, locatedFindings(report));
+      // A report saved before summaries were stored still shows the summary its Markdown has.
+      if (typeof report.summary !== 'string') {
+        try {
+          fields.summary = reports.read(report).summary;
+        } catch {
+          throw new HttpError(NO_MARKDOWN, 404);
+        }
+      }
+      return {
+        report: {
+          ...fields,
+          title: record.title,
+          quality: record.quality,
+          version: versionOf(record),
+        },
+        artifacts: {
+          md,
+          pdf: record.formats.pdf ? fileInfo(report.pdfPath) : null,
+          docx: record.formats.docx ? fileInfo(report.docxPath) : null,
+        },
+      };
+    },
+
+    /** The file behind GET /internal/library/report/:id/:format (the same lookup as file()). */
+    bytes: artifact,
+
+    /**
+     * Whether this Workbench still holds report id (an AVIT batch review is not held), without
+     * reading its Markdown: the team library's switch asks before it links a report to this computer.
+     */
+    holds(id) {
+      try {
+        locate(id);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+module.exports = {
+  createLocalReportLibrary,
+  workspaceName,
+  uploadOf,
+};

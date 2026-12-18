@@ -690,6 +690,33 @@ const ACCESS = {
   local: true,
 };
 
+/** GET /api/library/facets for a library holding `reports` and `findings` (all the viewer's own). */
+function libraryFacets(reports, findings) {
+  const severity = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0, UNSPECIFIED: 0 };
+  const disposition = { NONE: 0, UNVERIFIED: 0 };
+  for (const finding of findings) {
+    severity[finding.severity] += 1;
+    const key = finding.disposition || 'NONE';
+    disposition[key] = (disposition[key] || 0) + 1;
+  }
+  const source = {
+    'agent-review': 0,
+    'scan-import': 0,
+    'scanner-review': 0,
+    'mcp-client-review': 0,
+    other: 0,
+  };
+  for (const report of reports) source[report.sourceKind] += 1;
+  return {
+    reports: reports.length,
+    findings: findings.length,
+    mine: { reports: reports.length, findings: findings.length },
+    severity,
+    disposition,
+    source,
+  };
+}
+
 /** The Workbench API, by 'METHOD /path'. A value with $status answers that status and body. */
 const API = Object.freeze({
   'GET /api/config': CONFIG,
@@ -728,6 +755,13 @@ const API = Object.freeze({
     path: '/home/render-proof/.threatlint/sonarqube.json',
   },
   'GET /api/sessions': [],
+  // The Findings page's report library: empty, as on a Workbench that has saved no report.
+  'GET /api/library/facets': libraryFacets([], []),
+  'GET /api/library/findings': { findings: [], total: 0, offset: 0, limit: 50 },
+  // unpublished: the viewer's own reports the shared library did not take; [] on a Workbench.
+  'GET /api/library/reports': { reports: [], total: 0, offset: 0, limit: 50, unpublished: [] },
+  // Finding triage's review-sets list reads the scan imports (its report sets) when it opens.
+  'GET /api/scan-import': [],
 });
 
 /**
@@ -780,8 +814,102 @@ const SAVED_REPORT = {
   quality: { issues: ['Synthetic format warning'] },
   findings: [FP_FINDING, OPEN_FINDING],
 };
+// The same two saved reports as the report library lists them (LibraryReport), and their findings
+// as the findings table lists them (LibraryFinding). The reader URL is the Workbench one, so
+// opening a card reads GET /api/report/proof-fp/json as before.
+const LIBRARY_REPORT = {
+  id: SAVED_REPORT.id,
+  title: SAVED_REPORT.title,
+  label: SAVED_REPORT.label,
+  agentId: SAVED_REPORT.agentId,
+  sourceKind: 'agent-review',
+  sourceLabel: `Hostile source label ${PAYLOAD}`,
+  workspace: 'render-proof',
+  createdAt: Date.parse(SAVED_REPORT.timestamp),
+  findingCount: 2,
+  severityCounts: { CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 1, INFO: 0, UNSPECIFIED: 0 },
+  owner: null,
+  mine: true,
+  formats: { md: true, pdf: true, docx: false },
+  mdUrl: '/api/library/reports/proof-fp/md',
+  pdfUrl: '/api/library/reports/proof-fp/pdf',
+  docxUrl: null,
+  previewUrl: SAVED_REPORT.previewUrl,
+  sessionId: FINDINGS_SESSION.id,
+  upload: {
+    state: 'failed',
+    records: [
+      { number: 'AVIT0000001', state: 'succeeded' },
+      { number: 'AVIT0000002', state: 'failed', message: `Hostile upload reason ${PAYLOAD}` },
+    ],
+    message: 'Uploaded to AVIT0000001; AVIT0000002 failed.',
+  },
+  quality: { status: 'needs-review', issueCount: 1 },
+};
+const LIBRARY_REPORTS = [
+  LIBRARY_REPORT,
+  {
+    ...LIBRARY_REPORT,
+    id: 'proof-tm',
+    title: 'Synthetic threat model',
+    label: 'Threat model',
+    agentId: 'appsec-threat-modeler',
+    sourceLabel: 'Threat model',
+    findingCount: 1,
+    severityCounts: { CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 0, INFO: 0, UNSPECIFIED: 0 },
+    formats: { md: true, pdf: false, docx: false },
+    mdUrl: '/api/library/reports/proof-tm/md',
+    pdfUrl: null,
+    previewUrl: '/api/report/proof-tm/json',
+    upload: null,
+    quality: { status: 'pass', issueCount: 0 },
+  },
+];
+const libraryFinding = (report, finding, location) => ({
+  reportId: report.id,
+  id: finding.id,
+  title: finding.title,
+  severity: finding.severity,
+  confidence: finding.confidence,
+  disposition: finding.disposition,
+  unverified: false,
+  rule: '',
+  cwe: '',
+  scanner: '',
+  location,
+  fingerprint: `${report.id}:${finding.id}`,
+  report: {
+    id: report.id,
+    title: report.title,
+    sourceKind: report.sourceKind,
+    sourceLabel: report.sourceLabel,
+    createdAt: report.createdAt,
+    owner: report.owner,
+    mine: report.mine,
+    previewUrl: report.previewUrl,
+  },
+});
+const LIBRARY_FINDINGS = [
+  libraryFinding(LIBRARY_REPORTS[0], FP_FINDING, `src/app.js:12 ${PAYLOAD}`),
+  libraryFinding(LIBRARY_REPORTS[0], OPEN_FINDING, null),
+  libraryFinding(LIBRARY_REPORTS[1], OPEN_FINDING, null),
+];
 const FINDINGS_API = Object.freeze({
   'GET /api/sessions': [FINDINGS_SESSION],
+  'GET /api/library/facets': libraryFacets(LIBRARY_REPORTS, LIBRARY_FINDINGS),
+  'GET /api/library/findings': {
+    findings: LIBRARY_FINDINGS,
+    total: LIBRARY_FINDINGS.length,
+    offset: 0,
+    limit: 50,
+  },
+  'GET /api/library/reports': {
+    reports: LIBRARY_REPORTS,
+    total: LIBRARY_REPORTS.length,
+    offset: 0,
+    limit: 50,
+    unpublished: [],
+  },
   [`GET /api/session/${FINDINGS_SESSION.id}`]: { ...FINDINGS_SESSION, provenance: null },
   [`GET /api/session/${FINDINGS_SESSION.id}/reports`]: [
     SAVED_REPORT,
@@ -832,8 +960,8 @@ const AUTH_CONFIG = {
   clientId: 'render-proof-client',
   audience: 'https://api.render-proof.test',
   redirectUri: 'http://workbench.render-proof.test/',
-  enabledProviders: ['sso', 'google', 'github'],
-  connections: { google: 'google-oauth2', github: 'github' },
+  enabledProviders: ['sso', 'apple', 'github'],
+  connections: { apple: 'apple', github: 'github' },
 };
 
 /**

@@ -38,6 +38,8 @@ const REPORT_FIELDS = [
   'hasDocx',
 ];
 const copy = value => structuredClone(value);
+// How a review set waiting on a finding this job holds names it.
+const SCANNER_JOB = 'an MCP scanner review';
 
 function createMcpReviews({
   pipeline,
@@ -202,11 +204,14 @@ function createMcpReviews({
         job.eventBytes -= Buffer.byteLength(JSON.stringify(job.events.shift()));
     }
     // Defer invocation so synchronous and asynchronous service validation share the same failure path.
+    // A scanner job takes the Workbench's review slots and finding claims as review sets do.
     const promise = Promise.resolve()
       .then(() =>
         kind === 'conversation'
           ? conversations.ask(message, record, controller.signal)
-          : service.run(message, record, controller),
+          : kind === 'scanner_review'
+            ? scannerBatch.run(message, record, controller, { runId: job.id, name: SCANNER_JOB })
+            : service.run(message, record, controller),
       )
       .then(
         status => {

@@ -289,7 +289,14 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         "bitbucket-server",
         "gitlab",
     )
-    if prepare_fix:
+    if kind == "secrets":
+        # A Secrets fix is rotation: asking for fix code would invite the reviewer to quote the credential.
+        from .avit_pr import SECRETS_EVIDENCE, SECRETS_REMEDIATION  # noqa: PLC0415 - loaded on use
+
+        if prepare_fix:
+            prompt += "\n" + SECRETS_EVIDENCE
+        prompt += "\n" + SECRETS_REMEDIATION
+    elif prepare_fix:
         prompt += (
             "\nFor a supported true positive, include quoted Evidence with checkout file:line references "
             "and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact "
@@ -442,7 +449,12 @@ def _write_back(
     triage_reason = ""
     scanner_error = ""
     try:
-        completed = avit_resolve.cmd_resolve(resolve_args) == 0
+        # A close skipped because another writer changed the AVIT left it open without this report: not completed.
+        # One skipped because the AVIT was already closed completed: the AVIT stands closed.
+        completed = (
+            avit_resolve.cmd_resolve(resolve_args) == 0
+            and getattr(resolve_args, "write_skipped", "") != "changed"
+        )
     except RuleNotTuned as exc:
         completed, state.tuning_reason, triage_reason = (
             True,

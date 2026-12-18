@@ -478,10 +478,12 @@ def _add_one_pager_parser(sub) -> None:
     """`threatlint one-pager REPORT OUT`."""
     p_one = sub.add_parser(
         "one-pager",
-        help="Write the one-page PDF summary of a Finding Review, Threat Model or Architecture Review",
+        help="Write the one-page PDF summary of a Finding Review, Threat Model, Architecture Review "
+        "or specialist security review",
     )
     p_one.add_argument(
-        "report", help="Finding Review, Threat Model or Architecture Review Markdown report"
+        "report",
+        help="Finding Review, Threat Model, Architecture Review or specialist review Markdown report",
     )
     p_one.add_argument("out", help="PDF to write")
     p_one.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
@@ -489,10 +491,10 @@ def _add_one_pager_parser(sub) -> None:
     choice.add_argument(
         "--finding", default="", help="Summarize this finding ID (for example FR-001)"
     )
-    # The kinds review_one_pager names THREAT_MODEL and ARCHITECTURE_REVIEW.
+    # The kinds review_one_pager.KINDS names (tests/test_review_one_pager.py keeps them equal).
     choice.add_argument(
         "--review",
-        choices=("threat-model", "architecture-review"),
+        choices=("threat-model", "architecture-review", "security-review"),
         default="",
         help="Summarize the whole report as this kind of review, whatever its header says",
     )
@@ -708,7 +710,8 @@ _COMMANDS: tuple[_Command, ...] = (
 _TOP_LEVEL_HELP: dict[str, str] = {
     "install": "Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio",
     "run": "Run an AppSec analysis with a local model or selected cloud provider",
-    "one-pager": "Write the one-page PDF summary of a Finding Review, Threat Model or Architecture Review",
+    "one-pager": "Write the one-page PDF summary of a Finding Review, Threat Model, Architecture Review "
+    "or specialist security review",
     "list": "List bundled agents and commands",
     "uninstall": "Remove installed agents and commands",
     "guard": "Fast local secure-coding checks for IDE, AI-assistant hooks, and pre-commit",

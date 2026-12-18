@@ -106,7 +106,7 @@ async function start(root, options = {}) {
     call('/auth/session', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
   const signIn = (email, displayName = email) =>
     exchange(
-      provider.issue({ email, displayName, subject: `google-oauth2|${email.split('@')[0]}` }),
+      provider.issue({ email, displayName, subject: `oauth2|example|${email.split('@')[0]}` }),
     );
   return { web, origin, call, signIn, exchange, provider };
 }
@@ -185,6 +185,7 @@ it('protects the full workbench and rejects incorrect hosts and cross-origin mut
     '/workbench-integration-settings.js',
     '/workbench-false-positives.js',
     '/workbench-reports.js',
+    '/workbench-review-sets.js',
     '/app.js',
     '/styles.css',
     '/controls.css',
@@ -222,6 +223,7 @@ it('protects the full workbench and rejects incorrect hosts and cross-origin mut
     '/workbench-integration-settings.js',
     '/workbench-false-positives.js',
     '/workbench-reports.js',
+    '/workbench-review-sets.js',
     '/app.js',
     '/controls.css',
     '/specialist-workflows.js',
@@ -485,7 +487,7 @@ it('uses official Auth0 SDK verification and rejects invalid claims, signatures 
   assert.equal((await fixture.exchange(parts.join('.'))).status, 401);
   assert.equal((await fixture.call('/auth/session', { method: 'POST' })).status, 401);
   const mismatch = fixture.provider.issue({
-    subject: 'google-oauth2|alice',
+    subject: 'oauth2|example|alice',
     userInfo: { sub: 'github|other', name: 'Other' },
   });
   assert.equal((await fixture.exchange(mismatch)).status, 401);

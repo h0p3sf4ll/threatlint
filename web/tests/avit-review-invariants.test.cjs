@@ -31,6 +31,7 @@ const tuning = (status, disposition, extra = {}) => ok({ status, disposition, ..
 const FOLLOW_UP =
   '  ! Semgrep follow-up needed (logged for repair later): rule publish timed out\n';
 const CLEAN = { works: true, sessions: 0, reports: 0 };
+const { KEPT_NOTE } = require('../lib/avit-review.cjs');
 
 function terminal(f, id = ID) {
   const done = f.final(id);
@@ -519,7 +520,20 @@ describe('Feature: every way out of a review removes its checkout, session and r
       'resolve throws',
       { cli: { resolve: new Error('write-back crashed') } },
       'error',
-      'write-back crashed',
+      // The finished review is kept as a copy for a write-back retry; the originals are still removed.
+      `The ServiceNow update did not complete: write-back crashed. ServiceNow may or may not have applied this PATCH; check the record before retrying. ${KEPT_NOTE}`,
+    ],
+    [
+      'resolve is killed by a signal',
+      { cli: { resolve: { code: null, stdout: '', stderr: 'KeyboardInterrupt\n' } } },
+      'error',
+      `The ServiceNow update was interrupted before it finished: KeyboardInterrupt. ServiceNow may or may not have applied this PATCH; check the record before retrying. ${KEPT_NOTE}`,
+    ],
+    [
+      'resolve crashes without an ERROR line',
+      { cli: { resolve: { code: 1, stdout: '', stderr: 'Traceback\nKeyError: 1\n' } } },
+      'error',
+      `The ServiceNow update stopped unexpectedly: KeyError: 1. ${KEPT_NOTE}`,
     ],
     [
       'fix-pr throws',
@@ -889,8 +903,13 @@ describe('Feature: resolve receives exactly today’s arguments', () => {
       cli: {
         resolve: (args, _options, context) => {
           const id = args[2];
+          // Waiting for the shared update lane (when the other review holds it) is not the resolving step.
           const resolving = context.events.filter(
-            event => event.avit === id && event.stage === 'resolving' && !event.action,
+            event =>
+              event.avit === id &&
+              event.stage === 'resolving' &&
+              !event.action &&
+              !event.detail.startsWith('Waiting for another service update'),
           );
           assert.equal(resolving.length, 1, 'the resolving step comes before resolve');
           const name = option(args, '--attachment-name');

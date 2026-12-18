@@ -686,13 +686,12 @@ const URL_SINKS = [
   ['management.js', "location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
   ['management.js', 'a.href = href', "ticket links: the kernel's checkedHttpsUrl"],
   ['runtime-scan.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['scan-import.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],
-  ['scanners.js', "link.href = '#'", 'a fixed in-page fragment'],
   [
-    'scanners.js',
-    'file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl',
-    SERVER_PATH,
+    'scan-import.js',
+    'link.href = href',
+    "the ServiceNow record link the server recorded for an upload: the kernel's checkedHttpsUrl",
   ],
+  ['scanners.js', "link.href = '#'", 'a fixed in-page fragment'],
   [
     'sidekick.js',
     'window.location.href = window.ThreatlintProfile?.url?.(url) || url',
@@ -708,6 +707,8 @@ const URL_SINKS = [
   ['two-shell.js', 'link.href = url', BLOB],
   ['unified-workflows.js', 'link.href = `#settings-tracker-${id}`', 'an in-page fragment'],
   ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
+  // Signing out of an anonymous workspace goes straight back to the sign-in page.
+  ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
   [
     'web-profile.js',
     "location.replace(`${canonical}${location.hash || ''}`)",
@@ -722,12 +723,12 @@ const URL_SINKS = [
   ['workbench-false-positives.js', 'link.href = url', BLOB],
   [
     'workbench-reports.js',
-    'download.href = profile?.url?.(report.mdUrl) || report.mdUrl',
-    SERVER_PATH,
+    'link.href = profile?.url?.(url) || url',
+    'every library download and one pager: an /api/ path the server builds (apiPath checks it) or the page builds from the reader URL',
   ],
-  ['workbench-reports.js', 'file.href = profile?.url?.(documentUrl) || documentUrl', SERVER_PATH],
   ['workbench-reports.js', '$(id).href = profile?.url?.(url) || url', SERVER_PATH],
-  ['workbench-reports.js', 'summary.href = profile?.url?.(summaryUrl) || summaryUrl', SERVER_PATH],
+  // A run's downloads (detailed report, one page, Markdown): the report's own server paths.
+  ['workbench-reports.js', 'link.href = profile?.url?.(url) || url', SERVER_PATH],
 ];
 
 /** Source text with its layout folded, so a sink keeps its key when Prettier rewraps it. */

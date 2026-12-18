@@ -284,6 +284,21 @@ def test_other_kinds_still_prepare_a_patch(checkout):
     assert result["status"] == "refine" and result["phase"] == "patch"
 
 
+@pytest.mark.parametrize("kind", ["secrets", "sast"])
+def test_evidence_follow_up_asks_a_secrets_finding_for_rotation_not_fix_code(checkout, kind):
+    text = confirmed("").replace(
+        "**Confidence**: CONFIRMED",
+        "**Confidence**: PLAUSIBLE\n**Decision basis**: CONSERVATIVE DEFAULT",
+    )
+    prompt = assess(checkout, text, kind=kind)["prompt"]
+    secrets = kind == "secrets"
+    assert (avit_pr.SECRETS_REMEDIATION in prompt) is secrets
+    # Secrets findings get no patch step, and fix code would have to repeat the credential.
+    assert ("complete unified diff in a separate step" in prompt) is not secrets
+    assert ("fenced before/after code blocks" in prompt) is not secrets
+    assert "Gather evidence to decide the actual scanner claim" in prompt
+
+
 def test_secrets_evidence_checks_still_run_before_the_skip(checkout):
     invalid = assess(
         checkout, confirmed().replace("app.py:2 without", "missing.py:9 without"), kind="secrets"

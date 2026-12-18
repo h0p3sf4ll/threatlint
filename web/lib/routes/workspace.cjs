@@ -383,21 +383,23 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       } catch {
         throw new HttpError('The report file is no longer available', 404);
       }
-      const finding = review
+      // With no finding named, a specialist security review also gets the page for the whole review.
+      const summary = findingId === undefined ? onePager.summaryKind(agentId) : '';
+      const finding = summary
         ? null
         : findingId
           ? parsed.findings.find(item => item.id === findingId)
           : primaryFinding(parsed.findings);
-      if (!review && !finding)
+      if (!summary && !finding)
         throw new HttpError(
           findingId ? 'Finding not found in this report' : 'This report has no findings to export',
           404,
         );
       const pdf = await onePager.render(
         report.mdPath,
-        review ? { review } : { findingId: finding.id },
+        summary ? { review: summary } : { findingId: finding.id },
       );
-      const name = review ? `${agentId}-${ts}` : finding.id;
+      const name = summary ? `${agentId}-${ts}` : finding.id;
       res
         .type('application/pdf')
         .attachment(`${onePager.PREFIX}${name}-threatlint-review.pdf`)

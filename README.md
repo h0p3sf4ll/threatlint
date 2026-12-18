@@ -139,7 +139,7 @@ tools, resources, prompts, polling, and artifact exports.
 ### Prefer a visual review?
 
 For a hosted Workbench using Auth0 sign-in at `https://app.threatlint.dev`, see the
-[web app deployment guide](docs/web-app.md). Google, Apple, GitHub or approved
+[web app deployment guide](docs/web-app.md). GitHub, Apple or approved
 enterprise SSO identities receive an isolated runtime and persistent settings.
 The guide covers Auth0 tenant configuration, Docker setup and environment
 variables. The web app has no local password login.

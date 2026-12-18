@@ -4,9 +4,9 @@ const { unavailable } = require('../auth0-management.cjs');
 
 /**
  * Session liveness for the hosted gateway: the signed-in session with its current company, the
- * organization membership check cached for 5 s, and the WebSocket tunnels that a 1 s sweep closes
- * once their session or review permission is gone. Revoking a session and closing its sockets is one
- * responsibility, so both live here.
+ * organization membership check cached for 5 s (also asked before a background library sync publishes
+ * for a member), and the WebSocket tunnels that a 1 s sweep closes once their session or review
+ * permission is gone. Revoking a session and closing its sockets is one responsibility, so both live here.
  *
  * isClosing is a function that reads the gateway's closing flag at call time. now is the clock (Date.now,
  * read at call time, unless a test injects one), sweepMs the tunnel sweep period (1000 ms) and
@@ -31,12 +31,8 @@ function createLiveSessions({
     const company = companies.forOrganization(session.user.company.organizationId);
     return company ? { ...session, user: { ...session.user, company } } : null;
   }
-  async function verifiedSession(req, { fresh = false } = {}) {
-    if (isClosing()) return null;
-    const session = activeSession(req);
-    if (!session?.user.company || !organizations.available) return session;
-    const identity = auth.identity(session.user.id),
-      organizationId = session.user.company.organizationId;
+  /** Whether identity is a member of organizationId, cached for 5 s (fresh asks Management again). */
+  async function confirmedMember(identity, organizationId, fresh) {
     const key = JSON.stringify([identity?.issuer, identity?.subject, organizationId]);
     let check = membershipChecks.get(key);
     if (fresh || !check || check.expires <= now()) {
@@ -59,7 +55,15 @@ function createLiveSessions({
         membershipChecks.set(key, check);
       }
     }
-    const member = check.pending ? await check.pending : check.member;
+    return check.pending ? await check.pending : check.member;
+  }
+  async function verifiedSession(req, { fresh = false } = {}) {
+    if (isClosing()) return null;
+    const session = activeSession(req);
+    if (!session?.user.company || !organizations.available) return session;
+    const identity = auth.identity(session.user.id),
+      organizationId = session.user.company.organizationId;
+    const member = await confirmedMember(identity, organizationId, fresh);
     if (isClosing()) return null;
     if (!member) {
       auth.revoke({ ...identity, organizationId });
@@ -67,6 +71,30 @@ function createLiveSessions({
     }
     // A concurrent administrator removal may have revoked the cookie while the API call was in flight.
     return activeSession(req);
+  }
+  /**
+   * Whether a background library sync (periodic or before retirement), which has no request, may still
+   * publish user's reports. user is the profile the worker was last acquired for. A company member
+   * passes the checks a request passes: the company is still registered and, with Auth0 organizations,
+   * the same cached membership check. A lost membership revokes the member's sessions, as on a request.
+   * A personal profile publishes only into its own scope. Never rejects: an unknown answer is false.
+   */
+  async function mayPublish(user) {
+    try {
+      if (isClosing() || typeof user?.id !== 'string') return false;
+      if (!user.company) return true;
+      const organizationId = user.company.organizationId;
+      if (!companies.forOrganization(organizationId)) return false;
+      if (!organizations.available) return true;
+      const identity = auth.identity(user.id);
+      if (!identity) return false;
+      const member = await confirmedMember(identity, organizationId, false);
+      if (isClosing()) return false;
+      if (!member) auth.revoke({ ...identity, organizationId });
+      return member === true;
+    } catch {
+      return false;
+    }
   }
 
   let sweepingTunnels = false;
@@ -131,6 +159,7 @@ function createLiveSessions({
   return {
     activeSession,
     verifiedSession,
+    mayPublish,
     forgetMemberships,
     trackTunnel,
     expireTunnels,

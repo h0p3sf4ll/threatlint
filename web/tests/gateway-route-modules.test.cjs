@@ -33,6 +33,7 @@ describe('Feature: the account routes module', () => {
       'GET /auth/session 1',
       'USE /auth 1',
       'POST /auth/session 4',
+      'POST /auth/anonymous 2',
       'POST /auth/logout 1',
       'GET /auth/organizations 1',
       'POST /auth/organizations 1',
@@ -60,6 +61,23 @@ describe('Feature: the member routes module', () => {
       'GET /api/access/candidates 1',
       'POST /api/access/members 2',
       'DELETE /api/access/members/:subject 1',
+    ]);
+  });
+});
+
+describe('Feature: the report library routes module', () => {
+  it('Scenario: Given an app when registerLibraryRoutes runs then it registers the five GET routes, the DELETE and the /api/library catch-all in order and nothing else', () => {
+    const { registerLibraryRoutes } = require('../lib/gateway/library-routes.cjs');
+    const { app, rows } = recordingApp();
+    registerLibraryRoutes(app, {});
+    assert.deepEqual(rows, [
+      'GET /api/library/reports 1',
+      'GET /api/library/findings 1',
+      'GET /api/library/facets 1',
+      'GET /api/library/reports/:id 1',
+      'GET /api/library/reports/:id/:format 1',
+      'DELETE /api/library/reports/:id 1',
+      'USE /api/library 1',
     ]);
   });
 });

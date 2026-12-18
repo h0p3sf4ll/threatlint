@@ -45,7 +45,7 @@ const TOOLTIPS = {
   'chat-context':
     'What the conversation is about. Threatlint can still read the whole repository to answer.',
   'fpreview-input':
-    'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines. Each SCTASK expands to the AVITs in its description; each ISST expands to the AVITs on its exact repository and branch; duplicates are reviewed once. A single list takes up to 15,000 unique numbers, and a run keeps going if you leave the page; it is shown again when you return.',
+    'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines. Each SCTASK expands to the AVITs in its description; each ISST expands to the AVITs on its exact repository and branch; duplicates are reviewed once. A single list takes up to 15,000 unique numbers. Each list starts its own review set, and you can start another while sets run; a set keeps going if you leave the page and is shown again in Review sets when you return.',
   'evidence-coverage':
     'Share of findings that cite a file:line location. Higher means easier to fix.',
 };
@@ -183,15 +183,17 @@ const HELP_TOPICS = [
   },
   {
     id: 'fp-review',
-    title: 'Triage findings from AVITs, SCTASKs, and ISSTs',
+    title: 'Triage findings from AVITs, SCTASKs, ISSTs, DefectDojo, and SonarQube',
     minutes: 2,
     steps: [
       'Open Test → Finding triage and finish the required setup it lists (ServiceNow, Azure DevOps PAT, Semgrep token).',
-      'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines.',
+      'Paste AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new lines, optionally name the set, and choose Start review set. Use + New review set to start another while sets run; each appears in Review sets beside the form.',
+      'Running sets share the Workbench review slots and apply service updates one at a time. A record already being reviewed in another set is reviewed once, and the other set shows that result. Stop a set from its row or its header; the others keep going.',
       'Each SCTASK is expanded into the AVITs in its description; each ISST is expanded into the AVITs on its exact repository and branch; an AVIT named twice is reviewed once, and a record that cannot be read is reported without stopping the rest.',
       'False positives are closed on the AVIT (with the Semgrep rule tuned); true-positive reports are attached to the AVIT and, when the AVIT came from an ISST, to the ISST too. Threatlint never closes an ISST — true positives are left open for remediation.',
       'The progress bar counts every AVIT that reached a final state (closed, noted, blocked, error, skipped); warnings such as Rule not tuned or Fix PR not prepared count with their ServiceNow outcome. Spinners mark what is still in progress.',
-      'Every card keeps a timestamped history, and the activity log lists every event in the run. The history stays for this browser session after a reload.',
+      "Select a set to see its cards: every card keeps a timestamped history, and the activity log lists every event in the set. Each set's history stays for this browser session after a reload; Dismiss removes a finished set from the list.",
+      'To review DefectDojo findings or SonarQube issues, choose that source in + New review set, enter references or a filter, optionally name the set, and choose Start review set. Each review is its own set in Review sets, beside the ServiceNow ones: it counts towards the same set limit and review slots, keeps going if you leave the page, and Stop and Dismiss work as for any set. Nothing is posted to the tool during the review; select the set and use Post on a reviewed finding to confirm each write.',
     ],
   },
 ];

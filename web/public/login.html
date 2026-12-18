@@ -58,14 +58,11 @@
           aria-describedby="login-error login-status"
           aria-busy="true"
         >
-          <button class="identity-button" type="button" data-identity="google" hidden disabled>
-            Continue with Google
+          <button class="identity-button" type="button" data-identity="github" hidden disabled>
+            Continue with GitHub
           </button>
           <button class="identity-button" type="button" data-identity="apple" hidden disabled>
             Continue with Apple
-          </button>
-          <button class="identity-button" type="button" data-identity="github" hidden disabled>
-            Continue with GitHub
           </button>
           <div class="identity-divider" id="identity-sso-divider" hidden>
             <span>OR USE YOUR ORGANIZATION</span>
@@ -79,6 +76,20 @@
           >
             Continue with SSO
           </button>
+          <button
+            class="identity-button identity-anonymous"
+            type="button"
+            data-identity="anonymous"
+            aria-describedby="anonymous-note"
+            hidden
+            disabled
+          >
+            Continue as an anonymous user
+          </button>
+          <p class="anonymous-note" id="anonymous-note" hidden>
+            No account needed. Your anonymous workspace lasts 24 hours in this browser and ends when
+            you sign out.
+          </p>
         </div>
         <section
           id="workspace-options"

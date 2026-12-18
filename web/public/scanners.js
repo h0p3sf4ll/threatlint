@@ -1,14 +1,19 @@
 'use strict';
 
 /**
- * DefectDojo and SonarQube in the Workbench: their Settings sections, the DefectDojo / SonarQube review pages, and
- * Post to DefectDojo / SonarQube for imported scan reports. Independent of app.js state: workspace, model settings and
- * the runner socket come from threatlint:context; reports open through threatlint:open-report.
+ * DefectDojo and SonarQube in the Workbench: their Settings sections, the DefectDojo / SonarQube review forms, and
+ * the confirmed Post to DefectDojo / SonarQube for reviewed findings and imported scan reports. Independent of app.js
+ * state: workspace, model settings and the runner socket come from threatlint:context.
+ * A review started here is a review set on the Workbench: the review-sets list in Finding triage shows it, follows its
+ * events in the set's own view (scanner-run.js) and answers this form through threatlint:scanner-set-reply. Each
+ * reviewed finding's Post in that view opens the confirmed dialog here (window.ThreatlintScanners.post).
  * Every write is a separate confirmed request. CSP-safe: DOM nodes and textContent only; values from the tools render as text.
  */
 (() => {
   const { el, toast } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
+  // How long a start waits for the Workbench to answer before the form is usable again.
+  const START_TIMEOUT_MS = 15_000;
   const TOOLS = {
     dojo: {
       label: 'DefectDojo',
@@ -48,20 +53,11 @@
       ],
     },
   };
-  const STAGES = {
-    queued: 'Queued',
-    fetching: 'Fetching',
-    checkout: 'Cloning',
-    triage: 'Triaging',
-    reported: 'Reported',
-    error: 'Error',
-    cancelled: 'Cancelled',
-  };
   const state = {
     context: null,
-    sockets: new WeakSet(),
-    running: null,
-    tools: {},
+    // tool -> { requestId, timer } while this form's start waits for the Workbench's answer
+    starting: {},
+    requests: 0,
     job: null,
     post: null,
     saved: {},
@@ -88,10 +84,9 @@
   const ids = {
     form: tool => `${tool}review-form`,
     refs: tool => `${tool}review-references`,
+    label: tool => `${tool}review-label`,
     error: tool => `${tool}review-error`,
-    results: tool => `${tool}review-results`,
     start: tool => `${tool}review-start`,
-    cancel: tool => `${tool}review-cancel`,
     status: tool => `${tool}review-connection`,
   };
   function goSettings(tool) {
@@ -272,6 +267,20 @@
     label.htmlFor = refs.id;
     const filters = el('details', 'scanner-filters');
     filters.append(el('summary', 'small', 'Or select by filter'), filterFields(tool));
+    // The same rules as the ServiceNow form's #fpreview-label: the Workbench trims it to 80 characters.
+    const setName = input(ids.label(tool), 'e.g. Payments sprint findings', {
+      type: 'text',
+      maxLength: 80,
+    });
+    setName.setAttribute('aria-describedby', `${ids.label(tool)}-note`);
+    const nameNote = el(
+      'p',
+      'field-note small subtle',
+      'Names the set in Review sets. Without a name, sets are numbered: Set 1, Set 2, and so on.',
+    );
+    nameNote.id = `${ids.label(tool)}-note`;
+    const nameLabel = el('label', '', 'Set name (optional)');
+    nameLabel.htmlFor = setName.id;
     const outcomes = el('div', 'fpreview-outcomes small subtle');
     for (const [name, detail] of spec.outcomes) {
       const row = el('div');
@@ -285,15 +294,11 @@
     error.id = ids.error(tool);
     error.setAttribute('role', 'alert');
     const actions = el('div', 'settings-actions');
-    const cancel = button('Stop', 'button secondary hidden', () => {
-      if (state.context?.socket?.readyState === 1)
-        state.context.socket.send(JSON.stringify({ action: 'cancel' }));
-    });
-    cancel.id = ids.cancel(tool);
-    const start = button(`Review ${spec.label} findings`, 'button primary', null, 'submit');
+    // Running sets never lock the form; a set is stopped from its row or its view in Review sets.
+    const start = button('Start review set', 'button primary', null, 'submit');
     start.id = ids.start(tool);
     const row = el('div', 'input-row');
-    row.append(cancel, start);
+    row.append(start);
     actions.append(
       el(
         'span',
@@ -308,9 +313,12 @@
       el(
         'p',
         'field-note small subtle',
-        `${tool === 'dojo' ? 'Numbers or DOJO-<id>' : 'Issue keys, or SONAR-HOTSPOT-<key> for hotspots'}, separated by commas, spaces, or new lines. Each finding uses one model run; the batch budget is checked before review.`,
+        `${tool === 'dojo' ? 'Numbers or DOJO-<id>' : 'Issue keys, or SONAR-HOTSPOT-<key> for hotspots'}, separated by commas, spaces, or new lines. Each finding uses one model run; the set's budget is checked before review. Each review becomes its own review set, and you can start another while sets run.`,
       ),
       filters,
+      nameLabel,
+      setName,
+      nameNote,
       window.ThreatlintPlatformControls.batchControls(`${tool}review`),
       outcomes,
       connection,
@@ -321,10 +329,7 @@
       event.preventDefault();
       start_(tool);
     });
-    const results = el('div', 'fpreview-results');
-    results.id = ids.results(tool);
-    results.setAttribute('aria-live', 'polite');
-    container.replaceChildren(form, results);
+    container.replaceChildren(form);
   }
   function renderConnection(tool) {
     const node = $(ids.status(tool));
@@ -349,17 +354,25 @@
       document.createTextNode(` or run \`threatlint ${tool} login\`.`),
     );
   }
-  function setRunning(tool, running) {
-    state.running = running ? tool : null;
-    for (const name of Object.keys(TOOLS)) {
-      if (!$(ids.start(name))) continue;
-      $(ids.start(name)).disabled = !!state.running;
-      $(ids.refs(name)).disabled = state.running === name;
-      $(ids.cancel(name)).classList.toggle('hidden', state.running !== name);
-    }
+  /** Marks the tool's form as waiting for the Workbench's answer to requestId, or (null) as free again. */
+  function busy(tool, requestId) {
+    clearTimeout(state.starting[tool]?.timer);
+    state.starting[tool] = requestId
+      ? {
+          requestId,
+          timer: setTimeout(() => {
+            busy(tool, null);
+            $(ids.error(tool)).textContent =
+              'The Workbench has not confirmed the new set. If it is not in Review sets, start it again.';
+          }, START_TIMEOUT_MS),
+        }
+      : null;
+    $(ids.start(tool)).disabled = !!requestId;
+    $(ids.start(tool)).textContent = requestId ? 'Starting…' : 'Start review set';
   }
   function start_(tool) {
     const spec = TOOLS[tool];
+    if (state.starting[tool]) return;
     $(ids.error(tool)).textContent = '';
     const references = $(ids.refs(tool)).value.trim();
     const filter = readFilter(tool);
@@ -388,10 +401,6 @@
       $(ids.error(tool)).textContent = 'The Workbench is not connected.';
       return;
     }
-    if (state.running) {
-      $(ids.error(tool)).textContent = 'Another review is running.';
-      return;
-    }
     let execution;
     try {
       execution = window.ThreatlintPlatformControls.batchOptions(`${tool}review`);
@@ -399,136 +408,37 @@
       $(ids.error(tool)).textContent = error.message;
       return;
     }
-    attach(context.socket);
-    state.tools = {};
-    $(ids.results(tool)).replaceChildren();
-    setRunning(tool, true);
+    // The Workbench answers with scanner_run_created (the new set, which the review-sets list
+    // selects) or scanner_batch_error, each naming this request; the list relays either here.
+    state.requests += 1;
+    const requestId = `${tool}-${Date.now().toString(36)}-${state.requests}`;
+    busy(tool, requestId);
     context.socket.send(
       JSON.stringify({
         action: 'run_scanner_batch',
+        requestId,
+        label: $(ids.label(tool)).value.trim() || undefined,
         tool,
         references,
         ...(filter ? { filter } : {}),
         ...context.settings,
+        // The model the set's row and view name, as the ServiceNow form sends it.
+        modelLabel: context.models?.review || undefined,
         execution,
       }),
     );
   }
-
-  function card(tool, reference) {
-    const id = `scanner-${tool}-${reference}`;
-    let node = document.getElementById(id);
-    if (node) return node;
-    node = el('article', 'avit-card scanner-card');
-    node.id = id;
-    const header = el('header');
-    header.append(
-      el('span', 'avit-id', reference),
-      el('span', 'avit-stage stage-queued', 'Queued'),
-      el('span', 'avit-disposition'),
-    );
-    node.append(
-      header,
-      el('div', 'avit-detail'),
-      el('ul', 'avit-outcome'),
-      el('div', 'avit-actions'),
-    );
-    $(ids.results(tool))?.append(node);
-    return node;
-  }
-  function renderItem(event) {
-    const node = card(event.tool, event.reference);
-    const stage = node.querySelector('.avit-stage');
-    if (STAGES[event.stage]) {
-      stage.textContent = STAGES[event.stage];
-      stage.className = `avit-stage stage-${event.stage === 'reported' ? 'done' : event.stage}`;
-    }
-    if (event.agentTool) {
-      state.tools[event.reference] = (state.tools[event.reference] || 0) + 1;
-      node.querySelector('.avit-detail').textContent =
-        `Inspecting the repository (${state.tools[event.reference]} tool calls)…`;
-    } else if (event.detail) node.querySelector('.avit-detail').textContent = event.detail;
-    if (event.disposition) {
-      const badge = node.querySelector('.avit-disposition');
-      badge.className = 'avit-disposition disposition-badge';
-      badge.textContent = event.disposition;
-    }
-    if (event.report && !node.querySelector('.avit-actions button')) {
-      const actions = node.querySelector('.avit-actions');
-      actions.append(
-        button('Read report ↗', 'button secondary small-button', () =>
-          document.dispatchEvent(
-            new CustomEvent('threatlint:open-report', {
-              detail: { sessionId: event.report.sessionId, previewUrl: event.report.previewUrl },
-            }),
-          ),
-        ),
-      );
-      const documentUrl = event.report.pdfUrl || event.report.docxUrl;
-      if (documentUrl) {
-        const file = el(
-          'a',
-          'button secondary small-button',
-          event.report.pdfUrl ? '↓ PDF' : '↓ Word',
-        );
-        file.href = window.ThreatlintProfile?.url?.(documentUrl) || documentUrl;
-        file.download = '';
-        actions.append(file);
-      }
-      if (['TRUE POSITIVE', 'FALSE POSITIVE'].includes(event.disposition)) {
-        const post = button(
-          `Post to ${TOOLS[event.tool].label}…`,
-          'button primary small-button',
-          () =>
-            openPost({
-              kind: 'review',
-              tool: event.tool,
-              reference: event.reference,
-              disposition: event.disposition,
-              unverified: event.unverified,
-              reportId: event.report.id,
-              semgrep: event.report.source?.semgrep === true,
-              card: node,
-            }),
-        );
-        post.dataset.post = 'true';
-        actions.append(post);
-      }
-    }
-  }
-  function handle(event) {
-    if (!event || typeof event !== 'object') return;
-    if (event.type === 'scanner_batch_start') {
-      for (const reference of event.references || []) card(event.tool, reference);
-    } else if (event.type === 'scanner_item' && TOOLS[event.tool]) renderItem(event);
-    else if (event.type === 'scanner_batch_complete') {
-      setRunning(event.tool, false);
-      toast(
-        event.cancelled
-          ? `${TOOLS[event.tool].label} review stopped.`
-          : `${TOOLS[event.tool].label} review complete. Post each finding when you are ready.`,
-      );
-    } else if (event.type === 'scanner_batch_error') {
-      const tool = TOOLS[event.tool] ? event.tool : state.running;
-      setRunning(tool, false);
-      if (tool) $(ids.error(tool)).textContent = text(event.message);
-    }
-  }
-  function attach(socket) {
-    if (!socket || state.sockets.has(socket)) return;
-    state.sockets.add(socket);
-    socket.addEventListener('message', message => {
-      let event;
-      try {
-        event = JSON.parse(message.data);
-      } catch {
-        return;
-      }
-      handle(event);
-    });
-    socket.addEventListener('close', () => {
-      if (state.running) setRunning(state.running, false);
-    });
+  /** The Workbench's answer to this form's start, relayed by the review-sets list. */
+  function answered(detail) {
+    const { requestId, runId, message } = detail || {};
+    if (typeof requestId !== 'string') return;
+    const tool = Object.keys(TOOLS).find(name => state.starting[name]?.requestId === requestId);
+    if (!tool) return;
+    busy(tool, null);
+    if (runId) {
+      $(ids.refs(tool)).value = '';
+      $(ids.label(tool)).value = '';
+    } else $(ids.error(tool)).textContent = text(message) || 'The review set could not start.';
   }
 
   // ── Confirmed posting (review results and imported scans) ────────────────
@@ -645,6 +555,8 @@
           body: JSON.stringify({
             reportId: post.reportId,
             reference: post.reference,
+            // The set it was posted from records the post for every page that shows the set.
+            ...(typeof post.runId === 'string' ? { runId: post.runId } : {}),
             confirm: true,
             ...(reportUrl ? { reportUrl } : {}),
             ...(post.semgrep === true && $('scanner-post-semgrep').checked
@@ -653,11 +565,9 @@
           }),
         });
         lines = (response.lines || []).map(line => line.replace(/^[✓!]\s*/, ''));
-        post.card?.querySelector('[data-post]')?.remove();
-        const outcome = post.card?.querySelector('.avit-outcome');
-        if (outcome) {
-          outcome.replaceChildren(...lines.map(line => el('li', '', line)));
-        }
+        // The set's view shows it at once: the finding shows what was done and offers Post no more. The
+        // Workbench's own record of it reaches every page; this one stays for a set the Workbench no longer has.
+        post.posted?.(lines);
       } else {
         const references = $('scanner-post-reference').value.trim();
         const response = await api(`/api/scan-import/${encodeURIComponent(post.job.id)}/scanner`, {
@@ -717,8 +627,8 @@
     });
     document.addEventListener('threatlint:context', event => {
       state.context = event.detail;
-      attach(event.detail?.socket);
     });
+    document.addEventListener('threatlint:scanner-set-reply', event => answered(event.detail));
     document.addEventListener('threatlint:view', event => {
       if (event.detail.view === 'settings')
         for (const tool of Object.keys(TOOLS)) void loadSettings(tool);
@@ -730,7 +640,19 @@
     document.dispatchEvent(new CustomEvent('threatlint:request-context'));
     for (const tool of Object.keys(TOOLS)) void loadSettings(tool);
   }
+  /**
+   * Opens the confirmed post of one reviewed finding, from its card in a DefectDojo or SonarQube
+   * review set (scanner-run.js): post is { tool, reference, disposition, unverified, reportId,
+   * semgrep, runId (the set's), posted(lines) }, and posted runs once the tool has accepted the write.
+   */
+  function postReview(post) {
+    if (!Object.hasOwn(TOOLS, post?.tool) || !Object.hasOwn(DESCRIBE[post.tool], post.disposition))
+      return;
+    openPost({ ...post, kind: 'review' });
+  }
+
   if (!$('scanner-post-dialog')) return;
+  window.ThreatlintScanners = Object.freeze({ post: postReview });
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', wire, { once: true });
   else wire();

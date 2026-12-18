@@ -85,9 +85,9 @@ const groups = [
     ],
   ],
   [
-    'ServiceNow batch with write-back',
+    'ServiceNow review sets with write-back',
     'imports-tracker-triage-and-runtime-scans',
-    ['start_avit_review', 'get_avit_review', 'cancel_avit_review'],
+    ['start_avit_review', 'list_avit_reviews', 'get_avit_review', 'cancel_avit_review'],
   ],
   [
     'Runtime',

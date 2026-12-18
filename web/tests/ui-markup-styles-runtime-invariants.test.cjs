@@ -150,6 +150,7 @@ describe('Feature: before sign-in the gateway serves only the login page and its
     '/workbench-integration-settings.js',
     '/workbench-false-positives.js',
     '/workbench-reports.js',
+    '/workbench-review-sets.js',
     '/app.js',
     '/vendor/marked.js',
     '/vendor/purify.js',

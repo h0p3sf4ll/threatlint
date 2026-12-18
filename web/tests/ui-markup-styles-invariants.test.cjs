@@ -154,12 +154,15 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/vendor/purify.js',
         '/ui-kernel.js',
         '/fpreview-run.js',
+        '/fpreview-pending.js',
+        '/scanner-run.js',
         '/activity-log.js',
         '/poller-pager.js',
         '/platform-controls.js',
         '/workbench-integration-settings.js',
         '/workbench-false-positives.js',
         '/workbench-reports.js',
+        '/workbench-review-sets.js',
         '/app.js',
         '/operations-shared.js',
         '/sources-page.js',
@@ -172,6 +175,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/management-tickets.js',
         '/management.js',
         '/aws-parameters.js',
+        '/shared-library.js',
         '/scan-import.js',
         '/charts.js',
         '/insights.js',
@@ -420,13 +424,9 @@ describe('Feature: only the default view is visible when the page loads', () => 
     );
   });
 
-  const EXPORTS = [
-    'runtime-export-json',
-    'runtime-export-md',
-    'runtime-export-html',
-    'scanimport-download-md',
-    'scanimport-download-pdf',
-  ];
+  // The scan import result has no download links: its report is downloaded from the Report
+  // library on the Findings page (pinned in ui-operations-satellites-invariants).
+  const EXPORTS = ['runtime-export-json', 'runtime-export-md', 'runtime-export-html'];
   for (const id of EXPORTS) {
     it(`Scenario: Given #${id} before any data when read then it is a disabled link`, () => {
       const link = INDEX.byId(id);

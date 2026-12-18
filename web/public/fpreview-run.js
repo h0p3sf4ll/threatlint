@@ -4,11 +4,19 @@
  * Every runner event (avit_batch_start, sctask_item, avit_item, avit_batch_complete, avit_batch_error) is applied
  * to the cards and appended to two chronological logs: one per AVIT / SCTASK card and one for the whole run.
  * Entries are only ever appended; the current stage stays at the top of each card. All values are set as text.
+ * The steps of a kept review's ServiceNow update retry (avit_item with writebackRetry), which the Workbench adds to
+ * the log of the set that kept the review, update only the card whose own final event kept it (writeback.id); they
+ * never start a run or add a card, and the retry's final event becomes the card's result.
  *
  * Leaving and returning: a run belongs to the Workbench, not to this page (web/lib/avit-runs.cjs). It keeps going
  * when the page is left, reloaded, or loses its connection; on (re)connecting the page attaches and the server
- * replays the run's log (`replay`), then live events continue. sessionStorage keeps a copy so the page shows the
- * last run immediately on load and still has it if the Workbench itself was restarted (then marked interrupted).
+ * replays the run's log (`replay`), then live events continue. sessionStorage keeps a copy under the view's
+ * storeKey, so the page shows the run immediately on load and still has it if the Workbench itself was restarted
+ * (then marked interrupted).
+ *
+ * One view shows one run (a ServiceNow review set). create(root) draws it into root; create(null) builds it
+ * detached and hands it out as `element`, so the review-sets list (workbench-review-sets.js) can keep a view per
+ * set applying its events and mount only the selected one: the element ids inside a view stay unique on the page.
  */
 (() => {
   'use strict';
@@ -62,6 +70,7 @@
     cancelled: 'Stopped',
     error: 'Did not start',
     interrupted: 'Interrupted',
+    ended: 'Ended · outcome unavailable',
   };
 
   const clock = at => {
@@ -81,6 +90,41 @@
       return false;
     }
   }
+  /**
+   * The AVIT's ServiceNow record as a link that opens in a new tab, or null when neither the
+   * record URL nor the instance gives one that passes these checks. The run's cards and the
+   * kept-review panel (fpreview-pending.js) both link through it.
+   */
+  function recordLink(id, recordUrl, instance) {
+    let url;
+    try {
+      if (!recordUrl && !instance) return null;
+      url = new URL(
+        recordUrl ||
+          `/nav_to.do?uri=${encodeURIComponent(`sn_vul_app_vulnerable_item.do?sysparm_query=number=${id}`)}`,
+        instance || undefined,
+      );
+      // A value that is not itself an absolute URL is a reference relative to the instance and
+      // must stay on it (//host, /\host and their tab and backslash spellings name another
+      // host). A full https URL to another host is still accepted, as a saved report keeps it.
+      if (!absoluteUrl(recordUrl) && url.origin !== new URL(instance).origin) return null;
+      if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        url.pathname !== '/nav_to.do'
+      )
+        return null;
+    } catch {
+      return null;
+    }
+    const link = el('a', 'avit-id', id);
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = `Open ${id} in ServiceNow`;
+    return link;
+  }
   /** The bucket for a final event when an older runner sent no `result`. */
   function resultOf(event) {
     if (event.result && RESULTS.includes(event.result)) return event.result;
@@ -92,12 +136,29 @@
       : 'noted';
   }
 
-  function create(root, { getServiceNowInstance = () => '' } = {}) {
+  /**
+   * options: getServiceNowInstance (record links), storeKey (this view's sessionStorage log), title (the
+   * heading), onStop (shows a Stop button in the header while the run is active and calls it on press) and
+   * onSaveError(error) (a failed save; return true when space was freed, and the save is tried once more).
+   */
+  function create(
+    root,
+    {
+      getServiceNowInstance = () => '',
+      storeKey = STORE_KEY,
+      title: heading = 'Review set',
+      onStop = null,
+      onSaveError = null,
+    } = {},
+  ) {
     let run,
       persist = true,
       saveTimer = null,
       stored = [],
-      replaying = null;
+      replaying = null,
+      stopping = false,
+      discarded = false;
+    const container = root || el('div', 'fp-run-view');
 
     // ── Layout ──
     const section = el('section', 'fp-run hidden');
@@ -106,12 +167,22 @@
     const header = el('header', 'fp-run-header');
     const spinner = el('span', 'fp-spinner');
     spinner.setAttribute('aria-hidden', 'true');
-    const title = el('h2', '', 'Review run');
+    const title = el('h2', '', heading);
     title.id = 'fpreview-run-title';
     const status = el('span', 'avit-stage');
     status.id = 'fpreview-run-status';
     const started = el('time', 'fp-run-time small subtle');
     header.append(spinner, title, status, started);
+    // The one obvious place to stop the set this view shows; the review-sets list has the same action.
+    const stop = onStop ? el('button', 'button secondary small-button fp-run-stop', 'Stop') : null;
+    if (stop) {
+      stop.type = 'button';
+      stop.hidden = true;
+      stop.addEventListener('click', () => {
+        if (!stopping) onStop();
+      });
+      header.append(stop);
+    }
     const bar = el('div', 'fp-progress');
     bar.id = 'fpreview-progress';
     bar.setAttribute('role', 'progressbar');
@@ -142,7 +213,7 @@
     tasks.id = 'fpreview-tasks';
     const avits = el('div', 'fpreview-cards fp-avit-cards');
     avits.id = 'fpreview-avit-cards';
-    root.replaceChildren(section, tasks, avits);
+    container.replaceChildren(section, tasks, avits);
     const userToggled = details =>
       details.querySelector('summary').addEventListener('click', () => {
         details.dataset.userToggled = '1';
@@ -159,6 +230,7 @@
         avitTasks: new Map(),
         events: 0,
         startedAt: null,
+        input: { avits: [], sctasks: [], issts: [] },
         truncated: null,
         error: '',
       };
@@ -187,7 +259,7 @@
     function runLog(at, subject, label, detail, kind) {
       const follow = !replaying?.follow && log.scrollHeight - log.scrollTop - log.clientHeight < 60;
       const item = entry(log, at, label, detail, kind);
-      item.prepend(el('span', 'fp-history-subject', subject || 'Run'));
+      item.prepend(el('span', 'fp-history-subject', subject || 'Set'));
       if (log.children.length > MAX_LOG) {
         log.firstElementChild.remove();
         log.dataset.trimmed = '1';
@@ -222,35 +294,14 @@
 
     // ── Cards ──
     function linkAvit(item, id, recordUrl) {
-      let url;
+      let instance;
       try {
-        const instance = getServiceNowInstance();
-        if (!recordUrl && !instance) return;
-        url = new URL(
-          recordUrl ||
-            `/nav_to.do?uri=${encodeURIComponent(`sn_vul_app_vulnerable_item.do?sysparm_query=number=${id}`)}`,
-          instance || undefined,
-        );
-        // A value that is not itself an absolute URL is a reference relative to the instance and
-        // must stay on it (//host, /\host and their tab and backslash spellings name another
-        // host). A full https URL to another host is still accepted, as a saved report keeps it.
-        if (!absoluteUrl(recordUrl) && url.origin !== new URL(instance).origin) return;
-        if (
-          url.protocol !== 'https:' ||
-          url.username ||
-          url.password ||
-          url.pathname !== '/nav_to.do'
-        )
-          return;
+        instance = getServiceNowInstance();
       } catch {
         return;
       }
-      const link = el('a', 'avit-id', id);
-      link.href = url.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.title = `Open ${id} in ServiceNow`;
-      item.node.querySelector('.avit-id').replaceWith(link);
+      const link = recordLink(id, recordUrl, instance);
+      if (link) item.node.querySelector('.avit-id').replaceWith(link);
     }
     function card(kind, id) {
       const map = kind === 'avit' ? run.avits : run.tasks;
@@ -275,6 +326,8 @@
           el('div', 'avit-tasks small subtle'),
         );
       else node.append(el('div', 'fp-task-progress small subtle'), el('ul', 'fp-task-avits'));
+      // "Result from Set 2": another review set reviewed or updated this record, and this one shows that result.
+      node.append(el('div', 'fp-shared small subtle'));
       node.append(history);
       (kind === 'avit' ? avits : tasks).append(node);
       const item = { node, stage: 'queued', result: null, active: false, tools: 0 };
@@ -313,6 +366,11 @@
         item.active = true;
         item.node.classList.add('active');
       }
+    }
+    /** A final event mirrored from the review set that owned the record names that set on the card. */
+    function sharedFrom(item, event) {
+      const owner = typeof event.sharedFrom?.name === 'string' ? event.sharedFrom.name : '';
+      item.node.querySelector('.fp-shared').textContent = owner ? `Result from ${owner}` : '';
     }
 
     function queueAvit(avit, at) {
@@ -368,12 +426,14 @@
       }
       for (const result of RESULTS)
         segments[result].style.width = total ? `${(tally[result] / total) * 100}%` : '0%';
-      counts.replaceChildren(
-        el('strong', 'fp-count-done', `${done} / ${total}`),
-        document.createTextNode(
-          `${running ? ` · ${active} active · ${queued} queued` : ''} · ${tally.closed} closed · ${tally.noted} noted${tally.blocked ? ` · ${tally.blocked} blocked` : ''} · ${plural(tally.error, 'error')}${tally.skipped ? ` · ${tally.skipped} skipped` : ''}`,
-        ),
-      );
+      // A polite live region: its nodes are replaced only when its words change, as every event
+      // summarizes and new nodes are spoken again even when they say the same.
+      const rest = `${running ? ` · ${active} active · ${queued} queued` : ''} · ${tally.closed} closed · ${tally.noted} noted${tally.blocked ? ` · ${tally.blocked} blocked` : ''} · ${plural(tally.error, 'error')}${tally.skipped ? ` · ${tally.skipped} skipped` : ''}`;
+      if (counts.textContent !== `${done} / ${total}${rest}`)
+        counts.replaceChildren(
+          el('strong', 'fp-count-done', `${done} / ${total}`),
+          document.createTextNode(rest),
+        );
       const taskTally = Object.fromEntries(RESULTS.map(result => [result, 0]));
       for (const item of run.tasks.values()) if (item.result) taskTally[item.result]++;
       const taskKeys = [...run.tasks.keys()];
@@ -387,10 +447,25 @@
         ? `${groupLabel} · ${taskTally.closed} closed · ${taskTally.noted} left open · ${plural(taskTally.error, 'error')}${taskTally.skipped ? ` · ${taskTally.skipped} not updated` : ''}`
         : '';
       status.textContent =
-        run.status === 'running' && total
-          ? `${done} of ${total} reviewed · ${active} active`
-          : RUN_STATUS[run.status] || '';
-      status.className = `avit-stage stage-${{ running: 'triage', expanding: 'triage', complete: 'done', cancelled: 'cancelled', error: 'error', interrupted: 'cancelled' }[run.status] || 'queued'}`;
+        running && stopping
+          ? `Stopping · ${done} of ${total} reviewed`
+          : run.status === 'running' && total
+            ? `${done} of ${total} reviewed · ${active} active`
+            : RUN_STATUS[run.status] || '';
+      if (stop) {
+        // Stopping… is aria-disabled, not disabled, so a keyboard user's focus stays on it; once the
+        // set ends and Stop hides, focus goes to the set's heading instead of the page.
+        if (stopping) stop.setAttribute('aria-disabled', 'true');
+        else stop.removeAttribute('aria-disabled');
+        stop.textContent = stopping ? 'Stopping…' : 'Stop';
+        if (!running && !stop.hidden && document.activeElement === stop) {
+          stop.hidden = true;
+          title.tabIndex = -1;
+          title.focus();
+        }
+        stop.hidden = !running;
+      }
+      status.className = `avit-stage stage-${{ running: 'triage', expanding: 'triage', complete: 'done', cancelled: 'cancelled', error: 'error', interrupted: 'cancelled', ended: 'cancelled' }[run.status] || 'queued'}`;
       section.classList.toggle('active', running);
       section.setAttribute('aria-busy', String(running));
       if (run.startedAt) {
@@ -404,11 +479,11 @@
         );
       if (run.truncated)
         notes.push(
-          `Limited to ${run.truncated.reviewed} of ${run.truncated.total} AVITs (the maximum per run): ${run.truncated.skipped.length} not reviewed and listed as skipped. Run them again in another batch.`,
+          `Limited to ${run.truncated.reviewed} of ${run.truncated.total} AVITs (the maximum per set): ${run.truncated.skipped.length} not reviewed and listed as skipped. Run them again in another review set.`,
         );
       if (run.status === 'interrupted')
         notes.push(
-          'The runner reported an error or its saved run could not be recovered. Reconnecting can recover the history while the Workbench stays open. Check ServiceNow and Semgrep for changes from any interrupted item before retrying.',
+          'The runner reported an error or this set’s saved history could not be recovered. Reconnecting can recover the history while the Workbench stays open. Check ServiceNow and Semgrep for changes from any interrupted item before retrying.',
         );
       if (run.error) notes.push(run.error);
       note.textContent = notes.join(' ');
@@ -425,6 +500,11 @@
           reset();
           run.status = groups ? 'expanding' : 'running';
           run.startedAt = at;
+          run.input = {
+            avits: event.avits,
+            sctasks: event.sctasks || [],
+            issts: event.issts || [],
+          };
           run.total = event.avits.length;
           run.maxConcurrency = concurrency(event.execution, run.maxConcurrency);
           for (const avit of event.avits) queueAvit(avit, at);
@@ -469,8 +549,10 @@
                 ? 'success'
                 : '',
           );
-          if (event.done) finish(item, resultOf(event));
-          else if (event.stage !== 'queued') activate(item);
+          if (event.done) {
+            finish(item, resultOf(event));
+            sharedFrom(item, event);
+          } else if (event.stage !== 'queued') activate(item);
           refreshTaskChips(event.sctask);
           break;
         }
@@ -514,6 +596,10 @@
           break;
         }
         case 'avit_item': {
+          // A kept review's ServiceNow update retry (writebackRetry), during or after the set,
+          // updates only the card whose own final event kept that review (keptId), so a retry of a
+          // review another set kept, even of the same AVIT, leaves this set's cards and counts.
+          if (foreignRetry(event)) return;
           const item = card('avit', event.avit);
           if (event.target) item.target = event.target;
           if (event.url) linkAvit(item, event.avit, event.url);
@@ -560,8 +646,13 @@
           addHistory(item, at, label, detail, kind);
           runLog(at, event.avit, label, detail, kind);
           if (event.outcome || event.done) renderOutcome(item, event);
-          if (event.done) finish(item, resultOf(event));
-          else if (event.stage !== 'queued') activate(item);
+          if (event.done) {
+            finish(item, resultOf(event));
+            sharedFrom(item, event);
+            // The review kept for a ServiceNow update retry, if this final event kept one: a
+            // retry's last step names it again while it stays kept, and none once it is removed.
+            item.keptId = typeof event.writeback?.id === 'string' ? event.writeback.id : null;
+          } else if (event.stage !== 'queued') activate(item);
           for (const task of run.avitTasks.get(event.avit) || []) refreshTaskChips(task);
           break;
         }
@@ -572,7 +663,7 @@
             '',
             event.cancelled ? 'Stopped' : 'Complete',
             event.cancelled
-              ? 'The run was stopped; finished items keep their results'
+              ? 'The set was stopped; finished items keep their results'
               : 'Every item has reached a final state',
             event.cancelled ? 'warning' : 'success',
           );
@@ -580,19 +671,21 @@
           break;
         case 'avit_batch_error':
           run.status = run.events > 1 ? 'interrupted' : 'error';
-          run.error = event.message || 'The run could not start';
+          run.error = event.message || 'The set could not start';
           runLog(at, '', 'Error', run.error, 'error');
           settle();
           break;
         case 'fp_interrupted':
           if (run.status !== 'running' && run.status !== 'expanding') return;
-          run.status = 'interrupted';
+          // ended: the Workbench finished the set while this page was away and no longer has it, so
+          // its outcome is unknown here; not a failure.
+          run.status = event.ended === true ? 'ended' : 'interrupted';
           runLog(
             at,
             '',
-            'Interrupted',
-            event.detail || 'The connection closed before the run finished',
-            'error',
+            event.ended === true ? 'Ended' : 'Interrupted',
+            event.detail || 'The connection closed before the set finished',
+            event.ended === true ? 'warning' : 'error',
           );
           settle();
           break;
@@ -602,8 +695,13 @@
       if (replaying) reveal();
       else summarize();
     }
+    /** A retry step for no card of this set: no card's final event kept that review. */
+    function foreignRetry(event) {
+      return !!event.writebackRetry && run.avits.get(event.avit)?.keptId !== event.writebackRetry;
+    }
     /** Nothing is still in progress once the run ends: stop every spinner. */
     function settle() {
+      stopping = false;
       for (const item of [...run.avits.values(), ...run.tasks.values()]) {
         item.active = false;
         item.node.classList.remove('active');
@@ -712,19 +810,24 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(save, 200);
     }
-    function save() {
+    function save(retry = true) {
+      if (discarded) return;
       try {
         (window.ThreatlintProfile?.sessionStorage || sessionStorage).setItem(
-          STORE_KEY,
+          storeKey,
           JSON.stringify(stored),
         );
-      } catch {
-        /* the history stays on the page */
+      } catch (error) {
+        // The history stays on the page; a full store may make room by dropping an older set's log.
+        if (retry && onSaveError?.(error)) save(false);
       }
     }
 
     function handle(event) {
       const stamped = event.at ? event : { ...event, at: new Date().toISOString() };
+      // A write-back retry never starts a set's view: with no set shown, or no card of it that kept
+      // the review, its steps show nowhere here and are not stored.
+      if (stamped.writebackRetry && (!run.startedAt || foreignRetry(stamped))) return;
       if (stamped.type !== 'fp_run_start' && !run.startedAt && stamped.type !== 'avit_batch_error')
         apply({ type: 'fp_run_start', at: stamped.at, avits: [], sctasks: [] });
       remember(stamped);
@@ -797,7 +900,7 @@
       let events = [];
       try {
         events = JSON.parse(
-          (window.ThreatlintProfile?.sessionStorage || sessionStorage).getItem(STORE_KEY) || '[]',
+          (window.ThreatlintProfile?.sessionStorage || sessionStorage).getItem(storeKey) || '[]',
         );
       } catch {
         events = [];
@@ -821,8 +924,48 @@
       return true;
     }
 
+    function setTitle(name) {
+      title.textContent = name;
+      stop?.setAttribute('aria-label', `Stop ${name}`);
+    }
+
     reset();
+    setTitle(heading);
     return {
+      element: container,
+      setTitle,
+      /** A stop was asked for (or refused: false); the header says so until the run ends. */
+      setStopping(flag) {
+        stopping = !!flag && (run.status === 'running' || run.status === 'expanding');
+        if (run.status !== 'idle') summarize();
+      },
+      /** The run as this view has it, for a list row when the Workbench has no summary of it. */
+      summary() {
+        const results = Object.fromEntries(RESULTS.map(result => [result, 0]));
+        for (const item of run.avits.values()) if (item.result) results[item.result]++;
+        return {
+          status: run.status,
+          total: Math.max(run.total, run.avits.size),
+          done: RESULTS.reduce((sum, result) => sum + results[result], 0),
+          results,
+          startedAt: run.startedAt,
+          input: run.input,
+        };
+      },
+      /** Called once the detached view is in the document again: the log follows its newest entry. */
+      mounted() {
+        log.scrollTop = log.scrollHeight;
+      },
+      /** Forgets this view's stored log, and stops writing it for good. */
+      discard() {
+        clearTimeout(saveTimer);
+        discarded = true;
+        try {
+          (window.ThreatlintProfile?.sessionStorage || sessionStorage).removeItem(storeKey);
+        } catch {
+          /* nothing was stored */
+        }
+      },
       start(plan) {
         handle({
           type: 'fp_run_start',
@@ -839,8 +982,9 @@
       get runId() {
         return stored[0]?.runId || null;
       },
-      interrupt(detail) {
-        handle({ type: 'fp_interrupted', detail });
+      /** The set no longer runs on the Workbench: interrupted, or `ended` there while this page was away. */
+      interrupt(detail, ended = false) {
+        handle({ type: 'fp_interrupted', detail, ...(ended ? { ended: true } : {}) });
       },
       get running() {
         return run.status === 'running' || run.status === 'expanding';
@@ -886,5 +1030,5 @@
     };
   }
 
-  window.ThreatlintFpRun = { create, parseInput };
+  window.ThreatlintFpRun = { create, parseInput, recordLink };
 })();

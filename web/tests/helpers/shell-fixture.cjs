@@ -136,6 +136,8 @@ function defaultRoute(request, options) {
   }
   if (path === '/api/sessions') return reply(sessions);
   if (/^\/api\/session\/[^/]+\/reports$/.test(path)) return reply(options.reports || []);
+  const library = libraryAnswer(path, options.library);
+  if (library) return reply(library);
   const session = /^\/api\/session\/([^/]+)$/.exec(path);
   if (session) return reply(sessions.find(item => item.id === session[1]) || {});
   if (path === '/api/models') {
@@ -144,6 +146,41 @@ function defaultRoute(request, options) {
   if (path === '/api/setup/status') return reply({ items: [] });
   if (path === '/api/intelligence/overview') return reply({ revisionFindings: [] });
   return reply({});
+}
+
+/**
+ * The report library's answers (GET /api/library/facets, /findings and /reports) from
+ * options.library = { reports, findings, facets, unpublished }: every row on one page, whatever
+ * the query, facets counted from the rows unless given, and the reports answer's unpublished
+ * notice ([] unless given, as the desktop always answers). A test that filters or pages answers
+ * through its own route. Any other path: null.
+ */
+function libraryAnswer(path, library = {}) {
+  const reports = library.reports || [];
+  const findings = library.findings || [];
+  if (path === '/api/library/facets') {
+    return (
+      library.facets || {
+        reports: reports.length,
+        findings: findings.length,
+        mine: {
+          reports: reports.filter(report => report.mine).length,
+          findings: findings.filter(finding => finding.report?.mine).length,
+        },
+        severity: {},
+        disposition: {},
+        source: {},
+      }
+    );
+  }
+  if (path === '/api/library/findings') {
+    return { findings, total: findings.length, offset: 0, limit: 50 };
+  }
+  if (path === '/api/library/reports') {
+    const unpublished = library.unpublished || [];
+    return { reports, total: reports.length, offset: 0, limit: 50, unpublished };
+  }
+  return null;
 }
 
 /** Static markup app.js queries by selector rather than by id. */
@@ -208,7 +245,8 @@ function addSelectorBoundControls(document) {
 /**
  * Boots app.js as the page would and waits for initialize() to finish.
  *
- * options: preferences (what the server returns), sessions, lastSession, reports, config,
+ * options: preferences (what the server returns), sessions, lastSession, reports (the open
+ * workspace's), library ({ reports, findings, facets } for /api/library/*), config,
  * snowSaved, profile ({ review, company, id } for a web profile), desktop, hash, protocol,
  * route (request => reply | undefined), confirm (answer), markdown ({ marked, DOMPurify }),
  * allowInnerHTML, hidden, stored (entries already in localStorage), profileStored (entries
@@ -221,7 +259,9 @@ function addSelectorBoundControls(document) {
  * socket, #id, or for an element without an id its tag, classes and name with its index among
  * the elements of that description (input[name=provider]:0).
  * f.timeline lists every request as "METHOD url" and every socket opened as "WS url", in order.
- * without lists shell modules (workbench-*.js) that stand for files that did not load.
+ * without lists shell modules (workbench-*.js) that stand for files that did not load; helpers
+ * lists more helper scripts to load beside activity-log.js (scanner-run.js, say, for a test that
+ * follows a review set's view).
  * beforeShell(window) runs after the helpers and before the shell modules and app.js, for a test
  * that stands in for a helper that did not load or a module of another shape.
  * seam loads app.js with `module` defined, so it exports { createWorkbench, boot } (f.workbench),
@@ -347,7 +387,7 @@ async function bootShell(options = {}) {
   let globalsBefore;
   let windowBefore;
   const { context, workbench } = loadShell(globals, {
-    helpers: ['activity-log.js'],
+    helpers: ['activity-log.js', ...(options.helpers || [])],
     without: options.without,
     exports: options.seam === true || options.seam === 'load',
     onShell: page => {

@@ -212,7 +212,7 @@ print("RETURNED", flush=True)
 """
 
 
-@pytest.mark.parametrize("family", ["servicenow", "integration", "semgrep"])
+@pytest.mark.parametrize("family", ["integration", "semgrep"])
 def test_given_a_missing_ssl_cert_file_when_the_first_request_is_made_then_it_fails_unwrapped_and_unsent(
     tmp_path, family
 ):
@@ -226,6 +226,26 @@ def test_given_a_missing_ssl_cert_file_when_the_first_request_is_made_then_it_fa
     assert result.returncode == 1
     assert result.stdout == ""
     assert result.stderr.strip().splitlines()[-1].startswith("FileNotFoundError: ")
+    assert "SYNTHETIC-SECRET-0123456789abcdef" not in result.stderr
+
+
+def test_given_a_missing_ssl_cert_file_when_the_first_servicenow_request_is_made_then_it_names_the_tls_setup_unsent(
+    tmp_path,
+):
+    """ServiceNow builds its opener before the first attempt, so a trust store that cannot be loaded is a plain
+    ServiceNowError with the TLS hint: not retried, and not reported as a lost reply."""
+    missing = tmp_path / "missing.pem"
+    result = _run_child(
+        tmp_path, ["-c", _FIRST_REQUEST_CHILD, "servicenow"], SSL_CERT_FILE=str(missing)
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.strip().splitlines()[-1] == (
+        "threatlint.servicenow.ServiceNowError: Could not set up TLS for ServiceNow at example.service-now.com: "
+        "[Errno 2] No such file or directory. ServiceNow did not receive the request. "
+        "If a proxy inspects TLS, its CA certificate must be trusted by the system."
+    )
+    assert "retrying" not in result.stderr
     assert "SYNTHETIC-SECRET-0123456789abcdef" not in result.stderr
 
 

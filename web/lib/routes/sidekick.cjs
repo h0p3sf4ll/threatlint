@@ -5,6 +5,11 @@
  * the Workbench behave identically. Quick reads are plain requests; long work (vReports, Find Projects,
  * powered loadouts, AVIT closure and reversal, bulk triage) runs as a job whose JSON-line progress the
  * page polls. One job of each kind runs at a time; a job can be cancelled.
+ *
+ * AVIT closure and reversal and bulk Semgrep triage write outside review sets (manual-writes.cjs): each runs in the
+ * Workbench's update lane, one at a time with every set's updates, and an AVIT closure or reversal is refused while a
+ * set holds an AVIT it could reach. Closing selected AVITs names them by number, so only those count; closing every
+ * match of a query, or reversing a closure (by record ID), could reach any AVIT on the configured instance.
  */
 
 const crypto = require('node:crypto');
@@ -12,6 +17,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { handle, HttpError } = require('../http.cjs');
+const servicenow = require('../servicenow.cjs');
+const {
+  createManualWrites,
+  configuredInstance,
+  serviceNowRecord,
+  serviceNowInstance,
+} = require('../manual-writes.cjs');
 
 const NAME = /^[\w .@+-]{3,80}$/;
 const ID = /^[0-9a-f]{32}$/;
@@ -19,8 +31,18 @@ const REPO = /^[A-Za-z0-9._\- ]{1,200}$/;
 const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
 const JOB_KINDS = new Set(['report', 'find', 'powered', 'avit-close', 'avit-reverse', 'triage']);
 const MAX_JOBS_KEPT = 30;
+const WAITING_FOR_LANE =
+  'Waiting for another service update to finish (updates run one at a time across the Workbench)';
+const MATCHING_HINT =
+  'Closing every matching AVIT could reach any AVIT on the instance: select the AVITs to close instead, and only those count.';
+const REVERSAL_HINT =
+  'A reversal reopens AVITs by record ID, so it could reach any AVIT on the instance.';
 
-function registerSidekickRoutes(app, { integrations = {} } = {}) {
+/** `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own. */
+function registerSidekickRoutes(
+  app,
+  { integrations = {}, manualWrites = createManualWrites() } = {},
+) {
   const pythonCli = require('../python-cli.cjs');
   const run = integrations.sidekickCli || ((args, input) => cli(args, input));
   const jobs = new Map();
@@ -97,9 +119,14 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
     return result.json;
   }
 
-  function startJob(kind, args, input) {
+  /**
+   * `writes` (records for manualWrites, possibly none) makes the job a write outside review sets: refused now while
+   * a set holds one of them, else run in the update lane, saying so while it waits for its turn.
+   */
+  function startJob(kind, args, input, { writes } = {}) {
     if ([...jobs.values()].some(job => job.kind === kind && job.state === 'running'))
       throw new HttpError(`A ${kind} job is already running`, 409);
+    if (writes) manualWrites.check(writes);
     const id = crypto.randomUUID();
     // Cancelling writes this file; the CLI polls it, so cancel works the same on Windows and macOS.
     const cancelFile = path.join(require('node:os').tmpdir(), `threatlint-sidekick-cancel-${id}`);
@@ -114,6 +141,8 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
       startedAt: Date.now(),
       child: null,
       cancelFile,
+      // Takes a write still waiting for the update lane out of it when the job is cancelled.
+      waiting: new AbortController(),
     };
     jobs.set(id, job);
     const onLine = (event, child) => {
@@ -128,13 +157,24 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
       }
     };
     const jobArgs = [...args, '--cancel-file', cancelFile];
+    const execute = () =>
+      integrations.sidekickCli
+        ? integrations.sidekickCli(jobArgs, input, onLine)
+        : cli(jobArgs, input, onLine);
     runningJobs++;
     Promise.resolve()
-      .then(() =>
-        integrations.sidekickCli
-          ? integrations.sidekickCli(jobArgs, input, onLine)
-          : cli(jobArgs, input, onLine),
-      )
+      .then(() => {
+        if (!writes) return execute();
+        job.progress = { type: 'progress', detail: WAITING_FOR_LANE };
+        return manualWrites.run(
+          writes,
+          () => {
+            job.progress = null;
+            return execute();
+          },
+          { signal: job.waiting.signal },
+        );
+      })
       .then(
         result => {
           job.state =
@@ -144,8 +184,11 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
           fs.rmSync(cancelFile, { force: true });
         },
         error => {
-          job.state = 'error';
-          job.error = error.message;
+          // Cancelled while it waited for the update lane: nothing ran.
+          const cancelled = job.state === 'cancelling' && error.name === 'AbortError';
+          job.state = cancelled ? 'cancelled' : 'error';
+          job.error = cancelled ? null : error.message;
+          if (job.progress?.detail === WAITING_FOR_LANE) job.progress = null;
           fs.rmSync(cancelFile, { force: true });
         },
       )
@@ -165,6 +208,19 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
     if (!pattern.test(value)) throw new HttpError(`Invalid ${what}`);
     return value;
   };
+  /**
+   * What an AVIT closure could update: the selected AVITs by number when every one names it, else (every match of a
+   * query, or a selection without numbers) any AVIT on the instance. With no saved instance there is nothing to
+   * check: the CLI, which writes only to the saved one, refuses.
+   */
+  function closureWrites(selected) {
+    const instance = configuredInstance();
+    if (!instance) return [];
+    const numbers = (selected || []).map(r => String(r.number || '').toUpperCase());
+    if (selected?.length && numbers.every(number => servicenow.AVIT_PATTERN.test(number)))
+      return numbers.map(number => serviceNowRecord(instance, number));
+    return [serviceNowInstance(instance, MATCHING_HINT)];
+  }
 
   // ── Reads ────────────────────────────────────────────────────────────────
   app.get(
@@ -404,40 +460,56 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
         ]);
       if (kind === 'avit-close') {
         const reason = need(text(b.reason, 1000), /\S/, 'reason');
-        const spec = Array.isArray(b.records)
+        const selected = Array.isArray(b.records) ? b.records.slice(0, 5000) : null;
+        const spec = selected
           ? {
-              records: b.records.slice(0, 5000).map(r => ({
+              records: selected.map(r => ({
                 sys_id: need(String(r.sysId || r.sys_id || ''), ID, 'record'),
                 state: String(r.state ?? ''),
                 active: String(r.active ?? 'true'),
               })),
             }
           : { conditions: Array.isArray(b.conditions) ? b.conditions.slice(0, 30) : [] };
-        return startJob(kind, ['avit-close', '--reason', reason, '--yes'], JSON.stringify(spec));
+        return startJob(kind, ['avit-close', '--reason', reason, '--yes'], JSON.stringify(spec), {
+          writes: closureWrites(selected),
+        });
       }
-      if (kind === 'avit-reverse')
-        return startJob(kind, [
-          'avit-reverse',
-          need(String(b.actionId || ''), ID, 'action'),
-          '--reason',
-          need(text(b.reason, 1000), /\S/, 'reason'),
+      if (kind === 'avit-reverse') {
+        const instance = configuredInstance();
+        return startJob(
+          kind,
+          [
+            'avit-reverse',
+            need(String(b.actionId || ''), ID, 'action'),
+            '--reason',
+            need(text(b.reason, 1000), /\S/, 'reason'),
+            '--yes',
+          ],
+          undefined,
+          { writes: instance ? [serviceNowInstance(instance, REVERSAL_HINT)] : [] },
+        );
+      }
+      // Bulk Semgrep triage names a project and rule, not a record a set claims: it only waits for its turn.
+      return startJob(
+        kind,
+        [
+          'triage',
+          '--project',
+          need(text(b.project, 200), /^[\w ./@-]{1,200}$/, 'project'),
+          '--mode',
+          b.mode === 'secrets' ? 'secrets' : 'sast',
+          ...(b.mode === 'secrets'
+            ? ['--secret-type', need(text(b.secretType, 200), /\S/, 'secret type')]
+            : ['--rule', need(text(b.rule, 300), /^[\w.:-]+$/, 'rule')]),
+          '--note',
+          need(text(b.note, 1000), /\S/, 'note'),
+          '--workers',
+          String(int(b.workers, 1, 16, 4)),
           '--yes',
-        ]);
-      return startJob(kind, [
-        'triage',
-        '--project',
-        need(text(b.project, 200), /^[\w ./@-]{1,200}$/, 'project'),
-        '--mode',
-        b.mode === 'secrets' ? 'secrets' : 'sast',
-        ...(b.mode === 'secrets'
-          ? ['--secret-type', need(text(b.secretType, 200), /\S/, 'secret type')]
-          : ['--rule', need(text(b.rule, 300), /^[\w.:-]+$/, 'rule')]),
-        '--note',
-        need(text(b.note, 1000), /\S/, 'note'),
-        '--workers',
-        String(int(b.workers, 1, 16, 4)),
-        '--yes',
-      ]);
+        ],
+        undefined,
+        { writes: [] },
+      );
     }),
   );
   app.get(
@@ -464,6 +536,7 @@ function registerSidekickRoutes(app, { integrations = {} } = {}) {
       if (job.state === 'running') {
         job.state = 'cancelling';
         fs.writeFileSync(job.cancelFile, 'cancel');
+        job.waiting.abort();
       }
       return { state: job.state };
     }),

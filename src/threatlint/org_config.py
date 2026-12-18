@@ -20,8 +20,10 @@ An unset Parameter Store name means that credential is not read from Parameter S
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -50,6 +52,10 @@ ENV = {
     # Base directory for repositories cloned during scans (DAST, runtime red team, AVIT triage, rule tuning).
     # Unset means the system temporary location. See runtime_env.repo_store_base().
     "repoStore": "THREATLINT_REPO_STORE",
+    # The team's shared report library (web/lib/shared-library/config.cjs): a Supabase project URL and
+    # its publishable key, which is public by design. Never a secret key: _metadata refuses one.
+    "supabaseUrl": "THREATLINT_SUPABASE_URL",
+    "supabasePublishableKey": "THREATLINT_SUPABASE_PUBLISHABLE_KEY",
 }
 
 
@@ -90,6 +96,39 @@ def aws_profile() -> str | None:
     return value("awsProfile") or None
 
 
+def _publishable_key(key: str) -> None:
+    """Refuse anything but a Supabase publishable key (sb_publishable_...) or a legacy anon JWT.
+
+    The message names the problem and never the key: a secret or service_role key bypasses row-level
+    security, so it must never be distributed to members.
+    """
+    from threatlint.parameter_store import ParameterStoreError  # noqa: PLC0415
+
+    if re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{1,200}", key):
+        return
+    if key.startswith("sb_secret_"):
+        raise ParameterStoreError(
+            "Organization setting supabasePublishableKey is a Supabase secret key; use the project's publishable key."
+        )
+    parts = key.split(".")
+    role = None
+    if len(parts) == 3 and all(re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in parts):
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+            role = claims.get("role") if isinstance(claims, dict) else None
+        except (ValueError, TypeError):
+            role = None
+    if role == "anon":
+        return
+    if isinstance(role, str):
+        raise ParameterStoreError(
+            "Organization setting supabasePublishableKey is a key with elevated access, not the anon key; use the project's publishable key."
+        )
+    raise ParameterStoreError(
+        "Organization setting supabasePublishableKey must be a Supabase publishable key (sb_publishable_...)."
+    )
+
+
 def _metadata(payload: object, region: str) -> dict:
     from threatlint.parameter_store import (  # noqa: PLC0415
         ParameterStoreError,
@@ -116,7 +155,7 @@ def _metadata(payload: object, region: str) -> dict:
         if not isinstance(entry, str):
             raise ParameterStoreError(f"Organization setting {key} must be a string.")
         normalized[key] = entry.strip()
-        if key in ("ssoUrl", "snowInstance") and normalized[key]:
+        if key in ("ssoUrl", "snowInstance", "supabaseUrl") and normalized[key]:
             try:
                 parsed = urlsplit(normalized[key])
                 valid = (
@@ -134,6 +173,8 @@ def _metadata(payload: object, region: str) -> dict:
                 raise ParameterStoreError(
                     f"Organization setting {key} must be an HTTPS URL without embedded credentials or a fragment."
                 )
+        if key == "supabasePublishableKey" and normalized[key]:
+            _publishable_key(normalized[key])
         if key == "awsRegion" and normalized[key]:
             validate_region(normalized[key])
         if key == "awsProfile" and normalized[key]:

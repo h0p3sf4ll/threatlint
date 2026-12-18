@@ -178,7 +178,7 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
 
   tool(
     'export_report',
-    'Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary of a finding; for a Threat Model or Architecture Review, of the whole review, with no findingId), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.',
+    'Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary: of the named findingId, or with none of the whole review for a Threat Model, Architecture Review or specialist security review, else of the top finding; a Threat Model or Architecture Review takes no findingId), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.',
     {
       sessionId: id,
       reportId: id,
@@ -216,7 +216,10 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
         if (!pending) {
           if (offset > 0) throw new Error('One-page summary export expired; restart from offset 0');
           pending = (async () => {
-            if (review) return Buffer.from(await onePager.render(report.mdPath, { review }));
+            // With no finding named, a specialist security review also gets the whole-review page.
+            const summary = findingId ? '' : onePager.summaryKind(report.agentId);
+            if (summary)
+              return Buffer.from(await onePager.render(report.mdPath, { review: summary }));
             const { primaryFinding } = require('./report-one-page.cjs');
             const parsed = reports.read(report);
             const finding = findingId

@@ -3,8 +3,11 @@
 /**
  * The scan-import job store: createScanImports validates an upload, runs extraction and triage in the
  * background with bounded admission, saves the Finding Review report, persists job summaries (never
- * the upload, supporting evidence or provider credentials) in <store>/scan-imports.json, and posts to
- * ServiceNow, DefectDojo or SonarQube only on an explicit, confirmed second call.
+ * the upload, supporting evidence or provider credentials) in <store>/scan-imports.json, stops a
+ * live import on request, attaches the saved report to the ServiceNow record the upload names once
+ * triage is done (record-upload.cjs; the outcome is job.upload, and an upload failure never fails the
+ * import), and posts verdicts to ServiceNow, DefectDojo or SonarQube only on an explicit, confirmed
+ * second call.
  */
 
 const crypto = require('node:crypto');
@@ -28,6 +31,10 @@ const {
   entryFor,
   clip,
   onFirstUse,
+  retryRedoes,
+  repostAdvice,
+  retryableUpload,
+  completableUpload,
 } = require('./vocabulary.cjs');
 const { redactEvidenceText } = require('./redaction.cjs');
 
@@ -35,6 +42,12 @@ const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8)
 
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
+// The final statuses. A job found in any other one on reload was cut short by a restart.
+const TERMINAL = ['done', 'error', 'cancelled'];
+// Posting needs a finished report, so a stopped import has never written to a tracker.
+const STOPPED = 'Stopped before triage finished. Nothing was posted.';
+// job.upload's reason (after "Not uploaded: ") when a stop arrived while the finished report was saved.
+const STOPPED_UPLOAD = 'stopped before the report was attached. Nothing was posted.';
 
 /**
  * Intake with both parser modules (and the PDF layout parser), write-back, model triage and the report load
@@ -44,6 +57,57 @@ const fromIntake = onFirstUse(() => require('./intake.cjs'));
 const fromTriage = onFirstUse(() => require('./model-triage.cjs'));
 const fromReport = onFirstUse(() => require('./report-markdown.cjs'));
 const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
+const fromUpload = onFirstUse(() => require('./record-upload.cjs'));
+
+/** What an upload the Workbench stopped during says once it is found live after a restart or a close. */
+const UPLOAD_INTERRUPTED =
+  'Interrupted: the Workbench restarted before the upload finished. Retry the upload.';
+/**
+ * The same, for a post that Retry upload cannot redo (a verdict post, or a dialog post to another
+ * record), ending with how it is posted again (repostAdvice: a finding-id=AVIT mapping through the API
+ * or MCP client that posted it, anything else from Post to ServiceNow…).
+ */
+const postInterrupted = upload =>
+  `Interrupted: the Workbench restarted before the post finished. ${repostAdvice(upload)}`;
+const LIVE_UPLOAD = new Set(['pending', 'uploading']);
+const liveUpload = upload => Boolean(upload && LIVE_UPLOAD.has(upload.state));
+
+/**
+ * An upload ended without finishing: it and every record still pending or uploading failed with
+ * `message`. Records that already have the report keep it, and the summary line names them.
+ */
+function endedUpload(upload, message, now = Date.now()) {
+  const records = (Array.isArray(upload.records) ? upload.records : []).map(record =>
+    LIVE_UPLOAD.has(record?.state)
+      ? { number: record.number, state: 'failed', message, finishedAt: now }
+      : record,
+  );
+  const uploaded = records
+    .filter(record => record?.state === 'succeeded')
+    .map(record => record.number);
+  const named =
+    uploaded.length > 1
+      ? `${uploaded.slice(0, -1).join(', ')} and ${uploaded.at(-1)}`
+      : uploaded[0];
+  return {
+    ...upload,
+    state: 'failed',
+    records,
+    message: named ? `Uploaded to ${named}. ${message}` : message,
+    finishedAt: now,
+  };
+}
+
+/**
+ * `job`'s live upload, stopped at `now`: it says to retry when a retry redoes it (retryRedoes), and
+ * otherwise how to post it again (from the dialog, or a mapping the way it was posted).
+ */
+function interruptedUpload(job, now = Date.now()) {
+  const ended = endedUpload(job.upload, UPLOAD_INTERRUPTED, now);
+  return retryRedoes(job, ended)
+    ? ended
+    : endedUpload(job.upload, postInterrupted(job.upload), now);
+}
 
 /**
  * An upload recognised by readReport (intake.cjs): its catalog source, its format, and the parsed
@@ -72,13 +136,15 @@ const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
 /**
  * One import, as kept in memory and persisted in scan-imports.json. create() builds it in this key
  * order, and there number is present only for an ISST or SCTASK ticket; runJob keeps that order and
- * appends reviewedCount, and error is appended only once the import failed or was interrupted. A
- * later post() may set number (the record the report was attached to, or null after an AVIT post)
- * and appends any key the job did not have yet.
+ * appends reviewedCount, and error is appended only once the import failed, was stopped or was
+ * interrupted. A later post() or upload retry may set number (the record the report was attached to,
+ * or null after an AVIT post) and appends any key the job did not have yet. upload is null until the
+ * report is attached to a ServiceNow record (see ScanImportUpload in record-upload.cjs); jobs saved
+ * before uploads were tracked have no upload key.
  * @typedef {object} ScanImportJob
  * @property {string} id
  * @property {object} execution
- * @property {'queued'|'parsing'|'triaging'|'done'|'error'} status
+ * @property {'queued'|'parsing'|'triaging'|'done'|'error'|'cancelled'} status
  * @property {string} source
  * @property {string} format
  * @property {string} filename
@@ -95,6 +161,7 @@ const fromWriteBack = onFirstUse(() => require('./write-back.cjs'));
  * @property {string|null} warning
  * @property {string} detail
  * @property {object|null} servicenow
+ * @property {object|null} upload
  * @property {Object<string, object>} scanners
  * @property {number} createdAt
  * @property {number} updatedAt
@@ -117,30 +184,54 @@ const PROVIDER_FIELDS = [
 ];
 
 /**
- * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport.
+ * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport;
+ * manualWrites (manual-writes.cjs) is the Workbench's, so posts respect review sets and take the update lane.
  * Job summaries (never the upload or provider credentials) persist in <store>/scan-imports.json.
  */
-function createScanImports({ store, reports, override, integrations = {} }) {
+function createScanImports({ store, reports, override, integrations = {}, manualWrites }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const jobs = new Map();
   const listeners = new Set();
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
   const pending = new Map();
+  // The signals cancel() aborted. close() aborts the rest at shutdown, and those end as errors.
+  const stopped = new WeakSet();
   let closed = false;
+  let recovered = false;
   if (index && fs.existsSync(index)) {
     try {
       for (const job of JSON.parse(fs.readFileSync(index, 'utf8'))) {
         if (!job?.id) continue;
-        if (!['done', 'error'].includes(job.status))
+        if (!TERMINAL.includes(job.status)) {
           Object.assign(job, {
             status: 'error',
             error:
               'Interrupted: the Workbench restarted before this import finished; upload it again.',
           });
+          recovered = true;
+        }
+        if (liveUpload(job.upload)) {
+          // The upload stopped no later than the job's last update, so every start reads the same time.
+          const stoppedAt =
+            Number.isInteger(job.updatedAt) && job.updatedAt >= (job.upload.startedAt || 0)
+              ? job.updatedAt
+              : Date.now();
+          job.upload = interruptedUpload(job, stoppedAt);
+          recovered = true;
+        }
         jobs.set(job.id, job);
       }
     } catch {
       /* an unreadable index starts empty; reports themselves are unaffected */
+    }
+  }
+  // An interrupted import or upload is saved as such at once, so it reads the same after every start
+  // (its upload time feeds the Report library's version of the report).
+  if (recovered) {
+    try {
+      persist();
+    } catch {
+      /* unwritable: the next update saves it, and the recovered time above does not change */
     }
   }
 
@@ -151,11 +242,24 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     });
   }
 
+  /**
+   * A job as the API answers it. upload.retryable says whether its upload failed and POST
+   * /api/scan-import/:id/upload would redo it (retryableUpload in vocabulary.cjs); upload.completable,
+   * whether it succeeded with a warning that such a retry clears (completableUpload). The UI offers
+   * Retry upload only then. Both are computed, never persisted.
+   */
   function summary(job, withFindings = true) {
     const located = job.reportId ? reports.find(job.reportId) : null;
     const { findings, ...rest } = job;
     return {
       ...rest,
+      upload: rest.upload
+        ? {
+            ...rest.upload,
+            retryable: retryableUpload(job, Boolean(located)),
+            completable: completableUpload(job, Boolean(located)),
+          }
+        : null,
       reportId: located ? job.reportId : null,
       reportUnavailable: Boolean(job.reportId && !located),
       report: located ? reports.metadata(located.report) : null,
@@ -205,6 +309,16 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     } catch (error) {
       return { settings: null, warning: `not triaged: ${redact(error.message)}` };
     }
+  }
+
+  /** Ends a job whose run threw: stopped when the user stopped it, whatever the error says. */
+  function failed(job, error, signal) {
+    update(
+      job,
+      stopped.has(signal)
+        ? { status: 'cancelled', error: STOPPED, detail: '' }
+        : { status: 'error', error: redact(error.message), detail: '' },
+    );
   }
 
   async function runJob(job, detected, settings, workspace, supportingEvidence, signal) {
@@ -302,7 +416,54 @@ function createScanImports({ store, reports, override, integrations = {} }) {
         }),
       });
     } catch (error) {
-      update(job, { status: 'error', error: redact(error.message), detail: '' });
+      failed(job, error, signal);
+      return false;
+    }
+    return true;
+  }
+
+  // The automatic and retried ServiceNow uploads live in record-upload.cjs, built once with the first
+  // import that names a record or the first retry.
+  let uploads;
+  const loadUploads = () =>
+    (uploads ??= fromUpload().createRecordUploads({ update, reports, integrations, manualWrites }));
+
+  /**
+   * An upload that broke outside a ServiceNow step (its stage could not load, or the import was stopped
+   * before it started): job.upload says so.
+   */
+  function uploadBroke(job, trigger, error) {
+    const started = liveUpload(job.upload)
+      ? job.upload
+      : {
+          trigger,
+          state: 'uploading',
+          records: [],
+          attempts: (Number.isInteger(job.upload?.attempts) ? job.upload.attempts : 0) + 1,
+          startedAt: Date.now(),
+          finishedAt: null,
+        };
+    update(job, { upload: endedUpload(started, `Not uploaded: ${redact(error.message)}`) });
+  }
+
+  /**
+   * Once triage is done, attaches the report to the record the upload names (an ISST or SCTASK number,
+   * or its AVITs). It runs after the import has left admission, so an upload waiting for the update
+   * lane holds no import slot, and while the import is still pending, so close() aborts it and idle()
+   * waits for it. Its outcome is job.upload; the import stays done whatever happens.
+   */
+  async function uploadAfterTriage(job, signal) {
+    if (!job.number && !job.avit) return;
+    // A stop accepted while the finished report was being saved: the import still ends done, but its
+    // report is not attached (an aborted run would leave the upload live), and job.upload says so.
+    if (stopped.has(signal)) {
+      uploadBroke(job, 'auto', new Error(STOPPED_UPLOAD));
+      return;
+    }
+    try {
+      await loadUploads().afterTriage(job, signal);
+    } catch (error) {
+      uploadBroke(job, 'auto', error);
     }
   }
 
@@ -389,6 +550,7 @@ function createScanImports({ store, reports, override, integrations = {} }) {
       warning,
       detail: 'Queued',
       servicenow: null,
+      upload: null,
       scanners: {},
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -400,18 +562,49 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     const accepted = { id: job.id, status: job.status };
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.
     const controller = new AbortController();
-    const done = admitImport(
-      () => runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
-      { signal: controller.signal },
-    )
-      .catch(error => update(job, { status: 'error', error: redact(error.message), detail: '' }))
+    const done = startImport(job, controller, () =>
+      runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
+    );
+    return { job, accepted, done };
+  }
+
+  /**
+   * Runs `triage` (runJob) in admission, then the upload after it outside admission
+   * (uploadAfterTriage); the import stays pending until both end. Built here rather than in create()
+   * so the chain's closures do not share create()'s scope: an upload waiting for the update lane
+   * keeps only its job and controller, not the parsed upload, evidence and settings.
+   */
+  function startImport(job, controller, triage) {
+    const { id } = job;
+    const done = admitImport(triage, { signal: controller.signal })
+      .then(triaged => (triaged ? uploadAfterTriage(job, controller.signal) : undefined))
+      .catch(error => failed(job, error, controller.signal))
       .finally(() => pending.delete(id));
     pending.set(id, { controller, done });
-    return { job, accepted, done };
+    return done;
   }
 
   function jobFor(id) {
     return jobs.get(id) || fail('Scan import not found', 404);
+  }
+
+  /**
+   * Stops a live import: a queued one leaves admission, a running one aborts its model calls, and
+   * either ends 'cancelled'. accepted is false once the import has ended, and an unknown id is a
+   * 404. A stop that arrives while the finished report is being saved does not undo the save; that
+   * import still ends done, and its report is not attached to its record (uploadAfterTriage). An
+   * import whose triage is done has ended even while it attaches its report to its record (still
+   * pending): that upload is not stopped here, as a retried one is not.
+   */
+  function cancel(id) {
+    const live = pending.get(id);
+    if (!live || TERMINAL.includes(jobs.get(id)?.status)) {
+      jobFor(id);
+      return { id, accepted: false };
+    }
+    stopped.add(live.controller.signal);
+    live.controller.abort();
+    return { id, accepted: true };
   }
 
   // post and postScanner live in write-back.cjs, built once with the first post. The stage loads
@@ -419,7 +612,35 @@ function createScanImports({ store, reports, override, integrations = {} }) {
   // generic 500 (STAGE_UNAVAILABLE), not 404.
   let posting;
   const loadPosting = () =>
-    (posting ??= fromWriteBack().createPosting({ jobFor, update, reports, integrations }));
+    (posting ??= fromWriteBack().createPosting({
+      jobFor,
+      update,
+      reports,
+      integrations,
+      manualWrites,
+    }));
+
+  /**
+   * POST /api/scan-import/:id/upload: attaches the finished report to the import's ServiceNow records
+   * again (or first, with body.number for an import that names none). The checks answer now; the upload
+   * runs in the background, so close() aborts it, and the answer is the job with its upload pending.
+   */
+  async function retryUpload(id, body = {}) {
+    if (closed) fail('The import runner is shutting down', 503);
+    const stage = loadUploads();
+    const job = jobFor(id);
+    const tracker = stage.prepareRetry(job, body);
+    // The answer is the accepted job, its upload pending; run() marks the first record uploading at once.
+    const accepted = summary(job);
+    const controller = new AbortController();
+    const key = `upload:${id}`;
+    const done = stage
+      .run(job, tracker, controller.signal)
+      .catch(error => uploadBroke(job, 'retry', error))
+      .finally(() => pending.delete(key));
+    pending.set(key, { controller, done });
+    return accepted;
+  }
 
   const idle = async () => {
     while (pending.size) await Promise.all([...pending.values()].map(item => item.done));
@@ -428,11 +649,16 @@ function createScanImports({ store, reports, override, integrations = {} }) {
     closed = true;
     for (const item of pending.values()) item.controller.abort();
     await idle();
+    // An aborted upload stops where it was; it is recorded as interrupted, as after a restart.
+    for (const job of jobs.values())
+      if (liveUpload(job.upload)) update(job, { upload: interruptedUpload(job) });
   };
   return {
     create,
+    cancel,
     post: async (id, body) => loadPosting().post(id, body),
     postScanner: async (id, body) => loadPosting().postScanner(id, body),
+    upload: retryUpload,
     get: id => summary(jobFor(id)),
     list: () =>
       [...jobs.values()].sort((a, b) => b.createdAt - a.createdAt).map(job => summary(job, false)),

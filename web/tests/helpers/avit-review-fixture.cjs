@@ -155,6 +155,9 @@ function avitReviewFixture(t, options = {}) {
     store,
     reports,
     override,
+    // The Workbench's shared record claims and update lane, when a scenario holds them itself.
+    claims: options.claims,
+    updateLane: options.updateLane,
     integrations: {
       threatlintCli,
       semgrepVersion: async () => (options.semgrep === undefined ? '1.186.0' : options.semgrep),

@@ -442,7 +442,7 @@ describe('Feature: destructive Sidekick actions ask first', () => {
 
   it(
     'Scenario: Given a selected AVIT and a reason when the confirmation is accepted then one ' +
-      'close job carries the records and the reason',
+      'close job carries the records with their AVIT numbers and the reason',
     async () => {
       const page = await closeSelected('Repository retired', true);
       assert.deepEqual(page.confirms, ['Close 1 AVITs?']);
@@ -452,7 +452,7 @@ describe('Feature: destructive Sidekick actions ask first', () => {
           {
             kind: 'avit-close',
             reason: 'Repository retired',
-            records: [{ sysId: 'a'.repeat(32), state: '1', active: 'true' }],
+            records: [{ sysId: 'a'.repeat(32), number: 'AVIT0000001', state: '1', active: 'true' }],
           },
         ],
       );

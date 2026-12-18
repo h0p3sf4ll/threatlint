@@ -1,7 +1,12 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mapBounded, createLimiter, batchExecution } = require('../lib/concurrency.cjs');
+const {
+  mapBounded,
+  createLimiter,
+  createReviewSlots,
+  batchExecution,
+} = require('../lib/concurrency.cjs');
 const { executeInspectionCalls } = require('../lib/providers.cjs');
 const deferred = () => {
   let resolve, reject;
@@ -143,6 +148,62 @@ test('admission queue has a bound and rejects pre-cancelled work', async () => {
   );
   gate.resolve();
   await Promise.all([first, second]);
+});
+
+test('a limiter reports admitted and waiting work, and names its own full queue', async () => {
+  const admit = createLimiter(2, 1, { fullMessage: 'Too many service updates are waiting' }),
+    gates = [deferred(), deferred(), deferred()];
+  assert.deepEqual([admit.active, admit.queued], [0, 0]);
+  const running = gates.map(gate => admit(() => gate.promise));
+  assert.deepEqual([admit.active, admit.queued], [2, 1], 'admission is synchronous');
+  await assert.rejects(
+    admit(() => 4),
+    { message: 'Too many service updates are waiting' },
+  );
+  const controller = new AbortController();
+  gates[0].resolve();
+  await running[0];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([admit.active, admit.queued], [2, 0]);
+  const cancelled = admit(() => 5, { signal: controller.signal });
+  assert.equal(admit.queued, 1);
+  controller.abort();
+  await assert.rejects(cancelled, /Cancelled/);
+  assert.equal(admit.queued, 0, 'a cancelled entry leaves the queue');
+  gates[1].resolve();
+  gates[2].resolve();
+  await Promise.all(running);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([admit.active, admit.queued], [0, 0]);
+});
+
+test('review slots say their limit, admit that many reviews and name their own full queue', async () => {
+  const slots = createReviewSlots(2),
+    gates = [deferred(), deferred(), deferred()];
+  assert.equal(slots.limit, 2);
+  const running = gates.map(gate => slots(() => gate.promise));
+  assert.deepEqual([slots.active, slots.queued], [2, 1]);
+  for (const gate of gates) gate.resolve();
+  await Promise.all(running);
+  assert.throws(() => createReviewSlots(17), /from 1 to 16/);
+  const previous = process.env.THREATLINT_REVIEW_SLOTS;
+  process.env.THREATLINT_REVIEW_SLOTS = '3';
+  try {
+    assert.equal(createReviewSlots().limit, 3, 'without a count, THREATLINT_REVIEW_SLOTS');
+  } finally {
+    if (previous === undefined) delete process.env.THREATLINT_REVIEW_SLOTS;
+    else process.env.THREATLINT_REVIEW_SLOTS = previous;
+  }
+  const full = createReviewSlots(1),
+    gate = deferred();
+  const held = full(() => gate.promise);
+  const waiting = Array.from({ length: 4096 }, () => full(() => {}));
+  await assert.rejects(
+    full(() => {}),
+    { message: 'Too many reviews are waiting; retry after active review sets finish' },
+  );
+  gate.resolve();
+  await Promise.all([held, ...waiting]);
 });
 
 test('inspection batch prevalidates every call before running any tool', async () => {

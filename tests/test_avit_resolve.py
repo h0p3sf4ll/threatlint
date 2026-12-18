@@ -337,9 +337,11 @@ def test_tuning_commands_pass_the_exact_project_name(
         "rule": "synthetic.rule",
         "finding_source": "SAST",
     }
+    closed = {"state": "Closed", "work_notes": ar.CLOSING_COMMENT}
     record = {
         "sys_id": "a" * 32,
-        "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
+        # `avit semgrep` acts on an AVIT Threatlint closed; `avit resolve` skips one already closed.
+        "fields": closed if command == "semgrep" else {"state": "Open"},
         "context": context,
         "in_view": True,
     }
@@ -360,7 +362,7 @@ def test_tuning_commands_pass_the_exact_project_name(
     )
     monkeypatch.setattr(ar, "_session", lambda args: (INSTANCE, "synthetic"))
     monkeypatch.setattr(ar, "_record", lambda *args: record)
-    monkeypatch.setattr(ar, "_report_attachments", lambda *args: set())
+    monkeypatch.setattr(ar, "_report_files", lambda *args: {})
     monkeypatch.setattr(ar, "attach", lambda *args: None)
     monkeypatch.setattr(ar, "update", lambda *args: {"state": "3", "substate": "3"})
     monkeypatch.setattr(ar, "semgrep_token", lambda *args: "synthetic")
@@ -401,9 +403,11 @@ def test_incomplete_proposal_can_close_an_avit_but_cannot_publish_a_rule(
         "rule": rule,
         "finding_source": finding_source,
     }
+    closed = {"state": "Closed", "work_notes": ar.CLOSING_COMMENT}
     record = {
         "sys_id": "a" * 32,
-        "fields": {"state": "Closed", "work_notes": ar.CLOSING_COMMENT},
+        # `avit semgrep` acts on an AVIT Threatlint closed; `avit resolve` skips one already closed.
+        "fields": closed if command == "semgrep" else {"state": "Open"},
         "context": context,
         "in_view": True,
     }
@@ -425,7 +429,7 @@ def test_incomplete_proposal_can_close_an_avit_but_cannot_publish_a_rule(
     active = [{"policy": "fixture", "tuned": f"fixture.{rule}.tuned", "mode": "MODE_MONITOR"}]
     monkeypatch.setattr(ar, "_session", lambda *_args: (INSTANCE, "synthetic"))
     monkeypatch.setattr(ar, "_record", lambda *_args: record)
-    monkeypatch.setattr(ar, "_replace_report", lambda *_args: steps.append("attach"))
+    monkeypatch.setattr(ar, "_replace_report", lambda *_args, **_kw: steps.append("attach"))
     monkeypatch.setattr(
         ar, "update", lambda *_args: steps.append("close") or {"state": "3", "substate": "3"}
     )
@@ -823,7 +827,7 @@ def test_semgrep_location_work_requires_acknowledged_fp_attachment_and_closure(
 ):
     steps = []
 
-    def attach(*_args):
+    def attach(*_args, **_kwargs):
         steps.append("attach")
         if phase == "attachment":
             raise ar.ResolveError("ServiceNow did not confirm the attachment")
@@ -1733,3 +1737,489 @@ def test_a_single_finding_report_without_a_finding_id_heading_uses_its_original_
     )
     with pytest.raises(ar.ResolveError):
         ar.verdict_for(two, AVIT)  # several findings without headings are not guessed apart
+
+
+# ── Network failures during write-back say what was left on the AVIT ─────────
+
+
+def test_given_servicenow_unreachable_when_resolving_then_the_workbench_line_says_the_avit_was_not_changed(
+    monkeypatch, tmp_path, capsys
+):
+    """A Workbench row once read "ServiceNow request failed: <urlopen error [Errno 60] Operation timed out>" after a
+    finished TRUE POSITIVE review. The connection timed out before ServiceNow received anything."""
+    import errno
+    import urllib.error
+
+    opened = []
+
+    def unreachable(request, timeout):
+        opened.append(request.full_url)
+        raise urllib.error.URLError(OSError(errno.ETIMEDOUT, "Operation timed out"))
+
+    monkeypatch.setattr(sn, "_OPENER", types.SimpleNamespace(open=unreachable))
+    monkeypatch.setattr(sn, "_sleep", lambda _seconds: None)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == 6, (
+        "write-back incomplete: the Workbench keeps the review"
+    )
+    assert opened == [f"{INSTANCE}/oauth_token.do"] * 3, (
+        "the token request was tried three times, nothing else"
+    )
+    [line] = [line for line in capsys.readouterr().err.splitlines() if line.startswith("ERROR:")]
+    assert line == (
+        f"ERROR: {AVIT} was not changed: Could not reach ServiceNow at example.service-now.com: "
+        "the connection timed out (after 3 attempts). ServiceNow did not receive the request. "
+        "Check the network or VPN connection, then retry."
+    )
+
+
+@pytest.mark.parametrize(
+    ("disposition", "what"), [("TRUE POSITIVE", "work note"), ("FALSE POSITIVE", "closure")]
+)
+def test_given_the_reply_to_the_avit_update_is_lost_then_the_error_says_the_report_is_attached(
+    monkeypatch, tmp_path, disposition, what
+):
+    fake = FakeServiceNow()
+    lost = sn.ServiceNowUnreachable(
+        "The request to ServiceNow at example.service-now.com was sent, but no reply arrived: the connection timed "
+        "out before ServiceNow replied. ServiceNow may or may not have applied this PATCH; check the record before "
+        "retrying.",
+        received=None,
+    )
+
+    def request(url, **kwargs):
+        if kwargs.get("method") == "PATCH":
+            raise lost
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    with pytest.raises(sn.ServiceNowUnreachable) as error:
+        ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", disposition)))
+    assert (
+        str(error.value)
+        == f"The report is attached to {AVIT}, but the {what} was not confirmed: {lost}"
+    )
+    assert error.value.received is None, (
+        "the step context keeps whether ServiceNow received the request"
+    )
+    assert fake.attachments, "the report and summary were attached before the update"
+
+
+def test_given_the_report_upload_cannot_connect_then_the_error_says_the_state_was_not_changed(
+    monkeypatch, tmp_path
+):
+    fake = FakeServiceNow()
+
+    def request(url, **kwargs):
+        if "/attachment/file" in url:
+            raise sn.ServiceNowUnreachable(
+                "Could not reach ServiceNow at example.service-now.com.", received=False
+            )
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    unchanged = (
+        rf"^The report was not confirmed on {AVIT}, and its state was not changed: Could not"
+    )
+    with pytest.raises(sn.ServiceNowUnreachable, match=unchanged):
+        ar.cmd_resolve(_args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE")))
+    assert not any(method == "PATCH" for method, _url, _data in fake.calls)
+
+
+@pytest.mark.parametrize(
+    ("failing", "code"),
+    [
+        pytest.param("oauth", 6, id="token-unreachable"),
+        pytest.param("attach", 6, id="upload-unreachable"),
+        pytest.param("patch", 6, id="update-reply-lost"),
+        pytest.param("listing-unreadable", 1, id="deterministic-listing-error"),
+    ],
+)
+def test_given_a_write_back_step_fails_when_resolve_runs_then_only_servicenow_failures_exit_six(
+    monkeypatch, tmp_path, capsys, failing, code
+):
+    fake = FakeServiceNow()
+
+    def request(url, **kwargs):
+        if failing == "oauth" and url.endswith("/oauth_token.do"):
+            raise sn.ServiceNowUnreachable("Could not reach ServiceNow.", received=False)
+        if failing == "attach" and "/attachment/file" in url:
+            raise sn.ServiceNowUnreachable("Could not reach ServiceNow.", received=False)
+        if failing == "patch" and kwargs.get("method") == "PATCH":
+            raise sn.ServiceNowUnreachable("No reply arrived.", received=None)
+        if failing == "listing-unreadable" and url.split("?")[0].endswith("/api/now/attachment"):
+            return {"result": "not a list"}
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == code
+    assert capsys.readouterr().err.startswith("ERROR: ")
+
+
+def test_given_a_partial_replacement_caused_by_servicenow_then_resolve_exits_six_with_its_own_wording(
+    monkeypatch, tmp_path, capsys
+):
+    fake = FakeServiceNow()
+    fake.attachments = [_old_report(f"{AVIT}-threatlint-fp-review.docx", "d" * 32)]
+
+    def request(url, **kwargs):
+        if "/attachment/file" in url:
+            raise sn.ServiceNowUnreachable("Could not reach ServiceNow.", received=False)
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == 6
+    err = capsys.readouterr().err
+    assert err.startswith(f"ERROR: The previous Threatlint report for {AVIT} was removed"), err
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(
+            sn.ServiceNowError("ServiceNow returned HTTP 429 (after 3 attempts)."), id="refused"
+        ),
+        pytest.param(
+            sn.ServiceNowUnreachable(
+                "The request to ServiceNow at example.service-now.com was sent, but no reply arrived: the "
+                "connection was dropped (after 3 attempts). Check the network or VPN connection, then retry.",
+                received=None,
+            ),
+            id="reply-lost",
+        ),
+    ],
+)
+def test_given_the_previous_report_cannot_be_deleted_when_resolving_then_it_exits_six(
+    monkeypatch, tmp_path, capsys, failure
+):
+    """A Workbench retry always deletes its first attempt's upload first. A DELETE that failed was once reported
+    without its ServiceNow cause, so resolve exited 1 and the Workbench dropped the kept review."""
+    fake = FakeServiceNow()
+    fake.attachments = [_old_report(f"{AVIT}-threatlint-fp-review.docx", "d" * 32)]
+
+    def request(url, **kwargs):
+        if kwargs.get("method") == "DELETE":
+            fake.calls.append(("DELETE", url, None))
+            raise failure
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == 6
+    [line] = [line for line in capsys.readouterr().err.splitlines() if line.startswith("ERROR:")]
+    assert line == (
+        f"ERROR: Could not remove the previous Threatlint report for {AVIT} from {AVIT}; no new report was "
+        f"uploaded. {failure}"
+    )
+    assert not any(
+        "/attachment/file" in url or method == "PATCH" for method, url, _data in fake.calls
+    )
+
+
+def test_given_servicenow_still_lists_a_report_it_said_it_deleted_then_resolve_still_exits_one(
+    monkeypatch, tmp_path, capsys
+):
+    fake = FakeServiceNow()
+    fake.attachments = [_old_report(f"{AVIT}-threatlint-fp-review.docx", "d" * 32)]
+
+    def request(url, **kwargs):
+        return {} if kwargs.get("method") == "DELETE" else fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == 1
+    assert capsys.readouterr().err.rstrip().endswith("ServiceNow still lists a previous report")
+
+
+def test_given_an_unreadable_listing_after_the_earlier_report_was_deleted_then_resolve_exits_six(
+    monkeypatch, tmp_path, capsys
+):
+    # The earlier report is gone and no new one is attached: the Workbench keeps the review to retry its update.
+    fake = FakeServiceNow()
+    fake.attachments = [_old_report(f"{AVIT}-threatlint-fp-review.docx", "d" * 32)]
+    listings = []
+
+    def request(url, **kwargs):
+        if url.split("?")[0].endswith("/api/now/attachment") and kwargs.get("method") is None:
+            listings.append(url)
+            if len(listings) > 1:
+                return {"result": None}
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == 6
+    assert any(method == "DELETE" for method, _url, _data in fake.calls)
+    [line] = [line for line in capsys.readouterr().err.splitlines() if line.startswith("ERROR:")]
+    assert line == (
+        f"ERROR: Could not confirm removal of the previous Threatlint report for {AVIT} from {AVIT}; "
+        "no new report was uploaded. ServiceNow did not return a readable attachment list"
+    )
+    assert not any(
+        "/attachment/file" in url or method == "PATCH" for method, url, _data in fake.calls
+    )
+
+
+@pytest.mark.parametrize(
+    ("unconfirmed", "message"),
+    [
+        pytest.param(0, "ServiceNow did not confirm the new report attachment", id="report"),
+        pytest.param(
+            1,
+            f"The PDF report for {AVIT} was attached to {AVIT}, but its one-page summary could not be confirmed; "
+            "the AVIT state was not changed. Run resolve again to replace both. "
+            "ServiceNow did not confirm the new report attachment",
+            id="summary",
+        ),
+    ],
+)
+def test_given_servicenow_answers_an_upload_without_its_record_id_then_resolve_exits_six(
+    monkeypatch, tmp_path, capsys, unconfirmed, message
+):
+    """ServiceNow may have stored the file it did not confirm; resolving again replaces it, so it is kept for that."""
+    fake = FakeServiceNow()
+    uploads = []
+
+    def request(url, **kwargs):
+        if "/attachment/file" in url:
+            uploads.append(url)
+            if len(uploads) - 1 == unconfirmed:
+                return {"result": {}}
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(sn, "_request_json", request)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"))
+    assert ar.run(ar.cmd_resolve, args) == 6
+    [line] = [line for line in capsys.readouterr().err.splitlines() if line.startswith("ERROR:")]
+    assert line == f"ERROR: {message}"
+    assert not any(method == "PATCH" for method, _url, _data in fake.calls)
+
+
+# ── --unless-newer-report: a kept review never replaces a newer one ──────────
+
+STAMP = "20261204T101500123456Z"
+KEPT_NAME = f"{AVIT}-threatlint-fp-review-{STAMP}.docx"
+
+
+def _kept_review(tmp_path, **extra):
+    return _args(
+        tmp_path,
+        REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"),
+        unless_newer_report=True,
+        **{"attachment_name": KEPT_NAME, **extra},
+    )
+
+
+def _writes(fake):
+    return [
+        (method, url.split("/api/now/")[-1])
+        for method, url, _data in fake.calls
+        if method in ("POST", "DELETE", "PATCH") and not url.endswith("/oauth_token.do")
+    ]
+
+
+def test_given_a_newer_report_on_the_avit_when_a_kept_review_is_resolved_then_nothing_is_changed(
+    monkeypatch, tmp_path, capsys
+):
+    newer = f"{AVIT}-threatlint-fp-review-20261204T101500123457Z.pdf"
+    newest = f"{AVIT}-threatlint-fp-review-20261205T080000000000Z.pdf"
+    fake = FakeServiceNow()
+    fake.attachments = [
+        _old_report(KEPT_NAME, "c" * 32),  # This review's own earlier upload.
+        _old_report(newer, "d" * 32),
+        _old_report(newest, "e" * 32),
+        _old_report(f"[ONE PAGER SUMMARY] {newest}", "f" * 32),
+    ]
+    monkeypatch.setattr(sn, "_request_json", fake)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    assert ar.run(ar.cmd_resolve, _kept_review(tmp_path)) == 1, "not 6: retrying cannot help"
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        f"ERROR: A newer Threatlint report ({newest}) is already on {AVIT}, so this kept review was not "
+        "written. Discard it, or review the AVIT again."
+    )
+    assert _writes(fake) == [], "nothing deleted, uploaded or updated"
+    assert len(fake.attachments) == 4
+    listings = [url for _m, url, _d in fake.calls if url.endswith("/api/now/attachment")]
+    assert len(listings) == 1, "the check reads the listing replace_reports makes anyway"
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        pytest.param(KEPT_NAME, id="same-stamp-own-earlier-upload"),
+        pytest.param(f"{AVIT}-threatlint-fp-review-20261204T101500123455Z.pdf", id="older"),
+        pytest.param(f"{AVIT}-threatlint-fp-review.pdf", id="unstamped"),
+        pytest.param(f"{AVIT}-threatlint-review-0123456789abcdef0123.pdf", id="workbench-review"),
+    ],
+)
+def test_given_no_newer_report_when_a_kept_review_is_resolved_then_it_replaces_the_earlier_ones(
+    monkeypatch, tmp_path, existing
+):
+    fake = FakeServiceNow()
+    fake.attachments = [_old_report(existing, "d" * 32)]
+    monkeypatch.setattr(sn, "_request_json", fake)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    assert ar.cmd_resolve(_kept_review(tmp_path)) == 0
+    writes = _writes(fake)
+    assert writes[0] == ("DELETE", f"attachment/{'d' * 32}")
+    assert [method for method, _url in writes] == ["DELETE", "POST", "POST", "PATCH"]
+    assert {row["file_name"] for row in fake.attachments} == {
+        KEPT_NAME,
+        f"[ONE PAGER SUMMARY] {KEPT_NAME[:-5]}.pdf",
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [None, f"{AVIT}-threatlint-fp-review.docx", f"{AVIT}-other.docx"],
+    ids=["default-name", "unstamped", "not-a-review-name"],
+)
+def test_given_no_stamped_attachment_name_when_unless_newer_report_is_set_then_servicenow_is_not_contacted(
+    monkeypatch, tmp_path, capsys, name
+):
+    fake = FakeServiceNow()
+    monkeypatch.setattr(sn, "_request_json", fake)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    assert ar.run(ar.cmd_resolve, _kept_review(tmp_path, attachment_name=name)) == 1
+    assert capsys.readouterr().err == (
+        f"ERROR: --unless-newer-report needs a stamped --attachment-name "
+        f"({AVIT}-threatlint-fp-review-<YYYYMMDDTHHMMSSffffffZ>.pdf); {AVIT} was not changed\n"
+    )
+    assert fake.calls == []
+
+
+def test_given_a_newer_report_without_unless_newer_report_then_it_is_replaced_as_before(
+    monkeypatch, tmp_path
+):
+    newer = f"{AVIT}-threatlint-fp-review-20261205T080000000000Z.pdf"
+    fake = FakeServiceNow()
+    fake.attachments = [_old_report(newer, "d" * 32)]
+    monkeypatch.setattr(sn, "_request_json", fake)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    args = _args(
+        tmp_path, REPORT.replace("FALSE POSITIVE", "TRUE POSITIVE"), attachment_name=KEPT_NAME
+    )
+    assert ar.cmd_resolve(args) == 0
+    assert _writes(fake)[0] == ("DELETE", f"attachment/{'d' * 32}")
+    assert newer not in {row["file_name"] for row in fake.attachments}
+
+
+def test_given_the_command_line_then_unless_newer_report_is_off_unless_named():
+    from threatlint import cli
+
+    parser = cli.build_parser()
+    base = ["avit", "resolve", AVIT, "--report", "r.md", "--pdf", "r.pdf"]
+    assert parser.parse_args(base).unless_newer_report is False
+    assert parser.parse_args([*base, "--unless-newer-report"]).unless_newer_report is True
+
+
+# The Workbench reads these lines of resolve's output to tell whether a review's update is already on the AVIT
+# (web/lib/avit-review-policy.cjs resolveOutcome, web/lib/avit-review.cjs writtenToServiceNow). A review whose update
+# is written is never kept for a retry, since a retry would add the work note or closure again. Each case pins the
+# line resolve prints and the fragment the Workbench matches it with: change both together.
+_WORKBENCH_POLICY = Path(__file__).resolve().parents[1] / "web" / "lib" / "avit-review-policy.cjs"
+_WORKBENCH_REVIEW = Path(__file__).resolve().parents[1] / "web" / "lib" / "avit-review.cjs"
+
+
+def _patch_reply(stored):
+    def reply(fake):
+        original = fake.__call__
+
+        def answer(url, **kwargs):
+            if kwargs.get("method") == "PATCH":
+                fake.calls.append(("PATCH", url.split("?")[0], kwargs.get("data")))
+                return {"result": stored}
+            return original(url, **kwargs)
+
+        return answer
+
+    return reply
+
+
+# Each pattern is the Workbench's regex source, character for character, as /<source>/m in the named file. Python's re
+# reads these the same way, so the test runs the Workbench's own pattern on the line resolve prints.
+_ATTACHED = (_WORKBENCH_POLICY, r"^\s*✓ (?:Attached .+|.+ is already attached)\s*$")
+
+
+@pytest.mark.parametrize(
+    ("disposition", "reply", "code", "patterns"),
+    [
+        (
+            "FALSE POSITIVE",
+            None,
+            0,
+            [(_WORKBENCH_POLICY, r"^\s*✓ Closed as false positive\b")],
+        ),
+        (
+            "FALSE POSITIVE",
+            _patch_reply({"state": "1", "substate": ""}),
+            1,
+            [(_WORKBENCH_POLICY, r"^\s*! ServiceNow kept state\b")],
+        ),
+        (
+            "TRUE POSITIVE",
+            None,
+            0,
+            [
+                (_WORKBENCH_POLICY, r"^\s*✓ Work note added; AVIT left open\b"),
+                (_WORKBENCH_REVIEW, r"^\s*✓ Work note added; AVIT left open\b"),
+            ],
+        ),
+        (
+            "TRUE POSITIVE",
+            _patch_reply({}),
+            1,
+            [(_WORKBENCH_REVIEW, r"^\s*! Work note added and report attached\b")],
+        ),
+        (
+            "TRUE POSITIVE",
+            _patch_reply({"state": "3", "substate": "3"}),
+            0,
+            [
+                (
+                    _WORKBENCH_POLICY,
+                    r"^\s*INFO: (AVIT is already closed in ServiceNow; work note added and report attached\.)\s*$",
+                )
+            ],
+        ),
+    ],
+    ids=[
+        "fp-closed",
+        "fp-state-kept",
+        "tp-left-open",
+        "tp-open-state-unconfirmed",
+        "tp-already-closed",
+    ],
+)
+def test_the_lines_the_workbench_reads_to_tell_an_update_was_written_are_printed_as_it_matches_them(
+    monkeypatch, tmp_path, disposition, reply, code, patterns
+):
+    import re
+
+    fake = FakeServiceNow()
+    monkeypatch.setattr(sn, "_request_json", reply(fake) if reply else fake)
+    monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
+    output = io.StringIO()
+    monkeypatch.setattr("sys.stdout", output)
+    args = _args(tmp_path, REPORT.replace("FALSE POSITIVE", disposition))
+    args.skip_semgrep = True
+    assert ar.cmd_resolve(args) == code
+    printed = output.getvalue()
+    for source, pattern in [_ATTACHED, *patterns]:
+        # Exactly the m flag: g or y would change what the Workbench matches.
+        literal = re.escape(f"/{pattern}/m") + r"(?![A-Za-z])"
+        assert re.search(literal, source.read_text(encoding="utf-8")), (
+            f"{source.name} no longer matches with /{pattern}/m; change resolve's line and the Workbench together"
+        )
+        assert re.search(pattern, printed, re.MULTILINE), (pattern, printed)

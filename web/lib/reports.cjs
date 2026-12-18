@@ -6,7 +6,7 @@ const {
   normalizeReviewMarkdown,
   structure,
 } = require('./finding-disposition.cjs');
-const { reviewKind } = require('./one-pager.cjs');
+const { NO_MATERIAL, reviewKind } = require('./one-pager.cjs');
 
 function plain(text) {
   return text.replaceAll(/[*_`]/g, '').trim();
@@ -196,9 +196,12 @@ function parseReport(markdown, agentId = '') {
   ).slice(0, 8000);
   const issues = findings.flatMap(finding => findingIssues(finding, agentId));
   if (!text.trim()) issues.unshift('The agent returned an empty report.');
+  // The whole report says it found nothing material: the reader offers its one-page summary.
+  const noMaterial = !findings.length && NO_MATERIAL.test(text);
   if (
     text.trim() &&
     !findings.length &&
+    !noMaterial &&
     !/no (?:material |actionable |security )?findings|zero findings|no (?:material )?security (?:regressions|issues|threats)/i.test(
       text,
     )
@@ -212,6 +215,7 @@ function parseReport(markdown, agentId = '') {
     markdown: text,
     summary,
     findings,
+    noMaterial,
     quality: {
       status: issues.length ? 'needs-review' : 'format-checked',
       issues,

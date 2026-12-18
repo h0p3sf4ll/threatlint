@@ -533,12 +533,59 @@ describe('Scanner Workbench routes', () => {
     });
     assert.equal(posted.status, 200);
     assert.equal(posted.body.outcome.closed, true);
+    assert.equal(posted.body.recorded, false, 'a post that names no set is in no set’s log');
     const [resolve] = cliCalls.filter(args => args[1] === 'resolve');
     assert.deepEqual(resolve.slice(0, 3), ['dojo', 'resolve', 'DOJO-1201']);
     assert.ok(
       resolve.includes('--yes') &&
         !resolve.includes('--skip-semgrep') &&
         fs.existsSync(resolve[resolve.indexOf('--pdf') + 1]),
+    );
+
+    // Posted from the set's view: the set's log keeps it, for every page and every replay.
+    const { runId } = events.find(event => event.type === 'scanner_run_created');
+    const fromSet = await api('/api/scanners/dojo/resolve', {
+      reportId,
+      reference: '1201',
+      runId,
+      confirm: true,
+    });
+    assert.equal(fromSet.status, 200);
+    assert.equal(fromSet.body.recorded, true);
+    socket.send(JSON.stringify({ action: 'scanner_batch_attach', runId }));
+    while (!events.some(event => event.type === 'scanner_batch_replay'))
+      await new Promise(resolve => setTimeout(resolve, 20));
+    const replay = events.find(event => event.type === 'scanner_batch_replay');
+    const recorded = replay.events.filter(event => event.type === 'scanner_posted');
+    assert.deepEqual(
+      recorded.map(({ type, runId: set, tool, reference, lines }) => ({
+        type,
+        set,
+        tool,
+        reference,
+        lines,
+      })),
+      [
+        {
+          type: 'scanner_posted',
+          set: runId,
+          tool: 'dojo',
+          reference: 'DOJO-1201',
+          lines: ['Attached x', 'Note added', 'Marked false positive (inactive)'],
+        },
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(recorded), /dojo-token|Authorization/i);
+    const other = await api('/api/scanners/dojo/resolve', {
+      reportId,
+      reference: 'DOJO-1201',
+      runId: 'not-a-set',
+      confirm: true,
+    });
+    assert.deepEqual(
+      [other.status, other.body.recorded],
+      [200, false],
+      'the post still happens when its set is gone; only the record is skipped',
     );
   });
 

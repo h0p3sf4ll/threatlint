@@ -229,3 +229,88 @@ test('Given a saved Threat Model or Architecture Review, when its one pager is d
   assert.equal(empty.status, 409);
   assert.equal((await empty.json()).code, 'one_pager_no_findings');
 });
+
+test('Given a specialist security review, when its one pager is downloaded, then the whole review is asked for by default and a named finding gets its own page', async t => {
+  const asked = [];
+  t.mock.method(onePager, 'render', async (mdPath, options) => {
+    asked.push(options);
+    return Buffer.from('%PDF-1.4 stub');
+  });
+  const save = await reviewWorkbench(t);
+  const { report, url } = await save('appsec-auth-reviewer', fixture('security-review-report.md'));
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  assert.match(
+    response.headers.get('content-disposition'),
+    new RegExp(
+      `ONE PAGER SUMMARY\\] appsec-auth-reviewer-${report.timestamp}-threatlint-review\\.pdf`,
+    ),
+  );
+  assert.deepEqual(asked, [{ review: 'security-review' }]);
+  asked.length = 0;
+  const finding = await fetch(`${url}?finding=AU-002`);
+  assert.equal(finding.status, 200);
+  assert.deepEqual(asked, [{ findingId: 'AU-002' }]);
+  assert.match(finding.headers.get('content-disposition'), /\] AU-002-threatlint-review\.pdf/);
+  // A Finding Review keeps the page for its top finding.
+  asked.length = 0;
+  const triage = await save('appsec-fp-reviewer', REVIEW);
+  assert.equal((await fetch(triage.url)).status, 200);
+  assert.deepEqual(asked, [{ findingId: 'FR-001' }]);
+});
+
+test('Given a saved specialist security review, when its one pager is downloaded, then the Python command draws one page for the whole review', async t => {
+  const save = await reviewWorkbench(t);
+  const { url } = await save('appsec-auth-reviewer', fixture('security-review-report.md'));
+  const response = await fetch(url);
+  assert.equal(response.status, 200, response.status === 200 ? '' : await response.text());
+  const pdf = Buffer.from(await response.arrayBuffer()).toString('latin1');
+  assert.equal(pdf.split('/Type /Page ').length - 1, 1);
+  assert.ok(pdf.includes('Auth Security Review Summary'));
+});
+
+test('Given a specialist review whose header does not name its reviewer, when its one pager is downloaded, then the server still asks Python for the whole review', async t => {
+  const save = await reviewWorkbench(t);
+  const markdown = fixture('security-review-report.md').replace(
+    '**Reviewed by**: appsec-auth-reviewer\n',
+    '',
+  );
+  assert.ok(!markdown.includes('Reviewed by'));
+  const { url } = await save('appsec-auth-reviewer', markdown);
+  const response = await fetch(url);
+  assert.equal(response.status, 200, response.status === 200 ? '' : await response.text());
+  const pdf = Buffer.from(await response.arrayBuffer()).toString('latin1');
+  assert.ok(pdf.includes('Auth Security Review Summary'));
+});
+
+test('Given a clean secrets scan in its template, when it is saved and its one pager is downloaded, then it is flagged as nothing material and gets a page', async t => {
+  const save = await reviewWorkbench(t);
+  const { report, url } = await save(
+    'appsec-secrets-scanner',
+    [
+      '# Secrets Scan: demo',
+      '**Reviewed by**: appsec-secrets-scanner',
+      '',
+      '## TIER 1 — EXECUTIVE SUMMARY',
+      '',
+      '### Secrets Risk Level',
+      '',
+      '**CLEAN**',
+      '',
+      'No hardcoded credentials were found in the working tree or history.',
+      '',
+      '## TIER 2 — TECHNICAL REVIEW',
+      '',
+      '### Findings',
+      '',
+      'None.',
+      '',
+    ].join('\n'),
+  );
+  assert.equal(report.noMaterial, true);
+  assert.equal(report.quality.status, 'format-checked');
+  const response = await fetch(url);
+  assert.equal(response.status, 200, response.status === 200 ? '' : await response.text());
+  const pdf = Buffer.from(await response.arrayBuffer()).toString('latin1');
+  assert.ok(pdf.includes('Secrets Scan Summary'));
+});

@@ -113,7 +113,7 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **Report**: a saved review in **Findings**, downloadable as Markdown or PDF.
 
-**One pager**: a one-page PDF summary of a single finding, or of a whole Threat Model or Architecture Review, for sharing with people who will not read the full report.
+**One pager**: a one-page PDF summary of a single finding, or of a whole Threat Model, Architecture Review or specialist security review, for sharing with people who will not read the full report.
 
 **AVIT**: a vulnerability record in ServiceNow that Threatlint can review and update.
 

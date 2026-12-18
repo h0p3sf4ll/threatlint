@@ -2,25 +2,13 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { createWorkbench } = require('../server.js');
+const { startWorkbench } = require('./helpers/workbench.cjs');
 
 // Synthetic saved GitLab logins from `threatlint gitlab status --json` / `gitlab token --base-url`.
 const CLOUD_TOKEN = 'g'.repeat(40),
   SELF_TOKEN = 's'.repeat(40),
   PRIVATE_TOKEN = 'p'.repeat(40);
 
-async function workbench(threatlintCli, scm) {
-  const wb = createWorkbench({
-    storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')),
-    integrations: { threatlintCli },
-    sourceManagers: scm,
-  });
-  await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
-  return { wb, base: `http://127.0.0.1:${wb.server.address().port}` };
-}
 function fakeScm(connected) {
   return {
     list: () =>
@@ -42,7 +30,7 @@ function fakeScm(connected) {
 }
 
 describe('Saved GitLab instances', () => {
-  let wb, base;
+  let harness, base;
   const connected = [],
     commands = [];
   before(async () => {
@@ -83,9 +71,13 @@ describe('Saved GitLab instances', () => {
         return { code: 1, stdout: '', stderr: 'ERROR: none' };
       throw new Error(`unexpected ${command}`);
     };
-    ({ wb, base } = await workbench(threatlintCli, fakeScm(connected)));
+    harness = await startWorkbench(null, {
+      integrations: { threatlintCli },
+      sourceManagers: fakeScm(connected),
+    });
+    base = harness.base;
   });
-  after(() => wb.close());
+  after(() => harness?.close());
 
   it('connects saved instances once, keeps failed ones visible with a reason, and never returns a token', async () => {
     const text = await (await fetch(`${base}/api/scm/connections`)).text();
@@ -141,7 +133,7 @@ describe('Saved GitLab instances', () => {
 });
 
 describe('Saved GitLab instances with an older CLI', () => {
-  let wb, base;
+  let harness, base;
   const connected = [];
   before(async () => {
     const threatlintCli = async args => {
@@ -157,9 +149,13 @@ describe('Saved GitLab instances with an older CLI', () => {
         return { code: 0, stdout: JSON.stringify({ targets: [] }), stderr: '' };
       throw new Error(`unexpected ${command}`);
     };
-    ({ wb, base } = await workbench(threatlintCli, fakeScm(connected)));
+    harness = await startWorkbench(null, {
+      integrations: { threatlintCli },
+      sourceManagers: fakeScm(connected),
+    });
+    base = harness.base;
   });
-  after(() => wb.close());
+  after(() => harness?.close());
 
   it('skips GitLab without failing the connection list', async () => {
     const response = await fetch(`${base}/api/scm/connections`);

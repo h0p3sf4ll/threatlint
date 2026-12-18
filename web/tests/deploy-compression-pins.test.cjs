@@ -154,6 +154,15 @@ const RESPONSE_CALLS = {
   'lib/http.cjs': {
     'if (payload === undefined) res.status(204).end();': 'empty body: 204',
   },
+  'lib/gateway/library-routes.cjs': {
+    'res.attachment(file.filename);':
+      'download: a shared library report (md, pdf or docx) with a sanitized file name; the type ' +
+      'below replaces the one attachment() derives from the extension',
+    'res.type(file.contentType);':
+      'own type: text/markdown, application/pdf or the Word type, fixed by format in ' +
+      'lib/data/library-model.cjs CONTENT_TYPES (never HTML, never a worker-supplied type)',
+    'res.send(file.content);': 'own type: the CONTENT_TYPES type set above, a Buffer body',
+  },
   'lib/gateway/worker-proxy.cjs': {
     'res.writeHead(response.statusCode, relayedHeaders(response.headers, securityHeaders));':
       "relay: a signed-in profile's worker answer, whose body is piped as it is. The worker is " +
@@ -212,6 +221,22 @@ const RESPONSE_CALLS = {
     'return res.download(filePath, `${name || `threatlint-${agentId}-${ts}`}.${fmt}`, {':
       'download: md, pdf or docx by extension',
   },
+  'lib/routes/library.cjs': {
+    'return res.download(file.path, file.filename, SEND_FILE, error => fileFailed(res, error));':
+      'download: a library report as md, pdf or docx by extension',
+    'res.attachment(file.filename);':
+      'download: a team library report (md, pdf or docx; lib/shared-library/switch.cjs) with a ' +
+      'sanitized file name; the type below replaces the one attachment() derives from the extension',
+    'res.type(file.contentType);':
+      'own type: text/markdown, application/pdf or the Word type, fixed by format in ' +
+      'lib/data/library-model.cjs CONTENT_TYPES (never HTML, never a type the project stored)',
+    'return res.send(file.content);': 'own type: the CONTENT_TYPES type set above, a Buffer body',
+    '.type(file.contentType)':
+      'own type: text/markdown, application/pdf or the Word type from LIBRARY_FORMATS by format ' +
+      '(never HTML), for the worker-only artifact sendFile below',
+    '.sendFile(file.path, SEND_FILE, error => fileFailed(res, error));':
+      'own type: the LIBRARY_FORMATS type set above; a saved report artifact for the gateway',
+  },
   'lib/routes/sidekick.cjs': {
     "res.download(found.workbook, path.basename(found.workbook), { dotfiles: 'allow' }, error =>":
       'download: a workbook by extension',
@@ -238,9 +263,11 @@ const RESPONSE = new RegExp(
 );
 // What a call is made on when it is not an HTTP response: a raw socket or a WebSocket (the upgrade and
 // its 101 or refusal), an outgoing request or connection (request, req, upstream: a request body, never
-// an answer), a child's stdin, a text decoder, an Electron window, and the PDF renderer.
+// an answer), a child's stdin, a text decoder, an Electron window, the PDF renderer, the gateway's
+// PostgreSQL pool (pool.end() closes its connections) and the gateway's document stores
+// (documents.write() saves a JSON document to a file or the database, never to a client).
 const NOT_HTTP =
-  /(?:^|[^\w$])(?:socket|ws|client|webContents|stdin|decoder|request|req|upstream|onePager)$|one-pager\.cjs'\)$/;
+  /(?:^|[^\w$])(?:socket|ws|client|webContents|stdin|decoder|request|req|upstream|onePager|pool|documents)$|one-pager\.cjs'\)$/;
 
 function sourceFiles(root = WEB) {
   const files = ['web-server.cjs', 'server.js'];

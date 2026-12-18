@@ -260,6 +260,25 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
     );
   });
 
+  it('Scenario: Given an AVIT whose close ServiceNow does not apply, when the post is confirmed, then the job’s upload does not read as a full success: the AVIT has the report and is linked, and the line says the closure was not applied', async t => {
+    const { imports } = finishedImport(t);
+    await imports.post('job-1', {
+      confirm: true,
+      avit: `FR-001=${KEPT_AVIT}`,
+      servicenow: CREDENTIALS,
+    });
+    const { upload } = imports.get('job-1');
+    const [record] = upload.records;
+    const warning =
+      'the false-positive closure was not applied: ServiceNow kept state 1 / 3 (pending approval?). Check the AVIT in ServiceNow, then post again if it is still open.';
+    assert.deepEqual(
+      [upload.state, record.number, record.state, record.warning, upload.message],
+      ['succeeded', KEPT_AVIT, 'succeeded', warning, `Uploaded to ${KEPT_AVIT}, but ${warning}`],
+    );
+    assert.match(record.url, /^https:\/\//);
+    assert.deepEqual([upload.retryable, upload.completable], [false, false]);
+  });
+
   for (const [name, avit, message] of [
     [
       'a finding id that is not in this upload',

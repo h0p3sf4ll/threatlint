@@ -389,6 +389,9 @@ describe('Feature: gateway middleware order is the security model', () => {
         ['GET', '/internal/activity'],
         ['GET', '/internal/management/report/x'],
         ['POST', '/internal/management/source'],
+        ['GET', '/internal/library/manifest'],
+        ['GET', '/internal/library/report/x/md'],
+        ['DELETE', '/internal/library/report/x'],
       ]) {
         const json = method === 'GET' ? undefined : {};
         const internal = await gateway.call(route, { method, json });

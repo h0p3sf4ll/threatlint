@@ -76,6 +76,9 @@ async function startMain(
     loginShell = '/home/me/bin',
     // Settles when the splash has drawn its first frame (createSplash's painted).
     splashPainted = Promise.resolve(),
+    // What safeStorage answers: whether async encryption is available, the Linux backend, and
+    // whether a decryption reports a rotated key.
+    encryption = { available: true, backend: 'gnome_libsecret', reEncrypt: false },
   } = {},
 ) {
   const root = temporary(t);
@@ -113,6 +116,30 @@ async function startMain(
     serverOnce: [],
     splashCloses: 0,
     extendPath: [],
+    safeStorage: [],
+  };
+  // A recording safeStorage: "encryption" reverses the text, so a round trip is checkable.
+  const safeStorage = {
+    isAsyncEncryptionAvailable: async () => {
+      state.safeStorage.push('isAsyncEncryptionAvailable');
+      return encryption.available;
+    },
+    getSelectedStorageBackend: () => {
+      state.safeStorage.push('getSelectedStorageBackend');
+      return encryption.backend;
+    },
+    encryptStringAsync: async text => {
+      state.safeStorage.push('encryptStringAsync');
+      return Buffer.from([...text].reverse().join(''));
+    },
+    decryptStringAsync: async sealed => {
+      state.safeStorage.push('decryptStringAsync');
+      assert.ok(Buffer.isBuffer(sealed));
+      return {
+        result: [...sealed.toString()].reverse().join(''),
+        shouldReEncrypt: encryption.reEncrypt,
+      };
+    },
   };
   const defaultSession = {
     setPermissionRequestHandler: handler => {
@@ -176,6 +203,7 @@ async function startMain(
     },
     shell: { openExternal: url => state.external.push(url) },
     session: { defaultSession },
+    safeStorage,
   };
   const fakeProcess = {
     platform,
@@ -294,6 +322,7 @@ async function startMain(
     __dirname: DESKTOP,
     __filename: path.join(DESKTOP, 'main.cjs'),
     queueMicrotask,
+    Buffer,
   };
   vm.runInNewContext(MAIN_SOURCE, context, { filename: path.join(DESKTOP, 'main.cjs') });
   state.requiredServerAtLoad = state.events.includes('require:server');
@@ -556,10 +585,71 @@ describe('Feature: desktop Workbench boot order', () => {
       assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
       const expected = {
         storageDir: path.join(userData, 'workbench'),
-        integrations: { awsParameters: {} },
+        integrations: { awsParameters: {}, sharedLibrary: { secretBox: {} } },
       };
       assert.equal(typeof state.workbenchOptions.integrations.awsParameters.openUrl, 'function');
       assert.deepEqual(plain(state.workbenchOptions), expected);
+    },
+  );
+
+  it(
+    'Scenario: Given the keychain is available when the Workbench is created' +
+      ' then the shared library gets a secret box that round-trips through safeStorage as base64',
+    async t => {
+      for (const platform of ['darwin', 'win32', 'linux']) {
+        const { state } = await started(t, { platform });
+        const { secretBox } = state.workbenchOptions.integrations.sharedLibrary;
+        const sealed = await secretBox.encrypt('refresh-token-1');
+        assert.equal(typeof sealed, 'string');
+        assert.equal(Buffer.from(sealed, 'base64').toString(), '1-nekot-hserfer');
+        assert.equal(await secretBox.decrypt(sealed), 'refresh-token-1');
+        assert.deepEqual(
+          state.safeStorage.filter(name => name !== 'getSelectedStorageBackend'),
+          ['isAsyncEncryptionAvailable', 'encryptStringAsync', 'decryptStringAsync'],
+          platform,
+        );
+        assert.equal(
+          state.safeStorage.includes('getSelectedStorageBackend'),
+          platform === 'linux',
+          platform,
+        );
+        assert.ok(state.events.indexOf('require:server') < state.events.indexOf('listen'));
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a key that has rotated when the secret box decrypts' +
+      ' then it answers the text with reEncrypt, so the Workbench seals it again',
+    async t => {
+      const { state } = await started(t, {
+        encryption: { available: true, backend: 'kwallet6', reEncrypt: true },
+      });
+      const { secretBox } = state.workbenchOptions.integrations.sharedLibrary;
+      const answer = await secretBox.decrypt(await secretBox.encrypt('token'));
+      assert.deepEqual(plain(answer), { text: 'token', reEncrypt: true });
+    },
+  );
+
+  it(
+    'Scenario: Given async encryption is unavailable, or Linux has only basic_text or an unknown backend,' +
+      ' when the Workbench is created then no secret box is passed and the file stays plain at 0600',
+    async t => {
+      for (const options of [
+        { platform: 'darwin', encryption: { available: false } },
+        { platform: 'win32', encryption: { available: false } },
+        { platform: 'linux', encryption: { available: true, backend: 'basic_text' } },
+        { platform: 'linux', encryption: { available: true, backend: 'unknown' } },
+      ]) {
+        const { state } = await started(t, options);
+        assert.equal(
+          Object.hasOwn(state.workbenchOptions.integrations, 'sharedLibrary'),
+          false,
+          JSON.stringify(options),
+        );
+        assert.equal(state.safeStorage.includes('encryptStringAsync'), false);
+        assert.equal(typeof state.workbenchOptions.integrations.awsParameters.openUrl, 'function');
+      }
     },
   );
 

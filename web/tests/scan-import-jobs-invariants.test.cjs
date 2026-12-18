@@ -27,6 +27,7 @@ after(() => {
 const INVICTI = fs.readFileSync(path.join(__dirname, 'fixtures', 'scan-import', 'invicti.json'));
 const INTERRUPTED =
   'Interrupted: the Workbench restarted before this import finished; upload it again.';
+const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 const UNRECOGNISED =
   'Threatlint could not recognize this scan report. Upload a PDF with selectable text or a supported XML or JSON findings export. Use Finding Review for SARIF or rule-based scan results.';
 
@@ -76,10 +77,11 @@ describe('Feature: the job index after a Workbench restart', () => {
     }
   });
 
-  it('Scenario: Given done and error jobs in scan-imports.json, when the imports are created, then they are kept exactly as they were', t => {
+  it('Scenario: Given done, error and cancelled jobs in scan-imports.json, when the imports are created, then they are kept exactly as they were', t => {
     const rows = [
       { id: 'job-done', status: 'done', detail: 'Report saved', createdAt: 1 },
       { id: 'job-error', status: 'error', error: 'boom', detail: '', createdAt: 2 },
+      { id: 'job-cancelled', status: 'cancelled', error: STOPPED, detail: '', createdAt: 3 },
     ];
     const root = storeDirectory(t, JSON.stringify(rows));
     const { imports: loaded } = imports(t, root);
@@ -87,6 +89,9 @@ describe('Feature: the job index after a Workbench restart', () => {
     assert.equal(loaded.get('job-done').error, undefined);
     assert.equal(loaded.get('job-error').status, 'error');
     assert.equal(loaded.get('job-error').error, 'boom');
+    assert.equal(loaded.get('job-cancelled').status, 'cancelled');
+    assert.equal(loaded.get('job-cancelled').error, STOPPED);
+    assert.deepEqual(loaded.cancel('job-cancelled'), { id: 'job-cancelled', accepted: false });
   });
 
   it('Scenario: Given rows without an id in scan-imports.json, when the imports are created, then those rows are dropped', t => {
@@ -102,6 +107,201 @@ describe('Feature: the job index after a Workbench restart', () => {
       loaded.list().map(job => job.id),
       ['kept'],
     );
+  });
+
+  const UPLOAD_INTERRUPTED =
+    'Interrupted: the Workbench restarted before the upload finished. Retry the upload.';
+
+  for (const state of ['pending', 'uploading'])
+    it(`Scenario: Given a done job whose upload was ${state} in scan-imports.json, when the imports are created, then the upload and its live records failed as interrupted, a finished record keeps its outcome, and the import stays done`, t => {
+      const upload = {
+        trigger: 'auto',
+        state,
+        records: [
+          { number: 'AVIT0042599', state: 'succeeded', url: 'https://example.service-now.com/x' },
+          { number: 'AVIT0042600', state: 'uploading' },
+          { number: 'AVIT0042601', state: 'pending' },
+        ],
+        message: 'Uploading the report to AVIT0042599, AVIT0042600 and AVIT0042601.',
+        attempts: 2,
+        startedAt: 5,
+        finishedAt: null,
+      };
+      // The automatic upload of the import's own AVIT mapping, so a retry redoes it.
+      const avit = { 'FR-001': 'AVIT0042599', 'FR-002': 'AVIT0042600', 'FR-003': 'AVIT0042601' };
+      const root = storeDirectory(
+        t,
+        JSON.stringify([{ id: 'job-up', status: 'done', avit, upload, createdAt: 1 }]),
+      );
+      const { imports: loaded } = imports(t, root);
+      const job = loaded.get('job-up');
+      assert.equal(job.status, 'done');
+      assert.equal(job.error, undefined);
+      assert.equal(job.upload.state, 'failed');
+      assert.equal(job.upload.message, `Uploaded to AVIT0042599. ${UPLOAD_INTERRUPTED}`);
+      assert.equal(job.upload.trigger, 'auto');
+      assert.equal(job.upload.attempts, 2);
+      assert.equal(job.upload.startedAt, 5);
+      assert.ok(Number.isInteger(job.upload.finishedAt));
+      assert.deepEqual(job.upload.records[0], upload.records[0]);
+      for (const record of job.upload.records.slice(1)) {
+        assert.deepEqual(Object.keys(record), ['number', 'state', 'message', 'finishedAt']);
+        assert.equal(record.state, 'failed');
+        assert.equal(record.message, UPLOAD_INTERRUPTED);
+      }
+    });
+
+  const POST_INTERRUPTED =
+    'Interrupted: the Workbench restarted before the post finished. Post it again with Post to ServiceNow…';
+  const live = (extra, records) => ({
+    trigger: 'manual',
+    state: 'uploading',
+    records,
+    message: 'Uploading the report.',
+    attempts: 1,
+    startedAt: 5,
+    finishedAt: null,
+    ...extra,
+  });
+  const savedReports = () => ({
+    save: async () => ({ id: 'report-1', pdfPath: null }),
+    find: id => (id === 'report-1' ? { report: { id } } : null),
+    metadata: () => null,
+  });
+
+  it('Scenario: Given live posts in scan-imports.json that Retry upload cannot redo (a verdict post, a dialog post to another record), when the imports are created, then each says to post again with Post to ServiceNow… and is not retryable, while the import’s own upload still says to retry', t => {
+    const own = 'ISST0012345';
+    const rows = [
+      {
+        id: 'job-verdict',
+        avit: 'AVIT0042599',
+        upload: live({ verdict: true }, [{ number: 'AVIT0042599', state: 'uploading' }]),
+      },
+      {
+        id: 'job-other',
+        number: own,
+        upload: live({}, [{ number: 'SCTASK0012345', state: 'uploading' }]),
+      },
+      {
+        id: 'job-own',
+        number: own,
+        upload: live({}, [{ number: own, state: 'uploading' }]),
+      },
+      {
+        id: 'job-last',
+        number: own,
+        upload: live({ trigger: 'auto' }, [{ number: own, state: 'succeeded' }]),
+      },
+    ].map(row => ({ ...row, status: 'done', reportId: 'report-1', createdAt: 1, updatedAt: 9 }));
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const loaded = scan.createScanImports({ store: createStore(root), reports: savedReports() });
+    t.after(() => loaded.close());
+    const read = id => {
+      const { upload } = loaded.get(id);
+      return [upload.state, upload.message, upload.retryable];
+    };
+    assert.deepEqual(read('job-verdict'), ['failed', POST_INTERRUPTED, false]);
+    assert.deepEqual(read('job-other'), ['failed', POST_INTERRUPTED, false]);
+    assert.deepEqual(read('job-own'), ['failed', UPLOAD_INTERRUPTED, true]);
+    // Stopped after its last record: every record has the report, and a retry redoes the upload.
+    assert.deepEqual(read('job-last'), [
+      'failed',
+      `Uploaded to ${own}. ${UPLOAD_INTERRUPTED}`,
+      true,
+    ]);
+    assert.equal(loaded.get('job-verdict').upload.records[0].message, POST_INTERRUPTED);
+  });
+
+  it('Scenario: Given a live post of a finding-id=AVIT mapping in scan-imports.json (made through the API or an MCP client), when the imports are created, then it says to post the mapping again the way it was posted, not from Post to ServiceNow…, which posts to one record', t => {
+    const MAPPING_INTERRUPTED =
+      'Interrupted: the Workbench restarted before the post finished. Post the finding-id=AVIT mapping again through the API or MCP client that posted it.';
+    const rows = [
+      {
+        id: 'job-mapping',
+        avit: 'AVIT0042599',
+        upload: live({ verdict: true, mapping: true }, [
+          { number: 'AVIT0042600', state: 'uploading' },
+        ]),
+      },
+    ].map(row => ({ ...row, status: 'done', reportId: 'report-1', createdAt: 1, updatedAt: 9 }));
+    const root = storeDirectory(t, JSON.stringify(rows));
+    const loaded = scan.createScanImports({ store: createStore(root), reports: savedReports() });
+    t.after(() => loaded.close());
+    const { upload } = loaded.get('job-mapping');
+    assert.deepEqual(
+      [upload.state, upload.message, upload.records[0].message, upload.retryable, upload.mapping],
+      ['failed', MAPPING_INTERRUPTED, MAPPING_INTERRUPTED, false, true],
+    );
+  });
+
+  it('Scenario: Given finished and absent uploads in scan-imports.json, when the imports are created, then they are kept as they were and an absent one reads as null', t => {
+    const failed = {
+      trigger: 'retry',
+      state: 'failed',
+      records: [{ number: 'ISST0012345', state: 'failed', message: 'x', finishedAt: 3 }],
+      message: 'Not uploaded to ISST0012345: x',
+      attempts: 1,
+      startedAt: 2,
+      finishedAt: 3,
+    };
+    const root = storeDirectory(
+      t,
+      JSON.stringify([
+        { id: 'job-failed', status: 'done', upload: failed, createdAt: 1 },
+        { id: 'job-old', status: 'done', createdAt: 2 },
+      ]),
+    );
+    const { imports: loaded } = imports(t, root);
+    // The answer adds retryable and completable (computed, never persisted): this report is no longer saved.
+    assert.deepEqual(loaded.get('job-failed').upload, {
+      ...failed,
+      retryable: false,
+      completable: false,
+    });
+    assert.equal(loaded.get('job-old').upload, null);
+    assert.equal(
+      loaded.list().find(job => job.id === 'job-old').upload,
+      null,
+      'list summaries carry upload too',
+    );
+  });
+
+  it('Scenario: Given a live upload in scan-imports.json, when the imports are created twice, then the interrupted upload is saved at once and reads the same finishedAt each time (the job’s last update)', t => {
+    const upload = {
+      trigger: 'auto',
+      state: 'uploading',
+      records: [{ number: 'ISST0012345', state: 'uploading' }],
+      message: 'Uploading the report to ISST0012345.',
+      attempts: 1,
+      startedAt: 5,
+      finishedAt: null,
+    };
+    const root = storeDirectory(
+      t,
+      JSON.stringify([
+        { id: 'job-up', status: 'done', number: 'ISST0012345', upload, createdAt: 1, updatedAt: 9 },
+        { id: 'job-run', status: 'triaging', createdAt: 2, updatedAt: 3 },
+      ]),
+    );
+    const first = imports(t, root).imports.get('job-up').upload;
+    const saved = JSON.parse(fs.readFileSync(path.join(root, 'scan-imports.json'), 'utf8'));
+    assert.deepEqual(
+      saved.map(job => [
+        job.id,
+        job.status,
+        job.upload?.state ?? null,
+        job.upload?.finishedAt ?? null,
+      ]),
+      [
+        ['job-up', 'done', 'failed', 9],
+        ['job-run', 'error', null, null],
+      ],
+      'scan-imports.json holds the recovered jobs',
+    );
+    const second = imports(t, root).imports.get('job-up').upload;
+    assert.equal(first.finishedAt, 9);
+    assert.deepEqual(second, first, 'every start reads the same upload');
+    assert.equal(first.records[0].finishedAt, 9);
   });
 
   it('Scenario: Given an unreadable scan-imports.json, when the imports are created, then the list starts empty', t => {
@@ -133,6 +333,7 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     'warning',
     'detail',
     'servicenow',
+    'upload',
     'scanners',
     'createdAt',
     'updatedAt',
@@ -172,6 +373,38 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     const expected = [...JOB_KEYS];
     expected.splice(expected.indexOf('avit') + 1, 0, 'number');
     assert.deepEqual(Object.keys(job), expected);
+  });
+
+  it('Scenario: Given a finished import with an ISST ticket number whose report the store cannot find, when scan-imports.json is read, then upload records the failed automatic attempt in the recorded keys', async t => {
+    const [job] = await persistedAfter(t, { number: 'ISST0012345' });
+    assert.equal(job.status, 'done');
+    assert.equal(job.upload.trigger, 'auto');
+    assert.equal(job.upload.state, 'failed');
+    assert.deepEqual(Object.keys(job.upload), [
+      'trigger',
+      'state',
+      'records',
+      'message',
+      'attempts',
+      'startedAt',
+      'finishedAt',
+    ]);
+    assert.deepEqual(Object.keys(job.upload.records[0]), [
+      'number',
+      'state',
+      'step',
+      'code',
+      'message',
+      'finishedAt',
+    ]);
+    assert.deepEqual(
+      [job.upload.records[0].step, job.upload.records[0].code],
+      ['upload-report', 'report_unavailable'],
+    );
+    assert.equal(
+      job.upload.message,
+      'Not uploaded to ISST0012345: the triage report is no longer saved, so there is nothing to attach. Upload the scan report again to recreate it.',
+    );
   });
 
   it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit and error last', () => {

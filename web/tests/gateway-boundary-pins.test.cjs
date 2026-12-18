@@ -164,6 +164,7 @@ async function startGateway(t, options = {}) {
     handshakes: [],
     acquired: [],
     released: [],
+    stopped: [],
     events: [],
     liveSessions: [],
   };
@@ -197,6 +198,10 @@ async function startGateway(t, options = {}) {
         worker: options.lease ? options.lease(worker) : worker,
         release: () => seen.released.push(user.id),
       };
+    },
+    async stopProfile(id) {
+      seen.stopped.push(id);
+      return true;
     },
     async close() {
       seen.events.push('workers.close');
@@ -450,6 +455,7 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'GET /auth/session [3]',
       'USE /auth [3]',
       'POST /auth/session [3,3,3,3]',
+      'POST /auth/anonymous [3,3]',
       'POST /auth/logout [3]',
       'GET /auth/organizations [3]',
       'POST /auth/organizations [3]',
@@ -469,6 +475,13 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'POST /api/access/members [3,3]',
       'DELETE /api/access/members/:subject [3]',
       'management',
+      'GET /api/library/reports [2]',
+      'GET /api/library/findings [2]',
+      'GET /api/library/facets [2]',
+      'GET /api/library/reports/:id [2]',
+      'GET /api/library/reports/:id/:format [2]',
+      'DELETE /api/library/reports/:id [2]',
+      'USE /api/library [2]',
       'USE * [3]',
       'USE * [4]',
     ]);
@@ -765,7 +778,7 @@ describe('Feature: WebSocket upgrades outside the allowed URL are refused before
 
 describe('Feature: the sign-in claim checks refuse tokens the SDK accepts', () => {
   const SSO = {
-    error: 'Use Google, Apple, GitHub, or an approved enterprise SSO connection for Threatlint.',
+    error: 'Use GitHub, Apple, or an approved enterprise SSO connection for Threatlint.',
   };
   const ORGANIZATION = {
     error: 'Sign in through this company’s Auth0 organization with an authorized membership.',
@@ -1271,7 +1284,7 @@ describe('Feature: verified sessions reuse a 5 s membership check', () => {
   });
 
   it('Scenario: Given a cached membership, when an administrator changes or removes a member, then the next check asks Management again', async t => {
-    const { gateway, admin, lookups, session } = await managedMembers(t);
+    const { gateway, admin, member, lookups, session } = await managedMembers(t);
     assert.equal((await session()).status, 200);
     const cached = lookups();
     const changed = await gateway.call('/api/access/members', {
@@ -1280,6 +1293,11 @@ describe('Feature: verified sessions reuse a 5 s membership check', () => {
       json: { subject: 'github|member', role: 'viewer' },
     });
     assert.equal(changed.status, 200);
+    assert.deepEqual(
+      gateway.seen.stopped,
+      [member.user.id],
+      'a member made a viewer keeps no review work running',
+    );
     assert.equal((await session()).status, 200);
     assert.equal(lookups(), cached + 1, 'a member change clears the cache');
     const removed = await gateway.call(
@@ -1290,6 +1308,11 @@ describe('Feature: verified sessions reuse a 5 s membership check', () => {
       },
     );
     assert.equal(removed.status, 200);
+    assert.deepEqual(
+      gateway.seen.stopped,
+      [member.user.id],
+      'a member who never signed in to the company has no Workbench to stop',
+    );
     assert.equal((await session()).status, 200);
     assert.equal(lookups(), cached + 2, 'a member removal clears the cache');
   });

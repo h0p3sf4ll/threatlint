@@ -1,10 +1,9 @@
 'use strict';
 
-const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('./atomic-file.cjs');
-const { permittedSubject } = require('./auth0-config.cjs');
+const { documentsOption } = require('./data/documents.cjs');
+const { permittedSubject, recordedSubject } = require('./auth0-config.cjs');
 
 const ROLES = Object.freeze(['administrator', 'analyst', 'viewer']);
 const ROLE_CLAIM = 'https://threatlint.dev/roles';
@@ -32,6 +31,7 @@ const PERMISSIONS = Object.freeze({
     manageMembers: false,
   }),
 });
+const UNREADABLE = 'The access-control store could not be read; original data was preserved';
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }
@@ -64,18 +64,24 @@ function claimedRole(roles) {
   return ROLES.find(role => roles.includes(role)) || null;
 }
 
-/** One gateway owns these files. Company scopes come only from verified organization membership. */
+/**
+ * One gateway owns these files. Company scopes come only from verified organization membership.
+ * Each scope's access.json is read and written through `documents` (the file adapter unless one is given).
+ */
 function createAccessControl({
   directory,
   adminSubjects = process.env.THREATLINT_ADMIN_SUBJECTS,
   issuer: configuredIssuer,
+  documents: documentsAdapter,
 } = {}) {
   if (!path.isAbsolute(directory || ''))
     throw new Error('Access-control storage requires an absolute gateway directory');
+  const documents = documentsOption(documentsAdapter);
   const bootstrap = bootstrapSubjects(adminSubjects),
     scopes = new Map(),
     MAX_MEMBERS = 10000;
-  function identity(value) {
+  // recorded: also accept a subject from a retired sign-in provider, for saved members and removals.
+  function identity(value, { recorded = false } = {}) {
     let url;
     try {
       url = new URL(value?.issuer);
@@ -93,7 +99,7 @@ function createAccessControl({
       url.search ||
       url.hash ||
       (configuredIssuer && value.issuer !== configuredIssuer) ||
-      !permittedSubject(value.subject) ||
+      !(recorded ? recordedSubject : permittedSubject)(value.subject) ||
       value.subject.toLowerCase().endsWith('@clients')
     )
       throw fail('A verified issuer and federated subject are required');
@@ -129,9 +135,16 @@ function createAccessControl({
     let members = [],
       legacyMembers = [],
       removed = [];
-    if (fs.existsSync(file)) {
+    let saved;
+    try {
+      saved = documents.read(file);
+    } catch {
+      throw new Error(UNREADABLE);
+    }
+    // A scope without access.json has no saved members yet.
+    if (saved !== null) {
       try {
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const data = JSON.parse(saved);
         if (![1, 2].includes(data.version) || !Array.isArray(data.members)) throw new Error();
         members = data.version === 2 ? data.members : [];
         legacyMembers = data.version === 1 ? data.members : data.legacyMembers || [];
@@ -159,7 +172,7 @@ function createAccessControl({
           if (member.userId) ids.add(member.userId);
         };
         for (const member of members) {
-          identity(member);
+          identity(member, { recorded: true });
           validateMember(member);
           if (identities.has(key(member))) throw new Error();
           identities.add(key(member));
@@ -169,7 +182,7 @@ function createAccessControl({
           validateMember(member);
         }
         for (const member of removed) {
-          identity(member);
+          identity(member, { recorded: true });
           if (
             identities.has(key(member)) ||
             (member.userId !== null && (!UUID.test(member.userId || '') || ids.has(member.userId)))
@@ -179,7 +192,7 @@ function createAccessControl({
           if (member.userId) ids.add(member.userId);
         }
       } catch {
-        throw new Error('The access-control store could not be read; original data was preserved');
+        throw new Error(UNREADABLE);
       }
     }
     const state = { file, members, legacyMembers, removed, active: null };
@@ -190,8 +203,7 @@ function createAccessControl({
   function save(state, members, legacyMembers = state.legacyMembers, removed = state.removed) {
     if (members.length + legacyMembers.length > MAX_MEMBERS || removed.length > MAX_MEMBERS)
       throw fail('Company member capacity reached', 503);
-    fs.mkdirSync(path.dirname(state.file), { recursive: true, mode: 0o700 });
-    writeFileAtomic(
+    documents.write(
       state.file,
       `${JSON.stringify({ version: 2, members, legacyMembers, removed }, null, 2)}\n`,
     );
@@ -451,7 +463,10 @@ function createAccessControl({
     for (const remote of remoteMembers) {
       let value;
       try {
-        value = identity({ issuer, subject: remote?.user_id ?? remote?.subject });
+        value = identity(
+          { issuer, subject: remote?.user_id ?? remote?.subject },
+          { recorded: true },
+        );
       } catch {
         throw fail('Company membership could not be read', 503);
       }
@@ -493,7 +508,7 @@ function createAccessControl({
   }
   function assertRemovable(actor, input) {
     const state = requireAdministrator(actor),
-      value = identity(input);
+      value = identity(input, { recorded: true });
     if (Object.keys(input).some(name => !['issuer', 'subject'].includes(name)))
       throw fail('Choose an existing member');
     const active = state.active?.find(member => key(member) === key(value));

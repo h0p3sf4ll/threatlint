@@ -59,6 +59,25 @@ Do not assume code, secrets, personal data, or proprietary diagrams are fully re
 Workbench is loopback-oriented and single-user, without multi-user authentication. Do not
 publish it through a public proxy. Use disposable OS/container isolation for untrusted source.
 
+### Web gateway, shared report library and PostgreSQL
+
+The [web app](web-app.md) puts an authenticating gateway in front of one Workbench per signed-in
+profile (a profile worker in its own container). Each worker reviews untrusted repositories, so the
+gateway treats everything a worker sends as untrusted data, and the shared report library and the
+database sit on the gateway's side of that boundary:
+
+| Boundary | Data flow | Enforcement and limitations |
+| --- | --- | --- |
+| Browser → gateway | Every `/api/library/*` request | Answered by the gateway itself after its session and role checks (read to list, read and download; review to delete), never forwarded to a worker. Scope is `org:<organizationId>` for a company profile or `personal:<userId>`, and the viewer is the verified session user; no request field selects either. |
+| Gateway → worker | The gateway pulls each running worker's manifest, changed reports and their files | Over the private loopback transport with the per-launch worker token; workers cannot call the gateway. A worker is never started to sync. Answers are size- and time-bounded, artifact bytes must match the size and SHA-256 the worker described, and every field is bounded, typed and stripped of local paths by the shared library model. The owner and scope come from the gateway's session user, never from the worker; a report id another member owns is refused. AVIT batch reports are never published. |
+| Gateway → PostgreSQL | Shared reports, findings, files, and the gateway's records (identities, organizations, company access, integration settings) | Only the gateway connects: `THREATLINT_DATABASE_URL` is removed from its environment at startup and never reaches a worker. Every statement is parameterized and every library query is filtered by scope. Migrations only add. Integration-settings encryption keys stay in gateway files, not in the database. Without a database the same data stays in gateway state files. |
+| Library → browser | Lists, reader payloads and downloads | Other members' reports open read-only from the library copy; actions that need the report in a Workbench stay with the owner. Downloads use the library's own content types and sanitized file names. Deletion is limited to the owner (with review rights) and members who manage findings, and is a tombstone that a later sync cannot undo. |
+
+The desktop Workbench serves the same `/api/library/*` answers from its local store, needs no
+database, and every report is the local user's own. One module,
+[library-model.cjs](../web/lib/data/library-model.cjs), holds the filters, order, paging, facets,
+download names and answers for both, so the desktop and web libraries answer alike.
+
 ## Components and source of truth
 
 Paths link to implementation. The detailed contracts below describe intended analysis behavior;
@@ -78,6 +97,10 @@ tests and actual runner configuration determine what a particular entry point en
 | Design evidence | Bounded extraction and multimodal context; not document instruction execution | [design_inputs.py](../src/threatlint/design_inputs.py), [design-inputs.cjs](../web/lib/design-inputs.cjs) |
 | Model configuration | Provider defaults, explicit overrides, environment/organization policy | [models.py](../src/threatlint/models.py), [model-policy.cjs](../web/lib/model-policy.cjs) |
 | Reports | Persistence, conversion, parsing, and format warnings | [report_output.py](../src/threatlint/report_output.py), [report-writer.cjs](../web/lib/report-writer.cjs), [reports.cjs](../web/lib/reports.cjs) |
+| Report library | The Findings page and Report library API over every saved report; what a profile worker publishes; the rules every library shares | [report-library.cjs](../web/lib/report-library.cjs), [routes/library.cjs](../web/lib/routes/library.cjs), [library-model.cjs](../web/lib/data/library-model.cjs) |
+| Scan-report ServiceNow upload | Attach an import's report to the record it names after triage, record the outcome, retry | [record-upload.cjs](../web/lib/scan-import/record-upload.cjs), [servicenow-attachments.cjs](../web/lib/servicenow-attachments.cjs) |
+| Web gateway | Sign-in, per-profile workers, the shared report library and its sync, the gateway's records | [web-server.cjs](../web/web-server.cjs), [profile-workers.cjs](../web/lib/profile-workers.cjs), [gateway/](../web/lib/gateway/) |
+| Gateway data | PostgreSQL connection and migrations, report library repositories (PostgreSQL or files), gateway document stores | [database.cjs](../web/lib/data/database.cjs), [migrations.cjs](../web/lib/data/migrations.cjs), [report-library-pg.cjs](../web/lib/data/report-library-pg.cjs), [report-library-file.cjs](../web/lib/data/report-library-file.cjs), [documents.cjs](../web/lib/data/documents.cjs), [deploy/postgres/](../deploy/postgres/) |
 | CI and conversations | Snapshot-oriented CI analysis and supplied-evidence chat | [.github/scripts/](../.github/scripts/), [GitHub action](../.github/actions/threatlint/), [reusable workflow](../.github/workflows/threatlint-reusable.yml), [azure-pipelines/](../azure-pipelines/), [gitlab-ci/](../gitlab-ci/), [bitbucket-pipelines/](../bitbucket-pipelines/), [jenkins/](../jenkins/) with [vars/](../vars/), the shared runner and comment posters in [ci/](../ci/), [teams-app/](../teams-app/) |
 | Offline guard | Model-free patterns, alternatives, severity threshold | [guard/](../src/threatlint/guard/), [IDE guide](ide.md) |
 | Integrations and operational work | Findings adapters, source-control, tracker, model-provider, scanner-engine and report-source registries, authorized write-back, queue/runtime execution | [integrations/](../src/threatlint/integrations/), [scm/](../src/threatlint/scm/), [model_providers.py](../src/threatlint/model_providers.py), [engines.py](../src/threatlint/security_scanner/engines.py), [scm.cjs](../web/lib/scm.cjs), [trackers/](../web/lib/trackers/), [model-providers.cjs](../web/lib/model-providers.cjs), [scan-sources.cjs](../web/lib/scan-sources.cjs), [AVIT guide](avit-integration.md), [runtime guide](runtime-redteam.md) |
@@ -154,7 +177,9 @@ invalid limits, and cycles are rejected before provider or integration work star
 | `execution.maxConcurrency` | 3 | 1–8; forced to 1 in sequential mode | Specialists in one Workbench pipeline |
 | `THREATLINT_MODEL_CONCURRENCY` | 4 | 1–16 | Whole model runs admitted across Workbench review/chat/import/batch callers in one Node process |
 | `THREATLINT_TOOL_CONCURRENCY` | 4 | 1–16 | Independent same-turn inspection calls in Threatlint-owned Node/Python API loops |
-| `THREATLINT_BATCH_CONCURRENCY` | 3 | 1–8 | Workbench scan-import, scanner-review, and AVIT review batch work; external AVIT updates stay serialized |
+| `THREATLINT_BATCH_CONCURRENCY` | 3 | 1–8 | Workbench scan-import batch work, and the default `execution.maxConcurrency` of each review set: **Parallel reviews** for AVIT sets, **Parallel reviewers** for DefectDojo and SonarQube sets |
+| `THREATLINT_REVIEW_SETS` | 4; 2 in a hosted per-user worker | 1–8 | ServiceNow, DefectDojo, and SonarQube review sets active at once in one Workbench, counted together; a further start is refused |
+| `THREATLINT_REVIEW_SLOTS` | 8; 4 in a hosted per-user worker | 1–16 | AVIT and DefectDojo/SonarQube finding reviews in progress across all review sets in one Workbench; each set also stays within its own `execution.maxConcurrency` |
 
 Advanced batch requests can select a per-run concurrency and model-run budget. The CLI's
 `run --targets-file targets.json --workers N --max-model-runs N` reviews explicitly supplied
@@ -165,8 +190,16 @@ or operational write sequences into parallel jobs.
 Environment limits are operator settings, not a provider quota negotiation. Configure them
 before starting the relevant process. Multiple Node processes do not share a distributed
 limiter. Native coding clients schedule their own tools; Python AVIT/Sidekick pools retain
-their existing controls. AVIT fetch, checkout, and model reviews can overlap within
-one batch; ServiceNow, Semgrep, fix PR, and group updates share one serialized lane.
+their existing controls. AVIT and DefectDojo/SonarQube fetch, checkout, and model reviews
+can overlap within and across review sets; ServiceNow, Semgrep, fix PR, and group updates
+from every ServiceNow set share one serialized lane per Workbench. DefectDojo and SonarQube
+sets write nothing; each result is posted later, after its own confirmation. Sets claim
+each AVIT, SCTASK, ISST, and DefectDojo or SonarQube reference before working on it, so a
+record named by two running sets is reviewed (and, for ServiceNow, updated) once, and a
+waiting set holds no review slot or lane place. A set that stops, or fails before any
+update began, hands the record to the next waiting set. Claims, slots, and the lane are
+process-local: CLI and CI runs and other Workbench processes, such as another hosted
+user's worker or a stdio MCP server, are not coordinated with them.
 
 **Ordering and failures:** each task receives successful ancestor context in selected-agent
 order, not completion order. Parallel siblings do not read each other's partial reports.
@@ -178,10 +211,14 @@ their own termination limits. Earlier completed reports remain available.
 
 The model admission queue is FIFO and bounded to **128 queued runs** per process. A full queue
 returns an error rather than accumulating unlimited work. Independent scan imports also use
-a bounded queue of **32 waiting jobs**, admitted at `THREATLINT_BATCH_CONCURRENCY`; orderly
-shutdown aborts and drains pending import work. Same-turn tools are capped at
-**64 calls** and preserve request/result identity and order. Parallel execution does not relax
-path restrictions, tool validation, report requirements, or write authorization.
+a bounded queue of **32 waiting jobs**, admitted at `THREATLINT_BATCH_CONCURRENCY`; each
+import can be stopped on its own, and orderly shutdown aborts and drains pending import
+work. AVIT and DefectDojo/SonarQube finding reviews, `start_scanner_review` MCP jobs included,
+wait FIFO for a review slot (up to **4,096** waiting; past that a review fails with "Too many
+reviews are waiting"), and external AVIT updates for the serialized lane (up to **512**
+waiting). Same-turn tools are capped at **64 calls** and preserve request/result identity and
+order. Parallel execution does not relax path restrictions, tool validation, report
+requirements, or write authorization.
 
 Native Codex, Claude Code, and Python-workflow subprocesses retain their temporary inputs and
 admission slots until the child closes. On cancellation/timeout, the host requests termination,
@@ -190,7 +227,10 @@ the direct child; platform-specific behavior and complete descendant-process cle
 established by unit tests. See [child-lifecycle.cjs](../web/lib/child-lifecycle.cjs).
 
 **Implementation:** [workflow-plan.cjs](../web/lib/workflow-plan.cjs),
-[concurrency.cjs](../web/lib/concurrency.cjs), [agent-contracts.json](../src/threatlint/data/agent-contracts.json),
+[concurrency.cjs](../web/lib/concurrency.cjs), [avit-batch.cjs](../web/lib/avit-batch.cjs),
+[scanner-batch.cjs](../web/lib/scanner-batch.cjs), [review-claims.cjs](../web/lib/review-claims.cjs),
+[review-set-registry.cjs](../web/lib/review-set-registry.cjs),
+[agent-contracts.json](../src/threatlint/data/agent-contracts.json),
 [inspection_batch.py](../src/threatlint/inspection_batch.py). No fixed speedup or optimal
 concurrency is asserted; test against your provider, repository, and evidence workload.
 
