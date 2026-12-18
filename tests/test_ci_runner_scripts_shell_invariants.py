@@ -1403,6 +1403,7 @@ def test_given_a_failing_to_sarif_when_the_runner_converts_then_it_warns_and_goe
 STUB_APPSEC_API = (
     "import os, sys\n"
     "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer'}\n"
+    "_AGENT_ALIASES = {}\n"
     "if __name__ == '__main__':\n"
     "    sys.exit(int(os.environ['STUB_EXIT']))\n"
 )

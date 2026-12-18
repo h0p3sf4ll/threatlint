@@ -89,8 +89,7 @@ function prepareScopes(plan, repoPath, participantCount = 1, ensemble = false) {
     const requested = plan.roleWorkerCounts[node.id] ?? plan.roleWorkers;
     // Capture-oriented and upstream reviews cannot safely be split by source-file ownership, and
     // the vulnerability scanner chains findings across the whole repository.
-    const partitionable =
-      AGENTS[node.id].contract.evidenceMode === 'source' && !WHOLE.has(node.id);
+    const partitionable = AGENTS[node.id].contract.evidenceMode === 'source' && !WHOLE.has(node.id);
     const scopes =
       inventory && partitionable
         ? partitionFiles(inventory.files, requested)
