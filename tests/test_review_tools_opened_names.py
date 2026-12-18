@@ -21,6 +21,8 @@ and the Grep, Read and Glob tools run, the Grep tool with its program start reco
 """
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -351,3 +353,197 @@ def test_given_a_long_cluster_of_mapped_characters_on_windows_when_validated_the
     assert _judged(monkeypatch, opened.repo, command)[0] == "outside"
     verdict, used = _judged(monkeypatch, opened.repo, command, lifted=True)
     assert verdict == "runs" and used > agent_tools._PATH_LOOKUP_LIMIT, used
+
+
+# A name with a trailing dot or space. Win32 trims it, so Python can neither make nor look up
+# one, and no namespace path is used anywhere. Two kinds of row: with a stand-in for the folder's
+# listing, which runs on every Windows machine, and with real names, renamed by the MSYS2 mv of
+# Git for Windows where one is installed next to git (skipped with that reason where none is).
+class _Listing:
+    """os.scandir's answer with one more name in it."""
+
+    def __init__(self, listing, name: str) -> None:
+        self.entries = iter([*listing, SimpleNamespace(name=name)])
+        listing.close()
+
+    def __enter__(self):
+        return self.entries
+
+    def __exit__(self, *error) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+def _listed(monkeypatch, folder: Path, name: str) -> None:
+    """From now on folder lists name too, as if an MSYS2 program had made it there."""
+    scandir = os.scandir
+
+    def listing(path=".", *args, **kwargs):
+        listed = scandir(path, *args, **kwargs)
+        return _Listing(listed, name) if _key(path) == _key(folder) else listed
+
+    monkeypatch.setattr(os, "scandir", listing)
+
+
+# Win32 trims every trailing dot and space of a word's last name and one trailing dot of a name
+# before it; another name before the last (two dots, a trailing space) it looks up as written, so
+# the walks of the Win32 reading already find a link under one (the real rows below hold one).
+KEPT_NAMES = [
+    ("", "Fs ", "cat 'Fs '"),
+    ("", "Fs ", "cat 'fs '"),
+    ("", "Fs ", "grep alpha 'Fs '"),
+    ("", "Fs ", "cat './Fs '"),
+    ("", "Fs ", "cat '.\\Fs '"),
+    ("", "Fs ", "cat '{repo}/Fs '"),
+    ("", "Fd.", "cat Fd."),
+    ("", "Fd.", "git log -- Fd."),
+    ("", "Fd.", "git show HEAD:Fd."),
+    ("", "Fd.", "git blame --contents Fd. -- src/a.txt"),
+    ("", "Fd.", "grep --file=Fd. alpha src/a.txt"),
+    ("", "td.", "cat td./L/marker.txt"),
+    ("", "td.", "ls td./L/.."),
+    ("", "td.", "cat 'td.\\L\\marker.txt'"),
+    ("", "td.", "cat src/../td./L/marker.txt"),
+    ("", "td.", "cat 'src\\..\\td.\\L\\marker.txt'"),
+    ("", "ts .", "cat 'ts ./L/marker.txt'"),
+    ("src", "Le.", "cat src/Le./marker.txt"),
+    ("src", "Le.", "cat 'src\\Le.\\marker.txt'"),
+    ("src", "Le.", "cat '{repo_backslash}\\src\\Le.\\marker.txt'"),
+    ("", "KK:x.", "cat 'KK:x./up/marker.txt'"),
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space of a name")
+@pytest.mark.parametrize(("folder", "name", "command"), KEPT_NAMES)
+def test_given_a_folder_that_lists_a_name_with_a_trailing_dot_or_space_on_windows_when_a_word_names_it_or_goes_through_it_then_it_gets_the_outside_refusal(
+    opened, monkeypatch, folder, name, command
+):
+    _listed(monkeypatch, opened.repo / folder, _mapped(name))
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, opened, _filled(opened, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space of a name")
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Another name than the one listed: one dot less, one more, the plain twin, another folder.
+        "cat tdd./L/marker.txt",
+        "cat tdd.../L/marker.txt",
+        "cat tdd/L/marker.txt",
+        "cat src/tdd../L/marker.txt",
+        "grep 'tdd. ' src/a.txt",
+        # After a name that does not exist nothing is listed: the program stops there.
+        "cat nope/tdd../L/marker.txt",
+    ],
+)
+def test_given_a_folder_that_lists_a_name_with_trailing_dots_on_windows_when_a_word_holds_another_name_then_it_still_runs(
+    opened, monkeypatch, command
+):
+    _listed(monkeypatch, opened.repo, "tdd..")
+    assert _judged(monkeypatch, opened.repo, command)[0] == "runs", command
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space of a name")
+def test_given_a_folder_of_many_names_on_windows_when_a_word_ends_in_a_dot_then_listing_it_counts_one_lookup_and_one_more_for_every_64_names(
+    opened, monkeypatch
+):
+    many = opened.repo / "many"
+    many.mkdir()
+    for index in range(640):
+        (many / f"{index}.txt").write_text("", encoding="ascii")
+    plain = _judged(monkeypatch, opened.repo, "cat many/nope")[1]
+    listed = _judged(monkeypatch, opened.repo, "cat many/nope.")[1]
+    assert agent_tools._NAMES_PER_LOOKUP == 64
+    assert 11 <= listed - plain <= 14, (plain, listed)
+    # A word after another: each lists the folder again, and the budget bounds them.
+    command = "cat " + " ".join(f"many/{index}." for index in range(600))
+    assert _judged(monkeypatch, opened.repo, command)[0] == "outside"
+    assert _judged(monkeypatch, opened.repo, command, lifted=True)[0] == "runs"
+
+
+def _msys_mv() -> str | None:
+    """Git for Windows' MSYS2 mv, next to the git on PATH, or None."""
+    git = shutil.which("git")
+    for folder in Path(git).resolve().parents if git else []:
+        mv = folder / "usr" / "bin" / "mv.exe"
+        if mv.is_file():
+            return str(mv)
+    return None
+
+
+@pytest.fixture
+def kept(opened):
+    """opened, with real names an MSYS2 mv makes in the folder: "td." (a folder with L, a junction
+    to top/out) next to its plain twin td/L/marker.txt, "Ld." (a junction to top/out) next to its
+    twin Ld/marker.txt, "Ds " (a junction to top/out), "tdd.." (a folder with L) and src/"Le." (a
+    junction). They are renamed back before the temporary folder is removed."""
+    mv = _msys_mv() if WINDOWS else None
+    if mv is None:
+        pytest.skip("no MSYS2 mv next to git: nothing here can make a name with a trailing dot")
+    repo = opened.repo
+    renamed = [
+        ("td_", "td."),
+        ("Ld_", "Ld."),
+        ("Ds_", "Ds "),
+        ("tdd_", "tdd.."),
+        ("src/Le_", "src/Le."),
+    ]
+    for link in ("td_/L", "Ld_", "Ds_", "tdd_/L", "src/Le_"):
+        _junction(repo / link, opened.out)
+    for twin in ("td/L", "Ld"):
+        (repo / twin).mkdir(parents=True)
+        (repo / twin / "marker.txt").write_text("twin\n", encoding="ascii")
+    made = []
+    try:
+        for plain, name in renamed:
+            subprocess.run([mv, plain, name], cwd=repo, check=True, timeout=30)
+            made.append((plain, name))
+        yield opened
+    finally:
+        for plain, name in made:
+            subprocess.run([mv, name, plain], cwd=repo, check=False, timeout=30)
+
+
+REAL_KEPT_NAMES = [
+    "cat td./L/marker.txt",
+    "cat td./L/../marker.txt",
+    "ls td./L",
+    "cat 'td.\\L\\marker.txt'",
+    "cat {repo}/td./L/marker.txt",
+    "cat TD./L/marker.txt",
+    "cat Ld./marker.txt",
+    "ls Ld.",
+    "ls 'Ds '",
+    "grep -rn x 'Ds '",
+    "cat tdd../L/marker.txt",
+    "cat src/Le./marker.txt",
+    "cat src/../td./L/marker.txt",
+    "cat 'src\\..\\td.\\L\\marker.txt'",
+    "grep --file=Ld./marker.txt alpha src/a.txt",
+    "git log -- td./L/marker.txt",
+    "git show HEAD:Ld./marker.txt",
+    "git blame --contents Ld./marker.txt -- src/a.txt",
+]
+
+
+@pytest.mark.parametrize("command", REAL_KEPT_NAMES)
+def test_given_a_link_out_of_the_folder_under_a_real_name_with_a_trailing_dot_or_space_when_a_word_names_it_or_goes_through_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    kept, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, kept, _filled(kept, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat td/L/marker.txt", "cat Ld/marker.txt", "cat tdd./L/marker.txt", "grep 'Ld. ' src/a.txt"],
+)
+def test_given_real_names_with_a_trailing_dot_when_a_word_names_the_plain_twin_or_another_name_then_it_still_runs(
+    kept, monkeypatch, command
+):
+    assert _judged(monkeypatch, kept.repo, command)[0] == "runs", command

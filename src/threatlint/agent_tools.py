@@ -891,7 +891,7 @@ def _windows_names_as_written(
     the root the checks use; a rooted word from the drive root of the root as the tool received it;
     a word on a drive from that drive's root. The Workbench's windowsReading gives the same names
     (its walk). With opened, the names as a program built on the MSYS2 runtime opens them
-    (_windows_judged_as_opened): each mapped (_msys_name), none cut at a colon."""
+    (_windows_judged_as_opened): each mapped (_msys_name), none trimmed or cut at a colon."""
     drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
     parts = re.split(r"[\\/]", word[len(drive) :])
     anchored = len(parts) > 1 and parts[0] == ""
@@ -905,10 +905,9 @@ def _windows_names_as_written(
     else:
         start = str(_root_of(repo_root))
     ends_in_name = not (len(parts) > 1 and parts[-1] == "")
-    names = _trimmed_windows_names(parts, ends_in_name)
     if opened:
-        return start, [_msys_name(name) for name in names]
-    return start, _located_windows_names(names)
+        return start, [_msys_name(name) for name in parts]
+    return start, _located_windows_names(_trimmed_windows_names(parts, ends_in_name))
 
 
 def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
@@ -936,10 +935,52 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
     return _windows_walk_names(repo_root, *_windows_names_as_written(repo_root, word))[0]
 
 
-def _windows_walk_names(repo_root: str, start: str, names: list[str]) -> tuple[str | None, bool]:
+# How many names of a folder's listing count one lookup (_windows_lists): reading a name from a
+# listing costs a small part of what looking one up does.
+_NAMES_PER_LOOKUP = 64
+
+
+def _windows_lists(folder: str, name: str) -> bool:
+    """Whether folder, a folder inside the root that a walk has reached, holds exactly name, a
+    name that ends in a dot or a space. Win32 trims such a name, so no ordinary call can look it
+    up (os.lstat would answer for the trimmed twin), and no namespace path is ever used: the
+    folder is listed instead and its names compared, in any case, as the system compares them.
+    The listing counts one lookup and the folder's text before it is asked, and one more for every
+    _NAMES_PER_LOOKUP names read. A folder that is none or is not there holds nothing; one that
+    cannot be listed counts as holding the name."""
+    _look_up(1, folder)
+    try:
+        listing = os.scandir(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return True
+    read = 0
+    with listing as entries:
+        while True:
+            read += 1
+            if read % _NAMES_PER_LOOKUP == 0:
+                _look_up(1)
+            try:
+                entry = next(entries, None)
+            except OSError:
+                return True
+            if entry is None:
+                return False
+            if name.lower() == entry.name.lower() or name.upper() == entry.name.upper():
+                return True
+
+
+def _windows_walk_names(
+    repo_root: str, start: str, names: list[str], opened: bool = False
+) -> tuple[str | None, bool]:
     """_windows_walk_as_written's walk of names from the folder start: the place outside the root
     the names reach on their own text, or None, and whether every name was there to look at (so
-    the names lead to something that exists)."""
+    the names lead to something that exists). With opened, the names are the ones a program built
+    on the MSYS2 runtime opens, which keeps a trailing dot or space of a name: such a name is
+    compared with the names its folder lists (_windows_lists); one that is there refuses the word
+    with _OUTSIDE, since nothing can look at it or below it, and one that is not there ends the
+    lookups, as it stops the program."""
     real = str(_root_of(repo_root))
     given = ntpath.normpath(repo_root)
     current = start
@@ -974,6 +1015,11 @@ def _windows_walk_names(repo_root: str, start: str, names: list[str]) -> tuple[s
             # A reserved device name cannot be looked at: in a link's target it refuses the word;
             # on the word's own text it ends the lookups, as a name that cannot be looked at does.
             if hops:
+                raise ValueError(_OUTSIDE)
+            current, looking = candidate, False
+            continue
+        if opened and part.endswith((".", " ")):
+            if _windows_lists(current, part):
                 raise ValueError(_OUTSIDE)
             current, looking = candidate, False
             continue
@@ -1029,13 +1075,15 @@ def _windows_names_on_text(start: str, names: list[str]) -> tuple[str, list[str]
 def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bool]:
     """Rule 3: a word, an attached value or a part after a colon judged in the names a program
     built on the MSYS2 runtime opens, where they differ from the names Win32 opens (the ones every
-    other check looks up): a name that holds a mapped character (_MSYS_MAPPED) is another, real
-    name for such a program, which can be a link out of the root that no check has looked at
-    (cat CC:x/up/f, cat UU:x). The mapped names are ordinary ones for Win32, so they are walked
+    other check looks up): a name that holds a mapped character (_MSYS_MAPPED), or ends in a dot or
+    a space, which Win32 trims and such a program keeps, is another, real name for it, which can be
+    a link out of the root that no check has looked at (cat CC:x/up/f, cat UU:x, cat td./L/f,
+    cat 'Fs '). The mapped names are ordinary ones for Win32, so they are walked
     with the walk of a word as written (_windows_walk_names: counted, at the folder's edge, each
     link followed before the ".." after it), and, for a word that holds a ".." name, with every
     ".." applied on the text first too, as the program reads a word with a backslash or a drive.
-    A walk that leaves the root after following a link refuses the word with _OUTSIDE. Returned:
+    A walk that leaves the root after following a link refuses the word with _OUTSIDE, and so does
+    a name with a trailing dot or space that its folder lists (_windows_lists). Returned:
     the place outside the root the names reach on their own text, or None, and whether the names
     lead to something that exists, which makes a word without a slash a path (cat UU:x). A mapped
     name that does not exist stops the program, and ends the lookups here: a search word that
@@ -1046,9 +1094,9 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
         name for name in written if name not in ("", ".")
     ]:
         return None, False
-    left, found = _windows_walk_names(repo_root, start, opened)
+    left, found = _windows_walk_names(repo_root, start, opened, True)
     if left is None and ".." in opened:
-        left, on_text = _windows_walk_names(repo_root, *_windows_names_on_text(start, opened))
+        left, on_text = _windows_walk_names(repo_root, *_windows_names_on_text(start, opened), True)
         found = found or on_text
     return left, found
 
