@@ -976,11 +976,13 @@ and `=auto`, which write no address, where the command line refuses
 `F` anywhere in a short cluster, so `ls -lF -C`, which is no long format to
 ls, is refused by both; and on Windows the command line's `find` is
 System32's, so its find refusals matter on Linux and macOS, while the
-Workbench starts Git for Windows' find there. The Workbench does not refuse
-`ls --group-directories-first`: there the order of a listing still tells
-whether a link out of the folder leads to a folder
-(`ls --group-directories-first bb` lists `Q`, a link to a folder outside,
-before the files), which the command line refuses. That is open. The Workbench
+Workbench starts Git for Windows' find there. Both refuse
+`ls --group-directories-first` under any abbreviation (ls takes it down to
+`--g`): GNU ls 8.32 lists with the folders every link that leads to a folder
+now, whatever the link's own type (a file-typed link to a folder is listed
+there; a folder-typed link or a junction to a missing name is not), so the
+order tells the kind of a name outside the folder. The Workbench refuses it
+after a `--` too, where the command line reads a file name. The Workbench
 refuses `uniq` with any word after its
 first operand, which Apple's uniq takes as OUTPUT and creates or truncates
 (`uniq src/a.js -c` would write a file named `-c` in the root on macOS); the
