@@ -188,3 +188,19 @@ describe("Feature: on Windows a link target that holds a '..' is walked name by 
     },
   );
 });
+
+describe('Feature: on Windows a link target is walked also as an MSYS2 program writes its names', () => {
+  it(
+    'Scenario: Given T1 -> CC:x\\up\\marker.txt and T7 -> CC:x\\up, where the folder named as ' +
+      'an MSYS2 program writes CC:x holds a junction up out of the folder, when Bash runs cat ' +
+      'T1, grep m T1, git log -- T1, ls T7 and cat T7/marker.txt, then each gets the refusal of ' +
+      'a link that escapes: the system finds no such target, an MSYS2 program follows it',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = linkFixture(t);
+      if (!made) return t.skip(NO_LINKS);
+      for (const command of ['cat T1', 'grep m T1', 'git log -- T1', 'ls T7', 'cat T7/marker.txt'])
+        assert.equal(await verdict(made.repo, command), 'escapes', command);
+    },
+  );
+});

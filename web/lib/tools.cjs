@@ -9,6 +9,7 @@ const { minimatch } = require('minimatch');
 const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
 const {
   WINDOWS_DRIVE,
+  msysName,
   windowsReading,
   windowsReadings,
   windowsDriveRelative,
@@ -736,13 +737,16 @@ function linkReachesShare(root, arg, budget = undefined) {
  *
  * The system applies the '..' names of a link's target on the target's text, and so does this walk.
  * A program built on the MSYS2 runtime reads the target name by name instead, each link in it
- * followed before the '..' after it applies: S -> a\b\c\shallow\..\marker.txt with shallow a link
- * to the root is a file in the root to the system and the file above the root to cat. So with a
- * budget a target that holds a '..' name is walked in that reading too, before the system's
- * (`asTheNamesLead`): its names as written, from the link's folder or the target's own drive root,
- * then the rest of the word, with the same edge. In such a walk every step counts one, a '..' and a
- * name that is not looked up included, so the budget bounds it, and one that ends above the root is
- * refused as one that meets a name outside it. A drive-relative target is refused there unwalked.
+ * followed before the '..' after it applies, and writes the characters it maps in a name as it does
+ * in a word (msysName): S -> a\b\c\shallow\..\marker.txt with shallow a link to the root is a file
+ * in the root to the system and the file above the root to cat, and a target written CC:x\up is
+ * followed through the folder a repository can hold under that mapped name. So with a budget a
+ * target that holds a '..' name or a mapped character is walked in that reading too, before the
+ * system's (`asTheNamesLead`): its names as written and mapped, from the link's folder or the
+ * target's own drive root, then the rest of the word, with the same edge. In such a walk every step
+ * counts one, a '..' and a name that is not looked up included, so the budget bounds it, and one
+ * that ends above the root is refused as one that meets a name outside it. A drive-relative target
+ * is refused there unwalked.
  */
 function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
   let current = from;
@@ -786,10 +790,11 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     const read = throughRootSpelling(budget, root, target);
     const drive = WINDOWS_DRIVE.test(read) ? read.slice(0, 2) : '';
     const written = read.slice(drive.length).split(/[\\/]/);
-    if (budget && written.includes('..')) {
+    if (budget && (written.includes('..') || written.some(name => msysName(name) !== name))) {
       if (drive && written[0] !== '') return true;
       const start = path.isAbsolute(read) ? path.parse(path.resolve(current, read)).root : current;
-      if (shareWalk(root, start, [...written, ...parts], hops, budget, true)) return true;
+      if (shareWalk(root, start, [...written.map(msysName), ...parts], hops, budget, true))
+        return true;
     }
     const resolved = path.resolve(current, read);
     current = path.parse(resolved).root;
