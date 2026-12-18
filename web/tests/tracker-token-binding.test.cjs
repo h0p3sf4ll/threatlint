@@ -148,10 +148,16 @@ describe('Feature: A saved tracker token is stored encrypted and read back', () 
       assert.equal(restored.connection(id).token, RAW[name].token);
   });
 
-  it('Scenario: Given a connection without ticket history, when its destination is changed through upsert and the store is saved, then the reloaded row keeps its token', t => {
+  it('Scenario: Given a connection without ticket history, when upsert changes its destination, then a blank token is refused and a typed one is re-sealed for the new destination', t => {
     const { directory, ids } = savedStore(t, ['jira', 'github-issues']);
     const store = createManagementStore(directory);
-    store.upsert({ ...RAW.jira, id: ids.jira, baseUrl: 'https://other.atlassian.net', token: '' });
+    const moved = { ...RAW.jira, id: ids.jira, baseUrl: 'https://other.atlassian.net' };
+    assert.throws(() => store.upsert({ ...moved, token: '' }), {
+      status: 400,
+      message:
+        'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.',
+    });
+    store.upsert(moved);
     store.upsert({ ...RAW['github-issues'], id: ids['github-issues'], repository: 'example/next' });
     store.save();
     const restored = createManagementStore(directory);

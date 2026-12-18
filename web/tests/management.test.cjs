@@ -131,7 +131,14 @@ test('connection registry permits multiple provider instances, encrypts tokens, 
   assert.match(saved, /encryptedToken/);
   const restored = createManagementStore(directory);
   assert.equal(restored.connection(first.id).token, 'private-token');
-  restored.upsert({ ...github, id: second.id, token: '', enabled: false, isDefault: true });
+  restored.upsert({
+    ...github,
+    id: second.id,
+    repository: 'example/another',
+    token: '',
+    enabled: false,
+    isDefault: true,
+  });
   assert.equal(restored.connection(second.id, { enabled: false }).token, 'private-token');
   assert.equal(restored.listConnections()[1].isDefault, false);
   assert.throws(() => restored.connection(second.id), /Enable/);
