@@ -104,7 +104,6 @@ const MODULES = [
       ['github-form', 'submit'],
       ['github-remove', 'click'],
       ['github-use-app', 'change'],
-      ['snow-read-parameters', 'click'],
     ],
   },
   {

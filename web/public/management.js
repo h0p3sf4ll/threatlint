@@ -385,7 +385,7 @@
         node(
           'p',
           'subtle',
-          'No issue sources are available. Add Jira, Azure Boards, or GitHub Issues in Integrations, or configure ServiceNow in Settings.',
+          'No issue sources are available. Connect Jira, Azure Boards, GitHub Issues or ServiceNow AVIT in Settings → Integrations.',
         ),
       );
       return;
@@ -661,30 +661,34 @@
     automaticServiceNow,
     loadFindings,
   });
-  const SETTINGS_CATEGORIES = Object.freeze([
-    'general',
-    'integrations',
-    'scanners',
-    'access',
-    'aws',
-  ]);
-  // The settings sections that open a category other than general. Any other section that
-  // starts with tracker- opens scanners (unified-workflows.js dispatches tracker-<id>). A Map
-  // compares without coercion, so a section that is not a string never matches a key.
-  const SECTION_CATEGORIES = new Map([
-    ['aws', 'aws'],
-    ['integrations', 'integrations'],
-    ['github', 'integrations'],
-    ['access', 'access'],
-    ['servicenow', 'scanners'],
-    ['semgrep', 'scanners'],
-    ['ado', 'scanners'],
-    ['defectdojo', 'scanners'],
-    ['sonarqube', 'scanners'],
-  ]);
+  const SETTINGS_CATEGORIES = Object.freeze(['general', 'integrations', 'access']);
+  // The settings sections that open a category other than general. Every integration section,
+  // and the aws and scanners pages the Integrations page replaced, opens integrations; a section
+  // that names one integration also opens its connect sub-card (see management-integrations.js).
+  // A Map compares without coercion, so a section that is not a string never matches a key.
+  const SECTION_CATEGORIES = new Map(
+    [
+      'integrations',
+      'aws',
+      'scanners',
+      'servicenow',
+      'semgrep',
+      'ado',
+      'github',
+      'github-app',
+      'defectdojo',
+      'sonarqube',
+      'jira',
+      'azure-boards',
+      'github-issues',
+      'azure-devops',
+    ]
+      .map(section => [section, 'integrations'])
+      .concat([['access', 'access']]),
+  );
   function settingsCategoryFor(section) {
     if (SECTION_CATEGORIES.has(section)) return SECTION_CATEGORIES.get(section);
-    return section?.startsWith('tracker-') ? 'scanners' : 'general';
+    return section?.startsWith('tracker-') ? 'integrations' : 'general';
   }
   function chooseCategory(category) {
     if (!SETTINGS_CATEGORIES.includes(category)) category = 'general';
@@ -698,7 +702,20 @@
     if (category === 'integrations') void loadConnections();
     if (category === 'access') void loadAccess();
   }
-  const { loadConnections, renderConnections, openConnection } = parts.createConnections({
+  const { renderConnections, openSection, integrationStatus, integrationConnected } =
+    parts.createIntegrations({
+      $,
+      document,
+      profile,
+      state,
+      node,
+      toast,
+      can,
+      automaticServiceNow,
+      openConnection: (...args) => openConnection(...args),
+      connectionCard: connection => connectionCard(connection),
+    });
+  const { loadConnections, connectionCard, openConnection } = parts.createConnections({
     $,
     document,
     confirm,
@@ -715,6 +732,7 @@
     automaticServiceNow,
     fallbackProviders,
     fillTrackerFilters,
+    renderConnections,
   });
   function fillTrackerFilters() {
     const select = $('management-tracker-filter');
@@ -974,6 +992,7 @@
   });
   document.addEventListener('threatlint:settings-section', event => {
     chooseCategory(settingsCategoryFor(event.detail.section));
+    openSection(event.detail.section);
   });
   document.addEventListener('threatlint:context', event => {
     state.contextSession = event.detail.session?.id || null;
@@ -982,6 +1001,12 @@
     await loadConnections();
     await openTicket('create', event.detail);
   });
+  document.addEventListener('threatlint:integration-status', event =>
+    integrationStatus(event.detail),
+  );
+  document.addEventListener('threatlint:integration-connected', event =>
+    integrationConnected(event.detail),
+  );
   async function boot() {
     initializeAvits();
     await loadAccess();
@@ -1032,9 +1057,12 @@
     notice.setAttribute('role', 'alert');
     view.append(notice);
   };
-  const missing = ['createAccessPanel', 'createConnections', 'createTicketDialogs'].filter(
-    name => typeof parts[name] !== 'function',
-  );
+  const missing = [
+    'createAccessPanel',
+    'createConnections',
+    'createIntegrations',
+    'createTicketDialogs',
+  ].filter(name => typeof parts[name] !== 'function');
   if (missing.length) {
     console.error(`Management did not start: ${missing.join(', ')} did not load.`);
     unavailable();

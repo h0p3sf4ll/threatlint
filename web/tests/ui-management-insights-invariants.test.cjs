@@ -697,7 +697,12 @@ describe('Feature: the unit scripts load deferred, same-origin and in dependency
     deferred: /\sdefer\b/.test(match[1]),
   }));
   const position = name => scripts.findIndex(script => script.src === `/${name}`);
-  const parts = ['management-access.js', 'management-connections.js', 'management-tickets.js'];
+  const parts = [
+    'management-access.js',
+    'management-connections.js',
+    'management-integrations.js',
+    'management-tickets.js',
+  ];
   const unit = [
     'fpreview-run.js',
     ...parts,

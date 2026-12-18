@@ -2221,13 +2221,13 @@ describe('Feature: the Sources page lists its connections when it is first shown
 
   it(
     'Scenario: Given the Sources page, when GitHub App settings is chosen, then settings-open ' +
-      'asks for the github section',
+      'asks for the github-app section, whose connect sub-card is in Settings → Integrations',
     () => {
       const page = operationsPage();
       page.node('scm-github-app-settings').click();
       assert.deepEqual(
         named(page, 'settings-open').map(([, detail]) => plain(detail)),
-        [{ section: 'github' }],
+        [{ section: 'github-app' }],
       );
     },
   );

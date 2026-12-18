@@ -1,8 +1,12 @@
 'use strict';
 
-// The connections part of the Management page: the integrations list and the connection
-// dialog. management.js calls createConnections once and passes, by name, every page global
-// and helper these functions use; no browser global but window is defined here (see
+// The saved connections of the Integrations page: issue trackers and token source control, any
+// number of named connections per provider. It loads them, builds the card of each (which the
+// Integrations rows list under their provider) and runs the connection dialog, the connect
+// sub-card of those providers, whose provider is always locked to the row it was opened from.
+// Connect sends the connection to /api/management/connections/connect, which tests it before it
+// saves anything. management.js calls createConnections once and passes, by name, every page
+// global and helper these functions use; no browser global but window is defined here (see
 // eslint.config.cjs). A saved token is never read back into the page.
 (window.ThreatlintManagement ||= {}).createConnections = function createConnections({
   $,
@@ -21,6 +25,7 @@
   automaticServiceNow,
   fallbackProviders,
   fillTrackerFilters,
+  renderConnections,
 }) {
   async function loadConnections() {
     try {
@@ -37,197 +42,152 @@
       $('management-connections-error').textContent = error.message;
     }
   }
-  function renderConnections() {
-    const list = $('management-connections');
-    list.replaceChildren();
-    const kind = $('management-connection-kind').value;
-    const entries = state.connections.filter(
-      c => !automaticServiceNow(c) && (!kind || c.kind === kind),
+  /** One saved connection, with its actions, as the Integrations rows list it. */
+  function connectionCard(connection) {
+    const card = node('article', 'management-connection');
+    const heading = node('div', 'management-connection-heading');
+    const info = node('div');
+    info.append(
+      node('strong', '', connection.name),
+      node(
+        'p',
+        'subtle small',
+        `${providerFor(connection.provider)?.label || connection.provider} · ${connection.kind === 'scm' ? 'Source control' : 'Issue tracker'}`,
+      ),
     );
-    if (!entries.length) {
-      const empty = node('div', 'management-empty');
-      empty.append(
-        node('h3', '', 'Connect the tools your teams use.'),
-        node(
-          'p',
-          'subtle',
-          'Add Jira, Azure Boards, or GitHub Issues for ticket management, and source control accounts for repository access.',
-        ),
-      );
-      list.append(empty);
-      return;
-    }
-    for (const connection of entries) {
-      const card = node('article', 'management-connection');
-      const heading = node('div', 'management-connection-heading');
-      const info = node('div');
-      info.append(
-        node('strong', '', connection.name),
-        node(
-          'p',
-          'subtle small',
-          `${providerFor(connection.provider)?.label || connection.provider} · ${connection.kind === 'scm' ? 'Source control' : 'Issue tracker'}`,
-        ),
-      );
-      const status = node(
-        'span',
-        `management-badge${connection.enabled === false ? ' muted' : ''}`,
-        connection.enabled === false ? 'Disabled' : connection.isDefault ? 'Default' : 'Enabled',
-      );
-      heading.append(info, status);
-      card.append(heading);
-      const scope = [
-        connection.baseUrl,
-        connection.organization,
-        connection.project,
-        connection.repository,
-      ]
-        .filter(Boolean)
-        .join(' / ');
-      if (scope) card.append(node('p', 'management-connection-scope subtle small', scope));
-      const actions = node('div', 'management-actions');
-      if (connection.kind === 'scm') {
-        const activate = button('Use in Connect source', async b => {
-          b.disabled = true;
-          try {
-            const activated = await api(
-              `/api/management/connections/${encodeURIComponent(connection.id)}/activate`,
-              { method: 'POST', body: {} },
-            );
-            navigate('sources');
-            document.dispatchEvent(
-              new CustomEvent('threatlint:source-activated', {
-                detail: { connectionId: activated.connection.id },
-              }),
-            );
-            toast(`${connection.name} is ready in Connect source.`);
-          } catch (error) {
-            toast(error.message, true);
-          } finally {
-            b.disabled = !can('review') || connection.enabled === false;
-          }
-        });
-        activate.disabled = !can('review') || connection.enabled === false;
-        actions.append(activate);
-      }
-      const test = button('Test', async b => {
+    const status = node(
+      'span',
+      `management-badge${connection.enabled === false ? ' muted' : ''}`,
+      connection.enabled === false ? 'Disabled' : connection.isDefault ? 'Default' : 'Enabled',
+    );
+    heading.append(info, status);
+    card.append(heading);
+    const scope = [
+      connection.baseUrl,
+      connection.organization,
+      connection.project,
+      connection.repository,
+    ]
+      .filter(Boolean)
+      .join(' / ');
+    if (scope) card.append(node('p', 'management-connection-scope subtle small', scope));
+    const actions = node('div', 'management-actions');
+    if (connection.kind === 'scm') {
+      const activate = button('Use in Connect source', async b => {
         b.disabled = true;
         try {
-          await api(`/api/management/connections/${encodeURIComponent(connection.id)}/test`, {
-            method: 'POST',
-            body: {},
-          });
-          toast(`${connection.name} connected successfully.`);
+          const activated = await api(
+            `/api/management/connections/${encodeURIComponent(connection.id)}/activate`,
+            { method: 'POST', body: {} },
+          );
+          navigate('sources');
+          document.dispatchEvent(
+            new CustomEvent('threatlint:source-activated', {
+              detail: { connectionId: activated.connection.id },
+            }),
+          );
+          toast(`${connection.name} is ready in Connect source.`);
         } catch (error) {
           toast(error.message, true);
         } finally {
-          b.disabled = !can('manageSettings');
+          b.disabled = !can('review') || connection.enabled === false;
         }
       });
-      const edit = button('Edit', () => openConnection(connection));
-      const remove = button(
-        'Remove',
-        async b => {
-          if (
-            !confirm(
-              `Remove ${connection.name}? Connections with tracked findings must be disabled instead to preserve history.`,
-            )
-          )
-            return;
-          b.disabled = true;
-          try {
-            await api(`/api/management/connections/${encodeURIComponent(connection.id)}`, {
-              method: 'DELETE',
-            });
-            await loadConnections();
-            toast('Connection removed.');
-          } catch (error) {
-            toast(error.message, true);
-            b.disabled = false;
-          }
-        },
-        'button secondary small-button management-danger',
-      );
-      for (const control of [test, edit, remove]) {
-        control.dataset.managementAdmin = '';
-        control.disabled = !can('manageSettings');
-      }
-      actions.append(test, edit, remove);
-      card.append(actions);
-      list.append(card);
+      activate.disabled = !can('review') || connection.enabled === false;
+      actions.append(activate);
     }
+    const test = button('Test', async b => {
+      b.disabled = true;
+      try {
+        await api(`/api/management/connections/${encodeURIComponent(connection.id)}/test`, {
+          method: 'POST',
+          body: {},
+        });
+        toast(`${connection.name} connected successfully.`);
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        b.disabled = !can('manageSettings');
+      }
+    });
+    const edit = button('Edit', () => openConnection(connection));
+    const remove = button(
+      'Remove',
+      async b => {
+        if (
+          !confirm(
+            `Remove ${connection.name}? Connections with tracked findings must be disabled instead to preserve history.`,
+          )
+        )
+          return;
+        b.disabled = true;
+        try {
+          await api(`/api/management/connections/${encodeURIComponent(connection.id)}`, {
+            method: 'DELETE',
+          });
+          await loadConnections();
+          toast('Connection removed.');
+        } catch (error) {
+          toast(error.message, true);
+          b.disabled = false;
+        }
+      },
+      'button secondary small-button management-danger',
+    );
+    for (const control of [test, edit, remove]) {
+      control.dataset.managementAdmin = '';
+      control.disabled = !can('manageSettings');
+    }
+    actions.append(test, edit, remove);
+    card.append(actions);
+    return card;
   }
-  function openConnection(connection = null) {
+  /**
+   * Opens the connection dialog: to edit a saved connection, or to connect a new one of
+   * providerId. Either way its provider is locked.
+   */
+  function openConnection(connection = null, providerId = 'jira') {
     if (!can('manageSettings') || automaticServiceNow(connection)) return;
+    const provider = providerFor(connection?.provider || providerId);
+    if (!provider || provider.pullOnly || automaticServiceNow(provider)) return;
     $('management-connection-form').reset();
     $('management-connection-id').value = connection?.id || '';
-    $('management-connection-name').value = connection?.name || '';
+    // A first connection of a provider is named after it; the name stays editable.
+    $('management-connection-name').value =
+      connection?.name ||
+      (state.connections.some(item => item.provider === provider.id) ? '' : provider.label);
     const select = $('management-connection-provider');
     select.replaceChildren();
-    for (const kind of ['tracker', 'scm']) {
-      const group = node('optgroup');
-      group.label = kind === 'tracker' ? 'Issue trackers' : 'Source control';
-      if (kind === 'scm' && !connection)
-        group.append(option('github-app', 'GitHub App · use saved installation'));
-      for (const p of state.providers.filter(
-        item =>
-          item.kind === kind &&
-          !item.pullOnly &&
-          !automaticServiceNow(item) &&
-          item.id !== 'servicenow-avit',
-      ))
-        group.append(option(p.id, p.id === 'github' ? 'GitHub · access token' : p.label));
-      select.append(group);
-    }
-    select.value =
-      connection?.provider ||
-      state.providers.find(item => !item.pullOnly && item.id !== 'servicenow-avit')?.id ||
-      'jira';
-    select.disabled = !!connection;
+    const group = node('optgroup');
+    group.label = provider.kind === 'scm' ? 'Source control' : 'Issue trackers';
+    group.append(
+      option(provider.id, provider.id === 'github' ? 'GitHub · access token' : provider.label),
+    );
+    select.append(group);
+    select.value = provider.id;
+    select.disabled = true;
     $('management-connection-enabled').checked = connection?.enabled !== false;
     $('management-connection-default').checked = connection?.isDefault === true;
-    $('management-connection-token').value = '';
-    $('management-connection-token').required = !connection?.hasToken;
+    const token = $('management-connection-token');
+    token.value = '';
+    token.dataset.secretRequired = String(!connection?.hasToken);
+    token.required = !connection?.hasToken;
     $('management-token-note').textContent = connection?.hasToken
       ? 'A token is saved. Leave this field empty to keep it, or enter a replacement.'
       : 'The token is saved in the workspace runtime and is never returned to this page.';
     $('management-connection-title').textContent = connection
-      ? 'Edit connection'
-      : 'Add a connection';
+      ? `Edit ${connection.name}`
+      : `Connect ${provider.label}`;
+    $('management-save-connection').textContent = connection ? 'Save and reconnect' : 'Connect';
     $('management-connection-error').textContent = '';
-    renderConnectionFields(connection);
+    renderConnectionFields(provider, connection);
     $('management-connection-dialog').showModal();
   }
-  function renderConnectionFields(connection = {}) {
+  function renderConnectionFields(provider, connection) {
     connection = connection || {};
-    const appMode = $('management-connection-provider').value === 'github-app';
-    $('management-connection-name-row').hidden = appMode;
-    $('management-connection-name').required = !appMode;
-    $('management-connection-token-row').hidden = appMode;
-    $('management-connection-token').required =
-      !appMode && !connection.hasToken && !$('management-connection-id').value;
-    $('management-connection-token').value = '';
-    $('management-connection-enabled').closest('.management-connection-options').hidden = appMode;
-    $('management-save-connection').textContent = appMode
-      ? 'Use or configure GitHub App'
-      : 'Save connection';
-    $('management-connection-auth-note').textContent = appMode
-      ? 'Uses the saved App installation. No personal token is needed.'
-      : 'Use a token scoped to this project or repository.';
-    const provider = providerFor($('management-connection-provider').value);
     const container = $('management-connection-fields');
     container.replaceChildren();
-    if (appMode) {
-      container.append(
-        node(
-          'p',
-          'field-note small subtle',
-          'Use the GitHub App already saved for this workspace. Installation tokens are created by the runner; no personal access token is required. If setup needs attention, the App settings will open.',
-        ),
-      );
-      return;
-    }
-    for (const field of provider?.fields || []) {
+    for (const field of provider.fields || []) {
       if (!/^[A-Za-z][A-Za-z0-9]{0,50}$/.test(field.name) || field.name === 'token') continue;
       const id = `management-field-${field.name}`;
       const label = node('label', '', field.label || field.name);
@@ -254,6 +214,25 @@
         );
     }
   }
+  /**
+   * The token, or the AWS Parameter Store reference chosen in its Secret source control, as the
+   * connect body carries it; empty when the saved token is kept. The page never reads the value a
+   * reference names: the server resolves it.
+   */
+  function tokenBody() {
+    if ($('management-connection-token-source').value !== 'parameter') {
+      const token = $('management-connection-token').value.trim();
+      return token ? { token } : {};
+    }
+    const reference = { parameter: $('management-connection-token-parameter').value.trim() };
+    if (!reference.parameter)
+      throw new Error('Enter the AWS Parameter Store parameter name or ARN of the token.');
+    for (const name of ['profile', 'region']) {
+      const value = $(`management-connection-token-${name}`).value.trim();
+      if (value) reference[name] = value;
+    }
+    return { tokenParameter: reference };
+  }
   async function saveConnection(event) {
     event.preventDefault();
     if (!can('manageSettings')) return;
@@ -261,32 +240,6 @@
     submit.disabled = true;
     $('management-connection-error').textContent = '';
     try {
-      if ($('management-connection-provider').value === 'github-app') {
-        const saved = await api('/api/github/settings');
-        if (saved.configured) {
-          const connections = await api('/api/scm/reconnect', {
-            method: 'POST',
-            body: { provider: 'github' },
-          });
-          const app = connections.find(
-            item => item.source === 'GitHub App' && item.connected !== false,
-          );
-          if (app) {
-            $('management-connection-dialog').close();
-            navigate('sources');
-            document.dispatchEvent(
-              new CustomEvent('threatlint:source-activated', { detail: { connectionId: app.id } }),
-            );
-            toast('Connected using the saved GitHub App.');
-            return;
-          }
-        }
-        $('management-connection-dialog').close();
-        document.dispatchEvent(
-          new CustomEvent('threatlint:settings-open', { detail: { section: 'github' } }),
-        );
-        return;
-      }
       const provider = providerFor($('management-connection-provider').value);
       const payload = {
         name: $('management-connection-name').value.trim(),
@@ -299,26 +252,31 @@
       if (id) payload.id = id;
       for (const input of $('management-connection-fields').querySelectorAll('input'))
         payload[input.name] = input.value.trim();
-      const token = $('management-connection-token').value.trim();
-      if (token) payload.token = token;
-      await api('/api/management/connections', { method: 'POST', body: payload });
+      Object.assign(payload, tokenBody());
+      // The server tests the connection first and saves it only when the test passes.
+      const result = await api('/api/management/connections/connect', {
+        method: 'POST',
+        body: payload,
+      });
       $('management-connection-token').value = '';
       $('management-connection-dialog').close();
-      await loadConnections();
-      toast('Connection saved.');
+      if (Array.isArray(result.connections)) state.connections = result.connections;
+      renderConnections();
+      fillTrackerFilters();
+      document.dispatchEvent(
+        new CustomEvent('threatlint:integration-connected', {
+          detail: { integration: provider.id },
+        }),
+      );
     } catch (error) {
       $('management-connection-error').textContent = error.message;
     } finally {
       submit.disabled = false;
     }
   }
-  $('management-add-connection').addEventListener('click', () => openConnection());
-  $('management-refresh-connections').addEventListener('click', loadConnections);
-  $('management-connection-kind').addEventListener('change', renderConnections);
   $('management-connection-dialog').addEventListener('close', () => {
     $('management-connection-token').value = '';
   });
-  $('management-connection-provider').addEventListener('change', () => renderConnectionFields());
   $('management-connection-form').addEventListener('submit', saveConnection);
-  return { loadConnections, renderConnections, openConnection };
+  return { loadConnections, connectionCard, openConnection };
 };

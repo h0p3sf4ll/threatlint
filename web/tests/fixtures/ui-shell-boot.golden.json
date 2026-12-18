@@ -41,6 +41,9 @@
     "#management-connection-dialog click": [
       "<anonymous 311dd1e3>"
     ],
+    "#integration-connect-dialog click": [
+      "<anonymous 311dd1e3>"
+    ],
     "#management-ticket-dialog click": [
       "<anonymous 311dd1e3>"
     ],
@@ -119,9 +122,6 @@
     "#github-use-app change": [
       "<anonymous e991cab3>"
     ],
-    "a:0 click": [
-      "<anonymous 3fbb04a4>"
-    ],
     "#settings-form submit": [
       "saveSettings"
     ],
@@ -166,9 +166,6 @@
     ],
     "input[name=provider]:9 change": [
       "<anonymous cc0ad714>"
-    ],
-    "#snow-read-parameters click": [
-      "readSnowParameters"
     ],
     "#fp-close-avit click": [
       "closeAvitFalsePositive"
@@ -283,9 +280,6 @@
     ],
     "document threatlint:settings-open": [
       "<anonymous 2b4a0790>"
-    ],
-    "document threatlint:credentials-loaded": [
-      "<anonymous 5164824e>"
     ],
     "#report-resolve-selected click": [
       "<anonymous a985cabc>"

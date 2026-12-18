@@ -994,12 +994,9 @@
         code(access.clientSecretParameter),
         ' from ',
         link(access.parameterStoreUrl, 'Parameter Store'),
-        ', or read them with your signed-in AWS CLI.',
+        ', or choose AWS Parameter Store as the secret source.',
       );
     }
-    $('snow-read-parameters').disabled = !(
-      access.clientIdParameter && access.clientSecretParameter
-    );
     $('semgrep-parameter-note').textContent = access.semgrepTokenParameter
       ? `, which can read it from Parameter Store ${access.semgrepTokenParameter}`
       : '';
@@ -1022,11 +1019,33 @@
     void loadGithubSettings();
     updateSettingsFields(provider);
   }
+  // The sections that open Settings → Integrations: the integrations, the aws and scanners pages
+  // it replaced, and the triage tracker cards its rows replaced. management.js opens the panel
+  // and the connect sub-card of a section that names one integration.
+  const INTEGRATION_SECTIONS = Object.freeze([
+    'integrations',
+    'aws',
+    'scanners',
+    'servicenow',
+    'semgrep',
+    'ado',
+    'github',
+    'github-app',
+    'defectdojo',
+    'sonarqube',
+    'jira',
+    'azure-boards',
+    'github-issues',
+    'azure-devops',
+    'tracker-github',
+    'tracker-jira',
+    'tracker-azure-devops',
+  ]);
   // Callers that need a specific section (e.g. ServiceNow before an AVIT run) scroll to it.
   function showSettingsSection(section) {
     showSettings();
     const target = $(
-      `settings-${['aws', 'servicenow', 'semgrep', 'ado', 'github', 'defectdojo', 'sonarqube', 'integrations', 'access', 'tracker-github', 'tracker-jira', 'tracker-azure-devops'].includes(section) ? section : 'model'}`,
+      `settings-${section === 'access' ? 'access' : INTEGRATION_SECTIONS.includes(section) ? 'integrations' : 'model'}`,
     );
     document.dispatchEvent(new CustomEvent('threatlint:settings-section', { detail: { section } }));
     target?.scrollIntoView({ behavior: 'instant', block: 'start' });
@@ -1557,7 +1576,6 @@
         createFixPr: $('fpreview-fix-pr').checked,
         execution: { maxConcurrency },
         ...providerKeys(provider),
-        awsProfile: $('snow-aws-profile').value.trim() || undefined,
         servicenow: {
           instance: state.preferences.snowInstance,
           clientId: state.credentials.snowClientId || undefined,
@@ -2084,11 +2102,6 @@
   /** The Settings page: its sections and the model form. */
   function wireModelSettings() {
     $('configure-provider').addEventListener('click', showSettings);
-    for (const link of document.querySelectorAll('.settings-nav a'))
-      link.addEventListener('click', event => {
-        event.preventDefault();
-        showSettingsSection(link.getAttribute('href').replace('#settings-', ''));
-      });
     $('settings-form').addEventListener('submit', saveSettings);
     $('api-key').addEventListener('input', () => {
       if (document.querySelector('input[name=provider]:checked').value === 'daybreak')
@@ -2203,28 +2216,6 @@
     document.addEventListener('threatlint:settings-open', event =>
       showSettingsSection(event.detail?.section),
     );
-    document.addEventListener('threatlint:credentials-loaded', async event => {
-      const credentials = {
-        OPENAI_API_KEY: ['openai', 'daybreak'],
-        ANTHROPIC_API_KEY: ['claude'],
-        GEMINI_API_KEY: ['gemini'],
-        AWS_BEARER_TOKEN_BEDROCK: ['bedrock', 'daybreak-bedrock'],
-        COPILOT_GITHUB_TOKEN: ['copilot'],
-        THREATLINT_SNOW_CLIENT_ID: ['snowClientId'],
-        THREATLINT_SNOW_CLIENT_SECRET: ['snowClientSecret'],
-      };
-      for (const key of event.detail?.keys || [])
-        for (const name of credentials[key] || []) delete state.credentials[name];
-      if (event.detail?.keys?.includes('THREATLINT_SNOW_INSTANCE'))
-        state.preferences.snowInstance = '';
-      try {
-        state.config = await request('/api/config');
-        state.snowSaved = await request('/api/servicenow/settings');
-        loadSettingsForm();
-      } catch {
-        toast('Credentials loaded; reopen Settings to refresh connection status.', true);
-      }
-    });
     // Other views (e.g. Triage a scan report) open a saved report in Findings, switching to its workspace when idle.
     document.addEventListener('threatlint:open-report', event => {
       const { sessionId, previewUrl } = event.detail || {};

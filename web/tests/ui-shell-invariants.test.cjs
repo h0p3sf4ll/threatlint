@@ -132,15 +132,16 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
   it(
     'Scenario: Given both parameters and an https single sign-on URL, when Settings opens, ' +
       'then the note names the region, links single sign-on and Parameter Store in a new window ' +
-      'without a referrer, and the read button is enabled',
+      'without a referrer, and names the Parameter Store secret source',
     async () => {
       const ssoUrl = 'https://acme.awsapps.com/start';
-      const { f, note, links } = await accessNote({ ...PARAMETERS, ssoUrl });
+      const { note, links } = await accessNote({ ...PARAMETERS, ssoUrl });
       assert.equal(
         note.textContent,
         `${INTRO} They are stored in AWS Parameter Store (us-west-2): sign in through single ` +
           'sign-on and request access if you do not have it, then copy /team/snow/client-id and ' +
-          '/team/snow/client-secret from Parameter Store, or read them with your signed-in AWS CLI.',
+          '/team/snow/client-secret from Parameter Store, or choose AWS Parameter Store as the ' +
+          'secret source.',
       );
       assert.deepEqual(Object.keys(links), ['single sign-on', 'Parameter Store']);
       assert.equal(links['single sign-on'].getAttribute('href'), ssoUrl);
@@ -153,7 +154,6 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
         note.querySelectorAll('code').map(code => code.textContent),
         ['/team/snow/client-id', '/team/snow/client-secret'],
       );
-      assert.equal(f.node('snow-read-parameters').disabled, false);
     },
   );
 
@@ -169,12 +169,11 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
 
   it(
     'Scenario: Given no parameters, when Settings opens, then the note is the introduction ' +
-      'alone, with no link, and the read button is disabled',
+      'alone, with no link',
     async () => {
-      const { f, note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
+      const { note, links } = await accessNote({ ssoUrl: 'https://acme.awsapps.com/start' });
       assert.equal(note.textContent, INTRO);
       assert.deepEqual(Object.keys(links), []);
-      assert.equal(f.node('snow-read-parameters').disabled, true);
     },
   );
 
@@ -190,7 +189,7 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
       });
       assert.deepEqual(Object.keys(links), []);
       assert.match(note.textContent, /sign in through single sign-on and request access/);
-      assert.match(note.textContent, /from Parameter Store, or read them/);
+      assert.match(note.textContent, /from Parameter Store, or choose AWS Parameter Store/);
     },
   );
 
@@ -524,8 +523,9 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
   );
 
   it(
-    'Scenario: Given the mask in the secret field, when saved, then the mask is never sent ' +
-      'and it counts as a secret only when one is already saved',
+    'Scenario: Given a saved secret shown only as the mask placeholder and a blank secret ' +
+      'field, when saved, then no secret is sent and it counts as a secret only when one is ' +
+      'already saved',
     async () => {
       const saved = await bootShell({
         snowSaved: {
@@ -534,12 +534,16 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
           hasSecret: true,
         },
       });
-      await saveWith(saved, 'https://acme.service-now.com', { secret: MASK });
+      saved.emit('threatlint:navigate', { view: 'settings' });
+      await saved.flush();
+      assert.equal(saved.node('snow-client-secret').value, '');
+      assert.equal(saved.node('snow-client-secret').placeholder, MASK);
+      await saveWith(saved, 'https://acme.service-now.com', { secret: '  ' });
       const [kept] = posts(saved, '/api/servicenow/settings');
       assert.equal(Object.hasOwn(kept.body, 'clientSecret'), false);
       assert.doesNotMatch(JSON.stringify(kept.body), /\u2022/);
       const unsaved = await bootShell();
-      await saveWith(unsaved, 'https://acme.service-now.com', { secret: MASK });
+      await saveWith(unsaved, 'https://acme.service-now.com', { secret: '' });
       assert.equal(
         unsaved.node('servicenow-error').textContent,
         'ServiceNow needs the instance URL, client ID, and client secret together.',
@@ -549,11 +553,11 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
   );
 
   it(
-    'Scenario: Given the mask or nothing in the Semgrep token field, when saved, ' +
+    'Scenario: Given nothing in the Semgrep token field, when saved, ' +
       'then no token is posted, while a typed token is',
     async () => {
       const f = await bootShell();
-      for (const token of [MASK, '', '   ']) {
+      for (const token of ['', '   ']) {
         f.node('semgrep-token').value = token;
         f.submit('semgrep-form');
         await f.flush();
@@ -693,16 +697,29 @@ describe('Feature: the hash router and settings sections accept only their own n
 
   it(
     'Scenario: Given settings sections, when settings-open arrives, then an unknown section ' +
-      'scrolls to the model card while its raw name is still announced',
+      'scrolls to the model card while its raw name is still announced, and every integration ' +
+      'section, the aws and scanners pages included, scrolls to Integrations',
     async () => {
       const f = await bootShell();
       const announced = f.events('threatlint:settings-section');
       f.emit('threatlint:settings-open', { section: '__proto__' });
       assert.equal(f.node('settings-model').scrolled, true);
       assert.equal(f.node('settings-__proto__').scrolled, undefined);
-      f.emit('threatlint:settings-open', { section: 'servicenow' });
-      assert.equal(f.node('settings-servicenow').scrolled, true);
-      assert.deepEqual(plain(announced), [{ section: '__proto__' }, { section: 'servicenow' }]);
+      assert.equal(f.node('settings-integrations').scrolled, undefined);
+      const sections = ['servicenow', 'aws', 'scanners', 'tracker-jira', 'defectdojo'];
+      for (const section of sections) {
+        f.node('settings-integrations').scrolled = undefined;
+        f.emit('threatlint:settings-open', { section });
+        assert.equal(f.node('settings-integrations').scrolled, true, section);
+        assert.equal(f.node(`settings-${section}`).scrolled, undefined, section);
+      }
+      f.emit('threatlint:settings-open', { section: 'access' });
+      assert.equal(f.node('settings-access').scrolled, true);
+      assert.deepEqual(plain(announced), [
+        { section: '__proto__' },
+        ...sections.map(section => ({ section })),
+        { section: 'access' },
+      ]);
     },
   );
 
@@ -1693,27 +1710,6 @@ describe('Feature: the shell acts on handoffs from other views', () => {
       f.emit('threatlint:asked');
       assert.equal(f.entries.get('threatlint.asked'), '1');
       assert.equal(contexts.length, 1);
-    },
-  );
-
-  it(
-    'Scenario: Given loaded credentials, when credentials-loaded arrives, then the config and ' +
-      'the saved ServiceNow settings are requested again',
-    async () => {
-      const f = await bootShell();
-      const since = f.requests.length;
-      f.emit('threatlint:credentials-loaded', { keys: ['OPENAI_API_KEY'] });
-      await f.flush();
-      assert.deepEqual(
-        f
-          .after(since)
-          .slice(0, 2)
-          .map(item => [item.method, item.url]),
-        [
-          ['GET', '/api/config'],
-          ['GET', '/api/servicenow/settings'],
-        ],
-      );
     },
   );
 
