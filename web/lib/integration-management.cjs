@@ -227,7 +227,12 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
       throw new HttpError('Enable this connection in Settings before using it', 409);
     return value;
   }
-  function upsert(raw) {
+  /**
+   * upsert's refusals without changing anything: the connection limit, a provider or kind change, and the
+   * ticket-history destination lock. Returns the validated candidate and the row it edits, so a caller
+   * that must ask the provider first (Connect) refuses before any request.
+   */
+  function checkUpsert(raw) {
     const previous = raw?.id ? connection(raw.id, { enabled: false }) : null;
     if (!previous && state.connections.length >= MAX_CONNECTIONS)
       throw new HttpError('At most 100 saved connections are supported', 409);
@@ -245,6 +250,10 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
           );
       }
     }
+    return { previous, candidate };
+  }
+  function upsert(raw) {
+    const { previous, candidate } = checkUpsert(raw);
     const value = { ...candidate, id: previous?.id || crypto.randomUUID(), updatedAt: Date.now() };
     if (!value.enabled) value.isDefault = false;
     if (value.isDefault)
@@ -415,6 +424,7 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     transaction,
     mutate,
     connection,
+    checkUpsert,
     upsert,
     remove,
     audit,

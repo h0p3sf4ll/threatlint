@@ -7,9 +7,18 @@ const {
   publicConnection,
   publicFinding,
   MAX_FINDINGS,
+  DESTINATION_FIELDS,
+  TOKEN_BINDING_FIELDS,
 } = require('../integration-management.cjs');
 const { hasFpEvidence, structure } = require('../finding-disposition.cjs');
 const { secretFromBody } = require('../secret-source.cjs');
+
+/** The fields whose change sends a connection somewhere new, so Connect will not reuse its saved token. */
+const REBIND_FIELDS = Object.freeze([...new Set([...DESTINATION_FIELDS, ...TOKEN_BINDING_FIELDS])]);
+const NEW_DESTINATION_TOKEN =
+  'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.';
+/** Holds a Parameter Store token's place in Connect's first check, before the reference is read. */
+const PENDING_REFERENCE = 'parameter-store-reference';
 
 function originalReference(body) {
   const references = [];
@@ -297,12 +306,29 @@ function registerManagementRoutes(app, options = {}) {
         const body = req.body;
         if (!body || typeof body !== 'object' || Array.isArray(body))
           throw new HttpError('Enter connection settings');
-        const { tokenParameter: _reference, ...raw } = body;
-        const previous = raw.id ? store.connection(raw.id, { enabled: false }) : null;
+        const { tokenParameter: reference, ...raw } = body;
+        const typed = typeof raw.token === 'string' && raw.token.trim() !== '',
+          referenced = reference !== undefined && reference !== null;
+        // The store's refusals (connection limit, provider change, ticket-history destination lock) run
+        // before AWS or the provider is asked. A reference is not read yet, so its token's place is held
+        // by a stand-in that only passes the shape check; the read value is validated again below.
+        const { previous, candidate: checked } = store.checkUpsert(
+          typed || !referenced
+            ? { ...raw, token: typed ? raw.token : undefined }
+            : { ...raw, token: PENDING_REFERENCE },
+        );
+        // A saved token stays with the destination it was saved for: changing one needs a new token.
+        if (
+          previous &&
+          !typed &&
+          !referenced &&
+          REBIND_FIELDS.some(field => (checked[field] || '') !== (previous[field] || ''))
+        )
+          throw new HttpError(NEW_DESTINATION_TOKEN);
         // A blank token with no reference keeps the saved one when editing (validateConnection).
         const token = await secretFromBody(body, 'token', secrets);
         const input = token === null ? { ...raw, token: undefined } : { ...raw, token };
-        const candidate = trackers.validateConnection(input, previous);
+        const candidate = token === null ? checked : store.checkUpsert(input).candidate;
         await trackers.testConnection(candidate, adapter);
         const value = store.transaction(() => {
           const saved = store.upsert(input);
