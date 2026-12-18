@@ -344,6 +344,18 @@ def test_given_a_search_word_with_a_mapped_character_on_windows_when_validated_t
 
 
 @pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+@pytest.mark.parametrize(
+    "command", ["git log --oneline -3", "grep -rn alpha src", "cat src/a.txt src/a.js", "ls -la"]
+)
+def test_given_words_whose_names_an_msys2_program_opens_as_win32_does_on_windows_when_validated_then_the_command_counts_what_it_does_without_that_reading(
+    opened, monkeypatch, command
+):
+    counted = _judged(monkeypatch, opened.repo, command)[1]
+    monkeypatch.setattr(agent_tools, "_windows_judged_as_opened", lambda root, word: (None, False))
+    assert _judged(monkeypatch, opened.repo, command)[1] == counted, command
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
 def test_given_a_long_cluster_of_mapped_characters_on_windows_when_validated_then_the_command_gets_the_outside_refusal_at_the_bound_and_runs_with_it_lifted(
     opened, monkeypatch
 ):
@@ -458,7 +470,8 @@ def test_given_a_folder_of_many_names_on_windows_when_a_word_ends_in_a_dot_then_
     plain = _judged(monkeypatch, opened.repo, "cat many/nope")[1]
     listed = _judged(monkeypatch, opened.repo, "cat many/nope.")[1]
     assert agent_tools._NAMES_PER_LOOKUP == 64
-    assert 11 <= listed - plain <= 14, (plain, listed)
+    # The listing (one and ten), the two steps of the walk, and the root asked once more.
+    assert 11 <= listed - plain <= 15, (plain, listed)
     # A word after another: each lists the folder again, and the budget bounds them.
     command = "cat " + " ".join(f"many/{index}." for index in range(600))
     assert _judged(monkeypatch, opened.repo, command)[0] == "outside"

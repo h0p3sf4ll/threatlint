@@ -905,21 +905,31 @@ def _msys_name(name: str) -> str:
     return "".join(chr(0xF000 + ord(c)) if c in _MSYS_MAPPED else c for c in name)
 
 
-def _windows_names_as_written(
-    repo_root: str, word: str, opened: bool = False
-) -> tuple[str, list[str]]:
-    """The folder a word is read from and its names as written, "." and ".." kept, for the walk of
-    the word as written (_windows_walk_as_written): the names trimmed and cut at a colon as
-    _windows_reading reads them; a relative word, and a drive-relative one on the root's drive, from
-    the root the checks use; a rooted word from the drive root of the root as the tool received it;
-    a word on a drive from that drive's root. The Workbench's windowsReading gives the same names
-    (its walk). With opened, the names as a program built on the MSYS2 runtime opens them
-    (_windows_judged_as_opened): each mapped (_msys_name), none trimmed or cut at a colon."""
+def _windows_word_names(word: str, opened: bool = False) -> tuple[str, bool, list[str]]:
+    """A word's drive, whether it is rooted, and its names as written, "." and ".." kept, on its
+    text alone: the names trimmed and cut at a colon as _windows_reading reads them, or, with
+    opened, as a program built on the MSYS2 runtime opens them (_windows_judged_as_opened): each
+    mapped (_msys_name), none trimmed or cut at a colon."""
     drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
     parts = re.split(r"[\\/]", word[len(drive) :])
     anchored = len(parts) > 1 and parts[0] == ""
     if anchored:
         parts = parts[1:]
+    if opened:
+        return drive, anchored, [_msys_name(name) for name in parts]
+    ends_in_name = not (len(parts) > 1 and parts[-1] == "")
+    return drive, anchored, _located_windows_names(_trimmed_windows_names(parts, ends_in_name))
+
+
+def _windows_names_as_written(
+    repo_root: str, word: str, opened: bool = False
+) -> tuple[str, list[str]]:
+    """The folder a word is read from and its names as written (_windows_word_names), for the walk
+    of the word as written (_windows_walk_as_written): a relative word, and a drive-relative one on
+    the root's drive, from the root the checks use; a rooted word from the drive root of the root
+    as the tool received it; a word on a drive from that drive's root. The Workbench's
+    windowsReading gives the same names (its walk)."""
+    drive, anchored, names = _windows_word_names(word, opened)
     root_drive = repo_root[:2] if _WINDOWS_DRIVE.match(repo_root) else ""
     if drive and (anchored or drive.upper() != root_drive.upper()):
         start = drive + "\\"
@@ -927,10 +937,7 @@ def _windows_names_as_written(
         start = "".join(ntpath.splitroot(ntpath.normpath(repo_root))[:2])
     else:
         start = str(_root_of(repo_root))
-    ends_in_name = not (len(parts) > 1 and parts[-1] == "")
-    if opened:
-        return start, [_msys_name(name) for name in parts]
-    return start, _located_windows_names(_trimmed_windows_names(parts, ends_in_name))
+    return start, names
 
 
 def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
@@ -1115,12 +1122,13 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
     lead to something that exists, which makes a word without a slash a path (cat UU:x). A mapped
     name that does not exist stops the program, and ends the lookups here: a search word that
     holds such a character costs one lookup more. The Workbench judges a word in the same reading."""
-    start, written = _windows_names_as_written(repo_root, word)
-    opened = _windows_names_as_written(repo_root, word, True)[1]
+    opened, written = _windows_word_names(word, True)[2], _windows_word_names(word)[2]
     if [name for name in opened if name not in ("", ".")] == [
         name for name in written if name not in ("", ".")
     ]:
+        # The same names, decided on the text: nothing is asked, the root not either.
         return None, False
+    start = _windows_names_as_written(repo_root, word)[0]
     left, found = _windows_walk_names(repo_root, start, opened, True)
     if left is None and ".." in opened:
         left, on_text = _windows_walk_names(repo_root, *_windows_names_on_text(start, opened), True)
