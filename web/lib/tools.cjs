@@ -439,6 +439,39 @@ function leadingOptions(args) {
   return end < 0 ? args : args.slice(0, end);
 }
 
+/**
+ * Whether ls is given both the long format and an indicator style that marks kinds. GNU ls then
+ * asks the system what each link it lists points at and writes a slash after a target that is a
+ * folder ('Q -> ../out/'; with classify also a star after a file it may run), so a link in the
+ * root that points out of it tells the kind of a chosen name outside, though no word names the
+ * link. Measured with GNU ls 8.32 (Git for Windows): the long format is -l, -g, -n, -o,
+ * --numeric-uid-gid, --full-time and --format=long or verbose; the style is -F, --classify,
+ * --file-type and --indicator-style=file-type or classify. ls -l alone, -F and --file-type
+ * without the long format (the link itself is marked with @), -p and --indicator-style=slash or
+ * none, and -l --color with no LS_COLORS (the tools pass none) ask for no target. BSD ls (macOS)
+ * marks the link itself in the long format too, by its manual; it was not run. Read wider than ls
+ * reads them, since a refusal costs a form nobody needs: a letter anywhere in a short cluster (as
+ * for -L), any --format, either option anywhere among the words, whichever comes last, and any
+ * abbreviation getopt takes, with a value attached or as the next word.
+ */
+function lsMarksLinkTargets(rest) {
+  const long = rest.some(
+    arg =>
+      /^-[^-]*[lgno]/.test(arg) ||
+      abbreviates(arg, '--numeric-uid-gid') ||
+      abbreviates(arg, '--full-time') ||
+      abbreviates(arg, '--format'),
+  );
+  const marked = rest.some((arg, at) => {
+    if (/^-[^-]*F/.test(arg) || abbreviates(arg, '--classify') || abbreviates(arg, '--file-type'))
+      return true;
+    if (!abbreviates(arg, '--indicator-style')) return false;
+    const style = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : (rest[at + 1] ?? '');
+    return !/^[ns]/.test(style);
+  });
+  return long && marked;
+}
+
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
@@ -484,7 +517,10 @@ const PROGRAM_DENY = {
     ) || leadingOptions(rest).some(arg => /^-[EHLPXdsx]*f/.test(arg)),
   // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
   // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
-  ls: rest => rest.some(arg => /^-[^-]*L/.test(arg) || arg.startsWith('--der')),
+  // So does the long format together with an indicator style that marks kinds
+  // (lsMarksLinkTargets).
+  ls: rest =>
+    rest.some(arg => /^-[^-]*L/.test(arg) || arg.startsWith('--der')) || lsMarksLinkTargets(rest),
   // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
   // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
   // the rest of the cluster as their value, so "-to" sets the separator to o).

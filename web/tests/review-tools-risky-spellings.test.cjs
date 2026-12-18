@@ -385,6 +385,43 @@ describe('Feature: Bash ls and find forms that ask for nothing a link points at'
   scenarios(fixture, ['find . -executable', 'find . -type f -executable'], NOT_PERMITTED, REFUSED);
 });
 
+describe('Feature: Bash ls prints no kind of what a link points at', () => {
+  // In the long format (-l, -g, -n, -o, --numeric-uid-gid, --full-time, --format=long) GNU ls
+  // with the indicator style file-type or classify (-F, --file-type, --classify,
+  // --indicator-style=) asks the system what each link points at and marks a folder there with a
+  // slash: for a link out of the folder that tells whether a chosen name outside it is a folder.
+  // getopt takes any unique abbreviation, and a value as the next word.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'ls -lF src',
+      'ls -Fl src',
+      'ls -laF',
+      'ls -l -F src',
+      'ls -F src -l',
+      'ls -gF src',
+      'ls -oF src',
+      'ls -nF src',
+      'ls -lRF src',
+      'ls -l --file-type src',
+      'ls -l --classify src',
+      'ls -l --cl src',
+      'ls -l --indicator-style=file-type src',
+      'ls -l --indicator-style=classify src',
+      'ls -l --ind=c src',
+      'ls -l --indicator-style classify src',
+      'ls --full-time -F src',
+      'ls --numeric-uid-gid -F src',
+      'ls --format=long -F src',
+      'ls --format long --classify src',
+      'ls --form=verbose --file-type src',
+    ],
+    NOT_PERMITTED,
+    REFUSED,
+  );
+});
+
 describe('Feature: Bash rg starts no decompressor, prints no debug paths and reads no outside list', () => {
   // rg -z / --search-zip starts a decompressor for each compressed file, found through PATH;
   // --debug and --trace print the paths of ignore files above the root. rg 13 (clap 2) drops every
