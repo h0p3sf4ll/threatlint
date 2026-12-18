@@ -869,13 +869,29 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
     return False
 
 
-def _windows_names_as_written(repo_root: str, word: str) -> tuple[str, list[str]]:
+# The characters a program built on the MSYS2 runtime (Git for Windows' cat, head, tail, wc, cut,
+# grep and ls) writes in a name as U+F000 plus their code when it opens a word: the ones Win32
+# forbids in a name. Measured with the real programs: in every name of a word, in any position,
+# with either separator and after a drive (cat CC:x/up/f opens the folder CC<U+F03A>x, an ordinary
+# name on NTFS, which git checks out); no other character of U+0001 to U+007F is mapped.
+_MSYS_MAPPED = frozenset('"*:<>?|') | frozenset(chr(code) for code in range(1, 32))
+
+
+def _msys_name(name: str) -> str:
+    """A name of a word as a program built on the MSYS2 runtime opens it (_MSYS_MAPPED)."""
+    return "".join(chr(0xF000 + ord(c)) if c in _MSYS_MAPPED else c for c in name)
+
+
+def _windows_names_as_written(
+    repo_root: str, word: str, opened: bool = False
+) -> tuple[str, list[str]]:
     """The folder a word is read from and its names as written, "." and ".." kept, for the walk of
     the word as written (_windows_walk_as_written): the names trimmed and cut at a colon as
     _windows_reading reads them; a relative word, and a drive-relative one on the root's drive, from
     the root the checks use; a rooted word from the drive root of the root as the tool received it;
     a word on a drive from that drive's root. The Workbench's windowsReading gives the same names
-    (its walk)."""
+    (its walk). With opened, the names as a program built on the MSYS2 runtime opens them
+    (_windows_judged_as_opened): each mapped (_msys_name), none cut at a colon."""
     drive = word[:2] if _WINDOWS_DRIVE.match(word) else ""
     parts = re.split(r"[\\/]", word[len(drive) :])
     anchored = len(parts) > 1 and parts[0] == ""
@@ -889,7 +905,10 @@ def _windows_names_as_written(repo_root: str, word: str) -> tuple[str, list[str]
     else:
         start = str(_root_of(repo_root))
     ends_in_name = not (len(parts) > 1 and parts[-1] == "")
-    return start, _located_windows_names(_trimmed_windows_names(parts, ends_in_name))
+    names = _trimmed_windows_names(parts, ends_in_name)
+    if opened:
+        return start, [_msys_name(name) for name in names]
+    return start, _located_windows_names(names)
 
 
 def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
@@ -914,9 +933,16 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
     back). More than _WINDOWS_LINK_HOPS links refuse the word. A name that cannot be looked at ends
     the lookups, and the rest of the word is read on its text, step by step to the same edge. None
     when the word stays in the root. The Workbench's linkReachesShare and openedPath walk a word the same way."""
+    return _windows_walk_names(repo_root, *_windows_names_as_written(repo_root, word))[0]
+
+
+def _windows_walk_names(repo_root: str, start: str, names: list[str]) -> tuple[str | None, bool]:
+    """_windows_walk_as_written's walk of names from the folder start: the place outside the root
+    the names reach on their own text, or None, and whether every name was there to look at (so
+    the names lead to something that exists)."""
     real = str(_root_of(repo_root))
     given = ntpath.normpath(repo_root)
-    current, names = _windows_names_as_written(repo_root, word)
+    current = start
     # The names still to follow, the next one last.
     parts = names[::-1]
     hops, looking = 0, True
@@ -940,7 +966,7 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
         if not _windows_within(real, candidate):
             if hops:
                 raise ValueError(_OUTSIDE)
-            return candidate
+            return candidate, False
         if not looking:
             current = candidate
             continue
@@ -981,8 +1007,50 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
     if not _windows_within(real, current):
         if hops:
             raise ValueError(_OUTSIDE)
-        return current
-    return None
+        return current, False
+    return None, looking
+
+
+def _windows_names_on_text(start: str, names: list[str]) -> tuple[str, list[str]]:
+    """start and names (_windows_names_as_written) with every ".." applied on the text, as Win32
+    applies them, and an MSYS2 program for a word that holds a backslash or a drive."""
+    kept: list[str] = []
+    for name in names:
+        if name == "..":
+            if kept:
+                kept.pop()
+            else:
+                start = ntpath.dirname(start)
+        elif name not in ("", "."):
+            kept.append(name)
+    return start, kept
+
+
+def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bool]:
+    """Rule 3: a word, an attached value or a part after a colon judged in the names a program
+    built on the MSYS2 runtime opens, where they differ from the names Win32 opens (the ones every
+    other check looks up): a name that holds a mapped character (_MSYS_MAPPED) is another, real
+    name for such a program, which can be a link out of the root that no check has looked at
+    (cat CC:x/up/f, cat UU:x). The mapped names are ordinary ones for Win32, so they are walked
+    with the walk of a word as written (_windows_walk_names: counted, at the folder's edge, each
+    link followed before the ".." after it), and, for a word that holds a ".." name, with every
+    ".." applied on the text first too, as the program reads a word with a backslash or a drive.
+    A walk that leaves the root after following a link refuses the word with _OUTSIDE. Returned:
+    the place outside the root the names reach on their own text, or None, and whether the names
+    lead to something that exists, which makes a word without a slash a path (cat UU:x). A mapped
+    name that does not exist stops the program, and ends the lookups here: a search word that
+    holds such a character costs one lookup more. The Workbench judges a word in the same reading."""
+    start, written = _windows_names_as_written(repo_root, word)
+    opened = _windows_names_as_written(repo_root, word, True)[1]
+    if [name for name in opened if name not in ("", ".")] == [
+        name for name in written if name not in ("", ".")
+    ]:
+        return None, False
+    left, found = _windows_walk_names(repo_root, start, opened)
+    if left is None and ".." in opened:
+        left, on_text = _windows_walk_names(repo_root, *_windows_names_on_text(start, opened))
+        found = found or on_text
+    return left, found
 
 
 def _windows_judged_as_written(repo_root: str, word: str, targets: int) -> str | None:
@@ -1197,6 +1265,8 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     form = argument
     # The place outside the root the word reaches on its own text when walked as written, or None.
     left: str | None = None
+    # Whether the word, in the names an MSYS2 program opens, names something that exists.
+    opened = False
     if _WINDOWS:
         # A link on the way that leads to a share is refused before exists() could follow it: on
         # the way to the word and to a value attached to an option (grep --file=lnk, -flnk), which
@@ -1210,8 +1280,11 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
             # And the word as written, where a program can open another place than the reading: a
             # ".." after a link (cat L/../x).
             outside = _windows_judged_as_written(repo_root, operand, targets)
+            # And in the names an MSYS2 program opens, where they differ (cat CC:x/up/f).
+            beyond, found = _windows_judged_as_opened(repo_root, operand)
+            outside = outside if outside is not None else beyond
             if operand == argument:
-                left = outside
+                left, opened = outside, found
             elif outside is not None and _windows_in_either_root(repo_root, reading):
                 # An attached value that leaves the root on its own text and comes back is refused
                 # as such a word is (_check_path_word): the program follows the names outside the
@@ -1229,13 +1302,15 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
         return
     # Every other word, one that starts with "-" included (after "--" it is an operand the program
     # opens, cat -- -lnk), is judged as a path by the same test: it holds a slash, is "." or "..",
-    # or names something that exists, a link included. The value attached to an option is not
-    # judged here (the per-program option tables will judge it).
+    # or names something that exists, a link included, in the names Win32 opens or the ones an
+    # MSYS2 program opens. The value attached to an option is not judged here (the per-program
+    # option tables will judge it).
     looks_like_path = (
         "/" in argument
         or (program == "git" and argument.startswith("-") and separated)
         or argument in {".", ".."}
         or _exists(repo_root, form)
+        or opened
     )
     if looks_like_path:
         _check_path_word(repo_root, argument, form, program, left)
@@ -1342,6 +1417,8 @@ def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
                 raise ValueError(_OUTSIDE)
             form = reading
             left = _windows_judged_as_written(repo_root, value, targets)
+            if left is None:
+                left = _windows_judged_as_opened(repo_root, value)[0]
         _check_path_word(repo_root, value, form, "git", left)
 
 
@@ -1560,7 +1637,10 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
         # And each part as written (_windows_walk_as_written): one that leaves the root on its own
         # text and comes back is refused as a path word is.
         for part in written[form]:
-            if _windows_judged_as_written(repo_root, part, targets) is not None:
+            if (
+                _windows_judged_as_written(repo_root, part, targets) is not None
+                or _windows_judged_as_opened(repo_root, part)[0] is not None
+            ):
                 raise ValueError(_OUTSIDE)
     for form in forms:
         _repository_path(repo_root, form)

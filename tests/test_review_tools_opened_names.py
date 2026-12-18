@@ -52,19 +52,20 @@ def _junction(at: Path, target: Path) -> None:
 @pytest.fixture
 def opened(tmp_path) -> SimpleNamespace:
     """top/repo, the folder, with src (a.txt, a.css, a.js); next to it top/marker.txt and top/out
-    with marker.txt. On Windows the folder also holds, each named as an MSYS2 program writes the
+    with marker.txt, fil (a file), dir (a folder) and no mis. On Windows the folder also holds, each named as an MSYS2 program writes the
     name in quotes: for every mapped character c a folder "KK<c>x" with up, a junction to top/out;
     "UU:x" and src/"DD:x", junctions to top/out; "in:x", a junction to src; "we:ird", a file; and the
     plain twins KK/up/marker.txt and UU/marker.txt, which the Win32 reading of those words names."""
     top = tmp_path.resolve()
     repo, out = top / "repo", top / "out"
     (repo / "src").mkdir(parents=True)
-    out.mkdir()
+    (out / "dir").mkdir(parents=True)
     for file, text in (
         (repo / "src" / "a.txt", "alpha\n"),
         (repo / "src" / "a.css", "li:hover {}\n"),
         (repo / "src" / "a.js", "let a;\n"),
         (out / "marker.txt", "outside\n"),
+        (out / "fil", "outside\n"),
         (top / "marker.txt", "outside\n"),
     ):
         file.write_text(text, encoding="ascii")
@@ -237,3 +238,116 @@ def test_given_links_out_of_the_folder_under_mapped_names_on_windows_when_read_a
     assert answers[2] == "Error:"
     assert answers[3] == "(no matches)" and answers[4] == "(no matches)"
     assert beyond == [] and followed == [], (beyond, followed)
+
+
+def _filled(opened: SimpleNamespace, command: str, character: str = ":") -> str:
+    repo = str(opened.repo)
+    return command.format(c=character, repo=repo.replace("\\", "/"), repo_backslash=repo)
+
+
+# A link out of the folder in a folder whose name holds a mapped character (finding MUST-1 of the
+# sixth security review and F-1 of the sixth correctness review): every program, a '..' before
+# and after, either separator, a drive path, an attached value, a part after a colon and a git
+# blame file value. {c} is the character.
+THROUGH_A_MAPPED_FOLDER = [
+    "cat 'KK{c}x/up/marker.txt'",
+    "ls 'KK{c}x/up'",
+    "head -n 1 'KK{c}x/up/marker.txt'",
+    "tail -n 1 'KK{c}x/up/marker.txt'",
+    "wc -l 'KK{c}x/up/marker.txt'",
+    "cut -c1-7 'KK{c}x/up/marker.txt'",
+    "grep -rn x 'KK{c}x/up'",
+    "cat 'KK{c}x/up/../marker.txt'",
+    "ls 'KK{c}x/up/..'",
+    "cat 'src/../KK{c}x/up/marker.txt'",
+    "cat './KK{c}x/up/marker.txt'",
+    "cat 'KK{c}x\\up\\marker.txt'",
+    "cat 'KK{c}x\\up/marker.txt'",
+    "cat 'src\\..\\KK{c}x\\up\\marker.txt'",
+    "cat '{repo}/KK{c}x/up/marker.txt'",
+    "cat '{repo_backslash}\\KK{c}x\\up\\marker.txt'",
+    "grep '--file=KK{c}x/up/marker.txt' alpha src/a.txt",
+    "grep '--exclude-from=KK{c}x/up/marker.txt' alpha src/a.txt",
+    "grep '-eKK{c}x/up/marker.txt' src/a.txt",
+    "git log -- 'KK{c}x/up/marker.txt'",
+    "git grep x -- 'KK{c}x/up'",
+    "git show 'HEAD:KK{c}x/up/marker.txt'",
+    "git blame '--contents=KK{c}x/up/marker.txt' -- src/a.txt",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+@pytest.mark.parametrize("character", MAPPED_IN_BASH, ids=lambda c: f"U+{ord(c):04X}")
+@pytest.mark.parametrize("command", THROUGH_A_MAPPED_FOLDER)
+def test_given_a_link_out_of_the_folder_in_a_folder_under_a_mapped_name_on_windows_when_a_word_goes_through_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    opened, monkeypatch, character, command
+):
+    verdict, beyond, followed = _verdict_recorded(
+        monkeypatch, opened, _filled(opened, command, character)
+    )
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+# The link itself under a mapped name: a word with no slash, which is a path because the mapped
+# name exists (cat UU:x), and a last name.
+A_MAPPED_LINK = [
+    "ls 'UU:x'",
+    "grep -rn x 'UU:x'",
+    "cat 'UU:x/marker.txt'",
+    "cat 'UU:x/../marker.txt'",
+    "ls '.\\UU:x'",
+    "ls 'src/DD:x'",
+    "cat 'src/DD:x/marker.txt'",
+    "cat 'src\\DD:x\\marker.txt'",
+    "find x 'UU:x'",
+    "git log -- 'UU:x'",
+    "git show 'HEAD:UU:x'",
+    "git blame --contents 'UU:x' -- src/a.txt",
+    "grep '--file=UU:x' alpha src/a.txt",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+@pytest.mark.parametrize("command", A_MAPPED_LINK)
+def test_given_a_link_out_of_the_folder_under_a_mapped_name_on_windows_when_a_word_names_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    opened, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, opened, command)
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+@pytest.mark.parametrize("program", ["cat", "git log --", "grep alpha --file="])
+def test_given_a_link_out_of_the_folder_under_a_mapped_name_on_windows_when_a_word_through_it_names_a_missing_name_a_file_or_a_folder_there_then_its_verdict_and_its_count_are_the_same_for_each(
+    opened, monkeypatch, program
+):
+    seen = {}
+    for name in ("mis", "fil", "dir"):
+        command = f"{program} 'KK:x/up/{name}/../marker.txt'".replace("= '", "='")
+        verdict, used = _judged(monkeypatch, opened.repo, command, lifted=True)
+        seen[name] = (verdict, _judged(monkeypatch, opened.repo, command)[0], used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["mis"][:2] == ("outside", "outside"), seen
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+def test_given_a_search_word_with_a_mapped_character_on_windows_when_validated_then_it_costs_a_lookup_or_two_more_than_the_word_without_it(
+    opened, monkeypatch
+):
+    plain = _judged(monkeypatch, opened.repo, "grep 'lixhover' src/a.css")[1]
+    mapped = _judged(monkeypatch, opened.repo, "grep 'li:hover' src/a.css")[1]
+    assert 1 <= mapped - plain <= 3, (plain, mapped)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+def test_given_a_long_cluster_of_mapped_characters_on_windows_when_validated_then_the_command_gets_the_outside_refusal_at_the_bound_and_runs_with_it_lifted(
+    opened, monkeypatch
+):
+    # Every tail of the cluster is a word of its own in the names an MSYS2 program opens.
+    command = "grep -n '-e" + "?" * 7000 + "' src/a.txt"
+    assert len(command) <= agent_tools._MAX_BASH_COMMAND
+    assert _judged(monkeypatch, opened.repo, command)[0] == "outside"
+    verdict, used = _judged(monkeypatch, opened.repo, command, lifted=True)
+    assert verdict == "runs" and used > agent_tools._PATH_LOOKUP_LIMIT, used
