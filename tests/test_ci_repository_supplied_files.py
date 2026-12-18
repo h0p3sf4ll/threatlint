@@ -561,7 +561,6 @@ FAKE_SCRIPT = """\
 import argparse
 import os
 import sys
-import textwrap
 
 with open(os.path.join(os.environ["SCRIPTS_RAN"], os.path.basename(sys.argv[0]) + ".ran"), "w"):
     pass

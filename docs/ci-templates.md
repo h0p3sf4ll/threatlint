@@ -363,7 +363,7 @@ not CLI codes either: a `warn` gate exits 3 from `gate_report.py --warn-exit-cod
 in `ci/threatlint-run.sh`, which GitLab accepts through `allow_failure` and Jenkins (`vars/threatlint.groovy`)
 turns into an UNSTABLE build (see [Gate and job status](#gate-and-job-status)). The runner's own exit 2 comes
 from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, an unknown agent, a missing API key, a failed
-`openai` SDK install, or a failed analysis, whatever exit code the model call returned) or, in `fail` mode, from
+Claude Code or `openai` SDK install, or a failed analysis, whatever exit code the model call returned) or, in `fail` mode, from
 `gate_report.py` when there is no readable report; neither is the 2 in the table below.
 
 | Code | Command | Meaning | Output | Read by |
