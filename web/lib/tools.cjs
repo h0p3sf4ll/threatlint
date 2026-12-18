@@ -71,9 +71,10 @@ function inside(root, candidate) {
  * again. Text counts too: every 1,024 characters of a word, an attached value or a part after a
  * colon that a check reads, and of a path it looks up, count one more, since reading every tail of
  * a long short-option cluster took seconds before any lookup. The honest commands of the review
- * corpus make at most 150. A command that needs more is refused with the outside refusal before the
- * lookup that would pass the bound, so no check is cut short and no command runs unchecked.
- * agent_tools.py _PATH_LOOKUP_LIMIT is the same.
+ * corpus make at most 150, and at most 205 on Windows, where a walk that ends at a missing last
+ * name asks that name with .exe too (exeTwin). A command that needs more is refused with the
+ * outside refusal before the lookup that would pass the bound, so no check is cut short and no
+ * command runs unchecked. agent_tools.py _PATH_LOOKUP_LIMIT is the same.
  *
  * The count depends only on the command's text and on what lies in the root: no counted walk looks
  * up a name outside the root (onRootPath). Outside it the checks look up one name only, on Windows:
