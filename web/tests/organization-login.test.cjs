@@ -76,6 +76,8 @@ function setup({
   hash = '',
   storedInvitation,
   accept = () => response({ status: 'accepted', company: acme }),
+  redirectError,
+  logout = () => response({ ok: true }),
 } = {}) {
   const { document, nodes } = loginPage();
   const navigations = [],
@@ -100,7 +102,10 @@ function setup({
       config: { enabledProviders, ...(configCompany ? { company: configCompany } : {}) },
     }),
     callbackPresent: () => callback,
-    completeRedirect: async () => ({ user }),
+    completeRedirect: async () => {
+      if (redirectError) throw redirectError;
+      return { user };
+    },
     accessToken: async () => {
       tokens.push('personal');
       return 'personal-access-token';
@@ -142,6 +147,7 @@ function setup({
       if (url === '/auth/session' && !signedIn) return response({}, { status: 401 });
       if (url === '/auth/session') return { ok: true, status: 200, json: async () => ({ user }) };
       if (url === '/auth/invitations/accept') return accept(JSON.parse(options.body));
+      if (url === '/auth/logout') return logout();
       if (options.method === 'POST') {
         creationCalls++;
         if (create) return create(creationCalls, options);
@@ -693,4 +699,99 @@ describe('Feature: an invitation link joins its organization after sign-in', () 
       assert.equal(some.nodes['invitation-hint'].hidden, true);
     },
   );
+});
+
+describe('Feature: an account refused by an organization is signed out instead of sent back', () => {
+  const TOKEN = 'D'.repeat(43);
+  const DENIED = 'That account isn’t a member of this organization.';
+  const NOT_COMPLETED = 'Sign-in was not completed. Choose an account to try again.';
+  // What the Auth0 SDK throws for an error= callback: its code and Auth0's own description.
+  const refusal = description =>
+    Object.assign(new Error(description), {
+      error: 'access_denied',
+      error_description: description,
+    });
+  const MEMBER = 'user github|42 is not part of the org_acme organization';
+  const logouts = ui => ui.requests.filter(request => request.url === '/auth/logout');
+
+  for (const [name, options, expected] of [
+    [
+      'an organization sign-in, from its pending company',
+      { configCompany: acme, redirectError: refusal('Access denied') },
+      { navigation: '/login?choose=1&notice=organization-denied' },
+    ],
+    [
+      'an organization sign-in whose pending company was lost, from Auth0’s description',
+      { redirectError: refusal(MEMBER) },
+      { navigation: '/login?choose=1&notice=organization-denied' },
+    ],
+    [
+      'an organization sign-in with a pending invitation, which keeps it',
+      { configCompany: acme, redirectError: refusal(MEMBER), storedInvitation: TOKEN },
+      { navigation: '/invite?choose=1&notice=organization-denied', invitation: TOKEN },
+    ],
+    [
+      'an organization sign-in whose session could not end',
+      {
+        configCompany: acme,
+        redirectError: refusal(MEMBER),
+        logout: () => response({ error: 'Unavailable' }, { status: 503 }),
+      },
+      { navigation: '/login?choose=1&notice=organization-denied' },
+    ],
+    [
+      'a personal sign-in the visitor cancelled',
+      { redirectError: refusal('The user did not authorize the application') },
+      { error: NOT_COMPLETED },
+    ],
+    [
+      'a personal sign-in with a pending invitation',
+      { redirectError: refusal('Access denied'), storedInvitation: TOKEN },
+      { error: NOT_COMPLETED, invitation: TOKEN },
+    ],
+  ])
+    it(`Scenario: Given ${name}, when Auth0 returns access_denied, then the page reacts once`, async () => {
+      const ui = setup({ organizations: [acme], ...options });
+      await tick();
+      await tick();
+      assert.deepEqual(ui.openings, [], 'no organization sign-in starts again');
+      assert.equal(ui.values.get(INVITATION_KEY), expected.invitation);
+      if (expected.navigation) {
+        assert.deepEqual(ui.navigations, [expected.navigation]);
+        assert.equal(logouts(ui).length, 1);
+        assert.equal(logouts(ui)[0].options.method, 'POST');
+        assert.equal(ui.nodes['login-status'].textContent, 'Signing out…');
+        return;
+      }
+      assert.deepEqual(ui.navigations, []);
+      assert.deepEqual(logouts(ui), [], 'a cancelled personal sign-in ends no session');
+      assert.equal(ui.nodes['login-error'].textContent, expected.error);
+      assert.equal(ui.nodes['identity-options'].getAttribute('aria-busy'), 'false');
+    });
+
+  const OWN_WORKSPACE = `${DENIED} Use your own workspace, or ask an administrator to invite you.`;
+  for (const [name, options, notice] of [
+    ['signed out', { signedIn: false }, OWN_WORKSPACE],
+    ['still signed in, as when the session could not end', {}, OWN_WORKSPACE],
+    [
+      'on /invite with a pending invitation',
+      { pathname: '/invite', storedInvitation: TOKEN },
+      DENIED,
+    ],
+  ])
+    it(`Scenario: Given the page it is sent to, ${name}, then it says why and opens nothing`, async () => {
+      const ui = setup({
+        callback: false,
+        organizations: [acme],
+        search: '?choose=1&notice=organization-denied',
+        ...options,
+      });
+      await tick();
+      await tick();
+      assert.deepEqual(ui.openings, []);
+      assert.deepEqual(ui.navigations, []);
+      assert.equal(ui.nodes['login-error'].textContent, notice);
+      assert.equal(ui.nodes['identity-options'].getAttribute('aria-busy'), 'false');
+      assert.equal(ui.values.get(INVITATION_KEY), options.storedInvitation);
+    });
 });

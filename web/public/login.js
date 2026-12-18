@@ -9,6 +9,15 @@
   const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
   const invited = location.pathname === '/invite';
   const enabledProviders = new Set();
+  // Messages a page that sends the visitor back here may ask for with ?notice=.
+  const NOTICES = {
+    'provider-logout':
+      'You are signed out of Threatlint. Your identity provider session may still be active.',
+    // Signing in again reuses the refused account, so only its own workspace or an invitation helps.
+    'organization-denied': invited
+      ? 'That account isn’t a member of this organization.'
+      : 'That account isn’t a member of this organization. Use your own workspace, or ask an administrator to invite you.',
+  };
   let pending = true,
     currentUser = null,
     anonymousUser = null;
@@ -107,6 +116,42 @@
   function goHome(user) {
     const slug = user?.company?.slug;
     location.replace(slug ? `/c/${window.ThreatlintAuth.normalizeCompanySlug(slug)}/` : '/');
+  }
+  /**
+   * Whether Auth0 refused an organization sign-in. The pending company that chose the sign-in's
+   * configuration says it was one; Auth0's description is a fallback when that hint was lost.
+   */
+  function organizationRefused(error, config) {
+    return (
+      error?.error === 'access_denied' &&
+      (Boolean(config.company) ||
+        /\bis not part of the \S+ organization\b/i.test(error.error_description || ''))
+    );
+  }
+  /**
+   * The account that just signed in is not a member of the organization it was sent to. The
+   * session still open on this gateway may belong to another account, whose workspace list would
+   * open that organization again: it ends, and the sign-in options show. ?choose=1 keeps a session
+   * that could not end from opening the organization again. A pending invitation stays in this tab.
+   */
+  async function leaveRefusedOrganization() {
+    setPending(true, 'Signing out…');
+    try {
+      await request('/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+    } catch {
+      /* ?choose=1 stops the organization opening again */
+    }
+    location.replace(
+      `${pendingInvitation() ? '/invite' : '/login'}?choose=1&notice=organization-denied`,
+    );
+  }
+  function showNotice(params) {
+    const notice = NOTICES[params.get('notice')];
+    if (notice && !$('login-error').textContent) $('login-error').textContent = notice;
   }
   async function openOrganization(company) {
     setPending(true, `Opening ${company.name}…`);
@@ -390,7 +435,14 @@
       showCompany(config.company);
       if (window.ThreatlintAuth.callbackPresent()) {
         setPending(true, 'Completing sign-in…');
-        const result = await window.ThreatlintAuth.completeRedirect();
+        let result;
+        try {
+          result = await window.ThreatlintAuth.completeRedirect();
+        } catch (error) {
+          if (!organizationRefused(error, config)) throw error;
+          await leaveRefusedOrganization();
+          return;
+        }
         currentUser = result.user;
         try {
           const channel = new BroadcastChannel('threatlint-auth');
@@ -434,14 +486,13 @@
           }
           if (currentUser) {
             await loadWorkspaces({ automatic: params.get('choose') !== '1' });
+            showNotice(params);
             return;
           }
         } else if (response.status !== 401)
           throw new Error('Your sign-in could not be checked. Reload to try again.');
       }
-      if (params.get('notice') === 'provider-logout')
-        $('login-error').textContent =
-          'You are signed out of Threatlint. Your identity provider session may still be active.';
+      showNotice(params);
       setPending(false);
     } catch (error) {
       showError(error);
