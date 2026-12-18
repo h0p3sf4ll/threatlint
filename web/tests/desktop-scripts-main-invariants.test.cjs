@@ -13,6 +13,10 @@ const PORT = 43123;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 // Values built inside the vm carry its realm's prototypes; compare their JSON shape.
 const plain = value => JSON.parse(JSON.stringify(value));
+// The verified account the fake sign-in answers with (account.cjs is specified in desktop-account.test.cjs).
+const USER = Object.freeze({ id: 'a'.repeat(32), email: 'dev@example.test', displayName: 'Dev' });
+// Each signed-in account's own Workbench store.
+const accountStore = userData => path.join(userData, 'accounts', USER.id, 'workbench');
 
 function temporary(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-desktop-main-'));
@@ -79,6 +83,13 @@ async function startMain(
     // What safeStorage answers: whether async encryption is available, the Linux backend, and
     // whether a decryption reports a rotated key.
     encryption = { available: true, backend: 'gnome_libsecret', reEncrypt: false },
+    // The account kept from the last launch (null: none), and what a fresh sign-in answers.
+    keptAccount = USER,
+    signedIn = USER,
+    // The buttons chosen in each sign-in message box, in order (default: the first provider).
+    signInChoices = [],
+    // What copying the pre-sign-in data to the account throws, if anything.
+    adoptError = null,
   } = {},
 ) {
   const root = temporary(t);
@@ -117,6 +128,33 @@ async function startMain(
     splashCloses: 0,
     extendPath: [],
     safeStorage: [],
+    accountOptions: null,
+    messageBoxes: [],
+    callbacks: [],
+  };
+  const fakeAccount = {
+    providers: [
+      { provider: 'github', label: 'Sign in with GitHub' },
+      { provider: 'sso', label: 'Sign in with company SSO' },
+    ],
+    resume: async () => {
+      state.events.push('account:resume');
+      return keptAccount;
+    },
+    signIn: async provider => {
+      state.events.push(`account:signIn:${provider}`);
+      if (signedIn instanceof Error) throw signedIn;
+      return signedIn;
+    },
+    receiveCallback: link => {
+      state.callbacks.push(link);
+      return true;
+    },
+    cancel: () => state.events.push('account:cancel'),
+    get user() {
+      return keptAccount || signedIn;
+    },
+    signOut: async () => state.events.push('account:signOut'),
   };
   // A recording safeStorage: "encryption" reverses the text, so a round trip is checkable.
   const safeStorage = {
@@ -186,6 +224,19 @@ async function startMain(
         return state.dialogResult;
       },
       showErrorBox: (title, message) => state.errors.push({ title, message }),
+      showMessageBox: async (...args) => {
+        const options = args.at(-1);
+        state.messageBoxes.push(options);
+        // The wait box stays open until main.cjs closes it with its signal, and takes no choice.
+        if (options.signal) {
+          await new Promise(resolve =>
+            options.signal.addEventListener('abort', resolve, { once: true }),
+          );
+          return { response: 0 };
+        }
+        // Past the scripted choices, Quit: a sign-in loop in main.cjs can never spin here.
+        return { response: signInChoices.length ? signInChoices.shift() : options.cancelId };
+      },
     },
     ipcMain: {
       handle: (channel, handler) => {
@@ -289,6 +340,22 @@ async function startMain(
       },
     },
     './setup-link.cjs': require('../desktop/setup-link.cjs'),
+    './account.cjs': {
+      findAuthCallback: require('../desktop/account.cjs').findAuthCallback,
+      accountStore: require('../desktop/account.cjs').accountStore,
+      adoptLocalData: async (directory, id) => {
+        state.events.push('adoptLocalData');
+        state.adopted = { directory, id };
+        if (adoptError) throw adoptError;
+        return true;
+      },
+      desktopConfiguration: env => ({ env: env === fakeProcess.env }),
+      createDesktopAccount: options => {
+        state.events.push('account');
+        state.accountOptions = options;
+        return fakeAccount;
+      },
+    },
     // The real policy, never a fake: these scenarios prove the rules main.cjs applies.
     './security-policy.cjs': require('../desktop/security-policy.cjs'),
     './update-source.cjs': {
@@ -329,6 +396,7 @@ async function startMain(
     __filename: path.join(DESKTOP, 'main.cjs'),
     queueMicrotask,
     Buffer,
+    AbortController,
   };
   vm.runInNewContext(MAIN_SOURCE, context, { filename: path.join(DESKTOP, 'main.cjs') });
   state.requiredServerAtLoad = state.events.includes('require:server');
@@ -548,7 +616,7 @@ describe('Feature: desktop default-session lockdown', () => {
       state.appHandlers.activate();
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(state.windows.length, 2);
-      assert.equal(state.ipcCount, 2);
+      assert.equal(state.ipcCount, 4);
       assert.equal(state.beforeRequest.length, 1);
       assert.equal(state.permissionRequest.length, 1);
       assert.equal(state.errors.length, 0);
@@ -590,12 +658,12 @@ describe('Feature: desktop Workbench boot order', () => {
       const { state, userData, resources, stamp } = await started(t, { packaged: true });
       assert.equal(state.requiredServerAtLoad, false);
       assert.ok(state.events.indexOf('clearCaches') < state.events.indexOf('require:server'));
-      assert.equal(state.serverEnv.THREATLINT_STATE_DIR, path.join(userData, 'workbench'));
+      assert.equal(state.serverEnv.THREATLINT_STATE_DIR, accountStore(userData));
       assert.equal(state.serverEnv.THREATLINT_DATA_DIR, path.join(resources, 'data'));
       assert.equal(state.serverEnv.PYTHONDONTWRITEBYTECODE, '1');
       assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
       const expected = {
-        storageDir: path.join(userData, 'workbench'),
+        storageDir: accountStore(userData),
         integrations: { awsLogin: {}, sharedLibrary: { secretBox: {} } },
       };
       assert.equal(typeof state.workbenchOptions.integrations.awsLogin.openUrl, 'function');
@@ -724,7 +792,7 @@ describe('Feature: desktop Workbench boot order', () => {
     'Scenario: Given a dev run when the server is required' + ' then bundle-only env is not set',
     async t => {
       const { state, userData } = await started(t);
-      assert.equal(state.serverEnv.THREATLINT_STATE_DIR, path.join(userData, 'workbench'));
+      assert.equal(state.serverEnv.THREATLINT_STATE_DIR, accountStore(userData));
       assert.equal(Object.hasOwn(state.serverEnv, 'THREATLINT_DATA_DIR'), false);
       assert.equal(Object.hasOwn(state.serverEnv, 'PYTHONDONTWRITEBYTECODE'), false);
       const info = JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO);
@@ -877,7 +945,11 @@ describe('Feature: desktop Workbench start-up and quit', () => {
       const choose = { label: `Choose Repository${String.fromCharCode(0x2026)}` };
       const file = {
         label: 'File',
-        submenu: [{ ...choose, accelerator: 'CmdOrCtrl+O' }, { role: 'close' }],
+        submenu: [
+          { ...choose, accelerator: 'CmdOrCtrl+O' },
+          { label: 'Sign Out' },
+          { role: 'close' },
+        ],
       };
       const rest = [{ role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }];
       const linux = await started(t);
@@ -902,6 +974,130 @@ describe('Feature: desktop Workbench start-up and quit', () => {
       state.windows[0].handlers.closed();
       item.click();
       assert.deepEqual(state.sent, ['threatlint:choose-repository']);
+    },
+  );
+});
+
+describe('Feature: desktop sign-in before the Workbench', () => {
+  const signInBoxes = state => state.messageBoxes.filter(box => box.buttons?.includes('Quit'));
+
+  it(
+    'Scenario: Given an account kept from the last launch when the app starts' +
+      ' then no sign-in is asked and the Workbench opens in that account’s store',
+    async t => {
+      const { state, userData } = await started(t);
+      assert.deepEqual(state.messageBoxes, []);
+      const order = ['protocol:threatlint', 'account', 'account:resume', 'listen'];
+      assert.deepEqual(
+        state.events.filter(event => order.includes(event)),
+        order,
+      );
+      assert.equal(state.accountOptions.userData, userData);
+      assert.equal(typeof state.accountOptions.secretBox.encrypt, 'function');
+      assert.deepEqual(plain(state.accountOptions.configuration), { env: true });
+      assert.equal(state.workbenchOptions.storageDir, accountStore(userData));
+      assert.deepEqual(state.adopted, { directory: userData, id: USER.id });
+      assert.ok(state.events.indexOf('adoptLocalData') < state.events.indexOf('require:server'));
+    },
+  );
+
+  it(
+    'Scenario: Given the local data cannot be copied when the Workbench starts' +
+      ' then it still starts, in the account’s own store',
+    async t => {
+      const { state, userData } = await started(t, { adoptError: new Error('disk full') });
+      assert.equal(state.workbenchOptions.storageDir, accountStore(userData));
+      assert.deepEqual(state.listen, [[0, '127.0.0.1']]);
+    },
+  );
+
+  it(
+    'Scenario: Given no kept account when a provider is chosen' +
+      ' then it signs in through the browser and the wait box closes',
+    async t => {
+      const { state, userData } = await started(t, { keptAccount: null, signInChoices: [1] });
+      const [box] = signInBoxes(state);
+      assert.deepEqual(plain(box.buttons), [
+        'Sign in with GitHub',
+        'Sign in with company SSO',
+        'Quit',
+      ]);
+      assert.equal(box.cancelId, 2);
+      assert.ok(state.events.includes('account:signIn:sso'));
+      const wait = state.messageBoxes.find(options => options.signal);
+      assert.equal(wait.signal.aborted, true);
+      assert.ok(!state.events.includes('account:cancel'));
+      assert.equal(state.workbenchOptions.storageDir, accountStore(userData));
+    },
+  );
+
+  it(
+    'Scenario: Given no kept account when Quit is chosen' +
+      ' then the Workbench never starts and the app quits',
+    async t => {
+      const { state } = await started(t, { keptAccount: null, signInChoices: [2] });
+      assert.ok(state.events.includes('quit'));
+      assert.deepEqual(state.listen, []);
+      assert.equal(state.workbenchOptions, null);
+      assert.equal(state.windows.length, 0);
+    },
+  );
+
+  it(
+    'Scenario: Given a refused sign-in when it fails' +
+      ' then the reason is shown and the sign-in is offered again',
+    async t => {
+      const refused = Object.assign(new Error('Use GitHub, Apple, or an approved SSO.'), {
+        signIn: true,
+      });
+      // GitHub (refused), OK on the warning, then Quit.
+      const { state } = await started(t, {
+        keptAccount: null,
+        signedIn: refused,
+        signInChoices: [0, 0, 2],
+      });
+      assert.equal(signInBoxes(state).length, 2);
+      assert.ok(state.messageBoxes.some(box => box.message === refused.message));
+      assert.ok(state.events.includes('quit'));
+      assert.deepEqual(state.listen, []);
+    },
+  );
+
+  it(
+    'Scenario: Given a threatlint://auth/callback link when it arrives' +
+      ' then it goes to the sign-in, never to the setup link',
+    async t => {
+      const { state } = await started(t);
+      const link = 'threatlint://auth/callback?code=abc&state=xyz';
+      state.appHandlers['second-instance']({}, ['threatlint', link]);
+      let prevented = false;
+      state.appHandlers['open-url']({ preventDefault: () => (prevented = true) }, link);
+      assert.deepEqual(state.callbacks, [link, link]);
+      assert.equal(prevented, true);
+      assert.deepEqual(state.dialogCalls, []);
+    },
+  );
+
+  it(
+    'Scenario: Given the Workbench page when it asks for the account or signs out' +
+      ' then only the trusted frame is answered and sign-out starts again at the sign-in',
+    async t => {
+      const { state } = await started(t);
+      const window = state.windows[0];
+      assert.deepEqual(plain(await state.ipc['threatlint:account'](trustedEvent(window))), {
+        email: USER.email,
+        displayName: USER.displayName,
+      });
+      assert.throws(
+        () => state.ipc['threatlint:account'](trustedEvent(window, 'https://evil.test/')),
+        /Untrusted desktop request/,
+      );
+      await state.ipc['threatlint:sign-out'](trustedEvent(window));
+      const order = ['account:signOut', 'relaunch', 'workbench:close', 'exit'];
+      assert.deepEqual(
+        state.events.filter(event => order.includes(event)),
+        order,
+      );
     },
   );
 });

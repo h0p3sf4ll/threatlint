@@ -158,7 +158,7 @@ and a lower model-run budget. All ServiceNow, DefectDojo, and SonarQube sets sha
 slots and set limit, and a finding already being reviewed in another set is reviewed once; this set shows
 that result. **Stop** on a set stops only that set. Reports remain in Findings after temporary checkouts are removed.
 Company administrators configure the connection; administrators and analysts can review and post.
-The desktop app uses its local profile without a Threatlint login.
+The desktop app keeps this connection in the signed-in account's own local profile.
 
 ## API calls
 

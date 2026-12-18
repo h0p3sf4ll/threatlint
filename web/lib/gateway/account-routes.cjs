@@ -4,31 +4,13 @@ const express = require('express');
 const path = require('node:path');
 const { requiresAuth } = require('@auth0/auth0-express-api');
 const { sessionCookie, clearCookie } = require('../web-auth.cjs');
-const { permittedSubject } = require('../auth0-config.cjs');
+const { signInClaimsAccepted } = require('../auth0-config.cjs');
 const { ROLE_CLAIM } = require('../rbac.cjs');
 const { unavailable } = require('../auth0-management.cjs');
 
 // Express 5 (send@1) applies dotfiles 'ignore' to the whole absolute path; these files are fixed paths
 // inside the install, which may itself sit under a dot directory (for example ~/.local).
 const SEND_FILE = { dotfiles: 'allow' };
-
-/**
- * Whether SDK-verified access-token claims are an interactive federated sign-in to this tenant and
- * client: the exact issuer, the client as azp or client_id (never two different ones), a permitted
- * federated subject, no client-credentials grant or delegated actor, and an integer expiry. Pure.
- */
-function signInClaimsAccepted(claims, { issuer, clientId }) {
-  const authorizedClient = claims.azp ?? claims.client_id;
-  return !(
-    claims.iss !== issuer ||
-    authorizedClient !== clientId ||
-    (claims.azp && claims.client_id && claims.azp !== claims.client_id) ||
-    !permittedSubject(claims.sub) ||
-    claims.gty === 'client-credentials' ||
-    claims.act ||
-    !Number.isSafeInteger(claims.exp)
-  );
-}
 
 /**
  * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
