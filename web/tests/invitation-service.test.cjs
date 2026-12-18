@@ -94,6 +94,22 @@ function fixture(t, { company = ACME } = {}) {
   };
 }
 const identity = subject => ({ issuer: ISSUER, subject });
+/** The items of the archive of the UTC day of time (its part, 1 and up). */
+const archivedOn = (directory, time, part = 1) => {
+  const day = new Date(time).toISOString().slice(0, 10);
+  return JSON.parse(
+    fs.readFileSync(
+      path.join(
+        directory,
+        'management',
+        'invitations-archive',
+        part === 1 ? day : `${day}-${part}`,
+        'invitations.json',
+      ),
+      'utf8',
+    ),
+  ).items;
+};
 const verified = email => ({
   email,
   emailVerified: true,
@@ -160,14 +176,23 @@ describe('Feature: administrators invite members by email', () => {
     assert.equal(fs.existsSync(file), false);
   });
 
-  it('Scenario: Given the provider fails, when an invitation is created, then the 503 reaches the caller and no invitation remains', async t => {
-    const { service, admin, mail } = fixture(t);
+  it('Scenario: Given the provider fails, when an invitation is created, then the 503 reaches the caller and the invitation moves to the archive as send_failed, not listed', async t => {
+    const { service, admin, mail, file, clock, directory } = fixture(t);
     mail.fail();
     await assert.rejects(service.create(admin, { email: 'bob@acme.test' }), {
       status: 503,
       code: 'invitation_email_unavailable',
     });
     assert.deepEqual(service.list(admin).invitations, []);
+    // Failed sends never fill the store: they move to the archive at once.
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).items, []);
+    const [kept] = archivedOn(directory, clock.time);
+    assert.equal(kept.email, 'bob@acme.test');
+    assert.equal(kept.status, 'send_failed');
+    assert.deepEqual(
+      kept.history.map(entry => entry.event),
+      ['created', 'send_failed'],
+    );
   });
 
   it('Scenario: Given an inviter whose email Auth0 does not report as verified, when an invitation is sent, then the email names no address of theirs', async t => {
@@ -595,5 +620,262 @@ describe('Feature: an administrator approves accounts whose email does not match
     });
     assert.deepEqual(calls, []);
     assert.deepEqual(service.list(admin).invitations, []);
+  });
+
+  it("Scenario: Given invitations past their expiry, when the store is next written, then open ones become expired and every closed one moves to that day's archive, none deleted", async t => {
+    const { service, admin, mail, clock, file, directory } = fixture(t);
+    const open = await service.create(admin, { email: 'late@acme.test' });
+    const revoked = await service.create(admin, { email: 'r@acme.test' });
+    service.revoke(admin, revoked.id);
+    clock.time += TTL_MS;
+    await service.create(admin, { email: 'new@acme.test' });
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(file, 'utf8')).items.map(item => item.email),
+      ['new@acme.test'],
+    );
+    const archive = path.join(
+      directory,
+      'management',
+      'invitations-archive',
+      new Date(clock.time).toISOString().slice(0, 10),
+      'invitations.json',
+    );
+    const archived = JSON.parse(fs.readFileSync(archive, 'utf8')).items;
+    assert.deepEqual(
+      archived.map(item => [item.id, item.status]),
+      [
+        [open.id, 'expired'],
+        [revoked.id, 'revoked'],
+      ],
+    );
+    assert.equal(archived[0].history.at(-1).event, 'expired');
+    // The archived link stays as invalid as an expired one.
+    await assert.rejects(
+      service.accept(
+        identity('github|bob'),
+        mail.token('late@acme.test'),
+        verified('late@acme.test'),
+      ),
+      { status: 410, message: INVALID },
+    );
+  });
+});
+
+/**
+ * A fake Supabase directory: recordInvitation keeps each call with what the mail provider had sent
+ * before it. fail(reason) makes every call fail with that reason until fail(null).
+ */
+function directoryFixture(mail) {
+  let reason = null;
+  const calls = [];
+  return {
+    calls,
+    fail(value) {
+      reason = value;
+    },
+    members: [],
+    async recordMember(record) {
+      this.members.push(record);
+      return 'created';
+    },
+    async recordInvitation(record) {
+      calls.push({
+        ...record,
+        emailsBefore: mail.sent.length,
+        ...(reason ? { failed: true } : {}),
+      });
+      if (reason)
+        throw Object.assign(new Error('not recorded'), {
+          code: 'supabase_directory_failed',
+          reason,
+        });
+      return 'recorded';
+    },
+  };
+}
+const until = async (check, what) => {
+  for (let tries = 0; tries < 300; tries++) {
+    if (check()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail(`Timed out waiting for ${what}`);
+};
+
+describe('Feature: invitations are recorded in the team library', () => {
+  it('Scenario: Given the team library project, when an invitation is created, revoked and another accepted, then the directory records each status, a new one before its email, and the new member at once', async t => {
+    const { start, admin, mail } = fixture(t);
+    const supabaseDirectory = directoryFixture(mail);
+    const logged = [];
+    const service = start({ supabaseDirectory, log: message => logged.push(message) });
+    const revoked = await service.create(admin, { email: 'r@acme.test', role: 'analyst' });
+    assert.deepEqual(supabaseDirectory.calls[0], {
+      id: revoked.id,
+      organization: ACME,
+      email: 'r@acme.test',
+      role: 'analyst',
+      invitedBy: { issuer: ISSUER, subject: 'github|admin', displayName: 'Alice Admin' },
+      status: 'pending',
+      expiresAt: Date.parse(revoked.expiresAt),
+      actor: { issuer: ISSUER, subject: 'github|admin' },
+      emailsBefore: 0,
+    });
+    service.revoke(admin, revoked.id);
+    await service.create(admin, { email: 'bob@acme.test' });
+    await service.accept(
+      identity('github|bob'),
+      mail.token('bob@acme.test'),
+      verified('bob@acme.test'),
+    );
+    await until(() => supabaseDirectory.calls.length === 4, 'four records');
+    assert.deepEqual(
+      supabaseDirectory.calls.map(call => [call.email, call.status, call.actor.subject]),
+      [
+        ['r@acme.test', 'pending', 'github|admin'],
+        ['r@acme.test', 'revoked', 'github|admin'],
+        ['bob@acme.test', 'pending', 'github|admin'],
+        ['bob@acme.test', 'accepted', 'github|bob'],
+      ],
+    );
+    await until(() => supabaseDirectory.members.length === 1, 'the new member');
+    assert.deepEqual(supabaseDirectory.members, [
+      {
+        organization: ACME,
+        member: {
+          issuer: ISSUER,
+          subject: 'github|bob',
+          email: 'bob@acme.test',
+          displayName: 'Invitee',
+        },
+        role: 'viewer',
+        by: { issuer: ISSUER, subject: 'github|bob' },
+      },
+    ]);
+    assert.deepEqual(logged, []);
+  });
+
+  it('Scenario: Given the directory fails, when an invitation is created, then it answers 503 directory_unavailable, sends no email and keeps the invitation as send_failed', async t => {
+    const { start, admin, mail, file, clock, directory } = fixture(t);
+    const supabaseDirectory = directoryFixture(mail);
+    const logged = [];
+    const service = start({ supabaseDirectory, log: message => logged.push(message) });
+    supabaseDirectory.fail('timeout');
+    await assert.rejects(service.create(admin, { email: 'bob@acme.test' }), {
+      status: 503,
+      code: 'directory_unavailable',
+      message:
+        'The invitation was not sent: the team library did not record it. Try again in a few seconds.',
+    });
+    supabaseDirectory.fail('not_migrated');
+    await assert.rejects(service.create(admin, { email: 'eve@acme.test' }), {
+      status: 503,
+      code: 'directory_unavailable',
+      message:
+        'The invitation was not sent: the team library’s Supabase project needs migration 0002. Ask the gateway operator to apply it.',
+    });
+    assert.equal(mail.sent.length, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).items, []);
+    assert.deepEqual(
+      archivedOn(directory, clock.time).map(item => [item.email, item.status]),
+      [
+        ['bob@acme.test', 'send_failed'],
+        ['eve@acme.test', 'send_failed'],
+      ],
+    );
+    await until(() => logged.length === 2, 'two logged failures');
+    assert.ok(logged.every(message => !message.includes('@')));
+  });
+
+  it('Scenario: Given a change the directory missed, when an administrator lists invitations, then the missing records are sent again', async t => {
+    const { start, admin, mail } = fixture(t);
+    const supabaseDirectory = directoryFixture(mail);
+    const logged = [];
+    const service = start({ supabaseDirectory, log: message => logged.push(message) });
+    const created = await service.create(admin, { email: 'r@acme.test' });
+    supabaseDirectory.fail('network');
+    service.revoke(admin, created.id);
+    await until(() => logged.length === 1, 'the logged failure');
+    supabaseDirectory.fail(null);
+    service.list(admin);
+    await until(
+      () => supabaseDirectory.calls.filter(call => call.status === 'revoked').length === 2,
+      'the revocation recorded again',
+    );
+    service.list(admin);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(supabaseDirectory.calls.length, 3);
+  });
+
+  it('Scenario: Given an expiry the directory missed, when an administrator lists invitations after it was archived, then the expiry is recorded again', async t => {
+    const { start, admin, mail, clock } = fixture(t);
+    const supabaseDirectory = directoryFixture(mail);
+    const logged = [];
+    const service = start({ supabaseDirectory, log: message => logged.push(message) });
+    const late = await service.create(admin, { email: 'late@acme.test' });
+    clock.time += TTL_MS - 1;
+    const other = await service.create(admin, { email: 'new@acme.test' });
+    clock.time += 1;
+    supabaseDirectory.fail('timeout');
+    // This save expires and archives the first invitation; both records fail.
+    service.revoke(admin, other.id);
+    await until(() => logged.length >= 1, 'the logged failure');
+    supabaseDirectory.fail(null);
+    service.list(admin);
+    await until(
+      () =>
+        supabaseDirectory.calls.some(
+          call => call.id === late.id && call.status === 'expired' && !call.failed,
+        ) &&
+        supabaseDirectory.calls.filter(call => call.id === late.id && call.status === 'expired')
+          .length === 2,
+      'the expiry recorded again',
+    );
+    // Recorded once it succeeded: the next list sends nothing more for it.
+    const before = supabaseDirectory.calls.length;
+    service.list(admin);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(supabaseDirectory.calls.length, before);
+  });
+
+  it('Scenario: Given an invitation accepted while its email send was failing, when the send fails, then it stays accepted and the store still loads', async t => {
+    const { start, admin, mail } = fixture(t);
+    const service = start();
+    let answer;
+    mail.fail(async body => {
+      const token = body.text.match(/#t=([A-Za-z0-9_-]{43})/)[1];
+      answer = await service.accept(identity('github|bob'), token, verified('bob@acme.test'));
+      return Response.json({ name: 'application_error' }, { status: 503 });
+    });
+    await assert.rejects(service.create(admin, { email: 'bob@acme.test' }), {
+      code: 'invitation_email_unavailable',
+    });
+    assert.equal(answer.status, 'accepted');
+    // A restart reads the same store.
+    assert.doesNotThrow(() => start());
+  });
+
+  it('Scenario: Given an archive part that cannot be read, when invitations are archived, then they go to the next part and the store is still saved', async t => {
+    const { service, admin, clock, directory, file } = fixture(t);
+    const day = new Date(clock.time + TTL_MS).toISOString().slice(0, 10);
+    const first = path.join(
+      directory,
+      'management',
+      'invitations-archive',
+      day,
+      'invitations.json',
+    );
+    fs.mkdirSync(path.dirname(first), { recursive: true });
+    fs.writeFileSync(first, 'not json');
+    const late = await service.create(admin, { email: 'late@acme.test' });
+    clock.time += TTL_MS;
+    await service.create(admin, { email: 'new@acme.test' });
+    assert.equal(fs.readFileSync(first, 'utf8'), 'not json');
+    assert.deepEqual(
+      archivedOn(directory, clock.time, 2).map(item => item.id),
+      [late.id],
+    );
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(file, 'utf8')).items.map(item => item.email),
+      ['new@acme.test'],
+    );
   });
 });

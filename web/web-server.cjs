@@ -188,6 +188,9 @@ function createWebApp(options = {}) {
       management,
       mailer,
       access,
+      // Records every invitation and status change in the team library's Supabase project.
+      supabaseDirectory,
+      ...(typeof options.log === 'function' ? { log: options.log } : {}),
       // A new member's role is saved before Auth0 makes them a member, so a restart never loses it,
       // and an invitation is saved before its email is sent, so a restart never breaks a sent link.
       saved: notSaved =>

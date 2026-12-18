@@ -21,6 +21,7 @@ const ANSWERS = {
   record_member: { status: 'created' },
   remove_member: { status: 'removed' },
   sync_members: { status: 'synced', created: 1, updated: 0, removed: 0, existing: 0 },
+  record_invitation: { status: 'recorded' },
 };
 
 /**

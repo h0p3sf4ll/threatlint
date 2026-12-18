@@ -4,9 +4,11 @@
  * Email invitations to a company organization. One global store, management/invitations.json, read
  * and written through `documents` (the file adapter unless one is given), so the token in a link finds
  * its invitation without knowing the organization. Only the SHA-256 hash of each 32-byte token is
- * kept; a resend rotates it. An invitation lasts 7 days, and expired items are pruned on every write.
- * An organization has at most 200 open invitations and sends at most 20 invitation emails (new or
- * resent) in a rolling 24 hours.
+ * kept; a resend rotates it. An invitation lasts 7 days. Nothing is ever deleted: on every write an
+ * open invitation past its expiry becomes expired, and an invitation past its expiry that is no longer
+ * open moves to the archive document of that day (management/invitations-archive/<YYYY-MM-DD>/
+ * invitations.json), where nothing reads it. An organization has at most 200 open invitations and
+ * sends at most 20 invitation emails (new or resent) in a rolling 24 hours.
  *
  * Accepting needs a signed-in federated identity. When the account's email is verified and is the
  * invited address, the role is saved first, then Auth0 adds the membership, then the invitation is
@@ -21,8 +23,14 @@
  * A new or resent invitation is saved, and saved(notSaved) confirms it, before its email is sent, so a
  * restart never breaks a link already delivered. Each send carries an idempotency key for that
  * invitation and token. A send that times out after the provider accepted it is still reported as
- * failed and the invitation is undone, so that one email's link no longer works; the administrator
- * sends it again.
+ * failed and the invitation is kept as send_failed, so that one email's link no longer works; the
+ * administrator sends it again.
+ *
+ * With supabaseDirectory (supabase-directory.cjs), every invitation and each change of its status is
+ * recorded in the team library's Supabase project. A new or resent invitation is recorded before its
+ * email is sent, and a failure answers 503 directory_unavailable. Other changes are recorded behind the
+ * answer, and a failure is only logged; an administrator's next list of invitations records what is
+ * missing.
  */
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -38,12 +46,22 @@ const MAX_OPEN_PER_ORGANIZATION = 200;
 const MAX_EMAILS_PER_DAY = 20;
 const MAX_ITEMS = 100_000;
 const MAX_HISTORY = 20;
+// The largest archive part written; a bigger one is continued in the next part of the same day.
+const ARCHIVE_PART_BYTES = 8 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ORGANIZATION = /^org_[A-Za-z0-9]{1,128}$/;
 const EMAIL = /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const STATUSES = Object.freeze(['pending', 'awaiting_approval', 'accepted', 'revoked', 'declined']);
+const STATUSES = Object.freeze([
+  'pending',
+  'awaiting_approval',
+  'accepted',
+  'revoked',
+  'declined',
+  'expired',
+  'send_failed',
+]);
 const OPEN = new Set(['pending', 'awaiting_approval']);
 const EVENTS = new Set([
   'created',
@@ -53,6 +71,8 @@ const EVENTS = new Set([
   'declined',
   'accepted',
   'revoked',
+  'expired',
+  'send_failed',
 ]);
 const ITEM_KEYS = new Set([
   'id',
@@ -72,6 +92,10 @@ const UNREADABLE = 'The invitation store could not be read; original data was pr
 const INVALID = 'This invitation is no longer valid. Ask your administrator to send a new one.';
 const NOT_SENT =
   'The invitation was not sent: the database did not confirm it in time. Try again in a few seconds.';
+const NOT_RECORDED =
+  'The invitation was not sent: the team library did not record it. Try again in a few seconds.';
+const NOT_MIGRATED =
+  'The invitation was not sent: the team library’s Supabase project needs migration 0002. Ask the gateway operator to apply it.';
 
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status });
@@ -113,6 +137,8 @@ function createInvitationService({
   mailer,
   access,
   saved = async () => {},
+  supabaseDirectory = null,
+  log = message => console.error(message),
   documents: documentsAdapter,
   now = Date.now,
   randomBytes = crypto.randomBytes,
@@ -221,19 +247,152 @@ function createInvitationService({
     }
   }
 
-  /** Saves the store without expired items; an item replaced meanwhile is never resurrected. */
+  /** Part `part` (1 and up) of the archive of the UTC day of time: <day>, then <day>-2, <day>-3... */
+  function archiveFile(time, part) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    const folder = part === 1 ? day : `${day}-${part}`;
+    return path.join(directory, 'management', 'invitations-archive', folder, 'invitations.json');
+  }
+  /** The items of an archive part, or null when it does not exist or cannot be read as one. */
+  function archivedItems(target) {
+    const stored = documents.read(target);
+    if (stored === null) return null;
+    try {
+      const data = JSON.parse(stored);
+      return plain(data, ['version', 'items']) && data.version === 1 && Array.isArray(data.items)
+        ? data.items
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * Adds retired items to today's last archive part, once each; nothing in an archive is ever removed.
+   * A part past ARCHIVE_PART_BYTES, or one that cannot be read, is left as it is and the next part is
+   * started, so the archive never stops the store from being saved.
+   */
+  function archive(retired, current) {
+    let part = 1;
+    while (part < 10_000 && documents.read(archiveFile(current, part + 1)) !== null) part++;
+    const archived = archivedItems(archiveFile(current, part));
+    const ids = new Set((archived || []).map(item => item?.id));
+    const added = retired.filter(item => !ids.has(item.id));
+    if (!added.length) return;
+    const text = `${JSON.stringify({ version: 1, items: [...(archived || []), ...added] }, null, 2)}\n`;
+    const exists = documents.read(archiveFile(current, part)) !== null;
+    // An unreadable part, or one that would grow too big, is continued in the next part.
+    if (exists && (archived === null || Buffer.byteLength(text, 'utf8') > ARCHIVE_PART_BYTES))
+      documents.write(
+        archiveFile(current, part + 1),
+        `${JSON.stringify({ version: 1, items: added }, null, 2)}\n`,
+      );
+    else documents.write(archiveFile(current, part), text);
+  }
+  /**
+   * Saves the store. An open item past its expiry becomes expired. An item past its expiry that is no
+   * longer open, and an item whose email was not sent, moves to the archive first, so no invitation is
+   * ever lost and failed sends never fill the store; an item replaced meanwhile is never resurrected.
+   * Returns the items as saved, archived ones included.
+   */
   function save(next) {
     const current = now();
-    const kept = next.filter(item => item.expiresAt > current);
+    const expired = [];
+    const closed = next.map(item => {
+      if (!OPEN.has(item.status) || item.expiresAt > current) return item;
+      const value = { ...item, status: 'expired', history: withEvent(item, 'expired') };
+      expired.push(value);
+      return value;
+    });
+    const retires = item => item.expiresAt <= current || item.status === 'send_failed';
+    const retired = closed.filter(retires);
+    if (retired.length) archive(retired, current);
+    const kept = closed.filter(item => !retires(item));
     documents.write(file, `${JSON.stringify({ version: 1, items: kept }, null, 2)}\n`);
     items = kept;
+    for (const item of expired) later(item);
+    return closed;
   }
+  /** Saves item in place of its earlier version; returns it as saved (expired, if it was due). */
   function replace(item) {
-    save(items.map(value => (value.id === item.id ? item : value)));
-    return item;
+    return save(items.map(value => (value.id === item.id ? item : value))).find(
+      value => value.id === item.id,
+    );
   }
   function withEvent(item, event, by) {
     return [...item.history, { event, at: now(), ...(by ? { by } : {}) }].slice(-MAX_HISTORY);
+  }
+  // invitation id -> the status and expiry the directory last recorded for it.
+  const recorded = new Map();
+  // invitation id -> its latest state whose background record failed, until a repair records it.
+  const unrecorded = new Map();
+  const signature = item => `${item.status}:${item.expiresAt}`;
+  /** Records item's current status in the directory; by is whoever changed it, when known. */
+  async function record(item, by = item.history.at(-1)?.by) {
+    if (!supabaseDirectory) return;
+    const company = companies.forOrganization(item.organizationId);
+    if (!company) return;
+    await supabaseDirectory.recordInvitation({
+      id: item.id,
+      organization: company,
+      email: item.email,
+      role: item.role,
+      invitedBy: item.invitedBy,
+      status: item.status,
+      expiresAt: item.expiresAt,
+      actor: by,
+    });
+    recorded.set(item.id, signature(item));
+  }
+  /** Records item behind the answer; a failure is logged, never answered. */
+  function later(item, by) {
+    if (!supabaseDirectory || !item) return;
+    unrecorded.delete(item.id);
+    record(item, by).catch(error => {
+      // Kept for the next repair: an archived item is no longer in the store to be found there.
+      if (recorded.get(item.id) !== signature(item)) unrecorded.set(item.id, item);
+      log(
+        `The team library did not record an invitation (${error?.reason || 'error'}); the next list of invitations records it.`,
+      );
+    });
+  }
+  /** Records item before its email is sent; a failure answers 503 and nothing is sent. */
+  async function recordBeforeSending(item, by) {
+    try {
+      await record(item, by);
+    } catch (error) {
+      throw Object.assign(
+        new Error(error?.reason === 'not_migrated' ? NOT_MIGRATED : NOT_RECORDED, { cause: error }),
+        { status: 503, code: 'directory_unavailable', retryAfter: 5 },
+      );
+    }
+  }
+  // organizationId -> the repair of that organization's records in progress.
+  const repairing = new Map();
+  /** Records, one at a time, every invitation of organizationId the directory is missing. */
+  function repair(organizationId) {
+    if (!supabaseDirectory || repairing.has(organizationId)) return;
+    const latest = id => items.find(item => item.id === id) || unrecorded.get(id);
+    const ids = [...new Set([...items.map(item => item.id), ...unrecorded.keys()])].filter(id => {
+      const item = latest(id);
+      return item.organizationId === organizationId && recorded.get(id) !== signature(item);
+    });
+    if (!ids.length) return;
+    const run = (async () => {
+      for (const id of ids) {
+        // Read again before each record: the item may have changed while earlier ones were sent.
+        const item = latest(id);
+        if (!item || recorded.get(id) === signature(item)) continue;
+        await record(item);
+        if (unrecorded.get(id) === item) unrecorded.delete(id);
+      }
+    })()
+      .catch(error =>
+        log(
+          `The team library did not record the invitations of an organization (${error?.reason || 'error'}); the next list of invitations tries again.`,
+        ),
+      )
+      .finally(() => repairing.delete(organizationId));
+    repairing.set(organizationId, run);
   }
   function newToken() {
     const bytes = randomBytes(32);
@@ -303,7 +462,8 @@ function createInvitationService({
   function requireEmailBudget(organizationId) {
     const since = now() - DAY_MS;
     const sent = items
-      .filter(item => item.organizationId === organizationId)
+      // An invitation whose email was not sent counts against no cap.
+      .filter(item => item.organizationId === organizationId && item.status !== 'send_failed')
       .flatMap(item => item.history)
       .filter(entry => (entry.event === 'created' || entry.event === 'resent') && entry.at > since)
       .map(entry => entry.at)
@@ -407,10 +567,22 @@ function createInvitationService({
     save([...items, item]);
     try {
       await saved(NOT_SENT);
+      await recordBeforeSending(item, by);
       await deliver(item, content);
     } catch (error) {
-      // An invitation nobody received is removed, so it neither works nor counts against the caps.
-      save(items.filter(value => value.id !== item.id));
+      // An invitation nobody received is kept as send_failed: it neither works nor counts against
+      // the caps.
+      // Only the invitation this request saved: one accepted or claimed meanwhile stays as it is.
+      const current = items.find(value => value.id === item.id);
+      if (current?.status === 'pending' && current.tokenHash === item.tokenHash)
+        later(
+          replace({
+            ...current,
+            status: 'send_failed',
+            history: withEvent(current, 'send_failed', by),
+          }),
+          by,
+        );
       throw error;
     }
     return publicInvitation(item);
@@ -418,6 +590,7 @@ function createInvitationService({
 
   function list(actor) {
     administrator(actor);
+    repair(actor.company.organizationId);
     return {
       invitations: items
         .filter(item => item.organizationId === actor.company.organizationId && open(item))
@@ -445,10 +618,11 @@ function createInvitationService({
     replace(item);
     try {
       await saved(NOT_SENT);
+      await recordBeforeSending(item, by);
       await deliver(item, content);
     } catch (error) {
       // The earlier email's link keeps working when the new one could not be sent.
-      if (items.find(value => value.id === item.id) === item) replace(before);
+      if (items.find(value => value.id === item.id) === item) later(replace(before), by);
       throw error;
     }
     return publicInvitation(item);
@@ -457,16 +631,20 @@ function createInvitationService({
   function revoke(actor, id) {
     const by = administrator(actor);
     const item = organizationItem(actor, id);
-    return publicInvitation(
-      replace({ ...item, status: 'revoked', history: withEvent(item, 'revoked', by) }),
-    );
+    const revoked = replace({
+      ...item,
+      status: 'revoked',
+      history: withEvent(item, 'revoked', by),
+    });
+    later(revoked, by);
+    return publicInvitation(revoked);
   }
 
   /**
    * Saves the role, then makes the identity a member, then records the invitation as accepted. Only an
    * administrator's approval passes restore, which brings back an identity that was removed.
    */
-  async function admit(item, member, company, events, { restore = false } = {}) {
+  async function admit(item, member, company, events, { restore = false, contact = {} } = {}) {
     if (!management) throw managementUnavailable();
     access.acceptInvitation(member, company, item.role, { restore });
     await saved();
@@ -474,12 +652,28 @@ function createInvitationService({
     const current = items.find(value => value.id === item.id) || item;
     let history = current.history;
     for (const [event, by] of events) history = withEvent({ history }, event, by);
-    return replace({
+    const accepted = replace({
       ...current,
       status: 'accepted',
       acceptedBy: { issuer: member.issuer, subject: member.subject },
       history,
     });
+    later(accepted, events[0][1]);
+    // The new member is recorded at once, not only at an administrator's next view of Members.
+    if (supabaseDirectory)
+      supabaseDirectory
+        .recordMember({
+          organization: company,
+          member: { ...member, email: contact.email, displayName: contact.displayName },
+          role: item.role,
+          by: events[0][1],
+        })
+        .catch(error =>
+          log(
+            `The team library did not record a new member (${error?.reason || 'error'}); the next Members page view records it.`,
+          ),
+        );
+    return accepted;
   }
 
   async function accept(identity, token, details = {}) {
@@ -508,7 +702,9 @@ function createInvitationService({
       item.role !== 'administrator' &&
       !access.wasRemoved(member, company)
     ) {
-      await admit(item, member, company, [['accepted', member]]);
+      await admit(item, member, company, [['accepted', member]], {
+        contact: { email, displayName: text(details.displayName, 80) },
+      });
       return { status: 'accepted', company };
     }
     const claimedBy = {
@@ -522,12 +718,15 @@ function createInvitationService({
       item.status === 'awaiting_approval' &&
       JSON.stringify(item.claimedBy) === JSON.stringify(claimedBy);
     if (!unchanged)
-      replace({
-        ...item,
-        status: 'awaiting_approval',
-        claimedBy,
-        history: withEvent(item, 'claimed', member),
-      });
+      later(
+        replace({
+          ...item,
+          status: 'awaiting_approval',
+          claimedBy,
+          history: withEvent(item, 'claimed', member),
+        }),
+        member,
+      );
     return { status: 'awaiting_approval' };
   }
 
@@ -559,7 +758,10 @@ function createInvitationService({
           ['approved', by],
           ['accepted', member],
         ],
-        { restore },
+        {
+          restore,
+          contact: { email: item.claimedBy.email, displayName: item.claimedBy.displayName },
+        },
       ),
     );
   }
@@ -567,9 +769,13 @@ function createInvitationService({
   function decline(actor, id, input) {
     const by = administrator(actor);
     const item = claimed(actor, id, input);
-    return publicInvitation(
-      replace({ ...item, status: 'declined', history: withEvent(item, 'declined', by) }),
-    );
+    const declined = replace({
+      ...item,
+      status: 'declined',
+      history: withEvent(item, 'declined', by),
+    });
+    later(declined, by);
+    return publicInvitation(declined);
   }
 
   return Object.freeze({

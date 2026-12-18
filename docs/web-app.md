@@ -115,13 +115,13 @@ With the same two settings, the gateway records in the team library's project:
 
 - each organization created through it, before creation completes (a failure answers 503, and the retry resumes it);
 - seeded and discovered organizations, at start and every hour, with their renames;
-- members added, before they become members;
 - role changes and removals, after they take effect (a failure is only logged);
-- the full member list, each time an administrator opens Members.
+- the full member list, each time an administrator opens Members;
+- each invitation, before its email is sent, and each later change of its status (accepted, awaiting approval, declined, revoked, expired, or not sent); a missed change is recorded again the next time an administrator lists invitations.
 
 The project encrypts names and email addresses. Nothing is deleted there: a removal or role change ends a membership, and a new name or email keeps the old one.
 
-Apply migration 0002 (`deploy/supabase/migrations/0002_threatlint_history_encryption_directory.sql`) to the project before you upgrade the gateway. Without it, organization creation and member adds answer 503 with a message that names the migration, and the gateway logs it at start.
+Apply migration 0002 (`deploy/supabase/migrations/0002_threatlint_history_encryption_directory.sql`) to the project before you upgrade the gateway. Without it, organization creation and invitations answer 503 with a message that names the migration, and the gateway logs it at start.
 
 Without the secret key, nothing is recorded.
 
@@ -167,7 +167,7 @@ Invitations need [organization administration](#enable-organization-discovery-an
 3. Optionally set `THREATLINT_MAIL_FROM` (default `Threatlint <support@threatlint.dev>`) and `THREATLINT_MAIL_REPLY_TO` to a mailbox someone reads. A sender or Reply-To without the key, or a value that is not an email address or `Name <address>`, stops startup.
 4. Restart the gateway.
 
-Without the key, sending an invitation answers that invitation email is unavailable. If Resend refuses or cannot be reached, the invitation is not kept, so the administrator can send it again. The gateway keeps invitations in `management/invitations.json` (or in [PostgreSQL](#postgresql) when configured) with only a hash of each link's token.
+Without the key, sending an invitation answers that invitation email is unavailable. If Resend refuses or cannot be reached, the invitation is kept as not sent and stops working, so the administrator can send it again. The gateway keeps invitations in `management/invitations.json` (or in [PostgreSQL](#postgresql) when configured) with only a hash of each link's token. Nothing is deleted: an invitation that was not sent, or is past its expiry and no longer open, moves to the archive of that day, `management/invitations-archive/<YYYY-MM-DD>/invitations.json` (a busy day continues in `<YYYY-MM-DD>-2` and on), which nothing reads.
 
 The invitation routes are for company administrators only; anyone else gets 403. Each answer carries an invitation as `{ id, email, role, status, createdAt, expiresAt, invitedBy: { displayName } }`, where `status` is `pending` or `awaiting_approval`; an item awaiting approval adds `claimedBy: { subject, provider, displayName, email, emailVerified }`. No answer contains a token or a link.
 

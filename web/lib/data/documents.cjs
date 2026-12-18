@@ -2,7 +2,8 @@
 
 /**
  * The documents repository: where the web gateway keeps its JSON document stores (identities.json,
- * organizations.json, organization-operations.json, management/invitations.json and, per company
+ * organizations.json, organization-operations.json, management/invitations.json and its daily
+ * archives (management/invitations-archive/<YYYY-MM-DD>/invitations.json) and, per company
  * scope, access.json and integration-management.json). Each store serializes its whole state to text
  * and hands it to an adapter:
  *
@@ -34,6 +35,7 @@ const GATEWAY_DOCUMENTS = Object.freeze([
   'organizations.json',
   'organization-operations.json',
   'management/invitations.json',
+  'management/invitations-archive/*/invitations.json',
   'management/organizations/*/access.json',
   'management/organizations/*/integration-management.json',
   'management/personal/*/access.json',
