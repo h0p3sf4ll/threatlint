@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="t d" font-family="Inter, Segoe UI, sans-serif">
+  <title id="t">Anything an AI application reads can give it orders</title>
+  <desc id="d">Illustrative. Five sources feed one context window: the developer's system prompt, the user's message, a retrieved document, a web page and a tool result. Two of them can be written by an attacker. The context window is one stream of text with no separate lane for instructions and data, so the model weighs all of it before it answers, renders output or calls tools.</desc>
+  <rect width="960" height="360" rx="18" fill="#0c202a"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9db1b6"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff8f80"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ce5c7"/></marker>
+  </defs>
+  <text x="28" y="40" fill="#8ce5c7" font-size="12" font-weight="800" letter-spacing="2">ONE CHANNEL · EVERY VOICE</text>
+  <text x="932" y="40" fill="#6f8a90" font-size="11" text-anchor="end">illustrative</text>
+
+  <g stroke-width="2">
+    <rect x="28" y="62" width="200" height="40" rx="10" stroke="#8ce5c7" fill="#123a35"/>
+    <rect x="28" y="112" width="200" height="40" rx="10" stroke="#9db1b6" fill="#13252e"/>
+    <rect x="28" y="162" width="200" height="40" rx="10" stroke="#ff8f80" fill="#3a1d1d"/>
+    <rect x="28" y="212" width="200" height="40" rx="10" stroke="#ff8f80" fill="#3a1d1d"/>
+    <rect x="28" y="262" width="200" height="40" rx="10" stroke="#9db1b6" fill="#13252e"/>
+  </g>
+  <g fill="#edf6f5" font-size="13" font-weight="700">
+    <text x="44" y="80">Your system prompt</text>
+    <text x="44" y="130">The user&#x27;s message</text>
+    <text x="44" y="180">A retrieved document</text>
+    <text x="44" y="230">A web page it read</text>
+    <text x="44" y="280">A tool&#x27;s reply</text>
+  </g>
+  <g font-size="10.5" font-weight="700">
+    <text x="44" y="95" fill="#8ce5c7">written by you</text>
+    <text x="44" y="145" fill="#9db1b6">written by anyone</text>
+    <text x="44" y="195" fill="#ffc2b9">anyone who can upload</text>
+    <text x="44" y="245" fill="#ffc2b9">anyone who can publish</text>
+    <text x="44" y="295" fill="#9db1b6">whoever runs the tool</text>
+  </g>
+
+  <g stroke-width="2" fill="none">
+    <path d="M230 82C290 82 300 168 352 176" stroke="#8ce5c7" marker-end="url(#g)"/>
+    <path d="M230 132C290 132 300 176 352 180" stroke="#9db1b6" marker-end="url(#a)"/>
+    <path d="M230 182H352" stroke="#ff8f80" marker-end="url(#r)"/>
+    <path d="M230 232C290 232 300 188 352 184" stroke="#ff8f80" marker-end="url(#r)"/>
+    <path d="M230 282C290 282 300 196 352 188" stroke="#9db1b6" marker-end="url(#a)"/>
+  </g>
+
+  <rect x="356" y="112" width="250" height="140" rx="14" stroke="#81d7df" stroke-width="2" fill="#10283a"/>
+  <text x="481" y="146" fill="#edf6f5" font-size="15" font-weight="800" text-anchor="middle">Context window</text>
+  <text x="481" y="172" fill="#9db1b6" font-size="12" text-anchor="middle">one stream of text</text>
+  <text x="481" y="204" fill="#f9cb8f" font-size="12" font-weight="700" text-anchor="middle">no lane for instructions,</text>
+  <text x="481" y="222" fill="#f9cb8f" font-size="12" font-weight="700" text-anchor="middle">no lane for data</text>
+
+  <path d="M608 182H680" stroke="#9db1b6" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="684" y="142" width="110" height="80" rx="14" stroke="#9db1b6" stroke-width="2" fill="#13252e"/>
+  <text x="739" y="187" fill="#edf6f5" font-size="15" font-weight="800" text-anchor="middle">Model</text>
+
+  <path d="M796 182H836" stroke="#9db1b6" stroke-width="2" marker-end="url(#a)"/>
+  <g font-size="12" font-weight="700" fill="#c7d6d8">
+    <text x="844" y="160">answers</text>
+    <text x="844" y="186">renders</text>
+    <text x="844" y="212">calls tools</text>
+  </g>
+
+  <text x="28" y="334" fill="#9db1b6" font-size="12">Red boxes are text an attacker can write. The model weighs every line before it acts, whoever wrote it.</text>
+</svg>
