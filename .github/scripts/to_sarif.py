@@ -212,12 +212,14 @@ def main():
     parser.add_argument("--commit-sha", default="", help="Git commit SHA for provenance")
     args = parser.parse_args()
 
+    # Read leniently, as the posters do: a stray byte becomes U+FFFD instead of a traceback, and a
+    # report that cannot be opened is a warning, so only the gate decides the job result.
     try:
-        with open(args.report, encoding="utf-8") as f:
+        with open(args.report, encoding="utf-8", errors="replace") as f:
             report_text = f.read()
     except OSError as e:
-        print(f"ERROR: Cannot read report: {e}", file=sys.stderr)
-        sys.exit(1)
+        print(f"WARNING: Cannot read report; no SARIF written: {e}", file=sys.stderr)
+        return
 
     findings = extract_findings(report_text)
     if not findings:

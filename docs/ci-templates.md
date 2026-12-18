@@ -82,7 +82,8 @@ For the composite action, enable each feature deliberately:
 | Claude provider | `provider: claude` + API secret | `id-token: write` |
 
 A PR comment that cannot be posted (no token, or one without `pull-requests: write`) is a
-warning, never a failed job, as on GitLab, Bitbucket and Azure; the gate alone decides the result.
+warning, never a failed job, as on GitLab, Bitbucket and Azure. SARIF conversion reads the
+report leniently and only warns when it cannot open it, so the gate alone decides the result.
 Code Scanning must be available for the repository. Generic templates do **not**
 create issues; use the [per-agent workflows](github-actions.md) for issue filing.
 

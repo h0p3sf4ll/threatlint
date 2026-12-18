@@ -1938,3 +1938,47 @@ def test_given_a_report_that_is_not_utf8_when_issues_are_extracted_then_its_find
     assert [(f["id"], f["severity"], f["confidence"]) for f in findings] == [
         ("CR-001", "HIGH", "CONFIRMED")
     ]
+
+
+# ── The SARIF converter: a report it cannot decode or open never fails the job ─────────────────
+#
+# Every "Convert report to SARIF" step (the per-agent workflows, the composite action, the Azure
+# templates) runs to_sarif.py without continue-on-error, so it reads leniently like the posters
+# and warns when the report cannot be opened: only gate_report.py decides the job result.
+
+
+def _to_sarif(monkeypatch, report, output):
+    module = _load("to_sarif", MIRRORED / "to_sarif.py")
+    argv = ["to_sarif.py", "--report", str(report), "--output", str(output), "--tool", "t"]
+    monkeypatch.setattr(sys, "argv", argv)
+    try:
+        module.main()
+        return 0
+    except SystemExit as exc:
+        return exc.code
+
+
+def test_given_a_report_that_is_not_utf8_when_converted_to_sarif_then_it_writes_sarif_and_exits_0(
+    monkeypatch, tmp_path
+):
+    report = tmp_path / "report.md"
+    report.write_bytes(NOT_UTF8_REPORT)
+    output = tmp_path / "out.sarif"
+
+    code = _to_sarif(monkeypatch, report, output)
+
+    assert code in (0, None)
+    results = json.loads(output.read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert [result["ruleId"] for result in results] == ["CR-001"]
+
+
+def test_given_a_report_that_cannot_be_opened_when_converted_to_sarif_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    output = tmp_path / "out.sarif"
+
+    code = _to_sarif(monkeypatch, tmp_path, output)  # A directory: open() raises OSError.
+
+    assert code in (0, None)
+    assert "WARNING:" in capsys.readouterr().err
+    assert not output.exists()
