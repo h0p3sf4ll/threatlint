@@ -293,7 +293,7 @@ The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DI
 | `fail` | Exits 1 | **Failed**. With "Pipelines must succeed", the merge is blocked |
 
 No readable report (missing, empty, or not UTF-8 text) takes the same routes: exit 3 in `warn`, and exit 2 from `gate_report.py` in `fail`.
-Setup, authentication and analysis errors exit 2 and fail the job in both modes.
+Setup, authentication and analysis errors exit 2 and fail the job in both modes: the runner turns a failed model call, whatever its own exit code, into 2, so it can never pass as the warning code 3.
 
 ### Code Quality
 
@@ -355,7 +355,8 @@ Workbench and Claude Code read them as numbers, so none of them changes value. T
 not CLI codes either: a `warn` gate exits 3 from `gate_report.py --warn-exit-code 3`, set through `TL_WARN_EXIT`
 in `ci/threatlint-run.sh`, which GitLab accepts through `allow_failure` and Jenkins (`vars/threatlint.groovy`)
 turns into an UNSTABLE build (see [Gate and job status](#gate-and-job-status)). The runner's own exit 2 comes
-from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, or a missing API key) or, in `fail` mode, from
+from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, an unknown agent, a missing API key, a failed
+`openai` SDK install, or a failed analysis, whatever exit code the model call returned) or, in `fail` mode, from
 `gate_report.py` when there is no readable report; neither is the 2 in the table below.
 
 | Code | Command | Meaning | Output | Read by |

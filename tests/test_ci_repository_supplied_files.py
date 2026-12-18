@@ -601,7 +601,11 @@ def test_given_pip_fails_when_the_openai_step_runs_then_it_exits_with_pips_statu
 ):
     result = PIP_STEPS[which](ci, PIP_STATUS="3")
 
-    assert result.returncode == 3, result.stdout + result.stderr
+    # The runner turns every setup failure into its own exit 2: GitLab and Jenkins read 3 as a
+    # warning. The action and Azure steps fail on any non-zero status, so they keep pip's.
+    assert result.returncode == (2 if which == "runner" else 3), result.stdout + result.stderr
+    if which == "runner":
+        assert "threatlint: could not install the openai SDK (exit 3)" in result.stderr
     assert _pip_recorded(ci)
     assert not (ci["tmp"] / "report.md").exists()
     assert not (ci["tmp"] / "out" / f"threatlint-{AGENT}.md").exists()

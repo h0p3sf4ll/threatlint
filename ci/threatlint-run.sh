@@ -25,6 +25,8 @@
 # Credentials: ANTHROPIC_API_KEY (claude), OPENAI_API_KEY (openai), GH_TOKEN (github-models).
 #
 # The agent is analysis-only: it never commits, pushes, or edits the repository.
+# Exit codes: 2 for a setup, authentication or analysis error (die), whatever the gate mode, so a
+# failed analysis can never pass as GitLab's or Jenkins' warning code 3; then gate_report.py's own.
 set -euo pipefail
 
 TL_AGENT="${TL_AGENT:-appsec-code-reviewer}"
@@ -69,7 +71,7 @@ if sys.argv[2] not in modes:
     sys.exit(f'Unknown Threatlint agent: {sys.argv[2]}. Known: {", ".join(sorted(modes))}')
 print(modes[sys.argv[2]])
 PY
-)"
+)" || die "could not resolve the mode of agent $TL_AGENT"
 
 cd "$TL_SOURCE"
 head="$(git rev-parse HEAD)"
@@ -116,18 +118,20 @@ if [ "$TL_PROVIDER" = "claude" ]; then
     "summary table and per-finding Severity and Confidence fields. Proposed fixes are advisory; do not" \
     "modify repository files and do not claim proposed tests were run. Return only the final Markdown report.")"
   npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt" --agent "$TL_AGENT" --max-turns "$TL_MAX_TURNS" \
-    --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report"
+    --allowedTools "Read,Grep,Glob,Bash" --output-format text --model "${TL_MODEL:-claude-opus-5-5}" > "$report" ||
+    die "analysis failed (exit $?)"
 else
   # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor PYTHONPATH can stand in for pip
   # while a key is set. -E ignores the other PYTHON* variables too, except PYTHONUSERBASE, which site still reads so pip can
   # install to the user site: never point PYTHONUSERBASE into the checkout. The EXIT trap removes the folder; keep it the only EXIT trap.
-  pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
+  pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai) ||
+    die "could not install the openai SDK (exit $?)"
   args=(--mode "$mode" --provider "$TL_PROVIDER" --output "$report")
   [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
   [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")
   [ -n "$TL_FINDINGS" ] && args+=(--findings "$TL_FINDINGS")
   [ "$mode" = "pr-review" ] && args+=(--base "$base" --head "$head")
-  python3 "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}"
+  python3 "$TL_ROOT/.github/scripts/appsec_api.py" "${args[@]}" || die "analysis failed (exit $?)"
 fi
 echo "Report written: $report ($(wc -c < "$report") bytes)"
 
