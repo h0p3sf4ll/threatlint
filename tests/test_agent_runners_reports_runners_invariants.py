@@ -18,18 +18,13 @@ import tempfile
 import types
 
 import pytest
+from helpers.sse import sse as _sse
 
 from threatlint import agent_runner, claude_api, claude_code, codex_cli, copilot_cli
 from threatlint import responses_api
 
 AVIT = "AVIT000000000000001"
 RESPONSES_URL = "https://api.openai.com/v1/responses"
-
-
-def _sse(*events):
-    return "".join(
-        "event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n" for event in events
-    ).encode()
 
 
 class _Stream:

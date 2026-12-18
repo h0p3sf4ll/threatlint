@@ -105,32 +105,33 @@ def test_proof_accepts_markdown_bold_and_bullet_formatting(label):
     assert avit_report.verdict_for(source, AVIT)["disposition"] == "FALSE POSITIVE"
 
 
-def test_canonical_fp_with_evidence_table_and_bulleted_safe_behavior_stays_fp():
-    source = "# Finding Review\n" + section(
-        proof=(
+@pytest.mark.parametrize(
+    "proof",
+    [
+        pytest.param(
             "##### Evidence\n"
             "| Location | Inspected behavior |\n| --- | --- |\n"
             "| `tests/test_client.py:12` | The test builds a synthetic header assertion. |\n"
             "| `tests/test_client.py:18` | The HTTP client is mocked; the assertion is not production output. |\n"
             "- **Verified Safe Behavior**: This synthetic assertion reaches only the mocked client and exposes no real credential.\n"
-            "- **Proposed Tuning**: Narrow the rule to exclude this proven synthetic test case.\n"
-        )
-    )
-    assert review.normalize_report(source) == source
-    assert avit_report.verdict_for(source, AVIT)["disposition"] == "FALSE POSITIVE"
-
-
-def test_evidence_table_and_colon_inside_bold_safe_behavior_stay_false_positive():
-    source = "# Finding Review\n" + section(
-        proof=(
+            "- **Proposed Tuning**: Narrow the rule to exclude this proven synthetic test case.\n",
+            id="heading-evidence-bulleted-safe-behavior",
+        ),
+        pytest.param(
             "**Evidence**\n"
             "| Location | Inspected behavior |\n| --- | --- |\n"
             "| `tests/test_client.py:12` | The header assertion uses a synthetic value. |\n"
             "| `tests/test_client.py:18` | The client is mocked and makes no real request. |\n"
             "**Verified Safe Behavior:** The inspected test data reaches only a mocked client, with no real credential exposure.\n"
-            "**Proposed Tuning:** Exclude only the independently verified synthetic test fixture.\n"
-        )
-    )
+            "**Proposed Tuning:** Exclude only the independently verified synthetic test fixture.\n",
+            id="bold-evidence-colon-inside-bold-safe-behavior",
+        ),
+    ],
+)
+def test_given_an_evidence_table_and_a_safe_behavior_field_when_read_then_the_canonical_fp_stays_fp(
+    proof,
+):
+    source = "# Finding Review\n" + section(proof=proof)
     assert review.normalize_report(source) == source
     assert avit_report.verdict_for(source, AVIT)["disposition"] == "FALSE POSITIVE"
 

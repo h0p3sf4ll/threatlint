@@ -23,6 +23,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from helpers.git_scratch import link_folder
 
 from threatlint import git_shadow
 
@@ -837,16 +838,6 @@ def test_given_the_grant_failing_or_the_base_changed_before_it_when_the_base_is_
         assert left == []
     finally:
         made.close()
-
-
-def link_folder(link: Path, target: Path) -> None:
-    """A link to a folder: a junction on Windows (no privilege needed), a symlink elsewhere."""
-    if WINDOWS:
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
 
 
 @pytest.mark.parametrize("owner_only", [True, False], ids=["owner-only", "granted"])
