@@ -165,6 +165,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/workbench-false-positives.js',
         '/workbench-reports.js',
         '/workbench-review-sets.js',
+        '/workbench-custom-workflows.js',
         '/app.js',
         '/operations-shared.js',
         '/sources-page.js',

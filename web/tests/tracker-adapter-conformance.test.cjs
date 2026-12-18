@@ -28,7 +28,14 @@ const FAMILY_SAMPLES = {
   azure: 'https://dev.azure.com/example/_apis/projects',
   gitlab: 'https://gitlab.com/api/v4/user',
   bitbucket: 'https://api.bitbucket.org/2.0/user',
+  defectdojo: 'https://defectdojo.example.test/api/v2/findings/',
 };
+/**
+ * The connections every other family's policy is asked with: none, as a cloud row is, and the self-hosted
+ * DefectDojo one, so a policy that reads its row is asked about another family's server too.
+ */
+const DOJO_CONNECTION = Object.freeze({ baseUrl: 'https://defectdojo.example.test' });
+const FOREIGN_CONNECTIONS = Object.freeze([undefined, DOJO_CONNECTION]);
 /** Minted credentials stand in for Microsoft Entra and the GitHub App: nothing signs in. */
 const AUTH = Object.freeze({
   mintEntra: async row => ({ token: `entra-for-${row.username}` }),
@@ -77,6 +84,15 @@ const azureRow = (id, type = 'Security finding', overrides = {}) => ({
     'System.WorkItemType': type,
     ...overrides,
   },
+});
+const dojoRow = (id, overrides = {}) => ({
+  id: Number(String(id).replace('DOJO-', '')),
+  test: 42,
+  title: 'A finding',
+  active: true,
+  severity: 'High',
+  description: 'Untrusted finding description',
+  ...overrides,
 });
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
 
@@ -229,6 +245,58 @@ const TICKET_FIXTURES = {
         : json({ value: [azureRow(3, 'Epic')] }),
     closeAnswer: () => json({}),
   },
+  defectdojo: {
+    connection: {
+      id: 'c-dojo',
+      provider: 'defectdojo',
+      kind: 'tracker',
+      name: 'DefectDojo',
+      baseUrl: 'https://defectdojo.example.test',
+      test: '42',
+      token: 'dojo-token',
+    },
+    authorization: 'Token dojo-token',
+    extraHeaders: {},
+    probeUrl: 'https://defectdojo.example.test/api/v2/tests/42/',
+    save: { baseUrl: 'https://defectdojo.example.test', test: '42' },
+    saveRefusals: [
+      [{ baseUrl: 'http://defectdojo.example.test' }, /HTTPS DefectDojo URL/],
+      [{ baseUrl: 'https://user:pass@defectdojo.example.test' }, /HTTPS DefectDojo URL/],
+      [{ baseUrl: 'https://example.atlassian.net' }, /HTTPS DefectDojo URL/],
+      [{ baseUrl: 'https://api.github.com.' }, /HTTPS DefectDojo URL/],
+      [{ baseUrl: 'https://127.0.0.1' }, /not a loopback, link-local or unspecified/],
+      [{ baseUrl: 'https://[::1]' }, /not a loopback, link-local or unspecified/],
+      [{ baseUrl: 'https://169.254.169.254' }, /not a loopback, link-local or unspecified/],
+      [{ baseUrl: 'not a url' }, /Enter the HTTPS DefectDojo URL/],
+      [{ test: 'x' }, /numeric DefectDojo test ID/],
+    ],
+    storedRefusals: [
+      { baseUrl: 'https://evil.example/' },
+      { baseUrl: 'http://defectdojo.example.test' },
+      { baseUrl: 7 },
+      { test: '42/../1' },
+      { test: undefined },
+    ],
+    goodId: 'DOJO-12',
+    badIds: ['0', '-1', '1e3', '', 'SEC-4', '007', 'DOJO-0', 'DOJO-12x'],
+    row: id => dojoRow(id),
+    rowUrl: 'https://defectdojo.example.test/finding/12',
+    clipRow: (id, title, body) => dojoRow(id, { title, description: body }),
+    foreignRow: () => dojoRow('DOJO-12', { test: 43 }),
+    createdResponse: { id: 12 },
+    reviewReference: 'https://defectdojo.example.test/finding/12',
+    selected: { state: 'all' },
+    firstPosition: null,
+    pages: [
+      {
+        next: 'https://defectdojo.example.test/api/v2/findings/?offset=1',
+        results: [dojoRow(1)],
+      },
+      { next: null, results: [dojoRow(2)] },
+    ],
+    outOfScopePage: { next: null, results: [dojoRow(3, { test: { id: 43 } })] },
+    closeAnswer: () => json({}),
+  },
 };
 
 function otherFamilies(adapter) {
@@ -242,7 +310,8 @@ function assertOwnRequests(adapter, fixture, calls) {
     const url = new URL(call.url);
     assert.equal(adapter.hosts.allows(url, fixture.connection), true, call.url);
     for (const other of otherFamilies(adapter))
-      assert.equal(other.hosts.allows(url), false, `${other.id} accepts ${call.url}`);
+      for (const connection of FOREIGN_CONNECTIONS)
+        assert.equal(other.hosts.allows(url, connection), false, `${other.id} accepts ${call.url}`);
     assert.equal(call.options.headers.Authorization, fixture.authorization, call.url);
     assert.equal(call.options.redirect, 'error');
   }
@@ -330,12 +399,16 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
         adapter.url(connection, adapter.createRequest(connection, 'T', 'B').suffix),
       ];
       for (const url of urls) {
-        assert.equal(adapter.hosts.allows(new URL(url)), true, url);
+        assert.equal(adapter.hosts.allows(new URL(url), connection), true, url);
         for (const other of otherFamilies(adapter))
-          assert.equal(other.hosts.allows(new URL(url)), false, url);
+          for (const foreign of FOREIGN_CONNECTIONS)
+            assert.equal(other.hosts.allows(new URL(url), foreign), false, url);
       }
       for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
-        assert.equal(adapter.hosts.allows(new URL(sample)), family === adapter.hosts.family);
+        assert.equal(
+          adapter.hosts.allows(new URL(sample), connection),
+          family === adapter.hosts.family,
+        );
     });
 
     it('Scenario: Given the fixture row and a stored row changed outside the scope and host rules, when checkStored runs, then the fixture passes and each change is refused with 400', () => {
@@ -514,7 +587,8 @@ for (const [id, fixture] of Object.entries(PULL_ONLY_FIXTURES)) {
 
     it('Scenario: Given the adapter, when its host policy is asked about any family sample, then it allows nothing through the tracker transport', () => {
       for (const sample of [...Object.values(FAMILY_SAMPLES), INSTANCE + '/api/now/table'])
-        assert.equal(adapter.hosts.allows(new URL(sample)), false, sample);
+        for (const foreign of FOREIGN_CONNECTIONS)
+          assert.equal(adapter.hosts.allows(new URL(sample), foreign), false, sample);
     });
 
     it('Scenario: Given a page source, when pullPage runs, then the rows are normalized, the cursor is kept and no request goes through the tracker transport', async () => {

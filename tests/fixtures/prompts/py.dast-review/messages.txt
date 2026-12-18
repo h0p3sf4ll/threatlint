@@ -2,7 +2,7 @@
 {"url": "https://api.anthropic.com/v1/messages", "headers": ["accept", "anthropic-version", "content-type", "x-api-key"]}
 === end request ===
 === system ===
-<<tl:agent-prompt:appsec-fp-reviewer>>
+<<tl:agent-prompt:appsec-findings-reviewer>>
 === end system ===
 === user ===
 The repository to analyze is located at: /synthetic/repo

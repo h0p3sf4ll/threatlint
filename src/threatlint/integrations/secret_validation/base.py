@@ -1,6 +1,6 @@
 """Base class and safety rails for secret validators.
 
-A secret validator answers one question for the FP reviewer: **is this detected credential live right now?**
+A secret validator answers one question for the findings reviewer: **is this detected credential live right now?**
 
 Safety contract (enforced here, not left to each validator):
   - A validator may contact only the HTTPS hosts it declares in `hosts`. Hosts are fixed provider API endpoints;

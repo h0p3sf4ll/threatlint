@@ -667,7 +667,7 @@ describe('Feature: Workbench test harness fails closed on external calls', () =>
       const harness = await startWorkbench(t, { runProvider: answeringProvider(calls) });
       const { sessionId } = await harness.createWorkspace('paddock-api');
       const socket = await harness.connect();
-      const payload = { ...REVIEW, sessionId, agentIds: ['appsec-fp-reviewer'] };
+      const payload = { ...REVIEW, sessionId, agentIds: ['appsec-findings-reviewer'] };
 
       const events = await harness.run(socket, payload);
 
@@ -687,7 +687,7 @@ describe('Feature: Workbench test harness fails closed on external calls', () =>
       });
       const { sessionId } = await harness.createWorkspace('paddock-api');
       const socket = await harness.connect();
-      const payload = { ...REVIEW, sessionId, agentIds: ['appsec-fp-reviewer'] };
+      const payload = { ...REVIEW, sessionId, agentIds: ['appsec-findings-reviewer'] };
 
       const events = await harness.run(socket, payload);
 

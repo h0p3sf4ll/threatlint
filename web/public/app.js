@@ -3,10 +3,10 @@
 // The Workbench shell. boot(env) waits for the profile, then creates and starts the Workbench;
 // createWorkbench(env) takes the page's capabilities from env, which is the global object in the
 // page. Where `module` is defined (the Node tests only) the two are exported and nothing starts.
-// Four slices live in their own scripts, created at the end of createWorkbench: integration
-// settings, false-positive actions, the report library and reader, and Finding triage's review
-// sets (workbench-*.js). See docs/development.md, "The Workbench shell and its modules", for what
-// each owns and receives.
+// Five slices live in their own scripts, created at the end of createWorkbench: integration
+// settings, false-positive actions, the report library and reader, Finding triage's review sets,
+// and the saved custom workflows (workbench-*.js). See docs/development.md, "The Workbench shell
+// and its modules", for what each owns and receives.
 (createWorkbench => {
   // What boot() looks up before it creates anything, as [namespace, function it holds, file]: the
   // kernel, which createWorkbench binds as its first statement, and the shell's modules, which
@@ -21,6 +21,11 @@
     ['ThreatlintWorkbenchFalsePositives', 'createFalsePositives', 'workbench-false-positives.js'],
     ['ThreatlintWorkbenchReports', 'createReports', 'workbench-reports.js'],
     ['ThreatlintWorkbenchReviewSets', 'createReviewSets', 'workbench-review-sets.js'],
+    [
+      'ThreatlintWorkbenchCustomWorkflows',
+      'createCustomWorkflows',
+      'workbench-custom-workflows.js',
+    ],
   ];
   async function boot(env) {
     const $ = id => env.document.getElementById(id);
@@ -89,7 +94,7 @@
       title: 'Find signal in the noise',
       icon: '⌁',
       description: 'Turn scanner findings into defensible verdicts and proposed fixes.',
-      agents: ['appsec-fp-reviewer'],
+      agents: ['appsec-findings-reviewer'],
       label: 'TRIAGE & REMEDIATE',
     },
     {
@@ -110,13 +115,75 @@
     },
     {
       id: 'runtime',
-      title: 'Explain a runtime scan',
+      title: 'Runtime scan',
       icon: '⌁',
-      description: 'Correlate runtime observations with the source that produced them.',
+      description:
+        'Scan the running app, then judge what it saw against the source code and supporting documentation.',
       agents: ['appsec-runtime-reviewer', 'appsec-security-test-planner'],
       label: 'RUNTIME → SOURCE',
     },
+    {
+      id: 'vulnscan',
+      title: 'Scan for vulnerabilities',
+      icon: '⌖',
+      description:
+        'Find code flaws, secrets and vulnerable dependencies, chain them into attack paths, and rate each after compensating controls.',
+      agents: ['appsec-dependency-auditor', 'appsec-vulnerability-scanner'],
+      label: 'FINDINGS · SECRETS · CHAINS',
+      // The scanner reads the dependency audit as PREVIOUS AGENT EVIDENCE (lib/workflow-plan.cjs).
+      dependencies: { 'appsec-vulnerability-scanner': ['appsec-dependency-auditor'] },
+    },
   ];
+  /** The preset's own dependencies while the pipeline is still exactly its agents, else none. */
+  function presetDependencies() {
+    const preset = PRESETS.find(item => item.id === state.preset);
+    if (
+      !preset?.dependencies ||
+      state.pipeline.length !== preset.agents.length ||
+      state.pipeline.some((id, index) => id !== preset.agents[index])
+    )
+      return null;
+    return Object.fromEntries(
+      Object.entries(preset.dependencies).map(([id, prerequisites]) => [id, [...prerequisites]]),
+    );
+  }
+  // The configured issue trackers the Workbench triages tickets from, in the order the select lists them, each
+  // listed only once Settings holds its connection: ServiceNow (servicenowReady), DefectDojo (its scanner settings)
+  // and the lib/ticket-ingestion.cjs trackers (a saved token).
+  const TICKET_TRACKERS = {
+    servicenow: 'ServiceNow (AVITs)',
+    defectdojo: 'DefectDojo',
+    jira: 'Jira',
+    'azure-devops': 'Azure DevOps Boards',
+    github: 'GitHub Issues',
+  };
+  const TICKET_SOURCES = {
+    servicenow: {
+      label: 'ServiceNow AVITs',
+      placeholder: 'AVIT000000095938462, AVIT000000095938463 — commas, spaces, or one per line',
+      note: 'Only AVITs in the AVR CodeSecurity view are triaged (SAST, SCA, or Secrets); other views are skipped. Each AVIT is fetched from ServiceNow and triaged in one report. Configure ServiceNow access in Settings.',
+    },
+    defectdojo: {
+      label: 'DefectDojo findings',
+      placeholder: '123, DOJO-124 — commas, spaces, or one per line',
+      note: 'Each finding is fetched from DefectDojo with the connection saved in Settings, with its test and engagement, and triaged in one report.',
+    },
+    jira: {
+      label: 'Jira tickets',
+      placeholder: 'SEC-123, SEC-124 — commas, spaces, or one per line',
+      note: 'Each ticket is fetched from Jira with the connection saved in Settings and triaged in one report.',
+    },
+    'azure-devops': {
+      label: 'Azure DevOps work items',
+      placeholder: '123, 124 — commas, spaces, or one per line',
+      note: 'Each work item is fetched from Azure DevOps Boards with the connection saved in Settings and triaged in one report.',
+    },
+    github: {
+      label: 'GitHub Issues',
+      placeholder: '#42, #43 — commas, spaces, or one per line',
+      note: 'Each issue is fetched from GitHub Issues with the connection saved in Settings and triaged in one report.',
+    },
+  };
   const DAYBREAK_MODELS = {
     daybreak: 'gpt-6-sol',
     'daybreak-bedrock': 'openai.gpt-daybreak-blue-5.6-sol',
@@ -174,7 +241,7 @@
     lmstudioUrl: 'http://localhost:1234/v1',
     snowInstance: '',
   };
-  const FP_REVIEWER = 'appsec-fp-reviewer';
+  const FINDINGS_REVIEWER = 'appsec-findings-reviewer';
   function modelPreferences(value) {
     const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     const models = { ...DEFAULTS.models };
@@ -222,6 +289,8 @@
     ws: null,
     // A ServiceNow review set start between its submit and its run_avit_batch (startAvitBatch).
     avitStarting: false,
+    // The issue trackers (TICKET_TRACKERS ids) whose Settings hold their connection, read by loadTicketTrackers.
+    ticketTrackers: [],
     preferences: {
       ...DEFAULTS,
       ...modelPreferences(saved),
@@ -303,6 +372,11 @@
   }
   function agentById(id) {
     return state.agents.find(agent => agent.id === id);
+  }
+  /** The current id for a retired agent id (the server's AGENT_ALIASES, from /api/config); else the id. */
+  function canonicalAgentId(id) {
+    const aliases = state.config.agentAliases;
+    return aliases && typeof id === 'string' && Object.hasOwn(aliases, id) ? aliases[id] : id;
   }
   function repoName(repoPath) {
     return repoPath.split(/[\\/]/).findLast(Boolean) || repoPath;
@@ -423,7 +497,11 @@
             choosePipeline([...preset.agents], preset.id);
             if (preset.id === 'triage' && !state.attachment)
               toast(
-                'Attach scanner findings, enter ServiceNow AVITs, or specify a findings path in the review scope.',
+                'Attach scanner findings, enter ticket IDs from a configured issue tracker, or specify a findings path in the review scope.',
+              );
+            if (preset.id === 'runtime' && !state.attachment)
+              toast(
+                'No runtime evidence yet. Scan the app in Scan running app, then choose Review evidence with specialists to bring it here. Supporting docs or code added under Supporting documentation sharpen the review.',
               );
           },
         );
@@ -438,6 +516,8 @@
         node.append(top, el('h3', '', preset.title), el('p', '', preset.description), meta);
         return node;
       }),
+      // The custom-workflow builder and the saved custom workflows (workbench-custom-workflows.js).
+      ...customWorkflowCards(),
     );
   }
   function renderPipeline() {
@@ -598,7 +678,8 @@
     $('pipeline-concurrency').disabled =
       state.running || $('pipeline-execution-mode').value === 'sequential';
     $('avit-list').disabled = state.running;
-    $('avit-section').hidden = !state.pipeline.includes(FP_REVIEWER);
+    $('ticket-source').disabled = state.running;
+    $('avit-section').hidden = !state.pipeline.includes(FINDINGS_REVIEWER);
     $('remove-attachment').disabled = state.running;
     $('choose-repo').disabled = state.running;
     $('settings-button').disabled = state.running;
@@ -1994,6 +2075,15 @@
           event.missing.length || event.excluded?.length ? 'error' : 'success',
         );
         break;
+      case 'ticket_fetch':
+        log(`Fetching ${event.count} ticket${event.count === 1 ? '' : 's'} from ${event.label}…`);
+        break;
+      case 'ticket_loaded':
+        log(
+          `${event.label} returned ${event.retrieved} ticket${event.retrieved === 1 ? '' : 's'}`,
+          'success',
+        );
+        break;
       case 'pipeline_start':
         if (state.run) state.run.started = true;
         log(
@@ -2177,6 +2267,66 @@
       );
     return [...new Set(tokens)];
   }
+  /** The chosen issue tracker: a configured TICKET_TRACKERS id, or null when none is configured. */
+  function ticketSource() {
+    const value = $('ticket-source').value;
+    return state.ticketTrackers.includes(value) ? value : (state.ticketTrackers[0] ?? null);
+  }
+  /** Labels the ticket list for the chosen tracker; with none configured, a link to Settings instead. */
+  function showTicketSource() {
+    const tracker = ticketSource();
+    $('ticket-source-empty').hidden = !!tracker;
+    for (const id of [
+      'ticket-source-label',
+      'ticket-source',
+      'avit-list-label',
+      'avit-list',
+      'avit-note',
+    ])
+      $(id).hidden = !tracker;
+    if (!tracker) return;
+    const source = TICKET_SOURCES[tracker];
+    $('avit-label').textContent = source.label;
+    $('avit-list').placeholder = source.placeholder;
+    $('avit-note').textContent = source.note;
+  }
+  /** Each configured tracker in TICKET_TRACKERS order; the choice stays while it is listed. */
+  function renderTicketSources() {
+    const chosen = ticketSource();
+    $('ticket-source').replaceChildren(
+      ...state.ticketTrackers.map(id => {
+        const option = el('option', '', TICKET_TRACKERS[id]);
+        option.value = id;
+        return option;
+      }),
+    );
+    $('ticket-source').value = chosen ?? '';
+    showTicketSource();
+  }
+  /** Whether a tracker's connection is saved; a settings read that fails leaves it out. */
+  function trackerConfigured(id) {
+    if (id === 'servicenow') return servicenowReady();
+    if (id === 'defectdojo')
+      return request('/api/scanners/dojo/settings').then(
+        config => !!config?.url && config?.hasToken === true,
+        () => false,
+      );
+    return request(`/api/issue-trackers/${id}/settings`).then(
+      config => config?.hasToken === true,
+      () => false,
+    );
+  }
+  /** Lists only the trackers whose Settings hold their connection. */
+  async function loadTicketTrackers() {
+    const ids = Object.keys(TICKET_TRACKERS);
+    const configured = await Promise.all(ids.map(trackerConfigured));
+    state.ticketTrackers = ids.filter((id, index) => configured[index]);
+    renderTicketSources();
+  }
+  /** The empty-list note's link: the tracker connections start at ServiceNow in Settings. */
+  function openTrackerSettings() {
+    showSettingsSection('servicenow');
+  }
   /** Semgrep is checked live, so installing it and retrying works without restarting the Workbench. */
   async function requireSemgrep() {
     if (!state.pipeline.some(id => (state.config.semgrepAgents || []).includes(id))) return true;
@@ -2200,17 +2350,29 @@
     }
     if (!$('pipeline-concurrency').reportValidity()) return;
     let avits = [];
-    if (state.pipeline.includes(FP_REVIEWER)) {
-      try {
-        avits = parseAvits($('avit-list').value);
-      } catch (error) {
-        toast(error.message, true);
-        $('avit-list').focus();
+    let tickets = null;
+    const tracker = ticketSource();
+    if (state.pipeline.includes(FINDINGS_REVIEWER) && tracker) {
+      // ServiceNow AVITs are checked here; other trackers' IDs by the runner (pipeline.cjs).
+      const { label } = TICKET_SOURCES[tracker];
+      let references = $('avit-list').value.trim();
+      if (tracker === 'servicenow') {
+        try {
+          avits = parseAvits(references);
+        } catch (error) {
+          toast(error.message, true);
+          $('avit-list').focus();
+          return;
+        }
+        references = avits.join(' ');
+      }
+      if (references && state.attachment) {
+        toast(`Use either an attached findings file or ${label} for one review, not both.`, true);
         return;
       }
-      if (avits.length && state.attachment) {
+      if (references && state.targets.length > 1) {
         toast(
-          'Use either an attached findings file or ServiceNow AVITs for one review, not both.',
+          `${label} name their own repositories. Review one repository and branch at a time with tickets.`,
           true,
         );
         return;
@@ -2223,13 +2385,7 @@
         );
         return;
       }
-    }
-    if (avits.length && state.targets.length > 1) {
-      toast(
-        'ServiceNow AVITs name their own repositories. Review one repository and branch at a time with AVITs.',
-        true,
-      );
-      return;
+      if (references && tracker !== 'servicenow') tickets = { tracker, references };
     }
     if (!modelReady()) {
       showSettings();
@@ -2260,14 +2416,15 @@
       return;
     }
     if (
-      state.pipeline.includes(FP_REVIEWER) &&
+      state.pipeline.includes(FINDINGS_REVIEWER) &&
       !state.attachment &&
       !avits.length &&
+      !tickets &&
       !$('target').value.trim() &&
-      state.pipeline[0] === FP_REVIEWER
+      state.pipeline[0] === FINDINGS_REVIEWER
     ) {
       toast(
-        'Attach findings, enter ServiceNow AVITs, or specify the findings location in your review scope.',
+        'Attach findings, enter ticket IDs from a configured issue tracker, or specify the findings location in your review scope.',
         true,
       );
       $('attach-findings').focus();
@@ -2315,6 +2472,7 @@
       groupName: sessionId => targetName(runTargets.find(target => target.id === sessionId)),
     };
     renderRunResults(state.run);
+    const dependencies = presetDependencies();
     const payload = {
       action: 'run_pipeline',
       sessionId: state.session.id,
@@ -2332,6 +2490,7 @@
       execution: {
         mode: $('pipeline-execution-mode').value,
         maxConcurrency: Number($('pipeline-concurrency').value),
+        ...(dependencies ? { dependencies } : {}),
       },
       ...orchestration,
       ...(avits.length
@@ -2344,6 +2503,7 @@
             },
           }
         : {}),
+      ...(tickets ? { tickets } : {}),
     };
     try {
       state.ws.send(JSON.stringify(payload));
@@ -2364,6 +2524,8 @@
     wireFalsePositiveActions();
     wireReportReader();
     wireInboundEvents();
+    wireTicketSources();
+    wireCustomWorkflows();
   }
   /** Navigation, toasts from other views, and closing dialogs. */
   function wireShell() {
@@ -2525,6 +2687,17 @@
       }
     });
     wireReviewSets();
+  }
+  /** The Workbench ticket source: ServiceNow or a configured tracker, re-read after Settings. */
+  function wireTicketSources() {
+    $('ticket-source').addEventListener('change', showTicketSource);
+    $('ticket-source-settings').addEventListener('click', openTrackerSettings);
+    let previous = state.view;
+    document.addEventListener('threatlint:view', event => {
+      // Tracker connections are saved in Settings (unified-workflows.js): read them on the way out.
+      if (previous === 'settings' && event.detail.view !== 'settings') void loadTicketTrackers();
+      previous = event.detail.view;
+    });
   }
   /** Handoffs and requests from other views, page exit and the open-repository shortcut. */
   function wireInboundEvents() {
@@ -2710,6 +2883,7 @@
         request('/api/config'),
       ]);
       await loadSavedServiceNow();
+      void loadTicketTrackers();
       const build = state.config.build;
       if (build) {
         const label = build.fingerprint === 'source' ? 'live' : build.commit;
@@ -2804,10 +2978,23 @@
     setAttachment,
     choosePipeline,
     publishContext,
-    FP_REVIEWER,
+    FINDINGS_REVIEWER,
     tuneSourceScanner,
     openFalsePositiveActions,
   });
+  const { customWorkflowCards, wireCustomWorkflows } =
+    window.ThreatlintWorkbenchCustomWorkflows.createCustomWorkflows(env, {
+      $,
+      state,
+      button,
+      toast,
+      preferencesStorage,
+      choosePipeline,
+      setTargets,
+      renderPresets,
+      canonicalAgentId,
+      MAX_TARGETS,
+    });
   const { beginReviewSet, handleReviewSetEvent, restoreReviewSets, wireReviewSets } =
     window.ThreatlintWorkbenchReviewSets.createReviewSets(env, {
       $,

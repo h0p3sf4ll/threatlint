@@ -55,7 +55,7 @@ describe('Feature: the interpreter stub reaches each call-time reader', () => {
     const store = createStore(directory);
     const sessionId = store.create(directory);
     const saved = await createReportWriter(store).save(
-      'appsec-fp-reviewer',
+      'appsec-findings-reviewer',
       '# Finding Review\n\nSynthetic.\n',
       sessionId,
     );

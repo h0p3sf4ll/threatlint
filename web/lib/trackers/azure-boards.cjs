@@ -9,6 +9,7 @@ const { HttpError } = require('../http.cjs');
 const {
   PAGE_SIZE,
   ORGANIZATION,
+  severityLabel,
   AZURE_HOSTS,
   azureAuthorization,
   text,
@@ -42,7 +43,7 @@ const azureBoardsAdapter = {
     fields: [
       { name: 'organization', label: 'Organization slug', required: true },
       { name: 'project', label: 'Project', required: true },
-      { name: 'issueType', label: 'Work item type', placeholder: 'Bug' },
+      { name: 'issueType', label: 'Work item type', required: true, placeholder: 'Bug' },
       { name: 'closeState', label: 'Closed state', placeholder: 'Closed' },
     ],
   },
@@ -59,7 +60,7 @@ const azureBoardsAdapter = {
     'reviewReference',
   ],
   // Re-checks only the organization, although scopeFields lists the project too: the project is bound into a
-  // token saved by this build (TOKEN_BINDING_FIELDS in ../integration-management.cjs), so an on-disk edit of it
+  // token saved by this build (SECRET_BINDING in ../integration-management.cjs), so an on-disk edit of it
   // makes that token unreadable and the load fails (a ciphertext saved before binding still decrypts for any row
   // until the owner decides on a one-way key migration); requests encode the project with segment() or quote it
   // with wiqlString().
@@ -69,7 +70,6 @@ const azureBoardsAdapter = {
   },
   // The organization slug is checked by the facade for every provider that has one.
   validate(value) {
-    value.issueType ||= 'Bug';
     value.closeState ||= 'Closed';
   },
   url: (connection, suffix) => 'https://dev.azure.com/' + segment(connection.organization) + suffix,
@@ -103,7 +103,7 @@ const azureBoardsAdapter = {
       issueType: text(fields['System.WorkItemType'], 200),
     };
   },
-  createRequest: (connection, title, body) => ({
+  createRequest: (connection, title, body, severity) => ({
     suffix: `/${segment(connection.project)}/_apis/wit/workitems/$${segment(connection.issueType)}?api-version=7.1`,
     options: {
       method: 'POST',
@@ -115,7 +115,11 @@ const azureBoardsAdapter = {
           path: '/fields/System.Description',
           value: `<pre>${escapeHtml(body)}</pre>`,
         },
-        { op: 'add', path: '/fields/System.Tags', value: 'ThreatLint' },
+        {
+          op: 'add',
+          path: '/fields/System.Tags',
+          value: ['ThreatLint', severityLabel(severity, '-')].filter(Boolean).join('; '),
+        },
       ],
     },
   }),

@@ -1890,7 +1890,7 @@ function scanImportPage(table = [], globals = {}) {
   return { document, node, requests, post, steps };
 }
 
-const review = { id: 'rep-1', agentId: 'appsec-fp-reviewer', title: 'Finding Review · api' };
+const review = { id: 'rep-1', agentId: 'appsec-findings-reviewer', title: 'Finding Review · api' };
 const attachReview = (page, detail) =>
   page.document.dispatchEvent(new DetailEvent('threatlint:attach-review-servicenow', { detail }));
 

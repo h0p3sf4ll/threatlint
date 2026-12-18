@@ -58,7 +58,7 @@ const { browserLaunchOptions } = require('./helpers/browser.cjs');
       'Trivy',
       'SonarQube',
       'SQL injection',
-      'Find all 25 agents',
+      'Find all 26 agents',
       'React2Shell',
     ])
       assert.match(await page.locator('main').innerText(), new RegExp(text));

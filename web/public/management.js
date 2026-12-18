@@ -49,7 +49,7 @@
         },
         { name: 'username', label: 'Account email', type: 'email', required: true },
         { name: 'project', label: 'Project key', required: true, placeholder: 'SEC' },
-        { name: 'issueType', label: 'Issue type', placeholder: 'Task' },
+        { name: 'issueType', label: 'Issue type', required: true, placeholder: 'Task' },
         {
           name: 'closeTransitionId',
           label: 'False-positive close transition ID',
@@ -71,7 +71,7 @@
       fields: [
         { name: 'organization', label: 'Organization', required: true },
         { name: 'project', label: 'Project', required: true },
-        { name: 'issueType', label: 'Work item type', placeholder: 'Bug' },
+        { name: 'issueType', label: 'Work item type', required: true, placeholder: 'Bug' },
         { name: 'closeState', label: 'False-positive closed state', placeholder: 'Closed' },
       ],
       secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
@@ -289,6 +289,26 @@
         },
       ],
       secrets: [{ name: 'token', label: 'HTTP access token', format: 'token' }],
+    },
+    {
+      id: 'defectdojo',
+      label: 'DefectDojo',
+      kind: 'tracker',
+      fields: [
+        {
+          name: 'baseUrl',
+          label: 'DefectDojo URL',
+          type: 'url',
+          required: true,
+          placeholder: 'https://defectdojo.example.test',
+        },
+        {
+          name: 'test',
+          label: 'Test ID',
+          required: true,
+          placeholder: 'Test new findings go into',
+        },
+      ],
     },
   ];
   function button(label, action, cls = 'button secondary small-button') {
@@ -666,7 +686,9 @@
           typeof source.id === 'string' &&
           typeof source.name === 'string' &&
           source.kind === 'tracker' &&
-          ['jira', 'azure-boards', 'github-issues', 'servicenow-avit'].includes(source.provider),
+          ['jira', 'azure-boards', 'github-issues', 'defectdojo', 'servicenow-avit'].includes(
+            source.provider,
+          ),
       );
       if (new Set(sources.map(source => source.id)).size !== sources.length)
         throw new Error('Connected issue sources could not be verified. Try refreshing sources.');
@@ -850,6 +872,7 @@
     $,
     state,
     api,
+    node,
     option,
     toast,
     can,
@@ -1234,6 +1257,10 @@
   document.addEventListener('threatlint:ticket-create', async event => {
     await loadConnections();
     await openTicket('create', event.detail);
+  });
+  document.addEventListener('threatlint:ticket-push', async event => {
+    await loadConnections();
+    await openTicket('push', event.detail);
   });
   document.addEventListener('threatlint:integration-status', event =>
     integrationStatus(event.detail),

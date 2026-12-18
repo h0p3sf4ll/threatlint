@@ -24,7 +24,7 @@ const EXPECTED_ROUTES = {
   'cicd-audit': 'appsec-cicd-auditor',
   'api-security-review': 'appsec-api-security-reviewer',
   'auth-review': 'appsec-auth-reviewer',
-  'fp-review': 'appsec-fp-reviewer',
+  'fp-review': 'appsec-findings-reviewer',
   'compliance-check': 'appsec-compliance-checker',
   'attack-tree': 'appsec-attack-tree',
   'red-team': 'appsec-red-team',
@@ -41,6 +41,7 @@ const EXPECTED_ROUTES = {
   'detect-xshell': 'appsec-xshell-detector',
   'chain-findings': 'appsec-chain-analyst',
   'architecture-review': 'appsec-architecture-reviewer',
+  'vulnerability-scan': 'appsec-vulnerability-scanner',
 };
 const EXPECTED_COMMANDS = Object.keys(EXPECTED_ROUTES);
 const botSrc = fs.readFileSync(BOT_FILE, 'utf8');

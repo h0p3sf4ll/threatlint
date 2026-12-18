@@ -1454,7 +1454,7 @@ describe('Feature: a write-back that cannot be loaded refuses every post with th
         (async () => {
           const { instance, post } = await started();
           const sessionId = instance.store.create(path.join(storage, 'repo'));
-          const saved = await instance.generateReport('appsec-fp-reviewer', ${JSON.stringify(report)}, sessionId);
+          const saved = await instance.generateReport('appsec-findings-reviewer', ${JSON.stringify(report)}, sessionId);
           const answer = await post('/api/servicenow/close-false-positive', {
             reportId: saved.id,
             findingId: 'FR-001',

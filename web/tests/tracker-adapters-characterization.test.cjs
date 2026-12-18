@@ -29,6 +29,7 @@ const RAW = Object.freeze({
     username: 'security@example.test',
     project: 'SEC',
     closeTransitionId: '31',
+    issueType: 'Task',
     token: 'jira-token',
   },
   'azure-boards': {
@@ -37,6 +38,7 @@ const RAW = Object.freeze({
     name: 'Azure security',
     organization: 'example',
     project: 'Web App',
+    issueType: 'Bug',
     token: 'azure-token',
   },
   'github-issues': {
@@ -54,6 +56,14 @@ const RAW = Object.freeze({
     organization: 'example',
     token: 'azure-scm-token',
   },
+  defectdojo: {
+    provider: 'defectdojo',
+    kind: 'tracker',
+    name: 'DefectDojo security',
+    baseUrl: 'https://defectdojo.example.test',
+    test: '42',
+    token: 'dojo-token',
+  },
 });
 const SERVICENOW = Object.freeze({
   id: 'servicenow-avit-fixture',
@@ -63,7 +73,14 @@ const SERVICENOW = Object.freeze({
   instance: 'https://example.service-now.com',
 });
 const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
+const URL_MESSAGE = 'Use the HTTPS DefectDojo URL, e.g. https://defectdojo.example.test';
 const connectionFor = provider => trackers.validateConnection(RAW[provider]);
+/**
+ * DefectDojo is a server a user typed, so the transport looks its host up before any request, also behind an
+ * injected fetch; this lookup answers a public address, so nothing here reaches DNS. A fixed provider host
+ * never uses it.
+ */
+const lookup = async () => [{ address: '140.82.112.4', family: 4 }];
 
 const GOLDEN_PROVIDERS = [
   {
@@ -89,7 +106,7 @@ const GOLDEN_PROVIDERS = [
       },
       { name: 'username', label: 'Account email', required: true },
       { name: 'project', label: 'Project key', required: true },
-      { name: 'issueType', label: 'Issue type', placeholder: 'Task' },
+      { name: 'issueType', label: 'Issue type', required: true, placeholder: 'Task' },
       {
         name: 'closeTransitionId',
         label: 'False-positive close transition ID',
@@ -111,7 +128,7 @@ const GOLDEN_PROVIDERS = [
     fields: [
       { name: 'organization', label: 'Organization slug', required: true },
       { name: 'project', label: 'Project', required: true },
-      { name: 'issueType', label: 'Work item type', placeholder: 'Bug' },
+      { name: 'issueType', label: 'Work item type', required: true, placeholder: 'Bug' },
       { name: 'closeState', label: 'Closed state', placeholder: 'Closed' },
     ],
     secrets: [{ name: 'token', label: 'API token', format: 'token' }],
@@ -339,6 +356,21 @@ const GOLDEN_PROVIDERS = [
     ],
     secrets: [{ name: 'token', label: 'HTTP access token', format: 'token' }],
   },
+  {
+    id: 'defectdojo',
+    label: 'DefectDojo',
+    kind: 'tracker',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'DefectDojo URL',
+        type: 'url',
+        required: true,
+        placeholder: 'https://defectdojo.example.test',
+      },
+      { name: 'test', label: 'Test ID', required: true, placeholder: 'Test new findings go into' },
+    ],
+  },
 ];
 
 async function routes(t) {
@@ -349,7 +381,7 @@ async function routes(t) {
   const management = registerManagementRoutes(app, {
     directory,
     serviceNowSource: async () => ({ available: false }),
-    integrations: { fetchImpl: provider.fetchImpl },
+    integrations: { fetchImpl: provider.fetchImpl, lookup },
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -423,12 +455,65 @@ describe('Feature: Tracker connection validation order and defaults', () => {
     );
   });
 
-  it('Scenario: Given Jira and Azure Boards connections without a type, when validated, then Jira defaults to Task and Azure to Bug and Closed', () => {
+  for (const [provider, label] of [
+    ['jira', 'Issue type'],
+    ['azure-boards', 'Work item type'],
+  ])
+    it(`Scenario: Given a ${provider} connection without a type, when validated, then it is refused with Enter a valid ${label} and no type is chosen for the user`, () => {
+      for (const issueType of [undefined, '', '   '])
+        assert.throws(() => trackers.validateConnection({ ...RAW[provider], issueType }), {
+          status: 400,
+          message: `Enter a valid ${label}`,
+        });
+    });
+
+  it('Scenario: Given Jira and Azure Boards connections with a type, when validated, then the type is kept and Azure closes to Closed by default', () => {
     const { closeTransitionId, ...jira } = RAW.jira;
-    assert.equal(trackers.validateConnection(jira).issueType, 'Task');
+    assert.equal(trackers.validateConnection({ ...jira, issueType: 'Bug' }).issueType, 'Bug');
     const azure = trackers.validateConnection(RAW['azure-boards']);
     assert.equal(azure.issueType, 'Bug');
     assert.equal(azure.closeState, 'Closed');
+  });
+
+  it('Scenario: Given a Jira row saved before the type was required (with the Task default it was saved with), when the store loads it, then it is used and edited with its saved type', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tracker-legacy-type-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const first = createManagementStore(directory);
+    const saved = first.upsert(RAW.jira);
+    first.save();
+    const store = createManagementStore(directory);
+    const loaded = store.connection(saved.id);
+    assert.equal(loaded.issueType, 'Task');
+    assert.deepEqual(trackers.pullFilters(loaded, {}), { state: 'all', issueType: 'Task' });
+    const edited = store.upsert({ ...store.listConnections()[0], name: 'Renamed', token: '' });
+    assert.deepEqual([edited.name, edited.issueType], ['Renamed', 'Task']);
+  });
+
+  it('Scenario: Given a DefectDojo connection, when validated, then a pasted API URL is trimmed to its base and the test must be numeric', () => {
+    assert.equal(
+      trackers.validateConnection({
+        ...RAW.defectdojo,
+        baseUrl: 'https://defectdojo.example.test:8443/dojo/api/v2/findings/',
+      }).baseUrl,
+      'https://defectdojo.example.test:8443/dojo',
+    );
+    for (const [change, message] of [
+      [{ test: 'DOJO-4' }, 'Use the numeric DefectDojo test ID'],
+      [{ test: '' }, 'Enter a valid Test ID'],
+      [{ baseUrl: 'http://defectdojo.example.test' }, URL_MESSAGE],
+      [{ baseUrl: 'https://user:pass@defectdojo.example.test' }, URL_MESSAGE],
+      [{ baseUrl: 'ftp://defectdojo.example.test' }, URL_MESSAGE],
+      [{ baseUrl: 'https://defectdojo.example.test/?next=x' }, URL_MESSAGE],
+      [{ baseUrl: 'https://example.atlassian.net' }, URL_MESSAGE],
+      [{ baseUrl: 'https://api.github.com' }, URL_MESSAGE],
+      [{ baseUrl: 'https://dev.azure.com' }, URL_MESSAGE],
+      [{ baseUrl: 'https://example.service-now.com' }, URL_MESSAGE],
+      [{ baseUrl: 'not a url' }, 'Enter the HTTPS DefectDojo URL'],
+    ])
+      assert.throws(() => trackers.validateConnection({ ...RAW.defectdojo, ...change }), {
+        status: 400,
+        message,
+      });
   });
 });
 
@@ -476,13 +561,24 @@ describe('Feature: Probe request shape per provider', () => {
         Authorization: basic(':azure-scm-token'),
       },
     },
+    defectdojo: {
+      url: 'https://defectdojo.example.test/api/v2/tests/42/',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ThreatLint',
+        Authorization: 'Token dojo-token',
+      },
+    },
   };
   for (const [provider, shape] of Object.entries(expected)) {
     it(`Scenario: Given a ${provider} connection, when testConnection runs, then one GET goes to its probe URL with exactly the pinned headers and no Content-Type`, async () => {
       const { fetchImpl, calls } = recorder(() => Response.json({}));
-      assert.deepEqual(await trackers.testConnection(connectionFor(provider), { fetchImpl }), {
-        ok: true,
-      });
+      assert.deepEqual(
+        await trackers.testConnection(connectionFor(provider), { fetchImpl, lookup }),
+        {
+          ok: true,
+        },
+      );
       assert.equal(calls.length, 1);
       const [{ url, options }] = calls;
       assert.equal(url, shape.url);
@@ -496,7 +592,7 @@ describe('Feature: Probe request shape per provider', () => {
 
   it('Scenario: Given the ServiceNow AVR source, when testConnection runs, then it is refused with 409 before any request', async () => {
     const { fetchImpl, calls } = recorder();
-    await assert.rejects(trackers.testConnection(SERVICENOW, { fetchImpl }), {
+    await assert.rejects(trackers.testConnection(SERVICENOW, { fetchImpl, lookup }), {
       status: 409,
       message: 'Check the current profile’s ServiceNow connection in Settings',
     });
@@ -517,11 +613,12 @@ describe('Feature: Ticket read URL per provider', () => {
       '9',
       'https://dev.azure.com/example/Web%20App/_apis/wit/workitems/9?api-version=7.1',
     ],
+    ['defectdojo', 'DOJO-12', 'https://defectdojo.example.test/api/v2/findings/12/'],
   ];
   for (const [provider, id, url] of cases) {
     it(`Scenario: Given a ${provider} connection, when getIssue runs, then it reads ${url}`, async () => {
       const { fetchImpl, calls } = recorder();
-      await assert.rejects(trackers.getIssue(connectionFor(provider), id, { fetchImpl }), {
+      await assert.rejects(trackers.getIssue(connectionFor(provider), id, { fetchImpl, lookup }), {
         status: 502,
       });
       assert.deepEqual(
@@ -544,6 +641,10 @@ describe('Feature: Closure proof reference per provider', () => {
     );
     assert.equal(reviewReference(connectionFor('github-issues'), '7'), 'example/application#7');
     assert.equal(reviewReference(connectionFor('azure-boards'), '9'), 'example/Web App#9');
+    assert.equal(
+      reviewReference(connectionFor('defectdojo'), 'DOJO-12'),
+      'https://defectdojo.example.test/finding/12',
+    );
   });
 
   it('Scenario: Given an unknown provider, when reviewReference runs, then it is refused instead of returning an undefined closure proof', () => {
@@ -571,8 +672,12 @@ describe('Feature: Pull filters per provider', () => {
 });
 
 describe('Feature: Create reads the new id and records it before readback', () => {
+  // severity: what a HIGH finding is labelled with in the create request; plain: an UNSPECIFIED one.
   const cases = {
     jira: {
+      severity: body => body.fields.labels,
+      high: ['threatlint', 'severity-high'],
+      plain: ['threatlint'],
       created: { key: 'SEC-4' },
       row: {
         key: 'SEC-4',
@@ -581,11 +686,17 @@ describe('Feature: Create reads the new id and records it before readback', () =
       id: 'SEC-4',
     },
     'github-issues': {
+      severity: body => body.labels,
+      high: ['threatlint', 'severity:high'],
+      plain: ['threatlint'],
       created: { number: 7 },
       row: { number: 7, title: 'A finding', state: 'open', body: '' },
       id: '7',
     },
     'azure-boards': {
+      severity: body => body.find(item => item.path === '/fields/System.Tags').value,
+      high: 'ThreatLint; severity-high',
+      plain: 'ThreatLint',
       created: { id: 9 },
       row: {
         id: 9,
@@ -598,24 +709,69 @@ describe('Feature: Create reads the new id and records it before readback', () =
       },
       id: '9',
     },
+    // DefectDojo reads its test's type first: found_by is required and is that type.
+    defectdojo: {
+      before: ['GET'],
+      test: { id: 42, test_type: 3 },
+      severity: body => [body.severity, body.numerical_severity, body.found_by, body.test],
+      high: ['High', 'S1', [3], 42],
+      plain: ['Info', 'S4', [3], 42],
+      created: { id: 12 },
+      row: { id: 12, test: 42, title: 'A finding', active: true, description: 'Evidence' },
+      id: 'DOJO-12',
+    },
   };
   for (const [provider, fixture] of Object.entries(cases)) {
-    it(`Scenario: Given a ${provider} create answered with its id field, when createIssue runs, then onCreated receives ${fixture.id} before the readback request`, async () => {
-      const events = [];
-      const { fetchImpl, calls } = recorder((_url, options) => {
-        events.push(options.method);
-        return Response.json(options.method === 'POST' ? fixture.created : fixture.row);
+    for (const [severity, expected] of [
+      ['HIGH', fixture.high],
+      ['UNSPECIFIED', fixture.plain],
+    ])
+      it(`Scenario: Given a ${provider} create of a ${severity} finding answered with its id field, when createIssue runs, then the request carries ${JSON.stringify(expected)} and onCreated receives ${fixture.id} before the readback request`, async () => {
+        const events = [];
+        const { fetchImpl, calls } = recorder((url, options) => {
+          events.push(options.method);
+          if (options.method === 'POST') return Response.json(fixture.created);
+          return Response.json(url.includes('/tests/') ? fixture.test : fixture.row);
+        });
+        const issue = await trackers.createIssue(
+          connectionFor(provider),
+          { title: 'A finding', body: 'Evidence', severity: severity.toLowerCase() },
+          { fetchImpl, lookup, onCreated: id => events.push('created:' + id) },
+        );
+        assert.deepEqual(events, [
+          ...(fixture.before || []),
+          'POST',
+          'created:' + fixture.id,
+          'GET',
+        ]);
+        assert.equal(issue.externalId, fixture.id);
+        assert.equal(calls.length, events.length - 1);
+        const post = calls.find(call => call.options.method === 'POST');
+        assert.deepEqual(fixture.severity(JSON.parse(post.options.body)), expected);
       });
-      const issue = await trackers.createIssue(
-        connectionFor(provider),
-        { title: 'A finding', body: 'Evidence' },
-        { fetchImpl, onCreated: id => events.push('created:' + id) },
-      );
-      assert.deepEqual(events, ['POST', 'created:' + fixture.id, 'GET']);
-      assert.equal(issue.externalId, fixture.id);
-      assert.equal(calls.length, 2);
-    });
   }
+
+  it('Scenario: Given a DefectDojo test whose type cannot be read, when createIssue runs, then nothing is posted and the error is safe to retry', async () => {
+    for (const answer of [
+      () => new Response('{}', { status: 404 }),
+      () => Response.json({ id: 42 }),
+      () => Response.json({ id: 43, test_type: 3 }),
+    ]) {
+      const { fetchImpl, calls } = recorder(answer);
+      await assert.rejects(
+        trackers.createIssue(
+          connectionFor('defectdojo'),
+          { title: 'T', body: 'B' },
+          { fetchImpl, lookup },
+        ),
+        error => error.safeToRetry === true,
+      );
+      assert.deepEqual(
+        calls.map(call => call.options.method),
+        ['GET'],
+      );
+    }
+  });
 });
 
 describe('Feature: Per-provider identity and scope checks as they are today', () => {
@@ -623,7 +779,10 @@ describe('Feature: Per-provider identity and scope checks as they are today', ()
     const { fetchImpl } = recorder(() =>
       Response.json({ number: 7, title: 'A finding', state: 'open', body: '' }),
     );
-    const issue = await trackers.getIssue(connectionFor('github-issues'), '7', { fetchImpl });
+    const issue = await trackers.getIssue(connectionFor('github-issues'), '7', {
+      fetchImpl,
+      lookup,
+    });
     assert.equal(issue.externalId, '7');
   });
 
@@ -638,13 +797,13 @@ describe('Feature: Per-provider identity and scope checks as they are today', ()
         },
       }),
     );
-    const issue = await trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl });
+    const issue = await trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl, lookup });
     assert.equal(issue.issueType, 'Epic');
   });
 
   it('Scenario: Defect, pinned as it is today: Given a Jira answer with a key from another project, when getIssue runs, then it is refused with 400, not 502', async () => {
     const { fetchImpl } = recorder(() => Response.json({ key: 'OTHER-4', fields: {} }));
-    await assert.rejects(trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl }), {
+    await assert.rejects(trackers.getIssue(connectionFor('jira'), 'SEC-4', { fetchImpl, lookup }), {
       status: 400,
       message: 'Use Jira issue keys in this connection’s project',
     });
@@ -690,7 +849,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     it(`Scenario: Given a ${label} provider carrying a token, when any tracker operation runs, then it is refused with 400 and the spy fetch is never called`, async () => {
       const { fetchImpl, calls } = recorder();
       for (const [name, run] of Object.entries(operations))
-        await assert.rejects(run(connection, { fetchImpl }), REFUSED, name);
+        await assert.rejects(run(connection, { fetchImpl, lookup }), REFUSED, name);
       assert.equal(calls.length, 0);
     });
 
@@ -701,7 +860,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       for (const [name, run] of Object.entries(operations)) {
         if (name === 'testConnection') continue;
         await assert.rejects(
-          run(connection, { fetchImpl }),
+          run(connection, { fetchImpl, lookup }),
           name === 'reviewReference'
             ? REFUSED
             : { status: 400, message: 'Choose a supported issue source' },
@@ -717,7 +876,10 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     const { fetchImpl, calls } = recorder();
     for (const organization of ['https://evil.example', 'not a slug', undefined])
       await assert.rejects(
-        trackers.getIssue({ ...connectionFor('azure-devops'), organization }, '5', { fetchImpl }),
+        trackers.getIssue({ ...connectionFor('azure-devops'), organization }, '5', {
+          fetchImpl,
+          lookup,
+        }),
         { status: 400, message: 'Choose a supported issue source' },
         String(organization),
       );
@@ -725,7 +887,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     await assert.rejects(
       trackers.testConnection(
         { ...connectionFor('azure-devops'), organization: 'https://evil.example' },
-        { fetchImpl },
+        { fetchImpl, lookup },
       ),
       { status: 400, message: 'Use an organization slug, not a URL' },
     );
@@ -735,7 +897,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
   it('Scenario: Given a jira connection whose kind is scm, when testConnection runs, then it is refused before its Basic credential is sent', async () => {
     const { fetchImpl, calls } = recorder(() => Response.json({}));
     await assert.rejects(
-      trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl }),
+      trackers.testConnection({ ...connectionFor('jira'), kind: 'scm' }, { fetchImpl, lookup }),
       REFUSED,
     );
     assert.equal(calls.length, 0);
@@ -744,7 +906,7 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
   it('Scenario: Given a saved row whose provider is not a string, when testConnection runs, then no request is made and the caller gets 400 instead of the generic 502', async () => {
     const { fetchImpl, calls } = recorder();
     await assert.rejects(
-      trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl }),
+      trackers.testConnection({ ...unknown, provider: 7 }, { fetchImpl, lookup }),
       REFUSED,
     );
     assert.equal(calls.length, 0);
@@ -763,10 +925,10 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
       status: 400,
       message: 'Use a Jira Cloud site origin such as https://company.atlassian.net',
     };
-    await assert.rejects(trackers.testConnection(connection, { fetchImpl }), refused);
-    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl }), refused);
+    await assert.rejects(trackers.testConnection(connection, { fetchImpl, lookup }), refused);
+    await assert.rejects(trackers.getIssue(connection, 'SEC-4', { fetchImpl, lookup }), refused);
     await assert.rejects(
-      trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl }),
+      trackers.createIssue(connection, { title: 'T', body: 'B' }, { fetchImpl, lookup }),
       refused,
     );
     assert.equal(calls.length, 0);
@@ -792,18 +954,26 @@ describe('Feature: Unknown, misspelled, mismatched or tampered tracker connectio
     ['github-issues', { repository: undefined }, 'Use owner/repository for GitHub Issues'],
     ['azure-boards', { organization: 'evil.example' }, 'Use an organization slug, not a URL'],
     ['azure-devops', { organization: 'evil.example/x' }, 'Use an organization slug, not a URL'],
+    ['defectdojo', { baseUrl: 'https://evil.example/' }, URL_MESSAGE],
+    ['defectdojo', { baseUrl: 'http://defectdojo.example.test' }, URL_MESSAGE],
+    ['defectdojo', { baseUrl: 'https://user:pass@defectdojo.example.test' }, URL_MESSAGE],
+    ['defectdojo', { baseUrl: 'https://example.atlassian.net' }, URL_MESSAGE],
+    ['defectdojo', { baseUrl: undefined }, URL_MESSAGE],
+    ['defectdojo', { test: '42 OR 1' }, 'Use the numeric DefectDojo test ID'],
   ];
   for (const [provider, change, message] of tampered)
     it(`Scenario: Given a stored ${provider} row changed to ${JSON.stringify(change)}, when it is used, then the save-time rule refuses it before any request`, async () => {
       const { fetchImpl, calls } = recorder(() => Response.json({}));
       const connection = { ...connectionFor(provider), ...change };
-      await assert.rejects(trackers.testConnection(connection, { fetchImpl }), {
+      await assert.rejects(trackers.testConnection(connection, { fetchImpl, lookup }), {
         status: 400,
         message,
       });
       if (provider !== 'azure-devops') {
-        await assert.rejects(trackers.getIssue(connection, '5', { fetchImpl }), { status: 400 });
-        await assert.rejects(trackers.pullIssues(connection, { fetchImpl }), {
+        await assert.rejects(trackers.getIssue(connection, '5', { fetchImpl, lookup }), {
+          status: 400,
+        });
+        await assert.rejects(trackers.pullIssues(connection, { fetchImpl, lookup }), {
           status: 400,
           message,
         });
@@ -873,6 +1043,8 @@ describe('Feature: Destination lock for connections with ticket history', () => 
     ['github-issues', 'repository', 'example/other'],
     ['azure-boards', 'organization', 'other'],
     ['azure-boards', 'project', 'Other'],
+    ['defectdojo', 'baseUrl', 'https://other.example.test'],
+    ['defectdojo', 'test', '43'],
   ];
   for (const [provider, field, value] of moves) {
     it(`Scenario: Given a ${provider} connection with ticket history, when its ${field} changes, then the save is refused with 409`, () => {
@@ -906,13 +1078,16 @@ describe('Feature: Pull cursors are bound to the source scope', () => {
       repository: 'r',
       issueType: 't',
       closeState: 's',
+      test: 'd',
       username: 'not-in-scope',
     };
     const filters = { state: 'open', issueType: 't' };
     const [payload] = store.pullCursor(connection, filters, 5).split('.');
     const scope = require('node:crypto')
       .createHash('sha256')
-      .update(JSON.stringify(['c1', 'azure-boards', 'i', 'b', 'o', 'p', 'r', 't', 's', filters]))
+      .update(
+        JSON.stringify(['c1', 'azure-boards', 'i', 'b', 'o', 'p', 'r', 't', 's', 'd', filters]),
+      )
       .digest('hex');
     assert.deepEqual(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')), {
       version: 1,
@@ -929,6 +1104,7 @@ describe('Feature: Pull cursors are bound to the source scope', () => {
     'repository',
     'issueType',
     'closeState',
+    'test',
   ]) {
     it(`Scenario: Given a pull cursor, when the connection's ${field} changes, then the cursor is refused`, () => {
       const store = createManagementStore(null);

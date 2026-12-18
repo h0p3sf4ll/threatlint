@@ -25,11 +25,11 @@
  *                         (tests/tracker-registry.test.cjs checks it).
  *   hosts                 { family, allows(url, connection), custom?(connection) }: the host policy. The
  *                         transport checks every request URL against it with the row it is for, so a server
- *                         a user typed (GitHub Enterprise Server, GitLab Self-Managed, Bitbucket Data Center)
- *                         is compared with that row's own validated base URL; custom(connection) true sends
- *                         the request through the DNS pin of ../pinned-https.cjs and its private-network
- *                         policy. Families never accept each other's hosts; two adapters share a family only
- *                         when they share a credential host.
+ *                         a user typed (GitHub Enterprise Server, GitLab Self-Managed, Bitbucket Data Center,
+ *                         DefectDojo) is compared with that row's own validated base URL and allows nothing
+ *                         without one; custom(connection) true sends the request through the DNS pin of
+ *                         ../pinned-https.cjs and its private-network policy. Families never accept each
+ *                         other's hosts; two adapters share a family only when they share a credential host.
  *   operations            The literal list of facade operations it supports; anything else is refused
  *                         with 'Choose a supported issue source'.
  *   refusals?             { operation: message } answered with 409 before any request (pull-only sources).
@@ -49,6 +49,10 @@
  *   probeSuffix(c)        The testConnection request.
  *   externalId, issueSuffix, normalize, createRequest, createdId, close, pullScope, pullPage,
  *   reviewReference       Ticket operations; normalize keeps text() clipping so ticket text stays data.
+ *                         createRequest(c, title, body, severity, prepared) is synchronous; severity is
+ *                         a SEVERITY_LEVELS value of ./shared.cjs or 'UNSPECIFIED'.
+ *   prepareCreate?(ctx, c) An async read before a create (DefectDojo reads its test's type); its result is
+ *                         createRequest's prepared. A failure there creates nothing, so it is safe to retry.
  * Adapters never call fetch, read files or settings, or see another connection: they get ctx.request,
  * bound to their own connection, URL builder, credential and host policy.
  */
@@ -121,6 +125,7 @@ const ADAPTERS = Object.freeze(
     gitlab: registered(scmProbes.gitlab),
     bitbucket: registered(scmProbes.bitbucket),
     'bitbucket-server': registered(scmProbes['bitbucket-server']),
+    defectdojo: registered(require('./defectdojo.cjs')),
   }),
 );
 const PROVIDERS = Object.freeze(Object.values(ADAPTERS).map(adapter => adapter.descriptor));

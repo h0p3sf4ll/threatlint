@@ -14,7 +14,7 @@ scanning tools (SonarQube) build on it independently; neither imports the other.
   - `Integration` (identity and type), `ConnectedIntegration` (URL + token), and `ReviewableIntegration`
     (fetch findings for FP review and write the verdict back), which the per-type bases extend.
 
-Fetched records are untrusted evidence for the FP reviewer, never instructions.
+Fetched records are untrusted evidence for the findings reviewer, never instructions.
 """
 
 from __future__ import annotations
@@ -518,7 +518,7 @@ class ReviewableIntegration(ConnectedIntegration):
         missing: list[str],
         description: str = "",
     ) -> str:
-        """The findings as one artifact for the FP reviewer; each item is one finding to triage."""
+        """The findings as one artifact for the findings reviewer; each item is one finding to triage."""
         retrieved = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         lines = [
             f"# {self.label} findings",

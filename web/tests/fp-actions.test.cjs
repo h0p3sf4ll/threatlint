@@ -486,7 +486,7 @@ describe('False-positive action routes', () => {
         JSON.stringify({
           action: 'run_pipeline',
           sessionId,
-          agentIds: ['appsec-fp-reviewer'],
+          agentIds: ['appsec-findings-reviewer'],
           provider: 'lmstudio',
           model: 'test-fixture',
           target: 'findings in repo',

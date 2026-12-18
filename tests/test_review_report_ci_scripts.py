@@ -425,7 +425,7 @@ def test_given_an_architecture_review_when_its_cards_are_laid_out_then_each_grid
 
 
 FINDING_REVIEW = """# Finding Review: app
-**Reviewed by**: appsec-fp-reviewer
+**Reviewed by**: appsec-findings-reviewer
 
 #### [FR-001] — Search results echo the query
 
@@ -450,6 +450,17 @@ def test_given_a_long_original_finding_when_a_finding_review_card_is_laid_out_th
         "grid": ["Original finding", "Owner", "Effort"],
         "body": ["Finding and impact"],
     }
+
+
+def test_given_a_stored_report_naming_a_retired_agent_id_when_its_cover_is_drawn_then_it_keeps_the_current_agents_kind(
+    pdf, monkeypatch
+):
+    # The standalone script cannot import threatlint.skills, so it keeps each retired key itself.
+    monkeypatch.syspath_prepend(str(ROOT / "src"))
+    from threatlint.skills import AGENT_ALIASES
+
+    for retired, current in AGENT_ALIASES.items():
+        assert pdf.REVIEW_KINDS.get(retired, "") == pdf.REVIEW_KINDS.get(current, "")
 
 
 def test_given_a_card_fact_longer_than_the_limit_when_laid_out_then_it_starts_the_body(

@@ -80,6 +80,17 @@ function numericId(value) {
     throw new HttpError('Use positive issue or work item numbers');
   return id;
 }
+/**
+ * The Threatlint severity levels a created ticket is labelled with. The facade passes one of these, or
+ * 'UNSPECIFIED', to createRequest; severityLabel builds the adapter's label ('severity:high' for
+ * GitHub, 'severity-high' for Jira and Azure Boards) and returns null for UNSPECIFIED, which gets no label.
+ */
+const SEVERITY_LEVELS = Object.freeze(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
+function severityLabel(severity, separator) {
+  return SEVERITY_LEVELS.includes(severity)
+    ? `severity${separator}${severity.toLowerCase()}`
+    : null;
+}
 /** Every ticket adapter refuses a provider answer that is not an object before reading it. */
 function ticketRow(row) {
   if (!row || typeof row !== 'object')
@@ -148,6 +159,8 @@ module.exports = {
   ORGANIZATION,
   PATTERNS,
   PATTERN_MESSAGES,
+  SEVERITY_LEVELS,
+  severityLabel,
   GITHUB_HOSTS,
   GITHUB_HEADERS,
   AZURE_HOSTS,

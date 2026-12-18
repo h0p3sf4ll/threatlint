@@ -7,7 +7,7 @@ This file configures AI coding agents to perform evidence-based application secu
 ## Routing
 
 **Findings triage** — "false positive", "triage findings", "review scanner results", "semgrep tuning".
-→ Use `appsec-fp-reviewer` and the [professional findings protocol](src/threatlint/data/agents/appsec-fp-reviewer.md). Produce a **Finding Review** with binary TRUE POSITIVE / FALSE POSITIVE dispositions, proposed fixes, regression assertions, and a remediation roadmap. FALSE POSITIVE requires proof beyond reasonable doubt; otherwise retain TRUE POSITIVE with a conservative decision basis and actual evidence limits. The reviewer remains read-only. The authorized host workflow validates eligible FP rule tuning, saves local replacements for no-cloud reviews, or applies proven tuning during authorized tracker write-back; never silently skip tuning.
+→ Use `appsec-findings-reviewer` and the [professional findings protocol](src/threatlint/data/agents/appsec-findings-reviewer.md). Produce a **Finding Review** with binary TRUE POSITIVE / FALSE POSITIVE dispositions, proposed fixes, regression assertions, and a remediation roadmap. FALSE POSITIVE requires proof beyond reasonable doubt; otherwise retain TRUE POSITIVE with a conservative decision basis and actual evidence limits. The reviewer remains read-only. The authorized host workflow validates eligible FP rule tuning, saves local replacements for no-cloud reviews, or applies proven tuning during authorized tracker write-back; never silently skip tuning.
 
 **Threat modeling** — "threat-model", "analyze security risks", "review security posture", "discover threats".
 → Follow the [Threat Modeling](#threat-modeling) instructions below.
@@ -62,6 +62,9 @@ This file configures AI coding agents to perform evidence-based application secu
 
 **Finding chains** — "chain these findings", "attack chain", "combine findings", "what can an attacker do with all of these", "criticality uplift", "exploit chain".
 → Use `appsec-chain-analyst` and the [chain protocol](src/threatlint/data/agents/appsec-chain-analyst.md). Chain only supplied findings and cited repository facts, verify every link in source, rate a chain above its components only when every link is CONFIRMED or PLAUSIBLE, and name the weakest link. Never run exploits or contact live systems.
+
+**Vulnerability scan** — "vulnerability scan", "scan for vulnerabilities", "find vulnerabilities and secrets", "full security scan", "compensating controls", "inherent and residual risk".
+→ Use `appsec-vulnerability-scanner` and the [vulnerability scan protocol](src/threatlint/data/agents/appsec-vulnerability-scanner.md). Find code vulnerabilities and hardcoded secrets (including git history) in one pass, quote secrets only as masked values, rate each finding inherent and residual, and lower a rating only for a control verified on the same path. Report chains as their own VS findings, rated above their components only when every link is CONFIRMED or PLAUSIBLE; use supplied `DA-NNN` dependency findings as chain components, otherwise leave dependencies to `appsec-dependency-auditor`. Never test secrets, run exploits, or contact live systems.
 
 **No target given** — when a security task is requested with no specified component or scope.
 → Use the threat modeler with autonomous repository discovery. Do not ask for a target before beginning.
@@ -208,7 +211,7 @@ git remote get-url origin 2>/dev/null | sed 's/.*[:/]\([^/]*\)\(\.git\)\{0,1\}$/
 **Date**: YYYY-MM-DD
 **Input**: <path to SARIF file, Semgrep JSON, or threatlint report>
 **Findings reviewed**: N
-**Reviewed by**: appsec-fp-reviewer
+**Reviewed by**: appsec-findings-reviewer
 ```
 
 **Compliance check header:**
@@ -270,6 +273,16 @@ git remote get-url origin 2>/dev/null | sed 's/.*[:/]\([^/]*\)\(\.git\)\{0,1\}$/
 **Date**: YYYY-MM-DD
 **Inputs**: <reports, SARIF, scanner output>
 **Reviewed by**: appsec-chain-analyst
+```
+
+**Vulnerability scan header:**
+```
+# Vulnerability Scan: <scope>
+**Date**: YYYY-MM-DD
+**Scope**: <repository, paths, or services scanned>
+**Revision**: <branch and commit, or "working tree">
+**Dependency evidence**: <supplied DA report with provenance, or "none supplied">
+**Reviewed by**: appsec-vulnerability-scanner
 ```
 
 **Verify fix header:**

@@ -403,7 +403,7 @@ describe('Scan triage and report', () => {
       /a "possible"\/low certainty alone is an observation, not a verified vulnerability/,
     );
     assert.match(seen[0].systemPrompt, /threatlint-runtime-validation/);
-    assert.equal(seen[0].agentId, 'appsec-fp-reviewer');
+    assert.equal(seen[0].agentId, 'appsec-findings-reviewer');
     assert.doesNotMatch(seen[0].userMessage, /abc123SESSIONVALUE456/);
   });
   it('treats missing or invalid model verdicts as not triaged', async () => {
@@ -470,7 +470,7 @@ describe('Scan triage and report', () => {
     assert.match(markdown, /^\*\*Confidence\*\*: CONFIRMED$/m);
     assert.match(markdown, /\*\*Proposed fix\*\*: Encode\./);
     assert.match(markdown, /\*\*Acceptance criteria\*\*/);
-    const reread = parseReport(markdown, 'appsec-fp-reviewer');
+    const reread = parseReport(markdown, 'appsec-findings-reviewer');
     assert.deepEqual(
       reread.findings.map(finding => [finding.id, finding.disposition]),
       [
@@ -939,7 +939,7 @@ describe('Scan import routes', () => {
     const listed = (await api(`/api/session/${workspaceId}/reports`)).body;
     const report = listed.find(item => item.id === job.reportId);
     assert.equal(report.title, job.title);
-    assert.equal(report.agentId, 'appsec-fp-reviewer');
+    assert.equal(report.agentId, 'appsec-findings-reviewer');
     const md = await api(report.mdUrl);
     assert.equal(md.status, 200);
     assert.match(
@@ -1261,7 +1261,7 @@ describe('Scan import routes', () => {
 
   it('attaches an existing file-based Finding Review without AVIT state changes and replaces the earlier copy', async () => {
     const report = await instance.generateReport(
-      'appsec-fp-reviewer',
+      'appsec-findings-reviewer',
       '# Finding Review: File\n\nNo findings.\n',
       workspaceId,
     );
@@ -1301,7 +1301,7 @@ describe('Scan import routes', () => {
 
   it('does not attach a review to an unreadable or mismatched ticket', async () => {
     const report = await instance.generateReport(
-      'appsec-fp-reviewer',
+      'appsec-findings-reviewer',
       '# Finding Review: File\n\nNo findings.\n',
       workspaceId,
     );

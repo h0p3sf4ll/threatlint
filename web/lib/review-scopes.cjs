@@ -7,6 +7,8 @@ const { AGENTS } = require('./agents.cjs');
 const { HttpError } = require('./http.cjs');
 
 const SKIP = new Set(['.git', 'node_modules', '.venv', '__pycache__', 'release']);
+/** Source-evidence agents kept in one scope (src/threatlint/agent_batch.py keeps their modes whole). */
+const WHOLE = new Set(['appsec-runtime-reviewer', 'appsec-vulnerability-scanner']);
 const MAX_FILES = 2000,
   MAX_PATH_CHARACTERS = 64_000,
   MAX_ENTRIES = 20_000;
@@ -85,9 +87,9 @@ function prepareScopes(plan, repoPath, participantCount = 1, ensemble = false) {
   let plannedModelRuns = 0;
   for (const node of plan.nodes) {
     const requested = plan.roleWorkerCounts[node.id] ?? plan.roleWorkers;
-    // Capture-oriented and upstream reviews cannot safely be split by source-file ownership.
-    const partitionable =
-      AGENTS[node.id].contract.evidenceMode === 'source' && node.id !== 'appsec-runtime-reviewer';
+    // Capture-oriented and upstream reviews cannot safely be split by source-file ownership, and
+    // the vulnerability scanner chains findings across the whole repository.
+    const partitionable = AGENTS[node.id].contract.evidenceMode === 'source' && !WHOLE.has(node.id);
     const scopes =
       inventory && partitionable
         ? partitionFiles(inventory.files, requested)

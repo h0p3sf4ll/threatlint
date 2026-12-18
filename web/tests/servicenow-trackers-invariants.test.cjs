@@ -654,6 +654,7 @@ describe('Feature: Jira false-positive closure requires a transition to a Done s
     username: 'security@example.test',
     project: 'SEC',
     closeTransitionId: '31',
+    issueType: 'Task',
     token: 'fixture-token',
   };
   const openIssue = () =>

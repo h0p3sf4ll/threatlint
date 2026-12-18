@@ -2,7 +2,7 @@
 
   fetch    [REF ...] [filters] -o FILE   findings as a Markdown artifact for /fp-review or `run fp-review --findings`
   checkout REF --dir DIR                 clone the finding's repository and branch (and commit, when recorded)
-  resolve  REF --report MD [--pdf PDF]   act on the FP reviewer's verdict (asks first; --yes to skip)
+  resolve  REF --report MD [--pdf PDF]   act on the findings reviewer's verdict (asks first; --yes to skip)
   note     REF --message TEXT            add a note/comment only (asks first; --yes to skip)
   login    [--url URL]                   check a token against the server and save it to ~/.threatlint (mode 0600)
   (extra)                                integrations may add verbs, e.g. `sonar tune plan|apply|rollback`
@@ -67,7 +67,7 @@ def add_parsers(sub, integration, *, help_text: str) -> None:
     )
     _common(checkout, integration)
     resolve = actions.add_parser(
-        "resolve", help=f"Write the FP reviewer's verdict back to {integration.label}"
+        "resolve", help=f"Write the findings reviewer's verdict back to {integration.label}"
     )
     resolve.add_argument("reference", metavar="REF")
     resolve.add_argument(

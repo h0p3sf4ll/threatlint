@@ -104,7 +104,7 @@ context or time, state exactly what remains unreviewed.
 ## Required Report Format
 
 Begin with `# Finding Review: <Repository>` and fields for date, reviewer
-`appsec-fp-reviewer`, input, scanner, scan/current revision, scope, and findings reviewed.
+`appsec-findings-reviewer`, input, scanner, scan/current revision, scope, and findings reviewed.
 Write complete professional prose. Use the following sections, even when a section has no items.
 
 ### TIER 1 — EXECUTIVE SUMMARY

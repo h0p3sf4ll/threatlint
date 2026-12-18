@@ -1348,7 +1348,7 @@
      ],
      "commands": {},
      "defaults": {},
-     "description": "Validate dynamic-scan (Invicti DAST) AVITs against an ephemeral, isolated deployment of the application. `threatlint avit dast <AVIT | --avit-file record.json> --repo URL --branch B` runs, in order: provision clone the branch, detect the stack, build images, create an internal (no-egress) network deploy start the app and backing services with synthetic config, wait for health test run the repository's own test suite against the deployment probe send the bounded checks for the AVIT's Invicti finding to the sandbox app only; record redacted evidence teardown remove the run's containers, networks, volumes and built images (always, also on failure) review write the review request for the FP reviewer (or run it with --review-provider); the reviewer writes fp_review.md with the same Original finding / Disposition / Severity / Confidence lines as SAST resolve `threatlint avit resolve`: attach the report; close a false positive, add a work note to a true positive Each step can run alone with `--step STEP --work DIR`; state is kept in DIR/dast-state.json.",
+     "description": "Validate dynamic-scan (Invicti DAST) AVITs against an ephemeral, isolated deployment of the application. `threatlint avit dast <AVIT | --avit-file record.json> --repo URL --branch B` runs, in order: provision clone the branch, detect the stack, build images, create an internal (no-egress) network deploy start the app and backing services with synthetic config, wait for health test run the repository's own test suite against the deployment probe send the bounded checks for the AVIT's Invicti finding to the sandbox app only; record redacted evidence teardown remove the run's containers, networks, volumes and built images (always, also on failure) review write the review request for the findings reviewer (or run it with --review-provider); the reviewer writes fp_review.md with the same Original finding / Disposition / Severity / Confidence lines as SAST resolve `threatlint avit resolve`: attach the report; close a false positive, add a work note to a true positive Each step can run alone with `--step STEP --work DIR`; state is kept in DIR/dast-state.json.",
      "epilog": null,
      "exclusive": [],
      "summary": "Validate an Invicti (dynamic scan) AVIT in an ephemeral, isolated Docker deployment of the app"
@@ -4444,7 +4444,7 @@
      "description": null,
      "epilog": null,
      "exclusive": [],
-     "summary": "Write the FP reviewer's verdict back to DefectDojo"
+     "summary": "Write the findings reviewer's verdict back to DefectDojo"
     }
    },
    "defaults": {
@@ -6027,12 +6027,13 @@
       "threat-delta",
       "threat-model",
       "threat-model-deep",
-      "verify-fix"
+      "verify-fix",
+      "vulnerability-scan"
      ],
      "default": null,
      "dest": "mode",
      "flags": [],
-     "help": "Analysis type: {threat-model, threat-model-deep, security-review, secrets-scan, iac-review, cicd-audit, dependency-audit, api-security, auth-review, fp-review, compliance-check, attack-tree, red-team, threat-delta, verify-fix, runtime-review, business-logic-review, client-security-review, crypto-review, ai-security-review, security-test-plan, secure-codegen-review, privacy-review, detect-xshell, chain-findings, architecture-review}",
+     "help": "Analysis type: {threat-model, threat-model-deep, security-review, secrets-scan, iac-review, cicd-audit, dependency-audit, api-security, auth-review, fp-review, compliance-check, attack-tree, red-team, threat-delta, verify-fix, runtime-review, business-logic-review, client-security-review, crypto-review, ai-security-review, security-test-plan, secure-codegen-review, privacy-review, detect-xshell, chain-findings, architecture-review, vulnerability-scan}",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "MODE",
@@ -9227,7 +9228,7 @@
      "description": null,
      "epilog": null,
      "exclusive": [],
-     "summary": "Write the FP reviewer's verdict back to SonarQube"
+     "summary": "Write the findings reviewer's verdict back to SonarQube"
     },
     "tune": {
      "arguments": [],

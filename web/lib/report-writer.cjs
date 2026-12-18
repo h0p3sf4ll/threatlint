@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { AGENTS, DATA_DIR } = require('./agents.cjs');
+const { AGENTS, DATA_DIR, canonicalAgentId, isKnownAgentId } = require('./agents.cjs');
 const { parseReport } = require('./reports.cjs');
 const { normalizeReviewMarkdown } = require('./finding-disposition.cjs');
 
@@ -54,9 +54,11 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
   }
 
   /** options.title: a descriptive report title (e.g. for an imported scan); options.source: where the findings came from. */
-  async function save(agentId, markdown, sessionId, { title = null, source = null } = {}) {
+  async function save(requestedAgentId, markdown, sessionId, { title = null, source = null } = {}) {
     if (!markdown.trim()) throw new Error('The model returned no final report');
-    if (agentId === 'appsec-fp-reviewer') markdown = normalizeReviewMarkdown(markdown);
+    // New reports are saved under the current id, never a retired one.
+    const agentId = canonicalAgentId(requestedAgentId);
+    if (agentId === 'appsec-findings-reviewer') markdown = normalizeReviewMarkdown(markdown);
     const session = store.sessions.get(sessionId);
     const directory = directoryFor(sessionId);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -75,7 +77,7 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
     const report = {
       id: crypto.randomUUID(),
       agentId,
-      label: agentId === 'appsec-fp-reviewer' ? 'Finding Review' : AGENTS[agentId].label,
+      label: agentId === 'appsec-findings-reviewer' ? 'Finding Review' : AGENTS[agentId].label,
       timestamp,
       mdPath,
       pdfPath: hasPdf ? pdfPath : null,
@@ -96,10 +98,13 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
   }
 
   function metadata(report) {
-    const base = `/api/report/${report.sessionId}/${report.agentId}/${report.timestamp}`;
+    // A stored report may name a retired agent id: the client only sees the current one, and the
+    // report routes accept either (the files on disk keep their stored names).
+    const agentId = canonicalAgentId(report.agentId);
+    const base = `/api/report/${report.sessionId}/${agentId}/${report.timestamp}`;
     return {
       id: report.id,
-      agentId: report.agentId,
+      agentId,
       label: report.label,
       title: report.title || null,
       source: report.source || null,
@@ -154,7 +159,8 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
     try {
       // Never delete a path supplied by stored metadata outside its managed report directory.
       if (
-        Object.hasOwn(AGENTS, saved.agentId) &&
+        // A retired id is still known; the file name below keeps the stored id it was saved under.
+        isKnownAgentId(saved.agentId) &&
         Number.isSafeInteger(saved.timestamp) &&
         /^[\w-]+$/.test(session.id) &&
         fs.existsSync(directory)

@@ -293,7 +293,7 @@ async function scanImport(page) {
       id => fetch(`/api/session/${id}/reports`).then(response => response.json()),
       session.id,
     )
-  ).find(item => item.agentId === 'appsec-fp-reviewer');
+  ).find(item => item.agentId === 'appsec-findings-reviewer');
   const hostile = '<img src=x onerror="window.__scanImportXss=1">Reflected XSS in search';
   const recordUrl = 'https://snow.example.test/nav_to.do?uri=x_avit.do%3Fsys_id%3D0123456789';
   const done = {
@@ -683,7 +683,7 @@ async function scannerFlows(page) {
       id => fetch(`/api/session/${id}/reports`).then(response => response.json()),
       session.id,
     )
-  ).find(item => item.agentId === 'appsec-fp-reviewer');
+  ).find(item => item.agentId === 'appsec-findings-reviewer');
   const calls = { settings: [], resolve: [], importPost: [] };
   await page.route(/\/api\/scanners\/(dojo|sonar)\/(settings|resolve)$/, async route => {
     const request = route.request(),

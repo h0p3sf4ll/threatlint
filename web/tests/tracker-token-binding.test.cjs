@@ -31,6 +31,7 @@ const RAW = Object.freeze({
     baseUrl: 'https://example.atlassian.net',
     username: 'security@example.test',
     project: 'SEC',
+    issueType: 'Task',
     token: 'jira-token',
   },
   'azure-boards': {
@@ -39,6 +40,7 @@ const RAW = Object.freeze({
     name: 'Azure security',
     organization: 'example',
     project: 'Web App',
+    issueType: 'Bug',
     token: 'azure-token',
   },
   'github-issues': {

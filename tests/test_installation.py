@@ -30,7 +30,13 @@ def test_native_agent_install_includes_canonical_handoff_contracts(
         codex=False,
         copilot=provider == "copilot",
     )
+    # A file installed under a retired agent id is the user's to remove (docs/agents.md); install
+    # writes the current id beside it and never deletes it.
+    retired = tmp_path / directory / f"appsec-fp-reviewer{suffix}"
+    retired.parent.mkdir(parents=True)
+    retired.write_text("installed before the rename", encoding="utf-8")
     assert installation.cmd_install(args) == 0
+    assert retired.read_text(encoding="utf-8") == "installed before the rename"
     if provider == "claude":
         assert (tmp_path / ".claude/agent-contracts.json").is_file()
     for agent, contract in agent_contracts().items():
@@ -103,15 +109,17 @@ def test_codex_install_writes_complete_native_agent_skills(tmp_path):
             assert body in text
 
     assert {folder.name for folder in base.iterdir()} == {source.stem for source in agents}
-    fp_skill = (base / "appsec-fp-reviewer" / "SKILL.md").read_text(encoding="utf-8")
-    assert "ServiceNow AVITs" in fp_skill.split("---", 2)[1]
+    findings_skill = (base / "appsec-findings-reviewer" / "SKILL.md").read_text(encoding="utf-8")
+    assert "ServiceNow AVITs" in findings_skill.split("---", 2)[1]
     assert (
-        "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
+        "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes"
+        in findings_skill
     )
     assert (
-        "threatlint run fp-review --provider codex --isst ISST... --resolve-avits --yes" in fp_skill
+        "threatlint run fp-review --provider codex --isst ISST... --resolve-avits --yes"
+        in findings_skill
     )
-    assert "For a report-only AVIT review, omit `--resolve-avits --yes`" in fp_skill
+    assert "For a report-only AVIT review, omit `--resolve-avits --yes`" in findings_skill
 
 
 def test_codex_reinstall_and_uninstall_preserve_unrelated_skills(tmp_path):
@@ -145,7 +153,7 @@ def test_codex_install_refuses_to_replace_user_skill(tmp_path):
 
     assert installation.cmd_install(args) == 1
     assert user_skill.read_text(encoding="utf-8") == "company instructions"
-    assert not (tmp_path / ".codex" / "skills" / "appsec-fp-reviewer").exists()
+    assert not (tmp_path / ".codex" / "skills" / "appsec-findings-reviewer").exists()
     assert installation.cmd_uninstall(args) == 0
     assert user_skill.read_text(encoding="utf-8") == "company instructions"
 
@@ -174,7 +182,7 @@ def test_codex_global_install_uses_user_skill_directory(tmp_path, monkeypatch):
     monkeypatch.delenv("CODEX_HOME", raising=False)
     args = _codex_args(tmp_path / "ignored", local=False)
     assert installation.cmd_install(args) == 0
-    target = tmp_path / ".codex" / "skills" / "appsec-fp-reviewer" / "SKILL.md"
+    target = tmp_path / ".codex" / "skills" / "appsec-findings-reviewer" / "SKILL.md"
     assert target.is_file()
     assert not (tmp_path / "ignored").exists()
     assert installation.cmd_uninstall(args) == 0
@@ -209,7 +217,7 @@ def test_copilot_install_routes_avit_and_isst_through_shared_headless_cli(tmp_pa
         lmstudio=False,
     )
     assert installation.cmd_install(args) == 0
-    fp = (tmp_path / ".github" / "agents" / "appsec-fp-reviewer.agent.md").read_text(
+    fp = (tmp_path / ".github" / "agents" / "appsec-findings-reviewer.agent.md").read_text(
         encoding="utf-8"
     )
     assert "threatlint run fp-review --provider copilot --avit AVIT... --resolve-avits --yes" in fp
@@ -243,14 +251,15 @@ def test_repo_local_codex_entry_points_resolve_to_canonical_protocols():
         for link, skill in zip(links[1:], skill_map()[source.stem]):
             assert (entry.parent / link).resolve() == (SKILLS / skill / "SKILL.md").resolve()
             assert (entry.parent / link).is_file()
-    fp_skill = (root / ".codex" / "skills" / "appsec-fp-reviewer" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
+    findings_skill = (
+        root / ".codex" / "skills" / "appsec-findings-reviewer" / "SKILL.md"
+    ).read_text(encoding="utf-8")
     assert (
-        "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes" in fp_skill
+        "threatlint run fp-review --provider codex --avit AVIT... --resolve-avits --yes"
+        in findings_skill
     )
     # The repository copy opens with the ServiceNow text the Codex installer writes (MIR-04).
-    assert installation._fp_workflow("codex") in fp_skill
+    assert installation._fp_workflow("codex") in findings_skill
 
 
 # In file-name order, as `threatlint list` prints them ("x-local.md" sorts before "x.md").
@@ -275,7 +284,7 @@ def test_given_a_declined_install_when_it_prints_its_plan_then_it_counts_every_c
     assert installation.cmd_install(args) == 1
     lines = capsys.readouterr().out.splitlines()
     assert f"  Commands    : {len(COMMAND_STEMS)} files" in lines
-    assert len(COMMAND_STEMS) == 48
+    assert len(COMMAND_STEMS) == 50
     assert not (tmp_path / ".claude").exists()
 
 

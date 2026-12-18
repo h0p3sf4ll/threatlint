@@ -66,6 +66,7 @@ LOCAL_COMMAND_MODES = {
     "security-test-plan-local": "security-test-plan",
     "threat-model-deep-local": "threat-model",
     "threat-model-local": "threat-model",
+    "vulnerability-scan-local": "vulnerability-scan",
 }
 
 # The snapshot-style local commands promise single-shot analysis with no service start or
@@ -83,6 +84,7 @@ LOCAL_NO_SERVICE_COMMANDS = frozenset(
         "runtime-review-local",
         "secure-codegen-review-local",
         "security-test-plan-local",
+        "vulnerability-scan-local",
     }
 )
 
@@ -101,7 +103,7 @@ CLOUD_COMMAND_AGENTS = {
     "crypto-review": {"appsec-crypto-reviewer"},
     "dependency-audit": {"appsec-dependency-auditor"},
     "detect-xshell": {"appsec-xshell-detector"},
-    "fp-review": {"appsec-fp-reviewer"},
+    "fp-review": {"appsec-findings-reviewer"},
     "iac-review": {"appsec-iac-reviewer"},
     "privacy-review": {"appsec-privacy-reviewer"},
     "red-team": {"appsec-red-team"},
@@ -114,6 +116,7 @@ CLOUD_COMMAND_AGENTS = {
     "threat-model-deep": {"appsec-threat-modeler"},
     "threat-model": {"appsec-threat-modeler"},
     "verify-fix": {"appsec-verify-fix"},
+    "vulnerability-scan": {"appsec-vulnerability-scanner"},
 }
 
 # The cloud commands that tell the host it, not the delegated agent, saves the report.
@@ -145,6 +148,7 @@ HOST_OWNED_CLOUD_COMMANDS = frozenset(
         "threat-model-deep",
         "threat-model",
         "verify-fix",
+        "vulnerability-scan",
     }
 )
 # No delegating cloud command lacks the host-owned sentence (sign-off item RN-01). A new
@@ -297,8 +301,8 @@ def test_given_the_secrets_scanner_when_composed_then_complete_secrets_are_never
     assert "Never call provider APIs or try authentication yourself." in prompt
 
 
-def test_given_the_fp_reviewer_when_composed_then_fp_needs_proof_and_doubt_stays_true_positive():
-    prompt = _prompt("appsec-fp-reviewer")
+def test_given_the_findings_reviewer_when_composed_then_fp_needs_proof_and_doubt_stays_true_positive():
+    prompt = _prompt("appsec-findings-reviewer")
     assert "FP requires proof beyond reasonable doubt that the rule's claim is incorrect" in prompt
     assert "retain TP with `Decision basis: CONSERVATIVE DEFAULT`" in prompt
     assert "A conservative decision is not a verified vulnerability" in prompt
@@ -331,13 +335,28 @@ def test_given_a_runtime_auth_agent_when_composed_then_secrets_stay_out_and_miss
     assert "do not silently retry or weaken controls" in prompt
 
 
-def test_given_the_chain_analyst_when_composed_then_only_evidenced_links_uplift_a_chain():
-    prompt = _prompt("appsec-chain-analyst")
+# The vulnerability scanner chains with the same skill and gate as the chain analyst.
+@pytest.mark.parametrize(
+    ("agent", "command_name"),
+    [
+        ("appsec-chain-analyst", "chain-findings.md"),
+        ("appsec-vulnerability-scanner", "vulnerability-scan.md"),
+    ],
+)
+def test_given_the_chain_analyst_when_composed_then_only_evidenced_links_uplift_a_chain(
+    agent, command_name
+):
+    prompt = _prompt(agent)
     assert (
         "rate a chain above its most severe component only when every link is CONFIRMED or "
         "PLAUSIBLE with cited evidence. A THEORETICAL chain keeps the component maximum"
     ) in prompt
-    command = _flat((COMMANDS / "chain-findings.md").read_text(encoding="utf-8"))
+    assert (
+        "A chain may be rated above its most severe component only when every link is CONFIRMED "
+        "or PLAUSIBLE with cited evidence. Any THEORETICAL link caps the chain's confidence at "
+        "THEORETICAL and its severity at the most severe component."
+    ) in prompt
+    command = _flat((COMMANDS / command_name).read_text(encoding="utf-8"))
     assert (
         "Rate a chain above its most severe component only when every link is CONFIRMED or "
         "PLAUSIBLE with cited evidence; a THEORETICAL link keeps the component maximum."
@@ -881,7 +900,7 @@ def test_given_the_command_files_when_hashed_then_each_matches_the_command_golde
 def test_given_the_command_folder_when_listed_then_it_holds_only_markdown_command_files():
     entries = list(COMMANDS.iterdir())
     assert [entry.name for entry in entries if not entry.is_file() or entry.suffix != ".md"] == []
-    assert len(entries) == len(CLOUD_COMMAND_AGENTS) + len(LOCAL_COMMAND_MODES) == 48
+    assert len(entries) == len(CLOUD_COMMAND_AGENTS) + len(LOCAL_COMMAND_MODES) == 50
 
 
 # The one cloud command whose name is not its CLI mode.

@@ -1,6 +1,6 @@
 """Render the runtime red-team assessment as Markdown.
 
-Observations are reported as candidate findings for a human or the FP reviewer to confirm, never as proven exploits.
+Observations are reported as candidate findings for a human or the findings reviewer to confirm, never as proven exploits.
 The report states the isolation the assessment ran under, what the ruleset covered, what this run taught the ruleset,
 and the AVIT drafts (and whether posting was stubbed).
 """

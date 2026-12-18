@@ -70,7 +70,7 @@ describe('Feature: every statement is parameterized and scoped', () => {
       ...NO_REPORT_FILTERS,
       q: HOSTILE,
       source: 'scan-import',
-      agent: 'appsec-fp-reviewer',
+      agent: 'appsec-findings-reviewer',
       mine: true,
     });
     for (const disposition of ['UNVERIFIED', 'NONE', HOSTILE])
@@ -171,7 +171,7 @@ describe('Feature: the upsert, delete and answer branches', () => {
           id,
           owner_id: BOB.id,
           owner_name: 'Bob Builder',
-          agent_id: 'appsec-fp-reviewer',
+          agent_id: 'appsec-findings-reviewer',
           label: 'Finding Review',
           title: 'Import',
           source_kind: 'scan-import',

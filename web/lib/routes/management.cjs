@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const { HttpError } = require('../http.cjs');
+const { canonicalAgentId } = require('../agents.cjs');
 const trackers = require('../issue-trackers.cjs');
 const {
   createManagementStore,
@@ -116,7 +117,7 @@ function registerManagementRoutes(app, options = {}) {
     const finding = matches[0];
     if (
       fp &&
-      (located.report.agentId !== 'appsec-fp-reviewer' ||
+      (canonicalAgentId(located.report.agentId) !== 'appsec-findings-reviewer' ||
         finding.disposition !== 'FALSE POSITIVE' ||
         finding.unverified ||
         !hasFpEvidence(finding.body))
@@ -687,7 +688,7 @@ function registerManagementRoutes(app, options = {}) {
         try {
           const issue = await trackers.createIssue(
             connection,
-            { title: finding.title, body },
+            { title: finding.title, body, severity: finding.severity },
             {
               ...network,
               onCreated: externalId => {
@@ -716,6 +717,12 @@ function registerManagementRoutes(app, options = {}) {
               'rejected',
             );
             store.save();
+            // A provider rate limit stays a 429, so a bulk push stops instead of posting into it.
+            if (error.upstreamStatus === 429)
+              throw new HttpError(
+                'Issue provider returned HTTP 429. Wait for its rate limit to reset before retrying.',
+                429,
+              );
             throw error;
           }
           operation.status = 'unknown';

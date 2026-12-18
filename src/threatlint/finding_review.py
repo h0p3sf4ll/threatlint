@@ -74,7 +74,7 @@ def report_fields(body: str, name: str) -> list[str]:
     ]
 
 
-# Field labels of the Finding Review report (.claude/agents/appsec-fp-reviewer.md) and the readiness checks.
+# Field labels of the Finding Review report (.claude/agents/appsec-findings-reviewer.md) and the readiness checks.
 # A line labelled with one of these (bulleted or not) starts a separate field; other bold labels such as
 # **Source**: or **Impact.** are sub-points of the section above them.
 _REPORT_LABELS = frozenset(

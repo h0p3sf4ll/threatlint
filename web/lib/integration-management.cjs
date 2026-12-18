@@ -43,7 +43,13 @@ const LEGACY_KEY = 'integration-management.key';
  * The saved fields that name a connection's ticket destination: a connection with ticket history may not
  * change them. Literal on purpose; every tracker adapter's scopeFields must be listed here.
  */
-const DESTINATION_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
+const DESTINATION_FIELDS = Object.freeze([
+  'baseUrl',
+  'project',
+  'repository',
+  'organization',
+  'test',
+]);
 /**
  * The saved fields bound into a pull cursor's scope hash, in this order. Literal on purpose: changing it
  * invalidates every outstanding cursor. Every tracker adapter's scopeFields must be listed here.
@@ -56,6 +62,7 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
   'repository',
   'issueType',
   'closeState',
+  'test',
 ]);
 /**
  * The saved fields bound, with the row's id, provider and kind, into each secret it holds, per secret name.
@@ -66,7 +73,15 @@ const CURSOR_SCOPE_FIELDS = Object.freeze([
  * the same lists.
  */
 const SECRET_BINDING = Object.freeze({
-  token: Object.freeze(['baseUrl', 'project', 'repository', 'organization', 'signIn', 'email']),
+  token: Object.freeze([
+    'baseUrl',
+    'project',
+    'repository',
+    'organization',
+    'signIn',
+    'email',
+    'test',
+  ]),
   password: Object.freeze([
     'baseUrl',
     'organization',
@@ -98,8 +113,17 @@ const NEW_DESTINATION = Object.freeze({
   privateKey:
     'Upload the private key again, or choose its Parameter Store reference, to connect to a new destination.',
 });
-/** The fields an older build bound into its tokens; read only while integration-management.key exists. */
-const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
+/**
+ * The fields an older build bound into its tokens; read only while integration-management.key exists. test
+ * is bound only on the DefectDojo rows of the build that added them; an older row never carries it.
+ */
+const TOKEN_BINDING_FIELDS = Object.freeze([
+  'baseUrl',
+  'project',
+  'repository',
+  'organization',
+  'test',
+]);
 const SECRETS = Object.freeze(Object.keys(SECRET_COLUMNS));
 
 /** The associated data a secret of this row is sealed with (the row as saved, before upgradeStored). */

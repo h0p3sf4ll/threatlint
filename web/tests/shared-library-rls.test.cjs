@@ -1559,7 +1559,7 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
         title: 'Old import',
         sourceKind: 'scan-import',
         sourceLabel: 'MobSF import',
-        agentId: 'appsec-fp-reviewer',
+        agentId: 'appsec-findings-reviewer',
         workspace: 'mobile-app',
         createdAt: 1_600_000_000_000,
         findings: [
@@ -1683,7 +1683,17 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       assert.deepEqual(await ids({ q: 'mobsf' }), [old.id]);
       assert.deepEqual(await ids({ q: 'mobile-app' }), [old.id]);
       assert.deepEqual(await ids({ source: 'agent-review' }), [recent.id]);
-      assert.deepEqual(await ids({ agent: 'appsec-fp-reviewer' }), [old.id]);
+      assert.deepEqual(await ids({ agent: 'appsec-findings-reviewer' }), [old.id]);
+      // A row published before the agent was renamed keeps its stored id (migration 0003): agents
+      // lists it under every id of the agent, and agent alone answers as it did before.
+      await db.query('UPDATE public.threatlint_reports SET agent_id = $1 WHERE id = $2', [
+        'appsec-fp-reviewer',
+        old.id,
+      ]);
+      const agents = ['appsec-findings-reviewer', 'appsec-fp-reviewer'];
+      assert.deepEqual(await ids({ agent: agents[0], agents }), [old.id]);
+      assert.deepEqual(await ids({ agent: agents[0] }), []);
+      assert.deepEqual(await ids({ agents: [] }), [recent.id, old.id]);
       assert.deepEqual(await ids({ mine: true }), [old.id]);
       assert.deepEqual(await ids({ offset: 1, limit: 1 }), [old.id]);
       assert.deepEqual(await ids({ q: '_' }), []);

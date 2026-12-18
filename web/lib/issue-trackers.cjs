@@ -11,7 +11,13 @@
 const crypto = require('node:crypto');
 const { HttpError } = require('./http.cjs');
 const { contextFor } = require('./trackers/transport.cjs');
-const { PATTERNS, PATTERN_MESSAGES, text, input } = require('./trackers/shared.cjs');
+const {
+  PATTERNS,
+  PATTERN_MESSAGES,
+  SEVERITY_LEVELS,
+  text,
+  input,
+} = require('./trackers/shared.cjs');
 const registry = require('./trackers/registry.cjs');
 
 const { PROVIDERS, adapterById, adapterFor, isPullOnly, descriptorFor } = registry;
@@ -149,14 +155,33 @@ async function testConnection(connection, network = {}) {
   await contextFor(adapter, connection, network).request(adapter.probeSuffix(connection));
   return { ok: true };
 }
+/** The finding's Threatlint severity as one of SEVERITY_LEVELS, or 'UNSPECIFIED'. */
+function findingSeverity(value) {
+  const level = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return SEVERITY_LEVELS.includes(level) ? level : 'UNSPECIFIED';
+}
 async function createIssue(connection, finding, { onCreated, ...network } = {}) {
   const adapter = adapterFor(connection, 'createIssue');
+  const ctx = contextFor(adapter, connection, network);
   const title = text(`[ThreatLint] ${finding.title}`, 250),
     body = finding.body;
-  let response;
+  let prepared, response;
   try {
-    const { suffix, options } = adapter.createRequest(connection, title, body);
-    response = await contextFor(adapter, connection, network).request(suffix, options);
+    if (adapter.prepareCreate) prepared = await adapter.prepareCreate(ctx, connection);
+  } catch (error) {
+    // Nothing was posted yet, so a failed read before the create is always safe to retry.
+    error.safeToRetry = true;
+    throw error;
+  }
+  try {
+    const { suffix, options } = adapter.createRequest(
+      connection,
+      title,
+      body,
+      findingSeverity(finding.severity),
+      prepared,
+    );
+    response = await ctx.request(suffix, options);
   } catch (error) {
     // An explicit client rejection of the POST did not create a ticket. Readback errors below remain uncertain.
     if ([400, 401, 403, 404, 405, 409, 422, 429].includes(error.upstreamStatus))

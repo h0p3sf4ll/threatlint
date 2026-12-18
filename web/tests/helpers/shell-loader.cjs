@@ -34,6 +34,7 @@ const isWorkbenchModule = name => /^workbench-[a-z-]+\.js$/.test(name);
 
 /** The window namespaces the shell modules add, and the only names the shell scripts may add. */
 const WORKBENCH_NAMESPACES = Object.freeze([
+  'ThreatlintWorkbenchCustomWorkflows',
   'ThreatlintWorkbenchFalsePositives',
   'ThreatlintWorkbenchIntegrationSettings',
   'ThreatlintWorkbenchReports',

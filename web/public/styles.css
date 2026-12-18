@@ -5450,6 +5450,53 @@
   font-family: var(--mono);
   font-size: 13px;
 }
+.avit-section select {
+  width: 100%;
+  margin-bottom: 10px;
+}
+/* Saved custom workflows (workbench-custom-workflows.js): the card holds its choose button and
+   its Edit and Delete controls, so it is an article rather than one button. */
+.custom-workflow-card {
+  padding: 0;
+}
+.custom-workflow-choose {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 16px 16px 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+}
+.custom-workflow-card .workflow-meta {
+  margin: 15px 16px 14px;
+}
+.custom-workflow-actions {
+  display: flex;
+  gap: 10px;
+}
+.custom-workflow-dialog {
+  width: 640px;
+}
+.custom-workflow-fieldset {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  margin-top: 16px;
+  padding: 10px 14px 14px;
+}
+.custom-workflow-agents {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.custom-workflow-targets {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+  font-size: 13px;
+}
 .fp-action-dialog {
   width: 640px;
 }

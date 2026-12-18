@@ -82,6 +82,33 @@ from the report, `avits.json` and `redteam-state.json` (which keeps
 the variable names only), redacted from each AVIT draft before a registered publisher receives it, and — like
 everything else — cannot leave the no-egress sandbox.
 
+## Review a runtime scan with source and supporting docs
+
+The **Runtime scan** playbook on the Workbench **Review code** page turns what a scan saw into a reviewed report. It
+runs the runtime reviewer and then the security test planner, which plans follow-up checks from the reviewer's
+findings.
+
+1. Scan the app on **Scan running app**, then choose **Review evidence with specialists**. The redacted scan opens on
+   **Review code** as the run's evidence, with the **Runtime scan** playbook and its runtime reviewer selected. Add
+   the security test planner to the pipeline if you also want the test plan.
+2. Open the repository and branch that serve the app, so each observation can be traced to the code behind it.
+3. Optional: under **Supporting documentation**, choose **Add supporting docs** to add design documents, OpenAPI or
+   other API specifications, architecture notes, diagrams, or code snippets. Wait until the files are listed.
+4. Start the review.
+
+The reviewer uses the source and the documents to:
+
+- map each observed endpoint, header, redirect, and status to the route, handler, and configuration behind it;
+- learn from the specifications which routes are in scope and what authentication and role behaviour each expects;
+- decide whether an observation is a vulnerability, expected behaviour, or deployment drift, where the running app
+  differs from the source or the documented design;
+- put follow-up validation first where the documents, source, and scan disagree.
+
+Documents describe intent, not what the code does. The reviewer treats them as untrusted evidence and checks each
+claim against the source; a documented control does not count until the code shows it. Any further collection the
+report proposes is marked **NOT RUN** and needs its own authorization. From the command line,
+`threatlint run runtime-review --findings <capture> --design <docs or code>` gives the reviewer the same inputs.
+
 ## Scope and authorization
 
 Run this only against applications you are authorized to test. It builds and executes the target application; use it

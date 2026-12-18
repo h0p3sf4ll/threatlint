@@ -9,11 +9,11 @@
  * bodies never reach an error message.
  *
  * A server a user typed (network.custom: GitHub Enterprise Server, GitLab Self-Managed, Bitbucket Data
- * Center) is looked up before anything is sent, also when a test injects fetch, and refused on a loopback,
- * link-local or unspecified address, and on a private one unless network.allowPrivate (privateHostsAllowed
- * of ../pinned-https.cjs: desktop and local installs yes, the hosted gateway and workers only when the
- * operator allows it). Production then sends it through pinnedFetch, pinned to the addresses it checked,
- * with no redirect and no proxy.
+ * Center, DefectDojo) is looked up before anything is sent, also when a test injects fetch, and refused on
+ * a loopback, link-local or unspecified address, and on a private one unless network.allowPrivate
+ * (privateHostsAllowed of ../pinned-https.cjs: desktop and local installs yes, the hosted gateway and
+ * workers only when the operator allows it). Production then sends it through pinnedFetch, pinned to the
+ * addresses it checked, with no redirect and no proxy.
  */
 const { lookup: nativeLookup } = require('node:dns');
 const { HttpError } = require('../http.cjs');
@@ -69,7 +69,9 @@ async function request(prepare, options = {}, fetchImpl, network = {}) {
     if (network.custom) {
       const lookup = network.lookup || nativeLookup;
       const allowPrivate = network.allowPrivate ?? privateHostsAllowed();
-      await resolveHost(lookup, target.hostname, signal, { allowPrivate, customHost: true });
+      // An IPv6 literal is checked as the address itself, without its URL brackets.
+      const host = target.hostname.replace(/^\[|\]$/g, '');
+      await resolveHost(lookup, host, signal, { allowPrivate, customHost: true });
       if (!fetchImpl)
         send = (address, init) =>
           pinnedFetch(address, init, { lookup, allowPrivate, customHost: true });
@@ -93,7 +95,9 @@ async function request(prepare, options = {}, fetchImpl, network = {}) {
       502,
     );
   }
-  if (!response.ok)
+  if (!response.ok) {
+    // An unread answer would hold its socket until the budget ends.
+    Promise.resolve(response.body?.cancel?.()).catch(() => {});
     throw Object.assign(
       new HttpError(
         `Issue provider returned HTTP ${response.status}. Check permissions and workflow settings.`,
@@ -101,6 +105,7 @@ async function request(prepare, options = {}, fetchImpl, network = {}) {
       ),
       { upstreamStatus: response.status },
     );
+  }
   const data = await responseJson(response);
   return options.includeHeaders ? { data, headers: response.headers } : data;
 }

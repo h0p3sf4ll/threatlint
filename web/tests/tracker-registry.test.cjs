@@ -30,16 +30,24 @@ const IDS = [
   'gitlab',
   'bitbucket',
   'bitbucket-server',
+  'defectdojo',
 ];
 const REFUSED = { status: 400, message: 'Choose a supported connection type and provider' };
-/** One URL each credential family really calls; each family's policy must refuse the others'. */
+/**
+ * One URL each credential family really calls; each family's policy must refuse the others'. The
+ * DefectDojo policy is asked with its saved connection (it allows nothing without one); every other
+ * policy is asked without one, as a cloud row is.
+ */
 const FAMILY_SAMPLES = {
   atlassian: 'https://example.atlassian.net/rest/api/3/myself',
   github: 'https://api.github.com/user',
   azure: 'https://dev.azure.com/example/_apis/projects',
   gitlab: 'https://gitlab.com/api/v4/user',
   bitbucket: 'https://api.bitbucket.org/2.0/user',
+  defectdojo: 'https://defectdojo.example.test/api/v2/findings/',
 };
+const DOJO = Object.freeze({ baseUrl: 'https://defectdojo.example.test' });
+const sampleConnection = id => (id === 'defectdojo' ? DOJO : undefined);
 const OUTSIDE_EVERY_POLICY = [
   'https://evil.example/',
   'http://example.atlassian.net/rest',
@@ -50,6 +58,13 @@ const OUTSIDE_EVERY_POLICY = [
   'https://example.atlassian.net.evil.example/',
   'https://github.com/example',
   'https://example.service-now.com/api',
+  'http://defectdojo.example.test/api/v2/findings/',
+  'https://user:pass@defectdojo.example.test/api/v2/findings/',
+  'https://defectdojo.example.test.evil.example/api/v2/findings/',
+  'https://api.github.com./user',
+  'https://example.servicenowservices.com/api',
+  'https://defectdojo.example.test:8443/api/v2/findings/',
+  'https://defectdojo.example.test/admin/',
 ];
 
 function frozenDeep(value, seen = new Set()) {
@@ -59,7 +74,7 @@ function frozenDeep(value, seen = new Set()) {
 }
 
 describe('Feature: Tracker registry', () => {
-  it('Scenario: Given the registry, when its ids are listed, then they are exactly the twelve adapters in published order and PROVIDERS is derived from them', () => {
+  it('Scenario: Given the registry, when its ids are listed, then they are exactly the thirteen adapters in published order and PROVIDERS is derived from them', () => {
     assert.deepEqual(
       Object.keys(registry.ADAPTERS),
       IDS,
@@ -219,7 +234,7 @@ describe('Feature: Scope fields stay inside the literal lists', () => {
       privateKey: 'encryptedPrivateKey',
     });
     assert.deepEqual(SECRET_BINDING, {
-      token: ['baseUrl', 'project', 'repository', 'organization', 'signIn', 'email'],
+      token: ['baseUrl', 'project', 'repository', 'organization', 'signIn', 'email', 'test'],
       password: ['baseUrl', 'organization', 'signIn', 'username', 'tenantId', 'clientId'],
       privateKey: ['baseUrl', 'appId'],
     });
@@ -245,7 +260,7 @@ describe('Feature: Static host policy per credential family', () => {
       assert.equal(typeof hosts.allows, 'function', id);
       for (const [family, sample] of Object.entries(FAMILY_SAMPLES))
         assert.equal(
-          hosts.allows(new URL(sample)),
+          hosts.allows(new URL(sample), sampleConnection(id)),
           family === hosts.family,
           `${id} (${hosts.family}) on ${family}`,
         );
@@ -265,6 +280,7 @@ describe('Feature: Static host policy per credential family', () => {
         custom: ['github-enterprise-server', 'bitbucket-server'],
         gitlab: ['gitlab'],
         bitbucket: ['bitbucket'],
+        defectdojo: ['defectdojo'],
       },
       'A new tracker adds itself to its family in this map',
     );
@@ -298,6 +314,34 @@ describe('Feature: Static host policy per credential family', () => {
   it('Scenario: Given every host policy, when a URL with plain HTTP, a port, userinfo or a look-alike host is checked, then it is refused', () => {
     for (const id of IDS)
       for (const url of OUTSIDE_EVERY_POLICY)
-        assert.equal(registry.ADAPTERS[id].hosts.allows(new URL(url)), false, `${id} on ${url}`);
+        assert.equal(
+          registry.ADAPTERS[id].hosts.allows(new URL(url), sampleConnection(id)),
+          false,
+          `${id} on ${url}`,
+        );
+  });
+
+  it('Scenario: Given the self-hosted DefectDojo policy, when it is asked without a connection or with a stored base URL outside the save rules, then it allows nothing', () => {
+    const { allows } = registry.ADAPTERS.defectdojo.hosts;
+    const sample = new URL(FAMILY_SAMPLES.defectdojo);
+    for (const connection of [
+      undefined,
+      {},
+      { baseUrl: 'http://defectdojo.example.test' },
+      { baseUrl: 'https://defectdojo.example.test/' },
+      { baseUrl: 'https://user:pass@defectdojo.example.test' },
+    ])
+      assert.equal(allows(sample, connection), false, JSON.stringify(connection));
+    // A base URL that is another family's host with a trailing dot, or a loopback, link-local or
+    // unspecified address, is refused even for requests under itself (private ones: tracker-transport).
+    for (const base of [
+      'https://api.github.com.',
+      'https://example.servicenowservices.com',
+      'https://127.0.0.1',
+      'https://[::1]',
+      'https://169.254.169.254',
+      'https://[::]',
+    ])
+      assert.equal(allows(new URL(base + '/api/v2/findings/'), { baseUrl: base }), false, base);
   });
 });

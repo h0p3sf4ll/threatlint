@@ -93,7 +93,7 @@ const MINE = libraryReport();
 const THEIRS = libraryReport({
   id: 'r2',
   title: 'Checkout code review',
-  agentId: 'appsec-fp-reviewer',
+  agentId: 'appsec-findings-reviewer',
   sourceKind: 'scan-import',
   sourceLabel: 'MobSF import',
   owner: { id: 'u2', name: 'Dana Example' },
@@ -1196,11 +1196,11 @@ describe('Feature: asking about a report of another workspace opens that workspa
   const IMPORTED = libraryReport({
     id: 'r5',
     title: 'MobSF import',
-    agentId: 'appsec-fp-reviewer',
+    agentId: 'appsec-findings-reviewer',
     sourceKind: 'scan-import',
     sourceLabel: 'MobSF import',
     workspace: 'Scan imports',
-    previewUrl: `/api/report/s2/appsec-fp-reviewer/${CREATED}/json`,
+    previewUrl: `/api/report/s2/appsec-findings-reviewer/${CREATED}/json`,
     sessionId: 's2',
   });
   const FINDING = {
@@ -1316,7 +1316,7 @@ describe('Feature: asking about a report of another workspace opens that workspa
       const orders = { id: 's3', repoPath: '/repos/orders-api', reportCount: 1 };
       const payload = (id, sessionId) => ({
         ...readerPayload(
-          libraryReport({ id, agentId: 'appsec-fp-reviewer', sessionId, previewUrl: '' }),
+          libraryReport({ id, agentId: 'appsec-findings-reviewer', sessionId, previewUrl: '' }),
           [fp],
         ),
       });
@@ -2111,7 +2111,7 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
       };
       const route = request =>
         request.url === ELSEWHERE.previewUrl
-          ? reply(readerPayload({ ...ELSEWHERE, agentId: 'appsec-fp-reviewer' }, [finding]))
+          ? reply(readerPayload({ ...ELSEWHERE, agentId: 'appsec-findings-reviewer' }, [finding]))
           : undefined;
       const f = await bootFindings({ reports: [ELSEWHERE] }, { ...MEMBER, route });
       const since = f.requests.length;

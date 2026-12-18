@@ -82,10 +82,10 @@
     "threatlint:choose-repository": {
       "kind": "command",
       "summary": "The repository picker asks the shell to open a repository: the repository dialog in the web build, the native picker on desktop.",
-      "dispatchers": ["review-source.js"],
+      "dispatchers": ["review-source.js", "workbench-custom-workflows.js"],
       "listeners": ["app.js"],
       "detail": {
-        "add": "true adds the repository to the selection; anything else replaces it."
+        "add": "true adds the repository to the selection; anything else replaces it. The custom-workflow dialog always adds."
       },
       "bubbles": false,
       "ipc": "A desktop IPC channel has the same name. The File menu sends it, and preload.cjs calls the shell's chooseRepository directly through onChooseRepository, never through this document event. Renaming one does not rename the other.",
@@ -148,7 +148,8 @@
         "security-platform.js",
         "specialist-workflows.js",
         "two-shell.js",
-        "unified-workflows.js"
+        "unified-workflows.js",
+        "workbench-custom-workflows.js"
       ],
       "detail": {
         "connected": "Whether the runner socket is open.",
@@ -636,6 +637,22 @@
       "bubbles": false,
       "pinnedBy": [
         "ui-management-insights-management-invariants.test.cjs",
+        "ui-shell-invariants.test.cjs"
+      ]
+    },
+    "threatlint:ticket-push": {
+      "kind": "handoff",
+      "summary": "The report reader's Push findings button hands a report and its findings to management.js, which loads connections and opens the ticket dialog in push mode.",
+      "dispatchers": ["workbench-reports.js"],
+      "listeners": ["management.js"],
+      "detail": {
+        "findingIds": "The reader's selected finding ids, else every finding id in the report.",
+        "reportId": "The report's id.",
+        "sessionId": "The report's workspace, else the open one."
+      },
+      "bubbles": false,
+      "pinnedBy": [
+        "ui-management-flows-invariants.test.cjs",
         "ui-shell-invariants.test.cjs"
       ]
     },

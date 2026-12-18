@@ -1,6 +1,6 @@
 'use strict';
 
-const { AGENTS } = require('./agents.cjs');
+const { AGENTS, canonicalAgentId } = require('./agents.cjs');
 const { MODEL_PROVIDERS } = require('./model-providers.cjs');
 
 function registerWorkflowTools({
@@ -234,8 +234,9 @@ function registerWorkflowTools({
       'Start a background specialist review using a configured server-side provider. Returns a job ID; poll get_review. All source changes remain advisory.',
       {
         sessionId: id,
+        // A retired agent id is accepted and mapped; the schema advertises current ids only.
         agentIds: z
-          .array(z.enum(Object.keys(AGENTS)))
+          .array(z.preprocess(canonicalAgentId, z.enum(Object.keys(AGENTS))))
           .min(1)
           .max(Object.keys(AGENTS).length),
         target: z.string().max(12000).optional(),

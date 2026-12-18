@@ -22,6 +22,7 @@ const { HttpError } = require('./http.cjs');
 const { UNAVAILABLE: PDF_UNAVAILABLE } = require('./report-document.cjs');
 const { TOOLS: SCANNER_TOOLS } = require('./scanners.cjs');
 const model = require('./data/library-model.cjs');
+const { canonicalAgentId, fingerprintAgentId } = require('./agents.cjs');
 
 /** Bump to make every worker publish its reports again (for example after a DTO change). */
 const VERSION_SCHEMA = 1;
@@ -137,9 +138,11 @@ function locatedFindings(report) {
  */
 function publishedFields(session, report, upload, findings) {
   const sourceKind = sourceKindOf(report);
+  // A report saved under a retired agent id is published under the current one.
+  const agentId = canonicalAgentId(report.agentId);
   return {
     id: report.id,
-    agentId: report.agentId,
+    agentId,
     label: report.label,
     title: text(report.title) || report.label,
     sourceKind,
@@ -150,7 +153,7 @@ function publishedFields(session, report, upload, findings) {
     quality: report.quality,
     conversionNote: report.conversionNote || '',
     findings,
-    local: { sessionId: report.sessionId, agentId: report.agentId, timestamp: report.timestamp },
+    local: { sessionId: report.sessionId, agentId, timestamp: report.timestamp },
     upload,
   };
 }
@@ -165,9 +168,16 @@ function recordOf(session, report, upload) {
   );
 }
 
-/** The manifest version of a record: it changes when anything the library shows changes. */
+/**
+ * The manifest version of a record: it changes when anything the library shows changes. The agent
+ * id is hashed as its first retired id (fingerprintAgentId), so a report saved before an agent was
+ * renamed keeps its version and the gateway does not publish it again over its stored row.
+ */
 function versionOf(record) {
   const { version: _version, ...shown } = record;
+  shown.agentId = fingerprintAgentId(shown.agentId);
+  if (shown.local)
+    shown.local = { ...shown.local, agentId: fingerprintAgentId(shown.local.agentId) };
   return crypto
     .createHash('sha256')
     .update(JSON.stringify([VERSION_SCHEMA, shown]))
@@ -440,4 +450,5 @@ module.exports = {
   createLocalReportLibrary,
   workspaceName,
   uploadOf,
+  versionOf,
 };

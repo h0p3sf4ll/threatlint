@@ -6,10 +6,16 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { AGENT_ALIASES } = require('../lib/agents.cjs');
 const { createStore } = require('../lib/store.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
 const { UNAVAILABLE: PDF_UNAVAILABLE } = require('../lib/report-document.cjs');
-const { createLocalReportLibrary, uploadOf, workspaceName } = require('../lib/report-library.cjs');
+const {
+  createLocalReportLibrary,
+  uploadOf,
+  versionOf,
+  workspaceName,
+} = require('../lib/report-library.cjs');
 // The rules the local library shares with the gateway's shared library live in the library model.
 const {
   parseReportFilters,
@@ -162,7 +168,7 @@ async function fixture(t, { convert = convertToPdf } = {}) {
   const threat = await save(1000, 'appsec-threat-modeler', THREAT_MODEL, payments, {
     source: { kind: 'agent-review', repository: { kind: 'local-working-tree' } },
   });
-  const review = await save(2000, 'appsec-fp-reviewer', DOJO_REVIEW, dojo, {
+  const review = await save(2000, 'appsec-findings-reviewer', DOJO_REVIEW, dojo, {
     title: 'DefectDojo DOJO-7 triage',
     source: {
       kind: 'scanner-review',
@@ -171,11 +177,11 @@ async function fixture(t, { convert = convertToPdf } = {}) {
       tuning: { path: 'src/settings.py' },
     },
   });
-  const scan = await save(3000, 'appsec-fp-reviewer', SCAN_IMPORT, imports, {
+  const scan = await save(3000, 'appsec-findings-reviewer', SCAN_IMPORT, imports, {
     title: 'MobSF import — app.apk',
     source: { kind: 'scan-import', scanner: 'MobSF', importId: 'job-1', execution: {} },
   });
-  const avitReport = await save(4000, 'appsec-fp-reviewer', AVIT_REVIEW, avit);
+  const avitReport = await save(4000, 'appsec-findings-reviewer', AVIT_REVIEW, avit);
   const mcp = await save(5000, 'appsec-code-reviewer', NO_FINDINGS, clone, {
     title: 'Client review',
     source: { kind: 'mcp-client-review', execution: 'client-supplied' },
@@ -240,7 +246,7 @@ describe('Feature: the local report library lists every saved report except AVIT
       id: ids.scan,
       title: 'MobSF import — app.apk',
       label: 'Finding Review',
-      agentId: 'appsec-fp-reviewer',
+      agentId: 'appsec-findings-reviewer',
       sourceKind: 'scan-import',
       sourceLabel: 'MobSF import',
       workspace: 'Scan imports',
@@ -253,7 +259,7 @@ describe('Feature: the local report library lists every saved report except AVIT
       mdUrl: `/api/library/reports/${ids.scan}/md`,
       pdfUrl: `/api/library/reports/${ids.scan}/pdf`,
       docxUrl: null,
-      previewUrl: `/api/report/${saved.scan.sessionId}/appsec-fp-reviewer/${BASE + 3000}/json`,
+      previewUrl: `/api/report/${saved.scan.sessionId}/appsec-findings-reviewer/${BASE + 3000}/json`,
       sessionId: saved.scan.sessionId,
       upload: {
         target: 'servicenow',
@@ -361,7 +367,7 @@ describe('Feature: library findings sort by severity, report date and finding id
         createdAt: BASE + 3000,
         owner: null,
         mine: true,
-        previewUrl: `/api/report/${saved.scan.sessionId}/appsec-fp-reviewer/${BASE + 3000}/json`,
+        previewUrl: `/api/report/${saved.scan.sessionId}/appsec-findings-reviewer/${BASE + 3000}/json`,
       },
     });
     const [sqli] = library.findings({ q: 'python.sqli' }).findings;
@@ -695,6 +701,29 @@ describe('Feature: the worker manifest versions each publishable report', () => 
     const afterFinding = versions();
     assert.notEqual(afterFinding[ids.review], afterTitle[ids.review]);
     assert.equal(afterFinding[ids.scan], afterUpload[ids.scan]);
+    // A report stored under a retired agent id keeps the version it had before the rename, so the
+    // gateway does not publish it again over its stored row.
+    saved.review.agentId = 'appsec-fp-reviewer';
+    assert.equal(versions()[ids.review], afterFinding[ids.review]);
+  });
+
+  it('Scenario: Given a record of a renamed agent, when it is versioned, then the version is the one an earlier release computed under the retired id', () => {
+    for (const [retired, current] of Object.entries(AGENT_ALIASES)) {
+      const record = {
+        id: 'r1',
+        agentId: current,
+        title: 'T',
+        local: { sessionId: 's', agentId: current, timestamp: 7 },
+      };
+      const earlier = { ...record, agentId: retired, local: { ...record.local, agentId: retired } };
+      const expected = crypto
+        .createHash('sha256')
+        .update(JSON.stringify([1, earlier]))
+        .digest('hex')
+        .slice(0, 24);
+      assert.equal(versionOf(record), expected);
+      assert.equal(versionOf(earlier), expected);
+    }
   });
 
   it('Scenario: Given a report whose Markdown is gone, when the manifest is read, then it is left out', async t => {
@@ -735,7 +764,7 @@ describe('Feature: the worker publishes one report with its artifact hashes', ()
     assert.deepEqual(report.quality, saved.scan.quality);
     assert.deepEqual(report.local, {
       sessionId: saved.scan.sessionId,
-      agentId: 'appsec-fp-reviewer',
+      agentId: 'appsec-findings-reviewer',
       timestamp: BASE + 3000,
     });
     assert.equal(report.upload.state, 'failed');

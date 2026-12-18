@@ -35,6 +35,7 @@
     <script src="/workbench-false-positives.js" defer></script>
     <script src="/workbench-reports.js" defer></script>
     <script src="/workbench-review-sets.js" defer></script>
+    <script src="/workbench-custom-workflows.js" defer></script>
     <script src="/app.js" defer></script>
     <!-- 5. Feature modules, each after the shell and the helpers it uses. -->
     <script src="/operations-shared.js" defer></script>
@@ -645,8 +646,17 @@
                   accept=".md,.markdown,.txt,.rst,.adoc,.asciidoc,.html,.htm,.pdf,.docx,.pptx,.vsdx,.drawio,.xml,.svg,.mmd,.mermaid,.puml,.plantuml,.pu,.iuml,.dot,.gv,.d2,.dsl,.c4,.tm7,.json,.yaml,.yml,.toml,.tf,.hcl,.png,.jpg,.jpeg,.gif,.webp,.py,.js,.ts,.java,.go,.cs,.rb,.php,.kt,.swift,.rs,.c,.cpp,.h,.sql,.sh"
                 />
                 <div id="avit-section" class="avit-section" hidden>
-                  <label for="avit-list"
-                    >ServiceNow AVITs
+                  <p class="field-note small subtle" id="ticket-source-empty" hidden>
+                    No issue tracker is configured.
+                    <button class="text-button" type="button" id="ticket-source-settings">
+                      Connect one in Settings</button
+                    >: ServiceNow, DefectDojo, Jira, Azure DevOps Boards, or GitHub Issues.
+                  </p>
+                  <label for="ticket-source" id="ticket-source-label">Issue tracker</label
+                  ><select id="ticket-source">
+                    <option value="servicenow">ServiceNow (AVITs)</option></select
+                  ><label for="avit-list" id="avit-list-label"
+                    ><span id="avit-label">ServiceNow AVITs</span>
                     <span class="subtle">optional · instead of a findings file</span></label
                   ><textarea
                     id="avit-list"
@@ -4899,6 +4909,68 @@
             >Report history is stored locally.</span
           ><button class="button primary" type="submit" id="open-repository">
             Open workspace →
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog
+      id="custom-workflow-dialog"
+      class="dialog custom-workflow-dialog"
+      aria-labelledby="custom-workflow-title"
+    >
+      <form id="custom-workflow-form" novalidate>
+        <div class="dialog-heading">
+          <div>
+            <span class="eyebrow">YOUR PLAYBOOK</span>
+            <h2 id="custom-workflow-title">Build a custom workflow</h2>
+          </div>
+          <button
+            type="button"
+            class="icon-button close-dialog"
+            aria-label="Close custom workflow dialog"
+          >
+            ×
+          </button>
+        </div>
+        <p class="subtle">
+          Choose the specialists and the repositories and branches they review. The workflow is
+          saved to your profile in this browser.
+        </p>
+        <input type="hidden" id="custom-workflow-id" />
+        <label for="custom-workflow-name">Workflow name</label
+        ><input
+          id="custom-workflow-name"
+          required
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="e.g. Payments release check"
+          aria-describedby="custom-workflow-name-note"
+        />
+        <p class="field-note small subtle" id="custom-workflow-name-note">Up to 80 characters.</p>
+        <fieldset class="custom-workflow-fieldset">
+          <legend>Specialists <span class="subtle" id="custom-workflow-agent-range"></span></legend>
+          <div id="custom-workflow-agents" class="custom-workflow-agents"></div>
+        </fieldset>
+        <fieldset class="custom-workflow-fieldset">
+          <legend>
+            Repositories and branches
+            <span class="subtle" id="custom-workflow-target-count">0 of 10</span>
+          </legend>
+          <ul id="custom-workflow-targets" class="custom-workflow-targets"></ul>
+          <button
+            type="button"
+            class="button secondary small-button"
+            id="custom-workflow-add-target"
+          >
+            ＋ Add repository or branch
+          </button>
+        </fieldset>
+        <p class="form-error" id="custom-workflow-error" role="alert"></p>
+        <div class="dialog-footer">
+          <span class="small subtle">Delete hides a workflow; its saved record is kept.</span
+          ><button class="button primary" type="submit" id="custom-workflow-save">
+            Save workflow
           </button>
         </div>
       </form>

@@ -1479,7 +1479,7 @@ describe('Feature: destructive actions wait for the user to confirm', () => {
       const fpReport = {
         id: 'r2',
         sessionId: 's1',
-        agentId: 'appsec-fp-reviewer',
+        agentId: 'appsec-findings-reviewer',
         label: 'FP review',
         markdown: '# FP',
         findings: [
@@ -1870,13 +1870,17 @@ describe('Feature: the report reader hands findings to other views', () => {
   }
 
   it(
-    'Scenario: Given an open report, when a ticket is created for a finding, then ' +
-      'ticket-create carries the report, session and finding ids',
+    'Scenario: Given an open report, when a ticket is created for a finding or its findings are ' +
+      'pushed, then ticket-create carries the report, session and finding ids and ticket-push ' +
+      'every finding id of the report',
     async () => {
       const f = await openReport();
       const tickets = f.events('threatlint:ticket-create');
+      const pushes = f.events('threatlint:ticket-push');
       buttonIn(f.node('report-findings'), 'Create tracker ticket…').click();
       assert.deepEqual(plain(tickets), [{ reportId: 'r3', sessionId: 's1', findingId: 'F-1' }]);
+      buttonIn(f.node('finding-filters'), 'Push findings…').click();
+      assert.deepEqual(plain(pushes), [{ reportId: 'r3', sessionId: 's1', findingIds: ['F-1'] }]);
     },
   );
 

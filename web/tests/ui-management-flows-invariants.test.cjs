@@ -458,6 +458,98 @@ describe('Feature: the document events drive Management and Settings', () => {
   );
 
   it(
+    'Scenario: Given findings handed over by ticket-push, when they are pushed, then the reader ' +
+      'selection is preselected, each finding is posted on its own to the create route with its ' +
+      'result shown, and a second push of every finding stops at the first 403 or 429',
+    async () => {
+      let refuse = null;
+      const f = page({
+        routes: {
+          ...ticketRoutes(),
+          '/api/management/findings/create': ({ body }) =>
+            refuse
+              ? response({ error: refuse.error }, { status: refuse.status })
+              : body.findingId === 'F-0'
+                ? response({ finding: { externalId: 'SEC-1' }, existing: true })
+                : response({ finding: { externalId: 'SEC-2' } }),
+        },
+      });
+      await f.ready();
+      const toasts = () => f.events.filter(event => event.name === 'toast');
+      const rows = () => {
+        const preview = f.$('management-ticket-preview');
+        return preview
+          .querySelectorAll('input')
+          .map((input, index) => [
+            input.value,
+            input.checked,
+            preview.querySelectorAll('span.subtle')[index].textContent,
+          ]);
+      };
+      const push = async findingIds => {
+        f.dispatch('threatlint:ticket-push', { reportId: 'r1', sessionId: 's2', findingIds });
+        await until(() => rows().length === 2 && rows().every(row => row[2] === ''));
+      };
+      const submit = () =>
+        f.$('management-ticket-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await push(['F-1']);
+      assert.equal(f.$('management-ticket-title').textContent, 'Push findings to a tracker');
+      assert.equal(f.$('management-ticket-submit').textContent, 'Push findings');
+      assert.equal(f.$('management-ticket-finding').hidden, true);
+      assert.equal(f.$('management-ticket-finding').required, false);
+      assert.equal(f.$('management-ticket-tracker').value, 'jira-1');
+      assert.deepEqual(rows(), [
+        ['F-0', false, ''],
+        ['F-1', true, ''],
+      ]);
+      f.$('management-ticket-preview').querySelectorAll('input')[0].checked = true;
+      let before = f.requests.length;
+      submit();
+      await until(() => toasts().length === 1);
+      assert.deepEqual(
+        f.requests.slice(before, before + 2).map(request => [request.url, plain(request.body)]),
+        ['F-0', 'F-1'].map(findingId => [
+          '/api/management/findings/create',
+          { reportId: 'r1', findingId, connectionId: 'jira-1' },
+        ]),
+      );
+      assert.deepEqual(rows(), [
+        ['F-0', false, ' · already pushed as SEC-1'],
+        ['F-1', false, ' · created as SEC-2'],
+      ]);
+      assert.equal(
+        f.$('management-ticket-note').textContent,
+        '1 created · 1 already pushed · 0 failed',
+      );
+      for (const [status, error, advice] of [
+        [403, 'Permission denied.', 'Check the tracker token and your role'],
+        [429, 'Rate limited.', 'Wait for the rate limit to reset'],
+      ]) {
+        refuse = { status, error };
+        f.$('management-ticket-error').textContent = '';
+        await push([]);
+        assert.deepEqual(
+          rows().map(row => row[1]),
+          [true, true],
+        );
+        before = f.requests.length;
+        submit();
+        await until(() => f.$('management-ticket-error').textContent.startsWith('Pushing stopped'));
+        assert.ok(f.$('management-ticket-error').textContent.includes(advice), status);
+        assert.deepEqual(
+          f.since(before).filter(url => url === '/api/management/findings/create'),
+          ['/api/management/findings/create'],
+        );
+        assert.deepEqual(
+          rows().map(row => row[2]),
+          [` · failed: ${error}`, ' · not pushed'],
+        );
+      }
+      assert.equal(toasts().length, 1);
+    },
+  );
+
+  it(
     'Scenario: Given a context event naming a workspace, when a ticket is created from the ' +
       'inbox, then that workspace is chosen, and after a context without a session the first is',
     async () => {
@@ -1371,7 +1463,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
           ['baseUrl', 'url', true],
           ['username', 'email', true],
           ['project', 'text', true],
-          ['issueType', 'text', false],
+          ['issueType', 'text', true],
           ['closeTransitionId', 'text', false],
           ['triageQuery', 'text', false],
         ],
@@ -1508,7 +1600,7 @@ describe('Feature: tickets are created, closed and imported from Management', ()
       id: 'r-fp',
       title: 'FP',
       timestamp: 0,
-      agentId: 'appsec-fp-reviewer',
+      agentId: 'appsec-findings-reviewer',
       findings: [
         { id: 'F-2', title: 'unverified', disposition: 'FALSE POSITIVE', unverified: true },
         { id: 'F-3', title: 'verified', disposition: 'FALSE POSITIVE' },

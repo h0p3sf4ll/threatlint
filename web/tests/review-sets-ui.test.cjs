@@ -257,8 +257,8 @@ const finding = (runId, tool, reference, disposition, fields = {}) => ({
   report: {
     id: `rep-${reference}`,
     sessionId: 's1',
-    previewUrl: `/api/report/s1/appsec-fp-reviewer/${reference}/json`,
-    pdfUrl: `/api/report/s1/appsec-fp-reviewer/${reference}/pdf`,
+    previewUrl: `/api/report/s1/appsec-findings-reviewer/${reference}/json`,
+    pdfUrl: `/api/report/s1/appsec-findings-reviewer/${reference}/pdf`,
     findings: [{ title: 'A finding the stored log leaves out' }],
   },
   ...fields,

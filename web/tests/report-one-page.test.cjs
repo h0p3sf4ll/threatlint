@@ -54,7 +54,7 @@ const REVIEW = [
 ].join('\n');
 
 test('the default one-page summary covers the most severe genuine finding', () => {
-  const { findings } = parseReport(REVIEW, 'appsec-fp-reviewer');
+  const { findings } = parseReport(REVIEW, 'appsec-findings-reviewer');
   assert.equal(primaryFinding(findings).id, 'FR-001');
   assert.equal(
     primaryFinding([
@@ -75,7 +75,7 @@ test('a saved report downloads a one-page PDF for the default or selected findin
   });
   try {
     const sessionId = workbench.store.create(repo);
-    const report = await workbench.generateReport('appsec-fp-reviewer', REVIEW, sessionId);
+    const report = await workbench.generateReport('appsec-findings-reviewer', REVIEW, sessionId);
     await new Promise(resolve => workbench.server.listen(0, '127.0.0.1', resolve));
     const { port } = workbench.server.address();
     const url = `http://127.0.0.1:${port}/api/report/${sessionId}/${report.agentId}/${report.timestamp}/onepager`;
@@ -98,6 +98,18 @@ test('a saved report downloads a one-page PDF for the default or selected findin
       404,
       'the PowerPoint export was removed',
     );
+    // A report stored under the retired agent id opens from an old link and a current one, and
+    // the reader is sent the current id only.
+    report.agentId = 'appsec-fp-reviewer';
+    for (const agentId of ['appsec-fp-reviewer', 'appsec-findings-reviewer']) {
+      const base = `http://127.0.0.1:${port}/api/report/${sessionId}/${agentId}/${report.timestamp}`;
+      const reader = await fetch(`${base}/json`);
+      assert.equal(reader.status, 200, agentId);
+      const body = await reader.text();
+      assert.equal(JSON.parse(body).agentId, 'appsec-findings-reviewer');
+      assert.equal(body.includes('appsec-fp-reviewer'), false);
+      assert.equal(await (await fetch(`${base}/md`)).text(), REVIEW);
+    }
   } finally {
     await workbench.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -254,7 +266,7 @@ test('Given a specialist security review, when its one pager is downloaded, then
   assert.match(finding.headers.get('content-disposition'), /\] AU-002-threatlint-review\.pdf/);
   // A Finding Review keeps the page for its top finding.
   asked.length = 0;
-  const triage = await save('appsec-fp-reviewer', REVIEW);
+  const triage = await save('appsec-findings-reviewer', REVIEW);
   assert.equal((await fetch(triage.url)).status, 200);
   assert.deepEqual(asked, [{ findingId: 'FR-001' }]);
 });

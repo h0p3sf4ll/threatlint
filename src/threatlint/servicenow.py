@@ -3,7 +3,7 @@
 The ServiceNow OAuth client is stored in AWS Systems Manager Parameter Store. Access is granted
 through your organization's single sign-on; this module reads the parameters with the caller's existing AWS CLI
 credentials and never stores them. Retrieved AVITs become an untrusted findings artifact for the
-FP reviewer, in the same form as an attached SARIF or Markdown file.
+findings reviewer, in the same form as an attached SARIF or Markdown file.
 """
 
 from __future__ import annotations

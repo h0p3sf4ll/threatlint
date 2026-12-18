@@ -115,7 +115,7 @@ async function saveReport(harness, title, { avit = false, markdown = THREAT_MODE
   if (avit)
     store.sessions.get(workspace).provenance = { repository: 'example/web', avit: 'AVIT0009999' };
   const report = await generateReport(
-    avit ? 'appsec-fp-reviewer' : 'appsec-threat-modeler',
+    avit ? 'appsec-findings-reviewer' : 'appsec-threat-modeler',
     avit ? AVIT_REVIEW : markdown,
     workspace,
     avit ? {} : { title, source: { kind: 'agent-review' } },

@@ -7,7 +7,7 @@
 **Scan / current revision**: Not applicable; fictional demonstration
 **Scope**: Two illustrative database-query findings
 **Findings reviewed**: 2
-**Reviewed by**: appsec-fp-reviewer
+**Reviewed by**: appsec-findings-reviewer
 
 ## TIER 1 — EXECUTIVE SUMMARY
 

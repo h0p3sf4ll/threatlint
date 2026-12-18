@@ -2,7 +2,7 @@
 {"url": "https://api.openai.example/v1/chat/completions", "headers": ["authorization", "content-type"]}
 === end request ===
 === system ===
-<<tl:agent-prompt:appsec-fp-reviewer>>
+<<tl:agent-prompt:appsec-findings-reviewer>>
 === end system ===
 === user ===
 The repository to analyze is located at: /synthetic/repo

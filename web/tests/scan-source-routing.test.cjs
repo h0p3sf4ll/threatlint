@@ -422,7 +422,7 @@ describe('Feature: the scanner origin an import renders routes false-positive tu
       .reportScanner;
     const report = {
       id: 'report-1',
-      agentId: 'appsec-fp-reviewer',
+      agentId: 'appsec-findings-reviewer',
       label: 'Fixture',
       mdPath,
       source: { kind: 'scan-import', scanner: label },
@@ -436,7 +436,7 @@ describe('Feature: the scanner origin an import renders routes false-positive tu
     registerTriageRoutes(app, {
       reports: {
         find: id => (id === 'report-1' ? { report, session: {} } : null),
-        read: () => parseReport(markdown, 'appsec-fp-reviewer'),
+        read: () => parseReport(markdown, 'appsec-findings-reviewer'),
       },
       integrations: { fetchImpl, semgrepToken: async () => '' },
     });

@@ -22,6 +22,7 @@ const jira = {
   baseUrl: 'https://example.atlassian.net',
   username: 'qa@example.test',
   project: 'SEC',
+  issueType: 'Task',
   token: 'fixture-jira-token',
 };
 const azure = {
@@ -30,6 +31,7 @@ const azure = {
   name: 'Azure',
   organization: 'example',
   project: 'Application',
+  issueType: 'Bug',
   token: 'fixture-azure-token',
 };
 const ghRow = (number, state = 'open') => ({

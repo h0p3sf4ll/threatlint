@@ -46,7 +46,15 @@ function fakes(document, state, answers = {}) {
     servicenowReady: () => false,
     profile: undefined,
     agentById: () => undefined,
-    FP_REVIEWER: 'appsec-fp-reviewer',
+    FINDINGS_REVIEWER: 'appsec-findings-reviewer',
+    MAX_TARGETS: 10,
+    preferencesStorage: {
+      getItem: key => {
+        calls.writes.push(`getItem ${key}`);
+        return null;
+      },
+      setItem: key => calls.writes.push(`setItem ${key}`),
+    },
   };
   for (const name of [
     'showView',
@@ -57,6 +65,8 @@ function fakes(document, state, answers = {}) {
     'publishContext',
     'tuneSourceScanner',
     'openFalsePositiveActions',
+    'setTargets',
+    'renderPresets',
   ])
     shell[name] = () => calls.writes.push(name);
   return { calls, shell };
@@ -167,6 +177,17 @@ const MODULES = [
     wired: [
       ['review-sets-new', 'click'],
       ['review-sets-clear', 'click'],
+    ],
+  },
+  {
+    file: 'workbench-custom-workflows.js',
+    namespace: 'ThreatlintWorkbenchCustomWorkflows',
+    factory: 'createCustomWorkflows',
+    returns: ['customWorkflowCards', 'wireCustomWorkflows'],
+    wire: 'wireCustomWorkflows',
+    wired: [
+      ['custom-workflow-form', 'submit'],
+      ['custom-workflow-add-target', 'click'],
     ],
   },
 ];
