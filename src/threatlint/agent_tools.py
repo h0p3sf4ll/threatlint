@@ -2148,6 +2148,20 @@ def _tool_bash(repo_root: str, command: str) -> str:
     return output[:_MAX_TOOL_OUTPUT]
 
 
+def _windows_grep_leaves(repo_root: str, search: Path) -> bool:
+    """Rule 3 for the Grep tool: whether the path its grep is given, the resolved path of the
+    tool's argument, leads out of the root in the names an MSYS2 grep opens. resolve() keeps the
+    names it could not look up as written (a name Win32 rejects, a name with a trailing dot or
+    space whose trimmed twin is not there), and such a grep opens them as other, real names
+    (_windows_judged_as_opened). The names below the root are walked from it in that reading
+    (_windows_walk_names; nothing counts here, no budget being set)."""
+    try:
+        names = [_msys_name(name) for name in search.relative_to(_root_of(repo_root)).parts]
+        return _windows_walk_names(repo_root, str(_root_of(repo_root)), names, True)[0] is not None
+    except ValueError:
+        return True
+
+
 def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn") -> str:
     try:
         search = _repository_path(repo_root, path)
@@ -2156,6 +2170,8 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
         # root (\\server\share\repo) is given in its forward-slash form, which every Windows
         # program reads as the same share; a path on a drive is given as resolve() writes it.
         operand = search.as_posix() if _WINDOWS and str(search).startswith("\\\\") else str(search)
+        if _WINDOWS and _windows_grep_leaves(repo_root, search):
+            raise ValueError(_OUTSIDE)
         # Read as UTF-8, a byte that is not UTF-8 as U+FFFD, as _tool_bash reads its output.
         result = _run_program(
             ["grep", safe_flags, "-e", pattern, "--", operand],

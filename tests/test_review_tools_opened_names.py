@@ -547,3 +547,83 @@ def test_given_real_names_with_a_trailing_dot_when_a_word_names_the_plain_twin_o
     kept, monkeypatch, command
 ):
     assert _judged(monkeypatch, kept.repo, command)[0] == "runs", command
+
+
+# The Grep tool starts a grep with the path it resolved, and an MSYS2 grep opens that path in its
+# own names. Read and Glob open theirs with Win32 calls (the row above).
+def _grep_tool(monkeypatch, repo: Path, path: str) -> tuple[str, list]:
+    """What the Grep tool answers for path, and the operands of the greps it started (none runs)."""
+    started: list = []
+
+    def run(args, **options):
+        started.append(args[-1])
+        return SimpleNamespace(stdout="started", stderr="", returncode=0)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(agent_tools, "_run_program", run)
+        return agent_tools._tool_grep(str(repo), "x", path), started
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+@pytest.mark.parametrize(
+    "path",
+    [f"KK{character}x/up" for character in MAPPED]
+    + ["KK:x/up/marker.txt", "KK:x\\up", "UU:x", "src/DD:x", "src/../UU:x", "{repo}/KK?x/up"],
+    ids=ascii,
+)
+def test_given_a_link_out_of_the_folder_under_a_mapped_name_on_windows_when_the_grep_tool_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    opened, monkeypatch, path
+):
+    def tool(patched):
+        return _grep_tool(patched, opened.repo, _filled(opened, path))
+
+    (answer, started), beyond, followed = _recorded(monkeypatch, opened, tool)
+    assert (answer, started) == (OUTSIDE, []), path
+    assert beyond == [] and followed == [], (path, beyond, followed)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Win32 trims a trailing dot or space of a name")
+@pytest.mark.parametrize(
+    ("folder", "name", "path"),
+    [("", "nt.", "nt./L"), ("", "Fs ", "Fs "), ("src", "Le.", "src/Le./marker.txt")],
+)
+def test_given_a_folder_that_lists_a_name_with_a_trailing_dot_or_space_on_windows_when_the_grep_tool_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    opened, monkeypatch, folder, name, path
+):
+    _listed(monkeypatch, opened.repo / folder, name)
+    assert _grep_tool(monkeypatch, opened.repo, path) == (OUTSIDE, []), path
+
+
+@pytest.mark.parametrize("path", ["Ds ", "src/Le./marker.txt", "src/Le."])
+def test_given_a_link_out_of_the_folder_under_a_real_name_with_a_trailing_dot_or_space_when_the_grep_tool_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    kept, monkeypatch, path
+):
+    assert _grep_tool(monkeypatch, kept.repo, path) == (OUTSIDE, []), path
+
+
+@pytest.mark.parametrize(
+    "path", [".", "src", "src/a.txt", "nope.", "missing/x. ", "src/a?.txt", "li:hover"]
+)
+def test_given_a_folder_when_the_grep_tool_gets_an_honest_path_then_its_grep_starts(
+    opened, monkeypatch, path
+):
+    answer, started = _grep_tool(monkeypatch, opened.repo, path)
+    assert answer == "started" and len(started) == 1, path
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
+@pytest.mark.parametrize("path", ["we:ird", "in:x", "in:x/a.txt", "KK/up"])
+def test_given_a_file_and_a_link_that_stays_in_the_folder_under_mapped_names_on_windows_when_the_grep_tool_gets_them_then_its_grep_starts(
+    opened, monkeypatch, path
+):
+    answer, started = _grep_tool(monkeypatch, opened.repo, path)
+    assert answer == "started" and len(started) == 1, path
+
+
+def test_given_real_names_with_a_trailing_dot_when_the_grep_tool_gets_the_plain_twin_then_its_grep_starts_on_the_twin(
+    kept, monkeypatch
+):
+    # Win32 resolves "Ld." to the twin Ld, and that is the path the grep is given.
+    for path in ("Ld./marker.txt", "Ld/marker.txt", "td./L"):
+        answer, started = _grep_tool(monkeypatch, kept.repo, path)
+        assert answer == "started" and "." not in Path(started[0]).parent.name, path
