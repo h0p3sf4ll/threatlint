@@ -89,6 +89,9 @@ mkdir -p "$TL_OUTPUT_DIR"
 output="$(cd "$TL_OUTPUT_DIR" && pwd)"
 report="$output/threatlint-$TL_AGENT.md"
 sarif="$output/threatlint-$TL_AGENT.sarif"
+# A report or SARIF the checkout commits at these paths must not survive a step below that fails: a CI after-script would
+# post it as Threatlint's own.
+rm -rf "$report" "$sarif"
 echo "Threatlint: agent=$TL_AGENT mode=$mode provider=$TL_PROVIDER range=$base..$head gate=$TL_FAIL_ON/$TL_GATE_MODE"
 if [ "${TL_DRY_RUN:-0}" = "1" ]; then
   echo "report=$report"

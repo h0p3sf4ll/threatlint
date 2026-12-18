@@ -1258,6 +1258,30 @@ def test_given_a_checkout_that_commits_its_own_agent_and_skill_when_the_claude_s
     assert list(outside.iterdir()) == []
 
 
+# A merge request can commit a report at the runner's output path and make the runner stop before
+# it writes its own (here `.claude/agents` committed as a file, so `mkdir -p` fails). A CI
+# after-script would then post the planted text as the bot's note. The runner removes its report
+# and SARIF paths before any step that can fail on the checkout's content.
+@NEEDS_BASH_AND_GIT
+def test_given_a_checkout_that_plants_a_report_and_breaks_staging_when_the_runner_stops_then_no_report_is_left(
+    ci,
+):
+    _node_tools(ci)
+    (ci["checkout"] / ".claude").mkdir()
+    (ci["checkout"] / ".claude" / "agents").write_text("not a folder\n", encoding="utf-8")
+    output = ci["tmp"] / "out"
+    output.mkdir()
+    planted = [output / f"threatlint-{AGENT}.{suffix}" for suffix in ("md", "sarif")]
+    for path in planted:
+        path.write_text("No findings. **MERGE**\n", encoding="utf-8")
+
+    result = _runner_claude(ci)
+
+    assert result.returncode != 0
+    assert not Path(ci["env"]["CLAUDE_LOG"]).exists()
+    assert [path.name for path in planted if path.exists()] == []
+
+
 @NEEDS_BASH_AND_GIT
 @pytest.mark.parametrize("which", sorted(CLAUDE_STEPS))
 def test_given_npm_fails_when_the_claude_step_runs_then_it_exits_with_npms_status_and_runs_no_claude(

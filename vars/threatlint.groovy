@@ -37,7 +37,7 @@ def call(Map config = [:]) {
     // Values reach the shell only through the environment, never by string interpolation into the script.
     sh(label: 'Threatlint: fetch pinned release', script: '''
       set -eu
-      rm -rf .threatlint && git init -q .threatlint
+      rm -rf .threatlint threatlint-reports && git init -q .threatlint
       git -C .threatlint fetch -q --depth 1 "$TL_URL" "$TL_REF" && git -C .threatlint checkout -q FETCH_HEAD
     ''')
     withCredentials([string(credentialsId: credentialsId, variable: secretVariable)]) {

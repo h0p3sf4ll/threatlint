@@ -494,6 +494,10 @@ Comments by the build service, system comments, and Threatlint's own replies are
   verdict as advisory unless your CI also controls those files. The setup writes runner-local
   support files, not source fixes; persistent/self-hosted workspaces need their own cleanup and
   isolation policy.
+- GitLab, Bitbucket and Jenkins remove a `threatlint-reports/` folder the checkout commits
+  before they fetch Threatlint, and the shared runner removes its report and SARIF paths before
+  any step that can fail on the checkout's content. A report the change under review plants is
+  never posted as the Threatlint note, Code Quality report or PR comment, nor kept as an artifact.
 - Review which source/report content the selected provider receives. Claude can
   inspect repository files; prompt-based providers receive a bounded snapshot.
   Read-only agent instructions are not an execution sandbox.

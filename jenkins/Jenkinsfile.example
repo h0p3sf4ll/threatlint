@@ -21,7 +21,7 @@ pipeline {
       steps {
         sh '''
           set -eu
-          rm -rf .threatlint && git init -q .threatlint
+          rm -rf .threatlint threatlint-reports && git init -q .threatlint
           git -C .threatlint fetch -q --depth 1 https://github.com/h0p3sf4ll/threatlint.git "$THREATLINT_REF"
           git -C .threatlint checkout -q FETCH_HEAD
         '''

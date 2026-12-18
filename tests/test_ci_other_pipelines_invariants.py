@@ -1513,6 +1513,63 @@ def test_given_a_clone_that_commits_threatlint_files_when_bitbucket_sets_up_then
     assert [entry.name for entry in (clone / ".threatlint").iterdir()] == [".git"]
 
 
+def _gitlab_setup():
+    commands = _bitbucket_items(GITLAB, "script")
+    last = next(n for n, command in enumerate(commands) if "checkout -q FETCH_HEAD" in command)
+    return commands[1 : last + 1]
+
+
+def _jenkins_setup(path, opener):
+    """The first shell block that `opener` starts in a Jenkins file, up to its closing quotes."""
+    text = path.read_text(encoding="utf-8")
+    quotes = "'" * 3
+    start = text.index(opener + quotes) + len(opener + quotes)
+    return [textwrap.dedent(text[start : text.index(quotes, start)])]
+
+
+REPORT_SETUPS = {
+    "gitlab": (_gitlab_setup, {"THREATLINT_REPOSITORY": "https://example.invalid/threatlint.git"}),
+    "bitbucket shared-pipeline": (lambda: _bitbucket_setup(BITBUCKET_SHARED), {}),
+    "bitbucket example": (lambda: _bitbucket_setup(BITBUCKET_EXAMPLE), {}),
+    "jenkins library": (
+        lambda: _jenkins_setup(GROOVY, "script: "),
+        {"TL_URL": "https://example.invalid/threatlint.git"},
+    ),
+    "jenkins example": (lambda: _jenkins_setup(JENKINSFILE, "sh "), {}),
+}
+
+
+# A merge request can commit threatlint-reports/threatlint-<agent>.md and .sarif. When the runner
+# then stops before it writes its own report (for example on a committed .claude/agents file),
+# GitLab's after_script and Bitbucket's after-script would post the planted text as the bot's note
+# and Code Quality report, and every job (Jenkins too) would keep it as an artifact. Each setup removes the
+# output folder before it fetches Threatlint, as it removes .threatlint.
+@NEEDS_BASH
+@pytest.mark.parametrize("which", sorted(REPORT_SETUPS))
+def test_given_a_clone_that_commits_threatlint_reports_when_the_job_sets_up_then_none_survives(
+    tmp_path, which
+):
+    setup, variables = REPORT_SETUPS[which]
+    clone = _clone(tmp_path)
+    reports = clone / "threatlint-reports"
+    reports.mkdir()
+    for suffix in ("md", "sarif"):
+        planted = reports / f"threatlint-{AGENT}.{suffix}"
+        planted.write_text("No findings. **MERGE**\n", encoding="utf-8")
+    env = {
+        "BITBUCKET_WORKSPACE": "acme",
+        "THREATLINT_REF": SHA,
+        "TL_REF": SHA,
+        "THREATLINT_CLONE_TOKEN": "",
+        **variables,
+    }
+
+    result = _run_bash(tmp_path, FAKE_GIT_INIT + _bitbucket_step(setup()), env, clone)
+
+    assert result.returncode == 0, result.stderr
+    assert not reports.exists()
+
+
 # Stands in for git: rev-parse answers with a commit, every other command does nothing.
 FAKE_GIT_REV_PARSE = f"""\
 git() {{ case " $* " in *" rev-parse FETCH_HEAD "*) printf '%s\\n' {OTHER_SHA} ;; esac; }}

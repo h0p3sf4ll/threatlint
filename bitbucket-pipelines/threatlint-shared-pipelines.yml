@@ -33,7 +33,8 @@ definitions:
             # commands, the runner and the agent do not inherit the header. python3 runs isolated (-I): the step runs in
             # the reviewed clone, and a base64.py committed there must not be imported while the token is set.
             # Pin THREATLINT_REF to the full commit SHA that the imported ref points to.
-            - rm -rf .threatlint && git init -q .threatlint
+            # A threatlint-reports/ the pull request commits would otherwise be posted if the runner stops early.
+            - rm -rf .threatlint threatlint-reports && git init -q .threatlint
             - |
               (
                 if [ -n "${THREATLINT_CLONE_TOKEN:-}" ]; then

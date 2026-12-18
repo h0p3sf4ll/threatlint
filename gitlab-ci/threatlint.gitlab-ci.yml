@@ -100,7 +100,8 @@ spec:
     - |
       case "$THREATLINT_REF" in *[!0-9a-f]*) false ;; *) [ "${#THREATLINT_REF}" -eq 40 ] ;; esac || { echo "threatlint: threatlint-ref must be a reviewed 40-character commit SHA" >&2; exit 2; }
       case "$THREATLINT_REPOSITORY" in *[!A-Za-z0-9._~:/-]*) false ;; https://*) ;; *) false ;; esac || { echo "threatlint: threatlint-repository must be an https URL with no user information, query or fragment" >&2; exit 2; }
-    - rm -rf .threatlint && git init -q .threatlint
+    # A threatlint-reports/ the merge request commits would otherwise reach the note and Code Quality report if the runner stops early.
+    - rm -rf .threatlint threatlint-reports && git init -q .threatlint
     - git -C .threatlint fetch -q --depth 1 "$THREATLINT_REPOSITORY" "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
     - |
       if [ "$TL_PROVIDER" = claude ] && ! command -v npm > /dev/null 2>&1; then
