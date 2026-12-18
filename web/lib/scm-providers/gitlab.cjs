@@ -17,22 +17,10 @@ const {
   basicAuthorization,
   bearer,
   serverBase,
+  gitlabPath,
 } = require('./shared.cjs');
 
 const GITLAB_COM = 'https://gitlab.com';
-const GITLAB_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/;
-/** A GitLab group or project full path, split into validated segments; URLs are built from these, segment by segment. */
-function gitlabPath(value, min, max, maxLength, code) {
-  const parts = typeof value === 'string' && value.length <= maxLength ? value.split('/') : [];
-  if (
-    parts.length < min ||
-    parts.length > max ||
-    value.includes('..') ||
-    !parts.every(part => GITLAB_SEGMENT.test(part))
-  )
-    throw failure(code);
-  return parts;
-}
 function gitlabRepository(connection, raw) {
   const numeric =
     typeof raw.id === 'number' && Number.isSafeInteger(raw.id) && raw.id > 0

@@ -11,13 +11,21 @@
  * here with node:crypto (RS256), and the installation token is cached in memory until five minutes before it
  * expires. Neither the key, the JWT, nor the token is ever returned to the browser; the settings page only
  * learns which values are set.
+ *
+ * A saved Integrations connection (provider github-app) mints through installationFor(row, network) instead: its
+ * PEM arrives as the privateKey string, never a file. The API URL follows the GitHub host rule
+ * (./github-endpoints.cjs): github.com, GHE.com or a GitHub Enterprise Server, whose requests go through the DNS pin
+ * of ./pinned-https.cjs with the caller's private-network policy.
  */
 
 const crypto = require('node:crypto');
+const { lookup: nativeLookup } = require('node:dns');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { writeFileAtomic } = require('./atomic-file.cjs');
+const { githubEndpoints } = require('./github-endpoints.cjs');
+const { pinnedFetch, resolveHost, privateHostsAllowed } = require('./pinned-https.cjs');
 
 const DEFAULT_API_URL = 'https://api.github.com';
 const REFRESH_MARGIN_MS = 5 * 60_000;
@@ -75,18 +83,13 @@ function readConfig() {
     : null;
 }
 
+/** The canonical API URL of github.com, a GHE.com subdomain or a GitHub Enterprise Server; any other host is refused. */
 function validateApiUrl(value) {
-  let url;
   try {
-    url = new URL(String(value || '').trim());
-  } catch {
-    throw new GitHubAppError('The GitHub API URL must be an https:// URL');
+    return githubEndpoints(String(value || '').trim()).apiUrl;
+  } catch (error) {
+    throw new GitHubAppError(error.message);
   }
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
-    throw new GitHubAppError(
-      'The GitHub API URL must be an https:// URL without credentials, query, or fragment',
-    );
-  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
 function validate(config) {
@@ -94,7 +97,9 @@ function validate(config) {
     throw new GitHubAppError("The GitHub App ID is not valid (digits, or the App's client ID)");
   if (!INSTALLATION_ID.test(config.installationId || ''))
     throw new GitHubAppError('The installation ID must be digits');
-  if (!config.privateKeyEnvironment && !path.isAbsolute(config.privateKeyFile || ''))
+  if (typeof config.privateKey === 'string') {
+    if (!config.privateKey) throw new GitHubAppError("Upload the App's private key (.pem)");
+  } else if (!config.privateKeyEnvironment && !path.isAbsolute(config.privateKeyFile || ''))
     throw new GitHubAppError("Enter the absolute path to the App's private key (.pem)");
   return { ...config, apiUrl: validateApiUrl(config.apiUrl || DEFAULT_API_URL) };
 }
@@ -107,9 +112,12 @@ function base64url(value) {
 function appJwt(config, nowMs = Date.now()) {
   let key;
   try {
-    key = config.privateKeyEnvironment
-      ? process.env.THREATLINT_GITHUB_APP_PRIVATE_KEY
-      : fs.readFileSync(config.privateKeyFile, 'utf8');
+    key =
+      typeof config.privateKey === 'string'
+        ? config.privateKey
+        : config.privateKeyEnvironment
+          ? process.env.THREATLINT_GITHUB_APP_PRIVATE_KEY
+          : fs.readFileSync(config.privateKeyFile, 'utf8');
   } catch {
     throw new GitHubAppError('The GitHub App private key file is set but cannot be read');
   }
@@ -124,24 +132,49 @@ function appJwt(config, nowMs = Date.now()) {
   }
 }
 
-function createGitHubApp({ fetch: fetchImpl = globalThis.fetch, now = Date.now } = {}) {
+const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+
+/**
+ * fetch is the transport for github.com and GHE.com; a GitHub Enterprise Server is always resolved through lookup
+ * first, under allowPrivate (default: privateHostsAllowed()), and then reached through the DNS pin, or through the
+ * injected fetch once its address passed.
+ */
+function createGitHubApp({
+  fetch: fetchImpl,
+  lookup,
+  allowPrivate = privateHostsAllowed(),
+  now = Date.now,
+} = {}) {
   const cache = new Map();
 
-  async function request(method, url, authorization) {
+  async function send(url, init, apiUrl) {
+    if (githubEndpoints(apiUrl).kind !== 'ghes') return (fetchImpl || globalThis.fetch)(url, init);
+    const network = { lookup: lookup || nativeLookup, allowPrivate, customHost: true };
+    if (!fetchImpl) return pinnedFetch(url, init, network);
+    await resolveHost(network.lookup, new URL(url).hostname, init.signal, network);
+    return fetchImpl(url, init);
+  }
+
+  async function request(method, url, authorization, apiUrl) {
     let response;
     try {
-      response = await fetchImpl(url, {
-        method,
-        redirect: 'error',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: {
-          Authorization: authorization,
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'threatlint-workbench',
+      response = await send(
+        url,
+        {
+          method,
+          redirect: 'error',
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          headers: {
+            Authorization: authorization,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'threatlint-workbench',
+          },
         },
-      });
-    } catch {
+        apiUrl,
+      );
+    } catch (error) {
+      if (error?.code === 'SCM_PRIVATE_HOST') throw new GitHubAppError(error.message, 400);
       throw new GitHubAppError('GitHub could not be reached (redirects are refused)', 502);
     }
     if (!response.ok) {
@@ -167,13 +200,12 @@ function createGitHubApp({ fetch: fetchImpl = globalThis.fetch, now = Date.now }
   async function installationToken(input = readConfig()) {
     if (!input) throw new GitHubAppError('No GitHub App is configured', 404);
     const config = validate(input);
-    const key = `${config.apiUrl}\n${config.appId}\n${config.installationId}\n${config.privateKeyFile}\n${
-      config.privateKeyEnvironment
-        ? crypto
-            .createHash('sha256')
-            .update(process.env.THREATLINT_GITHUB_APP_PRIVATE_KEY || '')
-            .digest('hex')
-        : ''
+    const key = `${config.apiUrl}\n${config.appId}\n${config.installationId}\n${config.privateKeyFile || ''}\n${
+      typeof config.privateKey === 'string'
+        ? sha256(config.privateKey)
+        : config.privateKeyEnvironment
+          ? sha256(process.env.THREATLINT_GITHUB_APP_PRIVATE_KEY || '')
+          : ''
     }`;
     const cached = cache.get(key);
     if (cached && cached.expiresAt - REFRESH_MARGIN_MS > now()) return cached;
@@ -181,6 +213,7 @@ function createGitHubApp({ fetch: fetchImpl = globalThis.fetch, now = Date.now }
       'POST',
       `${config.apiUrl}/app/installations/${config.installationId}/access_tokens`,
       `Bearer ${appJwt(config, now())}`,
+      config.apiUrl,
     );
     if (typeof data?.token !== 'string' || !data.token)
       throw new GitHubAppError('GitHub did not return an installation token', 502);
@@ -198,6 +231,7 @@ function createGitHubApp({ fetch: fetchImpl = globalThis.fetch, now = Date.now }
       'GET',
       `${config.apiUrl}/installation/repositories?per_page=1`,
       `Bearer ${token}`,
+      config.apiUrl,
     );
     const owner = Array.isArray(data?.repositories)
       ? String(data.repositories[0]?.owner?.login || '')
@@ -258,13 +292,66 @@ function createGitHubApp({ fetch: fetchImpl = globalThis.fetch, now = Date.now }
     publicStatus,
     save,
     clear,
-    clearTokens: () => cache.clear(),
+    /** Forget every cached token, or only those of one App installation ({ apiUrl, appId, installationId }). */
+    clearTokens(installation) {
+      if (!installation) return cache.clear();
+      const prefix = `${installation.apiUrl}\n${installation.appId}\n${installation.installationId}\n`;
+      for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
+    },
     configured: () => !!readConfig(),
   };
 }
 
+// One minter per network policy, so a saved connection's token is cached across requests.
+const minters = [];
+function minterFor({ fetchImpl, lookup, allowPrivate = privateHostsAllowed() } = {}) {
+  let entry = minters.find(
+    item =>
+      item.fetchImpl === fetchImpl && item.lookup === lookup && item.allowPrivate === allowPrivate,
+  );
+  if (!entry) {
+    entry = {
+      fetchImpl,
+      lookup,
+      allowPrivate,
+      app: createGitHubApp({ fetch: fetchImpl, lookup, allowPrivate }),
+    };
+    minters.push(entry);
+  }
+  return entry.app;
+}
+const installationOf = row => ({
+  apiUrl: validateApiUrl(row.baseUrl || DEFAULT_API_URL),
+  appId: row.appId,
+  installationId: row.installationId,
+});
+
+/**
+ * { token, expiresAt } for a saved github-app connection { appId, installationId, baseUrl, privateKey }, minted
+ * server-side and cached in memory until five minutes before it expires. network = { fetchImpl?, lookup?,
+ * allowPrivate? } (the hosted gateway passes privateHostsAllowed({ hosted: true })).
+ */
+function installationFor(row, network = {}) {
+  return minterFor(network).installationToken({
+    ...installationOf(row),
+    privateKey: typeof row.privateKey === 'string' ? row.privateKey : '',
+  });
+}
+/** Forget the installation tokens minted for one saved connection, or for every one. */
+function clearInstallationTokens(row) {
+  let installation;
+  try {
+    installation = row ? installationOf(row) : undefined;
+  } catch {
+    installation = undefined;
+  }
+  for (const { app } of minters) app.clearTokens(installation);
+}
+
 module.exports = {
   createGitHubApp,
+  installationFor,
+  clearInstallationTokens,
   appJwt,
   readConfig,
   configPath,

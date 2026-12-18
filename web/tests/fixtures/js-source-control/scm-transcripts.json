@@ -702,5 +702,183 @@
       "account": "git.corp.example:8443",
       "apiBase": "https://git.corp.example:8443/gitlab"
     }
+  },
+  "github-enterprise-cloud": {
+    "summary": {
+      "id": "<id>",
+      "provider": "github-enterprise-cloud",
+      "label": "GitHub Enterprise · sample.ghe.com · octocat",
+      "account": "octocat",
+      "host": "sample.ghe.com"
+    },
+    "requests": [
+      "GET https://api.sample.ghe.com/user | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.sample.ghe.com/user/repos?per_page=100&page=1&sort=full_name&direction=asc | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.sample.ghe.com/repos/octocat/svc/branches?per_page=100&page=2 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.sample.ghe.com/repos/octocat/svc/branches?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28",
+      "GET https://api.sample.ghe.com/repos/octocat/svc/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "101",
+          "name": "svc",
+          "fullName": "octocat/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://sample.ghe.com/octocat/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://sample.ghe.com/octocat/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://sample.ghe.com/octocat/svc.git.extraHeader",
+        "Basic x-access-token:<token>"
+      ],
+      "resolve": [
+        "sample.ghe.com:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "github-enterprise-cloud",
+      "repository": "octocat/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://sample.ghe.com/octocat/svc"
+    },
+    "credential": {
+      "provider": "github-enterprise-cloud",
+      "token": "<token>",
+      "account": "octocat",
+      "kind": "user",
+      "apiBase": "https://api.sample.ghe.com"
+    }
+  },
+  "github-enterprise-server": {
+    "summary": {
+      "id": "<id>",
+      "provider": "github-enterprise-server",
+      "label": "GitHub Enterprise · github.corp.example · octocat",
+      "account": "octocat",
+      "host": "github.corp.example"
+    },
+    "requests": [
+      "GET https://github.corp.example/api/v3/user | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28 | customHost",
+      "GET https://github.corp.example/api/v3/user/repos?per_page=100&page=1&sort=full_name&direction=asc | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28 | customHost",
+      "GET https://github.corp.example/api/v3/repos/octocat/svc/branches?per_page=100&page=2 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28 | customHost",
+      "GET https://github.corp.example/api/v3/repos/octocat/svc/branches?per_page=100&page=1 | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28 | customHost",
+      "GET https://github.corp.example/api/v3/repos/octocat/svc/branches/main | redirect=manual credentials=omit cache=no-store | Accept: application/vnd.github+json | Authorization: Bearer <token> | X-GitHub-Api-Version: 2022-11-28 | customHost"
+    ],
+    "repositories": {
+      "repositories": [
+        {
+          "id": "101",
+          "name": "svc",
+          "fullName": "octocat/svc",
+          "defaultBranch": "main",
+          "webUrl": "https://github.corp.example/octocat/svc"
+        }
+      ],
+      "page": 1,
+      "hasMore": false
+    },
+    "branches": {
+      "page1": {
+        "branches": [
+          {
+            "name": "main"
+          }
+        ],
+        "page": 1,
+        "hasMore": true
+      },
+      "page2": {
+        "branches": [
+          {
+            "name": "dev"
+          }
+        ],
+        "page": 2,
+        "hasMore": false
+      }
+    },
+    "git": {
+      "clone": [
+        "--no-pager",
+        "--no-optional-locks",
+        "clone",
+        "--quiet",
+        "--no-progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--branch",
+        "main",
+        "--",
+        "https://github.corp.example/octocat/svc.git",
+        "<repoPath>"
+      ],
+      "header": [
+        "http.https://github.corp.example/octocat/svc.git.extraHeader",
+        "Basic x-access-token:<token>"
+      ],
+      "resolve": [
+        "github.corp.example:443:140.82.112.4"
+      ]
+    },
+    "provenance": {
+      "provider": "github-enterprise-server",
+      "repository": "octocat/svc",
+      "branch": "main",
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "webUrl": "https://github.corp.example/octocat/svc"
+    },
+    "credential": {
+      "provider": "github-enterprise-server",
+      "token": "<token>",
+      "account": "octocat",
+      "kind": "user",
+      "apiBase": "https://github.corp.example/api/v3"
+    }
   }
 }

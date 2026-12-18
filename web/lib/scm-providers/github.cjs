@@ -2,9 +2,12 @@
 
 /**
  * GitHub (github.com) for the source manager. The adapter contract, and what the core owns, is written above the
- * ADAPTERS table in ../scm.cjs. A token that /user refuses with 403 is a GitHub App installation token: it lists
- * /installation/repositories and is the only kind whose credential can be refreshed in place. Git uses
- * x-access-token; URLs are built from the owner and name, never taken from html_url or clone_url.
+ * ADAPTERS table in ../scm.cjs. A token that /user refuses with 403, or one connected with tokenType
+ * 'installation', is a GitHub App installation token: it lists /installation/repositories and is the only kind
+ * whose credential can be refreshed in place. Git uses x-access-token; URLs are built from the owner and name on
+ * the connection's web origin, never taken from html_url or clone_url. The GitHub Enterprise adapters
+ * (github-enterprise-cloud.cjs, github-enterprise-server.cjs) are this adapter with their own endpoint: a
+ * connection that has a webBase and apiBase uses them in place of github.com and api.github.com.
  */
 
 const {
@@ -21,6 +24,7 @@ const {
   fixedEndpoint,
 } = require('./shared.cjs');
 
+const GITHUB_WEB = 'https://github.com';
 function githubOwner(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value))
     throw failure('SCM_INVALID_RESPONSE');
@@ -32,7 +36,7 @@ function githubRepository(connection, raw) {
   const owner = githubOwner(raw.owner?.login);
   const name = segment(raw.name);
   if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name)) throw failure('SCM_INVALID_RESPONSE');
-  const webUrl = `https://github.com/${encode(owner)}/${encode(name)}`;
+  const webUrl = `${connection.webBase || GITHUB_WEB}/${encode(owner)}/${encode(name)}`;
   const defaultBranch = raw.default_branch
     ? branchName(raw.default_branch, 'SCM_INVALID_RESPONSE')
     : '';
@@ -71,17 +75,23 @@ const githubAdapter = {
   gitAuthorization: connection => basicAuthorization('x-access-token', connection.token),
   normalize: githubRepository,
   async connect(ctx, connection) {
-    try {
-      const { data } = await ctx.request(connection, '/user');
-      connection.account = githubOwner(data?.login);
-      connection.kind = 'user';
-    } catch (error) {
-      if (error.code !== 'SCM_AUTHORIZATION_FAILED' || error.statusCode !== 403) throw error;
+    const installation = async () => {
       connection.kind = 'installation';
       const repositories = await ctx.loadPage(connection);
       connection.account = repositories.find(Boolean)?.owner || 'GitHub App installation';
-    }
-    connection.label = `GitHub · ${connection.organization || connection.account}`;
+    };
+    if (connection.tokenType === 'installation') await installation();
+    else
+      try {
+        const { data } = await ctx.request(connection, '/user');
+        connection.account = githubOwner(data?.login);
+        connection.kind = 'user';
+      } catch (error) {
+        if (error.code !== 'SCM_AUTHORIZATION_FAILED' || error.statusCode !== 403) throw error;
+        await installation();
+      }
+    const product = connection.webBase ? `GitHub Enterprise · ${connection.host}` : 'GitHub';
+    connection.label = `${product} · ${connection.organization || connection.account}`;
   },
   repositoryPaging: 'pages',
   async repositoryPage(ctx, connection, page, signal) {
@@ -133,8 +143,9 @@ const githubAdapter = {
   },
   collectorFields: connection => ({
     kind: connection.kind || 'user',
-    apiBase: 'https://api.github.com',
+    apiBase: connection.apiBase || 'https://api.github.com',
   }),
+  tokenTypes: Object.freeze(['installation']),
   refresh: Object.freeze({
     canRefresh: connection => connection.kind === 'installation',
     async probe(ctx, connection) {
