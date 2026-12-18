@@ -181,8 +181,9 @@ _WINDOWS = os.name == "nt"
 # other names is walked in those names too, a listing counting one and one more for every 64 names
 # it reads (_windows_judged_as_opened, _windows_lists); a last name that is not there is asked
 # under the two names such a program tries (_windows_tried_names), a first name outside the root
-# in the names it opens (_windows_outside_as_opened), and the folder of a reserved device name is
-# listed (_windows_holds_device). Each walk makes the lookups it counts and the call it counts for at
+# in the names it opens (_windows_outside_as_opened), one of them that ends in a dot or a space
+# of its folder's listing, which counts one whatever the folder holds (_windows_outside_lists),
+# and the folder of a reserved device name is listed (_windows_holds_device). Each walk makes the lookups it counts and the call it counts for at
 # most as many again, so one command's checks make at most twice the bound's lookups; the names of
 # a call's own path count by its text. The root's own resolve(), which the checks keep for the
 # command, counts one each time it is asked again. A folder the command line runs in is resolved at
@@ -215,6 +216,9 @@ class _PathBudget:
         # and after how many links: a program built on the MSYS2 runtime tries such a name under
         # other names (_windows_tried_names). None when it did not end so.
         self.missing_last: tuple[str, int] | None = None
+        # The names of each folder above the root that the command has listed
+        # (_windows_outside_lists), read once for the command; None for one that told nothing.
+        self.outside_listings: dict[str, frozenset[str] | None] = {}
 
 
 # The budget of the command _validate_bash is judging in this thread, or None (a path given to
@@ -1332,6 +1336,58 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
     return left, found
 
 
+# The most names of a folder above the root the checks read to ask for a name that ends in a dot
+# or a space (_windows_outside_lists). Such a folder is the drive's root for a search word that
+# starts with a backslash, or a folder above the root: a few dozen names as a rule, some hundreds
+# where many checkouts lie side by side. Reading 4,096 names takes a few milliseconds, once for a
+# command; a folder that holds more (a cache, a temporary folder) tells nothing in that time, and
+# the word is refused as before.
+_OUTSIDE_LISTING_LIMIT = 4096
+
+
+def _windows_outside_names(folder: str) -> frozenset[str] | None:
+    """The names folder lists, each in lower and in upper case, read with one os.scandir and no
+    lookup of any of them; none for a folder that is not there. None when the listing tells
+    nothing: a folder that cannot be listed or seen (_windows_unseen), or one that holds more than
+    _OUTSIDE_LISTING_LIMIT names."""
+    try:
+        listing = os.scandir(folder)
+    except (FileNotFoundError, NotADirectoryError) as error:
+        return None if _windows_unseen(folder, error) else frozenset()
+    except (OSError, ValueError):
+        return None
+    names: set[str] = set()
+    with listing as entries:
+        for _ in range(_OUTSIDE_LISTING_LIMIT + 1):
+            try:
+                entry = next(entries, None)
+            except OSError:
+                return None
+            if entry is None:
+                return frozenset(names)
+            names.update((entry.name.lower(), entry.name.upper()))
+    return None
+
+
+def _windows_outside_lists(folder: str, names: list[str]) -> bool:
+    """Whether folder, the folder above the root that would hold a word's first name outside the
+    root, lists one of names exactly, in any case: how rule 1 asks for a name that ends in a dot
+    or a space, which Win32 trims, so that no os.lstat can ask it (it would answer for the trimmed
+    twin) and no namespace path is ever used. The folder is the one rule 1 asks in already, on the
+    root's own path; it is listed once for a command (budget.outside_listings) and nothing in it
+    is looked up. Each ask counts one lookup and the folder's text, whatever the folder holds, so
+    the count depends on the word's text alone. A listing that tells nothing
+    (_windows_outside_names) counts as holding the name: the word is then a path, and refused."""
+    _look_up(1, folder)
+    budget = _COMMAND_BUDGET.get()
+    listings = budget.outside_listings if budget is not None else {}
+    key = ntpath.normcase(folder)
+    if key not in listings:
+        listings[key] = _windows_outside_names(folder)
+    held = listings[key]
+    return held is None or any(name.lower() in held or name.upper() in held for name in names)
+
+
 def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
     """Rule 1 for a word without a slash in the names a program built on the MSYS2 runtime opens:
     whether the word, read on its text in those names (each mapped, none trimmed, every ".."
@@ -1343,9 +1399,13 @@ def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
     (_MSYS_TRIED: cat '..\\Fo' opens ..\\Fo.exe). Each is asked with one os.lstat, counted
     whatever it answers (_first_outside_exists), and all of them are asked, so the count depends
     on the word's text alone; they are names in one folder, and nothing beyond them is looked up.
-    A first name outside that ends in a dot or a space cannot be asked at all: Win32 trims it, and
-    listing a folder outside the root is not done, so the word is refused with _OUTSIDE unasked
-    (cat '..\\rr.\\f', cat '..\\ss.')."""
+    A first name outside that ends in a dot or a space cannot be asked so: Win32 trims it. It, and
+    the names tried for it, are asked of the listing of that one folder instead
+    (_windows_outside_lists: cat '..\\rr.\\f', cat '..\\ss.'), so an everyday search word that
+    starts with a backslash and whose first name ends in a dot or a space still runs where the
+    drive's root holds no such name (grep '\\bimport ' src, grep '\\w.' src). On another drive
+    than the root's, such a name is refused with _OUTSIDE unasked, as before: no folder there is
+    listed."""
     if "\\" not in word:
         # One name: it cannot leave the root on its text. Nothing is asked, the root not either.
         return False
@@ -1359,8 +1419,22 @@ def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
         return False
     outside = met[-1]
     name = ntpath.basename(outside)
+    tried = [
+        name + suffix
+        for suffix in _MSYS_TRIED
+        if ntpath.normcase(outside) == ntpath.normcase(full)
+        and names[-1] not in ("", ".", "..")
+        and not (suffix == ".exe" and name.lower().endswith(_MSYS_TRIED))
+    ]
     if name.endswith((".", " ")):
-        raise ValueError(_OUTSIDE)
+        folder = ntpath.dirname(outside)
+        if not _windows_on_either_path(repo_root, folder):
+            raise ValueError(_OUTSIDE)
+        if _windows_device_last(outside):
+            # A reserved device name counts as there, as in _first_outside_exists.
+            _look_up(1, outside)
+            return True
+        return _windows_outside_lists(folder, [name, *tried])
     reading = _windows_reading(repo_root, word) or ""
     asked_already = _windows_names_to_outside(repo_root, reading)[-1:] if reading else []
     asked = (
@@ -1368,12 +1442,7 @@ def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
         if [ntpath.normcase(outside)] == [ntpath.normcase(a) for a in asked_already]
         else [outside]
     )
-    if ntpath.normcase(outside) == ntpath.normcase(full) and names[-1] not in ("", ".", ".."):
-        asked += [
-            outside + suffix
-            for suffix in _MSYS_TRIED
-            if not (suffix == ".exe" and name.lower().endswith(_MSYS_TRIED))
-        ]
+    asked += [ntpath.join(ntpath.dirname(outside), other) for other in tried]
     # Every name is asked, whatever the one before answered.
     return any([_first_outside_exists(candidate) for candidate in asked])
 

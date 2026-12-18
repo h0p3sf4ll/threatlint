@@ -13,7 +13,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 - a link's target is read name by name in the names such a program opens: the characters it maps,
   a trailing dot or space kept (_windows_walk_names with opened);
 - a word without a slash that leaves the folder on its text is a path when its first name outside
-  is there in that reading, or under a name such a program tries (_windows_outside_as_opened);
+  is there in that reading, or under a name such a program tries (_windows_outside_as_opened); a
+  name there that ends in a dot or a space is asked of its folder's listing
+  (_windows_outside_lists), so that an everyday search word such as '\\bimport ' runs;
 - Read, Grep and Glob judge the path the system will really open for a link it cannot follow
   (_windows_settled);
 - a lone surrogate, which such a program reads as another character, is refused in a word of
@@ -370,11 +372,12 @@ def _grep_tool(monkeypatch, repo: Path, path: str) -> tuple[str, list]:
 
 
 class _Listing:
-    """os.scandir's answer with one more name in it."""
+    """os.scandir's answer with more names in it, or, for no listing, with those names alone."""
 
-    def __init__(self, listing, name: str) -> None:
-        self.entries = iter([*listing, SimpleNamespace(name=name)])
-        listing.close()
+    def __init__(self, listing, *names: str) -> None:
+        self.entries = iter([*(listing or ()), *(SimpleNamespace(name=name) for name in names)])
+        if listing is not None:
+            listing.close()
 
     def __enter__(self):
         return self.entries
@@ -396,6 +399,23 @@ def _listed(monkeypatch, at: Path, name: str) -> list[str]:
         asked.append(os.fspath(path))
         listed = scandir(path, *args, **kwargs)
         return _Listing(listed, name) if _key(path) == _key(at) else listed
+
+    monkeypatch.setattr(os, "scandir", listing)
+    return asked
+
+
+def _outside_listings(monkeypatch, folder: SimpleNamespace, *held: str) -> list[str]:
+    """From now on no folder but the test's own (folder.top and what lies below it) is listed:
+    for any other, this machine's drive root too, os.scandir answers with the names held, a
+    stand-in, and makes no call. Every folder asked so is kept in the list returned."""
+    scandir = os.scandir
+    asked: list[str] = []
+
+    def listing(path=".", *args, **kwargs):
+        if _under(path, folder.top):
+            return scandir(path, *args, **kwargs)
+        asked.append(os.fspath(path))
+        return _Listing(None, *held)
 
     monkeypatch.setattr(os, "scandir", listing)
     return asked
@@ -991,12 +1011,6 @@ OPENED_OUTSIDE = [
     ("cat '..\\FO'", ["FO", "FO.exe", "FO.lnk"]),
     ("cat 'src\\..\\..\\Fo'", ["Fo", "Fo.exe", "Fo.lnk"]),
     ("grep -n x '..\\Fo'", ["Fo", "Fo.exe", "Fo.lnk"]),
-    # A first name outside with a trailing dot or space cannot be asked: refused unasked.
-    ("cat '..\\rr.\\marker.txt'", []),
-    ("ls '..\\rr.'", []),
-    ("cat '..\\ss.'", []),
-    ("cat '..\\ss '", []),
-    ("cat 'src\\..\\..\\ss.'", []),
 ]
 
 
@@ -1043,18 +1057,164 @@ def test_given_a_word_without_a_slash_that_leaves_the_folder_when_its_first_name
     assert counted == count, (counted, count)
 
 
-# The cost: a search word that starts with a backslash or "..\\" and whose first name ends in a
-# dot or a space names, for an MSYS2 program, a name outside the folder that nothing can ask.
+# A first name outside the folder that ends in a dot or a space: Win32 trims it, so no os.lstat
+# can ask it. It is asked of the listing of the one folder that would hold it, which rule 1 asks in
+# already (finding S8-1 of the eighth correctness review: such a word was refused unasked, and
+# with it everyday search words). The name there, or a name such a program tries for it where it
+# is the word's last name, makes the word a path; the folder is listed once and nothing in it is
+# looked up. The folder is the test's own here (top), with one more name in its listing.
+KEPT_OUTSIDE = [
+    ("cat '..\\rr.\\marker.txt'", "rr.", ["rr"]),
+    ("ls '..\\rr.'", "rr.", ["rr"]),
+    ("ls '..\\RR.'", "rr.", ["RR"]),
+    ("cat '..\\ss.'", "ss.", ["ss"]),
+    ("cat '..\\ss '", "ss ", ["ss"]),
+    ("cat 'src\\..\\..\\ss.'", "ss.", ["ss"]),
+    ("grep -n x '..\\ss.'", "ss.", ["ss"]),
+    # Under a name such a program tries, and a mapped name.
+    ("cat '..\\Fod.'", "Fod..exe", ["Fod"]),
+    ("cat '..\\Fov '", "Fov .lnk", ["Fov"]),
+    ("cat '..\\uu:x.'", _mapped("uu:x."), ["uu"]),
+]
+
+
+@pytest.mark.parametrize(("command", "held", "asked"), KEPT_OUTSIDE)
+def test_given_a_name_outside_the_folder_that_ends_in_a_dot_or_a_space_when_a_word_without_a_slash_leaves_the_folder_to_it_then_its_folder_is_listed_once_and_the_word_is_refused_only_when_the_name_is_there(
+    folder, monkeypatch, command, held, asked
+):
+    def judged(listed: bool) -> tuple[str, float, list]:
+        calls: list[tuple[str, str]] = []
+
+        def recorded(name, original):
+            def call(path=".", *args, **kwargs):
+                if not _under(path, folder.repo):
+                    calls.append((name, _key(path)))
+                return original(path, *args, **kwargs)
+
+            return call
+
+        with monkeypatch.context() as patched:
+            if listed:
+                _listed(patched, folder.top, held)
+            for name in ("lstat", "stat", "readlink", "scandir", "listdir"):
+                patched.setattr(os, name, recorded(name, getattr(os, name)))
+            for name in ("exists", "lexists", "isdir", "isfile"):
+                patched.setattr(os.path, name, recorded(name, getattr(os.path, name)))
+            return *_judged(patched, folder.repo, command, lifted=True), calls
+
+    refused, counted, calls = judged(True)
+    runs, count, _ = judged(False)
+    assert (refused, runs) == ("outside", "runs"), command
+    assert counted == count, (command, counted, count)
+    # The name Win32 reads is asked as before; the folder above the root is listed, once.
+    expected = [("lstat", _key(str(folder.top) + "\\" + name)) for name in asked]
+    assert sorted(calls) == sorted([*expected, ("scandir", _key(folder.top))]), (command, calls)
+
+
+# The search words that were refused unasked: each starts with a backslash, so its text up to the
+# next backslash is, for an MSYS2 program given it as a path, a name in the root of the drive.
+# That root is never listed here: a stand-in answers for it.
+SEARCH_WORDS_ASKED = [
+    "\\bTODO ",
+    "\\bimport ",
+    "\\bclass ",
+    "\\breturn ",
+    "\\bdef \\w+",
+    "\\bif \\(",
+    "\\bconst \\w+ =",
+    "\\w+ \\w+",
+    "\\w+ ",
+    "\\w+: ",
+    "\\s ",
+    "\\( ",
+    "\\[ ",
+    "\\{ ",
+    "\\* ",
+    "\\d{3} ",
+    "\\b[A-Z]+ ",
+    "\\w.",
+    "\\d.",
+    "\\bfoo.",
+    "\\S. ",
+    "\\bword. ",
+]
+
+
+OTHER_SEARCHES = [
+    "grep -rnE -e '\\bimport ' .",
+    "git grep -n '\\bimport '",
+    "git log -S '\\bdef \\w+' --oneline",
+]
+
+
 @pytest.mark.parametrize(
-    "command",
-    ["grep -n '\\w.' src/a.txt", "grep -n '\\bword. ' src/a.txt", "grep -n '..\\x. ' src/a.txt"],
+    "command", [f"grep -rn '{word}' src" for word in SEARCH_WORDS_ASKED] + OTHER_SEARCHES
 )
-def test_given_a_search_word_whose_first_name_outside_the_folder_ends_in_a_dot_or_a_space_when_validated_then_it_gets_the_outside_refusal_unasked(
+def test_given_a_search_word_whose_first_name_outside_the_folder_ends_in_a_dot_or_a_space_when_the_root_of_the_drive_holds_no_such_name_then_it_runs_and_that_root_is_listed_once(
     folder, monkeypatch, command
 ):
-    verdict, beyond, followed = _verdict_recorded(monkeypatch, folder, command)
-    assert verdict == "outside", command
-    assert beyond == [] and followed == [], (command, beyond, followed)
+    asked = _outside_listings(monkeypatch, folder, "Windows", "Users", "bimport", "w")
+    assert _judged(monkeypatch, folder.repo, command)[0] == "runs", command
+    assert [_key(path) for path in asked] == [_key(folder.top.anchor)], (command, asked)
+
+
+@pytest.mark.parametrize(
+    ("command", "held", "verdict"),
+    [
+        ("grep -n '\\bimport ' src/a.txt", "bimport ", "outside"),
+        ("grep -n '\\bimport ' src/a.txt", "BIMPORT ", "outside"),
+        ("grep -n '\\w.' src/a.txt", "w..exe", "outside"),
+        ("grep -n '\\w.' src/a.txt", "w..lnk", "outside"),
+        ("grep -n '\\w+: ' src/a.txt", _mapped("w+: "), "outside"),
+        # A name tried for the last name alone, and never ".lnk" after ".exe".
+        ("grep -n '\\w+ \\w+' src/a.txt", "w+ .exe", "runs"),
+        ("grep -n '\\w.' src/a.txt", "w..exe.lnk", "runs"),
+        ("grep -n '\\w.' src/a.txt", "w.exe", "runs"),
+    ],
+)
+def test_given_a_search_word_whose_first_name_outside_the_folder_ends_in_a_dot_or_a_space_when_the_root_of_the_drive_holds_that_name_or_a_name_tried_for_it_then_it_gets_the_outside_refusal(
+    folder, monkeypatch, command, held, verdict
+):
+    _outside_listings(monkeypatch, folder, "Users", held)
+    assert _judged(monkeypatch, folder.repo, command)[0] == verdict, (command, held)
+
+
+def test_given_many_search_words_whose_first_names_outside_the_folder_end_in_a_dot_or_a_space_when_validated_then_the_root_of_the_drive_is_listed_once_and_the_count_is_the_same_whatever_it_holds(
+    folder, monkeypatch
+):
+    command = "grep -n -e '\\w. ' -e '\\d.' -e '\\bimport ' -e '\\s ' src/a.txt"
+    seen = set()
+    for held in ((), ("Users",), tuple(f"n{index}" for index in range(4096))):
+        with monkeypatch.context() as patched:
+            asked = _outside_listings(patched, folder, *held)
+            seen.add((*_judged(patched, folder.repo, command, lifted=True), len(asked)))
+    assert len(seen) == 1 and {(verdict, asks) for verdict, _, asks in seen} == {("runs", 1)}, seen
+
+
+def test_given_a_folder_above_the_root_that_holds_more_names_than_the_bound_or_cannot_be_listed_when_a_word_asks_for_a_name_there_that_ends_in_a_dot_then_it_gets_the_outside_refusal(
+    folder, monkeypatch
+):
+    assert agent_tools._OUTSIDE_LISTING_LIMIT == 4096
+    command = "grep -n '\\w.' src/a.txt"
+    with monkeypatch.context() as patched:
+        _outside_listings(patched, folder, *(f"n{index}" for index in range(4097)))
+        assert _judged(patched, folder.repo, command)[0] == "outside"
+
+    def denied(path=".", *args, **kwargs):
+        raise PermissionError(13, "not listed", os.fspath(path))
+
+    monkeypatch.setattr(os, "scandir", denied)
+    assert _judged(monkeypatch, folder.repo, command)[0] == "outside"
+
+
+def test_given_a_search_word_on_another_drive_whose_first_name_ends_in_a_dot_or_a_space_when_validated_then_it_gets_the_outside_refusal_and_no_folder_is_listed(
+    folder, monkeypatch
+):
+    asked = _outside_listings(monkeypatch, folder)
+    drive = "Q" if folder.top.drive.upper() != "Q:" else "R"
+    command = f"grep -n '{drive}:\\w. ' src/a.txt"
+    assert _judged(monkeypatch, folder.repo, command)[0] == "outside"
+    assert asked == []
 
 
 # ---------------------------------------------------------------------------------------------
