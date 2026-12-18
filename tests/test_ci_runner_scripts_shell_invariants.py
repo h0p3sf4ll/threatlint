@@ -1419,3 +1419,101 @@ def test_given_a_failing_to_sarif_when_the_runner_converts_then_it_warns_and_goe
     assert result.stdout == "went on\n"
     expected = "threatlint: SARIF conversion failed; the Markdown report is still available\n"
     assert result.stderr == expected
+
+
+# ── Analysis failures exit 2 ───────────────────────────────────────────────────────────────────
+#
+# docs/ci-templates.md: setup, authentication and analysis errors exit 2 in both gate modes. GitLab
+# accepts exit 3 as a warning (allow_failure: exit_codes: [3]) and Jenkins maps it to UNSTABLE, so
+# an analysis failure must never leave the runner with the failing tool's own code.
+
+STUB_APPSEC_API = (
+    "import os, sys\n"
+    "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer'}\n"
+    "if __name__ == '__main__':\n"
+    "    sys.exit(int(os.environ['STUB_EXIT']))\n"
+)
+
+
+def _analysis_root(tmp_path):
+    """A Threatlint root whose appsec_api.py, agent and one skill are stand-ins."""
+    root = tmp_path / "threatlint"
+    (root / ".github" / "scripts").mkdir(parents=True)
+    (root / ".github" / "scripts" / "appsec_api.py").write_text(STUB_APPSEC_API, encoding="utf-8")
+    agents = root / "src" / "threatlint" / "data" / "agents"
+    agents.mkdir(parents=True)
+    (agents / f"{AGENT}.md").write_text("STUB AGENT\n", encoding="utf-8")
+    (root / "src" / "threatlint" / "data" / "skills" / "threatlint-stub").mkdir(parents=True)
+    return root
+
+
+def _analysis_shims(tmp_path):
+    """python3 that answers `-m pip` with success (no network), and npm whose installed claude exits STUB_EXIT."""
+    shims = tmp_path / "bin"
+    shims.mkdir(exist_ok=True)
+    executable = Path(sys.executable).as_posix()
+    (shims / "python3").write_text(
+        f'#!/bin/sh\ncase " $* " in *" -m pip "*) exit 0 ;; esac\nexec "{executable}" "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (shims / "npm").write_text(
+        '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = --prefix ] && prefix="$2"; shift; done\n'
+        'mkdir -p "$prefix/node_modules/.bin"\n'
+        'printf \'#!/bin/sh\\nexit "$STUB_EXIT"\\n\' > "$prefix/node_modules/.bin/claude"\n'
+        'chmod 755 "$prefix/node_modules/.bin/claude"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    for shim in shims.iterdir():
+        shim.chmod(0o755)
+    return shims
+
+
+def _run_analysis(tmp_path, **variables):
+    env = _git_env(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, env, "init", "-q")
+    _git(source, env, "commit", "-q", "--allow-empty", "-m", "one")
+    env["PATH"] = str(_analysis_shims(tmp_path)) + os.pathsep + env["PATH"]
+    env.update(
+        {
+            "TL_ROOT": str(_analysis_root(tmp_path)),
+            "TL_SOURCE": str(source),
+            "TL_OUTPUT_DIR": str(tmp_path / "out"),
+            "TL_AGENT": AGENT,
+            "TL_SARIF": "false",
+            "ANTHROPIC_API_KEY": "test-key",
+            "OPENAI_API_KEY": "test-key",
+            **variables,
+        }
+    )
+    return subprocess.run(
+        [BASH, str(RUNNER)], capture_output=True, text=True, env=env, cwd=source, timeout=60
+    )
+
+
+@NEEDS_BASH
+@pytest.mark.skipif(GIT is None, reason="needs git for the source repository")
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+@pytest.mark.parametrize("gate_mode", ["warn", "fail"])
+@pytest.mark.parametrize("code", ["1", "3"])
+def test_given_a_failing_analysis_when_the_runner_runs_then_it_exits_2_in_both_gate_modes(
+    tmp_path, provider, gate_mode, code
+):
+    result = _run_analysis(
+        tmp_path, TL_PROVIDER=provider, TL_GATE_MODE=gate_mode, TL_WARN_EXIT="3", STUB_EXIT=code
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert f"threatlint: analysis failed (exit {code})" in result.stderr
+
+
+@NEEDS_BASH
+@pytest.mark.skipif(GIT is None, reason="needs git for the source repository")
+def test_given_an_unknown_agent_when_the_runner_resolves_its_mode_then_it_exits_2(tmp_path):
+    result = _run_analysis(tmp_path, TL_AGENT="appsec-not-a-real-agent", STUB_EXIT="0")
+
+    assert result.returncode == 2, result.stderr
+    assert "Unknown Threatlint agent: appsec-not-a-real-agent" in result.stderr

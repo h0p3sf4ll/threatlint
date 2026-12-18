@@ -982,7 +982,11 @@ def test_given_pip_fails_when_the_openai_step_runs_then_it_exits_with_pips_statu
 ):
     result = PIP_STEPS[which](ci, PIP_STATUS="3")
 
-    assert result.returncode == 3, result.stdout + result.stderr
+    # The runner turns every setup failure into its own exit 2: GitLab and Jenkins read 3 as a
+    # warning. The action and Azure steps fail on any non-zero status, so they keep pip's.
+    assert result.returncode == (2 if which == "runner" else 3), result.stdout + result.stderr
+    if which == "runner":
+        assert "threatlint: could not install the openai SDK (exit 3)" in result.stderr
     assert _pip_recorded(ci)
     assert not (ci["tmp"] / "report.md").exists()
     assert not (ci["tmp"] / "out" / f"threatlint-{AGENT}.md").exists()
@@ -1429,15 +1433,16 @@ def test_given_a_checkout_that_plants_a_report_and_breaks_staging_when_the_runne
 
 @NEEDS_BASH_AND_GIT
 @pytest.mark.parametrize("which", sorted(CLAUDE_STEPS))
-def test_given_npm_fails_when_the_claude_step_runs_then_it_exits_with_npms_status_and_runs_no_claude(
-    ci, which
-):
+def test_given_npm_fails_when_the_claude_step_runs_then_it_fails_and_runs_no_claude(ci, which):
     _node_tools(ci)
     _plant_claude(ci)
 
     result = CLAUDE_STEPS[which](ci, NPM_STATUS="4")
 
-    assert result.returncode == 4, result.stdout + result.stderr
+    # As with pip, the runner turns the failure into its own exit 2; the Azure steps keep npm's.
+    assert result.returncode == (2 if which == "runner" else 4), result.stdout + result.stderr
+    if which == "runner":
+        assert "threatlint: could not install Claude Code (exit 4)" in result.stderr
     assert not Path(ci["env"]["CLAUDE_LOG"]).exists()
     assert not Path(ci["env"]["NPX_LOG"]).exists()
     assert list(ci["markers"].iterdir()) == []

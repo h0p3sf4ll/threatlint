@@ -47,8 +47,9 @@ class Finding(NamedTuple):
     confidence: str
 
 
-# Any agent prefix (TM, CR, SG, PD, DX, ...), so newly added specialists gate too.
-HEADING_RE = re.compile(r"(?m)^#{3,5}\s+\[([A-Z]{2,3}-\d+)\]\s+[—\-–]+\s+(.+)$")
+# Any agent prefix (TM, CR, SG, PD, DX, DELTA, ...), so newly added specialists gate too. The ID
+# form is the one the one-pager and the Workbench read: a capital letter, then capitals or digits.
+HEADING_RE = re.compile(r"(?m)^#{3,5}\s+\[([A-Z][A-Z0-9]*-\d+)\]\s+[—\-–]+\s+(.+)$")
 
 
 def field_value(block, name, ranks):

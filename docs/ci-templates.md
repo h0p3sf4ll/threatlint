@@ -81,6 +81,9 @@ For the composite action, enable each feature deliberately:
 | GitHub Code Scanning | `upload-sarif: 'true'` | `security-events: write` |
 | Claude provider | `provider: claude` + API secret | `id-token: write` |
 
+A PR comment that cannot be posted (no token, or one without `pull-requests: write`) is a
+warning, never a failed job, as on GitLab, Bitbucket and Azure. SARIF conversion reads the
+report leniently and only warns when it cannot open it, so the gate alone decides the result.
 Code Scanning must be available for the repository. Generic templates do **not**
 create issues; use the [per-agent workflows](github-actions.md) for issue filing.
 
@@ -295,7 +298,7 @@ The runner and the agent still hold GitLab's own `CI_JOB_TOKEN`, which GitLab gi
 | `fail` | Exits 1 | **Failed**. With "Pipelines must succeed", the merge is blocked |
 
 No readable report (missing, empty, or not UTF-8 text) takes the same routes: exit 3 in `warn`, and exit 2 from `gate_report.py` in `fail`.
-Setup, authentication and analysis errors exit 2 and fail the job in both modes.
+Setup, authentication and analysis errors exit 2 and fail the job in both modes: the runner turns a failed model call, whatever its own exit code, into 2, so it can never pass as the warning code 3.
 
 ### Code Quality
 
@@ -321,7 +324,7 @@ installation token), `THREATLINT_FLEET_ADO_PAT` (Code read), and the
 
 `appsec-chain-analyst` turns findings that other ThreatLint runs already produced into attack chains, rating a chain above its most severe finding only when every link is verified in source, and naming the cheapest fix that breaks it.
 
-**GitHub Actions:** `.github/workflows/appsec-chain-findings.yml` (**AppSec Chain Findings**) runs after **AppSec Scheduled Review** succeeds on the default branch, weekly (Monday 09:00 UTC), and on demand with optional `target` and `lookback_days` (1-90, default 14) inputs. It downloads the newest report artifact of each other AppSec workflow from that window, taken only from runs on this repository's default branch whose commit is on that branch's history, so a tag or other ref with the same name does not count (`appsec-<kind>-report-<run id>`; it needs `actions: read`), treats them as untrusted data, and then reports, uploads SARIF (tool `appsec-chain-analyst`, finding prefix `FC`), gates and opens issues like the other workflows. With no recent reports it exits with a notice and spends nothing on a model.
+**GitHub Actions:** `.github/workflows/appsec-chain-findings.yml` (**AppSec Chain Findings**) runs after **AppSec Scheduled Review** succeeds on the default branch, weekly (Monday 09:00 UTC), and on demand with optional `target` and `lookback_days` (1-90, default 14) inputs. It downloads the newest report artifact of each other AppSec workflow from that window, taken only from runs on this repository's default branch whose commit is on that branch's history, so a tag or other ref with the same name does not count (`appsec-<kind>-report-<run id>`; it needs `actions: read`), treats them as untrusted data, and then reports, uploads SARIF (tool `appsec-chain-analyst`, finding prefix `FC`), gates and opens issues like the other workflows. With no recent reports it exits with a notice, spends nothing on a model, and skips the gate, so the run passes in either gate mode.
 
 **Azure Pipelines:** `azure-pipelines/chain-findings.yml` wraps the shared job template; pass the prior report as `findingsFile` (Markdown, SARIF or JSON, up to 5 MB), for example after a `DownloadPipelineArtifact` step, and list the producing jobs in `dependsOn`. Pass `threatlintRepository` when you imported Threatlint under an alias other than `threatlint`.
 
@@ -340,8 +343,10 @@ For example, a **HIGH / PLAUSIBLE** finding at a `high` threshold warns in `warn
 mode and fails in `fail` mode. A **HIGH / THEORETICAL** finding stays in the report
 but does not hit this gate. A finding whose severity or confidence the gate cannot read
 hits the gate too ("severity unreadable"), unless the field it can read is below the threshold.
-A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`) passes;
+A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`; any capital-letter ID prefix, such as threat-delta's `DELTA-001`) passes;
 inspect report completeness before making the check required.
+Red-team and attack-tree reports have no gateable finding headings, so `fail-on` has no effect for
+`appsec-red-team` and `appsec-attack-tree` on any CI system: their gate passes every run.
 
 After triaging representative PRs, set `gate-mode: fail` (GitHub) or `gateMode: fail`
 (Azure) and configure branch protection/build policy to require that job. Per-agent
@@ -357,7 +362,8 @@ Workbench and Claude Code read them as numbers, so none of them changes value. T
 not CLI codes either: a `warn` gate exits 3 from `gate_report.py --warn-exit-code 3`, set through `TL_WARN_EXIT`
 in `ci/threatlint-run.sh`, which GitLab accepts through `allow_failure` and Jenkins (`vars/threatlint.groovy`)
 turns into an UNSTABLE build (see [Gate and job status](#gate-and-job-status)). The runner's own exit 2 comes
-from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, or a missing API key) or, in `fail` mode, from
+from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, an unknown agent, a missing API key, a failed
+`openai` SDK install, or a failed analysis, whatever exit code the model call returned) or, in `fail` mode, from
 `gate_report.py` when there is no readable report; neither is the 2 in the table below.
 
 | Code | Command | Meaning | Output | Read by |

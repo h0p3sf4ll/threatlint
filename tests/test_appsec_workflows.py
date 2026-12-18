@@ -73,6 +73,9 @@ BASE_ACTION = (
     "appsec-secrets-scan.yml",
 )
 FULL_ACTION = tuple(name for name in MODEL_WORKFLOWS if name not in BASE_ACTION)
+# Report-only reviews run no gate: their reports have no finding headings the gate reads
+# (tests/test_ci_github_workflows_appsec_invariants.py pins why).
+REPORT_ONLY = ("appsec-attack-tree.yml", "appsec-red-team.yml")
 
 
 def find_bash(which=shutil.which, windows=os.name == "nt"):
@@ -254,7 +257,7 @@ FRAGMENTS = (
     Fragment("SARIF steps", MODEL_WORKFLOWS, _sarif_steps),
     Fragment(
         "gate step",
-        MODEL_WORKFLOWS,
+        tuple(name for name in MODEL_WORKFLOWS if name not in REPORT_ONLY),
         lambda name, lines: _step(lines, "Gate on severity threshold"),
     ),
 )
@@ -270,12 +273,27 @@ RECORDED = {
             "      github.event.pull_request.draft == false &&",
         ),
     ),
+    # Red team runs no gate, so a repo-wide APPSEC_GATE_MODE=fail must not enable its review.
+    ("Model review configuration job", "appsec-red-team.yml"): (
+        (
+            "          APPSEC_GATE_MODE: ${{ vars.APPSEC_GATE_MODE }}",
+            "          APPSEC_GATE_MODE: ''  # No gate here, so a repo-wide fail gate must not "
+            "enable this review.",
+        ),
+    ),
     # Chain findings offers only the openai provider, and only when it collected prior findings.
     ("OpenAI setup pair", "appsec-chain-findings.yml"): (
         (_OPENAI, "        if: env.PROVIDER == 'openai' && steps.collect.outputs.count != '0'"),
     ),
     ("OpenAI SDK install step", "appsec-chain-findings.yml"): (
         (_OPENAI, "        if: env.PROVIDER == 'openai' && steps.collect.outputs.count != '0'"),
+    ),
+    # Chain findings writes no report, so runs no gate, when it collected nothing to chain.
+    ("gate step", "appsec-chain-findings.yml"): (
+        (
+            "        if: always() && env.GATE_SEVERITY != ''",
+            "        if: always() && env.GATE_SEVERITY != '' && steps.collect.outputs.count != '0'",
+        ),
     ),
     # PR review records alerts against the pull request head it reviewed.
     ("SARIF steps", "appsec-pr-review.yml"): (
