@@ -442,3 +442,58 @@ describe('Saved Azure DevOps PAT and required setup', () => {
     }
   });
 });
+
+describe('Feature: an Azure DevOps PAT can come from one Parameter Store reference', () => {
+  it('Scenario: Given patParameter, when the PAT is saved, then the server reads it and hands it to `threatlint ado login` on stdin only, never in argv or the response', async () => {
+    const PAT = 'r'.repeat(52),
+      calls = [],
+      reads = [];
+    const threatlintCli = async (args, options = {}) => {
+      calls.push({ args, input: options.input });
+      if (args[1] === 'login') return { code: 0, stdout: 'saved\n', stderr: '' };
+      if (args[1] === 'status')
+        return {
+          code: 0,
+          stdout: JSON.stringify({ hasPat: calls.some(call => call.args[1] === 'login') }),
+          stderr: '',
+        };
+      throw new Error(args.join(' '));
+    };
+    const wb = createWorkbench({
+      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')),
+      integrations: {
+        threatlintCli,
+        readParameters: async (names, options) => {
+          reads.push({ names, options });
+          return { [names[0]]: PAT };
+        },
+      },
+    });
+    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${wb.server.address().port}/api/ado/settings`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organization: 'contoso',
+            patParameter: { parameter: '/team/ado/pat', profile: 'work-sso' },
+          }),
+        },
+      );
+      const text = await response.text();
+      assert.equal(response.status, 200, text);
+      assert.deepEqual(reads, [{ names: ['/team/ado/pat'], options: { profile: 'work-sso' } }]);
+      const login = calls.find(call => call.args[1] === 'login');
+      assert.deepEqual(login, {
+        args: ['ado', 'login', '--organization', 'contoso', '--pat-stdin'],
+        input: PAT,
+      });
+      assert.ok(calls.every(call => !call.args.includes(PAT)));
+      assert.equal(text.includes(PAT), false);
+    } finally {
+      await wb.close();
+    }
+  });
+});

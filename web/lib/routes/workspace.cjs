@@ -249,9 +249,11 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         );
       const organization =
         typeof req.body?.organization === 'string' ? req.body.organization.trim() : '';
-      const pat = typeof req.body?.pat === 'string' ? req.body.pat.trim() : '';
       if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/.test(organization))
         throw new HttpError('Enter the Azure DevOps organization name (e.g. contoso), not a URL');
+      // The PAT is typed or read from one Parameter Store reference (patParameter); either way it
+      // reaches the CLI on stdin only.
+      const pat = ((await secretFromBody(req.body, 'pat', secrets)) || '').trim();
       if (!/^[A-Za-z0-9._~+/=-]{20,200}$/.test(pat))
         throw new HttpError('That does not look like an Azure DevOps PAT');
       const result = await cli(['ado', 'login', '--organization', organization, '--pat-stdin'], {
