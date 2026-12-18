@@ -255,7 +255,10 @@ HEADER = "-----BEGIN " + "PRIVATE KEY-----"
         (f"{HEADER}\n{PEM_BODY}\n-----END PRIVATE KEY-----", 1),
         (f"const k = '{HEADER}\\n{PEM_BODY}';", 1),
         (f"k = (\n    '{HEADER}\\n'\n    '{PEM_BODY}'\n)", 2),
-        (f"{HEADER.replace('PRIVATE', 'RSA PRIVATE')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n{PEM_BODY}", 1),
+        (
+            f"{HEADER.replace('PRIVATE', 'RSA PRIVATE')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n{PEM_BODY}",
+            1,
+        ),
     ],
 )
 def test_given_a_header_with_a_key_body_when_scanned_then_the_header_line_is_reported(text, line):

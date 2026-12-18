@@ -334,6 +334,7 @@ it('Scenario: Given an organization tracker connection on the gateway, when a me
     baseUrl: 'https://acme.atlassian.net',
     username: 'security@example.test',
     project: 'SEC',
+    issueType: 'Task',
     triageQuery: 'project = SEC AND labels = security',
     token: 'fixture-gateway-jira-token',
     isDefault: true,

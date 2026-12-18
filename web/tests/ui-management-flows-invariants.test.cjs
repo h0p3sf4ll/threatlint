@@ -478,13 +478,11 @@ describe('Feature: the document events drive Management and Settings', () => {
       const toasts = () => f.events.filter(event => event.name === 'toast');
       const rows = () => {
         const preview = f.$('management-ticket-preview');
-        return preview
-          .querySelectorAll('input')
-          .map((input, index) => [
-            input.value,
-            input.checked,
-            preview.querySelectorAll('span.subtle')[index].textContent,
-          ]);
+        return [...preview.querySelectorAll('input')].map((input, index) => [
+          input.value,
+          input.checked,
+          preview.querySelectorAll('span.subtle')[index].textContent,
+        ]);
       };
       const push = async findingIds => {
         f.dispatch('threatlint:ticket-push', { reportId: 'r1', sessionId: 's2', findingIds });
@@ -1558,7 +1556,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       const connect = [
         ...f.$('management-connections').querySelectorAll('.integration-row-actions button'),
       ];
-      assert.equal(connect.length, 14);
+      assert.equal(connect.length, 15);
       assert.equal(
         connect.every(item => item.disabled),
         true,

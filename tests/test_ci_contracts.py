@@ -953,7 +953,17 @@ def _runner_settings():
 
 def _agents(variant, text):
     tool_ids_only = "appsec-artifacts" in variant.traits
-    return unknown_agents(text, registry(), tool_ids_only, "no-agents" not in variant.traits)
+    return unknown_agents(text, accepted_agents(), tool_ids_only, "no-agents" not in variant.traits)
+
+
+@cache
+def accepted_agents():
+    """The registered agents and the retired ids (skills.AGENT_ALIASES) that map to one of them: a
+    retired id is accepted wherever an agent id arrives, so a variant may name it to map it."""
+    from threatlint.skills import AGENT_ALIASES
+
+    known = registry()
+    return known | {retired for retired, current in AGENT_ALIASES.items() if current in known}
 
 
 def _defaults(variant, text):

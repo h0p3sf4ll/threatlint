@@ -733,15 +733,13 @@ describe('Feature: custom workflows are saved to the profile, chosen, and soft-d
       const f = await bootPipeline({ stored: store([saved()]) });
       f.node('start-run').click();
       await f.flush();
-      const locked = customCard(f, 'Release check').querySelectorAll('button');
+      const locked = [...customCard(f, 'Release check').querySelectorAll('button')];
       assert.equal(locked.length, 3);
       assert.ok(locked.every(item => item.disabled));
       f.sockets[0].receive({ type: 'pipeline_complete', status: 'complete' });
       await f.flush();
       assert.ok(
-        customCard(f, 'Release check')
-          .querySelectorAll('button')
-          .every(b => !b.disabled),
+        [...customCard(f, 'Release check').querySelectorAll('button')].every(b => !b.disabled),
       );
     },
   );

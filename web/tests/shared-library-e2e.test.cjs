@@ -22,6 +22,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { supabaseProject, SKIP, PROJECT_ENV } = require('./helpers/supabase-pg.cjs');
 const { publishedReport } = require('./helpers/library-conformance.cjs');
+const { sealedSessionTokens } = require('./helpers/supabase-fake.cjs');
 const { SCOPE } = require('../lib/shared-library/repository.cjs');
 const { OFFLINE_NOTICE, SIGNED_OUT_NOTICE } = require('../lib/shared-library/switch.cjs');
 const { TEXTS, NOTICES } = require('../lib/shared-library/session.cjs');
@@ -172,6 +173,15 @@ async function heldVersion(project, id) {
 /** The plain sign-in file of a Workbench without a secret box (npm start). */
 function signInFile(harness) {
   return JSON.parse(fs.readFileSync(path.join(harness.storage, 'shared-library.json'), 'utf8'));
+}
+
+/** The plain tokens of harness's sign-in, which the file holds sealed under its secrets.key. */
+function signedInTokens(harness, project) {
+  assert.equal(signInFile(harness).session.protection, 'sealed');
+  return sealedSessionTokens(
+    path.join(harness.storage, 'shared-library.json'),
+    new URL(project.url).host,
+  );
 }
 
 /**
@@ -735,14 +745,14 @@ describe(
       await signInAsMember(alice, project, ALICE);
       const report = await saveReport(alice, 'Refreshed model');
       await published(alice, project, report);
-      const before = signInFile(alice).session.refreshToken;
+      const before = signedInTokens(alice, project).refreshToken;
 
       project.expireAccessTokens();
       const listed = await alice.api('/api/library/reports');
       assert.equal(listed.status, 200);
       assert.equal(listed.body.notice, undefined);
       assert.deepEqual(ids(listed.body.reports), [report.id]);
-      const after = signInFile(alice).session.refreshToken;
+      const after = signedInTokens(alice, project).refreshToken;
       assert.notEqual(after, before, 'the rotated refresh token was saved');
 
       // Storage answers an expired token with HTTP 400 InvalidJWT: refreshed the same way.
@@ -750,7 +760,7 @@ describe(
       const md = await fetch(`${alice.base}/api/library/reports/${report.id}/md`);
       assert.equal(md.status, 200);
       assert.equal(await md.text(), THREAT_MODEL);
-      assert.notEqual(signInFile(alice).session.refreshToken, after);
+      assert.notEqual(signedInTokens(alice, project).refreshToken, after);
       assert.equal((await alice.api('/api/shared-library')).body.state, 'signed_in');
     });
 
@@ -758,14 +768,13 @@ describe(
       const project = await teamProject(t);
       const alice = await teamWorkbench(t, project);
       await signInAsMember(alice, project, ALICE);
-      const before = signInFile(alice).session;
+      const before = signedInTokens(alice, project).refreshToken;
       project.advance(2 * 3600 * 1000);
       const listed = await alice.api('/api/library/reports');
       assert.equal(listed.status, 200);
       assert.equal(listed.body.notice, undefined);
-      const after = signInFile(alice).session;
-      assert.notEqual(after.refreshToken, before.refreshToken);
-      assert.ok(after.expiresAt > project.now());
+      assert.notEqual(signedInTokens(alice, project).refreshToken, before);
+      assert.ok(signInFile(alice).session.expiresAt > project.now());
     });
 
     it('Scenario: Given a copy of Alice’s refresh token was used twice elsewhere, when her Workbench refreshes with it, then the project revokes the session and she is signed out', async t => {
@@ -774,7 +783,7 @@ describe(
       await signInAsMember(alice, project, ALICE);
       const report = await saveReport(alice, 'Model before the reuse');
       await published(alice, project, report);
-      const stolen = signInFile(alice).session.refreshToken;
+      const stolen = signedInTokens(alice, project).refreshToken;
       const refresh = async token => {
         const answer = await project.fetchImpl(
           `${project.url}/auth/v1/token?grant_type=refresh_token`,
@@ -827,7 +836,7 @@ describe(
       const project = await teamProject(t);
       const alice = await teamWorkbench(t, project);
       await signInAsMember(alice, project, ALICE);
-      const token = signInFile(alice).session.refreshToken;
+      const token = signedInTokens(alice, project).refreshToken;
       assert.equal(project.liveSessions(ALICE.id), 1);
       project.advance(2 * 3600 * 1000);
       const out = await alice.api('/api/shared-library/sign-out', {});

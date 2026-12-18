@@ -18,6 +18,7 @@ const JIRA = {
   baseUrl: 'https://team.atlassian.net',
   username: 'analyst@example.test',
   project: 'SEC',
+  issueType: 'Task',
   enabled: true,
   isDefault: false,
   token: 'fixture-jira-token',

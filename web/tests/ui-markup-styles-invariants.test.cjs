@@ -409,7 +409,7 @@ describe('Feature: only the default view is visible when the page loads', () => 
 
   it('Scenario: Given every dialog when read then none is open', () => {
     const dialogs = INDEX.elements.filter(element => element.name === 'dialog');
-    assert.equal(dialogs.length, 11);
+    assert.equal(dialogs.length, 12);
     for (const dialog of dialogs) assert.equal(has(dialog, 'open'), false, attr(dialog, 'id'));
   });
 

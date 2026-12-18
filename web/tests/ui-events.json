@@ -200,7 +200,8 @@
       "dispatchers": ["management-connections.js", "scanners.js", "workbench-integration-settings.js"],
       "listeners": ["management.js"],
       "detail": {
-        "integration": "The integration id of the row, for example servicenow, semgrep, defectdojo or jira, or a saved-connection provider id, which names the row that holds it (bitbucket-server is the Bitbucket row)."
+        "integration": "The integration id of the row, for example servicenow, semgrep, defectdojo or jira, or a saved-connection provider id, which names the row that holds it (bitbucket-server is the Bitbucket row).",
+        "connection": "Optional; true only from management-connections.js, when a saved connection was connected. The integration is then read as a provider id first (DefectDojo is both a settings row and a provider)."
       },
       "bubbles": false,
       "listenerChecks": [

@@ -18,6 +18,7 @@ const JIRA = {
   baseUrl: 'https://example.atlassian.net',
   username: 'security@example.test',
   project: 'SEC',
+  issueType: 'Task',
   token: 'fixture-jira-token',
 };
 const REFERENCE = '/team/fixture/jira-token';
