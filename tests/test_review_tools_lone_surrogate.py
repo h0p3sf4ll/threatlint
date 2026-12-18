@@ -7,7 +7,8 @@ so Bash's checks took it for no path, and starting the program then raised Unico
 which _tool_bash did not catch, so it ended the run. Now Bash's checks refuse such a word with the
 outside sentence before any program starts. A surrogate that stands for a byte (\\udc80) is made
 into that byte, as before. On Windows a program's command line is UTF-16, which holds a lone
-surrogate, and nothing changes there. The rows read the Linux and macOS encoding (forced on
+surrogate, and a word that holds one is refused for another reason: the programs do not read it
+alike (tests/test_review_tools_program_readings.py). The rows read the Linux and macOS encoding (forced on
 Windows: os.fsencode and the lookups of a name raise as there) and start no program: _run_program
 is a stand-in that converts every argument as fork_exec does before it would start one.
 """

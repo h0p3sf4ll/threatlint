@@ -2264,6 +2264,11 @@ def _without_generation(text: str, shadow) -> str:
     return text
 
 
+# A surrogate code point in a word: in a Python string one is always alone (a pair the model
+# writes as two JSON escapes is read as the one character it stands for).
+_LONE_SURROGATE = re.compile("[\\ud800-\\udfff]")
+
+
 def _validate_bash(repo_root: str, command: str) -> list[str]:
     """Return the argv to execute, or raise ValueError when the command is outside policy. Every
     lookup of the path checks, and the text they read, counts against the command's own budget
@@ -2293,12 +2298,19 @@ def _validated_bash(repo_root: str, command: str) -> list[str]:
     # names are (os.fsencode), and a word that holds a lone surrogate (the model's JSON escape
     # "\ud800") cannot be made so: no check can look it up (Python 3.12's Path.exists answers False),
     # and starting the program raised UnicodeEncodeError, which ended the run. It is refused before
-    # anything looks it up. On Windows os.fsencode takes it, as a program's command line holds it.
+    # anything looks it up. On Windows os.fsencode takes it and a program's command line holds it,
+    # but the programs do not read it alike: Win32, and so every check, keeps the lone surrogate
+    # as it is, while a program built on the MSYS2 runtime reads a lone high surrogate as another,
+    # ordinary character (U+D800 as U+27B3, measured with Git for Windows' cat, ls and grep), and
+    # so opens another name, which a repository can hold as a link out of the root (cat G\ud800).
+    # So a word that holds any surrogate is refused there too (_LONE_SURROGATE).
     for word in args[1:]:
         try:
             os.fsencode(word)
         except UnicodeError:
             raise ValueError(_OUTSIDE) from None
+        if _WINDOWS and _LONE_SURROGATE.search(word):
+            raise ValueError(_OUTSIDE)
     # The Windows find.exe (which CreateProcess finds in System32 before PATH) splits a quoted word
     # at an embedded double quote and takes no backslash as an escape, so one such word could hand
     # it a switch and a file outside the root. Windows forbids a double quote in a file name. It
@@ -2442,6 +2454,10 @@ def _windows_grep_leaves(repo_root: str, search: Path) -> bool:
 
 def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn") -> str:
     try:
+        # The path is handed to a grep that may be built on the MSYS2 runtime, which reads a lone
+        # surrogate as another character (_validated_bash): refused as a word of Bash is.
+        if _WINDOWS and _LONE_SURROGATE.search(path):
+            raise ValueError(_OUTSIDE)
         search = _repository_path(repo_root, path)
         safe_flags = "-rnEi" if "i" in flags else "-rnE"
         # An MSYS2 grep reads a run of backslashes in a quoted word halved, so a path under a share

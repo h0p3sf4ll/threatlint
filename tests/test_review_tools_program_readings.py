@@ -14,7 +14,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 - a word without a slash that leaves the folder on its text is a path when its first name outside
   is there in that reading, or under a name such a program tries (_windows_outside_as_opened);
 - Read, Grep and Glob judge the path the system will really open for a link it cannot follow
-  (_windows_settled).
+  (_windows_settled);
+- a lone surrogate, which such a program reads as another character, is refused in a word of
+  Bash and in the Grep tool's path.
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -879,3 +881,62 @@ def test_given_links_the_system_cannot_follow_when_glob_lists_their_folder_then_
 ):
     assert agent_tools._tool_glob(str(linked.repo), "G*").split("\n") == ["Gin"]
     assert agent_tools._tool_glob(str(linked.repo), "F1") == OUTSIDE
+
+
+# ---------------------------------------------------------------------------------------------
+# F: a lone surrogate, which an MSYS2 program reads as another character (finding MUST-D of the
+# seventh security review): U+D800 is opened as U+27B3.
+
+LONE_SURROGATES = [
+    "cat G\ud800",
+    "cat ./G\ud800",
+    "cat src/../G\ud800",
+    "head -n 1 G\ud800",
+    "grep -n x G\ud800",
+    "ls H\ud800",
+    "cat 'H\ud800/marker.txt'",
+    "grep --file=G\ud800 alpha src/a.txt",
+    "git log -- G\ud800",
+    # Any word, a low surrogate too: no program reads such a word as the checks do.
+    "grep -n '\ud83d' src/a.txt",
+    "cat 'src/\udc00'",
+    "cat '\udfff'",
+]
+
+
+@pytest.mark.parametrize("command", LONE_SURROGATES, ids=ascii)
+def test_given_a_word_with_a_lone_surrogate_on_windows_when_validated_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    linked, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, linked, command)
+    assert verdict == "outside", ascii(command)
+    assert beyond == [] and followed == [], (ascii(command), beyond, followed)
+
+
+@pytest.mark.parametrize(
+    "path", ["G\ud800", "H\ud800", "H\ud800/marker.txt", "src/\udc00"], ids=ascii
+)
+def test_given_a_path_with_a_lone_surrogate_on_windows_when_the_grep_tool_gets_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    linked, monkeypatch, path
+):
+    def tool(patched):
+        return _grep_tool(patched, linked.repo, path)
+
+    (answer, started), beyond, followed = _recorded(monkeypatch, linked, tool)
+    assert (answer, started) == (OUTSIDE, []), ascii(path)
+    assert beyond == [] and followed == [], (ascii(path), beyond, followed)
+
+
+def test_given_a_pattern_with_a_lone_surrogate_on_windows_when_the_grep_tool_gets_it_then_its_grep_starts(
+    folder, monkeypatch
+):
+    # The pattern names no path: only the path is the grep's to open.
+    started: list = []
+
+    def run(args, **options):
+        started.append(args)
+        return SimpleNamespace(stdout="started", stderr="", returncode=0)
+
+    monkeypatch.setattr(agent_tools, "_run_program", run)
+    assert agent_tools._tool_grep(str(folder.repo), "\ud800", "src") == "started"
+    assert len(started) == 1
