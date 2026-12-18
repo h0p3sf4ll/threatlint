@@ -93,10 +93,10 @@ function inside(root, candidate) {
  * again. Text counts too: every 1,024 characters of a word, an attached value or a part after a
  * colon that a check reads, and of a path it looks up, count one more, since reading every tail of
  * a long short-option cluster took seconds before any lookup. The honest commands of the review
- * corpus make at most 150, and at most 205 on Windows, where a walk that ends at a missing last
- * name asks that name with .exe and with .lnk too (triedNames). A command that needs more is refused with the
- * outside refusal before the lookup that would pass the bound, so no check is cut short and no
- * command runs unchecked. agent_tools.py _PATH_LOOKUP_LIMIT is the same.
+ * corpus make at most 150, and at most 260 on Windows, where a walk that ends at a missing name
+ * asks that name with .lnk too, and a last name with .exe before it (triedNames). A command that
+ * needs more is refused with the outside refusal before the lookup that would pass the bound, so
+ * no check is cut short and no command runs unchecked. agent_tools.py _PATH_LOOKUP_LIMIT is the same.
  *
  * The count depends only on the command's text and on what lies in the root: no counted walk looks
  * up a name outside the root (onRootPath). Outside it the checks look up one name only, on Windows:
@@ -517,10 +517,12 @@ function printsLinkTargetKind(format) {
  * can be opened, which follows a link, so they hold for a link whose target is there and not for
  * one whose target is missing (-executable, which holds for a link to a folder, is refused with
  * every word that starts with -exec). With a link in the root that points out of it, each tells
- * the existence or kind of a chosen name outside. Measured with GNU find 4.10 (Git for Windows),
- * which the Workbench starts on every system. -lname and %l read the link's own text, %y its own
- * kind, and -samefile and -newer the file a word names, which the path checks judge. The words
- * are refused wherever they stand, as the value of another test too (find . -name -xtype).
+ * the existence or kind of a chosen name outside. Measured with GNU find 4.10 (Git for Windows);
+ * GNU find on Linux has the same tests, and BSD find (macOS) has none of the four by its manual
+ * (it was not run), so the refusal costs nothing there. -lname and %l read the link's own text,
+ * %y its own kind, and -samefile and -newer the file a word names, which the path checks judge.
+ * The words are refused wherever they stand, as the value of another test too (find . -name
+ * -xtype).
  */
 function findAsksLinkTargets(rest) {
   return rest.some(

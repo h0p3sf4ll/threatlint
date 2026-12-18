@@ -4,7 +4,8 @@
  * The Workbench's Bash tool and option spellings that get round its refusals: file's magic lists
  * and decompressors, the Windows find.exe's own wildcards, BSD find's leading option clusters, rg's
  * decompressors, debug output and attached values with more than one '=', tail's follow forms,
- * uniq's output operand and a --libxo word. Each row asserts the reply executeTool gives, the exact
+ * uniq's output operand, a --libxo word, and the ls and find forms that tell what a link points at
+ * though no word names the link. Each row asserts the reply executeTool gives, the exact
  * sentence a model reads. execFile is a recorder, so no program starts, and every path a row names
  * lies in the test's own temporary folder. tests/test_review_tools_risky_spellings.py holds the
  * command line's rows.

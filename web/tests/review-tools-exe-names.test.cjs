@@ -13,6 +13,14 @@
  * names and links in a scratch folder in the test's own temporary folder and start no program; the
  * links are symbolic links with the target kept as written, so their rows skip where none can be
  * made.
+ *
+ * The same programs open name.lnk when it is a symbolic link made as a file link: for a missing
+ * last name after name.exe (also for one that ends in .exe or .lnk: Z.exe opens Z.exe.lnk), and
+ * for a missing name in any other place of the word when the link leads to a folder (Xfl/marker.txt
+ * opens the folder Xfl.lnk leads to). A plain file or a folder named name.lnk, a junction and a
+ * link made as a folder link are not opened. So the checks judge every missing name of a walk also
+ * with .lnk (triedNames), and a word that leaves the folder on its own text is asked for its first
+ * outside name with both.
  */
 
 const { describe, it } = require('node:test');
