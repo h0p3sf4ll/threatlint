@@ -16,7 +16,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 - Read, Grep and Glob judge the path the system will really open for a link it cannot follow
   (_windows_settled);
 - a lone surrogate, which such a program reads as another character, is refused in a word of
-  Bash and in the Grep tool's path.
+  Bash and in the Grep tool's path;
+- a reserved device name before the last name of a word is asked of its folder's listing
+  (_windows_holds_device).
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -25,7 +27,9 @@ row touches a device: device-named entries and other reparse tags are stand-ins.
 """
 
 import ctypes
+import ntpath
 import os
+import re
 import stat
 import struct
 from pathlib import Path
@@ -940,3 +944,108 @@ def test_given_a_pattern_with_a_lone_surrogate_on_windows_when_the_grep_tool_get
     monkeypatch.setattr(agent_tools, "_run_program", run)
     assert agent_tools._tool_grep(str(folder.repo), "\ud800", "src") == "started"
     assert len(started) == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# G: a reserved device name before the last name of a word (finding S-2 of the seventh
+# correctness review). No device-named path is made or looked up: the folder's listing is a
+# stand-in that holds one more name, and every lookup that would end in a device name is
+# recorded and answered "not found" without being made.
+
+DEVICE = re.compile(r"(?:CON|NUL|PRN|AUX|COM[0-9]|LPT[0-9])(?:\.[^\\/]*)?[ .]*", re.IGNORECASE)
+LOOKUPS = [(os, name) for name in ("lstat", "stat", "readlink", "scandir", "listdir")] + [
+    (ntpath, name)
+    for name in ("_getfinalpathname", "_nt_readlink", "exists", "lexists", "isdir", "isfile")
+    if hasattr(ntpath, name)
+]
+
+
+def _device_lookups(monkeypatch) -> list[tuple[str, str]]:
+    """The lookups, from now on, whose path ends in a device name: the ones Win32 opens the device
+    for. No lookup of a path that holds a device name is made: each is answered "not found"."""
+    calls: list[tuple[str, str]] = []
+
+    def stand_in(name, original):
+        def call(path, *args, **kwargs):
+            text = os.fspath(path) if not isinstance(path, int) else ""
+            names = re.split(r"[\\/]", text.rstrip("\\/"))
+            if any(DEVICE.fullmatch(part) for part in names):
+                if DEVICE.fullmatch(names[-1]):
+                    calls.append((name, text))
+                raise OSError(2, "a device name, not looked up", text, 3)
+            return original(path, *args, **kwargs)
+
+        return call
+
+    for module, name in LOOKUPS:
+        monkeypatch.setattr(module, name, stand_in(name, getattr(module, name)))
+    return calls
+
+
+THROUGH_A_DEVICE_NAME = [
+    ("src", "cat src/COM1/../a.txt"),
+    ("src", "cat src/nul/x"),
+    ("src", "cat 'src\\nul\\x'"),
+    ("src", "ls src/NUL/.."),
+    ("src", "cat src/LPT1.txt/../a.txt"),
+    ("src", "cat {repo}/src/con/x"),
+    ("", "cat con/../src/a.js"),
+    ("src", "grep -n a --file=src/COM1/../a.txt src/a.txt"),
+    ("src", "grep --file=src/aux/../a.txt x src/a.js"),
+    ("src", "git show HEAD:src/nul/../a.js"),
+    ("src", "git log -- src/con/a.txt"),
+    ("src", "git blame --contents src/COM1/../a.txt -- src/a.txt"),
+]
+
+
+@pytest.mark.parametrize(("listing", "command"), THROUGH_A_DEVICE_NAME)
+@pytest.mark.parametrize("held", ["COM1", "nul", "con.x"])
+def test_given_a_folder_that_lists_a_device_name_when_a_word_goes_through_a_device_name_there_then_it_gets_the_outside_refusal_and_no_lookup_holds_a_device_name(
+    folder, monkeypatch, listing, command, held
+):
+    # The name the folder holds need not be the word's: any device name there refuses the word.
+    calls = _device_lookups(monkeypatch)
+    _listed(monkeypatch, folder.repo / listing, held)
+    assert _judged(monkeypatch, folder.repo, _filled(folder, command))[0] == "outside", command
+    assert calls == [], (command, calls)
+
+
+@pytest.mark.parametrize(("listing", "command"), THROUGH_A_DEVICE_NAME)
+def test_given_a_folder_that_lists_no_device_name_when_a_word_goes_through_a_device_name_there_then_it_runs_as_before_and_only_that_folder_is_listed(
+    folder, monkeypatch, listing, command
+):
+    calls = _device_lookups(monkeypatch)
+    asked = _listed(monkeypatch, folder.top, "unused")
+    assert _judged(monkeypatch, folder.repo, _filled(folder, command))[0] == "runs", command
+    assert calls == [], (command, calls)
+    at = folder.repo / listing
+    assert asked and {_key(path) for path in asked} == {_key(at.resolve())}, (command, asked)
+
+
+@pytest.mark.parametrize("tool", ["Read", "Grep"])
+@pytest.mark.parametrize("path", ["src/nul/x", "src/COM1/a.txt", "src/con.log/x"])
+def test_given_a_folder_that_lists_a_device_name_when_read_or_grep_gets_a_path_through_a_device_name_there_then_it_gets_the_outside_refusal_and_no_lookup_holds_a_device_name(
+    folder, monkeypatch, tool, path
+):
+    calls = _device_lookups(monkeypatch)
+    _listed(monkeypatch, folder.repo / "src", "nul")
+    if tool == "Read":
+        answer = agent_tools._tool_read(str(folder.repo), path)
+    else:
+        answer = _grep_tool(monkeypatch, folder.repo, path)[0]
+    assert answer == OUTSIDE, (tool, path)
+    assert calls == [], (tool, path, calls)
+
+
+def test_given_a_folder_of_many_names_when_a_word_goes_through_a_device_name_there_then_listing_it_counts_one_lookup_and_one_more_for_every_64_names(
+    folder, monkeypatch
+):
+    many = folder.repo / "many"
+    many.mkdir()
+    for index in range(640):
+        (many / f"{index}.txt").write_text("", encoding="ascii")
+    _device_lookups(monkeypatch)
+    plain = _judged(monkeypatch, folder.repo, "cat many/nope/x")[1]
+    listed = _judged(monkeypatch, folder.repo, "cat many/nul/x")[1]
+    # The listing (one and ten) in each of the two walks of the word, less the lookup of the name.
+    assert 10 <= listed - plain <= 24, (plain, listed)

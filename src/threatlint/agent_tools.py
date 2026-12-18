@@ -910,9 +910,11 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
             if not _windows_within(real, candidate):
                 return True
         if _windows_device_last(candidate):
-            # A reserved device name cannot be looked at: in a link's target it refuses the word,
-            # on the word's own text it ends the walk as a name that cannot be looked at does.
-            return bool(hops)
+            # A reserved device name cannot be looked at: in a link's target it refuses the word;
+            # on the word's own text its folder is listed instead, and the word is refused when a
+            # device name is there and the walk ends, as at a name that is not there, when none is
+            # (_windows_holds_device).
+            return bool(hops) or _windows_holds_device(current)
         try:
             status = os.lstat(candidate)
         except (OSError, ValueError) as error:
@@ -1084,10 +1086,30 @@ def _windows_lists(folder: str, name: str) -> bool:
     """Whether folder, a folder inside the root that a walk has reached, holds exactly name, a
     name that ends in a dot or a space. Win32 trims such a name, so no ordinary call can look it
     up (os.lstat would answer for the trimmed twin), and no namespace path is ever used: the
-    folder is listed instead and its names compared, in any case, as the system compares them.
-    The listing counts one lookup and the folder's text before it is asked, and one more for every
-    _NAMES_PER_LOOKUP names read. A folder that is none or is not there holds nothing; one that
-    cannot be listed, or seen (_windows_unseen), counts as holding the name."""
+    folder is listed instead and its names compared, in any case, as the system compares them
+    (_windows_listed)."""
+    return _windows_listed(
+        folder, lambda listed: name.lower() == listed.lower() or name.upper() == listed.upper()
+    )
+
+
+def _windows_holds_device(folder: str) -> bool:
+    """Whether folder, a folder inside the root that a walk has reached, holds a name that is a
+    reserved device name (_is_windows_device), asked by listing it (_windows_listed). Win32 opens
+    a device name only as the last name of a path, and a walk looks up each name of a word in
+    turn, so a device name before the last would be the last name of that lookup's path: no walk
+    makes that lookup. No Win32 program can make such a name, so an honest folder holds none and
+    the walk goes on as at a name that is not there, which stops every program; one that is there
+    was made through the NT interface, can be a link out of the root that nothing has looked at,
+    and refuses the word with _OUTSIDE. The Workbench's holdsDeviceName is the same."""
+    return _windows_listed(folder, _is_windows_device)
+
+
+def _windows_listed(folder: str, wanted) -> bool:
+    """Whether folder lists a name that wanted(name) takes. The listing counts one lookup and the
+    folder's text before it is asked, and one more for every _NAMES_PER_LOOKUP names read. A
+    folder that is none or is not there holds nothing; one that cannot be listed, or seen
+    (_windows_unseen), counts as holding the name."""
     _look_up(1, folder)
     try:
         listing = os.scandir(folder)
@@ -1107,7 +1129,7 @@ def _windows_lists(folder: str, name: str) -> bool:
                 return True
             if entry is None:
                 return False
-            if name.lower() == entry.name.lower() or name.upper() == entry.name.upper():
+            if wanted(entry.name):
                 return True
 
 
@@ -1161,8 +1183,10 @@ def _windows_walk_names(
             continue
         if _is_windows_device(part):
             # A reserved device name cannot be looked at: in a link's target it refuses the word;
-            # on the word's own text it ends the lookups, as a name that cannot be looked at does.
-            if hops:
+            # on the word's own text its folder is listed instead: the word is refused when a
+            # device name is there, and the lookups end, as at a name that is not there, when
+            # none is (_windows_holds_device).
+            if hops or _windows_holds_device(current):
                 raise ValueError(_OUTSIDE)
             current, looking = candidate, False
             continue
@@ -1395,8 +1419,12 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
         candidate = ntpath.join(current, parts.pop(0))
         _look_up(1, candidate)
         if _windows_device_last(candidate):
-            # Met in a link's target (a path's own device names are refused on its text first).
-            return bool(hops)
+            # In a link's target it refuses the path. On the path's own text (only a last name
+            # that is one is refused on the text first) its folder, when it is inside the root, is
+            # listed instead, and the path is refused when a device name is there
+            # (_windows_holds_device): Read would open a file below such a name, which resolve()
+            # is never asked beyond (_windows_resolved).
+            return bool(hops) or (within and _windows_holds_device(current))
         try:
             status = os.lstat(candidate)
         except (OSError, ValueError):
